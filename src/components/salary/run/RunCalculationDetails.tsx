@@ -5,6 +5,7 @@ import { ChevronRightIcon } from '@/components/icons'
 import { DetailSection } from '@/components/ui/detail-section'
 import { TaxTableStatus } from '@/components/salary/TaxTableStatus'
 import { declaredAvgifterNote } from '@/lib/salary/effective-figures'
+import { avgiftAfterDeductionsForRun } from '@/lib/salary/fou-avdrag'
 import { formatCurrency } from '@/lib/utils'
 import type { SalaryRunEmployee } from '@/types'
 import { formatRunAmount } from './types'
@@ -30,6 +31,9 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
   // both so the declared amount is explained where the math is read
   // (crm#1149).
   const declared = declaredAvgifterNote(employees, calculationParams)
+  // With an FoU-avdrag or regionalt stöd the declared avgift is not what
+  // Skatteverket draws: the block then ends in FK487, the amount on 2731.
+  const afterDeductions = avgiftAfterDeductionsForRun(employees, calculationParams)
 
   return (
     <DetailSection kicker={t('calculation_details_title')}>
@@ -72,23 +76,33 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
             )
           })}
         </div>
-        {declared && (
+        {(declared || afterDeductions !== null) && (
           <div>
             <h4 className="text-sm font-medium">{t('calculation_declared_title')}</h4>
             <div className="mt-1 divide-y divide-border text-xs">
-              <div className="flex justify-between gap-4 py-1">
-                <span className="min-w-0 text-muted-foreground">{t('calculation_computed_label')}</span>
-                <span className="shrink-0 tabular-nums">{formatRunAmount(declared.computed)}</span>
-              </div>
-              <div className="flex justify-between gap-4 py-1">
-                <span className="min-w-0 text-muted-foreground">
-                  {t('calculation_declared_label')}:{' '}
-                  <span className="font-mono">
-                    {t('calculation_declared_formula', { underlag: formatCurrency(declared.declaredUnderlag) })}
-                  </span>
-                </span>
-                <span className="shrink-0 tabular-nums">{formatRunAmount(declared.declared)}</span>
-              </div>
+              {declared && (
+                <>
+                  <div className="flex justify-between gap-4 py-1">
+                    <span className="min-w-0 text-muted-foreground">{t('calculation_computed_label')}</span>
+                    <span className="shrink-0 tabular-nums">{formatRunAmount(declared.computed)}</span>
+                  </div>
+                  <div className="flex justify-between gap-4 py-1">
+                    <span className="min-w-0 text-muted-foreground">
+                      {t('calculation_declared_label')}:{' '}
+                      <span className="font-mono">
+                        {t('calculation_declared_formula', { underlag: formatCurrency(declared.declaredUnderlag) })}
+                      </span>
+                    </span>
+                    <span className="shrink-0 tabular-nums">{formatRunAmount(declared.declared)}</span>
+                  </div>
+                </>
+              )}
+              {afterDeductions !== null && (
+                <div className="flex justify-between gap-4 py-1">
+                  <span className="min-w-0 text-muted-foreground">{t('calculation_after_deductions_label')}</span>
+                  <span className="shrink-0 tabular-nums">{formatRunAmount(afterDeductions)}</span>
+                </div>
+              )}
             </div>
           </div>
         )}

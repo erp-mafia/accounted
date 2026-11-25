@@ -53,7 +53,7 @@ import {
 import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { declaredAvgifterForRun, isFSkattStatus } from '../declared-avgifter'
-import { regionalSupportForRun } from '../regional-support'
+import { avgiftDeductionsForRun, fouEmployeeIds } from '../fou-avdrag'
 import { agiFiledForRun } from '../agi-submission-state'
 import type { Logger } from '@/lib/logger'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -376,7 +376,7 @@ function sameRunSet(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /** Why the runs of a month cannot be summed into one declaration. */
-type MonthRunsRefusalReason = 'same_employee' | 'different_rates' | 'regional_support' | 'correction_pending' | 'awaiting_signature'
+type MonthRunsRefusalReason = 'same_employee' | 'different_rates' | 'regional_support' | 'fou_avdrag' | 'correction_pending' | 'awaiting_signature'
 
 function monthRunsRefusal(
   agiPeriod: AgiReportingPeriod,
@@ -470,6 +470,15 @@ async function readMonthRunsForAgi(
       all,
       `Lönekörningarna med utbetalning i ${formatAgiPeriodDashed(agiPeriod)} är beräknade med regionalt stöd, ` +
         'och avdraget har ett tak per månad som körningarna inte delar. Flera lönekörningar i en månad går inte ihop med regionalt stöd än.',
+    )
+  }
+  if (all.some((r) => fouEmployeeIds(r.calculation_params).size > 0)) {
+    return monthRunsRefusal(
+      agiPeriod,
+      'fou_avdrag',
+      all,
+      `Lönekörningarna med utbetalning i ${formatAgiPeriodDashed(agiPeriod)} är beräknade med FoU-avdrag, ` +
+        'och avdraget räknas per månad, inte per körning. Flera lönekörningar i en månad går inte ihop med FoU-avdrag än.',
     )
   }
   const differing = others.find((other) => !sameDeclaredRates(other.calculation_params, run.calculation_params))
@@ -1291,16 +1300,20 @@ export async function generateAgiDeclaration(
   )
   const avgifterByCategory = declared.byCategory as AGITotals['avgifterByCategory']
   const totalAvgifterBasis = declared.totalUnderlag
-  // Regionalt stöd (PH 208): when the run was calculated with the company's
-  // setting on, HU carries FK471/FK476 and FK487 is the avgift after the
-  // avdrag (Skatteverket's IK587 subtracts FK476; kontroll B_006). The
-  // stored total_avgifter, the tax payment and the booked 2731
-  // (salary-entries.ts) follow the same net figure.
-  const regionalSupport = regionalSupportForRun(
+  // Särskilda avdrag: the FoU-avdrag (lag 2023:747, employees attested
+  // fou_eligible when the run was calculated) puts FK470/FK475 on HU, the
+  // regionalt stöd (PH 208, the company's setting and its employees in the
+  // stödområde) FK471/FK476. FK487 is the
+  // avgift after both (Skatteverket's IK587 subtracts FK475 and FK476;
+  // kontroll B_006). The stored total_avgifter, the tax payment and the
+  // booked 2731 (salary-entries.ts) follow the same net figure.
+  const deductions = avgiftDeductionsForRun(
     parsedRows,
     (run.calculation_params as Record<string, unknown> | null) ?? null,
   )
-  const totalAvgifterAmount = declared.totalAmount - (regionalSupport?.deduction ?? 0)
+  const regionalSupport = deductions.regional
+  const fouDeduction = deductions.fou
+  const totalAvgifterAmount = declared.totalAmount - deductions.total
 
   // FK497 SummaSkatteavdr must equal the sum of FK001 on active IUs (not
   // run.total_tax, which includes removed rows). Same for FK487.
@@ -1323,6 +1336,7 @@ export async function generateAgiDeclaration(
     totalAvgifterAmount,
     avgifterByCategory,
     ...(regionalSupport ? { regionalSupport } : {}),
+    ...(fouDeduction ? { fouDeduction } : {}),
   }
 
   // Soft AGI deadline check: warn (but don't block) when generating for a

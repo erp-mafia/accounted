@@ -119,7 +119,7 @@ describe('generateAvgifterBasis: regionalt stöd', () => {
       ] as never
     })
     const { totals } = await generateAvgifterBasis({ from: () => builder } as unknown as SupabaseClient, 'c', 2026)
-    expect(totals).toEqual({ totalBasis: 60000, totalAmount: 18852 - 3000, regionalSupportDeduction: 3000 })
+    expect(totals).toEqual({ totalBasis: 60000, totalAmount: 18852 - 3000, regionalSupportDeduction: 3000, fouDeduction: 0 })
     expect(selected).toMatch(/\bemployee_id\b/)
   })
 })

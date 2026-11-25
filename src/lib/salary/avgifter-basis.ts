@@ -4,7 +4,8 @@ import {
   declaredAvgifterForRun,
   type DeclaredAvgifterCategory,
 } from '@/lib/salary/declared-avgifter'
-import { regionalSupportEnabled, regionalSupportForRun, type RegionalSupportRunRow } from '@/lib/salary/regional-support'
+import { type RegionalSupportRunRow } from '@/lib/salary/regional-support'
+import { avgiftDeductionsForRun, claimsAvgiftDeduction } from '@/lib/salary/fou-avdrag'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { sameDeclaredRates } from '@/lib/salary/extra-runs'
@@ -44,10 +45,12 @@ export interface AvgifterBasisReport {
   rows: AvgifterBasisRow[]
   totals: {
     totalBasis: number
-    /** The year's FK487, after regional support. */
+    /** The year's FK487, after the FoU-avdrag and regional support. */
     totalAmount: number
     /** Regionalt stöd taken off the rows' avgifter in the declarations (FK476). */
     regionalSupportDeduction: number
+    /** FoU-avdrag taken off the rows' avgifter in the declarations (FK475). */
+    fouDeduction: number
   }
   year: number
 }
@@ -112,6 +115,7 @@ export async function generateAvgifterBasis(
 
   const grouped = new Map<string, AvgifterBasisRow>()
   let regionalSupportDeduction = 0
+  let fouDeduction = 0
 
   // Several runs in one month (SALARY_EXTRA_RUNS_COMPANY_IDS): the month's
   // AGI is summed over its runs, and so is its computation here.
@@ -122,7 +126,9 @@ export async function generateAvgifterBasis(
   for (const { run, rows } of declarations) {
     const { periodMonth } = agiReportingPeriod(run)
     const params = run.calculation_params
-    regionalSupportDeduction += regionalSupportForRun(rows, params)?.deduction ?? 0
+    const deductions = avgiftDeductionsForRun(rows, params)
+    regionalSupportDeduction += deductions.regional?.deduction ?? 0
+    fouDeduction += deductions.fou?.deduction ?? 0
     const categories = Object.entries(declaredAvgifterForRun(rows, params).byCategory) as Array<
       [DeclaredAvgifterCategory, { basis: number; amount: number }]
     >
@@ -155,8 +161,9 @@ export async function generateAvgifterBasis(
     rows,
     totals: {
       totalBasis: rows.reduce((sum, row) => sum + row.basis, 0),
-      totalAmount: rows.reduce((sum, row) => sum + row.amount, 0) - regionalSupportDeduction,
+      totalAmount: rows.reduce((sum, row) => sum + row.amount, 0) - regionalSupportDeduction - fouDeduction,
       regionalSupportDeduction,
+      fouDeduction,
     },
     year,
   }
@@ -165,7 +172,8 @@ export async function generateAvgifterBasis(
 /**
  * The runs of one payout month as the one declaration that sums them
  * (generate-declaration.ts): one group per month with the first run's rates.
- * Runs the declaration cannot sum (other rates, regionalt stöd) stay apart.
+ * Runs the declaration cannot sum (other rates, FoU-avdrag, regionalt stöd)
+ * stay apart.
  */
 function runsByPayoutMonth(groups: Array<{ run: ReportRun; rows: RosterRow[] }>): Array<{ run: ReportRun; rows: RosterRow[] }> {
   const months = new Map<number, Array<{ run: ReportRun; rows: RosterRow[] }>>()
@@ -180,7 +188,7 @@ function runsByPayoutMonth(groups: Array<{ run: ReportRun; rows: RosterRow[] }>)
       inMonth.length > 1 &&
       inMonth.every(
         (group) =>
-          !regionalSupportEnabled(group.run.calculation_params) &&
+          !claimsAvgiftDeduction(group.run.calculation_params) &&
           sameDeclaredRates(group.run.calculation_params, first.run.calculation_params),
       )
     if (summable) declarations.push({ run: first.run, rows: inMonth.flatMap((group) => group.rows) })

@@ -78,6 +78,7 @@ import {
   type PayrollConfig,
 } from './payroll-config'
 import { fetchAllTaxTableRatesForRun, TaxTableUnavailableError } from './tax-tables'
+import { FOU_EMPLOYEES_PARAM } from './fou-avdrag'
 import { regionalSupportSnapshot, supportAreaChanges, worksInSupportArea } from './regional-support'
 import {
   AbsenceInputError,
@@ -479,6 +480,9 @@ export async function runSalaryCalculation(
       },
     }
   })
+  const fouEmployeeIds = runEmployees
+    .filter((sre) => sre.employee?.fou_eligible === true)
+    .map((sre) => sre.employee_id as string)
   const supportAreaEmployeeIds = runEmployees
     .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
     .map((sre) => sre.employee_id as string)
@@ -2341,6 +2345,10 @@ export async function runSalaryCalculation(
         salary_calculation_policy: calculationPolicy,
         // Only when on, so a run calculated without it keeps its snapshot shape.
         ...supportSnapshot,
+        // FoU-avdrag (fou-avdrag.ts, lag 2023:747): the employees attested
+        // fou_eligible, frozen so the booking and the AGI read the answer
+        // the run was calculated with. Only when any, like the snapshot above.
+        ...(fouEmployeeIds.length > 0 ? { [FOU_EMPLOYEES_PARAM]: fouEmployeeIds } : {}),
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
         // The calendar sums hours_worked holds (8b2), for the next

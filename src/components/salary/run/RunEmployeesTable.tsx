@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { declaredAvgifterNote, effectiveRow, effectiveRunTotals } from '@/lib/salary/effective-figures'
-import { regionalSupportForRun } from '@/lib/salary/regional-support'
+import { avgiftAfterDeductionsForRun, avgiftDeductionsForRun } from '@/lib/salary/fou-avdrag'
 import { runRowVacation } from '@/lib/salary/run-row-vacation'
 import { pricedPayType, pricedRateAndDegree } from '@/lib/salary/line-item-roles'
 import Link from 'next/link'
@@ -224,20 +224,27 @@ export function RunEmployeesTable({
     return v.accrued === 0 && v.paidOut !== 0
   })
   // The whole-krona avgift the AGI declares and Skatteverket draws (crm#1149),
-  // and the regionalt stöd the AGI subtracts (PH 208): read off the avgifter
+  // and the FoU-avdrag (FK475) and regionalt stöd (PH 208) the AGI subtracts: read off the avgifter
   // total, or off the one row's avgifter when that row is the total.
   const declared = isCalculated ? declaredAvgifterNote(employees, run.calculation_params) : null
-  const regional = isCalculated ? regionalSupportForRun(employees, run.calculation_params) : null
+  const { fou, regional } = isCalculated
+    ? avgiftDeductionsForRun(employees, run.calculation_params)
+    : { fou: null, regional: null }
+  const afterDeductions = isCalculated ? avgiftAfterDeductionsForRun(employees, run.calculation_params) : null
   const avgifterNote: ReactNode =
-    declared || regional ? (
+    declared || fou || regional ? (
       <span className="block space-y-1 tabular-nums">
         {declared && (
           <span className="block">
             {t('kpi_avgifter_declared', { amount: formatRunAmount(declared.declared) })}. {t('avgifter_declared_help')}
           </span>
         )}
+        {fou && <span className="block">{t('kpi_avgifter_fou', { amount: formatRunAmount(fou.deduction) })}</span>}
         {regional && (
           <span className="block">{t('kpi_avgifter_regional_support', { amount: formatRunAmount(regional.deduction) })}</span>
+        )}
+        {afterDeductions !== null && (
+          <span className="block">{t('kpi_avgifter_after_deductions', { amount: formatRunAmount(afterDeductions) })}</span>
         )}
       </span>
     ) : null
