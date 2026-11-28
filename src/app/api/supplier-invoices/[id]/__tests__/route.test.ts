@@ -24,10 +24,13 @@ vi.mock('@/lib/auth/require-write', () => ({
 }))
 
 // The match-log lookup reads with the service client (most log rows carry no
-// company_id, so RLS hides them from the session): the same queued mock.
+// company_id, so RLS hides them from the session): a queue of its own, so a
+// lookup through the session client would miss the row as it would in
+// production.
+const service = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
-  createServiceClient: () => mockSupabase,
+  createServiceClient: () => service.supabase,
 }))
 
 import { DELETE, GET } from '../route'
@@ -38,6 +41,7 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     reset()
+    service.reset()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
   })
 
@@ -47,7 +51,7 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     enqueue({ data: null }) // accrual_schedules
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
-    enqueue({ data: null }) // payment_match_log
+    service.enqueue({ data: null }) // payment_match_log
   }
 
   const UNBOOKED = { status: 'overdue', registration_journal_entry_id: null, is_credit_note: false }
@@ -204,14 +208,14 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     enqueue({ data: null }) // accrual_schedules
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
-    enqueue({ data: { id: 'log-1' } }) // payment_match_log
+    service.enqueue({ data: { id: 'log-1' } }) // payment_match_log
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await deleteRequest())
 
     expect(status).toBe(409)
     expect(body.error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
-    expect(findCalls('payment_match_log', 'eq')).toEqual([['supplier_invoice_id', 'si-1']])
-    expect(calls.filter((c) => c.method === 'delete')).toEqual([])
+    expect(service.findCalls('payment_match_log', 'eq')).toEqual([['supplier_invoice_id', 'si-1']])
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
   })
 
   it('fails closed when the match-log lookup errors', async () => {
@@ -220,12 +224,12 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     enqueue({ data: null }) // accrual_schedules
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
-    enqueue({ data: null, error: { message: 'timeout' } }) // payment_match_log
+    service.enqueue({ data: null, error: { message: 'timeout' } }) // payment_match_log
 
     const { status } = await parseJsonResponse(await deleteRequest())
 
     expect(status).toBe(500)
-    expect(calls.filter((c) => c.method === 'delete')).toEqual([])
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
   })
 
   it('answers a log row written after the check with the same refusal, the invoice whole', async () => {

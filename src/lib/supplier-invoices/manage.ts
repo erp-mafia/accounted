@@ -226,7 +226,7 @@ export async function deleteSupplierInvoice(
   }
 
   // The rows go with the invoice in this one statement (ON DELETE CASCADE):
-  // a refused delete takes nothing with it.
+  // a refused delete keeps the invoice and its rows.
   const { error } = await supabase
     .from('supplier_invoices')
     .delete()
