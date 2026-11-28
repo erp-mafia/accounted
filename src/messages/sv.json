@@ -8307,6 +8307,8 @@
     "load_failed_title": "Kunde inte ladda återkommande fakturor",
     "empty_title": "Inga återkommande fakturor",
     "empty_description": "Skapa ett schema för att automatiskt fakturera kunder månadsvis, kvartalsvis, halvårsvis eller årsvis.",
+    "search_placeholder": "Sök namn eller kund",
+    "no_search_results_description": "Inga scheman matchar \"{term}\".",
     "th_name": "Namn",
     "th_customer": "Kund",
     "th_day": "Dag",

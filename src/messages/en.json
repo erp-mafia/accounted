@@ -8307,6 +8307,8 @@
     "load_failed_title": "Could not load recurring invoices",
     "empty_title": "No recurring invoices",
     "empty_description": "Create a schedule to automatically invoice customers monthly, quarterly, semi-annually or yearly.",
+    "search_placeholder": "Search name or customer",
+    "no_search_results_description": "No schedules match \"{term}\".",
     "th_name": "Name",
     "th_customer": "Customer",
     "th_day": "Day",
