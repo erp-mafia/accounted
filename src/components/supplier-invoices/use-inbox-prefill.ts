@@ -26,6 +26,12 @@ export interface InboxItemData {
   extracted_data: InvoiceExtractionResult | null
   matched_supplier_id: string | null
   document_id: string | null
+  /**
+   * The accounts the invoice's words move, to where (the item read's
+   * account_by_words, lib/categories/invoice-words-account.ts): a supplier
+   * card's one account yields to what the lines name.
+   */
+  account_by_words?: Readonly<Record<string, string>> | null
 }
 
 interface UseInboxPrefillParams {
@@ -263,6 +269,7 @@ export function useInboxPrefill({
   accrualThresholdFor,
 }: UseInboxPrefillParams) {
   const [extractedData, setExtractedData] = useState<InvoiceExtractionResult | null>(null)
+  const [accountByWords, setAccountByWords] = useState<Readonly<Record<string, string>>>({})
   const [originalExtracted, setOriginalExtracted] = useState<InvoiceExtractionResult | null>(null)
   const [hasMatchedSupplier, setHasMatchedSupplier] = useState(false)
   const [isLoadingInbox, setIsLoadingInbox] = useState(!!inboxItemId)
@@ -324,6 +331,7 @@ export function useInboxPrefill({
 
       setExtractedData(extracted)
       setOriginalExtracted(extracted)
+      setAccountByWords(item.account_by_words ?? {})
 
       // Supplier
       const supplierBefore = getValues('supplier_id')
@@ -497,6 +505,7 @@ export function useInboxPrefill({
 
   return {
     extractedData,
+    accountByWords,
     originalExtracted,
     hasMatchedSupplier,
     setHasMatchedSupplier,

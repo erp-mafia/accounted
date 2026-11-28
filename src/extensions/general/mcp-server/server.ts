@@ -535,6 +535,7 @@ import { documentHeldElsewhereReasonEn } from '@/lib/documents/link-holder'
 import { checkDocumentLink } from '@/lib/documents/link-document'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { resolveInboxPurchaseCategories } from '@/lib/categories/inbox-purchase-category'
+import { accountForInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { keepPersonChoices } from '@/lib/documents/person-corrections'
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
 import { resolveSupplierInvoiceReverseCharge, resolveSupplierInvoiceReverseChargeKind } from '@/lib/supplier-invoices/create'
@@ -19060,7 +19061,7 @@ export const tools: McpTool[] = [
       // Fetch the inbox item with the attached source document
       const { data: inbox, error: inboxErr } = await supabase
         .from('invoice_inbox_items')
-        .select(`id, status, extracted_data, matched_supplier_id, created_supplier_invoice_id, created_journal_entry_id, document_id, kind_hint, ${INBOX_ITEM_DOCUMENT_HOLD}`)
+        .select(`id, status, extracted_data, matched_supplier_id, created_supplier_invoice_id, created_journal_entry_id, document_id, kind_hint, channel_context, ${INBOX_ITEM_DOCUMENT_HOLD}`)
         .eq('id', inboxItemId)
         .eq('company_id', companyId)
         .single()
@@ -19608,9 +19609,26 @@ export const tools: McpTool[] = [
       // Nothing is guessed: the AI extraction and Peppol never suggest an
       // account, so the old '4000' fallback booked every line of a supplier
       // without a default to Inköp av varor. A line left without an account
-      // stops the staging the way an unresolved supplier does.
+      // stops the staging the way an unresolved supplier does. The
+      // supplier's one account yields, line by line, to a line that names
+      // the item's own category as another kind of the same thing
+      // (trängselskatt against fordonsskatt), as the supplier invoice editor
+      // reads the invoice (accountForInvoiceWords). The category is a hint: a
+      // failed read leaves every line on the supplier's account.
+      const wordsLines = readingLinesForWords(extracted)
+      const itemCategory =
+        supplierDefaultExpenseAccount && lineItemsExt.some((li, idx) => !lineOverrideMap.has(idx + 1) && !li.accountSuggestion)
+          ? await resolveInboxPurchaseCategories(supabase, companyId, [{ ...inbox, id: inboxItemId, extracted_data: extracted, matched_supplier_id: supplierId }])
+              .then((categories) => categories.get(inboxItemId)?.code ?? null)
+              .catch((err: unknown) => {
+                log.warn('inbox item category for the line accounts could not be read', { inboxItemId, err: err instanceof Error ? err.message : String(err) })
+                return null
+              })
+          : null
       const lineAccounts = lineItemsExt.map((li, idx) =>
-        lineOverrideMap.get(idx + 1) ?? (li.accountSuggestion as string | null | undefined) ?? supplierDefaultExpenseAccount,
+        lineOverrideMap.get(idx + 1)
+          ?? (li.accountSuggestion as string | null | undefined)
+          ?? (supplierDefaultExpenseAccount ? accountForInvoiceWords(supplierDefaultExpenseAccount, [wordsLines[idx]], itemCategory) : null),
       )
       const unaccountedLines = lineItemsExt.flatMap((li, idx) => {
         const account = lineAccounts[idx]
@@ -19672,7 +19690,7 @@ export const tools: McpTool[] = [
 
       // Translate extracted line items into the supplier_invoice_items shape.
       // Accounts were resolved above: line_overrides, then accountSuggestion,
-      // then supplier.default_expense_account.
+      // then supplier.default_expense_account as the line's words read it.
       // Each line as the document prints it, for the gross reading below.
       const printedLines: PrintedLineAmount[] = []
       // Foreign VAT carried in the cost of each line (net reading), for the preview.

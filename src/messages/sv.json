@@ -8755,6 +8755,7 @@
     "create_and_select": "Skapa & välj",
     "section_accounting": "Kontering",
     "account_from_history": "Konto {account} föreslaget från tidigare bokföringar av {counterparty}",
+    "account_from_invoice_words": "Konto {account} föreslaget efter fakturans text, i stället för {given}",
     "no_suppliers_yet": "Inga leverantörer än",
     "supplier_invoice_number_label": "Leverantörens fakturanummer",
     "supplier_invoice_number_placeholder": "Fakturanr från leverantören",
