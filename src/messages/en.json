@@ -3318,6 +3318,7 @@
     "journey_fy_info": "Most companies follow the calendar year. A broken fiscal year ends in a month other than December and is mostly used in groups. Newly started companies may have a first year that is shorter, or up to 18 months.",
     "journey_fy_ef_info": "The calendar year is mandatory for enskild firma (BFL ch. 3). A first year can be shorter, or up to 18 months.",
     "journey_fy_yes": "Yes, correct",
+    "journey_fy_wrong_lead": "Not right?",
     "journey_fy_calendar": "Calendar year",
     "journey_fy_other": "Different fiscal year",
     "journey_fy_first": "This is our first year",
