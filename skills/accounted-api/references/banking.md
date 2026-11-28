@@ -4100,7 +4100,7 @@ Books up to 50 expenses whose status is ready, each as its own verifikat exactly
 **Do not use for:** Expenses that need a person's look (book those one by one with acknowledge_review).
 
 **Pitfalls:**
-- A ready expense that changed between the preview and the approval books as it is now: review the newest export when in doubt.
+- An approval books exactly the expenses and versions its preview showed: one that changed since is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 to pin a direct call the same way.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4110,7 +4110,7 @@ Books up to 50 expenses whose status is ready, each as its own verifikat exactly
 
 Request body:
 ```ts
-{ item_ids: string[] }
+{ item_ids: string[], expected_raw_sha256?: Record<string, string> }
 ```
 
 Example request:

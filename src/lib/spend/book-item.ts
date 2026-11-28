@@ -341,12 +341,17 @@ export interface BookSpendItemsResult {
  * receipts). Only expenses that need nobody's look book here; the rest are
  * reported back with their code. Each booking stands on its own: one that
  * fails leaves the others booked.
+ *
+ * With expected_raw_sha256 (a staged approval pins what its preview showed)
+ * only those expenses book, each only as that version: one that changed
+ * since, or was not in the preview, is reported as SPEND_ITEM_CHANGED.
  */
 export async function bookSpendItems(
   ctx: OperationContext,
-  input: { item_ids: string[] },
+  input: { item_ids: string[]; expected_raw_sha256?: Record<string, string> },
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<BookSpendItemsResult>> {
+  const pinned = input.expected_raw_sha256
   const ids = [...new Set(input.item_ids)].slice(0, SPEND_BOOK_BATCH_MAX)
   const { data, error } = await ctx.supabase
     .from('spend_items')
@@ -361,15 +366,20 @@ export async function bookSpendItems(
   const rows = (data ?? []) as Array<{ id: string; status: string; amount: number | string; journal_entry_id: string | null }>
   const ready = rows.filter((row) => row.status === 'ready' && !row.journal_entry_id)
   const skipped = ids.filter((id) => !ready.some((row) => row.id === id))
+  // An expense the approver was not shown never books from a pinned batch.
+  const unpinned = pinned ? ready.filter((row) => pinned[row.id] === undefined) : []
+  const bookable = pinned ? ready.filter((row) => pinned[row.id] !== undefined) : ready
+  const single = (itemId: string): BookSpendItemInput => (pinned ? { item_id: itemId, expected_raw_sha256: pinned[itemId] } : { item_id: itemId })
   if (options.dryRun) {
     // The total is what the verifikat will post, reverse-charge lines
-    // included, so an unattended ceiling prices the batch as it books.
-    const previews: Array<{ item_id: string; total_debit: number }> = []
-    for (const row of ready) {
-      const preview = await bookSpendItem(ctx, { item_id: row.id }, { dryRun: true })
+    // included, so an unattended ceiling prices the batch as it books. Each
+    // entry names the version it previews, for the approval to pin.
+    const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string }> = []
+    for (const row of bookable) {
+      const preview = await bookSpendItem(ctx, single(row.id), { dryRun: true })
       if (preview.ok && preview.dryRun) {
         const entry = preview.preview.journal_entry as { total_debit?: number } | undefined
-        previews.push({ item_id: row.id, total_debit: entry?.total_debit ?? 0 })
+        previews.push({ item_id: row.id, total_debit: entry?.total_debit ?? 0, raw_sha256: String(preview.preview.raw_sha256) })
       }
     }
     const totalDebit = roundOre(sumOre(previews.map((p) => p.total_debit)))
@@ -379,11 +389,17 @@ export async function bookSpendItems(
       preview: { item_ids: previews.map((p) => p.item_id), skipped, total_debit: totalDebit, entries: previews },
     }
   }
-  const result: BookSpendItemsResult = { booked: [], failed: skipped.map((id) => ({ item_id: id, code: 'SPEND_ITEM_NOT_READY' })) }
-  for (const row of ready) {
+  const result: BookSpendItemsResult = {
+    booked: [],
+    failed: [
+      ...skipped.map((id) => ({ item_id: id, code: 'SPEND_ITEM_NOT_READY' })),
+      ...unpinned.map((row) => ({ item_id: row.id, code: 'SPEND_ITEM_CHANGED' })),
+    ],
+  }
+  for (const row of bookable) {
     let outcome: OperationOutcome<BookSpendItemResult>
     try {
-      outcome = await bookSpendItem(ctx, { item_id: row.id })
+      outcome = await bookSpendItem(ctx, single(row.id))
     } catch (err) {
       // One expense that cannot be read or booked is reported; the rest still book.
       ctx.log.error('spend batch booking of one expense failed', err as Error, { itemId: row.id })

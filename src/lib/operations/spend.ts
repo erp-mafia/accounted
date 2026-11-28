@@ -486,13 +486,21 @@ export const spendItemsBook = defineOperation({
       'Books up to 50 expenses whose status is ready, each as its own verifikat exactly as POST /spend/items/{itemId}/book would (never one verifikat for several expenses: each card purchase is its own affärshändelse with its own receipt). Expenses in review, rejected, no_entry or already booked are reported in failed with their code and never booked here. Each booking stands on its own: one that fails leaves the others booked. Dry-runnable: the preview carries every verifikat\'s total.',
     useWhen: 'Booking a month of clean card expenses in one approval.',
     doNotUseFor: 'Expenses that need a person\'s look (book those one by one with acknowledge_review).',
-    pitfalls: ['A ready expense that changed between the preview and the approval books as it is now: review the newest export when in doubt.'],
+    pitfalls: [
+      'An approval books exactly the expenses and versions its preview showed: one that changed since is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 to pin a direct call the same way.',
+    ],
     example: {
       request: { item_ids: ['7c1e…', '8d2f…'] },
       response: { data: { booked: [{ item_id: '7c1e…', journal_entry_id: '9a0b…', voucher_series: 'A', voucher_number: 42, entry_date: '2026-10-14', amount: 625, linked_documents: 1 }], failed: [{ item_id: '8d2f…', code: 'SPEND_ITEM_NOT_READY' }] }, meta: META },
     },
   },
-  input: z.object({ item_ids: z.array(z.string().uuid()).min(1).max(50).describe('The ready expenses to book.') }),
+  input: z.object({
+    item_ids: z.array(z.string().uuid()).min(1).max(50).describe('The ready expenses to book.'),
+    expected_raw_sha256: z
+      .record(z.string().uuid(), z.string().regex(/^[0-9a-f]{64}$/))
+      .optional()
+      .describe('Per expense, the raw_sha256 that was reviewed. With it, only these expenses book, each only as that version.'),
+  }),
   output: z.object({
     booked: z.array(z.record(z.string(), z.unknown())),
     failed: z.array(z.object({ item_id: z.string(), code: z.string() })),
@@ -508,6 +516,16 @@ export const spendItemsBook = defineOperation({
     stage: {
       pendingType: 'book_spend_items',
       title: (input) => `Bokför ${Array.isArray(input.item_ids) ? input.item_ids.length : 0} utgifter`,
+      // The approver saw these expenses in these versions: the commit books exactly them.
+      pinParams: (input, preview) =>
+        Array.isArray(preview.entries)
+          ? {
+              ...input,
+              expected_raw_sha256: Object.fromEntries(
+                (preview.entries as Array<{ item_id: string; raw_sha256: string }>).map((entry) => [entry.item_id, entry.raw_sha256]),
+              ),
+            }
+          : input,
     },
   },
   run: async (ctx, input, { dryRun }) => {

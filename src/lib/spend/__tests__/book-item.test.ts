@@ -537,14 +537,37 @@ describe('bookSpendItems', () => {
         skipped: ['item-review'],
         total_debit: 205,
         entries: [
-          { item_id: 'item-1', total_debit: 125 },
-          { item_id: 'item-2', total_debit: 80 },
+          { item_id: 'item-1', total_debit: 125, raw_sha256: SHA },
+          { item_id: 'item-2', total_debit: 80, raw_sha256: SHA },
         ],
       },
     })
     expect(h.admin).not.toHaveBeenCalled()
     expect(h.createDraftEntry).not.toHaveBeenCalled()
     expect(h.db.updates).toEqual([])
+  })
+
+  it('books a pinned batch exactly as previewed: an expense changed since, or not in the preview, is reported as changed', async () => {
+    seedMany()
+    // item-2 was replaced by a newer export after the preview; item-3 became ready after it.
+    h.db.tables.spend_items.find((row) => row.id === 'item-2')!.raw_sha256 = 'c'.repeat(64)
+    h.db.tables.spend_items.find((row) => row.id === 'item-review')!.status = 'ready'
+    const outcome = await bookSpendItems(ctx(), {
+      item_ids: ['item-1', 'item-2', 'item-review'],
+      expected_raw_sha256: { 'item-1': SHA, 'item-2': SHA },
+    })
+    expect(outcome).toMatchObject({
+      ok: true,
+      created: true,
+      data: {
+        booked: [{ item_id: 'item-1' }],
+        failed: [
+          { item_id: 'item-review', code: 'SPEND_ITEM_CHANGED' },
+          { item_id: 'item-2', code: 'SPEND_ITEM_CHANGED' },
+        ],
+      },
+    })
+    expect(h.createDraftEntry).toHaveBeenCalledTimes(1)
   })
 })
 
