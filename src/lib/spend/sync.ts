@@ -352,9 +352,15 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
   if (!stored.ok) {
     if (!stored.permanent) return { kind: 'deferred', itemId }
     const reasonSv = receiptRejectionSv(stored)
+    // The receipts stored before the unusable one stay on the expense, not
+    // loose in the archive; the same file in a new export is the same document.
     const { error } = await admin
       .from('spend_items')
-      .update({ status: 'rejected', reasons: [{ code: 'receipt_unusable', params: { file: stored.fileName, reason: stored.reason } }] })
+      .update({
+        status: 'rejected',
+        reasons: [{ code: 'receipt_unusable', params: { file: stored.fileName, reason: stored.reason } }],
+        document_ids: stored.documentIds,
+      })
       .eq('id', itemId)
       .is('journal_entry_id', null)
     if (error) throw new Error(`spend item receipt rejection failed: ${error.message}`)
@@ -429,6 +435,15 @@ async function sendMasterDataIfDue(
   return 'sent'
 }
 
+/**
+ * Answer the stored expenses to Connect, a chunk at a time. Each chunk is
+ * marked here first and answered after: a mark that fails stops the run
+ * before Connect is told, so Connect offers the expenses again next run; an
+ * answer whose reply is lost leaves them marked as what Connect was told.
+ * Expenses Connect no longer held (it answered them itself at its deadline,
+ * or never offered them) are unmarked again: they come back only when the
+ * person exports them again.
+ */
 async function acknowledge(
   admin: SupabaseClient,
   connection: SpendConnectionServerRow,
@@ -438,6 +453,15 @@ async function acknowledge(
 ): Promise<void> {
   for (let i = 0; i < answers.length; i += SPEND_ACK_MAX) {
     const chunk = answers.slice(i, i + SPEND_ACK_MAX)
+    for (const outcome of ['received', 'rejected'] as const) {
+      const ids = chunk.filter((answer) => answer.result.outcome === outcome).map((answer) => answer.itemId)
+      if (ids.length === 0) continue
+      const { error } = await admin
+        .from('spend_items')
+        .update({ ack_outcome: outcome, acknowledged_at: now.toISOString() })
+        .in('id', ids)
+      if (error) throw new Error(`spend acknowledgement mark failed: ${error.message}`)
+    }
     const response = await acknowledgeSpendExpenses(
       connection.company_id,
       connection.connection_handle!,
@@ -449,15 +473,16 @@ async function acknowledge(
         connectionId: connection.id,
         unknown: response.unknown.length,
       })
-    }
-    for (const outcome of ['received', 'rejected'] as const) {
-      const ids = chunk.filter((answer) => answer.result.outcome === outcome).map((answer) => answer.itemId)
-      if (ids.length === 0) continue
-      const { error } = await admin
-        .from('spend_items')
-        .update({ ack_outcome: outcome, acknowledged_at: now.toISOString() })
-        .in('id', ids)
-      if (error) options.log.error('spend acknowledgement mark failed', error, { connectionId: connection.id })
+      const unknown = new Set(response.unknown)
+      const ids = chunk.filter((answer) => unknown.has(answer.result.externalId)).map((answer) => answer.itemId)
+      if (ids.length > 0) {
+        const { error } = await admin
+          .from('spend_items')
+          .update({ ack_outcome: null, acknowledged_at: null })
+          .in('id', ids)
+          .is('journal_entry_id', null)
+        if (error) throw new Error(`spend acknowledgement unmark failed: ${error.message}`)
+      }
     }
   }
 }
@@ -581,10 +606,10 @@ export async function reevaluateSpendItems(
   connection: Pick<SpendConnectionServerRow, 'id' | 'company_id' | 'provider_name'>,
   settings: SpendSettings,
 ): Promise<number> {
-  const rows = await fetchAllRows<{ id: string; expense: SpendExpenseModel }>(({ from, to }) =>
+  const rows = await fetchAllRows<{ id: string; expense: SpendExpenseModel; raw_sha256: string }>(({ from, to }) =>
     admin
       .from('spend_items')
-      .select('id, expense')
+      .select('id, expense, raw_sha256')
       .eq('connection_id', connection.id)
       .is('journal_entry_id', null)
       .in('status', ['ready', 'review'])
@@ -610,13 +635,17 @@ export async function reevaluateSpendItems(
     // A setting never turns a received expense into a rejection here: the
     // provider already counts it as delivered, so it waits for a person.
     const status = evaluation.status === 'rejected' ? 'review' : evaluation.status
-    const { error } = await admin
+    // Only over the version evaluated: an export that replaced the expense
+    // in between was evaluated by the sync that stored it.
+    const { data: updated, error } = await admin
       .from('spend_items')
       .update({ status, reasons: evaluation.reasons })
       .eq('id', row.id)
       .is('journal_entry_id', null)
+      .eq('raw_sha256', row.raw_sha256)
+      .select('id')
     if (error) throw new Error(`spend re-evaluation failed: ${error.message}`)
-    changed += 1
+    if (updated && updated.length > 0) changed += 1
   }
   return changed
 }

@@ -12145,6 +12145,12 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     message_en: 'The account settings could not be saved. Try again.',
     retryable: true,
   },
+  SPEND_SETTINGS_REEVALUATION_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kontoinställningarna sparades, men alla väntande utgifter kunde inte bedömas om. Spara igen för att försöka på nytt.',
+    message_en: 'The account settings were saved, but not every waiting expense could be checked again. Save again to retry.',
+    retryable: true,
+  },
   SPEND_ITEM_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Utgiften hittades inte.',
@@ -12180,6 +12186,11 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Utgiften behöver granskas innan den bokförs. Läs skälen och bekräfta.',
     message_en: 'The expense needs a review before it is booked. Read the reasons and confirm.',
+  },
+  SPEND_ITEM_REPRESENTATION_VAT: {
+    httpStatus: 409,
+    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat med kvittot.',
+    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry with its receipt.',
   },
   SPEND_DEBIT_ACCOUNT_REQUIRED: {
     httpStatus: 400,

@@ -51,6 +51,7 @@ export type SpendReviewCode =
   | 'vat_without_receipt'
   | 'vat_over_simplified_limit'
   | 'representation'
+  | 'representation_vat'
   | 'foreign_merchant_domestic_vat'
   | 'vat_amount_mismatch'
   | 'payroll_related'
@@ -377,6 +378,13 @@ export function buildSpendItemEntry(expense: SpendExpenseModel, ctx: SpendEntryC
     const handling = definition.handling
 
     if (handling.kind === 'domestic' && hasReceipt && !sellerVatIsCost(ctx.vatRegistered, false)) {
+      // Representation deducts VAT only up to a cap per person and occasion
+      // (ML 13 kap 24-25 §§), which the coding cannot say: booking the
+      // receipt's VAT in full would overstate the deduction, so this
+      // verifikat is not built here.
+      if (REPRESENTATION_ACCOUNTS.has(line.account)) {
+        return { lines: [], problems: [{ code: 'representation_vat', params: { account: line.account } }], deductibleVat: 0 }
+      }
       const stated = line.vat?.amount
       const vat = stated != null && Math.abs(stated) <= Math.abs(line.amount) ? roundOre(stated) : grossVat(line.amount, handling.rate)
       push(signedLine(line.account, 'debit', roundOre(line.amount - vat), text, line.dimensions))

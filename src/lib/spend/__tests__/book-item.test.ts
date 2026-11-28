@@ -251,16 +251,39 @@ describe('bookSpendItem', () => {
           { name: 'Kim Exempel', company: null, internal: true },
           { name: 'Alex Kund', company: 'Kund AB', internal: false },
         ],
+        // No receipt: no VAT is deducted, so the cap on representation VAT is not reached.
+        files: [],
       }),
     )
     expect(await bookSpendItem(ctx(), { item_id: 'item-1' })).toEqual({
       ok: false,
       code: 'SPEND_ITEM_NEEDS_REVIEW',
-      details: { reasons: [{ code: 'representation', params: { attendees: 2 } }] },
+      details: { reasons: [{ code: 'vat_without_receipt', params: {} }, { code: 'representation', params: { attendees: 2 } }] },
     })
     expect(h.createDraftEntry).not.toHaveBeenCalled()
     expect(await bookSpendItem(ctx(), { item_id: 'item-1', acknowledge_review: true })).toMatchObject({ ok: true, data: { amount: 500 } })
-    expect(h.createDraftEntry.mock.calls[0][3].notes).toBe('Pleo P-1001. Deltagare: Kim Exempel, Alex Kund (Kund AB)')
+    expect(h.createDraftEntry.mock.calls[0][3].notes).toBe('Pleo P-1001. Deltagare: Kim Exempel, Alex Kund (Kund AB). Inget kvitto från utgiftsplattformen.')
+    expect(h.createDraftEntry.mock.calls[0][3].lines).toEqual([
+      { account_number: '6071', debit_amount: 500, credit_amount: 0, line_description: 'Lunch med kund' },
+      { account_number: '1940', debit_amount: 0, credit_amount: 500, line_description: 'Betalt med företagskort' },
+    ])
+  })
+
+  it('refuses representation with Swedish VAT on its receipt, also after a look: the deduction is capped per person and occasion', async () => {
+    seed(
+      { status: 'review', amount: 500 },
+      expenseModel({
+        amount: 500,
+        lines: [{ account: '6071', amount: 500, vat: { code: 'SE12', type: 'standard', rate: 0.12, amount: 53.57 }, dimensions: {}, description: 'Lunch med kund' }],
+        attendees: [{ name: 'Alex Kund', company: 'Kund AB', internal: false }],
+      }),
+    )
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1', acknowledge_review: true })).toEqual({
+      ok: false,
+      code: 'SPEND_ITEM_REPRESENTATION_VAT',
+      details: { reasons: [{ code: 'representation_vat', params: { account: '6071' } }] },
+    })
+    expect(h.createDraftEntry).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -472,6 +495,19 @@ describe('bookSpendItems', () => {
       },
     })
     expect(h.db.tables.spend_items.find((row) => row.id === 'item-1')).toMatchObject({ status: 'ready', journal_entry_id: null })
+  })
+
+  it('reports an expense whose booking throws and books the rest', async () => {
+    seedMany()
+    h.findFiscalPeriod.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+    expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-2'] })).toMatchObject({
+      ok: true,
+      created: true,
+      data: {
+        booked: [{ item_id: 'item-2' }],
+        failed: [{ item_id: 'item-1', code: 'SPEND_ITEM_BOOKING_FAILED' }],
+      },
+    })
   })
 
   it('takes at most fifty distinct expenses per batch', async () => {

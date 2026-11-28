@@ -256,6 +256,7 @@ export const spendUpdateSettings = defineOperation({
     pitfalls: [
       'wallet_account must be a 19xx account (kassa och bank); anything else is refused by validation.',
       'An account neither in the chart nor standard BAS answers SPEND_SETTINGS_ACCOUNT_UNKNOWN.',
+      'SPEND_SETTINGS_REEVALUATION_FAILED: the settings were saved but not every waiting expense was checked again; send the same change again.',
     ],
     example: {
       request: { settings: { wallet_account: '1941' } },
@@ -267,7 +268,7 @@ export const spendUpdateSettings = defineOperation({
     settings: spendSettingsPatchSchema.describe('The fields to change (see description).'),
   }),
   output: z.object({ connection_id: z.string().uuid(), settings: SettingsShape, reevaluated_items: z.number() }),
-  errorCodes: ['VALIDATION_ERROR', 'SPEND_CONNECTION_NOT_FOUND', 'SPEND_SETTINGS_ACCOUNT_UNKNOWN', 'SPEND_SETTINGS_FAILED'],
+  errorCodes: ['VALIDATION_ERROR', 'SPEND_CONNECTION_NOT_FOUND', 'SPEND_SETTINGS_ACCOUNT_UNKNOWN', 'SPEND_SETTINGS_FAILED', 'SPEND_SETTINGS_REEVALUATION_FAILED'],
   http: {
     method: 'PATCH',
     path: '/api/v1/companies/:companyId/spend/connections/:connectionId/settings',
@@ -415,6 +416,7 @@ export const spendItemBook = defineOperation({
     pitfalls: [
       'Pass expected_raw_sha256 from the expense you reviewed: a newer export answers 409 SPEND_ITEM_CHANGED instead of booking different figures.',
       'Without a receipt no input VAT is booked: the gross goes to cost (ML 13 kap 31 §).',
+      'Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry instead.',
       'A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.',
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
@@ -447,6 +449,7 @@ export const spendItemBook = defineOperation({
     'SPEND_ITEM_NOT_RECEIVED',
     'SPEND_ITEM_CHANGED',
     'SPEND_ITEM_NEEDS_REVIEW',
+    'SPEND_ITEM_REPRESENTATION_VAT',
     'SPEND_DEBIT_ACCOUNT_REQUIRED',
     'SPEND_DEBIT_ACCOUNT_UNKNOWN',
     'PERIOD_LOCKED',

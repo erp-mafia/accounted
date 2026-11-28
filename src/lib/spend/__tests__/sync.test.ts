@@ -507,6 +507,16 @@ describe('syncSpendConnection: receipts', () => {
     expect(mocks.safeFetch).not.toHaveBeenCalled()
   })
 
+  it('keeps the receipts stored before an unusable one with the rejected expense, not loose in the archive', async () => {
+    const db = seed()
+    const c = connect({
+      pages: [page([purchase('exp-1', { files: [receipt('file-1'), receipt('file-2', { name: 'sida.html', contentType: 'text/html' })] })])],
+    })
+    expect(await run(db, c)).toMatchObject({ received: 0, rejected: 1 })
+    expect(mocks.uploadDocument).toHaveBeenCalledTimes(1)
+    expect(db.tables.spend_items[0]).toMatchObject({ status: 'rejected', document_ids: ['doc-1'], ack_outcome: 'rejected' })
+  })
+
   it('cannot keep a receipt without the person who connected, and says so instead of losing it', async () => {
     const db = seed({ connection: { created_by: null } })
     const c = connect({ pages: [page([purchase('exp-1'), expense('exp-2')])] })
@@ -662,12 +672,42 @@ describe('syncSpendConnection: the run', () => {
     })
   })
 
-  it('logs the expenses Connect no longer holds when it acknowledges', async () => {
+  it('logs the expenses Connect no longer holds when it acknowledges, and leaves them unanswered here', async () => {
     const db = seed()
-    const c = connect({ pages: [page([expense('exp-1')])], acknowledge: () => json({ accepted: 0, unknown: ['exp-1'] }) })
+    const c = connect({ pages: [page([expense('exp-1'), expense('exp-2')])], acknowledge: () => json({ accepted: 1, unknown: ['exp-1'] }) })
     await run(db, c)
 
     expect(log.warn).toHaveBeenCalledWith('spend acknowledgement named expenses Connect no longer holds', { connectionId: 'conn-1', unknown: 1 })
+    const items = byExternalId(db)
+    expect(items['exp-1']).toMatchObject({ ack_outcome: null, acknowledged_at: null })
+    expect(items['exp-2']).toMatchObject({ ack_outcome: 'received' })
+  })
+
+  it('stops the run before Connect is told when the answers cannot be marked here, so Connect offers them again', async () => {
+    const db = seed()
+    const c = connect({ pages: [page([expense('exp-1')])] })
+    const failingMark: SupabaseClient = {
+      from: (name: string) => {
+        const builder = db.client.from(name) as Record<string, unknown>
+        if (name !== 'spend_items') return builder
+        const update = builder.update as (value: Record<string, unknown>) => unknown
+        return {
+          ...builder,
+          update: (value: Record<string, unknown>) => {
+            if (!('ack_outcome' in value)) return update(value)
+            const failing: Record<string, unknown> = {}
+            for (const method of ['eq', 'in', 'is']) failing[method] = () => failing
+            failing.then = (resolve: (v: unknown) => void) => resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+            return failing
+          },
+        }
+      },
+    } as unknown as SupabaseClient
+
+    await expect(run(failingMark, c)).rejects.toThrow('spend acknowledgement mark failed')
+    expect(c.of('/acknowledge')).toHaveLength(0)
+    expect(db.tables.spend_items[0].ack_outcome ?? null).toBeNull()
+    expect(db.tables.spend_connections[0].lease_until).toBe(EPOCH)
   })
 
   it('rejects a dimension value the registry does not know when dimensions are on, and checks only tagged lines', async () => {
@@ -803,14 +843,22 @@ describe('syncSpendConnection: health', () => {
     expect(db.tables.spend_connections[0]).toMatchObject({ health: 'action_required', lease_until: EPOCH })
   })
 
-  it('leaves expenses unanswered when the acknowledgement fails, for the next run to answer', async () => {
+  it('fails the run when the acknowledgement fails, and answers the expenses again when Connect offers them next run', async () => {
     const db = seed()
     const c = connect({ pages: [page([expense('exp-1')])], acknowledge: fail(502, 'CONNECTOR_SPEND_PROVIDER_ERROR', true) })
     const result = await run(db, c)
 
     expect(result).toMatchObject({ status: 'failed', errorCode: 'CONNECTOR_SPEND_PROVIDER_ERROR' })
-    expect(db.tables.spend_items[0].ack_outcome ?? null).toBeNull()
+    // Marked before Connect was asked: the answer may have landed with only its reply lost.
+    expect(db.tables.spend_items[0].ack_outcome).toBe('received')
     expect(db.tables.spend_connections[0]).toMatchObject({ health: 'degraded', failures_in_row: 1 })
+
+    // Connect still held it, so the next run gets it again and answers it.
+    db.tables.spend_connections[0].lease_until = EPOCH
+    const again = connect({ pages: [page([expense('exp-1')])] })
+    expect(await run(db, again)).toMatchObject({ status: 'synced', received: 1 })
+    expect(again.of('/acknowledge')).toHaveLength(1)
+    expect(db.tables.spend_items[0]).toMatchObject({ ack_outcome: 'received', receive_count: 2 })
   })
 
   it('clears the failure once a run works again, and keeps the last error for the trail', async () => {
@@ -886,6 +934,21 @@ describe('reevaluateSpendItems', () => {
       status: 'review',
       reasons: [{ code: 'account_unknown', params: { account: '1960' } }],
     })
+  })
+
+  it('leaves an expense alone that an export replaced while it was evaluated: the sync that stored it evaluated it', async () => {
+    const db = itemsDb()
+    for (const row of db.tables.spend_items) row.raw_sha256 = 'a'.repeat(64)
+    const replacing = intercept(db, 'spend_items', 'update', () => {
+      // A sync stores a newer answer for i-ready just before this write.
+      Object.assign(db.tables.spend_items.find((row) => row.id === 'i-ready')!, { raw_sha256: 'c'.repeat(64), status: 'review', reasons: [{ code: 'vat_without_receipt', params: {} }] })
+      return true
+    })
+    const changed = await reevaluateSpendItems(replacing, connection, { wallet_account: '1930', out_of_pocket_account: '2820' })
+
+    expect(changed).toBe(1)
+    expect(db.tables.spend_items.find((row) => row.id === 'i-ready')).toMatchObject({ status: 'review', reasons: [{ code: 'vat_without_receipt', params: {} }] })
+    expect(db.tables.spend_items.find((row) => row.id === 'i-review')).toMatchObject({ status: 'ready', reasons: [] })
   })
 
   it('answers 0 when nothing waits', async () => {

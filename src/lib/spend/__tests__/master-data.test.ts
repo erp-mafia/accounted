@@ -132,6 +132,28 @@ describe('buildSpendMasterData', () => {
     ])
   })
 
+  it('pages the values in a total order, code then id, so a code two dimensions share never splits across a page boundary', async () => {
+    const db = createFakeDb({ chart_of_accounts: CHART, dimensions: DIMENSIONS, dimension_values: DIMENSION_VALUES })
+    const orders: Array<[string, unknown]> = []
+    const supabase = {
+      from: (table: string) => {
+        const builder = db.client.from(table) as Record<string, (...args: unknown[]) => unknown>
+        if (table !== 'dimension_values') return builder
+        const order = builder.order
+        builder.order = (column, options) => {
+          orders.push([column as string, options])
+          return order(column, options)
+        }
+        return builder
+      },
+    } as unknown as SupabaseClient
+    await buildSpendMasterData(supabase, 'c1', { vatRegistered: true, dimensionsEnabled: true })
+    expect(orders).toEqual([
+      ['code', { ascending: true }],
+      ['id', { ascending: true }],
+    ])
+  })
+
   it('sends at most 20 dimensions, the most the contract takes', async () => {
     const many = Array.from({ length: 25 }, (_, i) => ({
       id: `dim-${i}`,

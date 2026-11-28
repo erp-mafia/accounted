@@ -139,7 +139,7 @@ export async function bookSpendItem(
   if (item.status === 'rejected' || item.status === 'no_entry') {
     return { ok: false, code: 'SPEND_ITEM_NOT_BOOKABLE', details: { status: item.status, reasons: item.reasons } }
   }
-  // Received means its receipts are stored and the provider was told.
+  // Received means its receipts are stored and the provider is answered (lib/spend/sync.ts acknowledge).
   if (item.ack_outcome !== 'received') return { ok: false, code: 'SPEND_ITEM_NOT_RECEIVED', details: { item_id: item.id } }
   if (input.expected_raw_sha256 && input.expected_raw_sha256 !== item.raw_sha256) {
     return { ok: false, code: 'SPEND_ITEM_CHANGED', details: { raw_sha256: item.raw_sha256 } }
@@ -175,7 +175,11 @@ export async function bookSpendItem(
     ...(input.debit_account ? { debitAccount: input.debit_account } : {}),
   })
   if (plan.problems.length > 0) {
-    const code = plan.problems.some((p) => p.code === 'counter_account_needed') ? 'SPEND_DEBIT_ACCOUNT_REQUIRED' : 'SPEND_ITEM_NEEDS_REVIEW'
+    const code = plan.problems.some((p) => p.code === 'representation_vat')
+      ? 'SPEND_ITEM_REPRESENTATION_VAT'
+      : plan.problems.some((p) => p.code === 'counter_account_needed')
+        ? 'SPEND_DEBIT_ACCOUNT_REQUIRED'
+        : 'SPEND_ITEM_NEEDS_REVIEW'
     return { ok: false, code, details: { reasons: plan.problems } }
   }
 
@@ -276,7 +280,11 @@ export async function bookSpendItem(
       log.warn('spend item commit answered an error but the verifikat is posted', { itemId: item.id, entryId: draft.id })
       committed = landed as JournalEntry
     } else {
-      await admin.from('spend_items').update({ journal_entry_id: null }).eq('id', item.id).eq('journal_entry_id', draft.id)
+      // Reads count a linked expense as booked (normalizeItemSummary): the
+      // unlink is tried twice and a failure is logged, never silent.
+      const unlink = async () => (await admin.from('spend_items').update({ journal_entry_id: null }).eq('id', item.id).eq('journal_entry_id', draft.id)).error
+      const unlinkError = (await unlink()) && (await unlink())
+      if (unlinkError) log.error('spend item unlink after a failed commit failed; it points at a cancelled draft', unlinkError, { itemId: item.id, entryId: draft.id })
       await cancelDraft()
       if (isBookkeepingError(err)) return { ok: false, code: 'SPEND_ITEM_BOOKING_FAILED', error: err }
       log.error('spend item commit failed', err as Error, { itemId: item.id, entryId: draft.id })
@@ -285,6 +293,9 @@ export async function bookSpendItem(
   }
 
   const entryId = committed?.id ?? draft.id
+  // Reads count an expense with a verifikat as booked whatever this mark
+  // says (normalizeItemSummary, listSpendItems), so a failed mark only
+  // leaves booked_at and booked_by unset.
   const { error: markError } = await admin
     .from('spend_items')
     .update({ status: 'booked', booked_at: new Date().toISOString(), booked_by: userId })
@@ -370,7 +381,15 @@ export async function bookSpendItems(
   }
   const result: BookSpendItemsResult = { booked: [], failed: skipped.map((id) => ({ item_id: id, code: 'SPEND_ITEM_NOT_READY' })) }
   for (const row of ready) {
-    const outcome = await bookSpendItem(ctx, { item_id: row.id })
+    let outcome: OperationOutcome<BookSpendItemResult>
+    try {
+      outcome = await bookSpendItem(ctx, { item_id: row.id })
+    } catch (err) {
+      // One expense that cannot be read or booked is reported; the rest still book.
+      ctx.log.error('spend batch booking of one expense failed', err as Error, { itemId: row.id })
+      result.failed.push({ item_id: row.id, code: 'SPEND_ITEM_BOOKING_FAILED' })
+      continue
+    }
     if (outcome.ok && !outcome.dryRun) result.booked.push({ item_id: row.id, ...outcome.data })
     else if (!outcome.ok) result.failed.push({ item_id: row.id, code: outcome.code })
   }

@@ -105,6 +105,9 @@ export function toNumber(value: unknown): number {
 export function normalizeItemSummary<T extends SpendItemSummaryRow>(row: T): T {
   return {
     ...row,
+    // Booked is having a verifikat: the status column is written after the
+    // commit and can lag it (lib/spend/book-item.ts).
+    status: row.journal_entry_id ? 'booked' : row.status,
     amount: toNumber(row.amount),
     reasons: Array.isArray(row.reasons) ? row.reasons : [],
     document_ids: Array.isArray(row.document_ids) ? row.document_ids : [],

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { isSpendConnectConfigured } from '@/lib/spend/connect-client'
+import { retryOwedSpendRevocations } from '@/lib/spend/service'
 import { syncSpendConnection, type SpendSyncResult } from '@/lib/spend/sync'
 
 export const maxDuration = 300
@@ -23,7 +24,8 @@ const BATCH = 200
  * changed, and answers each expense to the provider. A provider gives an
  * export an hour, so the cadence stays well inside it. Each connection is
  * leased for the run, so this and a person's "Hämta nu" never take the same
- * expenses at once. Nothing is booked.
+ * expenses at once. Nothing is booked. Last, it ends at Connect the
+ * connections a person disconnected while Connect could not be reached.
  *
  * Without a connector key the capability does not exist on this
  * installation, and the run ends at once.
@@ -55,12 +57,22 @@ export const GET = withCronContext('cron.spend', async (_request, ctx) => {
     results.push(await syncSpendConnection(supabase, connectionId, { log: itemCtx.log, deadlineMs }))
   })
 
+  // Disconnects that could not reach Connect at the time: end them there now.
+  let revocations = { revoked: 0, failed: 0 }
+  if (Date.now() < deadlineMs) {
+    try {
+      revocations = await retryOwedSpendRevocations(ctx.log, { deadlineMs })
+    } catch (err) {
+      ctx.log.error('spend owed revocations failed', err as Error)
+    }
+  }
+
   const received = results.reduce((sum, r) => sum + r.received, 0)
   const rejected = results.reduce((sum, r) => sum + r.rejected, 0)
   const failed = results.filter((r) => r.status === 'failed').length
   // Connections the budget stopped between two pages; they run again next tick.
   const stoppedEarly = results.filter((r) => r.stoppedEarly).length
-  ctx.log.info('spend summary', { connections: ids.length, received, rejected, failed, deferred, stoppedEarly })
+  ctx.log.info('spend summary', { connections: ids.length, received, rejected, failed, deferred, stoppedEarly, revocations })
   return NextResponse.json({
     success: true,
     connections: ids.length,
@@ -69,6 +81,7 @@ export const GET = withCronContext('cron.spend', async (_request, ctx) => {
     failed,
     deferred,
     stoppedEarly,
+    revocations,
     errors: summary.failed,
   })
 })

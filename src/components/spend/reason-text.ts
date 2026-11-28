@@ -20,6 +20,7 @@ const REVIEW_CODES = new Set([
   'vat_without_receipt',
   'vat_over_simplified_limit',
   'representation',
+  'representation_vat',
   'foreign_merchant_domestic_vat',
   'vat_amount_mismatch',
   'payroll_related',

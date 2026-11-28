@@ -33,6 +33,7 @@ vi.mock('@/lib/spend/sync', async (importOriginal) => {
 })
 
 import { verifyCronSecret } from '@/lib/auth/cron'
+import { setSpendConnectDepsForTesting } from '@/lib/spend/service'
 import { GET } from '../route'
 
 const request = () => new Request('https://app.accounted.se/api/spend/cron')
@@ -122,6 +123,29 @@ describe('GET /api/spend/cron', () => {
     expect(new Set(deadlines).size).toBe(1)
     expect(deadlines[0]).toBeLessThanOrEqual(Date.parse('2026-10-17T10:00:00Z') + 200_000)
     expect(body).toMatchObject({ connections: 2, received: 2, stoppedEarly: 1, deferred: 0 })
+  })
+
+  it('ends at Connect a connection disconnected while Connect was unreachable, and clears its handle', async () => {
+    h.sync.mockImplementation(async (_db: unknown, id: string) => synced(id))
+    const handle = 'spd_' + 'h'.repeat(40)
+    Object.assign(h.db.tables.spend_connections.find((row) => row.id === 'ended')!, { connection_handle: handle, ended_at: '2026-10-17T09:00:00Z' })
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      expect(new URL(url).pathname).toBe('/api/connect/spend/disconnect')
+      expect((init.headers as Record<string, string>)['X-Connector-Connection']).toBe(handle)
+      return new Response(JSON.stringify({ disconnected: true }), { status: 200 })
+    })
+    setSpendConnectDepsForTesting({
+      config: { baseUrl: 'https://connect.example.se', key: 'gnubok_ck_test_key_value_123456' },
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    try {
+      const body = await (await GET(request())).json()
+      expect(body).toMatchObject({ success: true, revocations: { revoked: 1, failed: 0 } })
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(h.db.tables.spend_connections.find((row) => row.id === 'ended')!.connection_handle).toBeNull()
+    } finally {
+      setSpendConnectDepsForTesting({})
+    }
   })
 
   it('leaves a connection alone while a person holds its lease, without calling Connect', async () => {

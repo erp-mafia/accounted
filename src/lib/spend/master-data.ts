@@ -90,7 +90,10 @@ export async function buildSpendMasterData(
         .select('dimension_id, code, name')
         .eq('company_id', companyId)
         .eq('is_active', true)
+        // Two dimensions can share a code: the id makes the order total, so
+        // no value is skipped or repeated at a page boundary.
         .order('code', { ascending: true })
+        .order('id', { ascending: true })
         .range(from, to),
     )
     for (const dimension of (dimensionRows ?? []) as Array<{ id: string; sie_dim_no: number; name: string }>) {

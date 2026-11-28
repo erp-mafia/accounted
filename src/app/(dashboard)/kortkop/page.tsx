@@ -29,13 +29,30 @@ type StatusFilter = 'all' | 'ready' | 'review' | 'rejected' | 'booked'
 const PAGE_SIZE = 60
 /** The most expenses one bulk booking takes (lib/spend/book-item.ts). */
 const BOOK_BATCH_MAX = 50
+/** The most expenses one list read returns (lib/spend/service.ts listSpendItems). */
+const LIST_READ_MAX = 200
+
+/** Every ready expense received in full, across all pages of the list. */
+async function fetchReadyIds(): Promise<string[]> {
+  const ids: string[] = []
+  for (let offset = 0; ; offset += LIST_READ_MAX) {
+    const params = new URLSearchParams({ status: 'ready', limit: String(LIST_READ_MAX), offset: String(offset) })
+    const res = await fetch(`/api/spend/items?${params.toString()}`)
+    if (!res.ok) throw new Error('spend ready list failed')
+    const json = (await res.json()) as { data: { items: SpendItemJson[]; total: number } }
+    for (const item of json.data.items) {
+      if (item.status === 'ready' && !item.journal_entry_id && item.ack_outcome === 'received') ids.push(item.id)
+    }
+    if (json.data.items.length === 0 || offset + LIST_READ_MAX >= json.data.total) return ids
+  }
+}
 
 /**
  * Kortköp: one row per expense a company card or spend platform delivered
  * through Accounted Connect, coded and with its receipts, and where it
- * stands. An expense books as its own verifikat from the dialog; ready ones
- * book together with "Bokför klara". The regular run receives new
- * expenses every few minutes, "Hämta nu" does it at once.
+ * stands. An expense books as its own verifikat from the dialog; the ready
+ * ones on every page book together with "Bokför klara". The regular run
+ * receives new expenses every few minutes, "Hämta nu" does it at once.
  */
 export default function SpendPage() {
   const t = useTranslations('spend')
@@ -55,23 +72,32 @@ export default function SpendPage() {
   const [openItemId, setOpenItemId] = useState<string | null>(searchParams.get('item'))
   const [fetching, setFetching] = useState(false)
   const [bookingAll, setBookingAll] = useState(false)
+  /** Ready expenses across every page, not only the one shown. */
+  const [readyTotal, setReadyTotal] = useState(0)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
       if (filter !== 'all') params.set('status', filter)
-      const [itemsRes, connectionsRes] = await Promise.all([fetch(`/api/spend/items?${params.toString()}`), fetch('/api/spend/connections')])
+      // The count on "Bokför klara" is the set it books: ready and received, on every page.
+      const [itemsRes, connectionsRes, readyIds] = await Promise.all([
+        fetch(`/api/spend/items?${params.toString()}`),
+        fetch('/api/spend/connections'),
+        fetchReadyIds(),
+      ])
       if (!itemsRes.ok || !connectionsRes.ok) throw new Error('spend list failed')
       const itemsJson = (await itemsRes.json()) as { data: { items: SpendItemJson[]; total: number } }
       const connectionsJson = (await connectionsRes.json()) as { data: { connections: SpendConnectionJson[] } }
       setItems(itemsJson.data.items)
       setTotal(itemsJson.data.total)
       setConnections(connectionsJson.data.connections)
+      setReadyTotal(readyIds.length)
       setLoadFailed(false)
     } catch {
       setItems([])
       setTotal(0)
+      setReadyTotal(0)
       setLoadFailed(true)
     } finally {
       setLoading(false)
@@ -84,10 +110,6 @@ export default function SpendPage() {
 
   const activeConnections = useMemo(() => (connections ?? []).filter((c) => c.status === 'active'), [connections])
   const stuck = activeConnections.find((c) => c.health === 'action_required') ?? null
-  const readyIds = useMemo(
-    () => items.filter((i) => i.status === 'ready' && !i.journal_entry_id && i.ack_outcome === 'received').map((i) => i.id).slice(0, BOOK_BATCH_MAX),
-    [items],
-  )
 
   async function fetchNow() {
     setFetching(true)
@@ -111,28 +133,34 @@ export default function SpendPage() {
     }
   }
 
+  /** Every ready expense, on every page, in batches of BOOK_BATCH_MAX. */
   async function bookReady() {
-    if (readyIds.length === 0) return
+    if (readyTotal === 0) return
     setBookingAll(true)
+    let booked = 0
+    let failed = 0
     try {
-      const res = await fetch('/api/spend/items/book', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ item_ids: readyIds }),
-      })
-      const json = await res.json()
-      if (!res.ok || json.error) {
-        toast({ title: t('book_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-        return
+      const ids = await fetchReadyIds()
+      for (let i = 0; i < ids.length; i += BOOK_BATCH_MAX) {
+        const res = await fetch('/api/spend/items/book', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ item_ids: ids.slice(i, i + BOOK_BATCH_MAX) }),
+        })
+        const json = await res.json()
+        if (!res.ok || json.error) {
+          toast({ title: t('book_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
+          return
+        }
+        booked += (json.data?.booked ?? []).length as number
+        failed += (json.data?.failed ?? []).length as number
       }
-      const booked = (json.data?.booked ?? []).length as number
-      const failed = (json.data?.failed ?? []).length as number
       toast({ title: failed > 0 ? t('booked_many_partial', { booked, failed }) : t('booked_many', { count: booked }) })
-      void load()
     } catch {
       toast({ title: t('book_failed'), variant: 'destructive' })
     } finally {
       setBookingAll(false)
+      void load()
     }
   }
 
@@ -156,8 +184,8 @@ export default function SpendPage() {
               <Button size="toolbar" variant="outline" loading={fetching} onClick={() => void fetchNow()}>
                 {t('fetch_now')}
               </Button>
-              <Button size="toolbar" disabled={readyIds.length === 0} loading={bookingAll} onClick={() => void bookReady()}>
-                {t('book_ready', { count: readyIds.length })}
+              <Button size="toolbar" disabled={readyTotal === 0} loading={bookingAll} onClick={() => void bookReady()}>
+                {t('book_ready', { count: readyTotal })}
               </Button>
             </div>
           ) : undefined

@@ -1,7 +1,7 @@
 /**
  * A small in-memory stand-in for the PostgREST query builder, enough for the
  * spend sync, service and booking: select (column lists ignored), insert,
- * update and delete with eq / neq / is / in / lt / lte / gte filters,
+ * update and delete with eq / neq / is / not is / in / lt / lte / gt / gte filters,
  * maybeSingle / single, order / range / limit as no-ops, a count for
  * select(..., { count }), and the unique keys of spend_connections and
  * spend_items so a racing insert answers 23505 like Postgres.
@@ -117,6 +117,16 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
       },
       lte: (col: string, value: unknown) => {
         filters.push((row) => compare(row[col], value) <= 0)
+        return chain
+      },
+      gt: (col: string, value: unknown) => {
+        // Like SQL: a null is greater than nothing.
+        filters.push((row) => row[col] != null && compare(row[col], value) > 0)
+        return chain
+      },
+      not: (col: string, op: string, value: unknown) => {
+        if (op !== 'is') throw new Error(`fake-db: not.${op} is not supported`)
+        filters.push((row) => (row[col] ?? null) !== value)
         return chain
       },
       gte: (col: string, value: unknown) => {

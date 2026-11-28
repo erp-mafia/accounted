@@ -221,7 +221,15 @@ export function SpendSettingsContent() {
                       <SettingsRow label={provider.displayName} help={provider.setupNoteSv ?? undefined} borderless={keyOpen}>
                         <SettingsRowEnd>
                           {withKey ? (
-                            <Button variant="ghost" disabled={!canWrite} onClick={() => setKeyFor(keyOpen ? null : provider.ref)}>
+                            <Button
+                              variant="ghost"
+                              disabled={!canWrite}
+                              onClick={() => {
+                                // A key belongs to one provider: switching forms starts empty.
+                                setApiKey('')
+                                setKeyFor(keyOpen ? null : provider.ref)
+                              }}
+                            >
                               {t('connect_key_toggle')}
                             </Button>
                           ) : null}
@@ -374,12 +382,16 @@ function ConnectionSettings({
       toast({ title: t('save_failed'), description: t('save_invalid_account'), variant: 'destructive' })
       return
     }
+    // Only what this person changed: a parallel save of the other account stands.
+    const changes: Partial<SpendSettingsJson> = {}
+    if (draft.wallet_account !== connection.resolved_settings.wallet_account) changes.wallet_account = draft.wallet_account
+    if (draft.out_of_pocket_account !== connection.resolved_settings.out_of_pocket_account) changes.out_of_pocket_account = draft.out_of_pocket_account
     setSaving(true)
     try {
       const res = await fetch(`/api/spend/connections/${connection.id}/settings`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: draft }),
+        body: JSON.stringify({ settings: changes }),
       })
       const json = await res.json()
       if (!res.ok || json.error) {
@@ -418,7 +430,7 @@ function ConnectionSettings({
             value={draft.wallet_account ?? ''}
             accounts={accounts}
             catalog={catalog}
-            disabled={!canWrite}
+            disabled={!canWrite || saving}
             onChange={(v) => setDraft((d) => ({ ...d, wallet_account: v.trim() === '' ? null : v.trim() }))}
           />
           {draft.wallet_account === null ? <SettingsRowNote>{t('wallet_account_none')}</SettingsRowNote> : null}
@@ -429,7 +441,7 @@ function ConnectionSettings({
             value={draft.out_of_pocket_account}
             accounts={accounts}
             catalog={catalog}
-            disabled={!canWrite}
+            disabled={!canWrite || saving}
             onChange={(v) => setDraft((d) => ({ ...d, out_of_pocket_account: v.trim() }))}
           />
         </SettingsRow>

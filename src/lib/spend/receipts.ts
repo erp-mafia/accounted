@@ -24,7 +24,14 @@ import { readBodyWithCap, safeFetch, type SafeFetchDeps } from '@/lib/http/safe-
 
 export type SpendReceiptOutcome =
   | { ok: true; documentIds: string[] }
-  | { ok: false; permanent: boolean; reason: 'type_not_accepted' | 'too_large' | 'download_failed' | 'checksum_mismatch' | 'store_failed'; fileName: string }
+  | {
+      ok: false
+      permanent: boolean
+      reason: 'type_not_accepted' | 'too_large' | 'download_failed' | 'checksum_mismatch' | 'store_failed'
+      fileName: string
+      /** The files stored before this one failed, so the caller can keep them with the expense. */
+      documentIds: string[]
+    }
 
 const EXTENSIONS: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -49,26 +56,26 @@ export async function storeSpendReceipts(
   for (const [index, file] of args.files.entries()) {
     const name = fileName(file, index)
     if (!(ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(file.contentType)) {
-      return { ok: false, permanent: true, reason: 'type_not_accepted', fileName: name }
+      return { ok: false, permanent: true, reason: 'type_not_accepted', fileName: name, documentIds }
     }
-    if (file.size > MAX_DOCUMENT_SIZE) return { ok: false, permanent: true, reason: 'too_large', fileName: name }
+    if (file.size > MAX_DOCUMENT_SIZE) return { ok: false, permanent: true, reason: 'too_large', fileName: name, documentIds }
 
     let bytes: Buffer | null
     try {
       const response = await safeFetch(file.downloadUrl, { method: 'GET', cache: 'no-store' }, {}, deps)
-      if (!response.ok) return { ok: false, permanent: false, reason: 'download_failed', fileName: name }
+      if (!response.ok) return { ok: false, permanent: false, reason: 'download_failed', fileName: name, documentIds }
       bytes = await readBodyWithCap(response, MAX_DOCUMENT_SIZE)
     } catch {
-      return { ok: false, permanent: false, reason: 'download_failed', fileName: name }
+      return { ok: false, permanent: false, reason: 'download_failed', fileName: name, documentIds }
     }
-    if (!bytes) return { ok: false, permanent: true, reason: 'too_large', fileName: name }
+    if (!bytes) return { ok: false, permanent: true, reason: 'too_large', fileName: name, documentIds }
     if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
-      return { ok: false, permanent: false, reason: 'checksum_mismatch', fileName: name }
+      return { ok: false, permanent: false, reason: 'checksum_mismatch', fileName: name, documentIds }
     }
     // The store refuses content that is not what its type says; that file never becomes storable.
     const buffer = new Uint8Array(bytes).buffer as ArrayBuffer
     if (validateDocumentMagicBytes(buffer, file.contentType, { allowImageTypeMismatch: true })) {
-      return { ok: false, permanent: true, reason: 'type_not_accepted', fileName: name }
+      return { ok: false, permanent: true, reason: 'type_not_accepted', fileName: name, documentIds }
     }
 
     try {
@@ -83,7 +90,7 @@ export async function storeSpendReceipts(
       documentIds.push(document.id)
     } catch {
       // Storage or the database stumbled: the next run tries again, within Connect's acknowledgement deadline.
-      return { ok: false, permanent: false, reason: 'store_failed', fileName: name }
+      return { ok: false, permanent: false, reason: 'store_failed', fileName: name, documentIds }
     }
   }
   return { ok: true, documentIds }

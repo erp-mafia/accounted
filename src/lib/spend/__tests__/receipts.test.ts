@@ -100,6 +100,7 @@ describe('storeSpendReceipts', () => {
       permanent: true,
       reason: 'type_not_accepted',
       fileName: 'sida.html',
+      documentIds: [],
     })
     const unnamed = file({ name: null, contentType: 'application/zip' })
     expect(await storeSpendReceipts(admin, { ...ARGS, files: [unnamed] })).toMatchObject({ reason: 'type_not_accepted', fileName: 'kvitto-1.bin' })
@@ -115,7 +116,7 @@ describe('storeSpendReceipts', () => {
     const lied = file()
     serve({ [lied.downloadUrl]: PDF })
     mocks.readBodyWithCap.mockResolvedValueOnce(null)
-    expect(await storeSpendReceipts(admin, { ...ARGS, files: [lied] })).toEqual({ ok: false, permanent: true, reason: 'too_large', fileName: 'kvitto.pdf' })
+    expect(await storeSpendReceipts(admin, { ...ARGS, files: [lied] })).toEqual({ ok: false, permanent: true, reason: 'too_large', fileName: 'kvitto.pdf', documentIds: [] })
     expect(mocks.uploadDocument).not.toHaveBeenCalled()
   })
 
@@ -127,6 +128,7 @@ describe('storeSpendReceipts', () => {
       permanent: false,
       reason: 'download_failed',
       fileName: 'kvitto.pdf',
+      documentIds: [],
     })
 
     mocks.safeFetch.mockRejectedValueOnce(new Error('blocked address'))
@@ -150,6 +152,8 @@ describe('storeSpendReceipts', () => {
       permanent: false,
       reason: 'store_failed',
       fileName: 'kvitto-2.pdf',
+      // The file stored before it is named, for the caller to keep with the expense.
+      documentIds: ['doc-1'],
     })
     expect(mocks.uploadDocument).toHaveBeenCalledTimes(2)
   })
@@ -163,6 +167,7 @@ describe('storeSpendReceipts', () => {
       permanent: true,
       reason: 'type_not_accepted',
       fileName: 'kvitto.pdf',
+      documentIds: [],
     })
     expect(mocks.uploadDocument).not.toHaveBeenCalled()
   })
@@ -170,19 +175,19 @@ describe('storeSpendReceipts', () => {
 
 describe('receiptRejectionSv', () => {
   it('tells the provider in Swedish which file failed and what to upload instead', () => {
-    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'too_large', fileName: 'kvitto.pdf' })).toBe(
+    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'too_large', fileName: 'kvitto.pdf', documentIds: [] })).toBe(
       'Kvittot kvitto.pdf kan inte sparas i Accounted (filen är större än 10 MB). Ladda upp en PDF eller en bild under 10 MB och exportera igen.',
     )
-    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'type_not_accepted', fileName: 'sida.html' })).toBe(
+    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'type_not_accepted', fileName: 'sida.html', documentIds: [] })).toBe(
       'Kvittot sida.html kan inte sparas i Accounted (filtypen tas inte emot). Ladda upp en PDF eller en bild under 10 MB och exportera igen.',
     )
-    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'store_failed', fileName: 'kvitto.pdf' })).toBe(
+    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'store_failed', fileName: 'kvitto.pdf', documentIds: [] })).toBe(
       'Kvittot kvitto.pdf kan inte sparas i Accounted (filen gick inte att läsa). Ladda upp en PDF eller en bild under 10 MB och exportera igen.',
     )
   })
 
   it('stays within the 500 characters the acknowledgement takes', () => {
     const longName = `${'k'.repeat(251)}.pdf`
-    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'too_large', fileName: longName }).length).toBeLessThanOrEqual(500)
+    expect(receiptRejectionSv({ ok: false, permanent: true, reason: 'too_large', fileName: longName, documentIds: [] }).length).toBeLessThanOrEqual(500)
   })
 })

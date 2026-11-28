@@ -3,17 +3,23 @@
 -- creates a replacement; a connection left behind would keep receiving card
 -- expenses into the archived company while the replacement gets none.
 --
--- The snapshot body is 20261104012126's (the support override, the latest
+-- The snapshot body is 20261126202906's (the 90-day window, the latest
 -- definition) with one change: the POS count also counts live
 -- spend_connections (20261127161000), so a spend connection folds into the
 -- same active_integrations_or_schedules blocker at the same places in the
--- blockers array as a POS connection. Live is active, or connecting while
--- the person is still within the consent window: an abandoned attempt stays
--- 'connecting' until the next one replaces it and must not block forever. No
--- row lock in the reset itself: an ended connection never goes live again (a
--- new connection is a new row), so there is no state for a lock to hold
--- still. The comment names the spend connections too; the grants are
--- restated as they were.
+-- blockers array as a POS connection. Live is active, or connecting until
+-- five minutes after the consent window closes: a consent return that
+-- started inside the window may still be finishing at Connect, and the
+-- activation itself refuses a row past its window (lib/spend/service.ts),
+-- so no row goes live after the snapshot stopped counting it. A
+-- disconnected row that still holds its handle counts too: its end at
+-- Connect is owed (Connect could not be reached at the disconnect) and the
+-- spend cron clears the handle once Connect confirms, a write the reset
+-- would refuse on an archived source. An abandoned attempt stays
+-- 'connecting' until the next one replaces it and must not block forever. No row lock in the reset itself: an ended connection never
+-- goes live again (a new connection is a new row), so there is no state for
+-- a lock to hold still. The comment names the spend connections too; the
+-- grants are restated as they were.
 --
 -- pg-test: tests/pg/company-migration-reset.pg.test.ts
 
@@ -38,6 +44,8 @@ DECLARE
   v_pos                        integer;
   v_background_work            integer;
   v_authority_submissions      integer;
+  -- How long after creation the owner can reset without support.
+  v_window                     CONSTANT interval := interval '90 days';
   -- Set only by support_reset_company_for_migration, for this company, inside
   -- its own transaction. Not reachable from PostgREST: clients can set
   -- request.* settings only.
@@ -106,7 +114,7 @@ BEGIN
 
   -- Self-service is a short migration-recovery window, not a general ledger
   -- restart. Older companies require support and a case-specific review.
-  IF v_company.created_at < now() - interval '30 days' AND NOT v_support THEN
+  IF v_company.created_at < now() - v_window AND NOT v_support THEN
     v_blockers := v_blockers || jsonb_build_array(jsonb_build_object(
       'code', 'migration_window_expired',
       'count', 1
@@ -231,7 +239,9 @@ BEGIN
     +
     (SELECT count(*) FROM public.spend_connections
      WHERE company_id = p_company_id
-       AND (status = 'active' OR (status = 'connecting' AND pending_expires_at > now())))
+       AND (status = 'active'
+            OR (status = 'connecting' AND pending_expires_at > now() - interval '5 minutes')
+            OR (status = 'disconnected' AND connection_handle IS NOT NULL)))
   INTO v_pos;
 
   IF v_active_automations > 0 THEN
@@ -441,7 +451,7 @@ BEGIN
     'company_id', p_company_id,
     'display_name', v_display_name,
     'created_at', v_company.created_at,
-    'window_ends_at', v_company.created_at + interval '30 days',
+    'window_ends_at', v_company.created_at + v_window,
     'counts', v_counts,
     'blockers', v_blockers,
     'support_override', v_support

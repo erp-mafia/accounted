@@ -9,6 +9,7 @@ import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import {
+  SPEND_CONNECT_UNCONFIGURED,
   SpendConnectError,
   authorizeSpend,
   completeSpendConnect as completeAtConnect,
@@ -229,7 +230,14 @@ export async function startSpendConnect(
     )
     return { ok: true, data: { connection_id: connectionId, authorize_url: answer.authorizeUrl } }
   } catch (err) {
-    await client.from('spend_connections').delete().eq('id', connectionId).eq('status', 'connecting')
+    // Only while the row still holds this attempt's state: a newer attempt
+    // that replaced it in the meantime keeps its row.
+    await client
+      .from('spend_connections')
+      .delete()
+      .eq('id', connectionId)
+      .eq('status', 'connecting')
+      .eq('pending_state_sha256', stateSha256)
     return connectFailure(err)
   }
 }
@@ -314,12 +322,47 @@ export async function completeSpendConnectReturn(
     .eq('id', pending.id)
     .eq('status', 'connecting')
     .eq('pending_state_sha256', sha256Hex(input.state))
+    // Never past the window: a migration reset stops counting the row as live
+    // shortly after it (20261127161600), so a late activation could land in
+    // an archived company.
+    .gt('pending_expires_at', new Date().toISOString())
     .select('id, company_id')
   if (error || !data || data.length === 0) {
-    log.error('spend connection activation failed', error ?? new Error('state already used'), { connectionId: pending.id })
-    return { ok: false, code: 'SPEND_CONNECT_FAILED' }
+    log.error('spend connection activation failed', error ?? new Error('state already used or window closed'), { connectionId: pending.id })
+    await releaseUnstoredHandle(client, pending, connection.connectionHandle, log)
+    const expired = new Date(pending.pending_expires_at ?? 0).getTime() <= Date.now()
+    return { ok: false, code: expired ? 'SPEND_CONNECT_EXPIRED' : 'SPEND_CONNECT_FAILED' }
   }
   return { ok: true, connectionId: pending.id, companyId: pending.company_id }
+}
+
+/**
+ * After a consent return that could not be stored here, end the grant at
+ * Connect, so the provider is not left connected to nothing. Not when the
+ * row already holds that very handle: a repeated return of an attempt that
+ * finished is the live connection. A row that cannot be read is left alone
+ * rather than risk ending a live connection.
+ */
+async function releaseUnstoredHandle(
+  client: ReturnType<typeof admin>,
+  pending: SpendConnectionServerRow,
+  handle: string,
+  log: Logger,
+): Promise<void> {
+  const { data, error } = await client.from('spend_connections').select('connection_handle').eq('id', pending.id).maybeSingle()
+  if (error) {
+    log.error('spend connection read after a failed activation failed; the grant at Connect is left', error, { connectionId: pending.id })
+    return
+  }
+  if ((data as { connection_handle: string | null } | null)?.connection_handle === handle) return
+  try {
+    await disconnectAtConnect(pending.company_id, handle, connectDeps)
+  } catch (err) {
+    log.warn('spend grant release at Connect failed after a failed activation', {
+      connectionId: pending.id,
+      code: err instanceof SpendConnectError ? err.code : 'unknown',
+    })
+  }
 }
 
 /**
@@ -416,38 +459,53 @@ export async function disconnectSpendConnection(
     .maybeSingle()
   const connection = row as Pick<SpendConnectionRow, 'id' | 'status' | 'provider_name' | 'provider_company_name'> | null
   if (!connection) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
-  if (connection.status === 'disconnected') {
-    return options.dryRun
-      ? { ok: true, dryRun: true, preview: { connection_id: connection.id, already_disconnected: true } }
-      : { ok: true, data: { connection_id: connection.id, status: 'disconnected' } }
+  if (connection.status === 'disconnected' && options.dryRun) {
+    return { ok: true, dryRun: true, preview: { connection_id: connection.id, already_disconnected: true } }
   }
   if (options.dryRun) {
     return { ok: true, dryRun: true, preview: { connection_id: connection.id, provider_name: connection.provider_name, provider_company_name: connection.provider_company_name } }
   }
 
+  // The handle is cleared only once Connect confirms the end, so a
+  // disconnect that could not reach Connect revokes again when repeated.
   const warnings: OperationWarning[] = []
   const handle = await connectionHandle(ctx.companyId, connection.id)
+  let revoked = true
   if (handle) {
     try {
       await disconnectAtConnect(ctx.companyId, handle, connectDeps)
     } catch (err) {
       // The local end stands either way: this ledger stops receiving.
+      revoked = false
       ctx.log.warn('spend disconnect at Connect failed; ending locally', {
         connectionId: connection.id,
         code: err instanceof SpendConnectError ? err.code : 'unknown',
       })
       warnings.push({
         code: 'SPEND_DISCONNECT_REMOTE_FAILED',
-        message_sv: 'Kopplingen är avslutad här, men Accounted Connect kunde inte nås. Inga fler utgifter tas emot.',
-        message_en: 'The connection is ended here, but Accounted Connect could not be reached. No more expenses are received.',
+        message_sv: 'Kopplingen är avslutad här, men Accounted Connect kunde inte nås. Inga fler utgifter tas emot, och avslutet hos plattformen görs om automatiskt.',
+        message_en: 'The connection is ended here, but Accounted Connect could not be reached. No more expenses are received, and the end at the platform is retried automatically.',
       })
     }
+  }
+  if (connection.status === 'disconnected') {
+    // Ended before: only the revocation at Connect was still owed.
+    if (handle && revoked) {
+      const { error: clearError } = await admin()
+        .from('spend_connections')
+        .update({ connection_handle: null })
+        .eq('id', connection.id)
+        .eq('company_id', ctx.companyId)
+        .eq('status', 'disconnected')
+      if (clearError) ctx.log.error('spend handle clear after a repeated disconnect failed', clearError, { connectionId: connection.id })
+    }
+    return { ok: true, data: { connection_id: connection.id, status: 'disconnected' }, ...(warnings.length ? { warnings } : {}) }
   }
   const { error } = await admin()
     .from('spend_connections')
     .update({
       status: 'disconnected',
-      connection_handle: null,
+      connection_handle: revoked ? null : handle,
       pending_state_sha256: null,
       pending_expires_at: null,
       pending_return_origin: null,
@@ -464,6 +522,69 @@ export async function disconnectSpendConnection(
   return { ok: true, data: { connection_id: connection.id, status: 'disconnected' }, ...(warnings.length ? { warnings } : {}) }
 }
 
+/** How many owed revocations one cron run retries. */
+const REVOCATION_RETRY_BATCH = 20
+
+/** Answers about the installation itself (no key, a key without the scope): no handle can be ended until a person acts. */
+const INSTALLATION_CODES = new Set([SPEND_CONNECT_UNCONFIGURED, 'CONNECTOR_SCOPE_MISSING', 'CONNECTOR_KEY_INVALID', 'CONNECTOR_KEY_MISSING', 'CONNECTOR_KEY_SUSPENDED'])
+
+/**
+ * Ended connections whose end at Connect is still owed (Connect could not be
+ * reached when a person disconnected): end them there now and clear the
+ * handle. Run by the spend cron, each row only before `deadlineMs`. A
+ * transient failure stays owed for the next run; a refusal about that one
+ * handle (Connect or the provider no longer holds it, or will never end it)
+ * clears it, so it cannot hold the queue; one about the installation stops
+ * the run.
+ */
+export async function retryOwedSpendRevocations(log: Logger, options: { deadlineMs?: number } = {}): Promise<{ revoked: number; failed: number }> {
+  const client = admin()
+  const { data, error } = await client
+    .from('spend_connections')
+    .select('id, company_id, connection_handle')
+    .eq('status', 'disconnected')
+    .not('connection_handle', 'is', null)
+    .order('ended_at', { ascending: true })
+    .limit(REVOCATION_RETRY_BATCH)
+  if (error) throw new Error(`spend owed revocations read failed: ${error.message}`)
+  let revoked = 0
+  let failed = 0
+  for (const row of (data ?? []) as Array<{ id: string; company_id: string; connection_handle: string }>) {
+    if (options.deadlineMs !== undefined && Date.now() >= options.deadlineMs) break
+    try {
+      await disconnectAtConnect(row.company_id, row.connection_handle, connectDeps)
+    } catch (err) {
+      const code = err instanceof SpendConnectError ? err.code : 'unknown'
+      if (err instanceof SpendConnectError && INSTALLATION_CODES.has(err.code)) {
+        failed += 1
+        log.warn('spend owed revocations stopped: Connect refuses this installation', { connectionId: row.id, code })
+        break
+      }
+      if (!(err instanceof SpendConnectError) || err.retryable) {
+        failed += 1
+        log.warn('spend owed revocation at Connect failed; retried next run', { connectionId: row.id, code })
+        continue
+      }
+      // Refused for this handle for good: nothing more can be ended through it.
+      if (err.code !== 'CONNECTOR_CONNECTION_NOT_OWNED') {
+        log.error('spend owed revocation refused by Connect; the handle is dropped', err, { connectionId: row.id, code })
+      }
+    }
+    const { error: clearError } = await client
+      .from('spend_connections')
+      .update({ connection_handle: null })
+      .eq('id', row.id)
+      .eq('status', 'disconnected')
+      .eq('connection_handle', row.connection_handle)
+    if (clearError) log.error('spend handle clear after a revocation failed', clearError, { connectionId: row.id })
+    revoked += 1
+  }
+  return { revoked, failed }
+}
+
+/** A save that lost a race with another write to the row reads it again and re-applies its change, at most this often. */
+const SETTINGS_WRITE_ATTEMPTS = 3
+
 export async function updateSpendSettings(
   ctx: OperationContext,
   input: { connection_id: string; settings: SpendSettingsPatch },
@@ -471,33 +592,61 @@ export async function updateSpendSettings(
 ): Promise<OperationOutcome<{ connection_id: string; settings: SpendSettings; reevaluated_items: number }>> {
   const patch = spendSettingsPatchSchema.safeParse(input.settings)
   if (!patch.success) return { ok: false, code: 'VALIDATION_ERROR', details: { issues: patch.error.issues.slice(0, 5) } }
-  const { data: row } = await ctx.supabase
-    .from('spend_connections')
-    .select('id, company_id, provider_name, settings, status')
-    .eq('id', input.connection_id)
-    .eq('company_id', ctx.companyId)
-    .maybeSingle()
-  if (!row) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
-  const connection = row as Pick<SpendConnectionRow, 'id' | 'company_id' | 'provider_name' | 'settings' | 'status'>
-  const next = applySpendSettingsPatch(resolveSpendSettings(connection.settings), patch.data)
+  type SettingsRow = Pick<SpendConnectionRow, 'id' | 'company_id' | 'provider_name' | 'settings' | 'status' | 'updated_at'>
+  const read = async (): Promise<SettingsRow | null> => {
+    const { data } = await ctx.supabase
+      .from('spend_connections')
+      .select('id, company_id, provider_name, settings, status, updated_at')
+      .eq('id', input.connection_id)
+      .eq('company_id', ctx.companyId)
+      .maybeSingle()
+    return (data as SettingsRow | null) ?? null
+  }
+  let connection = await read()
+  if (!connection) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
 
   // The chart is the member's to read; only the write needs the server.
   const isBookable = await loadBookableAccounts(ctx.supabase, ctx.companyId)
-  const unknown = [next.wallet_account, next.out_of_pocket_account].filter((a): a is string => typeof a === 'string' && !isBookable(a))
-  if (unknown.length > 0) return { ok: false, code: 'SPEND_SETTINGS_ACCOUNT_UNKNOWN', details: { accounts: unknown } }
-  if (options.dryRun) return { ok: true, dryRun: true, preview: { connection_id: input.connection_id, settings: next } }
+  let client: ReturnType<typeof admin> | null = null
+  let next: SpendSettings
+  for (let attempt = 1; ; attempt += 1) {
+    next = applySpendSettingsPatch(resolveSpendSettings(connection.settings), patch.data)
+    const unknown = [next.wallet_account, next.out_of_pocket_account].filter((a): a is string => typeof a === 'string' && !isBookable(a))
+    if (unknown.length > 0) return { ok: false, code: 'SPEND_SETTINGS_ACCOUNT_UNKNOWN', details: { accounts: unknown } }
+    if (options.dryRun) return { ok: true, dryRun: true, preview: { connection_id: input.connection_id, settings: next } }
 
-  const client = admin()
-  const { error } = await client
-    .from('spend_connections')
-    .update({ settings: next })
-    .eq('id', input.connection_id)
-    .eq('company_id', ctx.companyId)
-  if (error) {
-    ctx.log.error('spend settings update failed', error, { connectionId: input.connection_id })
-    return { ok: false, code: 'SPEND_SETTINGS_FAILED' }
+    // Only over the row as it was read: a save or a sync run that wrote it in
+    // between makes this one read again and apply its own change on top, so
+    // two people saving different accounts both keep their edit.
+    client ??= admin()
+    const { data: written, error } = await client
+      .from('spend_connections')
+      .update({ settings: next })
+      .eq('id', input.connection_id)
+      .eq('company_id', ctx.companyId)
+      .eq('updated_at', connection.updated_at)
+      .select('id')
+    if (error) {
+      ctx.log.error('spend settings update failed', error, { connectionId: input.connection_id })
+      return { ok: false, code: 'SPEND_SETTINGS_FAILED' }
+    }
+    if (written && written.length > 0) break
+    if (attempt >= SETTINGS_WRITE_ATTEMPTS) {
+      ctx.log.error('spend settings update kept losing to other writes', new Error('settings changed while saving'), { connectionId: input.connection_id })
+      return { ok: false, code: 'SPEND_SETTINGS_FAILED' }
+    }
+    connection = await read()
+    if (!connection) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
   }
-  const reevaluated = await reevaluateSpendItems(client, connection, next)
+
+  let reevaluated: number
+  try {
+    reevaluated = await reevaluateSpendItems(client ?? admin(), connection, next)
+  } catch (err) {
+    // The settings stand; saving again re-checks every waiting expense again.
+    ctx.log.error('spend re-evaluation after a settings save failed', err as Error, { connectionId: input.connection_id })
+    return { ok: false, code: 'SPEND_SETTINGS_REEVALUATION_FAILED' }
+  }
   return { ok: true, data: { connection_id: input.connection_id, settings: next, reevaluated_items: reevaluated } }
 }
 
@@ -529,7 +678,9 @@ export async function listSpendItems(
     .range(offset, offset + limit - 1)
   if (input.from) query = query.gte('expense_date', input.from)
   if (input.to) query = query.lte('expense_date', input.to)
-  if (input.status) query = query.eq('status', input.status)
+  // Booked is having a verifikat (normalizeItemSummary), whatever the status column says.
+  if (input.status === 'booked') query = query.not('journal_entry_id', 'is', null)
+  else if (input.status) query = query.eq('status', input.status).is('journal_entry_id', null)
   if (input.connection_id) query = query.eq('connection_id', input.connection_id)
   const { data, error, count } = await query
   if (error) {
@@ -587,11 +738,14 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
     )
     reasons = evaluation.reasons
     if (evaluation.status !== 'rejected') {
-      lines = buildSpendItemEntry(row.expense, {
+      const plan = buildSpendItemEntry(row.expense, {
         settings,
         vatRegistered: company.vatRegistered,
         chart: await fetchChartVatTreatments(client, ctx.companyId),
-      }).lines
+      })
+      lines = plan.lines
+      // Why the verifikat is not built here (representation with Swedish VAT), beside why it waits.
+      reasons = [...reasons, ...plan.problems.filter((problem) => !reasons.some((reason) => reason.code === problem.code))]
     }
   }
   return {

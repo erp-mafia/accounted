@@ -35,6 +35,7 @@ import {
   listAvailableSpendProviders,
   listSpendConnections,
   listSpendItems,
+  retryOwedSpendRevocations,
   setSpendConnectDepsForTesting,
   sha256Hex,
   startSpendConnect,
@@ -217,6 +218,7 @@ function itemRow(overrides: Record<string, unknown> = {}, model: SpendExpenseMod
 beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
+  h.admin.mockImplementation(() => h.db.client)
   h.db = createFakeDb({
     company_settings: [{ company_id: COMPANY, org_number: '556677-8899', is_sandbox: false, vat_registered: true, dimensions_enabled: false }],
     companies: [],
@@ -359,6 +361,20 @@ describe('starting a connection through the consent page', () => {
     expect(await startSpendConnect(ctx(), { provider: 'pleo' })).toEqual({ ok: false, code: 'SPEND_COMPANY_MISMATCH' })
     expect(h.db.tables.spend_connections).toEqual([])
   })
+
+  it('keeps a newer attempt that replaced the row while Connect refused this one', async () => {
+    connectFetch({
+      '/providers': providers,
+      '/authorize': () => {
+        // A second tab started again while this request waited on Connect.
+        h.db.tables.spend_connections[0].pending_state_sha256 = sha256Hex('newer-state-0123456789')
+        return json({ error: 'upstream', code: 'CONNECTOR_SPEND_PROVIDER_ERROR', retryable: true }, 502)
+      },
+    })
+    expect(await startSpendConnect(ctx(), { provider: 'pleo' })).toMatchObject({ ok: false, code: 'SPEND_CONNECT_FAILED' })
+    expect(h.db.tables.spend_connections).toHaveLength(1)
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'connecting', pending_state_sha256: sha256Hex('newer-state-0123456789') })
+  })
 })
 
 describe('finishing the consent round trip', () => {
@@ -412,6 +428,37 @@ describe('finishing the consent round trip', () => {
       ok: false,
       code: 'SPEND_CONNECT_FAILED',
     })
+    // The repeated return got the live handle back: it is never ended at Connect.
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'active', connection_handle: HANDLE })
+  })
+
+  it('releases the grant at Connect when the consent window closed while Connect answered, and stores nothing', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const pending = pendingRow()
+      h.db.tables.spend_connections.push({ ...pending })
+      const fetchImpl = connectFetch({
+        '/complete': () => {
+          vi.setSystemTime(Date.now() + 20 * 60 * 1000)
+          return json(connectionAnswer())
+        },
+        '/disconnect': (_body, headers) => {
+          expect(headers['X-Connector-Connection']).toBe(HANDLE)
+          return json({ disconnected: true })
+        },
+      })
+      expect(await completeSpendConnectReturn(pending as never, { state: STATE, result: RESULT }, log)).toEqual({
+        ok: false,
+        code: 'SPEND_CONNECT_EXPIRED',
+      })
+      expect(fetchImpl.mock.calls.map(([url]) => new URL(url as string).pathname)).toEqual([
+        '/api/connect/spend/complete',
+        '/api/connect/spend/disconnect',
+      ])
+      expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'connecting', connection_handle: null })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('refuses a provider company registered to another organisation number and releases it at Connect', async () => {
@@ -583,7 +630,7 @@ describe('disconnecting', () => {
   })
 
   it('answers an ended connection as ended again without calling Connect', async () => {
-    h.db.tables.spend_connections[0].status = 'disconnected'
+    Object.assign(h.db.tables.spend_connections[0], { status: 'disconnected', connection_handle: null })
     const fetchImpl = connectFetch({})
     expect(await disconnectSpendConnection(ctx(), { connection_id: 'conn-1' })).toEqual({
       ok: true,
@@ -593,7 +640,7 @@ describe('disconnecting', () => {
     expect(h.db.updates).toEqual([])
   })
 
-  it('ends locally with a warning when Connect cannot be reached', async () => {
+  it('ends locally with a warning when Connect cannot be reached, and keeps the handle so the end at Connect can be retried', async () => {
     connectFetch({
       '/disconnect': () => {
         throw new TypeError('fetch failed')
@@ -601,7 +648,16 @@ describe('disconnecting', () => {
     })
     const outcome = await disconnectSpendConnection(ctx(), { connection_id: 'conn-1' })
     expect(outcome).toMatchObject({ ok: true, data: { status: 'disconnected' }, warnings: [{ code: 'SPEND_DISCONNECT_REMOTE_FAILED' }] })
-    expect(h.db.tables.spend_connections[0].status).toBe('disconnected')
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'disconnected', connection_handle: HANDLE })
+
+    // Disconnecting again, with Connect back: the end there is made and the handle cleared.
+    const fetchImpl = connectFetch({ '/disconnect': () => json({ disconnected: true }) })
+    expect(await disconnectSpendConnection(ctx(), { connection_id: 'conn-1' })).toEqual({
+      ok: true,
+      data: { connection_id: 'conn-1', status: 'disconnected' },
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'disconnected', connection_handle: null })
   })
 
   it("previews without calling Connect, and refuses another company's connection", async () => {
@@ -684,6 +740,58 @@ describe('settings', () => {
     expect(h.db.updates).toEqual([])
   })
 
+  it('applies a save that lost to another write again on the fresh row, so both edits stand', async () => {
+    // Another person saves the utlägg account between this save's read and its write.
+    let raced = false
+    h.admin.mockImplementation(() => ({
+      from: (name: string) => {
+        const builder = h.db.client.from(name) as Record<string, (value: unknown) => unknown>
+        if (name !== 'spend_connections' || raced) return builder
+        return {
+          ...builder,
+          update: (value: unknown) => {
+            raced = true
+            Object.assign(h.db.tables.spend_connections[0], {
+              settings: { wallet_account: '1930', out_of_pocket_account: '2893' },
+              updated_at: '2026-10-17T09:30:00Z',
+            })
+            return builder.update(value)
+          },
+        }
+      },
+    }))
+    expect(await updateSpendSettings(ctx(), { connection_id: 'conn-1', settings: { wallet_account: null } })).toMatchObject({
+      ok: true,
+      data: { settings: { wallet_account: null, out_of_pocket_account: '2893' } },
+    })
+    expect(h.db.tables.spend_connections[0].settings).toEqual({ wallet_account: null, out_of_pocket_account: '2893' })
+    expect(h.db.updates.filter((u) => u.table === 'spend_connections').map((u) => u.matched)).toEqual([0, 1])
+  })
+
+  it('says so when the waiting expenses could not be checked again: the settings stand and the same save can be repeated', async () => {
+    const failing: Record<string, unknown> = {}
+    for (const method of ['eq', 'is', 'in', 'select']) failing[method] = () => failing
+    failing.then = (resolve: (value: unknown) => void) => resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    h.admin.mockImplementation(() => ({
+      from: (name: string) => {
+        const builder = h.db.client.from(name) as Record<string, unknown>
+        return name === 'spend_items' ? { ...builder, update: () => failing } : builder
+      },
+    }))
+    expect(await updateSpendSettings(ctx(), { connection_id: 'conn-1', settings: { wallet_account: null } })).toEqual({
+      ok: false,
+      code: 'SPEND_SETTINGS_REEVALUATION_FAILED',
+    })
+    expect(h.db.tables.spend_connections[0].settings).toEqual({ wallet_account: null, out_of_pocket_account: '2820' })
+
+    h.admin.mockImplementation(() => h.db.client)
+    expect(await updateSpendSettings(ctx(), { connection_id: 'conn-1', settings: { wallet_account: null } })).toMatchObject({
+      ok: true,
+      data: { reevaluated_items: 1 },
+    })
+    expect(h.db.tables.spend_items.find((row) => row.id === 'item-review')).toMatchObject({ status: 'ready', reasons: [] })
+  })
+
   it('previews the merged settings on a dry run without the service role, and writes nothing', async () => {
     expect(await updateSpendSettings(ctx(), { connection_id: 'conn-1', settings: { out_of_pocket_account: '2893' } }, { dryRun: true })).toEqual({
       ok: true,
@@ -730,6 +838,18 @@ describe('reads', () => {
       data: { total: 1, items: [{ id: 'item-2', amount: 80.5 }] },
     })
     expect(await listSpendItems(ctx('company-2'), {})).toMatchObject({ ok: true, data: { total: 0, items: [] } })
+  })
+
+  it('counts an expense with a verifikat as booked, also when its status was not written after the commit', async () => {
+    h.db.tables.spend_items.push(
+      itemRow({ status: 'ready', journal_entry_id: 'je-1' }),
+      itemRow({ id: 'item-2', external_id: 'exp-2', status: 'ready' }),
+    )
+    expect(await listSpendItems(ctx(), { status: 'booked' })).toMatchObject({
+      ok: true,
+      data: { total: 1, items: [{ id: 'item-1', status: 'booked' }] },
+    })
+    expect(await listSpendItems(ctx(), { status: 'ready' })).toMatchObject({ ok: true, data: { total: 1, items: [{ id: 'item-2', status: 'ready' }] } })
   })
 
   it('answers an unknown expense as not found, also for another company', async () => {
@@ -782,6 +902,74 @@ describe('reads', () => {
 
     h.db.tables.spend_items[0] = itemRow({ status: 'booked', journal_entry_id: 'je-1' })
     expect(await getSpendItem(ctx(), { item_id: 'item-1' })).toMatchObject({ ok: true, data: { proposal: { lines: [] }, reasons: [] } })
+  })
+
+  it('proposes no verifikat for representation with Swedish VAT on its receipt, and says why', async () => {
+    h.db.tables.spend_connections.push(connectionRow())
+    const lunch = expenseModel({ lines: [{ account: '6071', amount: 125, vat: { code: 'SE12', type: 'standard', rate: 0.12, amount: 13.39 }, dimensions: {}, description: 'Lunch med kund' }] })
+    h.db.tables.spend_items.push(itemRow({ status: 'review' }, lunch))
+    const outcome = await getSpendItem(ctx(), { item_id: 'item-1' })
+    if (!outcome.ok || outcome.dryRun) throw new Error('expected data')
+    expect(outcome.data.proposal.lines).toEqual([])
+    expect(outcome.data.reasons.map((reason) => reason.code)).toEqual(['representation', 'representation_vat'])
+  })
+})
+
+describe('owed revocations', () => {
+  it('ends at Connect the connections disconnected while Connect was unreachable, clears their handles, and keeps a failure for the next run', async () => {
+    h.db.tables.spend_connections.push(
+      connectionRow({ id: 'conn-owed', status: 'disconnected', ended_at: '2026-10-17T10:00:00Z', connection_handle: HANDLE }),
+      connectionRow({ id: 'conn-gone', provider: 'other', status: 'disconnected', ended_at: '2026-10-17T10:01:00Z', connection_handle: 'spd_' + 'g'.repeat(40) }),
+      connectionRow({ id: 'conn-still', provider: 'third', status: 'disconnected', ended_at: '2026-10-17T10:02:00Z', connection_handle: 'spd_' + 's'.repeat(40) }),
+      connectionRow({ id: 'conn-done', provider: 'fourth', status: 'disconnected', ended_at: '2026-10-17T10:03:00Z', connection_handle: null }),
+      connectionRow({ id: 'conn-live', provider: 'fifth' }),
+    )
+    const fetchImpl = connectFetch({
+      '/disconnect': (_body, headers) => {
+        const handle = headers['X-Connector-Connection']
+        if (handle === HANDLE) return json({ disconnected: true })
+        // A handle Connect no longer holds: nothing is left to end there.
+        if (handle === 'spd_' + 'g'.repeat(40)) return json({ error: 'not owned', code: 'CONNECTOR_CONNECTION_NOT_OWNED', retryable: false }, 403)
+        throw new TypeError('fetch failed')
+      },
+    })
+    expect(await retryOwedSpendRevocations(log)).toEqual({ revoked: 2, failed: 1 })
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    const byId = Object.fromEntries(h.db.tables.spend_connections.map((row) => [row.id, row]))
+    expect(byId['conn-owed'].connection_handle).toBeNull()
+    expect(byId['conn-gone'].connection_handle).toBeNull()
+    expect(byId['conn-still'].connection_handle).toBe('spd_' + 's'.repeat(40))
+    expect(byId['conn-live']).toMatchObject({ status: 'active', connection_handle: HANDLE })
+  })
+
+  it('drops a handle Connect refuses to end for good, so it cannot hold the queue, and stops on a refusal of the installation', async () => {
+    const refused = 'spd_' + 'r'.repeat(40)
+    h.db.tables.spend_connections.push(
+      connectionRow({ id: 'conn-refused', status: 'disconnected', ended_at: '2026-10-17T10:00:00Z', connection_handle: refused }),
+      connectionRow({ id: 'conn-next', provider: 'other', status: 'disconnected', ended_at: '2026-10-17T10:01:00Z', connection_handle: HANDLE }),
+    )
+    connectFetch({
+      '/disconnect': (_body, headers) =>
+        headers['X-Connector-Connection'] === refused
+          ? json({ error: 'refused', code: 'CONNECTOR_SPEND_PROVIDER_ERROR', retryable: false }, 409)
+          : json({ disconnected: true }),
+    })
+    expect(await retryOwedSpendRevocations(log)).toEqual({ revoked: 2, failed: 0 })
+    expect(h.db.tables.spend_connections.map((row) => row.connection_handle)).toEqual([null, null])
+
+    h.db.tables.spend_connections.push(
+      connectionRow({ id: 'conn-a', provider: 'a', status: 'disconnected', ended_at: '2026-10-17T11:00:00Z', connection_handle: HANDLE }),
+      connectionRow({ id: 'conn-b', provider: 'b', status: 'disconnected', ended_at: '2026-10-17T11:01:00Z', connection_handle: HANDLE }),
+    )
+    const suspended = connectFetch({ '/disconnect': () => json({ error: 'suspended', code: 'CONNECTOR_KEY_SUSPENDED', retryable: false }, 403) })
+    expect(await retryOwedSpendRevocations(log)).toEqual({ revoked: 0, failed: 1 })
+    expect(suspended).toHaveBeenCalledTimes(1)
+    expect(h.db.tables.spend_connections.slice(2).map((row) => row.connection_handle)).toEqual([HANDLE, HANDLE])
+
+    // Past the cron's deadline nothing is tried.
+    const late = connectFetch({ '/disconnect': () => json({ disconnected: true }) })
+    expect(await retryOwedSpendRevocations(log, { deadlineMs: Date.now() - 1 })).toEqual({ revoked: 0, failed: 0 })
+    expect(late).not.toHaveBeenCalled()
   })
 })
 
