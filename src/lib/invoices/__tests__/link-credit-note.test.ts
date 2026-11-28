@@ -118,12 +118,13 @@ function createWorld(overrides: Partial<World> = {}) {
         return { data: world.accountingMethod ? { accounting_method: world.accountingMethod } : null, error: null }
       }
       if (table === 'invoice_write_offs') return { data: world.writeOffs, error: null }
-      const plain = {
+      const tables: Record<string, Row[] | undefined> = {
         journal_entries: world.entries,
         invoice_payments: world.payments,
         supplier_invoice_payments: world.supplierPayments,
         fiscal_periods: world.periods,
-      }[table]
+      }
+      const plain = tables[table]
       if (plain) {
         const hit = plain.filter((row) => matches(row, filters))
         return { data: single ? (hit[0] ?? null) : hit, error: null }
@@ -667,6 +668,15 @@ describe('linkCreditNoteToInvoice: a credit already booked by its refund (kontan
       expect(await run(false, VOUCHER_ID)).toEqual({ ok: false, code: 'INVOICE_CREDIT_LINK_RACE' })
       expect(mocks.removeInvoicePaymentRow).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, 'payment-row-1')
       expect(row(CREDIT_ID)).toMatchObject({ credited_invoice_id: null, status: 'draft', journal_entry_id: null, paid_amount: 0, paid_at: null })
+    })
+
+    it('a refund row that cannot be removed keeps the credit note settled by it', async () => {
+      mocks.removeInvoicePaymentRow.mockResolvedValueOnce(false)
+      const { run, row } = refundWorld({}, {}, {
+        beforeUpdate: { 2: (world) => Object.assign(world.invoices[0], { status: 'cancelled' }) },
+      })
+      expect(await run(false, VOUCHER_ID)).toEqual({ ok: false, code: 'INVOICE_CREDIT_LINK_RACE' })
+      expect(row(CREDIT_ID)).toMatchObject({ credited_invoice_id: INVOICE_ID, status: 'sent', journal_entry_id: VOUCHER_ID, paid_amount: -12500 })
     })
   })
 })

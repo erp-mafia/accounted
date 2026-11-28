@@ -3259,12 +3259,12 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_NOTE_NOT_ISSUABLE: {
     httpStatus: 400,
     message_sv:
-      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Ta bort utkastet och kreditera originalfakturan.',
+      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Finns krediten inte i bokföringen än: ta bort utkastet och kreditera originalfakturan. Finns den redan där krediteras originalet inte igen, för då bokförs krediten två gånger.',
     message_en:
-      'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. Delete the draft and credit the original invoice.',
+      'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. If the credit is not in the books yet, delete the draft and credit the original invoice. If it already is, do not credit the original again: that books the credit twice.',
     remediation: {
       description:
-        'Only for a credit that is not in the books yet. A credit note imported with books that already hold the credit is linked instead, never credited again (that books a second reversal): POST /invoices/{id}/link-credit-note (gnubok_link_credit_note_to_invoice), with journal_entry_id when, under kontantmetoden, a posted verifikat already refunded the credit of a paid invoice.',
+        'Delete and credit only for a credit that is not in the books yet; a credit already in the books is never credited again (that books a second reversal). Under kontantmetoden it is linked instead: POST /invoices/{id}/link-credit-note (gnubok_link_credit_note_to_invoice), with journal_entry_id when a posted verifikat already refunded the credit of a paid invoice. Under faktureringsmetoden the link refuses it (accrual_method) and there is no other door: leave the draft and ask the user to contact support.',
     },
   },
   INVOICE_SEND_CREDIT_NOTE_DRAFT: {

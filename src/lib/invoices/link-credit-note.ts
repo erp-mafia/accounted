@@ -446,8 +446,11 @@ export async function linkCreditNoteToInvoice(params: {
   const flipped = await markOriginalInvoiceCredited(supabase, companyId, invoiceId)
   if (!flipped.moved) {
     // The original changed since it was read (paid, credited, cancelled).
-    await removeInvoicePaymentRow(supabase, companyId, paymentRowId)
-    await undoLink()
+    // The link is undone only once the refund row is gone: a row that
+    // survives keeps the credit note settled by it, so the two still agree
+    // and nothing reads the credit note as unbooked (removeInvoicePaymentRow
+    // logs the stranded row for an operator).
+    if (await removeInvoicePaymentRow(supabase, companyId, paymentRowId)) await undoLink()
     if (flipped.error) return dbFailure(flipped.error)
     return { ok: false, code: 'INVOICE_CREDIT_LINK_RACE' }
   }
