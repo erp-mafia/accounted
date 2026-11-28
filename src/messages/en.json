@@ -14,7 +14,6 @@
     "back_home": "Back to To do",
     "sort_by": "Sort by {column}",
     "undo": "Undo",
-    "active_company": "Active company",
     "open_in_new_tab": "Open in new tab",
     "update_available": "A new version is available.",
     "reload": "Reload",
@@ -22529,8 +22528,8 @@
     "empty_all_closed": "Accruals are made once the fiscal year has ended. Every fiscal year already has its closing or is closed."
   },
   "invoice_send_order": {
-    "ways_label": "Ways",
-    "ways_help": "When you create an invoice, the first way in this order that the customer has details for is chosen: e-invoice for a company or association with an organisation number, Kivra or Billo for a customer with a personal or organisation number, otherwise email. A customer with its own way (Sent as) gets that one first. On the invoice you can always pick another way.",
+    "ways_label": "Sent as",
+    "ways_help": "When you create an invoice, the first way in this order that the customer has details for is chosen: e-invoice for a company or association with an organisation number, Kivra or Billo for a customer with a personal or organisation number, otherwise email. A way picked on the customer (Sent as) goes first. On the invoice you can always pick another.",
     "way_peppol": "E-invoice",
     "way_email": "Email",
     "line_peppol": "Straight into the customer's system",
