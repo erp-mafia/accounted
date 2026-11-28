@@ -11,31 +11,23 @@ import type { SkvPhase } from '@/lib/onboarding-books/reducer'
  * stroke travels around it, then a small check badge appears at its lower
  * right. Nothing else moves. Every phase is a class on the svg.
  *
- * With `idle` the chip and its mark already stand before anything is signed
- * (the open and leaving phases), so the step has its mark from the start and
- * the same chip carries the ring and the badge later. `mark="tax"` draws the
- * app's own mark for its tax pages (the percent badge) on the chip. `compact`
- * drops the room the hold line takes under the chip: the caller then says the
- * hold text itself.
+ * `mark="tax"` draws the app's own mark for its tax pages (the percent
+ * badge) on the chip.
  */
 export function SkvHandshake({
   phase,
   holdText,
   mark = 'authority',
-  idle = false,
-  compact = false,
 }: {
   phase: SkvPhase
   holdText: string
   leftLabel?: string
   rightLabel?: string
   mark?: 'authority' | 'tax'
-  idle?: boolean
-  compact?: boolean
 }) {
-  const cls = phase === 'away' ? 'is-away' : phase === 'back' ? 'is-back' : phase === 'done' ? 'is-back is-done' : idle ? 'is-idle' : ''
+  const cls = phase === 'away' ? 'is-away' : phase === 'back' ? 'is-back' : phase === 'done' ? 'is-back is-done' : ''
   return (
-    <div className={`skv-stage${compact ? ' is-compact' : ''}`}>
+    <div className="skv-stage">
       <svg className={`stamp ${cls}`} viewBox="0 0 240 200" width="240" height="200" aria-hidden="true">
         <circle className="wait" cx="120" cy="88" r="56" />
         <circle className="chip" cx="120" cy="88" r="44" />

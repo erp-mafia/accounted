@@ -224,12 +224,9 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
 
   return (
     <div className="jny-qstep">
-      {/* The sources arrangement: the mark stands over the title from the start, and the same chip carries the ring and the badge. */}
-      {sourcesFlow ? <SkvHandshake phase={phase} holdText="" mark="tax" idle compact /> : null}
       <h1 className="jny-qtitle">
         <InkText text={phase === 'done' ? t('skv_title_done') : t('skv_title')} />
       </h1>
-      {sourcesFlow && phase === 'away' ? <p className="jny-qsub">{holdText}</p> : null}
       {open ? (
         <div className={`skv-body${bodyCls}`}>
           {/* The sources arrangement says nothing under the title where Accounted is appointed: the button is the step. */}
@@ -259,10 +256,12 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
           )}
         </div>
       ) : null}
-      {!sourcesFlow && (phase === 'away' || phase === 'back' || phase === 'done') ? (
+      {/* No mark while the step waits for its button: the stamp stands only while the user is away and once they are back. */}
+      {phase === 'away' || phase === 'back' || phase === 'done' ? (
         <SkvHandshake
           phase={phase}
           holdText={holdText}
+          mark={sourcesFlow ? 'tax' : 'authority'}
           leftLabel={appName}
           rightLabel={t('station_skv')}
         />
