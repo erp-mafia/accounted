@@ -12767,7 +12767,9 @@ export const tools: McpTool[] = [
     keywords: ['skicka faktura', 'kundfaktura', 'e-faktura', 'mejla faktura', 'bifoga underlag', 'bilaga', 'kivra', 'billo', 'digital brevlåda'],
     title: 'Send Invoice',
     // Wire bytes are frozen (payload-size.bench): channel is bare, named in the description.
-    description: "Stage emailing the invoice PDF (needs customer email) or sending it to the customer's Kivra/Billo mailbox (channel).",
+    // The last sentence is the isEditableInvoiceDraft rule, said before the
+    // send so the user does not learn it from gnubok_update_invoice's refusal.
+    description: "Stage emailing the invoice PDF (needs customer email) or sending it to the customer's Kivra/Billo mailbox (channel). Tell the user before approval that a sent invoice (not a quote) is final: a change then takes gnubok_credit_invoice and a new invoice.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
