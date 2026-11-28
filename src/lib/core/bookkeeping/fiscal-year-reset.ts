@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@/lib/logger'
 import { rpcClientForBulkDelete } from '@/lib/supabase/bulk-delete-client'
 import type { FiscalYearResetEligibility, FiscalYearResetRpcResult } from '@/types'
+
+const log = createLogger('fiscal-year-reset')
 
 /**
  * Fiscal-year reset (issue #1883): guarded hard-delete of ALL vouchers in one
@@ -41,6 +44,7 @@ export async function getFiscalYearResetEligibility(
   })
 
   if (error) {
+    log.error('reset eligibility RPC failed', error, { companyId, periodId })
     return { ok: false, code: 'FISCAL_YEAR_RESET_FAILED' }
   }
 
@@ -85,6 +89,7 @@ export async function resetFiscalYear(
   })
 
   if (error) {
+    log.error('reset RPC failed', error, { companyId, periodId })
     return { ok: false, code: 'FISCAL_YEAR_RESET_FAILED' }
   }
 
