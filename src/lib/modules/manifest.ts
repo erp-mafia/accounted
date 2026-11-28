@@ -250,6 +250,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       // Bokföring package like the other reports.
       'cash-forecast',
       'cash-forecast-rows',
+      // Riksbanken's rate for a currency and day (lib/currency, shared): the
+      // rate the books translate foreign amounts at, read on its own.
+      'exchange-rates',
     ],
     v1Segments: [
       'journal-entries',
@@ -315,7 +318,11 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Customer invoices from draft to paid or credited, quotes and sales orders, the customer and article registers, and Peppol e-invoicing.',
     dependsOn: [],
     layer: 'process',
-    uses: ['payments', 'transactions', 'vat'],
+    // webshop: a kontantfaktura may be paid to an account a webshop store
+    // books a payment method to, and one made from an order defaults to it
+    // (lib/invoices/paid-at-issue.ts, paid-at-issue-accounts.ts). Code only:
+    // a company without webshop stores pays it to 19xx or 1686.
+    uses: ['payments', 'transactions', 'vat', 'webshop'],
     libFolders: ['invoices', 'customers', 'articles', 'sales-orders', 'customer-loss'],
     operationPrefixes: ['invoices', 'peppol', 'customers'],
     v1Segments: ['invoices', 'customers', 'articles', 'peppol', 'setoffs'],
@@ -628,8 +635,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     uses: [],
     // vendor-logos: each counterpart's own icon, fetched once per domain from its website.
     libFolders: ['parties', 'company-lookup', 'vendor-logos'],
-    operationPrefixes: [],
-    v1Segments: [],
+    // company-lookup: the public register by organisationsnummer (lib/company-lookup/registry-lookup.ts).
+    operationPrefixes: ['company-lookup'],
+    v1Segments: ['company-lookup'],
     jurisdictions: SE,
   },
   {

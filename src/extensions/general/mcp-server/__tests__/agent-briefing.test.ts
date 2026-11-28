@@ -488,6 +488,9 @@ describe('gnubok_get_agent_briefing tool', () => {
       "A note about one purchase or verifikat (who took part, what a receipt was for) goes on that verifikat with gnubok_set_voucher_note or in the booking's description, not here."
     expect(result.where_to_find[0]).toMatch(/^memory: /)
     expect(result.where_to_find[0]).toContain(purchaseNotePlace)
+    // Where a person sees these facts in the app, and that arkiv.facts is another list.
+    expect(result.where_to_find[0]).toContain('/wiki?view=memory')
+    expect(result.where_to_find[0]).toContain('arkiv.facts')
     expect(tools.find((t) => t.name === 'gnubok_remember_fact')!.description).toContain(purchaseNotePlace)
     expect(result.memory_truncated).toBeUndefined()
   })
@@ -811,6 +814,26 @@ describe('capabilities digest', () => {
       ),
     }
   }
+
+  // In the Bolaget rollout unless a test says otherwise, so each digest
+  // below shows only what its test is about.
+  beforeEach(() => {
+    vi.stubEnv('BOLAGET_COMPANY_IDS', COMPANY)
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('names Avtal och åtaganden under year-end when the rollout does not name the company', async () => {
+    vi.stubEnv('BOLAGET_COMPANY_IDS', '')
+    const supabase = withCapabilityReads({ entityType: 'aktiebolag', paysSalaries: null, grants: ALL_GRANTS })
+    const result = (await tool().execute({}, COMPANY, 'user-1', supabase as never, { type: 'api_key' })) as {
+      capabilities?: unknown
+    }
+    expect(result.capabilities).toEqual([
+      { id: 'year-end', status: 'active', reasons: [], parts: [{ id: 'commitments', status: 'off', reasons: ['switched_on_per_company'] }] },
+    ])
+  })
 
   it('lists only the modules that are not active, as id, status and reasons', async () => {
     const supabase = withCapabilityReads({

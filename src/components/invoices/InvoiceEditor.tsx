@@ -3,7 +3,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { Fragment, useState, useEffect, useRef, useMemo, useId } from 'react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { createClient } from '@/lib/supabase/client'
@@ -176,7 +176,7 @@ import {
   type PeppolSending,
 } from '@/lib/invoices/editor/channel'
 import { fetchPeppolSending } from '@/lib/invoices/editor/peppol-sending'
-import { parseSendOrder } from '@/lib/invoices/send-order'
+import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 import { countTextRowsLeftOutOfPeppol } from '@/lib/invoices/peppol-lines'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES, fetchActiveSendingProviders } from '@/lib/digital-mailboxes/sending-status'
 import {
@@ -383,6 +383,10 @@ type ConfirmIntent = Extract<EditorIntent, { kind: 'send' } | { kind: 'create' }
 // The one VAT treatment the editor states for the invoice itself (crm#1007):
 // omvänd betalningsskyldighet for construction services (ML 16 kap. 13 §).
 const DOMESTIC_REVERSE_CHARGE: InvoiceVatOverride = { vat_treatment: 'reverse_charge_domestic', delivery_country: null }
+// The treatment a räntefaktura draft carries (Skapa räntefaktura on the
+// Dröjsmålsränta page): no Swedish VAT, lines on 8313. The editor never sets
+// it; a draft that has it keeps it, and the server keeps it on every save.
+const OUTSIDE_SCOPE = { vat_treatment: 'outside_scope', delivery_country: null } as const
 
 export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'create' }) {
   // Edit mode pre-fills the form from an existing draft and saves via PATCH.
@@ -737,6 +741,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // statement about this invoice, ticked by hand, never derived from the
   // customer. A draft that states it, or a copy of one, starts ticked.
   const storedDomesticReverseCharge = initial?.vat_treatment_override === 'reverse_charge_domestic'
+  // A räntefaktura draft: its treatment and its lines are the server's
+  // (outside_scope, 8313), so the rules, the rates and the preview read it.
+  const storedOutsideScope = initial?.vat_treatment_override === 'outside_scope'
   const [domesticReverseCharge, setDomesticReverseCharge] = useState<boolean>(
     storedDomesticReverseCharge || copyInitial?.domestic_reverse_charge === true,
   )
@@ -817,7 +824,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)
   // Active balance-sheet, revenue and interest-income accounts (PH 246) for
   // the optional per-line posting override, plus which rows show that picker.
-  const { accounts: activeAccounts } = useAccounts()
+  const { accounts: activeAccounts, isLoading: accountsLoading } = useAccounts()
   const paymentLedger = usePaymentBankLedger()
   const postingAccounts = useMemo(
     () => activeAccounts.filter((account) => isInvoiceLinePostingAccount(account.account_number)),
@@ -1090,6 +1097,32 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       cancelled = true
     }
   }, [isInvoicer])
+  // Kontantfaktura (crm#2323, crm#2324): the store payment-method accounts it
+  // may also be paid to, and the account the webshop order this draft was
+  // made from books its payment method to (the confirm's default). Read
+  // once; a failed read offers 19xx and 1686 only, the rule without them.
+  const paidAtIssueInvoiceId = isEditMode ? initial?.id ?? null : null
+  const [paidAtIssueAccounts, setPaidAtIssueAccounts] = useState<{
+    provider_accounts: string[]
+    order_account: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (isInvoicer) return
+    let cancelled = false
+    const query = paidAtIssueInvoiceId ? `?invoice_id=${encodeURIComponent(paidAtIssueInvoiceId)}` : ''
+    fetch(`/api/invoices/paid-at-issue-accounts${query}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return
+        setPaidAtIssueAccounts(json?.data ?? { provider_accounts: [], order_account: null })
+      })
+      .catch(() => {
+        if (!cancelled) setPaidAtIssueAccounts({ provider_accounts: [], order_account: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isInvoicer, paidAtIssueInvoiceId])
   // The digital mailboxes this company sends through (Kivra, Billo), read
   // once: the caret menu offers one only where its send can go. A failed
   // read offers none; email stays the channel.
@@ -1759,7 +1792,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         if (!isSwedishBusiness) setDomesticReverseCharge(false)
         const nextPlan = resolveLineVatRates(
           customer,
-          isSwedishBusiness && domesticReverseChargeArmedRef.current ? DOMESTIC_REVERSE_CHARGE : null,
+          storedOutsideScope
+            ? OUTSIDE_SCOPE
+            : isSwedishBusiness && domesticReverseChargeArmedRef.current ? DOMESTIC_REVERSE_CHARGE : null,
         )
         const nextDefaultRate = nextPlan.defaultRate
         if (didInitialCustomerSync.current) {
@@ -1862,7 +1897,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       prefilledMarkingRef.current = markingPlan.prefilled
       if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
     }
-  }, [watchCustomerId, customers, setValue, getValues, mode])
+  }, [watchCustomerId, customers, setValue, getValues, mode, storedOutsideScope])
 
   // One-click VIES check from the draft (#2749). /api/vat/validate has
   // already stamped the customer row; mirror it on the local copy so the
@@ -1966,8 +2001,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // as the server would book them, and the checkbox says what is missing.
   domesticReverseChargeArmedRef.current =
     domesticReverseCharge && vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+  // A räntefaktura draft keeps its own treatment: no checkbox can restate it.
+  const outsideScopeOn = storedOutsideScope && vatRegistered && mode !== 'self_billed'
+  const outsideScopeRules = outsideScopeOn && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, OUTSIDE_SCOPE) : null
   const domesticReverseChargeAvailable = selectedCustomer?.customer_type === 'swedish_business' &&
-    vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+    vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note' && !storedOutsideScope
   const domesticReverseChargeOn = domesticReverseCharge && domesticReverseChargeAvailable
   const domesticReverseChargeRules =
     domesticReverseChargeOn && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, DOMESTIC_REVERSE_CHARGE) : null
@@ -1981,17 +2019,22 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     stored: storedDomesticReverseCharge,
   })
 
-  const vatRules = domesticReverseChargeRules?.ok
-    ? domesticReverseChargeRules.rules
-    : selectedCustomer
-      ? getVatRules(selectedCustomer.customer_type, selectedCustomer.vat_number_validated, selectedCustomer.country)
-      : null
+  const vatRules = outsideScopeRules?.ok
+    ? outsideScopeRules.rules
+    : domesticReverseChargeRules?.ok
+      ? domesticReverseChargeRules.rules
+      : selectedCustomer
+        ? getVatRules(selectedCustomer.customer_type, selectedCustomer.vat_number_validated, selectedCustomer.country)
+        : null
 
   // Rendered options and the default are deliberately two different sets:
   // `options` is what may LAWFULLY appear on a line (getPermittedVatRates),
   // `defaultRates` / `defaultRate` is what the form OFFERS by itself
   // (getAvailableVatRates). See components/invoices/line-vat-rates.ts.
-  const vatRatePlan = resolveLineVatRates(selectedCustomer, domesticReverseChargeOn ? DOMESTIC_REVERSE_CHARGE : null)
+  const vatRatePlan = resolveLineVatRates(
+    selectedCustomer,
+    outsideScopeOn ? OUTSIDE_SCOPE : domesticReverseChargeOn ? DOMESTIC_REVERSE_CHARGE : null,
+  )
 
   // Ticking moves every priced line to 0 % (the only lawful rate under
   // omvänd betalningsskyldighet); unticking moves them back to the
@@ -2062,8 +2105,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // draft page, the MCP approval card and the API responses carry. Empty
   // when there is nothing to explain. Swedish VAT to an EU customer whose
   // reverse charge is blocked needs an explicit confirm before creation.
+  // A räntefaktura's treatment is its own, not the customer's: nothing to explain.
   const vatWarnings =
-    selectedCustomer && vatRegistered ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
+    selectedCustomer && vatRegistered && !outsideScopeOn ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
   const needsSwedishVatAcknowledgement = requiresSwedishVatAcknowledgement(vatWarnings, effectiveLineVatRates)
   // A non-momsregistrerad company never charges VAT: hide the Moms column and
   // book every line momsfritt. `vatRegistered` is the single switch the whole
@@ -2501,9 +2545,19 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   async function prepareConfirm(data: FormData, intent: ConfirmIntent) {
     // A send books on the invoice date: one in a locked or closed period is
     // refused by the database, so the date is the thing to fix first (the
-    // status line says why). A kontantfaktura books its payment on that date.
+    // status line says why). A kontantfaktura books its payment on that date
+    // in either method, so it meets the lock even where a send does not; the
+    // status line does not name that lock, so the toast does.
     const issues = intent.kind === 'send' || intent.kind === 'issue_paid'
-    if (issues && dateLock && data.document_type === 'invoice') {
+    const lock = intent.kind === 'issue_paid' ? paidDateLock : dateLock
+    if (issues && lock && data.document_type === 'invoice') {
+      if (!dateLock) {
+        toast({
+          title: tShell('issue_paid_blocked_title'),
+          description: tForm(`date_lock_${lock}`),
+          variant: 'destructive',
+        })
+      }
       focusSettingsField('invoice_date')
       return
     }
@@ -3199,8 +3253,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     }),
   }
   const channelOptions = resolveChannelOptions(channelContext)
-  // The company's saved send order picks the default channel; none saved = today's default.
-  const channel = resolveEffectiveChannel(channelChoice, channelContext, parseSendOrder(companySettings?.invoice_send_order))
+  // The customer's own way (Skickas som), then the company's saved send order,
+  // picks the default channel; neither set = today's default.
+  const channel = resolveEffectiveChannel(
+    channelChoice,
+    channelContext,
+    sendOrderForCustomer(selectedCustomer?.invoice_send_way, companySettings?.invoice_send_order),
+  )
   // The Mejl tab is off, with the reason, whenever this send emails nothing.
   const emailTabBlock = emailPreviewBlock(channel, channelOptions)
   const emailDisabledReason =
@@ -3237,7 +3296,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         oreRounding,
         defaultDims,
         invoiceNumber: printedNumber ?? null,
-        vatStatement: domesticReverseChargeRules?.ok ? vatStatement : undefined,
+        vatStatement: outsideScopeOn ? OUTSIDE_SCOPE : domesticReverseChargeRules?.ok ? vatStatement : undefined,
+        lateInterestInvoice: initial?.is_late_interest_invoice === true,
       })
   const previewBody = previewRequest ? JSON.stringify(previewRequest) : null
   const emailRequestBody = previewRequest
@@ -3262,14 +3322,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const documentLanguage: DocumentLanguage = documentLanguageOf(selectedCustomer)
   // The invoice date against the lock date and the fiscal periods, only where
   // sending books on it (a faktura under faktureringsmetoden).
-  const dateLock =
-    !isSelfBilled && booksOnIssue
-      ? invoiceDateLock({
-          date: watchInvoiceDate,
-          lockedThrough: companySettings?.bookkeeping_locked_through,
-          periods: fiscalPeriods,
-        })
-      : null
+  // A kontantfaktura books its cash verifikat on the invoice date in either
+  // accounting method (lib/invoices/paid-at-issue.ts), so its date meets the
+  // locks even where a sent invoice books nothing at issue (kontantmetoden,
+  // deferred booking): paidDateLock. dateLock is the lock a send meets.
+  const paidDateLock = !isSelfBilled
+    ? invoiceDateLock({
+        date: watchInvoiceDate,
+        lockedThrough: companySettings?.bookkeeping_locked_through,
+        periods: fiscalPeriods,
+      })
+    : null
+  const dateLock = booksOnIssue ? paidDateLock : null
   // The same date against the filed momsdeklarationer: an open date in a
   // filed period books, and the declaration then needs correcting. Said
   // beside the date, where it can still be changed.
@@ -3624,19 +3688,42 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  // ?intent=issue_paid: Skapa kontantfaktura on Ordrar (crm#2322) lands on
+  // the draft with the kontantfaktura confirm open, once what the confirm
+  // reads has loaded (the company, the customer, the accounts). The flag
+  // leaves the URL first, so a reload does not open it again. Opening it is
+  // the whole step: nothing is issued until the user confirms.
+  const searchParams = useSearchParams()
+  const arrivesToIssuePaid = isEditMode && searchParams.get('intent') === 'issue_paid'
+  const arrivalIntentDone = useRef(false)
+  const readyToIssuePaid =
+    companySettings !== null && selectedCustomer !== null && !accountsLoading && paidAtIssueAccounts !== null
+  useEffect(() => {
+    if (!arrivesToIssuePaid || arrivalIntentDone.current || !readyToIssuePaid) return
+    arrivalIntentDone.current = true
+    router.replace(pathname, { scroll: false })
+    requestIntentRef.current({ kind: 'issue_paid' })
+  }, [arrivesToIssuePaid, readyToIssuePaid, router, pathname])
+
   // ===== Confirm dialog ====================================================
   const confirmData = pendingData
   const confirmDocType = confirmData?.document_type ?? watchDocumentType
-  // Kontantfaktura (crm#1281): issued paid at once to a 19xx account active
-  // in the chart (kassa, bank, Swish). The default is the account the invoice
-  // asks to be paid to, else the primary bank account. The receipt is mailed when email can go.
+  // Kontantfaktura (crm#1281): issued paid at once to an account active in
+  // the chart that the rule allows (19xx, 1686 or a store payment-method
+  // account, crm#2324). The default is the account the webshop order this
+  // draft came from books its payment method to (crm#2323), else the
+  // account the invoice asks to be paid to, else the primary bank account.
+  // The receipt is mailed when email can go.
   const isPaidConfirm = confirmIntent?.kind === 'issue_paid'
-  const paidAccountOptions = activeAccounts.filter((account) => isPaidAtIssueAccount(account.account_number))
+  const paidProviderAccounts = paidAtIssueAccounts?.provider_accounts ?? []
+  const paidAccountOptions = activeAccounts.filter((account) =>
+    isPaidAtIssueAccount(account.account_number, paidProviderAccounts),
+  )
   const payeeLedgerAccount = (
     watchPayeeAccount ? payeeState?.accounts.find((account) => account.id === watchPayeeAccount) : defaultPayee
   )?.ledger_account
   const defaultPaidAccount =
-    [payeeLedgerAccount, paymentLedger].find(
+    [paidAtIssueAccounts?.order_account, payeeLedgerAccount, paymentLedger].find(
       (candidate) => candidate && paidAccountOptions.some((option) => option.account_number === candidate),
     ) ??
     paidAccountOptions[0]?.account_number ??
@@ -3835,7 +3922,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     (partiesUnknown || partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing')
   const confirmDisabled =
     !canWrite ||
-    (isPaidConfirm && !isPaidAtIssueAccount(paidAccount)) ||
+    (isPaidConfirm && !isPaidAtIssueAccount(paidAccount, paidProviderAccounts)) ||
     (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) ||
     partiesRefuseConfirm ||
     (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)
@@ -5586,7 +5673,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                   lang: documentLanguage,
                   showOcr: companySettings?.invoice_show_ocr ?? true,
                 })}
-                terms={paymentTermsTexts(companySettings, documentLanguage)}
+                terms={paymentTermsTexts(companySettings, documentLanguage, {
+                  lateInterestInvoice: initial?.is_late_interest_invoice === true,
+                })}
                 canEditCompany={isCompanyAdmin && canWrite}
                 addForm={
                   addingPayee ? (
