@@ -182,15 +182,27 @@ describe('skatteverket /authorize: connector mode', () => {
     expect(mockCreateFlow).not.toHaveBeenCalled()
   })
 
-  it('sends a page that started the flow back with the reason when the key covers no more companies', async () => {
+  it('tells the tab opener the reason when the key covers no more companies, else sends the page back with it', async () => {
     mockStartAuth.mockRejectedValueOnce(companyLimit())
     const res = await authorizeRoute().handler(
       new Request('https://instans.example.se/api/extensions/ext/skatteverket/authorize?return_to=%2Fsettings%2Fskatteverket'),
       ctx,
     )
 
-    expect(res.status).toBe(307)
-    const location = new URL(res.headers.get('location') as string)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-security-policy')).toMatch(/script-src 'nonce-/)
+    const html = await (res as Response).text()
+    // The connect panels wait for this message (or the tab closing) to show
+    // the reason and enable Connect again.
+    expect(html).toContain(
+      `postMessage({ type: 'skatteverket-oauth-error', reason: "Connector-nyckeln räcker inte till fler bolag.`,
+    )
+    expect(html).toContain(`}, "https://instans.example.se");`)
+    // The message reaches its own origin for certain: the tab keeps the reason on screen.
+    expect(html).not.toContain('window.close()')
+    // Without an opener: back to the page it came from, which shows skv_error.
+    const fallback = /window\.location\.replace\("([^"]+)"\)/.exec(html)?.[1] as string
+    const location = new URL(fallback)
     expect(location.origin).toBe('https://instans.example.se')
     expect(location.pathname).toBe('/settings/skatteverket')
     expect(location.searchParams.get('skv_error')).toMatch(/^Connector-nyckeln räcker inte till fler bolag\./)
