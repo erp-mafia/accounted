@@ -178,6 +178,7 @@ export const journalEntriesStrikeLines = defineOperation({
       'strike_line_ids must be ids of this verifikat\'s lines (GET /journal-entries/{id}); a line in foreign currency or with a linked underlag cannot be struck (409 JOURNAL_RATTELSE_REFUSED).',
       'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run flags bank_anchor_check; the commit is authoritative.',
       'Striking and re-adding identical lines answers 400 MEANINGLESS_CORRECTION.',
+      "A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.",
     ],
     example: {
       request: {
@@ -221,6 +222,7 @@ export const journalEntriesStrikeLines = defineOperation({
     'ACCOUNTS_NOT_IN_CHART',
     'MEANINGLESS_CORRECTION',
     'IMPORT_VAT_WITHOUT_BASE',
+    'SALARY_RUN_CORRECTION_OWN_FLOW',
     'JOURNAL_RATTELSE_REFUSED',
     'JOURNAL_RATTELSE_PERIOD_LOCKED',
     'JOURNAL_RATTELSE_FAILED',
