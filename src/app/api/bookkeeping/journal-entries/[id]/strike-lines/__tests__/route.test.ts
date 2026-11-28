@@ -99,6 +99,28 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     expect(body.error.message).toContain('balanserar')
   })
 
+  it('answers a booked salary run\'s verifikat as 409 SALARY_RUN_CORRECTION_OWN_FLOW naming the run', async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'P0001',
+        message: 'Verifikatet hör till en bokförd lönekörning och rättas med Korrigera lönekörning på lönekörningen.',
+        hint: 'salary_run_correction_own_flow',
+        details: 'run-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ strike_line_ids: [LINE_ID] }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { salaryRunId?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_CORRECTION_OWN_FLOW')
+    expect(body.error.details).toEqual({ salaryRunId: 'run-1' })
+    expect(body.error.message).toMatch(/Korrigera lönekörning/)
+  })
+
   it('maps the tenant guard (42501) to 403', async () => {
     rpcMock.mockResolvedValue({
       data: null,
