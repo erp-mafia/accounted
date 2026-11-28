@@ -3319,6 +3319,7 @@
     "journey_fy_info": "De flesta företag följer kalenderåret. Brutet räkenskapsår slutar en annan månad än december och används mest i koncerner. Nystartade företag kan ha ett första år som är kortare eller upp till 18 månader.",
     "journey_fy_ef_info": "Kalenderåret är ett krav för enskild firma (BFL 3 kap.). Ett första år kan vara kortare eller upp till 18 månader.",
     "journey_fy_yes": "Ja, stämmer",
+    "journey_fy_wrong_lead": "Stämmer det inte?",
     "journey_fy_calendar": "Kalenderår",
     "journey_fy_other": "Annat räkenskapsår",
     "journey_fy_first": "Det är vårt första år",
