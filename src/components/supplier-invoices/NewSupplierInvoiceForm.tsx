@@ -80,7 +80,7 @@ import { VatRateCell, RcRateSelect, AmountCell } from '@/components/supplier-inv
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
-import { useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
+import { accountAfterInvoiceWords, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -712,8 +712,8 @@ export default function NewSupplierInvoiceForm({
     // The words on the invoice can say it is another kind of the same thing
     // than the supplier's one account: trängselskatt against fordonsskatt
     // (the item read's account_by_words, the Inkorg's reading of the lines).
-    // Only while the underlag is on the form.
-    const account = (inboxItemId || uploadedInboxItemId ? accountByWords[given] : undefined) ?? given
+    // Only while the underlag that read them is on the form.
+    const account = accountAfterInvoiceWords(given, accountByWords, inboxItemId ?? uploadedInboxItemId)
     const items = getValues('items')
     const appliedRows: { index: number; appended: boolean }[] = []
     if (items.length === 0) {

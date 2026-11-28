@@ -34,6 +34,26 @@ export interface InboxItemData {
   account_by_words?: Readonly<Record<string, string>> | null
 }
 
+/** The accounts one item's words move (its account_by_words), kept with the item that read them. */
+export interface WordsAccounts {
+  itemId: string
+  moved: Readonly<Record<string, string>>
+}
+
+/**
+ * The account a supplier or history fill puts on the rows: `given`, unless
+ * the words of the item still on the form move it. A table another item
+ * read (an underlag removed since, or one whose reading is still on its way)
+ * moves nothing.
+ */
+export function accountAfterInvoiceWords(
+  given: string,
+  words: WordsAccounts | null,
+  attachedItemId: string | null | undefined,
+): string {
+  return (attachedItemId && words?.itemId === attachedItemId ? words.moved[given] : undefined) ?? given
+}
+
 interface UseInboxPrefillParams {
   inboxItemId: string | null
   suppliersLoaded: boolean
@@ -269,7 +289,7 @@ export function useInboxPrefill({
   accrualThresholdFor,
 }: UseInboxPrefillParams) {
   const [extractedData, setExtractedData] = useState<InvoiceExtractionResult | null>(null)
-  const [accountByWords, setAccountByWords] = useState<Readonly<Record<string, string>>>({})
+  const [accountByWords, setAccountByWords] = useState<WordsAccounts | null>(null)
   const [originalExtracted, setOriginalExtracted] = useState<InvoiceExtractionResult | null>(null)
   const [hasMatchedSupplier, setHasMatchedSupplier] = useState(false)
   const [isLoadingInbox, setIsLoadingInbox] = useState(!!inboxItemId)
@@ -331,7 +351,7 @@ export function useInboxPrefill({
 
       setExtractedData(extracted)
       setOriginalExtracted(extracted)
-      setAccountByWords(item.account_by_words ?? {})
+      setAccountByWords({ itemId: item.id, moved: item.account_by_words ?? {} })
 
       // Supplier
       const supplierBefore = getValues('supplier_id')
