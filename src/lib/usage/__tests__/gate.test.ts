@@ -156,6 +156,31 @@ describe('usageGateRefusal for Kivra', () => {
     expect(await usageGateRefusal(db(accepted), COMPANY, 'kivra_send', { env, requested: 6 })).toBeNull()
     expect(await usageGateRefusal(db(), COMPANY, 'kivra_send', { env, requested: 6 })).toMatchObject({ details: { requested: 6, used: 4 } })
   })
+
+  // The billing page shows a company whose paid keys are granted by hand as
+  // covered and offers no subscription to start, so the stop must not send it there.
+  it('lets a company covered by an agreement of its own ask for Kivra, and send once it is opened', async () => {
+    countMock.mockResolvedValue(0)
+    const env = { USAGE_BILLING_KINDS: 'kivra_send' }
+    const cancelled = { ...ACTIVE, status: 'canceled' }
+    const comp = { capability_grants: { data: [{ capability_key: 'ai', source: 'comp', team_id: null, expires_at: null }] } }
+    expect(await usageGateRefusal(db([], cancelled, comp), COMPANY, 'kivra_send', { env, period: '2026-11' })).toEqual({
+      ok: false,
+      code: 'USAGE_LIMIT_REACHED',
+      details: { kind: 'kivra_send', period: '2026-11', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. Begär det under Inställningar, Abonnemang, Användning, så öppnar vi.',
+    })
+    const open = [{ company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-11-28T08:00:00Z' }]
+    expect(await usageGateRefusal(db(open, cancelled, comp), COMPANY, 'kivra_send', { env })).toBeNull()
+  })
+
+  it('still sends a company whose only grants are its trial to the subscription', async () => {
+    countMock.mockResolvedValue(0)
+    const trial = { capability_grants: { data: [{ capability_key: 'ai', source: 'trial', team_id: null, expires_at: '2099-01-01T00:00:00Z' }] } }
+    expect(await usageGateRefusal(db([], null, trial), COMPANY, 'kivra_send', { env: { USAGE_BILLING_KINDS: 'kivra_send' } })).toMatchObject({
+      code: 'USAGE_SUBSCRIPTION_REQUIRED',
+    })
+  })
 })
 
 describe('usageLimitReachedMessage', () => {
