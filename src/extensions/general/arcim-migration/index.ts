@@ -4,6 +4,7 @@ import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
 import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
 import { readFortnoxTopup } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
+import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
 import { buildTheaterModel } from '@/lib/import/theater-model'
 import { submitSIEJob } from '@/lib/import/sie-jobs'
@@ -901,11 +902,6 @@ export const arcimMigrationExtension: Extension = {
           if (consentId) fallbackUrl.searchParams.set('consentId', consentId)
           if (cancelled) fallbackUrl.searchParams.set('cancelled', '1')
 
-          const escapedReason = reason
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-
           // The popup deliberately stays open on error: the postMessage is
           // dropped whenever the popup's origin differs from the opener's
           // (browser targetOrigin/origin checks), and closing anyway turns any
@@ -919,13 +915,19 @@ export const arcimMigrationExtension: Extension = {
           // can only fail (a cancel leaves the state unspent, and a reload of
           // it repeats the cancel sentence). no-store keeps it out of the
           // browser cache for the same reason.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen misslyckades',
+            message: reason,
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-error', reason: ${jsLiteral(reason)}, cancelled: ${cancelled} }, ${jsLiteral(responseOrigin)});
             } else {
               window.location.replace(${jsLiteral(fallbackUrl.toString())});
             }
-          </script><p>Anslutningen misslyckades: ${escapedReason}</p><p>Du kan stänga detta fönster.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
@@ -1092,14 +1094,19 @@ export const arcimMigrationExtension: Extension = {
           // consequence of leaving the URL in history: a second delivery 19
           // seconds after a successful connect, answered with a red "ingen
           // giltig migrationssession" about a connection that had just worked.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen lyckades',
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-success', consentId: ${jsLiteral(consentId)} }, ${jsLiteral(responseOrigin)});
               window.close();
             } else {
               window.location.replace(${jsLiteral(successUrl)});
             }
-          </script><p>Anslutningen lyckades. Du kan stänga denna flik.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
