@@ -190,9 +190,10 @@ import {
 } from '@/lib/invoices/refund-credit-note'
 import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
-import { isPaidAtIssueAccount } from '@/lib/invoices/paid-at-issue'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
+import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
 import { supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
-import { contradictsLearnedDirection, findCounterpartyTemplatesBatch, formatCounterpartyName } from '@/lib/bookkeeping/counterparty-templates'
+import { contradictsLearnedDirection, findCounterpartyTemplatesBatch, formatCounterpartyName, readSwitchedOffRulesByName, type SwitchedOffCounterpartyRule } from '@/lib/bookkeeping/counterparty-templates'
 import { counterpartyTemplateKey } from '@/lib/rules/service'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { bankRowRefusalCode, decideBankRowRebooking } from '@/lib/transactions/is-booked'
@@ -214,6 +215,7 @@ import {
 import { invoiceTotalSek, type AttestInvoiceFacts } from '@/lib/supplier-invoices/attest-policy'
 import { inboxStatedPaymentDetails, planSupplierPaymentBackfill, type SupplierPaymentColumns } from '@/lib/supplier-invoices/payment-details-backfill'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
+import { releasedForRegistration } from '@/lib/supplier-invoices/released-underlag'
 import { readAttestHold, type AttestHold } from '@/lib/supplier-invoices/attest-hold'
 import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
@@ -299,6 +301,7 @@ import { uiWidgets, findUiWidget, WIDGET_MIME_TYPE } from './widgets'
 import { dataResources, findCompanyScopedResource, findResource, parseResourceQuery } from './resources'
 import { buildLedgerContext, buildLedgerDigest } from '@/lib/agent-context/ledger-context'
 import { lastSessionSync, loadRememberedFacts } from '@/lib/agent-context/remembered-facts'
+import { MEMORY_PLACE_IN_APP } from '@/lib/agent-context/wiki-views'
 import {
   capabilityDigest,
   capabilitySurface,
@@ -569,6 +572,7 @@ import {
 import { assertNoOpeningBalance } from '@/lib/import/opening-balance/existing'
 import { assertStornoTarget, movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
+import { rcBasisTwiceVoucherWarning } from '@/lib/vat/voucher-rc-basis-twice-warning'
 import { assertCorrectedImportVatBase } from '@/lib/bookkeeping/import-vat-base'
 import {
   checkVoucherGapExplanation,
@@ -708,7 +712,7 @@ import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions } from '@/lib/transactions/propose'
-import { mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
+import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
 import {
   findSalaryRunPayouts,
   salaryPayoutLinkProposal,
@@ -884,6 +888,7 @@ import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
 
 // ── Actor context ────────────────────────────────────────────
@@ -4799,7 +4804,7 @@ const PURCHASE_NOTE_PLACE =
  * undeclared in outputSchema like the other briefing guidance (tools/list budget).
  */
 const WHERE_TO_FIND = [
-  `memory: every fact agents were told about this company, newest first; a later fact settles an earlier one. Save a new one with gnubok_remember_fact; pass replaces with the old fact_id when it updates one. ${PURCHASE_NOTE_PLACE}`,
+  `memory: every fact agents were told about this company, newest first; a later fact settles an earlier one. Save a new one with gnubok_remember_fact; pass replaces with the old fact_id when it updates one. ${PURCHASE_NOTE_PLACE} ${MEMORY_PLACE_IN_APP} arkiv.facts counts Arkiv's own registered facts, a separate list, not these.`,
   'ledger_context (all of it: Accounted://ledger/context): how this company has booked each counterparty and supplier.',
   'Documents: gnubok_search_records and gnubok_read_document (arkiv explains, when present).',
   'Workflows: gnubok_list_skills, then gnubok_load_skill; a curated workflow arrives with the company facts inline.',
@@ -4973,6 +4978,7 @@ async function stageInvoiceMailboxSend(request: {
     throw new OperationError(check.code, {
       ...(check.details ? { details: check.details } : {}),
       ...(check.messageSv ? { messageSv: check.messageSv } : {}),
+      ...(check.remediation ? { remediation: check.remediation } : {}),
     })
   }
 
@@ -9536,7 +9542,7 @@ export const tools: McpTool[] = [
         .from('open_bank_rows')
         .select(
           'id, date, description, amount, currency, merchant_name, reference, is_business, category, cash_account_id, ' +
-          'counterparty_org_number, instructed_amount, instructed_currency, balance_after, is_enriched, potential_match_method, ' +
+          'counterparty_org_number, billing_country, card_country, instructed_amount, instructed_currency, balance_after, is_enriched, potential_match_method, ' +
           'counterparty_account, counterparty_iban, original_description, external_id, provider_transaction_id, ' + SUGGESTION_POINTER_COLUMNS,
           { count: 'exact' },
         )
@@ -10419,6 +10425,7 @@ export const tools: McpTool[] = [
         language: { type: 'string', enum: ['sv', 'en'] },
         invoice_reference: { type: 'string' },
         invoice_marking: { type: 'string' },
+        invoice_send_way: { type: 'string', enum: [...SEND_ORDER_WAYS], description: "Sent first; omitted: company's order." },
         notes: { type: 'string' },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -10518,6 +10525,7 @@ export const tools: McpTool[] = [
         default_payment_terms: { type: 'integer', minimum: 0, maximum: 365 },
         invoice_reference: { type: 'string' },
         invoice_marking: { type: 'string' },
+        invoice_send_way: { type: ['string', 'null'], enum: [...SEND_ORDER_WAYS, null], description: "Null: company's order." },
         notes: { type: 'string' },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -12591,7 +12599,7 @@ export const tools: McpTool[] = [
       // dashboard and v1 mark-paid field, under the same rule.
       let namedAccount: string | undefined
       if (args.payment_account !== undefined && args.payment_account !== null) {
-        if (typeof args.payment_account !== 'string' || !isPaidAtIssueAccount(args.payment_account)) {
+        if (typeof args.payment_account !== 'string' || !isCashLedger(args.payment_account)) {
           throw badArgument(
             'payment_account',
             'payment_account must be a 19xx account (kassa, bank or Swish), such as 1930.',
@@ -13181,7 +13189,7 @@ export const tools: McpTool[] = [
         invoice_id: { type: 'string' },
         paid_at_issue_account: {
           type: 'string',
-          description: 'Kontantfaktura: 19xx account paid at issue, no 1510.',
+          description: 'Kontantfaktura: account paid at issue, no 1510. 19xx, 1686 (card/Klarna until payout) or a webshop payment-method account.',
         },
       },
       required: ['invoice_id'],
@@ -13193,7 +13201,8 @@ export const tools: McpTool[] = [
       if (!invoiceId) throw badArgument('invoice_id', 'invoice_id is required')
 
       // The kontantfaktura (crm#1281): the dashboard and v1 mark-sent body,
-      // validated by the same schema (a 19xx account).
+      // validated by the same schema, and its account by the rule the
+      // approval applies (issueAndBookInvoice, crm#2324).
       let paidAtIssue: { account_number: string } | null = null
       if (args.paid_at_issue_account !== undefined && args.paid_at_issue_account !== null) {
         const parsed = MarkInvoiceSentPaidAtIssueSchema.safeParse({
@@ -13202,8 +13211,20 @@ export const tools: McpTool[] = [
         if (!parsed.success || !parsed.data.paid_at_issue) {
           throw badArgument(
             'paid_at_issue_account',
-            'paid_at_issue_account must be a 19xx account (kassa, bank or Swish), such as 1930.',
-            'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish).',
+            'paid_at_issue_account must be a four-digit account number, such as 1930.',
+            'Betalkontot måste vara ett kontonummer med fyra siffror, till exempel 1930.',
+          )
+        }
+        const accountRefusal = await paidAtIssueAccountRefusal(supabase, companyId, parsed.data.paid_at_issue.account_number)
+        if (accountRefusal) {
+          throw codedRefusal(
+            'INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED',
+            `A kontantfaktura cannot be paid to ${accountRefusal.account_number}: only to a 19xx account, 1686, or an account a webshop store books a payment method to${accountRefusal.provider_accounts.length > 0 ? ` (${accountRefusal.provider_accounts.join(', ')})` : ''}.`,
+            {
+              description: 'Name a 19xx account (such as 1930), 1686, or one of the store payment-method accounts.',
+              tool: 'gnubok_mark_invoice_as_sent',
+              args: { invoice_id: invoiceId },
+            },
           )
         }
         paidAtIssue = parsed.data.paid_at_issue
@@ -14139,8 +14160,21 @@ export const tools: McpTool[] = [
         .eq('is_active', true)
         .order('priority', { ascending: false })
 
-      // Without the company's auto-learned rows where they are not read.
-      const readMappingRules = mappingRulesRead(companyId, (mappingRules ?? []) as MappingRule[])
+      // Without the company's auto-learned rows where they are not read, and
+      // beside its switched-off counterparty rules, read when a learned row is
+      // left: a learned row whose rule was paused is no hint. A failed read
+      // leaves the learned rows as stored.
+      const keptMappingRules = mappingRulesRead(companyId, (mappingRules ?? []) as MappingRule[])
+      const switchedOffByName = keptMappingRules.some(isAutoLearnedMappingRule)
+        ? await readSwitchedOffRulesByName(supabase, companyId).catch((err: unknown) => {
+            log.warn('switched-off counterparty rules read failed; learned rows are hints as stored', {
+              companyId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            return new Map<string, SwitchedOffCounterpartyRule[]>()
+          })
+        : new Map<string, SwitchedOffCounterpartyRule[]>()
+      const readMappingRules = mappingRulesBesideSwitchedOff(keptMappingRules, switchedOffByName)
 
       // Build category history from past categorizations
       // Counterparty-keyed history: the engine only surfaces history tied to
@@ -14255,7 +14289,12 @@ export const tools: McpTool[] = [
                 p.booking.kind === 'template'
                   ? templateSkattekontoAccount(businessAccount(p), skattekontoAccount)
                   : businessAccount(p),
-              vat_treatment: p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),
+              // A counterpart whose moms is no one rate says so, never
+              // 'exempt': categorize_args is then null, and the agent books
+              // the underlag's moms itself.
+              vat_treatment: p.vat_unknown
+                ? 'unknown'
+                : p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),
               categorize_args: categorizeArgsFor(p, entityType, skattekontoAccount),
             }
           })
@@ -14284,8 +14323,9 @@ export const tools: McpTool[] = [
         }
       }
 
-      // A Stripe sale carries neither moms nor the buyer's country: it leads
-      // with how Stripe sales are booked, the verifikat that booked the
+      // A Stripe sale carries no moms (the buyer's countries, when Stripe
+      // states them, ride on the row apart): it leads with how Stripe sales
+      // are booked, the verifikat that booked the
       // latest one, and where the moms comes from (./stripe-sales.ts). A
       // failed read of that verifikat is logged and only leaves it out.
       const stripeSales = (transactions as Transaction[]).filter(isStripeSaleRow)
@@ -17766,7 +17806,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_reconcile_signoff',
     keywords: ['avstämning', 'avstämt', 'signera avstämning'],
     title: 'Reconcile: Sign off',
-    description: 'Mark one account (skattekonto, bank:<id> or manual:<BAS>) as reconciled through a date ("avstämt t.o.m."). Refused unless unexplained_difference is 0, or force + note. Manual accounts without a specification take external_balance (underlag, ledger sign). Stages; dry_run previews.',
+    description: 'Mark one account (skattekonto, bank:<id> or manual:<BAS>) as reconciled through a date ("avstämt t.o.m."). Refused unless unexplained_difference is 0, or force + note. Manual (no specification) and unconnected bank accounts take external_balance. Stages; dry_run previews.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -17776,7 +17816,7 @@ export const tools: McpTool[] = [
         through_date: { type: 'string', description: 'Inclusive YYYY-MM-DD the account is reconciled through (not in the future; not past the skattekonto snapshot).' },
         note: { type: 'string', description: 'Free text. Required with force.' },
         force: { type: 'boolean', description: 'Sign despite an unexplained difference or an unknown outside balance. Needs note.' },
-        external_balance: { type: 'number', description: 'Manual accounts without a system specification only: balance per underlag, ledger sign (liabilities negative).' },
+        external_balance: { type: 'number', description: 'Balance per underlag at the end of through_date, ledger sign (liabilities negative), judged against the booked balance. Manual accounts without a system specification, and bank accounts without a bank connection (the statement balance).' },
         ...STAGING_ARGS_PROPERTIES,
       },
       required: ['account_key', 'through_date'],
@@ -19027,10 +19067,18 @@ export const tools: McpTool[] = [
       // The refusals below were plain Errors: UNKNOWN_ERROR, "try again", for
       // calls that fail the same way until something else changes (13 in 30 days).
       if (inboxErr || !inbox) throw inboxItemNotFound(inboxItemId)
-      if (inbox.created_supplier_invoice_id) {
+      // The item as the conversion reads it: an invoice it became that was
+      // credited (or reversed) no longer holds it, so its underlag can be
+      // registered again (lib/supplier-invoices/released-underlag.ts).
+      const { item: registrable, release: underlagRelease } = await releasedForRegistration(
+        supabase,
+        companyId,
+        inbox as unknown as InboxItemBookingRow & { document_id: string | null },
+      )
+      if (registrable.created_supplier_invoice_id) {
         throw codedRefusal(
           'INBOX_ITEM_ALREADY_CONVERTED',
-          `Inbox item already converted to supplier invoice ${inbox.created_supplier_invoice_id}`,
+          `Inbox item already converted to supplier invoice ${registrable.created_supplier_invoice_id}`,
           { description: 'Do not stage it again: that supplier invoice registers this item (gnubok_list_supplier_invoices).' },
         )
       }
@@ -19449,7 +19497,7 @@ export const tools: McpTool[] = [
       // What the approval refuses (convertInboxItemToSupplierInvoice): a
       // verifikat of its own next to the one that books the purchase already.
       if (bookingMoment === 'issue') {
-        const booking = await bookingStateOfItem(supabase, companyId, withDocumentHold(inbox as unknown as InboxItemBookingRow))
+        const booking = await bookingStateOfItem(supabase, companyId, registrable)
         if (booking.state === 'booked') {
           throw codedRefusal(
             'INBOX_ITEM_ALREADY_BOOKED',
@@ -19981,6 +20029,17 @@ export const tools: McpTool[] = [
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
         supplier_resolution: supplierResolution,
+        // Registered again: the invoice it was registered as is credited.
+        ...(underlagRelease.supplier_invoice_id
+          ? {
+              registers_again: {
+                credited_supplier_invoice_id: underlagRelease.supplier_invoice_id,
+                note: underlagRelease.copy_from_document_id
+                  ? 'The invoice this item was registered as is credited. Approving registers the underlag again; the credited verifikat keeps the document and the new registration gets a byte-identical copy of it.'
+                  : 'The invoice this item was registered as is credited. Approving registers the underlag again.',
+              },
+            }
+          : {}),
         extracted_supplier_name: supplierIdentity.name,
         extracted_org_number: supplierIdentity.orgNumber,
         extracted_vat_number: supplierIdentity.vatNumber,
@@ -28304,6 +28363,30 @@ export const tools: McpTool[] = [
         throw new MeaninglessCorrectionError('negates_original')
       }
 
+      // A basis pair beside an account that reports ruta 20-24 itself counts
+      // the purchase twice in the momsdeklaration: the booking-time warning
+      // every typed door asks (lib/vat/voucher-rc-basis-twice-warning.ts),
+      // advice for the agent and the approver, never a refusal. A failed
+      // read never stops the staging.
+      const basisTwice = await rcBasisTwiceVoucherWarning(supabase, companyId, {
+        lines,
+        replaces: {
+          entry_date: original.entry_date,
+          lines: originalLines.map((l) => ({
+            account_number: l.account_number,
+            debit_amount: Number(l.debit_amount) || 0,
+            credit_amount: Number(l.credit_amount) || 0,
+          })),
+        },
+        ...(original.source_type === 'opening_balance' ? { opening_balance: true } : {}),
+      }).catch((err: unknown) => {
+        log.warn('correct_entry: reverse-charge basis check failed (continuing)', err as Error)
+        return null
+      })
+      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv].filter(
+        (w): w is string => !!w,
+      )
+
       return stage({
         supabase,
         companyId,
@@ -28364,9 +28447,7 @@ export const tools: McpTool[] = [
           },
           ...(dimensionResolutions.length > 0 ? { dimension_resolutions: dimensionResolutions } : {}),
           ...(ownedBy ? { owned_by: ownedBy } : {}),
-          ...(ownedBy || vatWarning
-            ? { warnings: [ownedBy?.hint_sv, vatWarning?.message_sv].filter((w): w is string => !!w) }
-            : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
           will: stornoTarget.moved
             ? `post a storno that mirrors the original and a new corrected entry, both dated ${stornoTarget.date} in the first open period and naming the original; the original stays as booked in its locked period (BFL 5 kap 5§)`
             : 'post a storno that mirrors the original, then post a new corrected entry, then mark the original as reversed (BFL 5 kap 5§)',
@@ -28379,6 +28460,9 @@ export const tools: McpTool[] = [
           tool: 'gnubok_query_journal',
         },
         dateForPeriodCheck: stornoTarget.date,
+        // The approval card in Att göra shows compliance_warning: the
+        // approver reads the double count there too.
+        ...(basisTwice ? { complianceNote: basisTwice.message_sv } : {}),
       })
     },
   },

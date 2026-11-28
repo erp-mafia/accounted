@@ -20,6 +20,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
+  ArrowPathIcon,
   ArrowUturnLeftIcon,
   BuildingLibraryIcon,
   CalendarDaysIcon,
@@ -78,6 +79,7 @@ import {
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
+import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { listContextKey } from '@/lib/navigation/list-context'
@@ -250,6 +252,7 @@ export default function SupplierInvoiceDetailPage() {
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false)
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
+  const [isDueDateDialogOpen, setIsDueDateDialogOpen] = useState(false)
   // Betala via banken is offered where bank payments are switched on for the
   // company (GET /api/payments/availability), beside the payment file.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
@@ -668,6 +671,9 @@ export default function SupplierInvoiceDetailPage() {
   // The OCR can be added or corrected until the invoice is paid: a payee
   // under hard OCR control refuses a payment without it.
   const ocrEditable = canWrite && isUnsettledSupplierInvoiceStatus(invoice.status) && !invoice.is_credit_note
+  // The due date moves on the statuses the header rule takes
+  // (lib/supplier-invoices/update-header.ts): registered, approved, overdue.
+  const dueDateEditable = canWrite && isUnsettledSupplierInvoiceStatus(invoice.status)
   async function changeLineAccount(itemId: string, account: string) {
     try {
       const res = await fetch(`/api/supplier-invoices/${params.id}/items/${itemId}`, {
@@ -813,6 +819,10 @@ export default function SupplierInvoiceDetailPage() {
     isCreditableSupplierInvoiceStatus(invoice.status) ||
     (invoice.status === 'registered' && !attests)
   const canUncredit = invoice.status === 'credited' && !invoice.is_credit_note
+  // A credited invoice's underlag can be registered again, on the right
+  // supplier: the registration form, filled from the inbox item it came from.
+  const registerAgainItemId =
+    (invoice as SupplierInvoice & { register_again_inbox_item_id?: string | null }).register_again_inbox_item_id ?? null
   // Delete is allowed while nothing would be orphaned: no booking, no
   // payments (server re-checks). 'approved'/'overdue' are included because
   // the overdue cron flips unbooked invoices there and a registered-only gate
@@ -977,6 +987,14 @@ export default function SupplierInvoiceDetailPage() {
               {t('uncredit_button')}
             </Button>
           )}
+          {registerAgainItemId && canWrite && (
+            <Button size="toolbar" variant="outline" asChild>
+              <Link href={`/supplier-invoices/new?inbox_item_id=${registerAgainItemId}`}>
+                <ArrowPathIcon className="h-4 w-4" />
+                {t('register_again_button')}
+              </Link>
+            </Button>
+          )}
 
           {hasMenu && (
             <DropdownMenu>
@@ -1065,6 +1083,16 @@ export default function SupplierInvoiceDetailPage() {
         </span>
         <span>
           {t('due_date_label')} <span className="tabular-nums text-foreground">{formatDate(invoice.due_date)}</span>
+          {dueDateEditable && (
+            <button
+              type="button"
+              onClick={() => setIsDueDateDialogOpen(true)}
+              aria-label={t('due_date_dialog_title')}
+              className="ml-1.5 text-muted-foreground underline-offset-2 hover:underline"
+            >
+              {t('due_date_edit')}
+            </button>
+          )}
         </span>
         <span>
           {t('arrival_number_label')} <span className="tabular-nums text-foreground">#{invoice.arrival_number}</span>
@@ -1398,6 +1426,15 @@ export default function SupplierInvoiceDetailPage() {
             if (!open) setIsOcrDialogOpen(false)
           }}
           onSaved={() => void fetchInvoice()}
+        />
+      )}
+      {isDueDateDialogOpen && (
+        <DueDateDialog
+          invoice={invoice}
+          onOpenChange={(open) => {
+            if (!open) setIsDueDateDialogOpen(false)
+          }}
+          onSaved={() => void Promise.all([fetchInvoice(), mutateLifecycle()])}
         />
       )}
       <DestructiveConfirmDialog {...confirmDialogProps} />
