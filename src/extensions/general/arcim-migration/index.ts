@@ -186,7 +186,7 @@ async function translateOAuthError(error: string, description: string | null, co
     return (await consentHoldsTokens(consentId)) ? FORTNOX_SCOPE_LICENCE_RECONNECT_MESSAGE : FORTNOX_SCOPE_LICENCE_MESSAGE
   }
   if (licence === 'app' || isMissingLicenseError(`${error} ${description ?? ''}`)) {
-    return 'Du behöver aktivera tilläggstjänsten "Fortnox Integration" (~149 kr/mån) på ditt Fortnox-konto innan du kan ansluta. Aktivera den under Inställningar → Tilläggstjänster i Fortnox och försök igen.'
+    return 'Du behöver aktivera tilläggstjänsten "Fortnox Integration" (~149 kr/mån) på ditt Fortnox-konto innan du kan ansluta. Beställ den i Fortnox (klicka på företagsnamnet högst upp och välj Tilläggsbeställning) och försök igen.'
   }
 
   if (error === 'access_denied') {
