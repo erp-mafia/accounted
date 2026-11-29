@@ -223,6 +223,24 @@ export function installmentDueDate(
 }
 
 /**
+ * The day a month of `schedule` posts on, before a closed fiscal year moves a
+ * deferral on (deferralPosting): an upplupen kostnad or intäkt on its own
+ * month's last day (accruedPosting), a deferral on its release day, never
+ * before the posting floor or the lock date. One rule for the postings and
+ * for what a staged proposal says its approval changes
+ * (lib/pending-operations/filed-vat-note.ts).
+ */
+export function installmentEntryDate(
+  schedule: Pick<ScheduleRow, 'direction' | 'balance_account' | 'posting_floor_date' | 'release_day'>,
+  periodMonth: string,
+  lockFloor: string | null,
+): string {
+  return isAccruedSchedule(schedule)
+    ? lastOfMonth(periodMonth)
+    : maxIsoDate(deferralReleaseDate(periodMonth, schedule.release_day), schedule.posting_floor_date, lockFloor)
+}
+
+/**
  * A deferral (förutbetald kostnad 17xx, förutbetald intäkt 29xx) dissolves
  * on max(release date, posting floor, lock date + 1): never before the
  * origin entry put the amount on the interim account, so the interim
@@ -233,14 +251,10 @@ async function deferralPosting(
   supabase: SupabaseClient,
   companyId: string,
   periodMonth: string,
-  schedule: Pick<ScheduleRow, 'posting_floor_date' | 'release_day'>,
+  schedule: Pick<ScheduleRow, 'direction' | 'balance_account' | 'posting_floor_date' | 'release_day'>,
   lockFloor: string | null,
 ): Promise<InstallmentPosting> {
-  const entryDate = maxIsoDate(
-    deferralReleaseDate(periodMonth, schedule.release_day),
-    schedule.posting_floor_date,
-    lockFloor,
-  )
+  const entryDate = installmentEntryDate(schedule, periodMonth, lockFloor)
   const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
   if (fiscalPeriodId) return { entryDate, fiscalPeriodId }
   // The computed date can fall inside a CLOSED fiscal period (bokslut
@@ -1008,7 +1022,7 @@ function isAlreadyReversed(error: unknown): boolean {
  * undefined: a storno is numbered and booked in its original's year
  * (storno-target.ts), so it then takes the verifikat's own date.
  */
-function reversalDateWithin(year: FiscalYearBounds | null | undefined, reversalDate?: string): string | undefined {
+export function reversalDateWithin(year: FiscalYearBounds | null | undefined, reversalDate?: string): string | undefined {
   return reversalDate && year && reversalDate >= year.period_start && reversalDate <= year.period_end
     ? reversalDate
     : undefined
