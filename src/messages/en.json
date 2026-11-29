@@ -221,6 +221,8 @@
     "v3_favorites": "Favourites",
     "v3_favorite_add": "Add to favourites",
     "v3_favorite_remove": "Remove from favourites",
+    "v3_menu_hide": "Hide the menu",
+    "v3_menu_show": "Show the menu",
     "v3_favorites_full": "You can have at most {max} favourites",
     "v3_favorites_save_failed": "Could not save the favourite"
   },
@@ -14248,6 +14250,7 @@
     "underlag_back": "Start over",
     "underlag_done_title": "Receipts attached",
     "underlag_done_body": "{linked} attached, {failed} failed.",
+    "underlag_done_elsewhere": "{count, plural, one {1 file is already underlag on another verifikat and was not attached.} other {# files are already underlag on other verifikat and were not attached.}}",
     "underlag_all_ok_title": "All receipts attached",
     "underlag_all_ok_body": "Every selected file is now attached to its verifikat.",
     "underlag_new_import": "Import more receipts",
