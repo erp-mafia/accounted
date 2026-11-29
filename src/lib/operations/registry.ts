@@ -163,6 +163,7 @@ import {
   inboxItemsUnmatchTransaction,
   inboxItemsUpdateExtractedData,
 } from './inbox-items'
+import { inboxItemsListInboundMail } from './inbox-inbound-mail'
 import {
   inboxItemsMatchSupplier,
   inboxItemsMatchTransaction,
@@ -453,6 +454,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   inboxItemsRestore,
   inboxItemsUnmatchTransaction,
   inboxItemsConvertToSupplierInvoice,
+  // the received-mail history (the Inkorg's Inkomna mejl panel)
+  inboxItemsListInboundMail,
   // inbox-matches
   inboxItemsMatchSupplier,
   inboxItemsMatchTransaction,

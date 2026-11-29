@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Inbox items: the mails the inbox address received (2026-11)
+
+- **New: \`GET /inbox-items/inbound-mail\`** (scope \`documents:read\`, 2026-11-30), the rows of the Inkorg's Inkomna mejl panel: one per mail and inbox received in the last \`days\` (default 30, at most 365), newest first, at most 200 with \`has_more\`. Each row has the mail's \`outcome\` and, per attachment, \`filed\`, \`duplicate\` (the file was already in the inbox and no new item was filed; \`inbox_item_id\` is the item that holds it), \`rejected\`, \`failed\` or \`ignored\`. No sender, subject or full address is kept. Also the MCP tool \`gnubok_list_inbound_mail\`. Additive; the API version date is unchanged.
+
 ### Supplier invoices and transactions: a reused payment reference, a filed momsperiod (2026-11)
 
 - **New: \`POST /supplier-invoices\` warns when the payment reference is on another invoice of the supplier** (crm#2253, 2026-11-29). In the two cases the app's editor asks a person about (the reference is on one other live invoice of the same supplier, or on one with the same \`invoice_date\` and amount), the invoice is registered and \`meta.warnings\` carries \`SUPPLIER_INVOICE_REFERENCE_REUSED\`, on the dry run too, with \`supplier_invoice_id\` and \`details.payment_reference_reused\` (\`invoice\` with its number or \`arrival_number\`, \`invoice_date\`, \`total\`, \`voucher\` and \`payment.state\`; \`count\`; \`twin\` for the same date and amount). Never a 409: a supplier that invoices through a fakturaservice prints one reference on every invoice, and from the third invoice with other dates or amounts nothing is said. The MCP tool \`gnubok_create_supplier_invoice_from_inbox\` stages the same as \`preview.payment_reference_reused\`, and a company rule for the supplier then waits for a person instead of booking it.
