@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 
-const releasedEntries = vi.fn<(...args: unknown[]) => Promise<Set<string>>>()
-vi.mock('@/lib/supplier-invoices/released-underlag', () => ({ releasedEntries: (...args: unknown[]) => releasedEntries(...args) }))
+import { readSameFileOnEntry, type ReleasedEntries } from '../same-file'
 
-import { readSameFileOnEntry } from '../same-file'
+// The supplier invoices' release rule, passed in by the caller (the item detail route).
+const releasedEntries = vi.fn<ReleasedEntries>()
 
 const HASH = 'a'.repeat(64)
 const client = (supabase: unknown) => supabase as SupabaseClient
@@ -21,7 +21,7 @@ describe('readSameFileOnEntry', () => {
       document_attachments: [{ data: { sha256_hash: HASH } }, { data: [{ journal_entry_id: 'je-158' }] }],
       journal_entries: { data: [{ id: 'je-158', voucher_series: 'A', voucher_number: 158 }] },
     })
-    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).toEqual({ journal_entry_id: 'je-158', voucher: 'A158' })
+    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toEqual({ journal_entry_id: 'je-158', voucher: 'A158' })
 
     // The same bytes, never this document itself, only current versions on a verifikat.
     const twinFilters = findCalls('document_attachments', 'eq')
@@ -51,7 +51,7 @@ describe('readSameFileOnEntry', () => {
         ],
       },
     })
-    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).toEqual({ journal_entry_id: 'je-a', voucher: 'A41' })
+    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toEqual({ journal_entry_id: 'je-a', voucher: 'A41' })
   })
 
   it('passes over a verifikat that released its underlag with a credit: the copy here may be registered again', async () => {
@@ -64,13 +64,13 @@ describe('readSameFileOnEntry', () => {
     }
     releasedEntries.mockResolvedValue(new Set(['je-a']))
     const first = createTableMockSupabase({ document_attachments: [{ data: { sha256_hash: HASH } }, twins], journal_entries: entries })
-    expect(await readSameFileOnEntry(client(first.supabase), 'company-1', 'doc-inbox')).toEqual({ journal_entry_id: 'je-b', voucher: 'B3' })
+    expect(await readSameFileOnEntry(client(first.supabase), 'company-1', 'doc-inbox', releasedEntries)).toEqual({ journal_entry_id: 'je-b', voucher: 'B3' })
     // Asked of the company's own posted verifikat, in voucher order.
     expect(releasedEntries).toHaveBeenCalledWith(first.supabase, 'company-1', ['je-a', 'je-b'])
 
     releasedEntries.mockResolvedValue(new Set(['je-a', 'je-b']))
     const both = createTableMockSupabase({ document_attachments: [{ data: { sha256_hash: HASH } }, twins], journal_entries: entries })
-    expect(await readSameFileOnEntry(client(both.supabase), 'company-1', 'doc-inbox')).toBeNull()
+    expect(await readSameFileOnEntry(client(both.supabase), 'company-1', 'doc-inbox', releasedEntries)).toBeNull()
   })
 
   it('throws when the release read fails, so the caller says nothing rather than something wrong', async () => {
@@ -79,7 +79,7 @@ describe('readSameFileOnEntry', () => {
       document_attachments: [{ data: { sha256_hash: HASH } }, { data: [{ journal_entry_id: 'je-158' }] }],
       journal_entries: { data: [{ id: 'je-158', voucher_series: 'A', voucher_number: 158 }] },
     })
-    await expect(readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).rejects.toThrow('holder lookup failed')
+    await expect(readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).rejects.toThrow('holder lookup failed')
   })
 
   it('null when no other copy of the file is on a posted verifikat', async () => {
@@ -88,21 +88,21 @@ describe('readSameFileOnEntry', () => {
       // The filter on posted leaves the draft out.
       journal_entries: { data: [] },
     })
-    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).toBeNull()
+    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toBeNull()
   })
 
   it('null without reading entries when no other copy is on a verifikat', async () => {
     const { supabase, findCalls } = createTableMockSupabase({
       document_attachments: [{ data: { sha256_hash: HASH } }, { data: [] }],
     })
-    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).toBeNull()
+    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toBeNull()
     expect(findCalls('journal_entries', 'select')).toEqual([])
   })
 
   it('null without looking for copies when the document has no hash or is not found', async () => {
     for (const own of [{ sha256_hash: null }, null]) {
       const { supabase, findCalls } = createTableMockSupabase({ document_attachments: [{ data: own }] })
-      expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).toBeNull()
+      expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toBeNull()
       expect(findCalls('document_attachments', 'neq')).toEqual([])
     }
   })
@@ -111,6 +111,6 @@ describe('readSameFileOnEntry', () => {
     const { supabase } = createTableMockSupabase({
       document_attachments: [{ data: { sha256_hash: HASH } }, { data: null, error: { message: 'timeout' } }],
     })
-    await expect(readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox')).rejects.toThrow('twin read failed: timeout')
+    await expect(readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).rejects.toThrow('twin read failed: timeout')
   })
 })

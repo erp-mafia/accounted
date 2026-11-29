@@ -12,23 +12,33 @@
  * two documents that read alike may be two purchases. Only a posted entry
  * that still books the purchase counts: a draft books nothing yet, a reversed
  * one no longer does, and neither does the own verifikat of a supplier invoice
- * that released its underlag with a credit (lib/supplier-invoices/released-underlag.ts
- * releasedEntries), whose copy here may be registered again. The double-booking guard (lib/documents/queued-inbox-item.ts
- * hasQueuedOrBookedTwin) counts any verifikat link because it refuses; this
- * names a voucher to a person, so it names only one that books.
+ * that released its underlag with a credit, whose copy here may be registered
+ * again. That rule is the supplier invoices' (lib/supplier-invoices/released-underlag.ts
+ * releasedEntries), so the caller passes it in: the inbox does not reach into
+ * that block (lib/modules/manifest.ts). The double-booking guard
+ * (lib/documents/queued-inbox-item.ts hasQueuedOrBookedTwin) counts any
+ * verifikat link because it refuses; this names a voucher to a person, so it
+ * names only one that books.
  *
  * Read only. Every query filters by company_id beside RLS. Throws on a failed
  * read.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 
 export interface SameFileOnEntry {
   journal_entry_id: string
   /** As the verifikat list shows it ("A158"). */
   voucher: string
 }
+
+/**
+ * Which of the company's posted verifikat no longer book their purchase
+ * because their supplier invoice released its underlag with a credit
+ * (lib/supplier-invoices/released-underlag.ts releasedEntries). Throws on a
+ * failed read.
+ */
+export type ReleasedEntries = (supabase: SupabaseClient, companyId: string, entryIds: string[]) => Promise<Set<string>>
 
 /** The copies of one file a company holds on verifikat: a handful at most. */
 const TWINS_READ = 20
@@ -42,7 +52,12 @@ function fail(what: string, error: { message: string }): never {
  * With several, the first in series and number order, so the answer does not
  * depend on which copy the read returned first.
  */
-export async function readSameFileOnEntry(supabase: SupabaseClient, companyId: string, documentId: string): Promise<SameFileOnEntry | null> {
+export async function readSameFileOnEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+  releasedEntries: ReleasedEntries,
+): Promise<SameFileOnEntry | null> {
   const { data: own, error: ownError } = await supabase
     .from('document_attachments')
     .select('sha256_hash')

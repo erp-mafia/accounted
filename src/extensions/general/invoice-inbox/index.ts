@@ -125,6 +125,7 @@ import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-c
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
@@ -892,7 +893,7 @@ export const invoiceInboxExtension: Extension = {
         })
         if (row.document_id && (stage === 'needs_action' || stage === 'error')) {
           try {
-            sameFileOnEntry = await readSameFileOnEntry(ctx.supabase, ctx.companyId, row.document_id)
+            sameFileOnEntry = await readSameFileOnEntry(ctx.supabase, ctx.companyId, row.document_id, releasedEntries)
           } catch (err) {
             extensionLog.warn('inbox item same file read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
           }
