@@ -214,6 +214,22 @@ describe('Byt leverantör', () => {
     expect(logged).toEqual([])
   })
 
+  it('past the lock date a booked invoice keeps its supplier also when its text needs no correction (two cards with one name)', { timeout: 90_000 }, async () => {
+    const s = await seed()
+    const { invoiceId, entryId } = await registeredOnTheWrongSupplier(s)
+    const before = await entry(entryId)
+    // The right card has the wrong card's name: the verifikat text already reads right.
+    await getPool().query(`UPDATE public.suppliers SET name = 'Fel Leverantör AB' WHERE id = $1`, [s.right])
+    await getPool().query(`UPDATE public.company_settings SET bookkeeping_locked_through = '2026-03-31' WHERE company_id = $1`, [s.companyId])
+
+    for (const dryRun of [true, false]) {
+      const outcome = await runWithActor({ type: 'user' }, () => changeSupplierInvoiceSupplier(ctx(s), invoiceId, s.right, { dryRun }))
+      expect(outcome).toMatchObject({ ok: false, code: 'SI_CHANGE_SUPPLIER_PERIOD_LOCKED' })
+    }
+    expect(await supplierOf(invoiceId)).toBe(s.wrong)
+    expect((await entry(entryId)).description).toBe(before.description)
+  })
+
   it('an attested invoice is refused: the attest was given for the other supplier', { timeout: 90_000 }, async () => {
     const s = await seed()
     const { invoiceId } = await registeredOnTheWrongSupplier(s)

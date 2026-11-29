@@ -8228,6 +8228,14 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades medan leverantören byttes. Ladda om fakturan och försök igen.',
     message_en: 'The invoice changed while the supplier was being changed (a payment, an attest or a booking landed). Read it again and retry.',
   },
+  // The change was refused after the invoice moved, and moving it back failed.
+  SI_CHANGE_SUPPLIER_PARTIAL: {
+    httpStatus: 500,
+    message_sv:
+      'Fakturan flyttades till den nya leverantören, men bytet kunde varken slutföras eller ångras: verifikationens text nämner fortfarande den tidigare leverantören. Byt tillbaka till den tidigare leverantören. Går det inte, kontakta supporten.',
+    message_en:
+      'The invoice moved to the new supplier, but the change could neither be finished nor undone: the verifikat text still names the previous supplier (details: supplier_id, previous_supplier_id, journal_entry_id, refused). Do not retry, a retry answers changed false. Change the supplier back to details.previous_supplier_id, or hand over to the user.',
+  },
   // The credit released the invoice's underlag and it was registered again
   // (lib/supplier-invoices/released-underlag.ts): undone, the credit would
   // bring the invoice back beside the new one, the purchase booked twice.

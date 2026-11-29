@@ -1,14 +1,14 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { useSuppliers } from '@/lib/reference-data/hooks'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
 /**
  * Byt leverantör: an unpaid, unattested invoice registered on the wrong
@@ -34,6 +34,7 @@ export function ChangeSupplierDialog({
 }) {
   const t = useTranslations('supplier_invoice_detail')
   const tCommon = useTranslations('common')
+  const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { suppliers, isLoading } = useSuppliers()
   const [supplierId, setSupplierId] = useState('')
@@ -53,7 +54,7 @@ export function ChangeSupplierDialog({
       if (!res.ok) {
         toast({
           title: t('change_supplier_failed'),
-          description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice' }),
+          description: getErrorMessage(body, { statusCode: res.status, locale, context: 'supplier_invoice' }),
           variant: 'destructive',
         })
         return
@@ -62,7 +63,7 @@ export function ChangeSupplierDialog({
       onChanged()
       onOpenChange(false)
     } catch (err) {
-      toast({ title: t('change_supplier_failed'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      toast({ title: t('change_supplier_failed'), description: getErrorMessage(err, { locale, context: 'supplier_invoice' }), variant: 'destructive' })
     } finally {
       setSaving(false)
     }

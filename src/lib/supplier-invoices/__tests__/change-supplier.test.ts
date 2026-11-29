@@ -33,6 +33,9 @@ function invoice(overrides: Record<string, unknown> = {}): Record<string, unknow
     approved_at: null,
     paid_amount: 0,
     remaining_amount: 1250,
+    paid_at: null,
+    payment_journal_entry_id: null,
+    transaction_id: null,
     due_date: '2099-01-01',
     bank_entered_at: null,
     supplier_invoice_number: 'F-2041',
@@ -75,6 +78,13 @@ function run(rows: Record<string, Record<string, unknown>[]>, options: { dryRun?
   )
   return { outcome, writes, mock }
 }
+
+/** The invoice row's patch when `write` is an update of it, else null. */
+const invoicePatch = (write: { table: string; method: string; row: unknown }) =>
+  write.table === 'supplier_invoices' && write.method === 'update' ? (write.row as Record<string, unknown>) : null
+
+const MOVE = { table: 'supplier_invoices', method: 'update', row: { supplier_id: RIGHT } }
+const MOVE_BACK = { table: 'supplier_invoices', method: 'update', row: { supplier_id: WRONG } }
 
 beforeEach(() => vi.clearAllMocks())
 
@@ -148,8 +158,59 @@ describe('changeSupplierInvoiceSupplier', () => {
     })
     expect(writes).toEqual([{ table: 'supplier_invoices', method: 'update', row: { supplier_id: RIGHT } }])
     const guards = mock.findCalls('supplier_invoices', 'is').concat(mock.findCalls('supplier_invoices', 'eq'))
-    expect(guards).toEqual(expect.arrayContaining([['supplier_id', WRONG], ['status', 'registered'], ['approved_at', null], ['bank_entered_at', null], ['registration_journal_entry_id', null]]))
+    // Every payment fact the row carries, as read: a payment, credit or bank
+    // match that lands after the checks makes the move match no row.
+    expect(guards).toEqual(
+      expect.arrayContaining([
+        ['supplier_id', WRONG],
+        ['status', 'registered'],
+        ['paid_amount', 0],
+        ['remaining_amount', 1250],
+        ['paid_at', null],
+        ['payment_journal_entry_id', null],
+        ['transaction_id', null],
+        ['approved_at', null],
+        ['bank_entered_at', null],
+        ['registration_journal_entry_id', null],
+      ]),
+    )
     expect(correctJournalEntryMetadata).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['its text names no supplier', 'Leasing mars', [supplier(WRONG, 'Fel Leverantör AB'), supplier(RIGHT, 'Rätt Leverantör AB')]],
+    ['the two cards have one name', 'Leverantörsfaktura F-2041, Acme AB (ankomstnr 7)', [supplier(WRONG, 'Acme AB'), supplier(RIGHT, 'Acme AB')]],
+  ])('past a lock a booked invoice keeps its supplier also when %s: nothing to correct, the period still decides', async (_label, description, suppliers) => {
+    vi.mocked(correctJournalEntryMetadata).mockResolvedValueOnce({
+      ok: false,
+      code: 'JOURNAL_RATTELSE_PERIOD_LOCKED',
+      details: { reason: 'period_is_closed' },
+    })
+    const rows = tables({
+      supplier_invoices: [invoice({ registration_journal_entry_id: 'je-1' })],
+      suppliers,
+      journal_entries: [{ id: 'je-1', company_id: COMPANY, description }],
+    })
+    const { outcome, writes } = run(rows)
+    expect(await outcome).toEqual({ ok: false, code: 'SI_CHANGE_SUPPLIER_PERIOD_LOCKED', details: { reason: 'period_is_closed' } })
+    expect(writes).toEqual([])
+    // The rättelse's own rules, asked with no change to make.
+    expect(vi.mocked(correctJournalEntryMetadata).mock.calls.map(([, id, input, options]) => [id, input, options])).toEqual([
+      ['je-1', {}, { dryRun: true }],
+    ])
+  })
+
+  it('in an open period a booked invoice whose text names no supplier moves, and its verifikat stays as it is', async () => {
+    const rows = tables({
+      supplier_invoices: [invoice({ registration_journal_entry_id: 'je-1' })],
+      journal_entries: [{ id: 'je-1', company_id: COMPANY, description: 'Leasing mars' }],
+    })
+    const { outcome, writes } = run(rows)
+    expect(await outcome).toMatchObject({ ok: true, data: { changed: true, corrected_journal_entry_id: null } })
+    expect(writes).toEqual([MOVE])
+    expect(vi.mocked(correctJournalEntryMetadata).mock.calls.map(([, id, input, options]) => [id, input, options?.dryRun ?? false])).toEqual([
+      ['je-1', {}, true],
+    ])
   })
 
   it('a booked invoice gets its verifikat text corrected inline after the move', async () => {
@@ -248,6 +309,102 @@ describe('changeSupplierInvoiceSupplier', () => {
       { table: 'supplier_invoices', method: 'update', row: { supplier_id: WRONG } },
     ])
     expect(correctJournalEntryMetadata).not.toHaveBeenCalled()
+  })
+
+  // What the row cannot show, committed while the invoice moved: each was
+  // made out to the old supplier. The approval is stamped after the move's
+  // own updated_at, as an attest that takes the invoice lock once the move's
+  // transaction began is: timestamps decide nothing.
+  it.each([
+    ['a payment row', 'supplier_invoice_payments', { id: 'p-1', company_id: COMPANY, supplier_invoice_id: 'si-1' }, 'SI_CHANGE_SUPPLIER_NOT_UNPAID'],
+    [
+      'a payment file',
+      'supplier_payment_batch_items',
+      { company_id: COMPANY, supplier_invoice_id: 'si-1', batch: { id: 'b-1', status: 'created', created_at: '2026-03-03T08:00:00Z' } },
+      'SI_CHANGE_SUPPLIER_PAYMENT_UNDER_WAY',
+    ],
+    [
+      'an approval stamped after the move',
+      'supplier_invoice_attestations',
+      { company_id: COMPANY, supplier_invoice_id: 'si-1', user_id: 'u-2', decision: 'approved', decided_at: '2026-03-03T08:00:00.500Z' },
+      'SI_CHANGE_SUPPLIER_ATTESTED',
+    ],
+  ])('%s that lands while the invoice moves puts the old supplier back and refuses', async (_label, table, row, code) => {
+    const rows = tables()
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const mock = createRowsMockSupabase(rows, writes, {
+      answerWrite: (write) => {
+        if (invoicePatch(write)?.supplier_id !== RIGHT) return undefined
+        rows[table]!.push(row)
+        return { data: [{ id: 'si-1', updated_at: '2026-03-03T08:00:00.000Z' }], error: null }
+      },
+    })
+    const outcome = await changeSupplierInvoiceSupplier(
+      { supabase: mock.supabase as unknown as SupabaseClient, companyId: COMPANY, userId: 'user-1', log },
+      'si-1',
+      RIGHT,
+    )
+    expect(outcome).toMatchObject({ ok: false, code })
+    expect(writes).toEqual([MOVE, MOVE_BACK])
+    expect(correctJournalEntryMetadata).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'a refused rättelse',
+      (rows: Record<string, Record<string, unknown>[]>) => {
+        rows.supplier_invoices = [invoice({ registration_journal_entry_id: 'je-1' })]
+        rows.journal_entries = [{ id: 'je-1', company_id: COMPANY, description: 'Leverantörsfaktura F-2041, Fel Leverantör AB (ankomstnr 7)' }]
+        vi.mocked(correctJournalEntryMetadata)
+          .mockResolvedValueOnce({ ok: true, dryRun: true, preview: {} })
+          .mockResolvedValueOnce({ ok: false, code: 'JOURNAL_RATTELSE_PERIOD_LOCKED' })
+      },
+      'je-1',
+      'SI_CHANGE_SUPPLIER_PERIOD_LOCKED',
+    ],
+    [
+      'an approval that landed',
+      (rows: Record<string, Record<string, unknown>[]>) => {
+        // Seen by the read after the move only: added once the move is made.
+        rows.__approval_after_move = [{ company_id: COMPANY, supplier_invoice_id: 'si-1', user_id: 'u-2', decision: 'approved', decided_at: '2026-03-03T08:00:00Z' }]
+      },
+      null,
+      'SI_CHANGE_SUPPLIER_ATTESTED',
+    ],
+  ])('a move back that fails after %s answers the partial change, never the refusal, and logs both ids', async (_label, setup, journalEntryId, refused) => {
+    const rows = tables()
+    setup(rows)
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const mock = createRowsMockSupabase(rows, writes, {
+      answerWrite: (write) => {
+        const patch = invoicePatch(write)
+        if (patch?.supplier_id === RIGHT) {
+          rows.supplier_invoice_attestations!.push(...(rows.__approval_after_move ?? []))
+          return undefined
+        }
+        // Another registration took the number on the old supplier meanwhile.
+        return patch?.supplier_id === WRONG
+          ? { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }
+          : undefined
+      },
+    })
+    const error = vi.fn()
+    const outcome = await changeSupplierInvoiceSupplier(
+      { supabase: mock.supabase as unknown as SupabaseClient, companyId: COMPANY, userId: 'user-1', log: { ...(log as object), error } as never },
+      'si-1',
+      RIGHT,
+    )
+    expect(outcome).toEqual({
+      ok: false,
+      code: 'SI_CHANGE_SUPPLIER_PARTIAL',
+      details: { supplier_invoice_id: 'si-1', supplier_id: RIGHT, previous_supplier_id: WRONG, journal_entry_id: journalEntryId, refused },
+    })
+    expect(writes).toEqual([MOVE, MOVE_BACK])
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('moving the invoice back failed'),
+      expect.anything(),
+      expect.objectContaining({ supplierInvoiceId: 'si-1', journalEntryId, fromSupplierId: WRONG, toSupplierId: RIGHT }),
+    )
   })
 
   it('is a no-op on the supplier it has', async () => {

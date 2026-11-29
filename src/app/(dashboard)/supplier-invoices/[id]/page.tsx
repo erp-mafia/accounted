@@ -1075,8 +1075,9 @@ export default function SupplierInvoiceDetailPage() {
           }}
         />
       )}
-      {/* Bank details the invoice states that hold its payment back. */}
-      {!invoice.is_credit_note && <SupplierPayeeAlertLine supplierInvoiceId={invoice.id} />}
+      {/* Bank details the invoice states that hold its payment back, read
+          again for the new card after Byt leverantör. */}
+      {!invoice.is_credit_note && <SupplierPayeeAlertLine key={invoice.supplier_id} supplierInvoiceId={invoice.id} />}
 
       {/* The invoice head is one line of facts. The number is the title, the
           dates that moved are on the strip, so only the supplier and the

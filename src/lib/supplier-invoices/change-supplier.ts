@@ -23,12 +23,18 @@
  *     inside the same verifikat through the logged rättelse
  *     (correct_entry_metadata, BFL 5 kap 5 § and 9 §: who and when, the old
  *     text kept), which only an open, unlocked period takes. Past a lock, a
- *     close or the lock date the change is refused, and the way is the one
- *     there was: credit the invoice and register its underlag again. The
- *     lines keep their texts; the amounts and accounts do not change;
- *   - the invoice row is written first, a compare-and-set on what the checks
- *     read, then the verifikat; a refused rättelse puts the old supplier
- *     back, so the invoice and its verifikat never name two suppliers;
+ *     close or the lock date the change is refused for every booked invoice,
+ *     also one whose text needs no correction, and the way is the one there
+ *     was: credit the invoice and register its underlag again. The lines
+ *     keep their texts; the amounts and accounts do not change;
+ *   - the invoice row is written first, a compare-and-set on every payment
+ *     fact the row carries as the checks read it; then what the row cannot
+ *     show (a payment row, an approval, a payment file or bank payment) is
+ *     read again, and a hit puts the old supplier back; then the verifikat,
+ *     whose refused rättelse puts the old supplier back too, so the invoice
+ *     and its verifikat never name two suppliers. A move back that fails is
+ *     answered as the partial change it leaves (SI_CHANGE_SUPPLIER_PARTIAL),
+ *     never as the refusal;
  *   - the payee check needs no write: what holds a payment back is derived
  *     from the invoice, the card and the decisions every time it is read
  *     (lib/payments/payee-alerts.ts), so the account the invoice states is
@@ -61,7 +67,7 @@ export interface ChangeSupplierResult {
 }
 
 const INVOICE_COLUMNS =
-  'id, supplier_id, status, is_credit_note, is_self_billed, approved_at, paid_amount, remaining_amount, due_date, bank_entered_at, supplier_invoice_number, arrival_number, registration_journal_entry_id'
+  'id, supplier_id, status, is_credit_note, is_self_billed, approved_at, paid_amount, remaining_amount, paid_at, payment_journal_entry_id, transaction_id, due_date, bank_entered_at, supplier_invoice_number, arrival_number, registration_journal_entry_id'
 
 interface InvoiceRow {
   id: string
@@ -72,12 +78,35 @@ interface InvoiceRow {
   approved_at: string | null
   paid_amount: number | string | null
   remaining_amount: number | string | null
+  paid_at: string | null
+  payment_journal_entry_id: string | null
+  transaction_id: string | null
   due_date: string | null
   bank_entered_at: string | null
   supplier_invoice_number: string | null
   arrival_number: number | null
   registration_journal_entry_id: string | null
 }
+
+/**
+ * What the move compares on the row, as the checks read it: every payment
+ * fact the invoice carries (the status, which a credit sets too, the paid and
+ * remaining amount, the paid date, the payment verifikat and the matched bank
+ * row), the attest mark, the bank tick and the booking. A payment, credit,
+ * match, attest or booking that lands after the checks changes one of them,
+ * and the move then matches no row.
+ */
+const MOVE_GUARDS = [
+  'status',
+  'paid_amount',
+  'remaining_amount',
+  'paid_at',
+  'payment_journal_entry_id',
+  'transaction_id',
+  'approved_at',
+  'bank_entered_at',
+  'registration_journal_entry_id',
+] as const satisfies readonly (keyof InvoiceRow)[]
 
 interface SupplierRow {
   id: string
@@ -135,26 +164,25 @@ async function readSupplier(ctx: OperationContext, supplierId: string): Promise<
 }
 
 /**
- * An approval in the current attest round, given before `before` when it is
- * set: an approval is given for the supplier the invoice had then, and one of
- * two approvals does not set approved_at. Null when there is none.
+ * An approval in the current attest round: an approval is given for the
+ * supplier the invoice had then, and one of two approvals does not set
+ * approved_at. Null when there is none.
  */
-async function approvalRefusal(ctx: OperationContext, invoiceId: string, before?: string): Promise<Failure | null> {
+async function approvalRefusal(ctx: OperationContext, invoiceId: string): Promise<Failure | null> {
   const { data, error } = await ctx.supabase
     .from('supplier_invoice_attestations')
     .select('user_id, decision, decided_at')
     .eq('company_id', ctx.companyId)
     .eq('supplier_invoice_id', invoiceId)
   if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
-  const given = currentRound((data ?? []) as AttestationRecord[]).some(
-    (row) => row.decision === 'approved' && (!before || Date.parse(row.decided_at) < Date.parse(before)),
-  )
+  const given = currentRound((data ?? []) as AttestationRecord[]).some((row) => row.decision === 'approved')
   return given ? { ok: false, code: SUPPLIER_CHANGE_REFUSAL_CODES.attested, details: { reason: 'approval_in_round' } } : null
 }
 
 /**
  * The checks that need reads: a payment row, an approval in the attest
- * round, an open payment file or bank payment. Null when none applies.
+ * round, an open payment file or bank payment. Null when none applies. Asked
+ * before the move and again after it: none of them is on the invoice row.
  */
 async function readRefusal(ctx: OperationContext, invoice: InvoiceRow): Promise<Failure | null> {
   const { supabase, companyId } = ctx
@@ -250,10 +278,12 @@ export async function changeSupplierInvoiceSupplier(
     if (entryError) return { ok: false, code: 'UNKNOWN_ERROR', error: entryError }
     if (!entry) return { ok: false, code: 'JOURNAL_ENTRY_NOT_FOUND', details: { journal_entry_id: entryId } }
     newText = verifikatTextWithSupplier((entry.description as string | null) ?? '', invoice, from.name, to.name)
-    if (newText) {
-      const preview = await correctJournalEntryMetadata(ctx, entryId, { description: newText }, { dryRun: true })
-      if (!preview.ok) return lockedOrRefused(preview)
-    }
+    // The period decides for every booked invoice, also one whose text needs
+    // no correction (two cards with one name, a text that names no
+    // supplier): the rättelse's own rules, asked with no change to make
+    // when there is none.
+    const preview = await correctJournalEntryMetadata(ctx, entryId, newText ? { description: newText } : {}, { dryRun: true })
+    if (!preview.ok) return lockedOrRefused(preview)
   }
 
   const move = { from: { id: from.id, name: from.name }, to: { id: to.id, name: to.name } }
@@ -278,20 +308,19 @@ export async function changeSupplierInvoiceSupplier(
   }
 
   // The checks read a row a moment ago: the write holds only while the
-  // invoice is still exactly that (no payment, attest, tick or booking since).
-  const guarded = supabase
+  // invoice is still exactly that (no payment, credit, match, attest, tick or
+  // booking since).
+  let guarded = supabase
     .from('supplier_invoices')
     .update({ supplier_id: to.id })
     .eq('id', invoice.id)
     .eq('company_id', companyId)
     .eq('supplier_id', invoice.supplier_id)
-    .eq('status', invoice.status)
-    .is('approved_at', null)
-    .is('bank_entered_at', null)
-  const { data: moved, error: moveError } = await (entryId
-    ? guarded.eq('registration_journal_entry_id', entryId)
-    : guarded.is('registration_journal_entry_id', null)
-  ).select('id, updated_at')
+  for (const column of MOVE_GUARDS) {
+    const value = invoice[column]
+    guarded = value === null || value === undefined ? guarded.is(column, null) : guarded.eq(column, value)
+  }
+  const { data: moved, error: moveError } = await guarded.select('id')
   if (moveError) {
     // The number is unique per supplier among live invoices: one registered on the new supplier in between.
     if ((moveError as { code?: string }).code === '23505') {
@@ -308,28 +337,42 @@ export async function changeSupplierInvoiceSupplier(
     return { ok: false, code: 'SI_CHANGE_SUPPLIER_CONFLICT', details: { reason: 'race' } }
   }
 
-  const moveBack = async (why: string) => {
+  // The old supplier back, answering `refusal`. A move back that fails leaves
+  // the invoice on the new supplier with its verifikat text unchanged: that
+  // is answered as it is, never as the refusal, which says nothing moved.
+  const moveBack = async (why: string, refusal: Failure): Promise<Failure> => {
     const { error: revertError } = await supabase
       .from('supplier_invoices')
       .update({ supplier_id: invoice.supplier_id })
       .eq('id', invoice.id)
       .eq('company_id', companyId)
       .eq('supplier_id', to.id)
-    if (revertError) {
-      log.error(`supplier change: ${why} left the invoice on the new supplier`, revertError as unknown as Error, {
-        supplierInvoiceId,
-        journalEntryId: entryId,
-      })
+    if (!revertError) return refusal
+    log.error(
+      `supplier change: ${why}, and moving the invoice back failed: it stays on the new supplier, its verifikat text unchanged`,
+      revertError as unknown as Error,
+      { supplierInvoiceId: invoice.id, journalEntryId: entryId, fromSupplierId: invoice.supplier_id, toSupplierId: to.id },
+    )
+    return {
+      ok: false,
+      code: 'SI_CHANGE_SUPPLIER_PARTIAL',
+      details: {
+        supplier_invoice_id: invoice.id,
+        supplier_id: to.id,
+        previous_supplier_id: invoice.supplier_id,
+        journal_entry_id: entryId,
+        refused: refusal.code,
+      },
     }
   }
 
-  // One of two approvals sets no approved_at, so the guard above cannot see
-  // it: one given while the invoice moved was given for the old supplier.
-  const approvedMeanwhile = await approvalRefusal(ctx, invoice.id, (moved as { updated_at?: string }[])[0]?.updated_at)
-  if (approvedMeanwhile) {
-    await moveBack('an approval given meanwhile')
-    return approvedMeanwhile
-  }
+  // What the row cannot show, read again now that the move has committed: a
+  // payment row, an approval in the attest round (one of two sets no
+  // approved_at), a payment file or a bank payment. Whatever committed
+  // before the move is seen here, whatever its timestamp, and each was made
+  // out to the old supplier: the invoice goes back to it.
+  const landed = await readRefusal(ctx, invoice)
+  if (landed) return moveBack('a payment, approval or payment file landed while it moved', landed)
 
   const done: ChangeSupplierResult = {
     supplier_invoice_id: invoice.id,
@@ -341,11 +384,8 @@ export async function changeSupplierInvoiceSupplier(
   if (!entryId || !newText) return { ok: true, data: done }
 
   const corrected = await correctJournalEntryMetadata(ctx, entryId, { description: newText })
-  if (!corrected.ok) {
-    // The verifikat still names the old supplier: so does the invoice again.
-    await moveBack('the refused rättelse')
-    return lockedOrRefused(corrected)
-  }
+  // The verifikat still names the old supplier: so does the invoice again.
+  if (!corrected.ok) return moveBack('the rättelse was refused', lockedOrRefused(corrected))
   return { ok: true, data: { ...done, corrected_journal_entry_id: entryId } }
 }
 
