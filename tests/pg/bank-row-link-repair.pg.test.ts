@@ -11,8 +11,9 @@
  * Two judges. The links must be exactly the pairs the read-only dry run
  * (scripts/ops/bank-row-repair-count.sql, worked out in SQL without the
  * app) counts on the same books; and each case must come out as the matcher's
- * rules say: an exact pair links, two equal rows or a verifikat dated a day
- * off do not, an import and a verifikat somebody unlinked are left alone.
+ * rules say: an exact pair links; two equal rows, a verifikat dated a day off
+ * (at most a suggestion, which the repair never writes), an import and a
+ * verifikat somebody unlinked are left alone.
  *
  * What is not real: the HTTP hop to PostgREST (tests/pg/postgrest-over-pg.ts).
  */
@@ -156,9 +157,9 @@ describe('the bank row link repair', () => {
     const twinA = await openRow(b, '2026-04-02', -700)
     const twinB = await openRow(b, '2026-04-02', -700)
     await typed(b, '2026-04-02', 700)
-    // Left as a suggestion: a verifikat dated a day off its row.
+    // Left alone: a verifikat dated a day off its row could at most be a suggestion.
     const dayOff = await openRow(b, '2026-05-05', -250)
-    const dayOffEntry = await typed(b, '2026-05-06', 250)
+    await typed(b, '2026-05-06', 250)
     // Left: an imported verifikat, met by the import's own sweep.
     const imported = await openRow(b, '2026-06-01', -900)
     await insertPostedJournalEntry({
@@ -192,12 +193,22 @@ describe('the bank row link repair', () => {
     const correlationId = randomUUID()
     const summary = await repairBankRowLinks(b.supabase, { correlationId, budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
 
-    expect(summary).toMatchObject({ correlation_id: correlationId, complete: true, linked: 2, suggested: 1, unrecorded: 0, failed_companies: 0 })
+    // Four candidates the matcher's score pairs at the floor: the two linked, the twins' verifikat and the unlinked one.
+    expect(summary).toMatchObject({
+      correlation_id: correlationId,
+      complete: true,
+      candidates: 4,
+      linked: 2,
+      left: 2,
+      suggested: 0,
+      unrecorded: 0,
+      failed_companies: 0,
+    })
     expect(await rowState(exact)).toMatchObject({ journal_entry_id: exactEntry, reconciliation_method: 'auto_exact' })
     expect(await rowState(unassigned)).toMatchObject({ journal_entry_id: unassignedEntry, reconciliation_method: 'auto_exact' })
     expect(await rowState(twinA)).toEqual(OPEN)
     expect(await rowState(twinB)).toEqual(OPEN)
-    expect(await rowState(dayOff)).toEqual({ ...OPEN, potential_journal_entry_id: dayOffEntry })
+    expect(await rowState(dayOff)).toEqual(OPEN)
     expect(await rowState(imported)).toEqual(OPEN)
     expect(await rowState(unlinkedRow)).toEqual(OPEN)
     // The dry run, after: nothing left to link.

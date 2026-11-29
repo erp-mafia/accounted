@@ -1,54 +1,56 @@
 -- READ ONLY. The dry run of /api/reconciliation/bank-row-repair/cron
--- (lib/reconciliation/bank-row-link-repair.ts): the open bank rows it links,
--- per kind, worked out without the app.
+-- (lib/reconciliation/bank-row-link-repair.ts): the open bank rows it links on
+-- the same day, per kind, worked out without the app.
 --
--- A candidate is a posted verifikat (not the IB, not a storno, not settled
--- against another verifikat) with a line on an enabled cash account that no
--- bank row of that account holds, the way the matcher's candidate read asks
--- per account (20261129103517): a row holds a verifikat by its pointer or by
--- a voucher link; a row with no cash account is the primary account's; a
--- verifikat that a row of an account it has no line on holds is no candidate.
+-- A candidate is a posted verifikat (not the IB, not a storno, not a moved
+-- rättelse whose original still stands, not settled against another
+-- verifikat on the account) with a line on an enabled SEK cash account that
+-- no bank row of that account holds, the way the matcher's candidate read
+-- asks per account (20261129103517). A row holds a verifikat by its pointer
+-- or by a voucher link. A row with no cash account holds it on the account
+-- too, unless (20260828220000) the account is not the primary one, the
+-- verifikat has lines on two cash accounts or more, and the row moves money
+-- the other way than the verifikat's line on the account. A verifikat that a
+-- row of an account it has no line on holds is no candidate.
 -- The job repairs two kinds of them:
 --   typed       a source type a person or an agent types the lines of
---               (manual, vat_settlement, inbox_item, correction);
+--               (manual, vat_settlement, inbox_item, correction: the job's
+--               TYPED_VOUCHER_SOURCE_TYPES);
 --   second leg  any source type, held by rows of its other bank accounts and
 --               none of this one (a transfer between own accounts, a card or
 --               a payout account).
--- A pair is an open row on the account and a candidate's line, on the same
--- date and for the same amount in the account's currency, that nothing
--- rivals: no other open row of the account for the line, no other candidate
--- line (any kind) for the row. A verifikat once unlinked from a bank row
--- (koppla bort) is left out, as the job leaves it.
+-- A pair is an open row on the account and a candidate's line on the same
+-- date for the same amount that nothing rivals: no other open row of the
+-- account for the line, no other candidate line (any kind) for the row. A
+-- verifikat once unlinked from a bank row (koppla bort) is left out, as the
+-- job leaves it.
 --
--- What the job does beyond this count: a verifikat dated one to three days
--- from a row becomes a suggestion on the row, not a link. Second legs are
--- candidates only once the per-account read is live in production; before
--- that the job links the typed pairs only.
+-- What this does not count: a pair one to three days apart whose bank
+-- reference the verifikat names (the matcher's auto_reference, which links at
+-- the unattended floor), and second legs before the per-account read is live
+-- in production (until then the job links the typed pairs only). A currency
+-- account's lines never score in the matcher's read (it carries no amount in
+-- the currency), so only SEK accounts are counted.
 --
 -- Run before the job (what it should link) and after (what is left: pairs a
 -- rival keeps for a person, and rows that arrived since).
 with ca as materialized (
-  select id, company_id, ledger_account, is_primary, coalesce(currency, 'SEK') as currency
+  select id, company_id, ledger_account, is_primary
   from public.cash_accounts
-  where enabled
+  where enabled and coalesce(currency, 'SEK') = 'SEK'
 ),
 keys as materialized (
-  select distinct o.company_id, o.date, ca.id as cash_id, ca.ledger_account, ca.currency, ca.is_primary
+  select distinct o.company_id, o.date, ca.id as cash_id, ca.ledger_account, ca.is_primary
   from public.open_bank_rows o
   join ca on ca.company_id = o.company_id
-   and coalesce(o.currency, 'SEK') = ca.currency
+   and coalesce(o.currency, 'SEK') = 'SEK'
    and (o.cash_account_id = ca.id or (o.cash_account_id is null and ca.is_primary))
   where o.journal_entry_id is null
 ),
 lines as materialized (
   -- Each probe is an index read: a verifikat's holders by pointer and by voucher link.
-  select k.company_id, k.cash_id, k.is_primary, k.ledger_account, k.currency, e.entry_date, e.id as entry_id,
-         e.source_type, l.id as line_id,
-         case
-           when k.currency = 'SEK' then round(l.debit_amount - l.credit_amount, 2)
-           when l.currency = k.currency and l.amount_in_currency is not null
-             then case when l.debit_amount > 0 then abs(l.amount_in_currency) when l.credit_amount > 0 then -abs(l.amount_in_currency) end
-         end as amount,
+  select k.company_id, k.cash_id, k.is_primary, k.ledger_account, e.entry_date, e.id as entry_id,
+         e.source_type, l.id as line_id, round(l.debit_amount - l.credit_amount, 2) as amount,
          (exists (select 1 from public.transactions t where t.company_id = e.company_id and t.journal_entry_id = e.id)
           or exists (select 1 from public.transaction_voucher_links v where v.company_id = e.company_id and v.journal_entry_id = e.id)) as held
   from keys k
@@ -56,24 +58,43 @@ lines as materialized (
    and e.source_type is distinct from 'opening_balance' and e.source_type is distinct from 'storno'
   join public.journal_entry_lines l on l.journal_entry_id = e.id and l.account_number = k.ledger_account
   where not exists (select 1 from public.account_reconciliation_settlements s
-                    where s.company_id = e.company_id and s.journal_entry_id = e.id and s.undone_at is null)
+                    where s.company_id = e.company_id and s.journal_entry_id = e.id
+                      and s.account_number = k.ledger_account and s.undone_at is null)
+    -- A rättelse moved to a later open year while its original stands (20261124150000).
+    and not (e.source_type = 'correction' and exists (
+      select 1 from public.journal_entries o where o.id = e.correction_of_id and o.status = 'posted'))
     -- Held by a row of this account: no candidate here.
-    and not exists (select 1 from public.transactions t
-                    where t.company_id = e.company_id and t.journal_entry_id = e.id
-                      and (t.cash_account_id = k.cash_id or (t.cash_account_id is null and k.is_primary)))
-    and not exists (select 1 from public.transaction_voucher_links v join public.transactions t on t.id = v.transaction_id
-                    where v.company_id = e.company_id and v.journal_entry_id = e.id
-                      and (t.cash_account_id = k.cash_id or (t.cash_account_id is null and k.is_primary)))
+    and not exists (
+      select 1
+      from (select t.cash_account_id, t.amount from public.transactions t
+            where t.company_id = e.company_id and t.journal_entry_id = e.id
+            union all
+            select t.cash_account_id, t.amount from public.transaction_voucher_links v
+            join public.transactions t on t.id = v.transaction_id
+            where v.company_id = e.company_id and v.journal_entry_id = e.id) h
+      where h.cash_account_id = k.cash_id
+         or (h.cash_account_id is null and not (
+               not k.is_primary
+               and (select count(distinct x.account_number) from public.journal_entry_lines x
+                    join public.cash_accounts c2 on c2.company_id = e.company_id and c2.ledger_account = x.account_number
+                    where x.journal_entry_id = e.id) >= 2
+               and sign(h.amount) <> 0
+               and sign(h.amount) <> sign((select sum(x.debit_amount - x.credit_amount) from public.journal_entry_lines x
+                                           where x.journal_entry_id = e.id and x.account_number = k.ledger_account))
+               and sign((select sum(x.debit_amount - x.credit_amount) from public.journal_entry_lines x
+                         where x.journal_entry_id = e.id and x.account_number = k.ledger_account)) <> 0)))
     -- Held by a row of an account the verifikat has no line on: no candidate.
-    and not exists (select 1 from public.transactions t join public.cash_accounts hca on hca.id = t.cash_account_id
-                    where t.company_id = e.company_id and t.journal_entry_id = e.id
-                      and not exists (select 1 from public.journal_entry_lines jl
-                                      where jl.journal_entry_id = e.id and jl.account_number = hca.ledger_account))
-    and not exists (select 1 from public.transaction_voucher_links v join public.transactions t on t.id = v.transaction_id
-                    join public.cash_accounts hca on hca.id = t.cash_account_id
-                    where v.company_id = e.company_id and v.journal_entry_id = e.id
-                      and not exists (select 1 from public.journal_entry_lines jl
-                                      where jl.journal_entry_id = e.id and jl.account_number = hca.ledger_account))
+    and not exists (
+      select 1
+      from (select t.cash_account_id from public.transactions t
+            where t.company_id = e.company_id and t.journal_entry_id = e.id
+            union all
+            select t.cash_account_id from public.transaction_voucher_links v
+            join public.transactions t on t.id = v.transaction_id
+            where v.company_id = e.company_id and v.journal_entry_id = e.id) h
+      join public.cash_accounts hca on hca.id = h.cash_account_id
+      where not exists (select 1 from public.journal_entry_lines jl
+                        where jl.journal_entry_id = e.id and jl.account_number = hca.ledger_account))
 ),
 cand as materialized (
   -- Driven from the candidate lines, each probing the open rows of its day by index.
@@ -81,7 +102,7 @@ cand as materialized (
   from lines ln
   join ca on ca.id = ln.cash_id
   join public.open_bank_rows o on o.company_id = ln.company_id and o.date = ln.entry_date
-   and round(o.amount, 2) = ln.amount and coalesce(o.currency, 'SEK') = ca.currency
+   and round(o.amount, 2) = ln.amount and coalesce(o.currency, 'SEK') = 'SEK'
    and (o.cash_account_id = ca.id or (o.cash_account_id is null and ca.is_primary))
   where o.journal_entry_id is null
 ),

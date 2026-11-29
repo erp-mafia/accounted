@@ -60,7 +60,8 @@ const CURL_PREFIX = 'curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_UR
  * with its reason. A silent omission is drift; this table is the only
  * sanctioned way to leave a scheduled endpoint out of a self-hosted install.
  *
- * Empty, and that is the reviewed answer rather than an oversight:
+ * Only the one-off repair of hosted production is left out. Otherwise empty,
+ * and that is the reviewed answer rather than an oversight:
  *
  *  - Extension endpoints stay in, including extensions the self-hosted preset
  *    does not enable. docker/extensions.self-hosted.json turns on eight
@@ -81,7 +82,14 @@ const CURL_PREFIX = 'curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_UR
  *    (20260311120000_sandbox_support.sql), so a self-hosted database has it.
  *    With no sandbox users it deletes 0 rows and returns 200.
  */
-export const EXCLUDED_PATHS: Readonly<Record<string, string>> = {}
+export const EXCLUDED_PATHS: Readonly<Record<string, string>> = {
+  '/api/reconciliation/bank-row-repair/cron':
+    'One-off repair of hosted production, run by hand with `vercel crons run` and removed after the run; ' +
+    'its schedule only exists because a run by hand needs a vercel.json entry. A self-hosted install has ' +
+    'no such run to repair and no way to take one back without changing code.',
+  '/api/reconciliation/bank-row-repair/undo/cron':
+    'The way back from the one-off repair above, run by hand on hosted only.',
+}
 
 /**
  * Per-variant schedule overrides, path to cron expression. This is where a

@@ -13,19 +13,21 @@
  *     first account was linked, and the matcher's candidate read dropped the
  *     verifikat for the second account's row, until it asked per account.
  *
- * Nothing here decides what a match is. The matcher's own candidate read
- * (fetchUnlinkedGLLines) names, per cash account, the posted verifikat no row
- * of that account holds; the run keeps the typed ones (a source type a person
- * or an agent types the lines of) and the second legs (linked_elsewhere: rows
- * of its other bank accounts hold it, none of this one does), dated within
- * the reach of the date rule of an open row on the account. For each it asks
- * exactly what a rättelse door asks (linkOpenBankRowsToCorrectedVoucher): the
- * matcher over that verifikat's own window, with the unattended floor and the
- * rival rule. Same amount on the same date with nothing rivalling it links,
+ * Nothing here decides what a match is. Per cash account, the matcher's own
+ * reads name the open rows it scopes to the account (scopeTransactionsToAccount)
+ * and the posted verifikat no row of the account holds (fetchUnlinkedGLLines);
+ * the run keeps the typed ones (a source type a person or an agent types the
+ * lines of) and the second legs (linked_elsewhere: rows of its other bank
+ * accounts hold it, none of this one does) that the matcher's own score
+ * (tryReconcileTransaction) pairs with an open row inside the date rule's
+ * reach at the unattended floor. Only those can link, so a verifikat that
+ * could at most become a suggestion is never handed over and nothing is
+ * written for it. For each it asks exactly what a rättelse door asks
+ * (linkOpenBankRowsToCorrectedVoucher): the matcher over that verifikat's own
+ * window, with the floor and the rival rule. A pair that nothing rivals links,
  * with its behandlingshistorik row and its event, and can be undone with
- * koppla bort (unlinkReconciliation); a date a few days off becomes a
- * suggestion; a verifikat somebody once unlinked from a bank row is left to a
- * person.
+ * koppla bort (unlinkReconciliation); a verifikat somebody once unlinked from
+ * a bank row is left to a person.
  *
  * One correlation id for a run: every row it links gets a
  * BankTransactionStrandedRelinked event under it, with the verifikat and the
@@ -43,7 +45,16 @@ import type { Logger } from '@/lib/logger'
 import { appendProcessingHistoryWithClient } from '@/lib/processing-history/append'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { fetchUnlinkedGLLines, MATCH_DATE_RANGE_DAYS, unlinkReconciliation, type UnlinkedGLLine } from './bank-reconciliation'
+import {
+  DEFAULT_UNATTENDED_CONFIDENCE_THRESHOLD,
+  fetchUnlinkedGLLines,
+  MATCH_DATE_RANGE_DAYS,
+  scopeTransactionsToAccount,
+  tryReconcileTransaction,
+  unlinkReconciliation,
+  type UnlinkedGLLine,
+} from './bank-reconciliation'
+import type { Transaction } from '@/types'
 import { linkOpenBankRowsToCorrectedVoucher } from './voucher-bank-link'
 
 /**
@@ -71,11 +82,8 @@ interface CashAccountRow {
   is_primary: boolean | null
 }
 
-interface OpenRow {
-  cash_account_id: string | null
-  date: string
-  currency: string | null
-}
+/** An open row as the matcher scores it (tryReconcileTransaction). */
+type OpenRow = Pick<Transaction, 'id' | 'date' | 'amount' | 'currency' | 'reference'>
 
 export interface BankRowLinkRepairSummary {
   correlation_id: string
@@ -88,7 +96,9 @@ export interface BankRowLinkRepairSummary {
   second_legs: number
   /** Bank rows linked to the verifikat that books them. */
   linked: number
-  /** Bank rows given the verifikat as a suggestion (a date a few days off). */
+  /** Candidates the matcher linked nothing for: a rival, or a run that failed (logged under the run's id). */
+  left: number
+  /** Bank rows given a verifikat as a suggestion by the matcher's run. */
   suggested: number
   /** Rows linked whose event could not be written: linked, but outside the undo. */
   unrecorded: number
@@ -129,6 +139,7 @@ export async function repairBankRowLinks(
     candidates: 0,
     second_legs: 0,
     linked: 0,
+    left: 0,
     suggested: 0,
     unrecorded: 0,
     failed_companies: 0,
@@ -166,51 +177,41 @@ async function repairCompany(
   run: { correlationId: string; budget: RunBudget; log: Logger; summary: BankRowLinkRepairSummary },
 ): Promise<void> {
   const { correlationId, budget, log, summary } = run
-  const openRows = await fetchAllRows<OpenRow>(({ from, to }) =>
-    supabase
-      .from('open_bank_rows')
-      .select('cash_account_id, date, currency')
-      .eq('company_id', companyId)
-      .order('id')
-      .range(from, to),
-  )
-  if (openRows.length === 0) return
-  summary.companies_with_open_rows++
-
-  // The days each account has open rows on. A row with no cash account is
-  // the primary account's when the currencies agree, as the matcher scopes it.
-  const daysByAccount = new Map<string, Set<string>>()
-  const primary = accounts.find((account) => account.is_primary)
-  for (const row of openRows) {
-    const account = row.cash_account_id
-      ? accounts.find((a) => a.id === row.cash_account_id)
-      : primary && (primary.currency ?? 'SEK') === (row.currency ?? 'SEK')
-        ? primary
-        : undefined
-    if (!account) continue
-    daysByAccount.set(account.id, (daysByAccount.get(account.id) ?? new Set()).add(row.date))
-  }
-
-  // The verifikat no row of an account holds, near enough an open row on it
-  // for the matcher to reach: the matcher's own candidate read.
+  // Per account: its open rows as the matcher scopes them, and the verifikat
+  // no row of it holds over their span. A candidate is one the matcher's own
+  // score pairs with an open row at the unattended floor.
   const candidates = new Map<string, { secondLeg: boolean }>()
+  let withOpenRows = false
   for (const account of accounts) {
-    const days = daysByAccount.get(account.id)
-    if (!days) continue
-    const sorted = [...days].sort()
+    const currency = account.currency ?? 'SEK'
+    const rows = await fetchAllRows<OpenRow>(({ from, to }) => {
+      let query = supabase
+        .from('open_bank_rows')
+        .select('id, date, amount, currency, reference')
+        .eq('company_id', companyId)
+        .is('journal_entry_id', null)
+      query = scopeTransactionsToAccount(query, account.id, currency, Boolean(account.is_primary))
+      return query.order('id').range(from, to)
+    })
+    if (rows.length === 0) continue
+    withOpenRows = true
+    const byDate = new Map<string, OpenRow[]>()
+    for (const row of rows) byDate.set(row.date, [...(byDate.get(row.date) ?? []), row])
+    const dates = [...byDate.keys()].sort()
     const lines = await fetchUnlinkedGLLines(
       supabase,
       companyId,
       account.ledger_account,
-      addDaysIso(sorted[0], -MATCH_DATE_RANGE_DAYS),
-      addDaysIso(sorted[sorted.length - 1], MATCH_DATE_RANGE_DAYS),
+      addDaysIso(dates[0], -MATCH_DATE_RANGE_DAYS),
+      addDaysIso(dates[dates.length - 1], MATCH_DATE_RANGE_DAYS),
     )
     for (const line of lines) {
-      if (!repairs(line) || !withinReach(line.entry_date, days)) continue
+      if (!repairs(line) || !canLink(line, byDate, currency)) continue
       const known = candidates.get(line.journal_entry_id)
       candidates.set(line.journal_entry_id, { secondLeg: (known?.secondLeg ?? false) || isSecondLeg(line) })
     }
   }
+  if (withOpenRows) summary.companies_with_open_rows++
   if (candidates.size === 0) return
 
   // Who posted each one: the matcher runs as that person, as the door would have.
@@ -231,16 +232,26 @@ async function repairCompany(
     const before = await rowsHolding(supabase, companyId, entry.id)
     const met = await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, entry.user_id, entry.id, log)
     summary.suggested += met.suggested
-    if (met.linked === 0) continue
+    if (met.linked === 0) {
+      summary.left++
+      continue
+    }
     summary.linked += met.linked
-    await recordLinks(supabase, companyId, entry, before, correlationId, log, summary)
+    await recordLinks(supabase, companyId, entry, before, met.linked, correlationId, log, summary)
   }
 }
 
-/** Whether a verifikat dated `entryDate` reaches a row on one of `days` (the matcher's date rule). */
-function withinReach(entryDate: string, days: ReadonlySet<string>): boolean {
+/**
+ * Whether the matcher's own score pairs the line with an open row of its
+ * account inside the date rule's reach at the unattended floor: the only
+ * pairs a run can link. Rivals are the matcher's run to judge.
+ */
+function canLink(line: UnlinkedGLLine, byDate: ReadonlyMap<string, OpenRow[]>, currency: string): boolean {
   for (let offset = -MATCH_DATE_RANGE_DAYS; offset <= MATCH_DATE_RANGE_DAYS; offset++) {
-    if (days.has(addDaysIso(entryDate, offset))) return true
+    for (const row of byDate.get(addDaysIso(line.entry_date, offset)) ?? []) {
+      const match = tryReconcileTransaction(row as Transaction, [line], currency)
+      if (match && match.confidence >= DEFAULT_UNATTENDED_CONFIDENCE_THRESHOLD) return true
+    }
   }
   return false
 }
@@ -266,6 +277,7 @@ async function recordLinks(
   companyId: string,
   entry: { id: string; user_id: string },
   before: ReadonlyMap<string, string | null>,
+  linked: number,
   correlationId: string,
   log: Logger,
   summary: BankRowLinkRepairSummary,
@@ -274,7 +286,7 @@ async function recordLinks(
   try {
     after = await rowsHolding(supabase, companyId, entry.id)
   } catch (err) {
-    summary.unrecorded++
+    summary.unrecorded += linked
     log.error('bank row link repair: linked, but the rows could not be read for the record', err as Error, {
       companyId,
       journalEntryId: entry.id,
@@ -327,15 +339,22 @@ interface RepairEvent {
   company_id: string
   aggregate_id: string
   correlation_id: string
+  occurred_at: string
   payload: { journal_entry_id?: string; reconciliation_method?: string | null; user_id?: string }
 }
 
 /**
  * Take back what the named repair runs linked: every row that still carries
  * the link a run recorded is unlinked through koppla bort
- * (unlinkReconciliation), with its behandlingshistorik row; a row somebody
- * changed since is left as it is. Running it twice unlinks nothing more, and
- * with no run named it reads nothing.
+ * (unlinkReconciliation), with its behandlingshistorik row. A row somebody
+ * changed since is left as it is, and so is a row unlinked since the run: if
+ * it carries the same link again, a person or a later run made it. Running
+ * it twice unlinks nothing more, and with no run named it reads nothing.
+ *
+ * What it does not take back: what a link set off (the bank texts it taught,
+ * the transaction.reconciled event already sent), and the koppla-bort row it
+ * writes stays, as every koppla bort's does, so those verifikat are left to a
+ * person from then on.
  */
 export async function undoBankRowLinkRepair(
   supabase: SupabaseClient,
@@ -348,7 +367,7 @@ export async function undoBankRowLinkRepair(
       : await fetchAllRows<RepairEvent>(({ from, to }) =>
           supabase
             .from('processing_history')
-            .select('company_id, aggregate_id, correlation_id, payload')
+            .select('company_id, aggregate_id, correlation_id, occurred_at, payload')
             .eq('event_type', REPAIR_EVENT_TYPE)
             .eq('payload->>repair', BANK_ROW_LINK_REPAIR)
             .in('correlation_id', [...correlationIds])
@@ -384,6 +403,26 @@ export async function undoBankRowLinkRepair(
       continue
     }
     if (!row || !entryId || !userId || row.journal_entry_id !== entryId || row.reconciliation_method !== method) {
+      summary.changed_since++
+      continue
+    }
+    // Unlinked since the run: the same link now is somebody else's.
+    const { data: unlinkedSince, error: historyError } = await supabase
+      .from('payment_match_log')
+      .select('id')
+      .eq('transaction_id', event.aggregate_id)
+      .eq('action', 'unmatched')
+      .gt('created_at', event.occurred_at)
+      .limit(1)
+    if (historyError) {
+      summary.failed++
+      log.error('bank row link repair undo: the row\'s history could not be read', new Error(historyError.message), {
+        companyId: event.company_id,
+        transactionId: event.aggregate_id,
+      })
+      continue
+    }
+    if ((unlinkedSince ?? []).length > 0) {
       summary.changed_since++
       continue
     }
