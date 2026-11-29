@@ -35,10 +35,14 @@ import { postingPort } from '@/lib/posting/port'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { DATE_FIXED_SOURCE_TYPES } from '@/lib/core/bookkeeping/date-fixed-source-types'
+import { LINE_RATTELSE_EXCLUDED_SOURCES } from '@/lib/core/bookkeeping/correction-paths'
+import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
+import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
 import {
   AccountsNotInChartError,
   CannotCorrectNonPostedError,
@@ -46,6 +50,7 @@ import {
   JournalEntryNotFoundError,
   MeaninglessCorrectionError,
   NoOpenPeriodForDateError,
+  SalaryRunCorrectionOwnFlowError,
   TargetPeriodClosedError,
   TargetPeriodLockedError,
   isBookkeepingError,
@@ -57,11 +62,6 @@ import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
-
-/** Entry types whose lines keep their dedicated flows (same list as the RPC). */
-const LINE_RATTELSE_EXCLUDED_SOURCES = ['storno', 'year_end', 'vat_settlement'] as const
-/** Entry types whose date carries structural meaning (same list as the RPC). */
-const DATE_FIXED_SOURCES = ['opening_balance', 'year_end', 'vat_settlement'] as const
 
 const STORNO_HINT = 'använd rättelseverifikat (storno).'
 
@@ -77,15 +77,18 @@ function voucherLabel(entry: { voucher_series?: string | null; voucher_number?: 
  * The RPCs report every rule violation as a plain RAISE EXCEPTION (P0001)
  * with a Swedish sentence, and the tenant guard as 42501. Map them to the
  * registry: the sentence rides along as messageSv so every door shows the
- * rule the database named.
+ * rule the database named. The one P0001 with a HINT of ours, a booked salary
+ * run's verifikat, answers as the error correctEntry throws for it.
  */
 function rpcFailure(
   ctx: OperationContext,
   rpc: string,
   entryId: string,
-  error: { code?: string; message?: string },
+  error: { code?: string; message?: string; hint?: string | null; details?: string | null },
 ): Failure {
   if (error.code === 'P0001') {
+    const salaryRun = salaryRunOwnFlowRefusal(error)
+    if (salaryRun) return { ok: false, code: salaryRun.code, error: salaryRun }
     const messageSv = getErrorMessage(error)
     // The RPC's own not-found (wrong company or no such entry): a 404, not a
     // refused rule, so an API caller can tell a typo from a legal refusal.
@@ -119,6 +122,7 @@ interface PostedEntryRow {
   description: string
   entry_date: string
   source_type: string
+  source_id: string | null
   fiscal_period_id: string
   voucher_series: string | null
   voucher_number: number | null
@@ -138,7 +142,7 @@ async function loadPostedEntry(
 ): Promise<{ ok: true; entry: PostedEntryRow } | Failure> {
   const { data, error } = await ctx.supabase
     .from('journal_entries')
-    .select('id, status, description, entry_date, source_type, fiscal_period_id, voucher_series, voucher_number')
+    .select('id, status, description, entry_date, source_type, source_id, fiscal_period_id, voucher_series, voucher_number')
     .eq('id', entryId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -151,7 +155,34 @@ async function loadPostedEntry(
   if (entry.status !== 'posted') {
     return { ok: false, code: 'CANNOT_CORRECT_NON_POSTED', details: { current_status: entry.status } }
   }
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
   return { ok: true, entry }
+}
+
+/**
+ * A verifikat corrected by a storno in a later open period stays 'posted'
+ * in its own year (storno-target.ts), so its status alone lets an inline
+ * rättelse through once that year is unlocked or reopened: its lines would
+ * change under the storno that already reverses them. Refused here, on the
+ * preview and the commit alike, and by both RPCs with the same sentence
+ * (migration 20261124183000), so a direct RPC call is refused too. Fails
+ * closed when the read fails.
+ */
+async function stornoedRefusal(ctx: OperationContext, entryId: string): Promise<Failure | null> {
+  let storno: { id: string } | null
+  try {
+    storno = await standingStornoOf(ctx.supabase, ctx.companyId, entryId)
+  } catch (err) {
+    ctx.log.error('failed to read the stornos of a verifikat for rättelse', toError(err), { entryId })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+  }
+  return storno
+    ? refused(
+        'Verifikationen är redan rättad med storno i en senare period. Rätta det rättade verifikatet i stället.',
+        { rule: 'stornoed_in_later_period', storno_id: storno.id },
+      )
+    : null
 }
 
 /** Open, unlocked period and entry date after the company lock date (the RPCs' envelope). */
@@ -218,6 +249,8 @@ export async function correctJournalEntryMetadata(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<Record<string, unknown>>> {
   if (options.dryRun) return previewMetadataCorrection(ctx, entryId, input)
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
 
   // The log row records WHO beside the user: the commit actor of this
   // request (a person in the app, an API key, an OAuth client, ...).
@@ -249,7 +282,7 @@ async function previewMetadataCorrection(
   if (entry.source_type === 'storno') {
     return refused('Stornoverifikat kan inte rättas: rätta eller återför originalverifikatet i stället.')
   }
-  if (dateMoves && (DATE_FIXED_SOURCES as readonly string[]).includes(entry.source_type)) {
+  if (dateMoves && DATE_FIXED_SOURCE_TYPES.includes(entry.source_type)) {
     return refused('Datumet på den här verifikationstypen kan inte ändras.', { source_type: entry.source_type })
   }
 
@@ -261,6 +294,13 @@ async function previewMetadataCorrection(
       `Nytt datum måste ligga inom samma bokföringsperiod (${period.period_start} till ${period.period_end}). Använd "Flytta till annat datum" för att byta period.`,
       { period_start: period.period_start, period_end: period.period_end, use: 'POST /journal-entries/{id}/redate' },
     )
+  }
+
+  // A booked salary run's verifikat keeps its date, as correct_entry_metadata
+  // refuses it (migration 20261128170000); its text alone is corrected.
+  if (dateMoves) {
+    const salaryRun = await salaryRunRefusal(ctx, entry)
+    if (salaryRun) return salaryRun
   }
 
   const changed = newDescription !== entry.description || dateMoves
@@ -297,6 +337,8 @@ export async function strikeJournalEntryLines(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<Record<string, unknown>>> {
   if (options.dryRun) return previewLineRattelse(ctx, entryId, input)
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
 
   // The RPC knows no momsrutor: the importmoms rule (#94) runs here, on the
   // verifikat as the rättelse leaves it. An entry this read cannot see is the
@@ -408,7 +450,7 @@ async function previewLineRattelse(
   if (!loaded.ok) return loaded
   const { entry } = loaded
 
-  if ((LINE_RATTELSE_EXCLUDED_SOURCES as readonly string[]).includes(entry.source_type)) {
+  if (LINE_RATTELSE_EXCLUDED_SOURCES.includes(entry.source_type)) {
     return refused('Den här verifikationstypen kan inte rättas radvis: använd dess egen rättelsefunktion.', {
       source_type: entry.source_type,
     })
@@ -417,6 +459,9 @@ async function previewLineRattelse(
 
   const open = await loadOpenPeriod(ctx, entry, [entry.entry_date])
   if (!open.ok) return open
+
+  const salaryRun = await salaryRunRefusal(ctx, entry)
+  if (salaryRun) return salaryRun
 
   if (isOpeningBalance) {
     if (open.period.opening_balance_entry_id !== entry.id) {
@@ -597,6 +642,28 @@ async function previewLineRattelse(
   }
 }
 
+/**
+ * A booked salary run's verifikat, while Korrigera lönekörning can correct
+ * the run: refused by the rule correctEntry runs (own-correction-flow.ts), as
+ * correct_entry_lines_inline refuses it at commit (migration 20261128150000)
+ * and correct_entry_metadata a date change of it (20261128170000).
+ * Its own period is open here, so the rättelse is not moved. Asked for
+ * salary_payment only: an opening balance is corrected inline (its own flow
+ * uses this RPC), and the excluded types never reach here. Fails closed when
+ * the run cannot be read.
+ */
+async function salaryRunRefusal(ctx: OperationContext, entry: PostedEntryRow): Promise<Failure | null> {
+  if (entry.source_type !== 'salary_payment') return null
+  try {
+    await assertNoOwnCorrectionFlow(ctx.supabase, ctx.companyId, entry, { moved: false })
+    return null
+  } catch (err) {
+    if (err instanceof SalaryRunCorrectionOwnFlowError) return { ok: false, code: err.code, error: err }
+    ctx.log.error('failed to read the salary run for rättelse preview', toError(err), { entryId: entry.id })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+  }
+}
+
 async function loadAnchors(
   supabase: SupabaseClient,
   companyId: string,
@@ -713,6 +780,10 @@ async function previewRedate(
     lines: FullLineRow[] | null
   }
   if (original.status !== 'posted') return bookkeepingFailure(new CannotCorrectNonPostedError(original.status))
+  // Its storno in a later open period already took it out (storno-target.ts):
+  // the redate's own storno would be refused at commit.
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
   if (input.new_entry_date === original.entry_date) {
     return bookkeepingFailure(new MeaninglessCorrectionError('no_date_change'))
   }
@@ -852,7 +923,7 @@ export async function getJournalEntryRattelseLog(
   let labels = new Map<string, string>()
   if (actorIds.length > 0) {
     try {
-      labels = await resolveUserLabelsFromProfiles(profilesClient(), actorIds)
+      labels = await resolveUserLabelsFromProfiles(profilesClient(), actorIds, ctx.companyId)
     } catch {
       labels = new Map()
     }

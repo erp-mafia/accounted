@@ -33,9 +33,11 @@ import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import {
   invoiceTotalsCrosscheck,
   invoiceVatIsBooked,
+  isInputVatAccountRow,
   rowNetFromInvoiceTotals,
   rowsAgainstInvoiceTotals,
   totalFirstFill,
+  vatGuidanceApplies,
 } from '@/lib/supplier-invoices/total-first'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -68,7 +70,9 @@ import { reverseChargeRateDefault, reverseChargeRateOf } from '@/lib/supplier-in
 import {
   bookLimitedDeduction,
   deductibleRowVat,
+  deductionForStatedVat,
   invoicedRowVat,
+  isPersonbilLeaseOrHireAccount,
   limitedDeductionApplies,
 } from '@/lib/supplier-invoices/limited-deduction'
 import { rememberedReverseChargeKind } from '@/lib/supplier-invoices/remembered-kind'
@@ -76,7 +80,7 @@ import { VatRateCell, RcRateSelect, AmountCell } from '@/components/supplier-inv
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
-import { useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
+import { accountAfterInvoiceWords, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -95,6 +99,7 @@ import {
   ReusedReferenceSentence,
   duplicateNumberSentence,
 } from '@/components/supplier-invoices/DuplicateWarnings'
+import { InputVatRowHint, RowsCarryNoVatLine } from '@/components/supplier-invoices/VatGuidanceLines'
 import { PayerChoiceSelect } from '@/components/expenses/PayerChoiceSelect'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
 import { isPersonPayer } from '@/lib/expenses/payer'
@@ -536,6 +541,7 @@ export default function NewSupplierInvoiceForm({
 
   const {
     extractedData,
+    accountByWords,
     originalExtracted,
     hasMatchedSupplier,
     setHasMatchedSupplier,
@@ -655,9 +661,22 @@ export default function NewSupplierInvoiceForm({
     suppliers.find((s) => s.id === watchedSupplierId)?.supplier_type,
   )
 
+  // The guidance on the invoice's moms (the red line when the rows carry
+  // none, the caption under a moms row typed by hand) is about Swedish moms
+  // deducted from the rows: never for a foreign supplier, whose 0 % rows have
+  // the hint above.
+  const vatGuidance = vatGuidanceApplies({
+    vatRegistered,
+    reverseCharge: watchedReverseCharge,
+    selfBilled: watchedSelfBilled,
+    supplierType: suppliers.find((s) => s.id === watchedSupplierId)?.supplier_type,
+  })
+
   // Auto-fill defaults when supplier is selected: but never overwrite a value
   // the AI already filled in for us.
   const [templateAccountNote, setTemplateAccountNote] = useState<{ account: string; counterparty: string } | null>(null)
+  // The account the invoice's words gave in place of the one the supplier or the history gave.
+  const [wordsAccountNote, setWordsAccountNote] = useState<{ account: string; given: string } | null>(null)
   // Rows planted by a supplier default or the counterparty-history prefill, so
   // a supplier SWITCH can un-plant them: without this, supplier A's account
   // survives into supplier B's invoice and silently blocks B's own
@@ -688,8 +707,13 @@ export default function NewSupplierInvoiceForm({
 
   useEffect(() => {
     if (accounts.length === 0 || !pendingAccountFillRef.current) return
-    const { account, counterparty } = pendingAccountFillRef.current
+    const { account: given, counterparty } = pendingAccountFillRef.current
     pendingAccountFillRef.current = null
+    // The words on the invoice can say it is another kind of the same thing
+    // than the supplier's one account: trängselskatt against fordonsskatt
+    // (the item read's account_by_words, the Inkorg's reading of the lines).
+    // Only while the underlag that read them is on the form.
+    const account = accountAfterInvoiceWords(given, accountByWords, inboxItemId ?? uploadedInboxItemId)
     const items = getValues('items')
     const appliedRows: { index: number; appended: boolean }[] = []
     if (items.length === 0) {
@@ -719,7 +743,8 @@ export default function NewSupplierInvoiceForm({
           snapshot: snapshotPlantedRow(getValues(`items.${index}`)),
         })),
       }
-      if (counterparty) setTemplateAccountNote({ account, counterparty })
+      if (account !== given) setWordsAccountNote({ account, given })
+      else if (counterparty) setTemplateAccountNote({ account, counterparty })
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts, accountFillTick])
@@ -729,6 +754,7 @@ export default function NewSupplierInvoiceForm({
     const supplier = suppliers.find((s) => s.id === watchedSupplierId)
     if (!supplier) return
     setTemplateAccountNote(null)
+    setWordsAccountNote(null)
     pendingAccountFillRef.current = null
     if (plantedRef.current) {
       const { account, rows } = plantedRef.current
@@ -878,18 +904,6 @@ export default function NewSupplierInvoiceForm({
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watchedInvoiceDate])
-
-  // Pre-submit duplicate advisory: the number (the create route's structured
-  // 409 stays the enforcement point) and the payment reference, which no
-  // door refuses.
-  const { found: duplicates, check: checkDuplicates } = useSupplierInvoiceDuplicates({
-    supplier_id: watchedSupplierId,
-    supplier_invoice_number: watchedInvoiceNumber,
-    payment_reference: watchedPaymentReference,
-    payer: watchedPayer,
-  })
-  // On one other invoice of the supplier only: acknowledged in the review dialog.
-  const reuseToAcknowledge = duplicates?.reference?.needs_acknowledgement ? duplicates.reference : null
 
   // Auto-fetch Riksbanken exchange rate when currency switches to non-SEK and
   // the user hasn't typed a custom rate yet. Re-fetches when the invoice
@@ -1187,6 +1201,13 @@ export default function NewSupplierInvoiceForm({
     return limitedDeductionAvailable(index) && watchedItems?.[index]?.vat_deduction_share != null
   }
 
+  // A row on the ingående moms account at 0 % is moms typed by hand: it books
+  // as typed, and a caption under it says it is not the invoice's moms.
+  function inputVatRowHintVisible(index: number): boolean {
+    const item = watchedItems?.[index]
+    return vatGuidance && !!item && isInputVatAccountRow(item)
+  }
+
   function toggleLimitedDeduction(index: number) {
     const item = watchedItems?.[index]
     if (!item) return
@@ -1374,6 +1395,22 @@ export default function NewSupplierInvoiceForm({
   const subtotal = roundOre(bookedSubtotal - totalNonDeductibleVat)
   const totalVat = roundOre(deductibleVat + totalNonDeductibleVat)
 
+  // Pre-submit duplicate advisory: the number (the create route's structured
+  // 409 stays the enforcement point) and the payment reference, which no
+  // door refuses. The date and the payable shown tell the same document
+  // registered again among the supplier's invoices with the reference.
+  const { found: duplicates, check: checkDuplicates } = useSupplierInvoiceDuplicates({
+    supplier_id: watchedSupplierId,
+    supplier_invoice_number: watchedInvoiceNumber,
+    payment_reference: watchedPaymentReference,
+    payer: watchedPayer,
+    invoice_date: watchedInvoiceDate,
+    currency: watchedCurrency || 'SEK',
+    total: figures.toPay,
+  })
+  // On one other invoice of the supplier, or the same document again: acknowledged in the review dialog.
+  const reuseToAcknowledge = duplicates?.reference?.needs_acknowledgement ? duplicates.reference : null
+
   // Total-first fill: a single row whose amount is still empty, or still the
   // one this fill put there, takes its net from Fakturabelopp and Moms (and
   // follows a later change of either, or of the row's moms sats). With
@@ -1402,12 +1439,45 @@ export default function NewSupplierInvoiceForm({
     totalMatches: crosscheckMatches,
     vatDiff: vatCrosscheckDiff,
     vatMatches: vatCrosscheckMatches,
+    rowsCarryNoVat,
   } = invoiceTotalsCrosscheck({
     invoiceTotal: enteredFakturaTotal,
     invoiceVat: enteredFakturaVat,
     toPay: figures.toPay,
     totalVat,
+    deductibleVat,
   })
+  // Rows that carry no moms against an invoice that states some: the red
+  // line says where the moms belongs instead of "check the moms sats".
+  const vatOnNoRow = vatGuidance && rowsCarryNoVat
+
+  // A Moms lower than the rows deduct is usually the deductible moms typed in
+  // (crm#1954): offer to book the rest as cost on the rows, a personbil row
+  // first, so the booked ingående moms is the typed one. Only while the
+  // Fakturabelopp agrees with the rows: a limited deduction never changes the
+  // payable, so a total that is off is a different mistake. The Moms field
+  // only exists for a momsregistrerad company outside reverse charge.
+  const statedVatDeduction = enteredFakturaVat != null && (crosscheckDiff == null || crosscheckMatches)
+    ? deductionForStatedVat(
+        watchedItems || [],
+        enteredFakturaVat,
+        limitedDeductionApplies({ reverse_charge: watchedReverseCharge, is_self_billed: watchedSelfBilled }),
+      )
+    : null
+  const statedVatBelowRows = enteredFakturaVat != null && roundOre(deductibleVat - enteredFakturaVat) > 0
+
+  function bookStatedVatDeduction() {
+    if (!statedVatDeduction) return
+    for (const row of statedVatDeduction.rows) {
+      setValue(`items.${row.index}.vat_deduction_share`, row.share, { shouldDirty: true })
+    }
+  }
+
+  // The row's %-button shows at rest on a personbil leasing or hire row, and
+  // on every row while the Moms is below the rows' moms; otherwise on hover.
+  function limitedDeductionPinned(index: number): boolean {
+    return statedVatBelowRows || isPersonbilLeaseOrHireAccount(watchedItems?.[index]?.account_number)
+  }
   const signedAmount = (amount: number) =>
     (amount > 0 ? '+' : '') + formatCurrency(amount, watchedCurrency)
 
@@ -1420,6 +1490,8 @@ export default function NewSupplierInvoiceForm({
 
   function openSupplierDialogPrefilled() {
     // Where the seller is, read as the Inkorg's one click reads it: Sweden unless the document names elsewhere.
+    // A Swedish VAT number beside an address abroad names neither: the country is left empty and the type shows
+    // the form's default, for the person to change before the card is saved.
     const seller = sellerCountry(extractedData?.supplier)
     setNewSupplier({
       name: extractedData?.supplier?.name || '',
@@ -1528,7 +1600,7 @@ export default function NewSupplierInvoiceForm({
   function settleReading(
     itemId: string,
     documentId: string,
-    data: { extracted_data?: InvoiceExtractionResult | null; matched_supplier_id?: string | null; extraction_skipped?: boolean } | null,
+    data: Pick<InboxItemData, 'account_by_words'> & { extracted_data?: InvoiceExtractionResult | null; matched_supplier_id?: string | null; extraction_skipped?: boolean } | null,
   ) {
     if (hasExtractionContent(data?.extracted_data)) {
       applyExtractionIfPristine({
@@ -1536,6 +1608,7 @@ export default function NewSupplierInvoiceForm({
         extracted_data: data?.extracted_data ?? null,
         matched_supplier_id: data?.matched_supplier_id ?? null,
         document_id: documentId,
+        account_by_words: data?.account_by_words ?? null,
       })
       return
     }
@@ -1806,7 +1879,9 @@ export default function NewSupplierInvoiceForm({
     onMissingField: focusMissingField,
     settleTransactionId: inboxItemId ? (settleWith?.transactionId ?? null) : null,
     euSupplier,
-    acknowledgesInReview: async (data) => (await checkDuplicates(data))?.reference?.needs_acknowledgement === true,
+    // The payable is not a form field: the one shown goes along, as with the debounced lookup.
+    acknowledgesInReview: async (data) =>
+      (await checkDuplicates({ ...data, total: figures.toPay }))?.reference?.needs_acknowledgement === true,
   })
 
   // Gone, or never there: nothing is left for the unmount cleanup to remove.
@@ -2374,15 +2449,26 @@ export default function NewSupplierInvoiceForm({
                   </p>
                 )}
                 {vatCrosscheckDiff != null && !vatCrosscheckMatches && (
-                  <p className="text-destructive">
-                    {t('crosscheck_vat_diff', { diff: signedAmount(vatCrosscheckDiff) })}
-                  </p>
+                  vatOnNoRow ? (
+                    // The rows carry no moms, so the difference is the invoice's whole moms.
+                    <RowsCarryNoVatLine vat={vatCrosscheckDiff} currency={watchedCurrency} />
+                  ) : (
+                    <p className="text-destructive">
+                      {t('crosscheck_vat_diff', { diff: signedAmount(vatCrosscheckDiff) })}
+                    </p>
+                  )
                 )}
-                {/* Less moms than the rows carry is often a limited deduction
-                    typed into the invoice's Moms field (crm#1617): point at
-                    the row control that books it. */}
-                {vatCrosscheckDiff != null && !vatCrosscheckMatches && vatCrosscheckDiff < 0 && totalNonDeductibleVat === 0 && (
-                  <p className="text-muted-foreground">{t('crosscheck_vat_limited_hint')}</p>
+                {/* Less moms than the rows deduct is often the deductible
+                    moms typed into the invoice's Moms field (crm#1617,
+                    crm#1954): one click books the rest as cost on the rows. */}
+                {statedVatDeduction && (
+                  <div className="flex justify-end pt-1 text-sm">
+                    <Button type="button" variant="outline" onClick={bookStatedVatDeduction}>
+                      {t('crosscheck_vat_book_non_deductible', {
+                        amount: formatCurrency(statedVatDeduction.nonDeductibleVat, watchedCurrency),
+                      })}
+                    </Button>
+                  </div>
                 )}
               </div>
             )}
@@ -2442,6 +2528,14 @@ export default function NewSupplierInvoiceForm({
                     account: templateAccountNote.account,
                     counterparty: formatCounterpartyName(templateAccountNote.counterparty),
                   })}
+                </p>
+              )}
+
+            {wordsAccountNote &&
+              (watchedItems ?? []).some((r) => r.account_number === wordsAccountNote.account) && (
+                <p className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+                  <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-success" />
+                  {t('account_from_invoice_words', { account: wordsAccountNote.account, given: wordsAccountNote.given })}
                 </p>
               )}
 
@@ -2510,7 +2604,8 @@ export default function NewSupplierInvoiceForm({
                           (canUseAccrual && isAccrualOpen(index)) ||
                             (dimensionsEnabled && isDimOpen(index)) ||
                             slpRowVisible(index) ||
-                            isLimitedDeductionOpen(index)
+                            isLimitedDeductionOpen(index) ||
+                            inputVatRowHintVisible(index)
                             ? 'border-0'
                             : 'border-b-hairline',
                           settledFields.has('items') && 'prefill-settle',
@@ -2603,73 +2698,88 @@ export default function NewSupplierInvoiceForm({
                           </>
                         )}
                         <td className="py-1 text-right whitespace-nowrap">
-                          <span className={cn('inline-flex items-center justify-end gap-1', HOVER_REVEAL_CLASS)}>
+                          {/* The controls reveal on hover in groups, so the
+                              %-button can stay visible where it is needed. */}
+                          <span className="inline-flex items-center justify-end gap-1">
                             {dimensionsEnabled && (
-                              <button
-                                type="button"
-                                onClick={() => toggleDimensions(index)}
-                                aria-label={t('row_dimensions_aria', { index: index + 1 })}
-                                aria-pressed={isDimOpen(index)}
-                                title={t('row_dimensions_title')}
-                                className={ROW_ICON_BTN_CLASS}
-                              >
-                                <HashtagIcon
-                                  className={cn(
-                                    'h-3.5 w-3.5',
-                                    isDimOpen(index) ? 'text-foreground' : undefined,
-                                  )}
-                                />
-                              </button>
+                              <span className={cn('inline-flex', HOVER_REVEAL_CLASS)}>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDimensions(index)}
+                                  aria-label={t('row_dimensions_aria', { index: index + 1 })}
+                                  aria-pressed={isDimOpen(index)}
+                                  title={t('row_dimensions_title')}
+                                  className={ROW_ICON_BTN_CLASS}
+                                >
+                                  <HashtagIcon
+                                    className={cn(
+                                      'h-3.5 w-3.5',
+                                      isDimOpen(index) ? 'text-foreground' : undefined,
+                                    )}
+                                  />
+                                </button>
+                              </span>
                             )}
                             {limitedDeductionAvailable(index) && (
+                              <span className={cn('inline-flex', !limitedDeductionPinned(index) && HOVER_REVEAL_CLASS)}>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLimitedDeduction(index)}
+                                  aria-label={t('row_deductible_vat_aria', { index: index + 1 })}
+                                  aria-pressed={isLimitedDeductionOpen(index)}
+                                  title={t('row_deductible_vat_title')}
+                                  className={ROW_ICON_BTN_CLASS}
+                                >
+                                  <PercentBadgeIcon
+                                    className={cn(
+                                      'h-4 w-4',
+                                      isLimitedDeductionOpen(index) ? 'text-foreground' : undefined,
+                                    )}
+                                  />
+                                </button>
+                              </span>
+                            )}
+                            <span className={cn('inline-flex items-center gap-1', HOVER_REVEAL_CLASS)}>
+                              {canUseAccrual && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleAccrual(index)}
+                                  aria-label={ta('row_toggle_aria', { index: index + 1 })}
+                                  aria-pressed={isAccrualOpen(index)}
+                                  title={ta('row_toggle')}
+                                  className={ROW_ICON_BTN_CLASS}
+                                >
+                                  <CalendarDaysIcon
+                                    className={cn(
+                                      'h-3.5 w-3.5',
+                                      isAccrualOpen(index) ? 'text-foreground' : undefined,
+                                    )}
+                                  />
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => toggleLimitedDeduction(index)}
-                                aria-label={t('row_deductible_vat_aria', { index: index + 1 })}
-                                aria-pressed={isLimitedDeductionOpen(index)}
-                                title={t('row_deductible_vat_title')}
-                                className={ROW_ICON_BTN_CLASS}
+                                onClick={() => remove(index)}
+                                aria-label={t('remove_row_named_aria', {
+                                  index: index + 1,
+                                  description:
+                                    watchedItems?.[index]?.description || t('row_no_description'),
+                                })}
+                                className={cn(ROW_ICON_BTN_CLASS, 'hover:text-destructive')}
                               >
-                                <PercentBadgeIcon
-                                  className={cn(
-                                    'h-4 w-4',
-                                    isLimitedDeductionOpen(index) ? 'text-foreground' : undefined,
-                                  )}
-                                />
+                                <TrashIcon className="h-3.5 w-3.5" />
                               </button>
-                            )}
-                            {canUseAccrual && (
-                              <button
-                                type="button"
-                                onClick={() => toggleAccrual(index)}
-                                aria-label={ta('row_toggle_aria', { index: index + 1 })}
-                                aria-pressed={isAccrualOpen(index)}
-                                title={ta('row_toggle')}
-                                className={ROW_ICON_BTN_CLASS}
-                              >
-                                <CalendarDaysIcon
-                                  className={cn(
-                                    'h-3.5 w-3.5',
-                                    isAccrualOpen(index) ? 'text-foreground' : undefined,
-                                  )}
-                                />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => remove(index)}
-                              aria-label={t('remove_row_named_aria', {
-                                index: index + 1,
-                                description:
-                                  watchedItems?.[index]?.description || t('row_no_description'),
-                              })}
-                              className={cn(ROW_ICON_BTN_CLASS, 'hover:text-destructive')}
-                            >
-                              <TrashIcon className="h-3.5 w-3.5" />
-                            </button>
+                            </span>
                           </span>
                         </td>
                       </tr>
+                      {inputVatRowHintVisible(index) && (
+                        <tr className={cn((canUseAccrual && isAccrualOpen(index)) || (dimensionsEnabled && isDimOpen(index)) || slpRowVisible(index) || isLimitedDeductionOpen(index) ? 'border-0' : 'border-b-hairline')}>
+                          <td colSpan={vatColsVisible ? 6 : 4} className="pb-2">
+                            <InputVatRowHint />
+                          </td>
+                        </tr>
+                      )}
                       {canUseAccrual && isAccrualOpen(index) && (
                         <tr className={cn((dimensionsEnabled && isDimOpen(index)) || slpRowVisible(index) || isLimitedDeductionOpen(index) ? 'border-0' : 'border-b-hairline')}>
                           <td colSpan={vatColsVisible ? 6 : 4} className="pb-3">
@@ -3158,7 +3268,7 @@ export default function NewSupplierInvoiceForm({
             </DialogTitle>
             {/* data-ph-mask: the conflict message carries the invoice number */}
             <DialogDescription data-ph-mask="">
-              {duplicates?.number?.voucher
+              {duplicates?.number
                 ? duplicateNumberSentence(t, (watchedInvoiceNumber || '').trim(), duplicates.number)
                 : conflict?.message}
             </DialogDescription>

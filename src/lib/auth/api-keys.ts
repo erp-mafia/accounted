@@ -6,6 +6,7 @@ import { createLogger } from '@/lib/logger'
 // company cookie, and this file is reachable from bundles where that import
 // is a build error.
 import { getActiveCompanyId } from '@/lib/company/active-company'
+import { partnerClientNames, partnerSlugOf } from './oauth-partner-clients'
 
 const KEY_PREFIX = 'gnubok_sk_'
 const REFRESH_TOKEN_PREFIX = 'gnubok_rt_'
@@ -230,10 +231,12 @@ const CONNECTOR_LABELS: Readonly<Record<string, string>> = {
   claude: 'Claude (Anthropic)',
   chatgpt: 'ChatGPT (OpenAI)',
   grok: 'Grok (xAI)',
+  copilot: 'Copilot Studio (Microsoft)',
   cursor: 'Cursor',
   squidler: 'Squidler',
   celemine: 'Celemine',
   flytt_extension: 'Flytta till Accounted',
+  native_app: 'App',
 }
 
 /** The facts of a validated key that decide who it is. */
@@ -276,6 +279,21 @@ export function credentialActor(key: CredentialFacts): {
     return { type: 'mcp_oauth', label, ...person, ...ceiling }
   }
   return { type: 'api_key', label: key.apiKeyName ?? 'Unnamed API key', ...person, ...ceiling }
+}
+
+/**
+ * Whether a key's company allowlist lets the key into a company, as
+ * `allowedCompanyIds` below is read: no list (a key without api_key_companies
+ * rows) reaches every company its user is a live member of, a list only the
+ * companies on it. Membership is the caller's own check: the allowlist can
+ * only narrow reach. Ids compare without case, since a caller may spell a
+ * UUID in upper case. A list that is present and empty reaches nothing, as
+ * validateApiKey refuses such a key.
+ */
+export function allowlistReachesCompany(allowedCompanyIds: readonly string[] | null | undefined, companyId: string): boolean {
+  if (allowedCompanyIds === null || allowedCompanyIds === undefined) return true
+  const wanted = companyId.toLowerCase()
+  return allowedCompanyIds.some((id) => id.toLowerCase() === wanted)
 }
 
 export async function validateApiKey(
@@ -443,8 +461,14 @@ export async function validateApiKey(
   }
 }
 
-/** The client's own name for a 'registered:<id>' client, as the records name it. A failed read keeps the reserved name. */
+/**
+ * The client's name in the records: a 'partner:<slug>' client by its
+ * partner's name (verified, so no suffix), a 'registered:<id>' client by the
+ * name it gave itself. A failed read keeps the reserved name.
+ */
 async function registeredClientName(supabase: SupabaseClient, client: string | null): Promise<string | null> {
+  const slug = partnerSlugOf(client)
+  if (slug) return (await partnerClientNames(supabase, [slug])).get(slug) ?? null
   const id = client?.match(/^registered:([0-9a-f-]{36})$/i)?.[1]
   if (!id) return null
   const { data } = await supabase.from('oauth_client_registrations').select('client_name').eq('id', id).maybeSingle()

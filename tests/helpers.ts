@@ -539,6 +539,7 @@ export function makeCompanySettings(
     last_supplier_payment_account: null,
     ore_rounding: true,
     invoice_show_ocr: true,
+    invoice_ocr_length_digit: false,
     invoice_show_bankgiro: true,
     invoice_show_plusgiro: true,
     invoice_show_swish: true,
@@ -558,6 +559,7 @@ export function makeCompanySettings(
     invoice_footer_text: null,
     invoice_email_texts: null,
     invoice_payment_links_enabled: false,
+    invoice_send_order: null,
     send_invoice_reminders: true,
     reminder_text_overrides: null,
     reminder_days_level_1: 15,
@@ -839,7 +841,9 @@ export type TableMockResult = { data?: unknown; error?: unknown; count?: number 
  * A table answer computed from the chain that asked: every builder call made
  * on that one chain (`.select()`, `.eq()`, `.in()`, ...), in order. For a
  * table the code reads in two shapes (one row by id, a list by `.in()`), so a
- * test answers by WHAT was asked instead of by the order of the reads.
+ * test answers by WHAT was asked instead of by the order of the reads. An
+ * RPC's chain starts with the call itself, `{ method: 'rpc', args: [args] }`,
+ * so calls of one function side by side are each answered by their own args.
  *
  * It may answer with a Promise, for a test that lets something else happen
  * while the statement is on its way (another request interleaved with it). A
@@ -962,10 +966,11 @@ export function createTableMockSupabase(
 
   const supabase = {
     from: vi.fn((table: string) => buildChain(table)),
-    // Recorded as method 'rpc' on key 'rpc:<name>', so findCall can read the args.
+    // Recorded as method 'rpc' on key 'rpc:<name>', so findCall can read the
+    // args, and first on its own chain, so a resolver can.
     rpc: vi.fn((name: string, args?: unknown) => {
       calls.push({ table: `rpc:${name}`, method: 'rpc', args: [args] })
-      return buildChain(`rpc:${name}`)
+      return buildChain(`rpc:${name}`, [{ method: 'rpc', args: [args] }])
     }),
     auth: {
       getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }),
@@ -994,9 +999,19 @@ export function createRowsMockSupabase(
     let head = false
     for (const { method, args } of chain) {
       const [column, value] = args as [string, unknown]
-      if (method === 'eq') out = out.filter((row) => row[column] === value)
+      if (method === 'eq' && column.includes('.')) {
+        // A filter on an embedded resource ('document.sha256_hash'): the row
+        // carries the embed as a nested object.
+        const [embed, field] = column.split('.') as [string, string]
+        out = out.filter((row) => (row[embed] as Row | null | undefined)?.[field] === value)
+      } else if (method === 'eq') out = out.filter((row) => row[column] === value)
       else if (method === 'neq') out = out.filter((row) => row[column] !== value)
       else if (method === 'in') out = out.filter((row) => (value as unknown[]).includes(row[column]))
+      else if (method === 'not' && args[1] === 'in') {
+        // .not(column, 'in', '(a,b)'): PostgREST's list form.
+        const listed = String(args[2]).replace(/^\(|\)$/g, '').split(',')
+        out = out.filter((row) => !listed.includes(String(row[column])))
+      }
       else if (method === 'lt') out = out.filter((row) => String(row[column]) < String(value))
       else if (method === 'lte') out = out.filter((row) => String(row[column]) <= String(value))
       else if (method === 'gt') out = out.filter((row) => String(row[column]) > String(value))
@@ -1061,12 +1076,87 @@ export function routeRpcCalls(rpc: { mock: { calls: unknown[][] } }): unknown[][
   return rpc.mock.calls.filter(([name]) => name !== IDEMPOTENCY_CLAIM_RPC)
 }
 
+/**
+ * The company_members read keepRowsOfCurrentMembers makes before a
+ * Skatteverket token row may serve a company
+ * (src/extensions/general/skatteverket/lib/resolve-auth.ts), answering that
+ * each of `userIds` is a member of every company the read asks about. For a
+ * hand-rolled stub whose token owners are all still in their company.
+ */
+export function companyMembersChain(userIds: readonly string[]) {
+  let companyIds: string[] = []
+  const chain: Record<string, unknown> = {}
+  for (const method of ['select', 'eq', 'order', 'range']) chain[method] = vi.fn(() => chain)
+  chain.in = vi.fn((_column: string, ids: string[]) => {
+    companyIds = ids
+    return chain
+  })
+  chain.then = (resolve: (value: unknown) => void) =>
+    resolve({ data: companyIds.flatMap((company_id) => userIds.map((user_id) => ({ company_id, user_id }))), error: null })
+  return chain
+}
+
 // ============================================================
 // Paging Supabase mock
 // ============================================================
 
 /** PostgREST's max-rows: what one request returns without a smaller window. */
 export const POSTGREST_MAX_ROWS = 1000
+
+export interface PagedMockOptions {
+  /**
+   * Sort each read by its `.order()` columns the way Postgres pages it: rows
+   * that tie on every ordered column (every row, when nothing is ordered)
+   * come back in another order on each page, as the sort under each LIMIT
+   * and OFFSET returns them. A read paged without a total order then reads
+   * some rows twice and others never, as in production. Off, rows come back
+   * in seed order whatever the read orders by.
+   */
+  sortLikePostgres?: boolean
+}
+
+/** Where a tied row lands on the page that starts at `offset`. */
+function tieRank(index: number, offset: number): number {
+  let h = Math.imul(index + 1, 0x9e3779b1) ^ Math.imul(offset + 1, 0x85ebca77)
+  h ^= h >>> 15
+  h = Math.imul(h, 0x2c1b3c6d)
+  h ^= h >>> 12
+  return h >>> 0
+}
+
+interface MockOrder {
+  column: string
+  ascending: boolean
+  /** Postgres's default: nulls first when descending, last when ascending. */
+  nullsFirst: boolean
+}
+
+/** Two values in one order column, as Postgres compares them. */
+export function compareLikePostgres(x: unknown, y: unknown, { ascending, nullsFirst }: MockOrder): number {
+  const xNull = x === null || x === undefined
+  const yNull = y === null || y === undefined
+  if (xNull || yNull) return xNull === yNull ? 0 : xNull === nullsFirst ? -1 : 1
+  let c: number
+  if (typeof x === 'number' && typeof y === 'number') c = x - y
+  else {
+    const [a, b] = [String(x), String(y)]
+    c = a < b ? -1 : a > b ? 1 : 0
+  }
+  return ascending ? c : -c
+}
+
+function sortedLikePostgres(rows: unknown[], orders: MockOrder[], offset: number): unknown[] {
+  return rows
+    .map((row, index) => ({ row: row as Record<string, unknown>, tie: tieRank(index, offset) }))
+    .sort((a, b) => {
+      for (const order of orders) {
+        const c = compareLikePostgres(a.row[order.column], b.row[order.column], order)
+        if (c !== 0) return c
+      }
+      return a.tie - b.tie
+    })
+    .map((r) => r.row)
+}
 
 /**
  * A Supabase mock that pages like PostgREST, for "more than 1,000 rows"
@@ -1078,9 +1168,10 @@ export const POSTGREST_MAX_ROWS = 1000
  * but not applied, so a test seeds only the rows the filters would return.
  * `.single()` / `.maybeSingle()` answer the first row, a `head: true` select
  * answers the count, and writes resolve with no data. A table with nothing
- * seeded reads as empty.
+ * seeded reads as empty. `{ sortLikePostgres: true }` also orders each read
+ * (PagedMockOptions).
  */
-export function createPagedMockSupabase(tables: Record<string, unknown[]> = {}) {
+export function createPagedMockSupabase(tables: Record<string, unknown[]> = {}, options: PagedMockOptions = {}) {
   const calls: { table: string; method: string; args: unknown[] }[] = []
 
   const buildChain = (key: string): unknown => {
@@ -1090,9 +1181,11 @@ export function createPagedMockSupabase(tables: Record<string, unknown[]> = {}) 
     let single: 'single' | 'maybeSingle' | null = null
     let head = false
     let write = false
+    const orders: MockOrder[] = []
 
     const resolve = () => {
-      const rows = tables[key] ?? []
+      const seeded = tables[key] ?? []
+      const rows = options.sortLikePostgres ? sortedLikePostgres(seeded, orders, from) : seeded
       if (write) return { data: null, error: null, count: null }
       if (head) return { data: null, error: null, count: rows.length }
       if (single) {
@@ -1121,6 +1214,14 @@ export function createPagedMockSupabase(tables: Record<string, unknown[]> = {}) 
               to = Number(args[1])
             } else if (method === 'limit') {
               limit = Number(args[0])
+            } else if (method === 'order') {
+              const how = args[1] as
+                | { ascending?: boolean; nullsFirst?: boolean; foreignTable?: string; referencedTable?: string }
+                | undefined
+              const ascending = how?.ascending !== false
+              if (!how?.foreignTable && !how?.referencedTable) {
+                orders.push({ column: String(args[0]), ascending, nullsFirst: how?.nullsFirst ?? !ascending })
+              }
             } else if (method === 'single' || method === 'maybeSingle') {
               single = method
             } else if (method === 'select') {

@@ -26,9 +26,12 @@ on:
 permissions:
   contents: read
 
+# As in ci.yml: a newer push to a pull request cancels the run it supersedes;
+# on main the run in progress always finishes, so no commit on main is left
+# with a cancelled (red) check.
 concurrency:
   group: zizmor-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   audit:
@@ -66,7 +69,7 @@ jobs:
         # below fails the run. Distinct category from the Trivy uploads so
         # workflow findings stay separately traceable.
         if: always()
-        uses: github/codeql-action/upload-sarif@e4fba868fa4b1b91e1fdab776edc8cfbe6e9fb81 # v4
+        uses: github/codeql-action/upload-sarif@e4fba868fa4b1b91e1fdab776edc8cfbe6e9fb81 # v4.37.3
         with:
           sarif_file: zizmor.sarif
           category: zizmor

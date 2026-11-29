@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { getPool, withUserContext } from './setup'
+import { getClient, getPool, withUserContext } from './setup'
 import { insertFiscalPeriod, insertPostedJournalEntry, insertTransaction, seedCompany } from './fixtures'
 import { ledgerKey } from '@/lib/parties/ledger-key'
 import { LEDGER_KEY_CASES } from '@/lib/parties/__tests__/ledger-key.test'
@@ -98,11 +98,16 @@ describe('get_observed_parties (pg)', () => {
 
     await withUserContext(c.userId, async (client) => {
       for (const fromDate of [null, '2026-01-05', '2027-01-01']) {
-        for (const limit of [null, -1, 0, 1, 2, 200, 1000, 5000]) {
+        for (const limit of [null, 1, 2, 200, 1000, 5000]) {
           const args = [c.companyId, fromDate, limit]
           const before = await client.query(originalQuery, args)
           const after = await client.query('SELECT public.get_observed_parties($1, $2, $3) AS result', args)
           expect(after.rows[0].result, `${fromDate}/${limit}`).toEqual(Object.values(before.rows[0])[0])
+        }
+        // 0 and below rank nothing since 20261123005000 (they were read as 1): with no key named, nothing.
+        for (const limit of [-1, 0]) {
+          const after = await client.query('SELECT public.get_observed_parties($1, $2, $3) AS result', [c.companyId, fromDate, limit])
+          expect(after.rows[0].result, `${fromDate}/${limit}`).toEqual([])
         }
       }
       const { rows } = await client.query('SELECT public.get_observed_parties($1, NULL, 200) AS result', [c.companyId])
@@ -119,6 +124,21 @@ describe('get_observed_parties (pg)', () => {
       })
     })
   }, 60_000)
+
+  it('reads each voucher lines with a per-voucher LATERAL aggregate, never a join the planner can hash (20261119223000)', async () => {
+    // The join + GROUP BY let the planner scan every tenant's 3000-8999 lines
+    // once a company had about ten thousand vouchers in the window (4 s warm,
+    // 40 s cold in production). An aggregate subquery cannot be flattened,
+    // so the probe by journal_entry_id per voucher is the only plan.
+    const { rows } = await getPool().query<{ src: string }>(`
+      SELECT p.prosrc AS src FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'get_observed_parties'
+    `)
+    const money = rows[0]!.src.split('money AS MATERIALIZED')[1]!.split('descriptions AS MATERIALIZED')[0]!
+    expect(money).toMatch(/CROSS JOIN LATERAL\s*\(/)
+    expect(money).toMatch(/WHERE l\.journal_entry_id = e\.id/)
+    expect(money).not.toMatch(/GROUP BY/)
+  })
 
   it('retains invoker security and the authenticated/service grants without anonymous access', async () => {
     // One function, no overload: PostgREST cannot choose between a 3- and a
@@ -283,5 +303,297 @@ describe('get_observed_parties (pg)', () => {
       return rows[0]!.r
     })
     expect(cross).toEqual([])
+  })
+})
+
+interface PlanNode { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; 'CTE Name'?: string; 'Actual Loops'?: number; Plans?: PlanNode[] }
+
+/**
+ * The function's own plan, with row counts: auto_explain reports the nested
+ * statement to the client. As the pool's owner by default, so without the
+ * row-level policies; `asUser` runs it as that signed-in user, with them.
+ */
+async function functionPlan(companyId: string, limit: number, keys: string[] | null, asUser?: string): Promise<PlanNode> {
+  const client = await getClient()
+  const notices: string[] = []
+  const onNotice = (notice: { message?: string }) => {
+    if (notice.message) notices.push(notice.message)
+  }
+  client.on('notice', onNotice)
+  try {
+    await client.query('BEGIN')
+    for (const setting of ['log_min_duration = 0', 'log_nested_statements = on', 'log_analyze = on', 'log_format = json', 'log_level = notice']) {
+      await client.query(`SET LOCAL auto_explain.${setting}`)
+    }
+    if (asUser) {
+      await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: asUser, role: 'authenticated' })])
+      await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [asUser])
+      await client.query('SET LOCAL ROLE authenticated')
+    }
+    await client.query('SELECT public.get_observed_parties($1, NULL, $2, $3)', [companyId, limit, keys])
+  } finally {
+    await client.query('ROLLBACK').catch(() => {})
+    client.off('notice', onNotice)
+    client.release()
+  }
+  const plans = notices.filter((m) => m.includes('"Plan"') && m.includes('journal_entry_lines')).map((m) => (JSON.parse(m.slice(m.indexOf('{'))) as { Plan: PlanNode }).Plan)
+  expect(plans).toHaveLength(1)
+  return plans[0]!
+}
+
+function loops(node: PlanNode, match: (n: PlanNode) => boolean): number[] {
+  return [...(match(node) ? [node['Actual Loops'] ?? 0] : []), ...(node.Plans ?? []).flatMap((child) => loops(child, match))]
+}
+
+/**
+ * 20261123005000: the party dossier asks for its party's keys and no ranked
+ * key (p_limit 0), and the function then reads only the vouchers whose
+ * description keys to a named key. It used to ask with p_limit 1, which made
+ * the function read every voucher of the window (bank match, lines, key) and
+ * rank every key, to return one top key the dossier dropped: past the 8 s
+ * statement timeout on production for a company with 21 819 vouchers.
+ *
+ * The dossier's stats must not move: the shipped function (20261119223000) at
+ * p_limit 1, filtered to the named keys as lib/parties/register.ts filters it,
+ * is compared with the new one at p_limit 0.
+ */
+describe('get_observed_parties ranking nothing (20261123005000)', () => {
+  const shipped = readFileSync(
+    new URL('../../supabase/migrations/20261119223000_observed_parties_per_voucher_lines.sql', import.meta.url), 'utf8',
+  ).split('AS $$')[1]!.split('$$;')[0]!.trim().replace(/;$/, '')
+    .replaceAll('p_company_id', '$1::uuid')
+    .replaceAll('p_from_date', '$2::date')
+    .replaceAll('p_limit', '$3::integer')
+    .replaceAll('p_keys', '$4::text[]')
+
+  const beijer = ledgerKey('Levfakt Beijer Byggmaterial AB (2089)')
+  const acme = ledgerKey('Kundfaktura Acme Konsult AB')
+  const loopia = ledgerKey('Loopia AB')
+  const telia = ledgerKey('Telia Sverige AB')
+  let company: { userId: string; companyId: string; fiscalPeriodId: string }
+  /** The vouchers whose description keys to Telia and that the function may read: posted, not storno, with money. */
+  let teliaVouchers = 0
+
+  beforeAll(async () => {
+    company = await seedCompany()
+    const c = company
+    const base = { userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, sourceType: 'import' }
+    const previousYear = await insertFiscalPeriod({ userId: c.userId, companyId: c.companyId, name: '2025', periodStart: '2025-01-01', periodEnd: '2025-12-31' })
+    const revenue = (amount: number) => [
+      { accountNumber: '1510', debitAmount: amount * 1.25, creditAmount: 0 },
+      { accountNumber: '3011', debitAmount: 0, creditAmount: amount },
+      { accountNumber: '2611', debitAmount: 0, creditAmount: amount * 0.25 },
+    ]
+    // A key with many vouchers and variants, the top of the ranking.
+    for (let i = 0; i < 9; i++) {
+      await insertPostedJournalEntry({ ...base, entryDate: `2026-0${1 + (i % 6)}-1${i % 3}`, description: `Levfakt Beijer Byggmaterial AB (${2080 + i})`, lines: expense(i % 2 ? '4000' : '4010', 1000 + i) })
+    }
+    // A customer over two years.
+    await insertPostedJournalEntry({ ...base, fiscalPeriodId: previousYear, entryDate: '2025-03-01', description: 'Kundfaktura Acme Konsult AB', lines: revenue(100) })
+    await insertPostedJournalEntry({ ...base, entryDate: '2026-03-01', description: 'Kundfaktura Acme Konsult AB', lines: revenue(100) })
+    // A small supplier, ranked last: what a dossier usually asks about.
+    for (const [date, description] of [['2025-06-01', 'Telia Sverige AB'], ['2026-02-10', 'Telia Sverige AB'], ['2026-04-10', 'TELIA SVERIGE AB']] as const) {
+      await insertPostedJournalEntry({ ...base, fiscalPeriodId: date.startsWith('2025') ? previousYear : c.fiscalPeriodId, entryDate: date, description, lines: expense('6212', 50) })
+      teliaVouchers++
+    }
+    // Telia vouchers the function must leave out whatever it is asked: a storno, a balance-only voucher.
+    await insertPostedJournalEntry({ ...base, sourceType: 'storno', entryDate: '2026-04-11', description: 'Telia Sverige AB', lines: expense('6212', 50) })
+    await insertPostedJournalEntry({ ...base, entryDate: '2026-04-12', description: 'Telia Sverige AB', lines: expense('1930', 50) })
+    // A voucher the bank side owns (a merchant name on its transaction), next to one it does not.
+    const withBank = await insertPostedJournalEntry({ ...base, entryDate: '2026-05-01', description: 'Loopia AB', lines: [
+      { accountNumber: '6542', debitAmount: 99, creditAmount: 0 },
+      { accountNumber: '1930', debitAmount: 0, creditAmount: 99 },
+    ] })
+    await insertPostedJournalEntry({ ...base, entryDate: '2026-05-02', description: 'Loopia AB', lines: expense('6542', 99) })
+    const txId = await insertTransaction({ userId: c.userId, companyId: c.companyId, journalEntryId: withBank, description: 'LOOPIA AB', amount: -99, date: '2026-05-01' })
+    await getPool().query(`UPDATE public.transactions SET merchant_name = 'LOOPIA AB' WHERE id = $1`, [txId])
+    // Others, and descriptions that key to nothing.
+    await insertPostedJournalEntry({ ...base, entryDate: '2026-03-15', description: 'Inköp av varor', lines: expense('4010', 300) })
+    await insertPostedJournalEntry({ ...base, entryDate: '2026-03-16', description: '1234567890', lines: expense('4000', 10) })
+    await insertPostedJournalEntry({ ...base, entryDate: '2026-03-17', description: '   ', lines: expense('4000', 10) })
+  })
+
+  const keySets: Array<string[] | null> = [[telia], [beijer], [acme, 'no such key'], [loopia], [telia, beijer, acme, loopia], [''], [], null]
+
+  it("gives the dossier its party's stats as before, in every window", async () => {
+    await withUserContext(company.userId, async (client) => {
+      for (const fromDate of [null, '2026-01-01', '2026-04-01', '2027-01-01']) {
+        for (const keys of keySets) {
+          const args = [company.companyId, fromDate]
+          const before = (await client.query(`SELECT (${shipped}) AS r`, [...args, 1, keys])).rows[0].r as Array<{ key: string }>
+          const after = (await client.query('SELECT public.get_observed_parties($1, $2, $3, $4) AS r', [...args, 0, keys])).rows[0].r as Array<{ key: string }>
+          const named = new Set(keys ?? [])
+          expect(after, `${fromDate}/${JSON.stringify(keys)}`).toEqual(before.filter((row) => named.has(row.key)))
+          // And they are the named keys' rows of today's ranked answer.
+          const ranked = (await client.query('SELECT public.get_observed_parties($1, $2, $3, $4) AS r', [...args, 1000, keys])).rows[0].r as Array<{ key: string }>
+          expect(after, `${fromDate}/${JSON.stringify(keys)} ranked`).toEqual(ranked.filter((row) => named.has(row.key)))
+          // A call that ranks gets what the shipped function gave it, keys named or not.
+          for (const limit of [1, 2, 1000]) {
+            const shippedRanked = (await client.query(`SELECT (${shipped}) AS r`, [...args, limit, keys])).rows[0].r
+            const newRanked = (await client.query('SELECT public.get_observed_parties($1, $2, $3, $4) AS r', [...args, limit, keys])).rows[0].r
+            expect(newRanked, `${fromDate}/${JSON.stringify(keys)}/${limit}`).toEqual(shippedRanked)
+          }
+        }
+      }
+      // The seed reaches the cases: a named key has rows, the bank-owned voucher stays out.
+      const telias = (await client.query('SELECT public.get_observed_parties($1, NULL, 0, $2) AS r', [company.companyId, [telia]])).rows[0].r
+      expect(telias).toMatchObject([{ key: telia, occurrences: teliaVouchers, variant_count: 2 }])
+      const loopias = (await client.query('SELECT public.get_observed_parties($1, NULL, 0, $2) AS r', [company.companyId, [loopia]])).rows[0].r
+      expect(loopias).toMatchObject([{ key: loopia, occurrences: 1 }])
+    })
+  })
+
+  it("reads only the named key's vouchers when it ranks nothing", async () => {
+    const plan = await functionPlan(company.companyId, 0, [telia])
+    // The lines and the bank match: once per Telia voucher of the window that passes the cheap filters (the
+    // balance-only one included: its money is read to find there is none), never per voucher of the company.
+    const lines = loops(plan, (n) => n['Relation Name'] === 'journal_entry_lines')
+    const bank = loops(plan, (n) => n['Relation Name'] === 'transactions')
+    expect(lines).toEqual([teliaVouchers + 1])
+    expect(bank).toEqual([teliaVouchers + 1])
+  })
+
+  it('reads every voucher when it ranks, and never works out the named descriptions', async () => {
+    const plan = await functionPlan(company.companyId, 1000, [telia])
+    const lines = loops(plan, (n) => n['Relation Name'] === 'journal_entry_lines')
+    expect(lines[0]).toBeGreaterThan(teliaVouchers + 1)
+    // The scan of the named CTE never runs: journal_entries is read by entries alone.
+    const entryScans = loops(plan, (n) => n['Relation Name'] === 'journal_entries')
+    expect(entryScans.filter((l) => l > 0)).toHaveLength(1)
+  })
+})
+
+/**
+ * 20261126011500: a SQL function's statement is planned without the values of
+ * its arguments, and below money every CTE is estimated at one row, so the
+ * planner joined CTE to CTE by nested loop. selected_entries compared each
+ * voucher of keyed with each ranked key, and recur ran again for each ranked
+ * key over all the ranked keys' vouchers: the work grew with vouchers times
+ * keys, and the all-years ranking the SIE import's party suggestions ask for
+ * passed the 8 s statement timeout. The function now plans with nested loops
+ * off, so no CTE is read again for each row of another. Its answer must not
+ * move: the function it replaces (20261123005000) is the oracle.
+ */
+describe('get_observed_parties reads no CTE again per row (20261126011500)', () => {
+  const shipped = readFileSync(
+    new URL('../../supabase/migrations/20261123005000_observed_parties_named_keys_only.sql', import.meta.url), 'utf8',
+  ).split('AS $$')[1]!.split('$$;')[0]!.trim().replace(/;$/, '')
+    .replaceAll('p_company_id', '$1::uuid')
+    .replaceAll('p_from_date', '$2::date')
+    .replaceAll('p_limit', '$3::integer')
+    .replaceAll('p_keys', '$4::text[]')
+
+  const syllables = ['ka', 'lo', 'mi', 'ne', 'ro', 'su', 'ta', 'vi']
+  /** 64 names without digits: ledger_key drops digit runs, so numbered names would share one key. */
+  const name = (i: number) => `${syllables[i % 8]!.toUpperCase()[0]}${syllables[i % 8]!.slice(1)}${syllables[Math.floor(i / 8) % 8]}ra`
+  const resultAccounts = ['4010', '5410', '6212', '6540', '5611']
+  let company: { userId: string; companyId: string; fiscalPeriodId: string }
+  /** Every key of the seed, by rank. */
+  let ranked: string[] = []
+
+  beforeAll(async () => {
+    company = await seedCompany()
+    const c = company
+    const previousYear = await insertFiscalPeriod({ userId: c.userId, companyId: c.companyId, name: '2025', periodStart: '2025-01-01', periodEnd: '2025-12-31' })
+    const post = (entryDate: string, description: string, lines: Array<{ accountNumber: string; debitAmount: number; creditAmount: number }>, sourceType = 'import') =>
+      insertPostedJournalEntry({
+        userId: c.userId, companyId: c.companyId, sourceType, entryDate, description, lines,
+        fiscalPeriodId: entryDate < '2026-01-01' ? previousYear : c.fiscalPeriodId,
+      })
+    const day = (offset: number) => new Date(Date.UTC(2025, 0, 1) + (offset % 700) * 86_400_000).toISOString().slice(0, 10)
+    // Suppliers over two years: two to seven vouchers each, weekly, monthly,
+    // quarterly or irregular, every third voucher on two result accounts.
+    for (let i = 0; i < 48; i++) {
+      const step = [7, 30, 91, 13][i % 4]!
+      for (let n = 0; n < 2 + (i % 6); n++) {
+        const amount = 100 + 37 * i + 11 * n + 0.25
+        const account = resultAccounts[(i + n) % resultAccounts.length]!
+        const lines = n % 3 === 2
+          ? [
+              { accountNumber: account, debitAmount: amount, creditAmount: 0 },
+              { accountNumber: '6570', debitAmount: 10, creditAmount: 0 },
+              { accountNumber: '2440', debitAmount: 0, creditAmount: amount + 10 },
+            ]
+          : expense(account, amount)
+        await post(day(i * 5 + n * step), `Levfakt ${name(i)} Handel AB (${4000 + n})`, lines)
+      }
+    }
+    // Two suppliers with the same money and count: the name breaks the tie.
+    for (const twin of ['Tvilling Beta AB', 'Tvilling Alfa AB']) {
+      for (const date of ['2025-03-03', '2026-03-03']) await post(date, twin, expense('6230', 450))
+    }
+    // Customers, on two revenue accounts.
+    for (let i = 0; i < 12; i++) {
+      for (let n = 0; n < 1 + (i % 4); n++) {
+        const amount = 1000 + 250 * i + 10 * n
+        await post(day(40 + 9 * i + 30 * n), `Kundfaktura ${name(48 + i)} Konsult AB`, [
+          { accountNumber: '1510', debitAmount: amount * 1.25, creditAmount: 0 },
+          { accountNumber: i % 2 ? '3041' : '3011', debitAmount: 0, creditAmount: amount },
+          { accountNumber: '2611', debitAmount: 0, creditAmount: amount * 0.25 },
+        ])
+      }
+    }
+    // What the function leaves out: a storno, a year-end and a VAT voucher, one
+    // on the balance sheet only, descriptions that key to nothing, and a
+    // voucher the bank side owns.
+    await post('2026-05-05', `Levfakt ${name(0)} Handel AB (4999)`, expense('4010', 99), 'storno')
+    await post('2026-12-31', 'Årets resultat', expense('8999', 100), 'year_end')
+    await post('2026-06-30', 'Momsredovisning', expense('4000', 100), 'vat_settlement')
+    await post('2026-04-02', 'Överföring till sparkonto', expense('1940', 500))
+    await post('2026-04-03', '   ', expense('4000', 500))
+    await post('2026-04-04', '1234567890', expense('4000', 500))
+    const withBank = await post('2026-05-01', 'Loopia AB', [
+      { accountNumber: '6542', debitAmount: 99, creditAmount: 0 },
+      { accountNumber: '1930', debitAmount: 0, creditAmount: 99 },
+    ])
+    const txId = await insertTransaction({ userId: c.userId, companyId: c.companyId, journalEntryId: withBank, description: 'LOOPIA AB', amount: -99, date: '2026-05-01' })
+    await getPool().query(`UPDATE public.transactions SET merchant_name = 'LOOPIA AB' WHERE id = $1`, [txId])
+
+    const { rows } = await getPool().query<{ r: Array<{ key: string }> }>('SELECT public.get_observed_parties($1, NULL, 1000) AS r', [c.companyId])
+    ranked = rows[0]!.r.map((row) => row.key)
+  }, 60_000)
+
+  it('answers as the function it replaces did, ranked, named and windowed', async () => {
+    // The seed reaches the cases: every supplier and customer and both twins are keys, the twins by name.
+    expect(ranked).toHaveLength(48 + 12 + 2)
+    expect(ranked.filter((k) => k.startsWith('tvilling'))).toEqual(['tvilling alfa', 'tvilling beta'])
+    const low = ranked.slice(-3)
+    const keySets: Array<string[] | null> = [null, [], low, [ranked[0]!, 'no such key'], ['']]
+    await withUserContext(company.userId, async (client) => {
+      for (const fromDate of [null, '2025-07-01', '2026-06-01', '2027-01-01']) {
+        for (const limit of [null, 0, 1, 7, 1000]) {
+          for (const keys of keySets) {
+            const args = [company.companyId, fromDate, limit, keys]
+            const before = (await client.query(`SELECT (${shipped}) AS r`, args)).rows[0].r
+            const after = (await client.query('SELECT public.get_observed_parties($1, $2, $3, $4) AS r', args)).rows[0].r
+            expect(after, `${fromDate}/${limit}/${JSON.stringify(keys)}`).toEqual(before)
+          }
+        }
+      }
+    })
+  }, 60_000)
+
+  /** Plan nodes that ran more than once over a CTE: a CTE read again for each row of another. */
+  function cteRereads(node: PlanNode): string[] {
+    const readsCte = (n: PlanNode): boolean => n['Node Type'] === 'CTE Scan' || (n.Plans ?? []).some(readsCte)
+    const here = (node['Actual Loops'] ?? 0) > 1 && readsCte(node)
+      ? [`${node['Node Type']}${node['CTE Name'] ? ` on ${node['CTE Name']}` : ''} x${node['Actual Loops']}`]
+      : []
+    return [...here, ...(node.Plans ?? []).flatMap(cteRereads)]
+  }
+
+  it('reads no CTE again per row, ranking every key, a few with keys named, or only named keys, with and without the row-level policies', async () => {
+    const low = ranked.slice(-3)
+    // The service role (the SIE import's suggestions) reads without the
+    // policies; a signed-in member (the Parter page) reads through them.
+    for (const asUser of [undefined, company.userId]) {
+      for (const [limit, keys] of [[1000, null], [7, low], [0, low]] as const) {
+        const plan = await functionPlan(company.companyId, limit, keys, asUser)
+        const label = `${asUser ? 'member' : 'owner'}/${limit}/${JSON.stringify(keys)}`
+        expect(cteRereads(plan), label).toEqual([])
+        // The vouchers are still probed one by one: the lines once per voucher read, as 20261119223000 has it.
+        expect(loops(plan, (n) => n['Relation Name'] === 'journal_entry_lines')[0], label).toBeGreaterThan(1)
+      }
+    }
   })
 })

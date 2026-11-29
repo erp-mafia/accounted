@@ -168,6 +168,14 @@ const RISK_TIERS = {
   // A tick on a deadline, or its undo (crm#1848): a reminder, no verifikat,
   // period or filing.
   complete_deadline: 'low',
+  // A deadline off the list: deleted when added by hand, dismissed when
+  // generated. A reminder: no verifikat, period or filing.
+  delete_deadline: 'low',
+  // A learned booking rule (categorization_templates): renamed, paused,
+  // resumed or set to always ask for a review. Changes proposals from then
+  // on, never a verifikat; each change is undone in one call.
+  rename_counterparty_template: 'low',
+  update_counterparty_template: 'low',
   // Operation registry, wave 2: booking, payment files, utlägg, payroll.
   send_payslips: 'medium',
   revert_salary_run: 'low',
@@ -239,6 +247,9 @@ const RISK_TIERS = {
   delete_account: 'medium',
   activate_accounts: 'low',
   deactivate_accounts: 'low',
+  // Two fields on kontoplan rows that decide where the OSS underlag places a
+  // verifikat: no verifikat changes, and the same call takes it back.
+  set_oss_account_countries: 'low',
   update_company_tax_profile: 'high',
   update_bookkeeping_lock: 'high',
   // Revoking a service account (lib/service-accounts) revokes every key it

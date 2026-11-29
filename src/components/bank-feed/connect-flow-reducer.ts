@@ -267,12 +267,13 @@ export function officeChoiceMissing(state: Pick<FlowState, 'bank' | 'bankDetails
 /**
  * Whether closing the flow removes its connection: a half-made one (a BankID
  * that was closed over, an unsaved selection) goes so no row lingers. A live
- * connection stays, and so does one resumed for the second signatory (it
- * belongs to the first); one the person came back to from the bank's page is
- * their own and goes.
+ * connection stays, also while its first sync still runs (`confirmed`: the
+ * server has made the row active), and so does one resumed for the second
+ * signatory (it belongs to the first); one the person came back to from the
+ * bank's page is their own and goes.
  */
-export function removesConnectionOnClose(state: Pick<FlowState, 'connectionId' | 'connection' | 'mode' | 'returned'>): boolean {
-  return Boolean(state.connectionId) && !state.connection && (state.mode !== 'resume' || state.returned !== null)
+export function removesConnectionOnClose(state: Pick<FlowState, 'connectionId' | 'connection' | 'mode' | 'returned' | 'confirmed'>): boolean {
+  return Boolean(state.connectionId) && !state.connection && !state.confirmed && (state.mode !== 'resume' || state.returned !== null)
 }
 
 /**
@@ -290,9 +291,12 @@ export type CloseOutcome = 'confirm' | 'remove' | 'close'
  * What a request to close does where the flow stands: ask first (a BankID is
  * running, a selection is unsaved), close at once and remove the half-made
  * connection behind the close (the bank has refused: there is nothing to
- * interrupt, and the row must not linger), or just close.
+ * interrupt, and the row must not linger), or just close. Once the consent
+ * is confirmed the connection is live and nothing is left to abort: it just
+ * closes, and the connection stays.
  */
-export function closeOutcome(state: Pick<FlowState, 'step' | 'pollState' | 'connectionId' | 'connection' | 'mode' | 'returned'>): CloseOutcome {
+export function closeOutcome(state: Pick<FlowState, 'step' | 'pollState' | 'connectionId' | 'connection' | 'mode' | 'returned' | 'confirmed'>): CloseOutcome {
+  if (state.confirmed) return 'close'
   if (dismissPolicy(state.step, consentRefused(state)) === 'confirm') return 'confirm'
   return removesConnectionOnClose(state) ? 'remove' : 'close'
 }
@@ -422,10 +426,15 @@ export function flowReducer(state: FlowState, action: FlowAction): FlowState {
 
     case 'bank_details_loaded': {
       if (!state.bank || action.details.bic !== state.bank.bic) return state
-      // A locked bank named after its sparbank (a renewal) finds itself among the affiliates.
+      // A locked bank named after its sparbank (a renewal) finds itself among
+      // the affiliates. The bank itself stays on its own row: the provider
+      // lists Swedbank among its own affiliates too, and that entry confines
+      // the consent to Swedbank's own accounts, where a sparbank customer is
+      // refused (PSU_ACCOUNT_MISSING). The own row sends no affiliate, and the
+      // bank looks in whichever of its banks holds the person's accounts.
       const bankName = state.bank.name
-      const affiliate = state.affiliate ?? action.details.affiliates.find((a) => sameName(a.name, bankName)) ?? null
-      return { ...state, bankDetails: action.details, affiliate }
+      const named = sameName(bankName, action.details.name) ? null : action.details.affiliates.find((a) => sameName(a.name, bankName))
+      return { ...state, bankDetails: action.details, affiliate: state.affiliate ?? named ?? null }
     }
 
     case 'bank_details_failed':
@@ -495,8 +504,12 @@ export function flowReducer(state: FlowState, action: FlowAction): FlowState {
         return { ...base, failure: { code: poll.failure_code, text: poll.failure_text } }
       }
       if (poll.state === 'valid') {
-        if (state.secondConsent) {
-          // Svea's second round is through: the chosen accounts are confirmed and the first sync runs next.
+        // Svea's second round is through: the chosen accounts are confirmed
+        // and the first sync runs next. The server's word that the row is
+        // already live counts too: Svea's second consent signs on the bank's
+        // own page, so the person comes back into a resumed flow that never
+        // saw the first round, and there is no account left to choose.
+        if (state.secondConsent || poll.status === 'active') {
           return { ...base, failure: null, confirmed: true }
         }
         const accounts = poll.accounts ?? []

@@ -19,7 +19,7 @@ import { userFacingCode } from './user-facing'
 import { toError } from './to-error'
 import { ZodError } from 'zod'
 import { getErrorMessage } from './get-error-message'
-import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
+import { databaseRefusal } from './database-refusal'
 import { foreignKeyRefusal } from './foreign-key-refusal'
 import { fieldValidationError, zodErrorFieldIssues } from './refusal'
 import {
@@ -51,6 +51,9 @@ import {
   EntryDateOutsideFiscalPeriodError,
   ImportVatWithoutBaseError,
   CorrectionBankAccountChangedError,
+  DepreciationCorrectionOwnFlowError,
+  OpeningBalanceCorrectionOwnFlowError,
+  SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
   ReversalHookMissingError,
   FiscalPeriodNotFoundError,
@@ -123,6 +126,9 @@ const TRANSIENT_MESSAGE_PATTERNS = [
   /rate limit/i,
   /timed out/i,
   /aborted due to timeout/i,
+  // Cloudflare's 524 page by its title, which is what a gateway page keeps
+  // (lib/supabase/gateway-error-page.ts); its body's "timed out" is gone.
+  /a timeout occurred/i,
 ]
 
 /**
@@ -208,30 +214,8 @@ function extractCode(error: unknown): string | null {
   return null
 }
 
-/**
- * Refusals the database raises as plain text (RAISE EXCEPTION with no code of
- * ours): the period-lock triggers (migration 017: a verifikat, and a document
- * on one), the company lock date, and the locked period's tax adjustment and
- * tax depreciation election triggers. Every one of them is a lock. Triggers
- * are never edited, so their sentences are read here, once, for every door:
- * routes and services ask isPeriodLockRefusal/isLockDateRefusal instead of
- * matching them. Application code throws a code instead (codedRefusal,
- * userFacing): a sentence is never how the app tells a door what failed.
- */
-const DATABASE_REFUSALS: ReadonlyArray<{ pattern: RegExp; code: string; lockDate?: true }> = [
-  // First: the generic pattern below matches the document trigger's text too.
-  // A document refused on a locked year was a 500 on v1 upload and three
-  // different sentences elsewhere; every door now answers this one code.
-  { pattern: DOCUMENT_PERIOD_LOCK_REFUSAL, code: 'DOC_UPLOAD_PERIOD_LOCKED' },
-  { pattern: /locked\/closed fiscal period/i, code: 'PERIOD_LOCKED' },
-  { pattern: /Bokföringen är låst/, code: 'PERIOD_LOCKED', lockDate: true },
-  { pattern: /Fiscal period is locked for tax (adjustments|depreciation elections)/i, code: 'PERIOD_LOCKED' },
-]
-
-function databaseRefusal(message: string) {
-  return DATABASE_REFUSALS.find(({ pattern }) => pattern.test(message)) ?? null
-}
-
+// The lock refusals the database raises as plain text are read in
+// lib/errors/database-refusal.ts, once, for every door.
 function databaseRefusalCode(message: string): string | null {
   return databaseRefusal(message)?.code ?? null
 }
@@ -362,7 +346,7 @@ export function classifyError(error: unknown): ErrorClassification {
   if (isNoRowFromSingle(error)) {
     return {
       code: 'NOT_FOUND',
-      message_sv: getErrorEntry('NOT_FOUND')?.message_sv ?? 'Resursen kunde inte hittas.',
+      message_sv: getErrorEntry('NOT_FOUND')?.message_sv ?? 'Det gick inte att hitta. Det kan ha tagits bort: ladda om sidan.',
       message_en: NO_ROW_MESSAGE_EN,
       transient: false,
     }
@@ -461,10 +445,23 @@ export function getStructuredError(
 
   const classified = classifyError(error)
   const { code } = classified
-  const message_en = classified.message_en ?? extractEnglishMessage(error)
-  const message_sv = classified.message_sv ?? getErrorMessage(error)
-
   const entry = getErrorEntry(code)
+  // A typed error thrown without a sentence of its own (an empty message, or
+  // only its code) would answer an agent "" or the bare code, and an empty one
+  // "Något gick fel" in Swedish. The registry's sentences say what is wrong
+  // and what to send instead (#3907).
+  const thrown = extractEnglishMessage(error)
+  const unworded = entry !== undefined && (thrown.trim() === '' || thrown === code)
+  const message_en = classified.message_en ?? (unworded ? entry.message_en : thrown)
+  // getErrorMessage skips the empty message of a thrown Error, and answers a
+  // plain object { code, message: code } with that message: the bare code
+  // again. An envelope { error: { code, message: '', details } } still goes
+  // through it: it words the details (the debit and credit totals, the date).
+  const said =
+    classified.message_sv ??
+    (unworded && thrown.trim() === '' && error instanceof Error ? '' : getErrorMessage(error))
+  const message_sv = unworded && (said === '' || said === code) ? entry.message_sv : said
+
   let remediation = classified.remediation ?? entry?.remediation
 
   // Specialize INSUFFICIENT_SCOPE with the actual scope name when known.
@@ -782,6 +779,16 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   if (err instanceof CorrectionBankAccountChangedError) {
     return { code: err.code, details: { bank_account: err.bankAccount, moved_to: err.movedTo } }
   }
+  // The register whose own flow corrects the verifikat (own-correction-flow.ts).
+  if (err instanceof OpeningBalanceCorrectionOwnFlowError) {
+    return { code: err.code, details: { fiscalPeriodId: err.fiscalPeriodId } }
+  }
+  if (err instanceof SalaryRunCorrectionOwnFlowError) {
+    return { code: err.code, details: { salaryRunId: err.salaryRunId } }
+  }
+  if (err instanceof DepreciationCorrectionOwnFlowError) {
+    return { code: err.code, details: { assetId: err.assetId } }
+  }
   // Without this arm a required-dimension refusal (account_dimension_rules)
   // fell through to the INTERNAL_ERROR default: a 500 that never said which
   // account needs which dimension, so the user could not fix the tag.
@@ -873,6 +880,17 @@ function buildResponse(
 }
 
 /**
+ * The bank's or provider's own code a refusal carries in its details: the log
+ * line names it too, not only the response (a generic PAYMENT_PROVIDER_REFUSED
+ * says nothing about which refusal it was).
+ */
+function providerCodeOf(details: unknown): { provider_code?: string } {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return {}
+  const code = (details as { provider_code?: unknown }).provider_code
+  return typeof code === 'string' && code !== '' ? { provider_code: code } : {}
+}
+
+/**
  * Construct an envelope-shaped error directly from a code (when the route
  * already knows the failure mode). Skips dispatch: useful inside a handler
  * that wants the standard shape without throwing.
@@ -892,7 +910,7 @@ export function errorResponseFromCode(
 ): NextResponse {
   const entry = entryFor(code)
   const status = ctx.status ?? entry.httpStatus
-  logAtLevel(log, status, code, ctx.reason ?? entry.message_en, { requestId: ctx.requestId })
+  logAtLevel(log, status, code, ctx.reason ?? entry.message_en, { requestId: ctx.requestId, ...providerCodeOf(ctx.details) })
   return buildResponse(
     code,
     {

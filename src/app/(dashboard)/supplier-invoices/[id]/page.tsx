@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -20,6 +20,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
+  ArrowPathIcon,
   ArrowUturnLeftIcon,
   BuildingLibraryIcon,
   CalendarDaysIcon,
@@ -32,7 +33,7 @@ import {
 } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { isCreditableSupplierInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
-import { supplierCreditBooksOriginalFirst } from '@/lib/bookkeeping/booking-mode'
+import { supplierCreditBooksOriginalFirst, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
 import { formatDate, cn, formatRowAmount } from '@/lib/utils'
 import Link from 'next/link'
 import { AccountNumber } from '@/components/ui/account-number'
@@ -45,6 +46,7 @@ const PaymentFileDialog = dynamic(() => import('@/components/supplier-invoices/P
 const PayViaBankDialog = dynamic(() => import('@/components/payments/PayViaBankDialog'), { ssr: false })
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
 import { SupplierPayeeAlertLine } from '@/components/payments/SupplierPayeeAlertLine'
+import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
 import { AccountChip } from '@/components/ui/account-chip'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import TemplatePicker from '@/components/transactions/TemplatePicker'
@@ -77,7 +79,9 @@ import {
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
+import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
+import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice, SupplierInvoiceItem, SupplierInvoicePayment } from '@/types'
@@ -190,6 +194,10 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
 export default function SupplierInvoiceDetailPage() {
   const { canWrite } = useCanWrite()
   const { settings: companySettings } = useCompanySettings()
+  // Attest is a step only with the company's attest policy on
+  // (companyAttestsSupplierInvoices); without one a registered invoice is
+  // ready to pay as it stands.
+  const attestPolicyOn = useAttestPolicyOn()
   // The invoice's place on the flow (UI v2 PR 6), derived server-side.
   const routeParams = useParams()
   const invoiceIdParam = typeof routeParams.id === 'string' ? routeParams.id : ''
@@ -210,6 +218,8 @@ export default function SupplierInvoiceDetailPage() {
   const company = useCompanyOptional()?.company ?? null
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
+  const locale = useLocale()
+  const tBankHeld = useTranslations('bank_held_payment')
   const tAttest = useTranslations('supplier_invoice_attest')
   const tCommon = useTranslations('common')
   // The list page's "Betald {date}" label, so the header reads like the row.
@@ -242,6 +252,7 @@ export default function SupplierInvoiceDetailPage() {
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false)
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
+  const [isDueDateDialogOpen, setIsDueDateDialogOpen] = useState(false)
   // Betala via banken is offered where bank payments are switched on for the
   // company (GET /api/payments/availability), beside the payment file.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
@@ -269,7 +280,17 @@ export default function SupplierInvoiceDetailPage() {
   // newest request may write state.
   const fetchSeqRef = useRef(0)
 
-  async function fetchInvoice() {
+  // The invoice the page shows now. handleCredit reads the bank's payments
+  // before its confirm opens, and a pager step during that read must not open
+  // the confirm, which names no invoice, over a different one.
+  const shownInvoiceIdRef = useRef(String(params.id))
+  useEffect(() => {
+    shownInvoiceIdRef.current = String(params.id)
+  }, [params.id])
+
+  // Resolves to the invoice it committed, or null when it committed none (an
+  // error, or a newer fetch owns the page), so a caller can act on fresh data.
+  async function fetchInvoice(): Promise<SupplierInvoice | null> {
     const seq = ++fetchSeqRef.current
     // Blocking skeleton only before the first paint (or when the pager steps
     // to a different invoice). Attest/Bokför/Markera betald/kreditera each
@@ -283,7 +304,7 @@ export default function SupplierInvoiceDetailPage() {
       const res = await fetch(`/api/supplier-invoices/${params.id}`)
       const body = await res.json().catch(() => null)
       // A newer fetch owns the page now: commit nothing from this one.
-      if (seq !== fetchSeqRef.current) return
+      if (seq !== fetchSeqRef.current) return null
       // See the identical fix in suppliers/[id]: `body.error` is the canonical
       // envelope object, and rendering an object as a toast description throws
       // out of the root layout into global-error.
@@ -299,10 +320,13 @@ export default function SupplierInvoiceDetailPage() {
       } else {
         setInvoice(body.data)
         setLoadError(null)
+        return body.data as SupplierInvoice
       }
+      return null
     } catch (err) {
-      if (seq !== fetchSeqRef.current) return
+      if (seq !== fetchSeqRef.current) return null
       setLoadError({ kind: 'failed', description: getErrorMessage(err, { context: 'supplier_invoice' }) })
+      return null
     } finally {
       // A stale request must not stop the newest one's skeleton early: only
       // the request that still owns the page resolves the loading state.
@@ -397,7 +421,25 @@ export default function SupplierInvoiceDetailPage() {
   }
 
   // #967: deferred booking: create the registration verifikat afterwards.
+  // A posting action confirms up front with the outcome (as Bokför on a
+  // customer invoice does), naming the date the server books it on. The date
+  // comes from the invoice as it is now, not the copy this page loaded:
+  // another session may have changed the invoice date since, and the server
+  // books by its own fresh read.
   async function handleBook() {
+    if (!invoice) return
+    const current = await fetchInvoice()
+    if (!current || current.registration_journal_entry_id) return
+    const ok = await confirmAction({
+      title: t('book_confirm_title'),
+      description: t('book_confirm_description', {
+        date: formatDate(supplierInvoiceRegistrationDate(current, current.supplier?.supplier_type)),
+      }),
+      confirmLabel: t('book_action'),
+      cancelLabel: tCommon('cancel'),
+      variant: 'warning',
+    })
+    if (!ok) return
     setProcessingAction('book')
     try {
       const res = await fetch(`/api/supplier-invoices/${params.id}/book`, { method: 'POST' })
@@ -423,9 +465,29 @@ export default function SupplierInvoiceDetailPage() {
     // accounted#58: a deferring company's unbooked invoice is booked first,
     // on its own date, then reversed by the credit.
     const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice)
+    // A payment the bank holds for the invoice (Betala via banken), said
+    // before the confirm: a signed one still goes out, so the credit is
+    // refused until it is cancelled; an unsigned one is cancelled at the bank.
+    // The read waits up to 2 s: the menu shows it working, and a step to
+    // another invoice meanwhile drops this credit instead of confirming it
+    // over that invoice.
+    const creditFor = String(params.id)
+    let bankPaymentNotes: string[] = []
+    setProcessingAction('credit')
+    try {
+      bankPaymentNotes = invoiceIdParam
+        ? await readBankHeldPaymentSentences([invoiceIdParam], 'other', locale, tBankHeld('check_failed'))
+        : []
+    } finally {
+      setProcessingAction(null)
+    }
+    if (shownInvoiceIdRef.current !== creditFor) return
     const ok = await confirmAction({
       title: t('credit_confirm_title'),
-      description: t(booksFirst ? 'credit_confirm_description_books_first' : 'credit_confirm_description'),
+      description: [
+        t(booksFirst ? 'credit_confirm_description_books_first' : 'credit_confirm_description'),
+        ...bankPaymentNotes,
+      ].join('\n\n'),
       confirmLabel: t('credit_confirm_label'),
       variant: 'warning',
     })
@@ -609,6 +671,9 @@ export default function SupplierInvoiceDetailPage() {
   // The OCR can be added or corrected until the invoice is paid: a payee
   // under hard OCR control refuses a payment without it.
   const ocrEditable = canWrite && isUnsettledSupplierInvoiceStatus(invoice.status) && !invoice.is_credit_note
+  // The due date moves on the statuses the header rule takes
+  // (lib/supplier-invoices/update-header.ts): registered, approved, overdue.
+  const dueDateEditable = canWrite && isUnsettledSupplierInvoiceStatus(invoice.status)
   async function changeLineAccount(itemId: string, account: string) {
     try {
       const res = await fetch(`/api/supplier-invoices/${params.id}/items/${itemId}`, {
@@ -660,9 +725,8 @@ export default function SupplierInvoiceDetailPage() {
   // One status element, the same as the list row and the supplier page
   // (lib/supplier-invoices/status-display.ts): approved and paid render as
   // muted text, everything that deviates gets a chip.
-  const statusDisplay = supplierInvoiceStatusDisplay(invoice.status, {
-    attests: companyAttestsSupplierInvoices(companySettings?.accounting_method),
-  })
+  const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
+  const statusDisplay = supplierInvoiceStatusDisplay(invoice.status, { attests })
   const status: { label: string; exception: boolean; variant?: StatusChip } =
     invoice.status === 'paid' && invoice.paid_at
       ? { label: tList('status_paid_date', { date: formatDate(invoice.paid_at) }), exception: false }
@@ -681,14 +745,15 @@ export default function SupplierInvoiceDetailPage() {
   // Attest keys off approved_at, not the status: the overdue cron flips
   // unbooked invoices to 'overdue' just by aging, and gating on 'registered'
   // alone left them with no way through attest (#1206).
-  // Kontantmetod companies never attest: the debt is not booked before payment.
-  // The same rule keeps them out of the Att göra attest count (crm#1156).
-  // With the attest policy governing the invoice, only the people it lets
-  // attest see the button (the server refuses everyone else anyway).
+  // Only a company with an attest step is asked to attest
+  // (companyAttestsSupplierInvoices: faktureringsmetoden with the attest
+  // policy on). The same rule keeps the rest out of the Att göra attest count
+  // (crm#1156). With the attest policy governing the invoice, only the people
+  // it lets attest see the button (the server refuses everyone else anyway).
   const canApprove =
     canApproveSupplierInvoice(invoice) &&
     !invoice.is_credit_note &&
-    companyAttestsSupplierInvoices(companySettings?.accounting_method) &&
+    attests &&
     (!attestState?.required || attestState.viewer.may_approve)
   // A viewer the policy names attests too (crm#1569); everyone else with
   // read access sees the button locked, as before.
@@ -715,19 +780,19 @@ export default function SupplierInvoiceDetailPage() {
     }
   }
   // Markera som betald (and with it Befintlig verifikation): past attest, or
-  // registered where the company has no attest step (kontantmetoden), as
-  // Lägg i betalfil below already allowed (crm#1141).
-  const canMarkPaid = canMarkSupplierInvoicePaid(invoice, companySettings?.accounting_method)
+  // registered where the company has no attest step (kontantmetoden, or no
+  // attest policy on), as Lägg i betalfil below (crm#1141).
+  const canMarkPaid = canMarkSupplierInvoicePaid(invoice, companySettings?.accounting_method, attestPolicyOn)
   // After attest the next step is the betalfil to the bank, so that is the
   // header's one primary while the invoice is attested and in no open file.
   // Markera betald stays for the person who paid by hand, as a secondary.
-  // Kontantmetod companies have no attest step (canApprove above): their
-  // registered invoice is ready to pay as it stands, as on the list.
+  // A company without an attest step (canApprove above) has its registered
+  // invoice ready to pay as it stands, as on the list.
   const canAddToFile =
     !invoice.is_credit_note &&
     !invoice.auto_debit &&
     ['registered', 'approved', 'overdue'].includes(invoice.status) &&
-    (!!invoice.approved_at || !companyAttestsSupplierInvoices(companySettings?.accounting_method)) &&
+    (!!invoice.approved_at || !attests) &&
     !lifecycle?.batch &&
     !lifecycle?.payment_order
   // With bank payments on, Betala via banken comes first and the betalfil
@@ -737,7 +802,7 @@ export default function SupplierInvoiceDetailPage() {
   // it is the step right before it. Viewers see the bock only when it is set.
   const showBankEntered =
     !invoice.auto_debit &&
-    canMarkSupplierInvoiceBankEntered(invoice, companySettings?.accounting_method) &&
+    canMarkSupplierInvoiceBankEntered(invoice, companySettings?.accounting_method, attestPolicyOn) &&
     (canWrite || !!invoice.bank_entered_at)
   // "Dras automatiskt" (crm#1463): changeable while the invoice is unsettled
   // and no payment file or bank payment covers it; shown when set.
@@ -748,12 +813,16 @@ export default function SupplierInvoiceDetailPage() {
     !lifecycle?.batch &&
     !lifecycle?.payment_order
   // Kreditera on the statuses the shared rule names (creditable-statuses.ts);
-  // a kontantmetod company has no attest step, so its registered invoice is
-  // creditable as it stands, as it is payable (payableSupplierInvoiceStatuses).
+  // a company without an attest step has its registered invoice creditable
+  // as it stands, as it is payable (payableSupplierInvoiceStatuses).
   const canCredit =
     isCreditableSupplierInvoiceStatus(invoice.status) ||
-    (invoice.status === 'registered' && !companyAttestsSupplierInvoices(companySettings?.accounting_method))
+    (invoice.status === 'registered' && !attests)
   const canUncredit = invoice.status === 'credited' && !invoice.is_credit_note
+  // A credited invoice's underlag can be registered again, on the right
+  // supplier: the registration form, filled from the inbox item it came from.
+  const registerAgainItemId =
+    (invoice as SupplierInvoice & { register_again_inbox_item_id?: string | null }).register_again_inbox_item_id ?? null
   // Delete is allowed while nothing would be orphaned: no booking, no
   // payments (server re-checks). 'approved'/'overdue' are included because
   // the overdue cron flips unbooked invoices there and a registered-only gate
@@ -834,7 +903,11 @@ export default function SupplierInvoiceDetailPage() {
         mask
         help={
           <HelpPopover>
-            {companyAttestsSupplierInvoices(companySettings?.accounting_method) ? t('help_body') : t('help_body_cash')}
+            {attests
+              ? t('help_body')
+              : companySettings?.accounting_method === 'cash'
+                ? t('help_body_cash')
+                : t('help_body_no_attest')}
           </HelpPopover>
         }
         status={statusChips}
@@ -914,6 +987,14 @@ export default function SupplierInvoiceDetailPage() {
               {t('uncredit_button')}
             </Button>
           )}
+          {registerAgainItemId && canWrite && (
+            <Button size="toolbar" variant="outline" asChild>
+              <Link href={`/supplier-invoices/new?inbox_item_id=${registerAgainItemId}`}>
+                <ArrowPathIcon className="h-4 w-4" />
+                {t('register_again_button')}
+              </Link>
+            </Button>
+          )}
 
           {hasMenu && (
             <DropdownMenu>
@@ -966,7 +1047,7 @@ export default function SupplierInvoiceDetailPage() {
 
       {lifecycle && (
         <StageSteps
-          stages={stagesFor(companySettings?.accounting_method)}
+          stages={stagesFor(companySettings?.accounting_method, attestPolicyOn)}
           current={lifecycle.stage}
           dateOf={stageDate}
         />
@@ -1002,6 +1083,16 @@ export default function SupplierInvoiceDetailPage() {
         </span>
         <span>
           {t('due_date_label')} <span className="tabular-nums text-foreground">{formatDate(invoice.due_date)}</span>
+          {dueDateEditable && (
+            <button
+              type="button"
+              onClick={() => setIsDueDateDialogOpen(true)}
+              aria-label={t('due_date_dialog_title')}
+              className="ml-1.5 text-muted-foreground underline-offset-2 hover:underline"
+            >
+              {t('due_date_edit')}
+            </button>
+          )}
         </span>
         <span>
           {t('arrival_number_label')} <span className="tabular-nums text-foreground">#{invoice.arrival_number}</span>
@@ -1337,6 +1428,15 @@ export default function SupplierInvoiceDetailPage() {
           onSaved={() => void fetchInvoice()}
         />
       )}
+      {isDueDateDialogOpen && (
+        <DueDateDialog
+          invoice={invoice}
+          onOpenChange={(open) => {
+            if (!open) setIsDueDateDialogOpen(false)
+          }}
+          onSaved={() => void Promise.all([fetchInvoice(), mutateLifecycle()])}
+        />
+      )}
       <DestructiveConfirmDialog {...confirmDialogProps} />
       {accrualSchedules.replanDialog}
 
@@ -1345,7 +1445,9 @@ export default function SupplierInvoiceDetailPage() {
         open={isPayDialogOpen}
         onOpenChange={setIsPayDialogOpen}
         defaultPaymentAccount={companySettings?.last_supplier_payment_account}
-        onPaid={fetchInvoice}
+        onPaid={async () => {
+          await fetchInvoice()
+        }}
       />
     </div>
   )

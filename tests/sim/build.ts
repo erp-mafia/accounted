@@ -320,10 +320,19 @@ export async function buildSimCompany(plan: SimPlan, key: AnswerKey, options: Bu
         await doors.write('gnubok_create_asset', {
           name: event.name,
           category: 'equipment',
-          acquisition_date: event.date,
+          acquisition_date: event.acquisitionDate ?? event.date,
           acquisition_cost: event.cost,
           useful_life_months: event.usefulLifeMonths,
+          ...(event.openingAmount
+            ? { opening_accumulated_depreciation: event.openingAmount, opening_depreciation_date: event.openingDate }
+            : {}),
         })
+        return
+      case 'depreciation_by_hand':
+        await voucher(event.date, `Avskrivning ${event.assetName}`, [
+          { account_number: '7832', debit_amount: event.amount },
+          { account_number: '1229', credit_amount: event.amount },
+        ])
         return
       case 'card_cost': {
         const gross = event.net + (event.net * event.vatRate) / 100
@@ -348,6 +357,19 @@ export async function buildSimCompany(plan: SimPlan, key: AnswerKey, options: Bu
           () => doors.write('gnubok_categorize_transaction', categorized),
           () => doors.write('gnubok_categorize_transaction', { ...categorized, allow_duplicate: true }),
         )
+        return
+      }
+      case 'pension_premium':
+        await bankVoucher(event.date, 'Tjänstepensionspremie', -event.amount, [
+          { account_number: '7411', debit_amount: event.amount },
+        ])
+        return
+      case 'pension_tax': {
+        const tax = key.pensionTax[event.year]
+        await voucher(event.date, `Särskild löneskatt på pensionskostnader ${event.year}`, [
+          { account_number: '7533', debit_amount: tax },
+          { account_number: '2514', credit_amount: tax },
+        ])
         return
       }
       case 'salary_change':
@@ -431,8 +453,10 @@ export async function buildSimCompany(plan: SimPlan, key: AnswerKey, options: Bu
       }
       case 'corporate_tax_paid': {
         const tax = key.corporateTax[event.year]
-        await bankVoucher(event.date, `Slutlig skatt ${event.year}`, -tax, [
+        const pension = key.pensionTax[event.year] ?? 0
+        await bankVoucher(event.date, `Slutlig skatt ${event.year}`, -(tax + pension), [
           { account_number: '2512', debit_amount: tax },
+          ...(pension > 0 ? [{ account_number: '2514', debit_amount: pension }] : []),
         ])
         return
       }

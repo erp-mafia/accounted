@@ -12,7 +12,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { performCompanySwitch } from '@/lib/company/switch-client'
+import { companySwitchErrorKey, performCompanySwitch } from '@/lib/company/switch-client'
 import { filterClientRows, type ClientBankSwitch, type ClientOverviewRow } from '@/lib/clients/aggregate'
 import type { AttestQueue } from '@/lib/supplier-invoices/attest-queues'
 import { CLIENT_NUMBER_MAX_LENGTH } from '@/lib/clients/client-number'
@@ -29,6 +29,8 @@ interface ClientsTableProps {
   bankSwitchCampaign?: BankSwitchCampaignView | null
   /** The byrå's owners and admins edit the customer number in place; members only read it. */
   canEditClientNumber?: boolean
+  /** Owners and admins have Nytt klientbolag in the header; the empty list points members elsewhere. */
+  canCreate?: boolean
 }
 
 type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; count: number }
@@ -36,9 +38,10 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
 /**
  * The cockpit client list (WL-14): dry-table, urgency-sorted server-side,
  * free-text filter client-side. Entering a client is the WL-09 soft switch:
- * sets the active company and lands DIRECTLY on that company's overview via
- * performCompanySwitch (one full-page load to the target, no start-page
- * bounce). The way back is the Klienter nav entry, which needs no switch.
+ * sets the active company and lands DIRECTLY on the person's start page in
+ * that company (Att göra unless they chose another) via performCompanySwitch
+ * (one full-page load to the target, no bounce). The way back is the
+ * Klienter nav entry, which needs no switch.
  *
  * Each row also opens that client's own settings (Företag, where Radera
  * företag lives for owners) through the same switch: the user menu's
@@ -67,9 +70,10 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * on the supplier invoice list's matching tab. Same queues as the client's
  * own Att göra row (lib/supplier-invoices/attest-queues.ts).
  */
-export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false }: ClientsTableProps) {
+export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false }: ClientsTableProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
+  const tSwitcher = useTranslations('company_switcher')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [query, setQuery] = useState('')
@@ -92,13 +96,16 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
     [clients],
   )
 
-  const handleEnter = async (companyId: string, destination: string = '/') => {
+  // Without a destination the client opens on the byrå person's start page there (lib/company/start-page.ts).
+  const handleEnter = async (companyId: string, destination?: string) => {
     if (pendingId) return
     setPendingId(companyId)
     const result = await performCompanySwitch(companyId, { destination })
     if (result?.error) {
       setPendingId(null)
-      toast({ title: t('enter_failed'), variant: 'destructive' })
+      // The same sentences as the company switcher: a paused company or a
+      // lost membership says so, not only that the client did not open.
+      toast({ title: tSwitcher(companySwitchErrorKey(result.error)), variant: 'destructive' })
     }
   }
 
@@ -141,7 +148,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   }
 
   if (clients.length === 0) {
-    return <EmptyState title={t('empty')} />
+    return <EmptyState title={canCreate ? t('empty') : t('empty_member')} />
   }
 
   return (

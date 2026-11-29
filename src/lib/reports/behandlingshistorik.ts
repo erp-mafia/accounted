@@ -209,6 +209,32 @@ interface SieImportRow {
   /** From job_result.repairOutcome and .stoppedAt (read in code): set on a stopped duplicate repair. */
   repair_outcome?: string | null
   repair_stopped_at?: string | null
+  /** From job_result.support_removal (read in code): support removed this undone import from the ledger. */
+  support_removal?: SieImportRemoval | null
+}
+
+/**
+ * The receipt support_remove_undone_sie_import (migration 20261120140000,
+ * crm#1954) leaves on the undone import: its verifikat and their stornos
+ * deleted, and per series either the replacement renumbered to the previous
+ * system's numbers or the freed numbers explained as a gap.
+ */
+interface SieImportRemoval {
+  removed_at: string
+  fiscal_period_id: string | null
+  imported_verifikat: number | null
+  stornos: number | null
+  reason: string | null
+  actor_label: string | null
+  series: Array<{
+    series: string
+    mode: string | null
+    removed_numbers: Array<{ from: number; to: number }>
+    renumbered: number
+    renumbered_from: { from: number; to: number } | null
+    renumbered_to: { from: number; to: number } | null
+    gap_explanations: Array<{ gap_start: number; gap_end: number }>
+  }>
 }
 
 interface BankFileImportRow {
@@ -349,6 +375,12 @@ export const AUDITED_TABLES = [
   // stands in for an attester away, for which days. It decides who may
   // release a payment while the period runs.
   'company_attest_substitutes',
+  // Bank-anchor moves (migration 20261121150000, #2407): a bank row's booking
+  // moved to another verifikat or released (correction, delete of a
+  // correction, storno), on the pointer and on the junction. A first booking
+  // writes nothing: the verifikat is its record.
+  'transactions',
+  'transaction_voucher_links',
 ] as const
 
 /**
@@ -441,6 +473,7 @@ const SETTINGS_FIELDS: Record<string, string> = {
   kontrolluppgifter_enabled: 'Kontrolluppgifter',
   fyllnadsinbetalning_enabled: 'Fyllnadsinbetalning',
   preliminary_tax_monthly: 'Preliminärskatt per månad',
+  preliminary_tax_first_due_date: 'Första förfallodag för debiterad preliminärskatt',
   entity_type: 'Företagsform',
   org_number: 'Organisationsnummer',
   company_name: 'Företagsnamn',
@@ -454,6 +487,8 @@ const SETTINGS_FIELDS: Record<string, string> = {
   dimensions_enabled: 'Dimensioner',
   // accounted#130: off, every bank-row and Inkorg suggestion opens its review.
   direct_booking_enabled: 'Bokföring med ett klick',
+  // crm#2226: on, a payment that names its customer invoice by OCR books without a person.
+  auto_book_customer_payments: 'Automatisk bokföring av kundbetalningar',
   invoice_payment_accounts: 'Betalkonton för kundfakturor',
   last_supplier_payment_account: 'Standardkonto för leverantörsbetalning',
   schablon_mileage_rate: 'Milersättning (schablon)',
@@ -870,10 +905,163 @@ interface NormaliseContext {
   rattelseMetadataAt: Map<string, number[]>
   entryById: Map<string, EntryRow>
   /**
-   * The verifikat skattekonto link rows name, read by id whatever their
+   * The verifikat link rows (skattekonto, bank anchors) name, read by id whatever their
    * period (fetchLinkedEntries). Absent when nothing was looked up.
    */
   linkedEntryById?: Map<string, LinkedEntryRow>
+  /** The two rows of each period decision, read as one event (pairPeriodDecisionRows). */
+  periodDecisionTwins?: PeriodDecisionTwins
+}
+
+/**
+ * A period decision (unlock, klarmarkera, undoing klarmarkera, the owner's
+ * reopen of a year closed with a bokslut) leaves two audit_log rows: the
+ * trigger's row, with the whole period row before and after and the
+ * credential that changed it, and the decision's own row (period-service
+ * recordPeriodDecision, or reopen_closed_fiscal_year in the same transaction),
+ * which names what was decided. They describe one event, so the report shows
+ * the decision row, with the trigger row's actor, and leaves the trigger row
+ * out. Both rows stay in audit_log; only the report reads them as one.
+ */
+interface PeriodDecisionTwins {
+  /** Decision row id → the trigger row of the same change. */
+  triggerOf: Map<string, AuditLogEntry>
+  /** Trigger row ids the report shows through their decision row. */
+  folded: Set<string>
+}
+
+/** How far apart the two rows of one decision may lie; in production they are under a second apart. */
+const PERIOD_DECISION_TWIN_WINDOW_MS = 30_000
+
+type PeriodDecisionKind = 'unlocked' | 'closed_externally' | 'reopened_externally' | 'reopened_by_owner'
+
+/**
+ * How each decision row opens its description: recordPeriodDecision
+ * (period-service.ts) writes the first three, reopen_closed_fiscal_year (the
+ * owner's reopen of a year closed with a bokslut) the last. Only a row that
+ * opens this way is a decision row; a support script's row about the same
+ * change stays an event of its own.
+ */
+const PERIOD_DECISION_PREFIX: Record<PeriodDecisionKind, string> = {
+  unlocked: 'Period unlocked: ',
+  closed_externally: 'Period marked as closed in previous system: ',
+  reopened_externally: 'Period reopened, previous-system close undone: ',
+  reopened_by_owner: 'Fiscal year reopened by the owner: ',
+}
+
+/** The decision a decision row records, read from how its description opens; null for any other row. */
+function periodDecisionRowKind(row: AuditLogEntry): PeriodDecisionKind | null {
+  // The trigger's row holds the whole period row; a decision row only the fields it decided.
+  if (row.table_name !== 'fiscal_periods' || row.action !== 'UPDATE' || typeof row.new_state?.id === 'string') return null
+  const description = row.description ?? ''
+  for (const [kind, prefix] of Object.entries(PERIOD_DECISION_PREFIX) as Array<[PeriodDecisionKind, string]>) {
+    if (description.startsWith(prefix)) return kind
+  }
+  return null
+}
+
+/** Whether a trigger row's change (the whole period row before and after) is the change a decision of this kind makes. */
+function triggerMakesDecision(trigger: AuditLogEntry, kind: PeriodDecisionKind): boolean {
+  const before = trigger.old_state
+  const after = trigger.new_state
+  if (!before || !after) return false
+  switch (kind) {
+    case 'closed_externally':
+      return after.closed_externally === true && before.closed_externally !== true
+    case 'reopened_externally':
+      return before.closed_externally === true && after.closed_externally !== true
+    case 'unlocked':
+      return !!before.locked_at && !after.locked_at && !before.is_closed
+    case 'reopened_by_owner':
+      // A year closed with a bokslut opened, or a reopen that stopped halfway resumed (its lock lifted).
+      return before.closed_externally !== true &&
+        ((before.is_closed === true && after.is_closed !== true) || (!!before.locked_at && !after.locked_at))
+  }
+}
+
+/**
+ * Pair each decision row with the trigger row of the same change: the same
+ * period, a change of the decision's kind, written at most a short while
+ * before it, with the values it repeats. The values keep two quick unlocks of
+ * one year apart (each repeats the lock it lifted), so a decision row written
+ * late cannot take the other's twin.
+ */
+function pairPeriodDecisionRows(rows: AuditLogEntry[]): PeriodDecisionTwins {
+  const twins: PeriodDecisionTwins = { triggerOf: new Map(), folded: new Set() }
+  const triggersByPeriod = new Map<string, AuditLogEntry[]>()
+  const decisions: Array<{ row: AuditLogEntry; kind: PeriodDecisionKind; periodId: string }> = []
+  for (const row of rows) {
+    if (row.table_name !== 'fiscal_periods' || !row.record_id) continue
+    if (typeof row.new_state?.id === 'string') {
+      const list = triggersByPeriod.get(row.record_id) ?? []
+      list.push(row)
+      triggersByPeriod.set(row.record_id, list)
+      continue
+    }
+    const kind = periodDecisionRowKind(row)
+    if (kind) decisions.push({ row, kind, periodId: row.record_id })
+  }
+  // Oldest first, so the pairs do not depend on the order the rows arrive in.
+  decisions.sort((a, b) => toMs(a.row.created_at) - toMs(b.row.created_at) || a.row.id.localeCompare(b.row.id))
+  for (const { row, kind, periodId } of decisions) {
+    const at = toMs(row.created_at)
+    let twin: AuditLogEntry | null = null
+    for (const trigger of triggersByPeriod.get(periodId) ?? []) {
+      // The decision row is written after the change it records, or in the same transaction.
+      const lead = at - toMs(trigger.created_at)
+      if (!(lead >= 0 && lead <= PERIOD_DECISION_TWIN_WINDOW_MS) || twins.folded.has(trigger.id)) continue
+      if (!triggerMakesDecision(trigger, kind) || !sameDecidedValues(row, trigger)) continue
+      if (!twin || toMs(trigger.created_at) > toMs(twin.created_at)) twin = trigger
+    }
+    if (twin) {
+      twins.triggerOf.set(row.id, twin)
+      twins.folded.add(twin.id)
+    }
+  }
+  return twins
+}
+
+/**
+ * What reopen_closed_fiscal_year's row records beside the change: the
+ * owner's confirmation, the unsigned årsredovisning versions it replaced and
+ * the pending signatures that can no longer be given.
+ */
+function ownerReopenDetails(after: Record<string, unknown> | null): string[] {
+  const details: string[] = []
+  const confirmation = after?.confirmation as Record<string, unknown> | null | undefined
+  if (confirmation?.annual_report_not_signed_adopted_or_filed === true) {
+    details.push('Ägaren bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad')
+  }
+  if (after?.resumed === true) details.push('Året var redan öppet med bokslutsverifikatet kvar')
+  const replaced = Array.isArray(after?.superseded_annual_report_version_ids) ? after.superseded_annual_report_version_ids.length : 0
+  if (replaced > 0) details.push(`Osignerade årsredovisningsversioner som ersattes: ${replaced}`)
+  const voided = Array.isArray(after?.voided_signature_request_ids) ? after.voided_signature_request_ids.length : 0
+  if (voided > 0) details.push(`Väntande underskrifter som inte längre kan göras: ${voided}`)
+  return details
+}
+
+/** A decision row without its trigger row names the year by its description, less the decision's opening. */
+function periodDecisionObject(row: AuditLogEntry, kind: PeriodDecisionKind): string | null {
+  const prefix = PERIOD_DECISION_PREFIX[kind]
+  const description = row.description ?? ''
+  const rest = description.startsWith(prefix) ? description.slice(prefix.length) : description
+  // The owner's reopen goes on after "name (start to end)" in English; the year is enough.
+  const year = kind === 'reopened_by_owner' ? /^.*?\(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\)/.exec(rest)?.[0] : undefined
+  return (year ?? rest) || null
+}
+
+/** Every value a decision row records equals the trigger row's for that column; timestamps compare as instants. */
+function sameDecidedValues(decision: AuditLogEntry, trigger: AuditLogEntry): boolean {
+  for (const side of ['old_state', 'new_state'] as const) {
+    const whole = trigger[side] ?? {}
+    for (const [column, value] of Object.entries(decision[side] ?? {})) {
+      if (!(column in whole) || value === whole[column]) continue
+      const decided = typeof value === 'string' ? Date.parse(value) : Number.NaN
+      const stored = typeof whole[column] === 'string' ? Date.parse(whole[column] as string) : Number.NaN
+      if (Number.isNaN(decided) || decided !== stored) return false
+    }
+  }
+  return true
 }
 
 /** A verifikat a skattekonto row was linked to or unlinked from: its label and its origin. */
@@ -1229,8 +1417,18 @@ function settingsAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent | n
   }
 }
 
-function periodAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent | null {
-  const state = row.new_state ?? row.old_state
+function periodAuditEvent(row: AuditLogEntry, ctx: NormaliseContext): RawBehandlingshistorikEvent | null {
+  // The trigger's half of a decision its decision row shows.
+  if (ctx.periodDecisionTwins?.folded.has(row.id)) return null
+  // A decision row takes from its trigger row the period's name and, when
+  // that row names the same person, its actor with the credential: the
+  // decision row itself records only 'user'. A trigger row naming someone
+  // else (a write outside any actor scope falls back to the period row's own
+  // user_id) lends nothing, so no one else's credential lands on the decision.
+  const twin = ctx.periodDecisionTwins?.triggerOf.get(row.id)
+  const twinActor = twin ? baseAuditActor(twin) : undefined
+  const actor = twinActor && twinActor.user_id === (row.user_id ?? row.actor_id ?? null) ? twinActor : undefined
+  const state = (twin ?? row).new_state ?? (twin ?? row).old_state
   const name = str(state?.name)
   const span =
     str(state?.period_start) && str(state?.period_end)
@@ -1260,13 +1458,35 @@ function periodAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent | nul
     case 'UPDATE': {
       const oldState = row.old_state
       const newState = row.new_state
+      // Ahead of the unlock: the owner's reopen lifts the lock as well.
+      if (periodDecisionRowKind(row) === 'reopened_by_owner') {
+        return auditEvent(row, {
+          category: 'period',
+          code: 'period.reopened',
+          event: 'Räkenskapsår öppnat igen av ägaren (bokslutet återförs med storno)',
+          object: object ?? periodDecisionObject(row, 'reopened_by_owner'),
+          details: ownerReopenDetails(newState),
+          actor,
+        })
+      }
+      // Ahead of the unlock: undoing klarmarkera clears the lock too.
+      if (oldState?.closed_externally && !newState?.closed_externally) {
+        return auditEvent(row, {
+          category: 'period',
+          code: 'period.reopened_externally',
+          event: 'Räkenskapsår öppnat igen (markeringen som stängt i tidigare system ångrad)',
+          object: object ?? periodDecisionObject(row, 'reopened_externally'),
+          actor,
+        })
+      }
       // App-written unlock rows carry only { locked_at } in both states.
       if (oldState?.locked_at && !newState?.locked_at) {
         return auditEvent(row, {
           category: 'period',
           code: 'period.unlocked',
           event: 'Räkenskapsår upplåst',
-          object: object ?? (row.description?.replace(/^Period unlocked: /, '') || null),
+          object: object ?? periodDecisionObject(row, 'unlocked'),
+          actor,
         })
       }
       if (newState?.closed_externally && !oldState?.closed_externally) {
@@ -1274,7 +1494,8 @@ function periodAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent | nul
           category: 'period',
           code: 'period.closed_externally',
           event: 'Räkenskapsår markerat som stängt i tidigare system',
-          object: object ?? (row.description?.replace(/^Period marked as closed in previous system: /, '') || null),
+          object: object ?? periodDecisionObject(row, 'closed_externally'),
+          actor,
         })
       }
       if (!oldState?.locked_at && newState?.locked_at) {
@@ -2076,7 +2297,7 @@ export function auditRowToEvent(
     case 'company_settings':
       return settingsAuditEvent(row)
     case 'fiscal_periods':
-      return periodAuditEvent(row)
+      return periodAuditEvent(row, ctx)
     case 'api_keys':
       return apiKeyAuditEvent(row)
     case 'service_accounts':
@@ -2237,9 +2458,72 @@ export function auditRowToEvent(
       return employeePayAuditEvent(row)
     case 'skattekonto_transactions':
       return skattekontoLinkAuditEvent(row, ctx)
+    case 'transactions':
+    case 'transaction_voucher_links':
+      return bankAnchorAuditEvent(row, ctx)
     default:
       return null
   }
+}
+
+const BANK_LINK_ROLE_LABEL: Record<string, string> = {
+  bank_line: 'bankrad',
+  clearing: 'clearing',
+  other: 'övrigt',
+}
+
+/**
+ * A bank row's booking moved to another verifikat or released (triggers
+ * audit_transactions_anchor and audit_transaction_voucher_links_*, migration
+ * 20261121150000, #2407): a correction moves it to the correction, deleting
+ * a correction moves it back, a storno releases it. The pointer
+ * (transactions) and the junction (transaction_voucher_links, with its role
+ * and allocated amount) are logged apart, as each moved. A first booking
+ * writes no row.
+ */
+function bankAnchorAuditEvent(row: AuditLogEntry, ctx: NormaliseContext): RawBehandlingshistorikEvent | null {
+  const isLink = row.table_name === 'transaction_voucher_links'
+  if (row.action !== 'UPDATE' && !(isLink && row.action === 'DELETE')) return null
+  const before = row.old_state ?? {}
+  const after = row.new_state ?? {}
+  const oldEntry = str(before.journal_entry_id)
+  const newEntry = row.action === 'DELETE' ? null : str(after.journal_entry_id)
+  if (!oldEntry || oldEntry === newEntry) return null
+
+  const details: string[] = [
+    newEntry
+      ? `Verifikat: ${linkedEntryLabel(oldEntry, ctx)} → ${linkedEntryLabel(newEntry, ctx)}`
+      : `Verifikat: ${linkedEntryLabel(oldEntry, ctx)}`,
+  ]
+  let object: string | null = null
+  if (isLink) {
+    const transactionId = str(before.transaction_id)
+    if (transactionId) details.push(`Bankhändelse: ${transactionId}`)
+    const role = str(before.role)
+    if (role) details.push(`Roll: ${BANK_LINK_ROLE_LABEL[role] ?? role}`)
+    const allocated = Number(before.allocated_amount)
+    if (before.allocated_amount !== null && before.allocated_amount !== undefined && Number.isFinite(allocated)) {
+      details.push(`Belopp: ${fmtAmount(allocated)}`)
+    }
+  } else {
+    const state = row.new_state ?? before
+    object = [str(state.date), str(state.description)].filter(Boolean).join(' ') || null
+    const amount = Number(state.amount)
+    if (state.amount !== null && state.amount !== undefined && Number.isFinite(amount)) {
+      details.push(`Belopp: ${fmtAmount(amount)} ${str(state.currency) ?? 'SEK'}`)
+    }
+  }
+
+  const prefix = isLink ? 'bank_link' : 'bank_transaction'
+  return auditEvent(row, {
+    category: 'verifikation',
+    code: newEntry ? `${prefix}.moved` : `${prefix}.released`,
+    event: isLink
+      ? newEntry ? 'Bankkoppling flyttad till annat verifikat' : 'Bankkoppling borttagen'
+      : newEntry ? 'Bankhändelse flyttad till annat verifikat' : 'Bankhändelsens koppling till verifikat borttagen',
+    object,
+    details,
+  })
 }
 
 /**
@@ -2505,7 +2789,56 @@ function sieImportJobEvents(row: SieImportRow): RawBehandlingshistorikEvent[] {
       count: 1,
     })
   }
+  if (undone && row.support_removal) events.push(sieRemovalEvent(row, row.support_removal))
   return events
+}
+
+/** "A1-A400", or "A7" for one number. */
+function voucherRange(series: string, from: number, to: number): string {
+  return from === to ? `${series}${from}` : `${series}${from}-${series}${to}`
+}
+
+/**
+ * Support removed the undone import from the ledger
+ * (support_remove_undone_sie_import, crm#1954): its verifikat and their
+ * stornos were deleted, and per series the replacement import was renumbered
+ * to the previous system's numbers or the freed numbers were explained as a
+ * gap. Dated when it happened; the import's own fiscal year also shows it.
+ */
+function sieRemovalEvent(row: SieImportRow, removal: SieImportRemoval): RawBehandlingshistorikEvent {
+  const removedRanges = removal.series
+    .flatMap((plan) => plan.removed_numbers.map((r) => voucherRange(plan.series, r.from, r.to)))
+    .join(', ')
+  const details = [
+    `Raderade: ${removal.imported_verifikat ?? 0} importerade verifikationer och ${removal.stornos ?? 0} vändningsverifikationer` +
+      (removedRanges ? ` (${removedRanges})` : ''),
+  ]
+  for (const plan of removal.series) {
+    if (plan.mode === 'renumber' && plan.renumbered > 0 && plan.renumbered_from && plan.renumbered_to) {
+      details.push(
+        `Serie ${plan.series}: ${voucherRange(plan.series, plan.renumbered_from.from, plan.renumbered_from.to)} omnumrerade till ` +
+          `${voucherRange(plan.series, plan.renumbered_to.from, plan.renumbered_to.to)}, det tidigare systemets nummer`,
+      )
+    } else if (plan.mode === 'gap_explanations' && plan.gap_explanations.length > 0) {
+      details.push(
+        `Serie ${plan.series}: inte omnumrerad, de borttagna numren är förklarade som lucka (` +
+          plan.gap_explanations.map((g) => voucherRange(plan.series, g.gap_start, g.gap_end)).join(', ') + ')',
+      )
+    }
+  }
+  if (removal.reason) details.push(`Skäl: ${removal.reason}`)
+  return {
+    id: `sie:${row.id}:removed`,
+    occurred_at: toIso(removal.removed_at)!,
+    category: 'import',
+    code: 'sie_import.removed',
+    event: 'Ångrad SIE-import borttagen ur bokföringen av support',
+    object: row.filename,
+    actor: { type: 'system', user_id: null, actor_label: removal.actor_label },
+    details,
+    source: 'sie_import',
+    count: 1,
+  }
 }
 
 /**
@@ -2819,6 +3152,7 @@ const DECISION_SOURCE_LABELS: Record<DecisionCandidate['source'], string> = {
   catalog: 'mall',
   counterparty_template: 'motpartsmall',
   recent: 'tidigare bokning',
+  precedent: 'samma som förra gången',
   extraction: 'dokumentläsning',
   pending_operation: 'agentförslag',
 }
@@ -3340,11 +3674,18 @@ async function fetchLedgerHistory(
   }
 }
 
-/** The verifikat ids the window's skattekonto link rows name, before and after. */
-export function skattekontoLinkedEntryIds(rows: AuditLogEntry[]): string[] {
+/** The audit tables whose rows name a verifikat they were linked to or moved from. */
+const LINK_AUDIT_TABLES: ReadonlySet<string> = new Set([
+  'skattekonto_transactions',
+  'transactions',
+  'transaction_voucher_links',
+])
+
+/** The verifikat ids the window's link rows (skattekonto, bank anchors) name, before and after. */
+export function linkedEntryIds(rows: AuditLogEntry[]): string[] {
   const ids = new Set<string>()
   for (const row of rows) {
-    if (row.table_name !== 'skattekonto_transactions') continue
+    if (!LINK_AUDIT_TABLES.has(row.table_name ?? '')) continue
     for (const state of [row.old_state, row.new_state]) {
       const id = str(state?.journal_entry_id)
       if (id) ids.add(id)
@@ -3357,7 +3698,7 @@ export function skattekontoLinkedEntryIds(rows: AuditLogEntry[]): string[] {
 const LINKED_ENTRY_CHUNK = 100
 
 /**
- * The verifikat skattekonto rows were linked to or unlinked from, by id: a
+ * The verifikat skattekonto and bank rows were linked to or moved from, by id: a
  * link made this year may name last year's verifikat, which the period's
  * entries do not hold. A deleted draft is simply missing from the result.
  */
@@ -3409,12 +3750,65 @@ const SIE_IMPORT_COLUMNS =
   'id, user_id, filename, sie_type, fiscal_year_start, fiscal_year_end, accounts_count, transactions_count, status, error_message, imported_at, created_at, replaced_at, ' +
   'job_state, job_kind, job_phase, execution_actor_id, undo_actor_type, undo_actor_label, job_result'
 
-/** A stopped duplicate repair's outcome and stop time, read from job_result in code (not a JSON-path select). */
+/**
+ * A stopped duplicate repair's outcome and stop time, and a support removal's
+ * receipt, read from job_result in code (not a JSON-path select).
+ */
 function withRepairOutcome(row: SieImportRow & { job_result?: unknown }): SieImportRow {
   const { job_result: jobResult, ...rest } = row
   const result = jobResult && typeof jobResult === 'object' ? (jobResult as Record<string, unknown>) : null
   const text = (value: unknown) => (typeof value === 'string' ? value : null)
-  return { ...rest, repair_outcome: text(result?.repairOutcome), repair_stopped_at: text(result?.stoppedAt) }
+  return {
+    ...rest,
+    repair_outcome: text(result?.repairOutcome),
+    repair_stopped_at: text(result?.stoppedAt),
+    support_removal: readSieImportRemoval(result?.support_removal),
+  }
+}
+
+/** The removal receipt as stored, or null when the import was never removed or the receipt is unreadable. */
+function readSieImportRemoval(value: unknown): SieImportRemoval | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.removed_at !== 'string' || raw.removed_at.length === 0) return null
+  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const text = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : null)
+  const range = (v: unknown) => {
+    const r = obj(v)
+    const from = num(r?.from)
+    const to = num(r?.to)
+    return from !== null && to !== null ? { from, to } : null
+  }
+  const list = (v: unknown) => (Array.isArray(v) ? v : [])
+  const removed = obj(raw.removed)
+  return {
+    removed_at: raw.removed_at,
+    fiscal_period_id: text(obj(raw.fiscal_period)?.id),
+    imported_verifikat: num(removed?.imported_verifikat),
+    stornos: num(removed?.stornos),
+    reason: text(raw.reason),
+    actor_label: text(raw.actor_label),
+    series: list(raw.series).flatMap((entry) => {
+      const plan = obj(entry)
+      const series = text(plan?.series)
+      if (!plan || series === null) return []
+      return [{
+        series,
+        mode: text(plan.mode),
+        removed_numbers: list(plan.removed_numbers).map(range).filter((r): r is { from: number; to: number } => r !== null),
+        renumbered: num(plan.renumbered) ?? 0,
+        renumbered_from: range(plan.renumbered_from),
+        renumbered_to: range(plan.renumbered_to),
+        gap_explanations: list(plan.gap_explanations).flatMap((gap) => {
+          const g = obj(gap)
+          const start = num(g?.gap_start)
+          const end = num(g?.gap_end)
+          return start !== null && end !== null ? [{ gap_start: start, gap_end: end }] : []
+        }),
+      }]
+    }),
+  }
 }
 
 async function fetchSieImports(supabase: SupabaseClient, companyId: string): Promise<SieImportRow[]> {
@@ -3484,21 +3878,43 @@ async function fetchCollectionDecisions(
   )
 }
 
+/** The label a person goes by in these reports: the e-mail, else the full name. */
+function personLabel(row: { email: string | null; full_name: string | null }): string | null {
+  return row.email || row.full_name || null
+}
+
 /**
- * Resolve user ids to e-mail labels through `profiles`. `profiles` RLS is
- * self-only, so the caller passes a service-role client; the lookup is scoped
- * to exactly the ids that appear in the report.
+ * Resolve user ids to e-mail labels through `profiles`. A deleted account has
+ * no label there, so its id is looked up in `rattelse_actor_names` next: the
+ * name erasure kept, for this company only, of a person who corrected its
+ * entries, until the bevarandetid ends (BFL 5 kap. 5 §, 7 kap. 2 §).
+ * `profiles` RLS is self-only and the kept names have no policy at all, so
+ * the caller passes a service-role client; both lookups are scoped to exactly
+ * the ids that appear in the report.
  */
 export async function resolveUserLabelsFromProfiles(
   serviceClient: Pick<SupabaseClient, 'from'>,
   userIds: string[],
+  companyId: string,
 ): Promise<Map<string, string>> {
   const labels = new Map<string, string>()
   for (const ids of chunk(userIds, ID_CHUNK)) {
     const { data } = await serviceClient.from('profiles').select('id, email, full_name').in('id', ids)
     for (const row of (data as { id: string; email: string | null; full_name: string | null }[] | null) ?? []) {
-      const label = row.email || row.full_name
+      const label = personLabel(row)
       if (label) labels.set(row.id, label)
+    }
+  }
+  const unlabelled = userIds.filter((id) => !labels.has(id))
+  for (const ids of chunk(unlabelled, ID_CHUNK)) {
+    const { data } = await serviceClient
+      .from('rattelse_actor_names')
+      .select('user_id, email, full_name')
+      .eq('company_id', companyId)
+      .in('user_id', ids)
+    for (const row of (data as { user_id: string; email: string | null; full_name: string | null }[] | null) ?? []) {
+      const label = personLabel(row)
+      if (label) labels.set(row.user_id, label)
     }
   }
   return labels
@@ -3714,9 +4130,10 @@ export async function generateBehandlingshistorik(
     raw.push(rattelseEvent(row, entryById))
   }
 
-  const linkedEntryIds = skattekontoLinkedEntryIds(auditRows)
-  const linkedEntryById = linkedEntryIds.length > 0 ? await fetchLinkedEntries(supabase, companyId, linkedEntryIds) : undefined
-  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById }
+  const linkedIds = linkedEntryIds(auditRows)
+  const linkedEntryById = linkedIds.length > 0 ? await fetchLinkedEntries(supabase, companyId, linkedIds) : undefined
+  const periodDecisionTwins = pairPeriodDecisionRows(auditRows)
+  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, periodDecisionTwins }
   for (const row of auditRows) {
     const ev = auditRowToEvent(row, ctx)
     if (ev) raw.push(ev)
@@ -3728,7 +4145,11 @@ export async function generateBehandlingshistorik(
   }
   for (const row of sieImports) {
     for (const ev of sieImportEvents(row)) {
-      if (isWithin(ev.occurred_at, fromMs, toMsBound)) raw.push(ev)
+      // A support removal changed this year's verifikat, so the year's own
+      // report shows it whenever it happened, as it shows a later storno.
+      const removalOfThisYear =
+        fiscalYear && ev.code === 'sie_import.removed' && row.support_removal?.fiscal_period_id === period.id
+      if (removalOfThisYear || isWithin(ev.occurred_at, fromMs, toMsBound)) raw.push(ev)
     }
   }
   for (const row of bankImports) {

@@ -26,12 +26,13 @@
     "start": "next start",
     "lint": "eslint",
     "check:guards": "node scripts/checks/no-new-antipatterns.mjs",
+    "law:refs": "node scripts/law-refs.mjs",
     "check:mr-privacy": "node scripts/check-mr-privacy.mjs",
     "validate:packs": "tsx scripts/validate-packs.ts",
     "validate:registry": "tsx scripts/validate-registry.ts",
     "check:lint": "eslint --quiet",
     "check:types": "node scripts/checks/no-new-type-errors.mjs",
-    "test": "vitest run --project unit",
+    "test": "vitest run --project unit --sequence.shuffle.files",
     "test:pg": "vitest run --project pg-real",
     "tools:pg:reset": "bash scripts/tool-pg/reset.sh",
     "test:tools": "TOOL_PG_REST_URL=${TOOL_PG_REST_URL:-http://127.0.0.1:54330} vitest run --project tool-pg",
@@ -118,12 +119,12 @@
     "dotenv": "^17.4.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
-    "fast-xml-parser": "^5.7.2",
+    "fast-xml-parser": "^5.12.0",
     "pg": "^8.22.0",
     "puppeteer-core": "25.16.0",
     "tailwindcss": "^4",
     "tsx": "4.20.5",
     "typescript": "^5",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

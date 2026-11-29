@@ -131,6 +131,7 @@ describe('sellerVatOnReverseCharge', () => {
     expect(sellerVatOnReverseCharge({ sellerVat: 21, total: 121, confirmedForeign: false })).toEqual({
       verdict: 'refused',
       reason: 'not_confirmed',
+      addressCountry: null,
     })
   })
 
@@ -156,15 +157,66 @@ describe('sellerVatOnReverseCharge', () => {
     }
   })
 
-  it('reads a foreign seller registered for VAT in Sweden by its SE number, whatever its address says', () => {
-    expect(
-      sellerVatOnReverseCharge({
-        sellerVat: 25,
-        total: 125,
-        seller: { vatNumber: 'SE502012345601', address: '1 Main St, Austin, Texas 78701, United States' },
-        confirmedForeign: true,
-      }),
-    ).toMatchObject({ verdict: 'refused', reason: 'seller_vat_swedish' })
+  // A Swedish VAT number beside an address abroad: the seller may not be
+  // established here for the sale (ML 2023:200 16 kap. 4 §), and then the
+  // buyer owes the VAT (16 kap. 9 §) and the charge is felaktigt debiterad
+  // (2 kap. 12 §), never ingående moms (13 kap. 4 §). The person says which.
+  const ABROAD = { vatNumber: 'SE502012345601', address: '1 Main St, Austin, Texas 78701, United States' }
+
+  it('asks about a Swedish VAT number beside an address abroad, naming the country, instead of refusing it as Swedish', () => {
+    expect(sellerVatOnReverseCharge({ sellerVat: 25, total: 125, seller: ABROAD, confirmedForeign: false })).toEqual({
+      verdict: 'refused',
+      reason: 'not_confirmed',
+      addressCountry: 'US',
+    })
+  })
+
+  it('books it on the person\'s word, without the warning to check it is not Swedish VAT', () => {
+    expect(sellerVatOnReverseCharge({ sellerVat: 25, total: 125, seller: ABROAD, confirmedForeign: true })).toEqual({
+      verdict: 'confirmed',
+      couldBeSwedishVat: false,
+    })
+  })
+
+  it('words the question for a Swedish VAT number abroad: the flag, the country, and when the rate applies instead', () => {
+    const ask = sellerVatRefusalMessage('not_confirmed', '13.06 USD', 'SG')
+    expect(ask.sv).toContain(`${FOREIGN_SELLER_VAT_FLAG}=true`)
+    expect(ask.en).toContain(`${FOREIGN_SELLER_VAT_FLAG}=true`)
+    expect(ask.sv).toContain('Singapore')
+    expect(ask.en).toContain('Singapore')
+    expect(ask.sv).toContain('13.06 USD')
+    expect(ask.sv).toMatch(/inte etablerad i Sverige/)
+    expect(ask.en).toMatch(/not established in Sweden/)
+    expect(ask.sv).not.toMatch(/utländsk moms/)
+  })
+
+  it('leaves the box unread for a Swedish VAT number abroad unless the supplier card says abroad', () => {
+    expect(purchaseSellerRegion(ABROAD)).toBeNull()
+    expect(purchaseSellerRegion(ABROAD, 'non_eu_business')).toBe('non_eu')
+  })
+
+  // Ruta 20 is goods sent here from another EU country (ML 2023:200 5 kap. 22 §); the invoice shows the
+  // number the goods were supplied under (17 kap. 24 § p. 3). An SE number may be a purchase in Sweden, where
+  // the seller owes the VAT (16 kap. 5 §) and only certain goods are the buyer's, in ruta 23 (16 kap. 6 §).
+  it('boxes no goods sold under a Swedish VAT number abroad, whatever region a card or a statement gives', () => {
+    const LUXEMBOURG = { vatNumber: 'SE502012345601', address: '38 Example Avenue, L-1855 Luxembourg' }
+    for (const category of ['expense_equipment', 'expense_consumables'] as const) {
+      for (const region of ['eu', 'non_eu', null] as const) {
+        const box = reverseChargeBoxFor(region, category, [{}, LUXEMBOURG])
+        expect(box).toMatchObject({ ok: false, reason: 'goods_under_swedish_vat_number' })
+        if (!box.ok) expect(box.messageSv).toMatch(/ruta 20\).*säljaren normalt tar ut svensk moms.*ruta 23 gäller bara vissa varor/)
+      }
+    }
+    // A service from the same seller keeps its region (#3814), and goods from another state's number box in ruta 20.
+    expect(reverseChargeBoxFor('eu', 'expense_software', [LUXEMBOURG])).toEqual({ ok: true, kind: 'eu_services' })
+    expect(reverseChargeBoxFor('eu', 'expense_equipment', [EU_SELLER, null])).toEqual({ ok: true, kind: 'eu_goods' })
+    expect(reverseChargeBoxFor(purchaseSellerRegion(null, 'eu_business'), 'expense_equipment', [null])).toEqual({ ok: true, kind: 'eu_goods' })
+  })
+
+  it('asks for the box of such goods, naming ruta 23 only for certain goods, in both locales', () => {
+    const ask = reverseChargeBoxAsk('goods_under_swedish_vat_number', 'reverse_charge_kind')
+    expect(ask.sv).toMatch(/svenskt momsnummer med adress utomlands.*normalt tar ut svensk moms.*ruta 23 gäller bara vissa varor/)
+    expect(ask.en).toMatch(/Swedish VAT number beside an address abroad.*normally charges Swedish VAT.*box 23 covers only certain goods/)
   })
 
   it('words each refusal in both locales: the flag by name, or why it is not honoured', () => {

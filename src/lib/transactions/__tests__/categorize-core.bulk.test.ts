@@ -303,6 +303,7 @@ describe('bulkBookMatchedInboxItems: booking', () => {
       // 3. company_settings
       { data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1 } },
       { data: [] }, // resolveSettlementAccount: no enabled cash accounts -> 1930
+      { data: [] }, // the seller-VAT check: no other inbox item matched to the row
       // 4. ensureFiscalPeriod → existing period
       { data: [{ id: 'fp-1' }] },
       // 5. transactions update (mark booked)
@@ -453,12 +454,14 @@ describe('bulkBookMatchedInboxItems: booking', () => {
 // ruta 21 by default.
 describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
   /** The categorize chain of one booked item after its inbox row (see the booking tests above). */
-  function bookedChain(txId: string) {
+  function bookedChain(txId: string, reverseCharge = true) {
     return [
       { data: { id: txId, date: '2026-10-01', amount: -500, currency: 'SEK', cash_account_id: null, journal_entry_id: null } },
       { data: [] }, // the gate: no posted verifikat booked from the row (#203)
       { data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1 } },
       { data: [] }, // resolveSettlementAccount: no enabled cash accounts -> 1930
+      // A reverse charge's seller-VAT check reads the inbox items matched to the row.
+      ...(reverseCharge ? [{ data: [] }] : []),
       { data: [{ id: 'fp-1' }] },
       { data: [{ id: txId }], error: null },
       { data: { document_id: null } }, // propagation: tx pin lookup
@@ -490,8 +493,18 @@ describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
     expect(kindsBooked()).toEqual(['non_eu_services'])
   })
 
+  /** Goods only: the row and every underlag on it, read for a Swedish VAT number abroad (rowUnderlagSellers). */
+  function rowUnderlag(txId: string, matched: unknown[] = [], document: { id: string; extracted_data: unknown } | null = null) {
+    return [
+      { data: { id: txId, document_id: document?.id ?? null } },
+      ...(document ? [{ data: document }] : []),
+      { data: matched },
+    ]
+  }
+  const seAbroad = { vatNumber: 'SE502012345601', address: '38 Example Avenue, L-1855 Luxembourg' }
+
   it('books goods from an EU seller in ruta 20 (eu_goods)', async () => {
-    const supabase = queuedSupabase([item('i1', 'tx-1', { vatNumber: 'DE123456789' }), ...bookedChain('tx-1')])
+    const supabase = queuedSupabase([item('i1', 'tx-1', { vatNumber: 'DE123456789' }), ...rowUnderlag('tx-1'), ...bookedChain('tx-1')])
     const { booked } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
       item_ids: ['i1'], category: 'expense_equipment', vat_treatment: 'reverse_charge',
     })
@@ -521,6 +534,68 @@ describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
     })
     expect(booked).toHaveLength(1)
     expect(kindsBooked()).toEqual(['non_eu_services'])
+  })
+
+  it('leaves out goods sold under a Swedish VAT number with an address abroad, whatever the supplier card says', async () => {
+    const supabase = queuedSupabase([
+      item('i1', 'tx-1', seAbroad, { matched_supplier_id: 'sup-1' }),
+      ...rowUnderlag('tx-1'),
+      { data: { supplier_type: 'eu_business' } },
+      ...bookedChain('tx-1'),
+    ])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      item_ids: ['i1'], category: 'expense_equipment', vat_treatment: 'reverse_charge',
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'reverse_charge_box_unknown', detail: expect.stringMatching(/svenskt momsnummer.*ruta 23/) }])
+    expect(mockMapping).not.toHaveBeenCalled()
+  })
+
+  it('leaves out goods from a DE number when another item matched to the row shows a Swedish VAT number abroad', async () => {
+    const supabase = queuedSupabase([
+      item('i1', 'tx-1', { vatNumber: 'DE123456789' }),
+      ...rowUnderlag('tx-1', [
+        { document_id: 'doc-i1', extracted_data: { supplier: { vatNumber: 'DE123456789' } } },
+        { document_id: 'doc-i2', extracted_data: { supplier: seAbroad } },
+      ]),
+      ...bookedChain('tx-1'),
+    ])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      item_ids: ['i1'], category: 'expense_equipment', vat_treatment: 'reverse_charge',
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'reverse_charge_box_unknown', detail: expect.stringMatching(/svenskt momsnummer.*ruta 23/) }])
+    expect(mockMapping).not.toHaveBeenCalled()
+  })
+
+  it("leaves out goods boxed by an eu_business card when the row's own document shows a Swedish VAT number abroad", async () => {
+    const supabase = queuedSupabase([
+      item('i1', 'tx-1', null, { matched_supplier_id: 'sup-1' }),
+      ...rowUnderlag('tx-1', [], { id: 'doc-row', extracted_data: { supplier: seAbroad } }),
+      { data: { supplier_type: 'eu_business' } },
+      ...bookedChain('tx-1'),
+    ])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      item_ids: ['i1'], category: 'expense_equipment', vat_treatment: 'reverse_charge',
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'reverse_charge_box_unknown', detail: expect.stringMatching(/svenskt momsnummer.*ruta 23/) }])
+    expect(mockMapping).not.toHaveBeenCalled()
+  })
+
+  it("leaves out goods whose row's underlag could not be read, and books nothing", async () => {
+    const supabase = queuedSupabase([
+      item('i1', 'tx-1', { vatNumber: 'DE123456789' }),
+      { data: { id: 'tx-1', document_id: null } },
+      { error: { message: 'connection reset' } },
+      ...bookedChain('tx-1'),
+    ])
+    const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
+      item_ids: ['i1'], category: 'expense_equipment', vat_treatment: 'reverse_charge',
+    })
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i1', reason: 'error', detail: expect.stringMatching(/kunde inte läsas/) }])
+    expect(mockMapping).not.toHaveBeenCalled()
   })
 
   it('books each item of a mixed run in its own box and leaves out the one it cannot place', async () => {
@@ -571,7 +646,7 @@ describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
   it('books the same reading under its own VAT: only reverse charge is refused', async () => {
     const supabase = queuedSupabase([
       { data: { id: 'i1', matched_transaction_id: 'tx-1', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: { totals: { vatAmount: 100 } } } },
-      ...bookedChain('tx-1'),
+      ...bookedChain('tx-1', false),
     ])
     const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
       item_ids: ['i1'], category: 'expense_software', vat_treatment: 'standard_25',
@@ -581,7 +656,7 @@ describe('bulkBookMatchedInboxItems: the reverse-charge box per item', () => {
   })
 
   it('reads no box for a treatment other than reverse charge', async () => {
-    const supabase = queuedSupabase([item('i1', 'tx-1', null), ...bookedChain('tx-1')])
+    const supabase = queuedSupabase([item('i1', 'tx-1', null), ...bookedChain('tx-1', false)])
     const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', {
       item_ids: ['i1'], category: 'expense_software', vat_treatment: 'standard_25',
     })

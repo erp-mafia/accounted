@@ -428,7 +428,8 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     const { supabase, calls, updatePayload, wasDeleted, tablesUpdated } = createRecordingSupabase([
       { data: [{ id: 'sip-1', amount: 1000, transaction_id: 'tx-7' }] }, // supplier_invoice_payments rows
       { data: [] }, // transactions on the entry
-      { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31' } }, // supplier_invoices select
+      // An attested invoice: it goes back to 'approved'.
+      { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31', approved_at: '2026-09-01T10:00:00Z' } }, // supplier_invoices select
       { data: null }, // supplier_invoices update
       { data: null }, // supplier_invoice_payments delete
       { data: null }, // transactions update by id
@@ -479,12 +480,34 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
       entry({ source_type: 'supplier_invoice_cash_payment', source_id: 'supplier-invoice-1' }),
     )
 
+    // Kontantmetoden has no attest step, so the invoice was never attested.
     expect(updatePayload('supplier_invoices')).toMatchObject({
-      status: 'approved',
+      status: 'registered',
       paid_amount: 0,
       remaining_amount: 1000,
       paid_at: null,
       payment_journal_entry_id: null,
+    })
+  })
+
+  // crm#2165: approved_at is the attest mark (resolveUnsettledStatus). An
+  // undone payment puts an invoice nobody attested back in front of attest; it
+  // never comes back 'approved'.
+  it('a supplier payment storno returns a never attested invoice to registered', async () => {
+    const { supabase, updatePayload } = createRecordingSupabase([
+      { data: [{ id: 'sip-1', amount: 1000, transaction_id: null }] }, // supplier_invoice_payments rows
+      { data: [] }, // transactions on the entry
+      { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31', approved_at: null } }, // supplier_invoices select
+      { data: null }, // supplier_invoices update
+      { data: null }, // supplier_invoice_payments delete
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry())
+
+    expect(updatePayload('supplier_invoices')).toMatchObject({
+      status: 'registered',
+      paid_amount: 0,
+      remaining_amount: 1000,
     })
   })
 
@@ -509,7 +532,7 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     const projection = calls
       .find((c) => c.table === 'supplier_invoices')
       ?.ops.find((o) => o.method === 'select')?.args[0] as string
-    expect(projection).toBe('paid_amount, total, due_date')
+    expect(projection).toBe('paid_amount, total, due_date, approved_at')
     expect(projection).not.toContain('total_amount')
   })
 
@@ -614,6 +637,45 @@ describe('syncInvoiceStatusFromPaymentEntry with links loaded before the entry w
       c.ops.some((o) => o.method === 'eq' && o.args[0] === 'journal_entry_id'),
     )
     expect(byEntryId).toBe(false)
+  })
+})
+
+// The storno of a correction of a payment verifikat (lib/composition/
+// reversal-hooks.ts) reads the payment rows by the correction's id. Rows that
+// stayed on the reversed original mean the payment did not follow, and the
+// fallback for a voucher without a row would revert the whole paid amount.
+describe('syncInvoiceStatusFromPaymentEntry with requirePaymentRow', () => {
+  const correction = { id: 'correction-1', source_type: 'invoice_paid', source_id: 'invoice-1' } as Pick<
+    JournalEntry,
+    'id' | 'source_type' | 'source_id'
+  >
+
+  it('changes nothing when no payment row of the invoice names the entry', async () => {
+    const { supabase, calls, tablesUpdated, wasDeleted } = createRecordingSupabase([
+      { data: [] }, // invoice_payments by the correction's id
+      { data: [] }, // transactions by the correction's id
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', correction, undefined, { requirePaymentRow: true })
+
+    expect(calls.map((c) => c.table)).toEqual(['invoice_payments', 'transactions'])
+    expect(tablesUpdated('invoices')).toEqual([])
+    expect(wasDeleted('invoice_payments')).toBe(false)
+  })
+
+  it('reverts the invoice by the rows that name the entry, as without the option', async () => {
+    const { supabase, updatePayload, wasDeleted } = createRecordingSupabase([
+      { data: [{ id: 'ip-1', amount: 400, transaction_id: null }] }, // the row that followed the correction
+      { data: [] },
+      { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31' } },
+      { data: null }, // invoices update
+      { data: null }, // invoice_payments delete
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', correction, undefined, { requirePaymentRow: true })
+
+    expect(updatePayload('invoices')).toMatchObject({ status: 'partially_paid', paid_amount: 600, remaining_amount: 400 })
+    expect(wasDeleted('invoice_payments')).toBe(true)
   })
 })
 

@@ -60,7 +60,7 @@ describe('PUT /items/:id/purchase-category', () => {
       await route.handler(put({ code: 'computers' }), buildCtx(mock.supabase)),
     )
     expect(status).toBe(400)
-    expect(body.error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Förfrågan innehåller ogiltiga uppgifter.' })
+    expect(body.error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Några uppgifter stämmer inte. Kontrollera fälten och försök igen.' })
     expect((await route.handler(put({}), buildCtx(mock.supabase))).status).toBe(400)
     expect(mock.calls).toHaveLength(0)
   })
@@ -172,5 +172,46 @@ describe('GET /items/:id', () => {
       { code: 'expense.representation.staff', source: 'merchant_category' },
       { code: 'expense.travel.meals', source: 'merchant_category' },
     ])
+  })
+})
+
+describe('GET /items/:id: account_by_words', () => {
+  const readDetail = async (extracted: Record<string, unknown>) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({
+      data: {
+        id: ITEM,
+        document_id: null,
+        matched_transaction_id: null,
+        created_journal_entry_id: null,
+        created_supplier_invoice_id: null,
+        extraction_skipped: false,
+        extracted_data: extracted,
+      },
+    })
+    return parseJsonResponse<{ data: { account_by_words: Record<string, string> } }>(
+      await detailRoute.handler(createMockRequest(`/items/${ITEM}`, { searchParams: { _id: ITEM } }), buildCtx(mock.supabase)),
+    )
+  }
+
+  it('carries the accounts the invoice words move, for the supplier invoice editor', async () => {
+    const { status, body } = await readDetail({ ...READING, lineItems: [{ description: 'Fordonsskatt ABC123', lineTotal: 1200 }] })
+    expect(status).toBe(200)
+    expect(body.data.account_by_words['5616']).toBe('5612')
+    expect(body.data.account_by_words['5612']).toBeUndefined()
+  })
+
+  it('is empty when the lines name nothing', async () => {
+    const { body } = await readDetail(READING)
+    expect(body.data.account_by_words).toEqual({})
+  })
+
+  it("is empty when a person chose another category for the item than the lines name", async () => {
+    const { body } = await readDetail({
+      ...READING,
+      lineItems: [{ description: 'Fordonsskatt ABC123', lineTotal: 1200 }],
+      purchaseCategory: { code: 'expense.vehicle.congestion_tax', source: 'person', set_at: 't' },
+    })
+    expect(body.data.account_by_words).toEqual({})
   })
 })

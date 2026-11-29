@@ -39,7 +39,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -115,7 +115,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -171,7 +171,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -204,7 +204,7 @@ Lists the banks the account information provider reaches (BIC, name, logo, wheth
 
 **Pitfalls:**
 - A sparbank is reached through SWEDSESS with its affiliate id; ask bank for the list.
-- reached false: the bank is listed but not read through Open Payments for this company yet (Svea); keep its earlier connection or import statements as a file.
+- reached false: the bank is listed but not read through Open Payments for this company yet; import its bank statements as a file.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -221,7 +221,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -284,7 +284,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -361,7 +361,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -412,7 +412,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -468,7 +468,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -593,7 +593,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -718,7 +718,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -813,7 +813,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -910,7 +910,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -991,7 +991,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1023,14 +1023,14 @@ Example response `200`:
 **Import a bank-file (CSV / Excel / XML / CAMT053).**
 `scope:transactions:write · risk:medium · idempotent`
 
-Accepts a bank statement file (CSV in UTF-8 / UTF-16 / Windows-1252, an Excel workbook .xls / .xlsx, or camt.053 XML; up to 10 MB) as multipart/form-data. Auto-detects the bank format (SEB, Swedbank, Handelsbanken, Nordea, Nordea Business, Lansforsakringar, Lunar, ICA Banken, Skandia, Wise transaction history, Wise balance statement, CAMT053, generic CSV) or honors a `format` override. Parses transactions, ingests them into the `transactions` table (NOT into journal entries: see BFL note in pitfalls), and emits `transaction.synced` events. Returns operation_id for polling.
+Accepts a bank statement file (CSV in UTF-8 / UTF-16 / Windows-1252, an Excel workbook .xls / .xlsx, or camt.053 XML; up to 10 MB) as multipart/form-data. Auto-detects the bank format (SEB, Swedbank, Handelsbanken, Nordea, Nordea Business, Lansforsakringar, Lunar, ICA Banken, Skandia, Wise transaction history, Wise balance statement, the Mynt card export, CAMT053, generic CSV) or honors a `format` override. Parses transactions, ingests them into the `transactions` table (NOT into journal entries: see BFL note in pitfalls), and emits `transaction.synced` events. Returns operation_id for polling.
 
 **Use when:** Importing a bank statement export for a period. Common with PSD2 bank connections that don't auto-sync, or for legacy bank accounts.
 **Do not use for:** SIE bookkeeping import (use /imports/sie). Auto-bank sync (use the enable-banking extension). Single-transaction creation (use POST /transactions/ingest with a 1-element array).
 
 **Pitfalls:**
 - File size cap: 10 MB. Larger files require splitting client-side.
-- `format` query parameter is optional; auto-detection works for all supported banks. Pass `format` only to force a specific format. Accepted values: seb, swedbank, handelsbanken, nordea, nordea_business, lansforsakringar, ica_banken, skandia, lunar, northmill, avanza, wise, wise_statement, generic_csv, camt053.
+- `format` query parameter is optional; auto-detection works for all supported banks. Pass `format` only to force a specific format. Accepted values: seb, swedbank, handelsbanken, nordea, nordea_business, lansforsakringar, ica_banken, skandia, lunar, northmill, avanza, wise, wise_statement, mynt, generic_csv, camt053.
 - Wise transaction-history rows with refunded or unknown statuses, unknown directions, or different source and target currencies are rejected instead of guessed. Import the matching per-currency Wise balance statements.
 - Duplicate detection is by external_id (composed from format + date + description + amount + row index, or the camt.053 entry reference / Wise transfer id where the file carries one); a re-import of the same file typically deduplicates rather than creating doubles.
 - Rows bind to the cash account the file names when the company already has it. A file covering a period a completed SIE import booked is matched against the imported vouchers and never auto-categorized.
@@ -1042,7 +1042,7 @@ Accepts a bank statement file (CSV in UTF-8 / UTF-16 / Windows-1252, an Excel wo
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `format` | query | `"nordea" \| "nordea_business" \| "seb" \| "swedbank" \| "handelsbanken" \| "lansforsakringar" \| "ica_banken" \| "skandia" \| "lunar" \| "northmill" \| "avanza" \| "wise" \| "wise_statement" \| "generic_csv" \| "camt053"` | no | Force this bank file format instead of auto-detection. Omit to auto-detect. |
+| `format` | query | `"nordea" \| "nordea_business" \| "seb" \| "swedbank" \| "handelsbanken" \| "lansforsakringar" \| "ica_banken" \| "skandia" \| "lunar" \| "northmill" \| "avanza" \| "wise" \| "wise_statement" \| "mynt" \| "generic_csv" \| "camt053"` | no | Force this bank file format instead of auto-detection. Omit to auto-detect. |
 
 Response `200`:
 ```ts
@@ -1053,7 +1053,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1127,7 +1127,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1142,6 +1142,127 @@ Example response `200`:
     "deleted_transactions": 212,
     "skipped_booked": 3,
     "skipped_match_history": 0
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/imports/deposit-specification`
+
+**Attach a deposit specification (BG Max or camt.054) to the bank rows that are its deposits.**
+`scope:transactions:write · risk:medium · idempotent · dry-run`
+
+Reads Bankgirot's BG Max file or the bank's ISO 20022 camt.054 notification of incoming payments (sent as base64) and attaches each deposit's payments to the stored bank row that is that deposit, as the row's parts: payer, organisation number, OCR or invoice number, message and amount per payment. Each payment gets the open customer invoice its reference names as a suggestion; nothing is booked. Never creates a bank row and never changes one's amount, date or text. Uploading the same file again writes the same parts.
+
+**Use when:** A bank row is a deposit of several incoming payments (a bankgiro deposit) or carries no payer and no OCR, and the bank or Bankgirot delivers a file that says who paid what.
+**Do not use for:** Bank statements that should create bank rows (POST /imports/bank), or booking the payments (match the bank row to its invoices after this).
+
+**Pitfalls:**
+- Send the file bytes as standard, padded base64 in content_base64, up to about 3 MB of file. The format is read from the content, not the file name.
+- A file cut short still attaches the deposits it holds whole: issues then says the file may be truncated (a BG Max file without its end record, a camt.054 file without its closing element). Send the whole file again to attach the rest.
+- A deposit whose bank row has not synced yet answers status no_row and attaches nothing: sync the bank and send the same file again.
+- A deposit that fits two bank rows equally well answers status ambiguous and is left for a person.
+- A deposit whose payments do not add up to it is left out and counted in rejected_deposits.
+- A file that is neither format answers 400 BGMAX_NOT_DEPOSIT_FILE; a file with nothing to attach answers 400 BGMAX_NO_DEPOSITS or CAMT054_NO_DEPOSITS with the first issues in details.
+- dry_run=true reads and matches without writing: the same summary with applied false.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{ filename: string, content_base64: string }
+```
+
+Example request:
+```json
+{
+  "filename": "camt054_20261201.xml",
+  "content_base64": "PD94bWwgdmVyc2lvbj0i…"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    filename: string,
+    format: "bgmax" | "camt054",
+    date_from: string | null,
+    date_to: string | null,
+    rejected_deposits: number,
+    issues: { severity: "info" | "warning" | "error", message: string }[],
+    applied: boolean,
+    deposits: number,
+    payments: number,
+    matched_deposits: number,
+    matched_payments: number,
+    suggested_payments: number,
+    ready_rows: number,
+    booked_rows: number,
+    no_row: number,
+    ambiguous: number,
+    outcomes: { date: string, amount: number, bankgiro: string | null, payments: number, status: "matched" | "no_row" | "ambiguous", transaction_id: string | null, suggested: number }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "filename": "camt054_20261201.xml",
+    "format": "camt054",
+    "date_from": "2026-12-01",
+    "date_to": "2026-12-01",
+    "rejected_deposits": 0,
+    "issues": [],
+    "applied": true,
+    "deposits": 2,
+    "payments": 4,
+    "matched_deposits": 1,
+    "matched_payments": 3,
+    "suggested_payments": 3,
+    "ready_rows": 1,
+    "booked_rows": 0,
+    "no_row": 1,
+    "ambiguous": 0,
+    "outcomes": [
+      {
+        "date": "2026-12-01",
+        "amount": 1500,
+        "bankgiro": "123-4567",
+        "payments": 3,
+        "status": "matched",
+        "transaction_id": "7c1d…",
+        "suggested": 3
+      },
+      {
+        "date": "2026-12-01",
+        "amount": 250,
+        "bankgiro": null,
+        "payments": 1,
+        "status": "no_row",
+        "transaction_id": null,
+        "suggested": 0
+      }
+    ]
   },
   "meta": {
     "request_id": "req_…",
@@ -1188,7 +1309,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1249,7 +1370,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1326,7 +1447,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1391,7 +1512,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1472,7 +1593,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1538,7 +1659,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1597,7 +1718,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1706,7 +1827,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1760,7 +1881,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1846,7 +1967,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -1905,7 +2026,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2043,7 +2164,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2196,7 +2317,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2265,7 +2386,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2326,7 +2447,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2399,7 +2520,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2524,7 +2645,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2653,7 +2774,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2751,7 +2872,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2832,7 +2953,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2913,7 +3034,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -2995,7 +3116,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3057,7 +3178,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3099,7 +3220,7 @@ Example response `200`:
 **Mark an account reconciled through a date (sign-off).**
 `scope:reconciliation:signoff · risk:medium · idempotent · dry-run · reversible`
 
-Body: { through_date: "YYYY-MM-DD", note?, force?, external_balance? }. Recomputes the bridge through the date and refuses unless unexplained_difference is zero; with force: true and a note it signs anyway and records the difference. Refuses dates in the future, dates past the skattekonto snapshot (NOT_FETCHED_THROUGH), and dates at or before an existing active sign-off (ALREADY_SIGNED_OFF: reopen that one first). For a manual:NNNN account without a system specification (anything but 1510/2440/2920/2940), external_balance is the balance per the signer's underlag in ledger sign (liabilities negative); the difference against the booked balance is recorded, and a non-zero one still needs force + note. On bank, skattekonto and specification accounts external_balance is refused (EXTERNAL_BALANCE_NOT_ALLOWED). ?dry_run=true returns would_sign without writing. Undo with POST .../signoff/{signoffId}/reopen.
+Body: { through_date: "YYYY-MM-DD", note?, force?, external_balance? }. Recomputes the bridge through the date and refuses unless unexplained_difference is zero; with force: true and a note it signs anyway and records the difference. Refuses dates in the future, dates past the skattekonto snapshot (NOT_FETCHED_THROUGH), and dates at or before an existing active sign-off (ALREADY_SIGNED_OFF: reopen that one first). For a manual:NNNN account without a system specification (anything but 1510/2440/2920/2940), external_balance is the balance per the signer's underlag in ledger sign (liabilities negative); the difference against the booked balance is recorded, and a non-zero one still needs force + note. A bank:<id> account without a bank connection (a card or cash account kept by hand or from files) takes the statement's balance at the end of through_date the same way: it is judged against the booked balance that day (ledger_balance) instead of the bridge, and refused on an account kept in another currency than the books. On a bank account with a bank connection, the skattekonto and specification accounts external_balance is refused (EXTERNAL_BALANCE_NOT_ALLOWED). ?dry_run=true returns would_sign without writing. Undo with POST .../signoff/{signoffId}/reopen.
 
 **Use when:** The month (or period) is explained and you want the account marked as reconciled through its last day, as a human would in the Avstämning page.
 **Do not use for:** Linking rows or booking anything: a sign-off changes no data in the ledger. Use .../links and the booking endpoints first.
@@ -3133,14 +3254,16 @@ Response `200`:
   data: {
     dry_run: boolean,
     signoff?: { id: string, handle?: string, account_key: string, through_date: string, external_balance: number | null, ledger_balance: number | null, unexplained_difference: number | null, note: string | null, signed_by: string, signed_at: string, reopened_at: string | null, reopened_by: string | null, reopen_reason: string | null },
-    would_sign?: { account_key: string, through_date: string, external_balance: number | null, ledger_balance: number | null, unexplained_difference: number | null, is_reconciled: boolean, forced: boolean, previous_through_date: string | null }
+    bank_balance?: { as_of: string, bank_balance: number | null, booked_balance: number | null, difference: number | null, unbooked: { count: number, total: number } | null, before_history: { history_start: string, difference: number } | null, rest: number | null } | null,
+    warning?: { code: "BANK_BALANCE_DIFFERS" | "NO_BANK_BALANCE", message: string } | null,
+    would_sign?: { account_key: string, through_date: string, external_balance: number | null, ledger_balance: number | null, unexplained_difference: number | null, is_reconciled: boolean, forced: boolean, previous_through_date: string | null, bank_balance: { as_of: string, bank_balance: number | null, booked_balance: number | null, difference: number | null, unbooked: { count: number, total: number } | null, before_history: { history_start: string, difference: number } | null, rest: number | null } | null, warning: { code: "BANK_BALANCE_DIFFERS" | "NO_BANK_BALANCE", message: string } | null }
   },
   meta: {
     request_id: string,
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3165,7 +3288,9 @@ Example response `200`:
       "reopened_at": null,
       "reopened_by": null,
       "reopen_reason": null
-    }
+    },
+    "bank_balance": null,
+    "warning": null
   },
   "meta": {
     "request_id": "req_…",
@@ -3220,7 +3345,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3305,7 +3430,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3346,6 +3471,7 @@ Returns matched / unmatched counts and the balance delta between the bank ledger
 - is_reconciled means |difference| < 0.01 for the window, an aggregate check, not a per-transaction guarantee.
 - Judge health on unexplained_difference, NOT on difference. difference is just the gap between the two sides and is expected to be large mid-year; it is fully explained while every krona of it sits in unmatched_transaction_total, unmatched_gl_line_total or settled_gl_line_total. A non-zero unexplained_difference is the real finding: a matched pair disagreeing in amount, a voucher with several lines on the account, or a storno/correction line the candidate list hides.
 - Ignored transactions are excluded from bank_transaction_total and difference (they never get a ledger counterpart); their count and sum are reported separately.
+- On a foreign-currency account gl_1930_balance and gl_1930_opening_balance are null when the opening balance is not known in that currency: it is booked in SEK, and the ledger before it does not say what it is in the currency (an imported first year, or history booked in SEK only). The account still reconciles on its movement: difference and is_reconciled do not use the opening balance.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -3361,9 +3487,9 @@ Response `200`:
     bank_transaction_total: number,
     ignored_transaction_total: number,
     ignored_transaction_count: number,
-    gl_1930_balance: number,
+    gl_1930_balance: number | null,
     gl_1930_period_movement: number,
-    gl_1930_opening_balance: number,
+    gl_1930_opening_balance: number | null,
     gl_1930_correction_adjustment: number,
     difference: number,
     is_reconciled: boolean,
@@ -3387,7 +3513,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3461,7 +3587,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3532,6 +3658,8 @@ Response `200`:
     counterparty_account: string | null,
     counterparty_iban?: string | null,
     counterparty_org_number?: string | null,
+    billing_country?: string | null,
+    card_country?: string | null,
     instructed_amount?: number | null,
     instructed_currency?: string | null,
     balance_after?: number | null,
@@ -3567,7 +3695,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3644,7 +3772,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3699,7 +3827,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3774,7 +3902,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3817,6 +3945,7 @@ Resolves the BAS account mapping for the transaction (via category, booking temp
 - account_override must exist and be active in the chart of accounts (else TX_CATEGORIZE_INVALID_ACCOUNT). It books the business side gross unless you also pass vat_treatment or vat_amount: the category default VAT is never carried onto an arbitrary account.
 - vat_amount replaces the rate-based VAT line with the underlag's actual moms (e.g. dricks); it needs a rate-based treatment, else TX_CATEGORIZE_INVALID_VAT_AMOUNT.
 - vat_treatment reverse_charge without reverse_charge_kind takes the box (20, 21 or 22) from the seller country on the row's underlag and the category; when they cannot tell it, 400 TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN (details.reason): send reverse_charge_kind. Never ruta 21 by default.
+- A template_id or counterparty_template_id books its own reverse-charge box (its basis pair's, or the one its cost account reports itself): a reverse_charge_kind it does not book, or one beside a template that books no reverse-charge purchase, is refused with 400 VALIDATION_ERROR (details.field reverse_charge_kind, details.template_boxes). Send its box or none, or book by category.
 - A booking one of the company's blocks (booking review rules, Bokföringsregler > Spärrar in the app) matches is never booked from a key: it is staged for a person and answered 202 with the pending operation (staged_because BOOKING_REVIEW_REQUIRED). Approving it is web-only. With template_id or counterparty_template_id it cannot be staged and is refused with 409 BOOKING_REVIEW_REQUIRED.
 
 | Parameter | In | Type | Required | Notes |
@@ -3873,7 +4002,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3929,7 +4058,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -3983,7 +4112,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4036,7 +4165,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4116,7 +4245,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4158,11 +4287,14 @@ Allocates the transaction across N invoices of one kind: one samlingsverifikatio
 - A bank row in a foreign currency returns 400 BATCH_FOREIGN_CURRENCY: the verifikat is in kronor and this door does not read the row's SEK. Match it to one invoice at a time (match-invoice, match-supplier-invoice). A SEK row against foreign invoices works: state each allocation in kronor, within 10 % of what the invoice is booked at (BATCH_FX_DEVIATION_TOO_LARGE).
 - The allocation amounts must sum to |amount| of the transaction: BATCH_AMOUNT_EXCEEDS_TX / BATCH_AMOUNT_BELOW_TX otherwise.
 - fees books a payment service's fee on the row: a payout net of Stripe's or a card acquirer's fee (customer invoices: allocations - fees = |amount|) or a bank's charge added to a payment (supplier invoices: allocations + fees = |amount|). Each invoice is allocated what it owed. At most 5 rows, each a debit on an active BAS class 6 account (6570 Bankkostnader, 6040 Kontokortsavgifter) with no VAT, since a payment service is exempt (ML 10 kap. 33 §): BATCH_FEE_ACCOUNT_INVALID otherwise. The fees must be smaller than the invoices (BATCH_FEE_TOO_LARGE). A platform's commission is a taxable service, not a fee row: book it from the platform's invoice.
+- supplier_debts books the part of a supplier payment that pays invoices registered before the company kept its books here (a SIE import carries the 2440 balance, not the invoices): a debit on an active 244x account (2440 Leverantörsskulder), no VAT, since the moms was booked with the invoice. Supplier invoices only (BATCH_DEBT_SUPPLIER_ONLY); allocations + fees + supplier_debts = |amount|. Not a fee: it may be larger than the invoices. At most 5 fee and debt rows together (BATCH_DEBT_INVALID); another account returns BATCH_DEBT_ACCOUNT_INVALID.
+- customer_receivables is the customer side: the part of an incoming payment (a Bankgirot deposit that also pays invoices issued in the bookkeeping kept before, which a SIE import carries only as the 1510 balance) booked as a credit on an active 151x account (1510 Kundfordringar), no VAT. Customer invoices only (BATCH_RECEIVABLE_CUSTOMER_ONLY); allocations - fees + customer_receivables = |amount|. It may be larger than the invoices. At most 5 fee and receivable rows together (BATCH_RECEIVABLE_INVALID); another account returns BATCH_RECEIVABLE_ACCOUNT_INVALID. total_debts in the answer is these rows together.
 - A row that posted vouchers already explain (each invoice marked paid by hand) returns 409 BATCH_TX_POSSIBLE_DUPLICATE with the vouchers: link the row to them instead. force=true needs expected_journal_entry_ids naming exactly that set.
 - Kontantmetoden: unbooked SEK customer invoices paid in full book their revenue and moms here (all or none, BATCH_CASH_LINES_MIXED). One unbooked supplier invoice allocated the whole row (no fees) is booked as match-supplier-invoice books it: cost and moms at payment, its lines in the dry run. Others return 400 BATCH_CASH_METHOD_UNBOOKED_INVOICE.
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each supplier invoice registered without its verifikat is booked first by the supplier-invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 2440; registration_journal_entry_ids names them and the dry run shows them as registration_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, SI_BOOK_NO_FISCAL_PERIOD, SI_ACCRUED_COST_PERIOD_LOCKED, SI_BOOK_INVALID_STATUS for a partially paid invoice) refuses the batch with that code and details.registration_first, before anything is booked.
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each customer invoice sent without its verifikat gets its sale booked first by the invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 1510; sale_journal_entry_ids names them and the dry run shows them as sale_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, INVOICE_BOOK_NO_FISCAL_PERIOD, INVOICE_BOOK_INVALID_STATUS for a partially paid invoice) refuses the batch with that code and details.sale_first, before anything is booked.
 - Proformas and quotes return 400 MATCH_INVOICE_NOT_INVOICE_TYPE.
+- A supplier invoice with a payment the bank holds (Betala via banken) is not refused: the row may be that payment. The dry run's preview.bank_payments names each such order (payment_order_id, status, signed, requested_execution_date, amount) and preview.warnings says it, as the answer's meta.warnings does, each warning naming the order (payment_order_id) and the invoice (supplier_invoice_id): SI_SIGNED_BANK_PAYMENT when a payment that is signed or being signed still goes out on its date, so unless this row is that payment the supplier is paid twice (cancel the order first with POST /payment-orders/{id}/cancel, or match another row); SI_UNSIGNED_BANK_PAYMENT when it waits unsigned: it never executes, and the status sync asks the bank to cancel it once the invoice no longer needs paying; SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. Both are part of the preview a Preview-Token pins: an order that moves (signed, cancelled, executed) between the dry run and a commit or staging that sends its Preview-Token answers 409 PREVIEW_STALE with the preview as it now stands.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4177,7 +4309,9 @@ Request body:
   allocations: { kind: "customer_invoice", invoice_id: string, amount: number } | { kind: "supplier_invoice", supplier_invoice_id: string, amount: number }[],
   force?: boolean,
   expected_journal_entry_ids?: string[],
-  fees?: { account: string, amount: number, description?: string }[]
+  fees?: { account: string, amount: number, description?: string }[],
+  supplier_debts?: { account: string, amount: number, description?: string }[],
+  customer_receivables?: { account: string, amount: number, description?: string }[]
 }
 ```
 
@@ -4210,6 +4344,7 @@ Response `200`:
     total_allocated: number,
     leftover: number,
     total_fees?: number,
+    total_debts?: number,
     registration_journal_entry_ids?: Record<string, string>,
     sale_journal_entry_ids?: Record<string, string>
   },
@@ -4218,7 +4353,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4298,7 +4433,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4344,6 +4479,7 @@ Confirms an invoice match for a transaction. Creates the payment journal entry, 
 - A failed read of the transaction returns 503 BANK_ROW_READ_FAILED: nothing was booked, retry the same request.
 - Kontantmetoden: an invoice never booked at issue is matched only by one payment of its whole amount. A partial payment, or the final payment of an invoice already part-paid, returns INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED (details.reason partial_payment | previously_partially_paid); book that payment as a manual journal entry.
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an invoice sent without its verifikat is booked first by the invoices :book step (dated on the invoice date), then the payment clears that 1510; sale_journal_entry_id names it. When the book step refuses (PERIOD_LOCKED on the invoice date, INVOICE_BOOK_NO_FISCAL_PERIOD, INVOICE_BOOK_INVALID_STATUS for a partially paid invoice) or the transaction date is locked (PERIOD_LOCKED with details.payment_date), the match is refused with that code, details.sale_first is true, and nothing is booked.
+- Custom `lines` (journal lines, SEK) must balance, or 400 INVOICE_PAID_LINES_UNBALANCED. When a SEK transaction settles a SEK invoice in full and the invoice's own verifikat booked its öresavrundning, the lines credit 1510 what it carries for it: lines that would leave öre on 1510 return 400 INVOICE_PAID_ORE_LEFT with details.carried, the figure to credit.
 - Idempotency-Key is mandatory.
 
 | Parameter | In | Type | Required | Notes |
@@ -4387,7 +4523,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4435,6 +4571,7 @@ Confirms a supplier invoice payment match. Creates the payment journal entry (ac
 - A posted verifikat that already books this payment (same SEK amount on the transaction's settlement account within 7 days, linked to no other transaction, e.g. a payment booked by hand) is refused with 409 MATCH_SI_POSSIBLE_DUPLICATE and nothing is written; details.candidate names it. Link the supplier invoice to that verifikat instead (POST /supplier-invoices/{id}/link-to-voucher), or, when the transaction is a separate payment, resend with force: true and expected_journal_entry_id set to details.candidate.journal_entry_id (a fresh Idempotency-Key). A stale id returns 409 MATCH_SI_FORCE_CANDIDATE_MISMATCH.
 - Transaction must be negative (amount < 0). Positive returns MATCH_SI_NOT_EXPENSE.
 - Supplier invoice must NOT be paid/credited already. paid/credited returns MATCH_SI_ALREADY_PAID; registered/approved/partially_paid/overdue are matchable.
+- A payment the bank holds for the invoice (Betala via banken) is not refused: this row may be that payment. The answer's meta.warnings says so, each warning naming the order (payment_order_id) and the invoice (supplier_invoice_id): SI_SIGNED_BANK_PAYMENT when a payment that is signed or being signed still goes out on its date, so unless this row is that payment the supplier is paid twice (cancel the order with POST /payment-orders/{id}/cancel, or match another row); SI_UNSIGNED_BANK_PAYMENT when it waits unsigned: it never executes, and the status sync asks the bank to cancel it once the invoice no longer needs paying; SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. This endpoint has no dry run. For a SEK row that pays no more than the invoice owes, the dry run of POST /transactions/{id}/match-batch with that one supplier_invoice allocation answers the same warnings; that endpoint refuses a row in another currency (BATCH_FOREIGN_CURRENCY), and a row that pays more needs its fees row.
 - Idempotency-Key is mandatory.
 
 | Parameter | In | Type | Required | Notes |
@@ -4477,7 +4614,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4542,7 +4679,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4600,7 +4737,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4680,7 +4817,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4784,7 +4921,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4882,7 +5019,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -4923,20 +5060,22 @@ Example response `200`:
 **The order and refund rows synced from the company's webshops, newest first.**
 `scope:transactions:read · risk:low · idempotent`
 
-Lists the rows the Shopify, WooCommerce and Zettle syncs store: one per paid order and one per refund (a negative row under its order), with amounts, the VAT split per rate, the country, the payment method and where each row stands (booking_status: to_book, booked, marked_booked, invoiced, in_transactions, unpaid). Filter by booked or unbooked, platform, row type, order date and country. Paginated with limit and offset; total is the full count. Read-only.
+Lists the rows the Shopify, WooCommerce and Zettle syncs store: one per paid order and one per refund (a negative row under its order), with amounts, the VAT split per rate, the country, the payment method and where each row stands (booking_status: to_book, booked, marked_booked, voided, invoiced, in_transactions, cancelled, unpaid). Filter by booked or unbooked, platform, row type, order date and country. Paginated with limit and offset; total is the full count. Read-only.
 
 **Use when:** To find the orders to book, or to see which orders a period holds per country.
 **Do not use for:** One order with its line items and suggested booking (GET /webshop-orders/{orderId}).
 
 **Pitfalls:**
 - customer_country is ISO 3166-1 alpha-2. Shopify stores the shipping (destination) country, or the billing country when nothing on the order ships (digital products, services); WooCommerce the billing country. It is null for a Shopify local pickup or when the store withholds addresses.
-- booked=unbooked also returns unpaid and invoiced rows: only booking_status to_book can be booked.
+- booked=unbooked also returns unpaid, invoiced and cancelled rows. A to_book row can be booked. A cancelled row (the store cancelled the order, platform_status cancelled) with refunded_total 0 is left out of the day booking and books only one at a time, when the customer paid and kept no refund; otherwise a person voids it on the Orders page.
+- voided: marked makulerad on the Orders page after the store cancelled the order. Nothing is booked, and booked=booked leaves it out.
+- An order whose verifikat a storno reversed (no rättelse in its place) reads as never booked (booking_status to_book, or cancelled when the store cancelled it) and unbooked while journal_entry_id still names the reversed verifikat; booking it again moves journal_entry_id to the new verifikat, which lands in the reversed one's series and fiscal year.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `booked` | query | `"booked" \| "unbooked"` | no | booked: booked here or marked as booked outside; unbooked: the rest. |
-| `platform` | query | `"woocommerce" \| "shopify" \| "zettle"` | no |  |
+| `booked` | query | `"booked" \| "unbooked"` | no | booked: booked here or marked as booked outside; unbooked: neither booked nor marked. A voided row is in neither. |
+| `platform` | query | `"woocommerce" \| "shopify" \| "zettle" \| "kustom"` | no |  |
 | `row_type` | query | `"order" \| "refund"` | no |  |
 | `from` | query | `string` | no | First order date, inclusive. |
 | `to` | query | `string` | no | Last order date, inclusive. |
@@ -4948,7 +5087,7 @@ Response `200`:
 ```ts
 {
   data: {
-    orders: { webshop_order_id: string, platform: "woocommerce" | "shopify" | "zettle", store_scope: string, store_label: string | null, row_type: "order" | "refund", parent_webshop_order_id: string | null, order_number: string, platform_status: string, is_paid: boolean, order_date: string, paid_date: string | null, currency: string, total: number, total_tax: number, total_sek: number | null, exchange_rate: number | null, vat_breakdown: { rate: number, net: number, tax: number }[], customer_country: string | null, customer_name: string | null, customer_company: string | null, payment_method: string | null, payment_method_title: string | null, refunded_total: number, booking_status: "booked" | "marked_booked" | "invoiced" | "in_transactions" | "unpaid" | "to_book", journal_entry_id: string | null, invoice_id: string | null, manually_booked_journal_entry_id: string | null, remote_changed_after_freeze: boolean }[],
+    orders: { webshop_order_id: string, platform: "woocommerce" | "shopify" | "zettle" | "kustom", store_scope: string, store_label: string | null, row_type: "order" | "refund", parent_webshop_order_id: string | null, order_number: string, platform_status: string, is_paid: boolean, order_date: string, paid_date: string | null, currency: string, total: number, total_tax: number, total_sek: number | null, exchange_rate: number | null, vat_breakdown: { rate: number, net: number, tax: number }[], customer_country: string | null, customer_name: string | null, customer_company: string | null, payment_method: string | null, payment_method_title: string | null, refunded_total: number, booking_status: "booked" | "marked_booked" | "voided" | "invoiced" | "in_transactions" | "cancelled" | "unpaid" | "to_book", journal_entry_id: string | null, invoice_id: string | null, manually_booked_journal_entry_id: string | null, remote_changed_after_freeze: boolean }[],
     total: number
   },
   meta: {
@@ -4956,7 +5095,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -5041,7 +5180,7 @@ Response `200`:
 {
   data: {
     webshop_order_id: string,
-    platform: "woocommerce" | "shopify" | "zettle",
+    platform: "woocommerce" | "shopify" | "zettle" | "kustom",
     store_scope: string,
     store_label: string | null,
     row_type: "order" | "refund",
@@ -5063,7 +5202,7 @@ Response `200`:
     payment_method: string | null,
     payment_method_title: string | null,
     refunded_total: number,
-    booking_status: "booked" | "marked_booked" | "invoiced" | "in_transactions" | "unpaid" | "to_book",
+    booking_status: "booked" | "marked_booked" | "voided" | "invoiced" | "in_transactions" | "cancelled" | "unpaid" | "to_book",
     journal_entry_id: string | null,
     invoice_id: string | null,
     manually_booked_journal_entry_id: string | null,
@@ -5077,7 +5216,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -5190,6 +5329,7 @@ Posts one verifikat for the order row through the bookkeeping engine (source_typ
 - The account choice is yours: Accounted only checks balance, period, lock and that the accounts exist. Shopify's amounts and VAT are the source; the lines should add up to them.
 - customer_country is ISO 3166-1 alpha-2. Shopify stores the shipping (destination) country, or the billing country when nothing on the order ships (digital products, services); WooCommerce the billing country. It is null for a Shopify local pickup or when the store withholds addresses.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
+- An order with booking_status cancelled books only when money moved and stayed: the store cancelled it, so ask the person before booking it as a sale. A voided one is refused (WEBSHOP_ORDER_VOIDED), and so is a refund of a voided order (WEBSHOP_ORDER_REFUND_PARENT_VOIDED).
 - transaction_id links the bank row that paid the order (a Swish payment on the bank account, a Stripe charge on 1686) to the verifikat in the same approval. Refused before anything is posted unless the row is unbooked and unlinked, its amount is the order total in its currency (negative for a refund) and the lines book exactly that amount on the row's account. A link refused after posting leaves the booking standing: transaction_link.linked is false with the refusal; link the row with POST /transactions/{id}/link-journal-entry.
 
 | Parameter | In | Type | Required | Notes |
@@ -5252,7 +5392,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -5284,7 +5424,7 @@ Example response `200`:
 **Book a store's orders and refunds of one day and one payment method as one verifikat, with a day summary as underlag.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Posts one verifikat (source_type webshop_order, dated the day) for every unbooked, paid order and refund of the store whose paid date (else order date) is the day and whose payment method is the one given. The lines are the server's, never the caller's: each order's lines are derived exactly as the Orders page's bulk booking derives them (the store's payment-method mapping and country rules), then summed per account and side, so sales and refunds are separate lines. Every order is linked to the verifikat and stops showing as unbooked, and a dagssammanställning listing each order (number, date, country, amount, VAT) is archived on it. An order that cannot be booked without review (no VAT split, a country no store rule covers, an unknown destination, a non-Swedish rate on the Swedish accounts, an invoice-flow payment method, a rounding gap over 1 kr) is left out, listed in skipped with the reason, and stays unbooked. Dry-runnable.
+Posts one verifikat (source_type webshop_order, dated the day) for every unbooked, paid order and refund of the store whose paid date (else order date) is the day and whose payment method is the one given. The lines are the server's, never the caller's: each order's lines are derived exactly as the Orders page's bulk booking derives them (the store's payment-method mapping and country rules), then summed per account and side, so sales and refunds are separate lines. Every order is linked to the verifikat and stops showing as unbooked, and a dagssammanställning listing each order (number, date, country, amount, VAT) is archived on it. An order that cannot be booked without review (no VAT split, a country no store rule covers, an unknown destination, a non-Swedish rate on the Swedish accounts, an invoice-flow payment method, a rounding gap over 1 kr, cancelled in the store with nothing refunded) is left out, listed in skipped with the reason, and stays unbooked. Dry-runnable.
 
 **Use when:** The company books its webshop sales per day and payment method (e.g. one verifikat for Shopify Payments and one for PayPal), not per order.
 **Do not use for:** Payouts and fees from the payment provider (book those against the clearing account from the bank row), one order (POST /webshop-orders/{orderId}/book), or correcting a booked day (storno, then book the orders again).
@@ -5305,7 +5445,7 @@ Posts one verifikat (source_type webshop_order, dated the day) for every unbooke
 Request body:
 ```ts
 {
-  platform: "woocommerce" | "shopify" | "zettle",
+  platform: "woocommerce" | "shopify" | "zettle" | "kustom",
   store_scope: string,
   date: string,
   payment_method: string,
@@ -5341,7 +5481,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -5384,10 +5524,10 @@ Example response `200`:
 
 ### `GET /api/v1/companies/{companyId}/webshop-orders/oss-underlag`
 
-**Underlag for the OSS declaration (unionsordningen): a quarter's webshop sales to consumers in other EU countries, per country and VAT rate, in euro.**
+**Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro.**
 `scope:reports:read · risk:low · idempotent`
 
-Adds up the webshop orders booked on the OSS accounts (VAT code oss, the OSS output VAT account, or accounts a Shopify country rule names for OSS) in a calendar quarter: per destination country and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. Refunds of an earlier quarter's sales are corrections of that quarter (country, quarter, VAT). unaccounted lists the OSS-account verifikat that book no order (manual vouchers, stornos): they count in ledger_vat_sek but in no row or total, because the ledger does not say their country or VAT rate. warnings names the orders missing from the underlag. Read-only; nothing is filed.
+Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a Shopify country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. A verifikat that books a webshop order takes country and rate from the order. One that books no order takes them from its accounts, when the sales account names a country and a rate (accounts.oss-countries): the VAT follows the sales it is booked with. Refunds of an earlier quarter's orders, and stornos and rättelser of an earlier quarter's verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.
 
 **Use when:** Before filing the quarterly OSS declaration in Skatteverket's e-tjänst, or to check what the OSS accounts hold per country.
 **Do not use for:** The Swedish momsdeklaration (OSS sales are outside it), EU sales taxed in Sweden below the distance-selling threshold, or invoices (they carry Swedish VAT only).
@@ -5396,8 +5536,10 @@ Adds up the webshop orders booked on the OSS accounts (VAT code oss, the OSS out
 - Only booked orders count, in the quarter of the verifikat that books them: book the quarter's orders first (warnings unbooked_orders).
 - Euro amounts are null until the ECB has published the rate for the last day of the quarter (warnings rate_unavailable); the kronor amounts are final.
 - The VAT is declared with two decimals, never rounded. A nil_return quarter still needs a declaration.
-- nil_return is true only when nothing is left outside the underlag: no unaccounted verifikat, no warning about a missing order, no VAT on the OSS accounts. Empty rows with nil_return false is NOT a nil return: a sale booked as a manual voucher has no order to take its country from (warnings vouchers_without_order), so it is declared by hand from the sales records.
+- nil_return is true only when nothing is left outside the underlag: no unaccounted verifikat, no warning about a missing order, no VAT on the OSS accounts. Empty rows with nil_return false is NOT a nil return: a sale booked as a manual voucher on an account that names no country has nothing to take its country from (warnings vouchers_without_order), so the account is given its country or the sale is declared by hand from the sales records.
 - A correction uses the ECB rate of the quarter it corrects, so a full refund takes back exactly what was declared.
+- refund_vouchers are refunds booked as verifikat of their own, placed by their accounts: they are taken off the quarter they are booked in (warnings refund_vouchers_netted). One that belongs to an earlier quarter is declared as a correction of that quarter instead.
+- rate_mismatch on a row (warnings vat_rate_mismatch): the VAT its verifikat book is not the row's rate of their sales. A wrong rate on the account, a wrong VAT amount, or VAT booked on an account that names no OSS country.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -5410,12 +5552,14 @@ Response `200`:
 {
   data: {
     period: { year: number, quarter: number, label: string, start: string, end: string, deadline: string },
-    rows: { country: string, vat_rate: number, net_eur: number | null, vat_eur: number | null, net_sek: number, vat_sek: number, order_count: number }[],
-    corrections: { country: string, period: { year: number, quarter: number, label: string }, vat_eur: number | null, vat_sek: number, refund_count: number }[],
+    rows: { country: string, vat_rate: number, net_eur: number | null, vat_eur: number | null, net_sek: number, vat_sek: number, order_count: number, voucher_count: number, rate_mismatch: boolean }[],
+    corrections: { country: string, period: { year: number, quarter: number, label: string }, vat_eur: number | null, vat_sek: number, refund_count: number, voucher_count: number }[],
     totals: { net_eur: number | null, vat_eur: number | null, corrections_vat_eur: number | null, net_sek: number, vat_sek: number, corrections_vat_sek: number },
     rates: { currency: string, for_date: string, rate: number | null, rate_date: string | null, unavailable: boolean }[],
     ledger_vat_sek: number,
     unaccounted: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string, net_sek: number, vat_sek: number }[],
+    refund_vouchers: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string, net_sek: number, vat_sek: number }[],
+    accounts: { account_number: string, account_name: string, kind: "sales" | "vat", country: string | null, vat_rate: number | null, suggested_country: string | null, suggested_vat_rate: number | null, blocks_vouchers: boolean }[],
     warnings: { code: string, message_sv: string, message_en: string, order_numbers: string[] }[],
     nil_return: boolean
   },
@@ -5424,7 +5568,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -5451,7 +5595,9 @@ Example response `200`:
         "vat_eur": 16.77,
         "net_sek": 1000,
         "vat_sek": 190,
-        "order_count": 1
+        "order_count": 1,
+        "voucher_count": 0,
+        "rate_mismatch": false
       }
     ],
     "corrections": [],
@@ -5474,6 +5620,8 @@ Example response `200`:
     ],
     "ledger_vat_sek": 190,
     "unaccounted": [],
+    "refund_vouchers": [],
+    "accounts": [],
     "warnings": [],
     "nil_return": false
   },

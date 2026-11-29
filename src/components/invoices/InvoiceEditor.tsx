@@ -3,7 +3,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { Fragment, useState, useEffect, useRef, useMemo, useId } from 'react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { createClient } from '@/lib/supabase/client'
@@ -93,6 +93,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import CustomerForm from '@/components/customers/CustomerForm'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
+import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { BankDetailsSetupForm } from '@/components/invoices/BankDetailsSetupForm'
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
 import { useCompany, useCapability } from '@/contexts/CompanyContext'
@@ -149,6 +150,7 @@ import {
   buildSelfBilledPayload,
   domesticReverseChargeStatement,
   hasDimensionValues,
+  selfBilledQuantityRefusals,
 } from '@/lib/invoices/editor-payload'
 import { InvoiceEditorShell, type EditorPane } from '@/components/invoices/editor/InvoiceEditorShell'
 import { EditorTopBar, type TopBarMenuEntry } from '@/components/invoices/editor/EditorTopBar'
@@ -174,6 +176,7 @@ import {
   type PeppolSending,
 } from '@/lib/invoices/editor/channel'
 import { fetchPeppolSending } from '@/lib/invoices/editor/peppol-sending'
+import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 import { countTextRowsLeftOutOfPeppol } from '@/lib/invoices/peppol-lines'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES, fetchActiveSendingProviders } from '@/lib/digital-mailboxes/sending-status'
 import {
@@ -185,7 +188,7 @@ import {
 } from '@/lib/invoices/editor/primary-action'
 import { resolveEditorStatusLine } from '@/lib/invoices/editor/status-line'
 import { resolveTopBarMeta } from '@/lib/invoices/editor/top-bar-meta'
-import { buildEditorPreviewRequest, withQuoteValidity } from '@/lib/invoices/editor/preview-request'
+import { buildEditorPreviewRequest, previewRateKey, previewRateKeyOfBody, withQuoteValidity } from '@/lib/invoices/editor/preview-request'
 import {
   draftAccrualEntryDates,
   proposeDraftCashLines,
@@ -200,7 +203,10 @@ import {
   type SeriesContinuation,
 } from '@/lib/invoices/next-number-preview'
 import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
+import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
+import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice'
 import {
+  cardEditReplans,
   customerCardReference,
   customerChangedForReference,
   planMarkingPrefill,
@@ -258,6 +264,7 @@ import {
 } from '@/types'
 import { addDaysIso, todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
+import { lineQuantityIssue } from '@/lib/invoices/line-quantity'
 
 const currencies: readonly Currency[] = CURRENCIES
 
@@ -326,13 +333,29 @@ const QTY_UNIT_CELL_CLASS =
 const QTY_UNIT_INPUT_CLASS =
   'min-w-0 bg-transparent py-1 text-[13px] tabular-nums focus-visible:outline-none placeholder:text-muted-foreground/60'
 
+// The rows' query container: the row layout follows the rows' own width, not
+// the viewport's. It also sets the row menu's track, --row-icon: 24px, and
+// 40px on a touch screen, where ROW_ICON_BUTTON_CLASS is 40px wide.
+const ROWS_CONTAINER_CLASS = '@container [--row-icon:1.5rem] pointer-coarse:[--row-icon:2.5rem]'
+
 // The row table's columns: Beskrivning, Antal (with Enhet), à-pris, then Moms
 // and Avdrag only when they say something, Belopp and the row menu. Literal
 // classes so Tailwind sees every variant. Antal is wide enough for three
 // digits beside the longest suggested unit's picker ("månad").
-const ROW_GRID_BASE = 'grid grid-cols-[minmax(6rem,1fr)_6.5rem_4.5rem_5rem_1.5rem] items-center gap-1'
-const ROW_GRID_ONE_EXTRA = 'grid grid-cols-[minmax(6rem,1fr)_6.5rem_4.5rem_4rem_5rem_1.5rem] items-center gap-1'
-const ROW_GRID_TWO_EXTRA = 'grid grid-cols-[minmax(6rem,1fr)_6.5rem_4.5rem_4rem_4rem_5rem_1.5rem] items-center gap-1'
+// Under 30rem of rows (a phone) the columns do not fit side by side: the
+// description takes a line of its own, Antal, à-pris, Belopp and the menu
+// the second, and Moms and Avdrag, when shown, a third under Antal and
+// à-pris. The ROW_CELL_* classes place those cells; the head and the entry
+// row use them too, so every label stays over its cell.
+const ROW_GRID_BASE =
+  'grid grid-cols-[minmax(6rem,1fr)_6.5rem_4.5rem_5rem_var(--row-icon)] @max-[30rem]:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_5rem_var(--row-icon)] items-center gap-1'
+const ROW_GRID_ONE_EXTRA =
+  'grid grid-cols-[minmax(6rem,1fr)_6.5rem_4.5rem_4rem_5rem_var(--row-icon)] @max-[30rem]:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_5rem_var(--row-icon)] items-center gap-1'
+const ROW_GRID_TWO_EXTRA =
+  'grid grid-cols-[minmax(6rem,1fr)_6.5rem_4.5rem_4rem_4rem_5rem_var(--row-icon)] @max-[30rem]:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_5rem_var(--row-icon)] items-center gap-1'
+const ROW_CELL_DESCRIPTION_CLASS = '@max-[30rem]:col-span-full'
+const ROW_CELL_AMOUNT_CLASS = '@max-[30rem]:col-start-3 @max-[30rem]:row-start-2'
+const ROW_CELL_MENU_CLASS = '@max-[30rem]:col-start-4 @max-[30rem]:row-start-2'
 
 // The quiet field look of the one-line note and the claim fields.
 const FIELD_LABEL_CLASS = 'text-[13px] font-normal'
@@ -360,6 +383,10 @@ type ConfirmIntent = Extract<EditorIntent, { kind: 'send' } | { kind: 'create' }
 // The one VAT treatment the editor states for the invoice itself (crm#1007):
 // omvänd betalningsskyldighet for construction services (ML 16 kap. 13 §).
 const DOMESTIC_REVERSE_CHARGE: InvoiceVatOverride = { vat_treatment: 'reverse_charge_domestic', delivery_country: null }
+// The treatment a räntefaktura draft carries (Skapa räntefaktura on the
+// Dröjsmålsränta page): no Swedish VAT, lines on 8313. The editor never sets
+// it; a draft that has it keeps it, and the server keeps it on every save.
+const OUTSIDE_SCOPE = { vat_treatment: 'outside_scope', delivery_country: null } as const
 
 export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'create' }) {
   // Edit mode pre-fills the form from an existing draft and saves via PATCH.
@@ -550,8 +577,17 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       if (item.description.trim().length === 0) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['description'], message: t('validation_description_required') })
       }
-      if (!(item.quantity >= 0.01)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message: t('validation_quantity_min') })
+      // Zero and negative quantities are allowed, except on a skattereduktion
+      // row or (negative) a sales order row: lib/invoices/line-quantity.ts.
+      const quantityIssue = lineQuantityIssue(item)
+      if (quantityIssue) {
+        const message =
+          quantityIssue === 'deduction_needs_positive'
+            ? t('validation_quantity_deduction')
+            : quantityIssue === 'negative_on_order_line'
+              ? t('validation_quantity_order_line')
+              : t('validation_quantity_number')
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message })
       }
       if (item.unit.trim().length === 0) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unit'], message: t('validation_unit_required') })
@@ -705,6 +741,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // statement about this invoice, ticked by hand, never derived from the
   // customer. A draft that states it, or a copy of one, starts ticked.
   const storedDomesticReverseCharge = initial?.vat_treatment_override === 'reverse_charge_domestic'
+  // A räntefaktura draft: its treatment and its lines are the server's
+  // (outside_scope, 8313), so the rules, the rates and the preview read it.
+  const storedOutsideScope = initial?.vat_treatment_override === 'outside_scope'
   const [domesticReverseCharge, setDomesticReverseCharge] = useState<boolean>(
     storedDomesticReverseCharge || copyInitial?.domestic_reverse_charge === true,
   )
@@ -748,6 +787,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // no-match state; '' when opened from the link below the picker.
   const [createCustomerPrefill, setCreateCustomerPrefill] = useState('')
   const [isCreatingCustomer, setIsCreatingCustomer] = useState(false)
+  // "Redigera kund": the picked customer's card, edited without leaving the invoice.
+  const [isEditCustomerOpen, setIsEditCustomerOpen] = useState(false)
   // The inline "Lägg till betalningsuppgifter" form in the Betalning section.
   const [addingPayee, setAddingPayee] = useState(false)
   // A foreign-currency invoice's account being chosen (chooseForeignPayee).
@@ -783,7 +824,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)
   // Active balance-sheet, revenue and interest-income accounts (PH 246) for
   // the optional per-line posting override, plus which rows show that picker.
-  const { accounts: activeAccounts } = useAccounts()
+  const { accounts: activeAccounts, isLoading: accountsLoading } = useAccounts()
   const paymentLedger = usePaymentBankLedger()
   const postingAccounts = useMemo(
     () => activeAccounts.filter((account) => isInvoiceLinePostingAccount(account.account_number)),
@@ -880,6 +921,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // customer, so its value stands until another one is picked; a new or
   // copied invoice starts on none.
   const referenceCustomerRef = useRef<string | null>(isEditMode ? (initial?.customer_id ?? null) : null)
+  // The picked card as it stood before a save from the editor
+  // (handleCustomerEdited). The customer sync effect reads it once, on the
+  // refresh that save asks for, and fills the invoice again only from the card
+  // fields the save changed.
+  const cardBeforeEditRef = useRef<Customer | null>(null)
 
   // Edit mode: the claim card's property fields are restored from the first
   // line that names the property (ROT or grön teknik: stamped onto every
@@ -1051,6 +1097,32 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       cancelled = true
     }
   }, [isInvoicer])
+  // Kontantfaktura (crm#2323, crm#2324): the store payment-method accounts it
+  // may also be paid to, and the account the webshop order this draft was
+  // made from books its payment method to (the confirm's default). Read
+  // once; a failed read offers 19xx and 1686 only, the rule without them.
+  const paidAtIssueInvoiceId = isEditMode ? initial?.id ?? null : null
+  const [paidAtIssueAccounts, setPaidAtIssueAccounts] = useState<{
+    provider_accounts: string[]
+    order_account: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (isInvoicer) return
+    let cancelled = false
+    const query = paidAtIssueInvoiceId ? `?invoice_id=${encodeURIComponent(paidAtIssueInvoiceId)}` : ''
+    fetch(`/api/invoices/paid-at-issue-accounts${query}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return
+        setPaidAtIssueAccounts(json?.data ?? { provider_accounts: [], order_account: null })
+      })
+      .catch(() => {
+        if (!cancelled) setPaidAtIssueAccounts({ provider_accounts: [], order_account: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isInvoicer, paidAtIssueInvoiceId])
   // The digital mailboxes this company sends through (Kivra, Billo), read
   // once: the caret menu offers one only where its send can go. A failed
   // read offers none; email stays the channel.
@@ -1700,6 +1772,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   }, [company?.id, watchDocumentType, isEditMode, initial?.invoice_number])
 
   useEffect(() => {
+    // After a save of the picked card from the editor, this run is the refresh
+    // that save asked for: read the card as it stood before, once.
+    const cardBeforeEdit = cardBeforeEditRef.current
+    cardBeforeEditRef.current = null
     if (watchCustomerId) {
       const customer = customers.find((c) => c.id === watchCustomerId)
       setSelectedCustomer(customer || null)
@@ -1716,7 +1792,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         if (!isSwedishBusiness) setDomesticReverseCharge(false)
         const nextPlan = resolveLineVatRates(
           customer,
-          isSwedishBusiness && domesticReverseChargeArmedRef.current ? DOMESTIC_REVERSE_CHARGE : null,
+          storedOutsideScope
+            ? OUTSIDE_SCOPE
+            : isSwedishBusiness && domesticReverseChargeArmedRef.current ? DOMESTIC_REVERSE_CHARGE : null,
         )
         const nextDefaultRate = nextPlan.defaultRate
         if (didInitialCustomerSync.current) {
@@ -1726,7 +1804,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           // today + terms. This fill is the second writer of due_date, and the
           // only one that knows a term the date pair cannot show (fakturadatum
           // may be empty here), so it hands that term to the sync baseline.
-          if (customer.default_payment_terms != null) {
+          // After a save of this same card only a changed term moves it: an
+          // unchanged one keeps the invoice's due date, a hand-picked one too.
+          const termsFollow =
+            cardBeforeEdit?.id !== customer.id || cardBeforeEdit.default_payment_terms !== customer.default_payment_terms
+          if (customer.default_payment_terms != null && termsFollow) {
             const fill = planCustomerTermsFill({
               invoiceDate: getValues('invoice_date') || '',
               // A private person's invoice is due within 50 days
@@ -1782,30 +1864,40 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // changes: this effect also re-runs
     // on a refreshed customer list, which must not refill a field the user
     // emptied, and a saved draft's own customer never replaces its value.
+    // After a save of the picked card each is planned again only when its
+    // card source changed in that save (cardEditReplans).
     // Never for a received självfaktura (no references).
     if (mode === 'self_billed') return
     const customer = watchCustomerId ? customers.find((c) => c.id === watchCustomerId) : null
     if (watchCustomerId && !customer) return
-    if (!customerChangedForReference(referenceCustomerRef.current, watchCustomerId)) return
+    const switched = customerChangedForReference(referenceCustomerRef.current, watchCustomerId)
+    const edited = customer && cardBeforeEdit?.id === customer.id ? cardEditReplans(cardBeforeEdit, customer) : null
+    const planReference = switched || Boolean(edited?.reference)
+    const planMarking = switched || Boolean(edited?.marking)
+    if (!planReference && !planMarking) return
     referenceCustomerRef.current = watchCustomerId || null
-    const current = getValues('your_reference') ?? ''
-    const plan = planYourReferencePrefill({
-      current,
-      prefilled: prefilledReferenceRef.current,
-      customerReference: customerCardReference(customer),
-    })
-    prefilledReferenceRef.current = plan.prefilled
-    if (plan.value !== current) setValue('your_reference', plan.value, { shouldDirty: true })
-    // Märkning from the card's Märkning (crm#1477), by the same rule.
-    const currentMarking = getValues('invoice_marking') ?? ''
-    const markingPlan = planMarkingPrefill({
-      current: currentMarking,
-      prefilled: prefilledMarkingRef.current,
-      customer,
-    })
-    prefilledMarkingRef.current = markingPlan.prefilled
-    if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
-  }, [watchCustomerId, customers, setValue, getValues, mode])
+    if (planReference) {
+      const current = getValues('your_reference') ?? ''
+      const plan = planYourReferencePrefill({
+        current,
+        prefilled: prefilledReferenceRef.current,
+        customerReference: customerCardReference(customer),
+      })
+      prefilledReferenceRef.current = plan.prefilled
+      if (plan.value !== current) setValue('your_reference', plan.value, { shouldDirty: true })
+    }
+    if (planMarking) {
+      // Märkning from the card's Märkning (crm#1477), by the same rule.
+      const currentMarking = getValues('invoice_marking') ?? ''
+      const markingPlan = planMarkingPrefill({
+        current: currentMarking,
+        prefilled: prefilledMarkingRef.current,
+        customer,
+      })
+      prefilledMarkingRef.current = markingPlan.prefilled
+      if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
+    }
+  }, [watchCustomerId, customers, setValue, getValues, mode, storedOutsideScope])
 
   // One-click VIES check from the draft (#2749). /api/vat/validate has
   // already stamped the customer row; mirror it on the local copy so the
@@ -1883,6 +1975,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setIsCreatingCustomer(false)
   }
 
+  // The picked customer's card was saved from the editor. EditCustomerDialog
+  // then refreshes the cached register, and the refreshed row re-runs the
+  // customer sync effect above, the path every customer change takes: the
+  // VAT plan, the type badge and the Kund lines follow the card as saved, and
+  // the lines on the old default rate move only if that default changed. What
+  // the user set on the invoice moves only with the card field it comes from:
+  // the due date with the terms, Er referens with the Fakturareferens (or the
+  // contact person), Märkning with the card's Märkning.
+  function handleCustomerEdited() {
+    // The effect compares the refreshed card with this one.
+    cardBeforeEditRef.current = selectedCustomer
+    // The preview prints the card (name, address): render it again.
+    setPreviewRefreshKey((key) => key + 1)
+  }
+
   const subtotal = watchItems.reduce((sum, item) => {
     return sum + computeLineNet(item.quantity || 0, item.unit_price || 0, item.discount_percent)
   }, 0)
@@ -1894,8 +2001,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // as the server would book them, and the checkbox says what is missing.
   domesticReverseChargeArmedRef.current =
     domesticReverseCharge && vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+  // A räntefaktura draft keeps its own treatment: no checkbox can restate it.
+  const outsideScopeOn = storedOutsideScope && vatRegistered && mode !== 'self_billed'
+  const outsideScopeRules = outsideScopeOn && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, OUTSIDE_SCOPE) : null
   const domesticReverseChargeAvailable = selectedCustomer?.customer_type === 'swedish_business' &&
-    vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+    vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note' && !storedOutsideScope
   const domesticReverseChargeOn = domesticReverseCharge && domesticReverseChargeAvailable
   const domesticReverseChargeRules =
     domesticReverseChargeOn && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, DOMESTIC_REVERSE_CHARGE) : null
@@ -1909,17 +2019,22 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     stored: storedDomesticReverseCharge,
   })
 
-  const vatRules = domesticReverseChargeRules?.ok
-    ? domesticReverseChargeRules.rules
-    : selectedCustomer
-      ? getVatRules(selectedCustomer.customer_type, selectedCustomer.vat_number_validated, selectedCustomer.country)
-      : null
+  const vatRules = outsideScopeRules?.ok
+    ? outsideScopeRules.rules
+    : domesticReverseChargeRules?.ok
+      ? domesticReverseChargeRules.rules
+      : selectedCustomer
+        ? getVatRules(selectedCustomer.customer_type, selectedCustomer.vat_number_validated, selectedCustomer.country)
+        : null
 
   // Rendered options and the default are deliberately two different sets:
   // `options` is what may LAWFULLY appear on a line (getPermittedVatRates),
   // `defaultRates` / `defaultRate` is what the form OFFERS by itself
   // (getAvailableVatRates). See components/invoices/line-vat-rates.ts.
-  const vatRatePlan = resolveLineVatRates(selectedCustomer, domesticReverseChargeOn ? DOMESTIC_REVERSE_CHARGE : null)
+  const vatRatePlan = resolveLineVatRates(
+    selectedCustomer,
+    outsideScopeOn ? OUTSIDE_SCOPE : domesticReverseChargeOn ? DOMESTIC_REVERSE_CHARGE : null,
+  )
 
   // Ticking moves every priced line to 0 % (the only lawful rate under
   // omvänd betalningsskyldighet); unticking moves them back to the
@@ -1990,8 +2105,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // draft page, the MCP approval card and the API responses carry. Empty
   // when there is nothing to explain. Swedish VAT to an EU customer whose
   // reverse charge is blocked needs an explicit confirm before creation.
+  // A räntefaktura's treatment is its own, not the customer's: nothing to explain.
   const vatWarnings =
-    selectedCustomer && vatRegistered ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
+    selectedCustomer && vatRegistered && !outsideScopeOn ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
   const needsSwedishVatAcknowledgement = requiresSwedishVatAcknowledgement(vatWarnings, effectiveLineVatRates)
   // A non-momsregistrerad company never charges VAT: hide the Moms column and
   // book every line momsfritt. `vatRegistered` is the single switch the whole
@@ -2044,15 +2160,17 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     }
   }
   const total = selfBilledFigures?.ok ? selfBilledFigures.total : subtotal + vatAmount
+  // The treatment the write path derives for the header.
+  const headerVatTreatment = deriveInvoiceVatHeader(vatRules ?? getVatRules('swedish_business'), effectiveLineVatRates, {
+    vatRegistered,
+  }).vat_treatment
   // Summering's VAT lines: a 0 % rate says why (omvänd skattskyldighet,
   // export, momsfri) with the treatment the write path derives; a seller
   // that is not VAT registered shows none (lib/invoices/editor/summary-vat).
   const summaryVatLines = buildSummaryVatLines({
     vatRegistered,
     groups: Array.from(vatByRate.entries()).map(([rate, group]) => ({ rate, ...group })),
-    treatment: deriveInvoiceVatHeader(vatRules ?? getVatRules('swedish_business'), effectiveLineVatRates, {
-      vatRegistered,
-    }).vat_treatment,
+    treatment: headerVatTreatment,
   })
 
   // ROT/RUT-avdrag live preview. Computed client-side for instant feedback;
@@ -2375,6 +2493,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       setError('received_date', { message: ts('validation_received_date_required') })
       valid = false
     }
+    for (const index of selfBilledQuantityRefusals(data.items)) {
+      setError(`items.${index}.quantity`, { message: ts('validation_quantity_positive') })
+      valid = false
+    }
     if (!valid) return
     await handleSelfBilledSubmit(data)
   }
@@ -2423,10 +2545,30 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   async function prepareConfirm(data: FormData, intent: ConfirmIntent) {
     // A send books on the invoice date: one in a locked or closed period is
     // refused by the database, so the date is the thing to fix first (the
-    // status line says why). A kontantfaktura books its payment on that date.
+    // status line says why). A kontantfaktura books its payment on that date
+    // in either method, so it meets the lock even where a send does not; the
+    // status line does not name that lock, so the toast does.
     const issues = intent.kind === 'send' || intent.kind === 'issue_paid'
-    if (issues && dateLock && data.document_type === 'invoice') {
+    const lock = intent.kind === 'issue_paid' ? paidDateLock : dateLock
+    if (issues && lock && data.document_type === 'invoice') {
+      if (!dateLock) {
+        toast({
+          title: tShell('issue_paid_blocked_title'),
+          description: tForm(`date_lock_${lock}`),
+          variant: 'destructive',
+        })
+      }
       focusSettingsField('invoice_date')
+      return
+    }
+    // The company's settings decide the checks below: until they have
+    // loaded, nothing is issued (the create would number it first).
+    if (issues && partiesUnknown) {
+      toast({
+        title: t('review_company_missing_title'),
+        description: t('review_company_missing_description'),
+        variant: 'destructive',
+      })
       return
     }
     // The send refuses a faktura without the seller's VAT number, and the
@@ -2440,9 +2582,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       })
       return
     }
+    // The same for a missing name or address (crm#2080).
+    if (issues && (partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing')) {
+      const code = partiesVerdict === 'seller_missing' ? 'INVOICE_SEND_SELLER_ADDRESS_MISSING' : 'INVOICE_SEND_BUYER_ADDRESS_MISSING'
+      toast({
+        title: tShell('toast_cannot_send_title'),
+        description: getErrorMessage({ error: { code } }, { locale, context: 'invoice' }),
+        variant: 'destructive',
+      })
+      return
+    }
     // The confirm names the customer: a click while the customers list is
-    // still loading (or failed to load) must say so rather than do nothing
-    // (support: cbysea.se).
+    // still loading (or failed to load) must say so rather than do nothing.
     if (!selectedCustomer) {
       toast({
         title: t('review_customer_missing_title'),
@@ -3102,7 +3253,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     }),
   }
   const channelOptions = resolveChannelOptions(channelContext)
-  const channel = resolveEffectiveChannel(channelChoice, channelContext)
+  // The customer's own way (Skickas som), then the company's saved send order,
+  // picks the default channel; neither set = today's default.
+  const channel = resolveEffectiveChannel(
+    channelChoice,
+    channelContext,
+    sendOrderForCustomer(selectedCustomer?.invoice_send_way, companySettings?.invoice_send_order),
+  )
   // The Mejl tab is off, with the reason, whenever this send emails nothing.
   const emailTabBlock = emailPreviewBlock(channel, channelOptions)
   const emailDisabledReason =
@@ -3139,7 +3296,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         oreRounding,
         defaultDims,
         invoiceNumber: printedNumber ?? null,
-        vatStatement: domesticReverseChargeRules?.ok ? vatStatement : undefined,
+        vatStatement: outsideScopeOn ? OUTSIDE_SCOPE : domesticReverseChargeRules?.ok ? vatStatement : undefined,
+        lateInterestInvoice: initial?.is_late_interest_invoice === true,
       })
   const previewBody = previewRequest ? JSON.stringify(previewRequest) : null
   const emailRequestBody = previewRequest
@@ -3150,6 +3308,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       })
     : null
   const pdf = useInvoicePdfPreview(previewBody, previewRefreshKey)
+  // What the last good render's exchange rate is for.
+  const renderedRateKey = useMemo(() => previewRateKeyOfBody(pdf.renderedBody), [pdf.renderedBody])
   const preliminaryNumber =
     !isSelfBilled && watchDocumentType !== 'delivery_note' && !(isEditMode && initial?.invoice_number)
       ? numberPreview
@@ -3162,14 +3322,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const documentLanguage: DocumentLanguage = documentLanguageOf(selectedCustomer)
   // The invoice date against the lock date and the fiscal periods, only where
   // sending books on it (a faktura under faktureringsmetoden).
-  const dateLock =
-    !isSelfBilled && booksOnIssue
-      ? invoiceDateLock({
-          date: watchInvoiceDate,
-          lockedThrough: companySettings?.bookkeeping_locked_through,
-          periods: fiscalPeriods,
-        })
-      : null
+  // A kontantfaktura books its cash verifikat on the invoice date in either
+  // accounting method (lib/invoices/paid-at-issue.ts), so its date meets the
+  // locks even where a sent invoice books nothing at issue (kontantmetoden,
+  // deferred booking): paidDateLock. dateLock is the lock a send meets.
+  const paidDateLock = !isSelfBilled
+    ? invoiceDateLock({
+        date: watchInvoiceDate,
+        lockedThrough: companySettings?.bookkeeping_locked_through,
+        periods: fiscalPeriods,
+      })
+    : null
+  const dateLock = booksOnIssue ? paidDateLock : null
   // The same date against the filed momsdeklarationer: an open date in a
   // filed period books, and the declaration then needs correcting. Said
   // beside the date, where it can still be changed.
@@ -3182,6 +3346,33 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     !isSelfBilled &&
     companySettings !== null &&
     !hasRequiredSellerVatNumber(companySettings, { document_type: watchDocumentType, credited_invoice_id: null })
+  // The seller's and the buyer's name and address (crm#2080): the answer the
+  // send's issuable will give, said before the confirm. A foreign total is
+  // measured at the preview's rate only while that render was for this
+  // currency and date (a stale rate leaves the total unknown); the lines say
+  // whether a sale to a private person is construction work and whether a
+  // domestic sale is exempt.
+  const partiesVerdict =
+    !isSelfBilled && companySettings !== null
+      ? invoicePartiesVerdict(
+          {
+            credited_invoice_id: null,
+            document_type: watchDocumentType,
+            total,
+            currency: watchCurrency,
+            vat_treatment: headerVatTreatment,
+            exchange_rate:
+              renderedRateKey !== null && renderedRateKey === previewRateKey(previewRequest) ? pdf.exchangeRate : null,
+            items: watchItems,
+          },
+          selectedCustomer,
+          companySettings,
+        )
+      : 'ok'
+  // Until the company's settings have loaded the rule cannot be read, so a
+  // send or a kontantfaktura waits for them: the create before the send would
+  // otherwise number an invoice the send then refuses.
+  const partiesUnknown = !isSelfBilled && companySettings === null
   const detailsReasons = resolveDetailsExpansion({
     documentType: watchDocumentType,
     isSelfBilled,
@@ -3443,6 +3634,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     hasDeduction: hasAnyDeduction,
     dateLock,
     sellerVatMissing,
+    partiesMissing:
+      partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing'
+        ? { verdict: partiesVerdict, customerId: selectedCustomer?.id ?? null }
+        : null,
   })
   const [pane, setPane] = useState<EditorPane>('form')
   const describeStep = (step: NextStep) => ({
@@ -3493,19 +3688,42 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  // ?intent=issue_paid: Skapa kontantfaktura on Ordrar (crm#2322) lands on
+  // the draft with the kontantfaktura confirm open, once what the confirm
+  // reads has loaded (the company, the customer, the accounts). The flag
+  // leaves the URL first, so a reload does not open it again. Opening it is
+  // the whole step: nothing is issued until the user confirms.
+  const searchParams = useSearchParams()
+  const arrivesToIssuePaid = isEditMode && searchParams.get('intent') === 'issue_paid'
+  const arrivalIntentDone = useRef(false)
+  const readyToIssuePaid =
+    companySettings !== null && selectedCustomer !== null && !accountsLoading && paidAtIssueAccounts !== null
+  useEffect(() => {
+    if (!arrivesToIssuePaid || arrivalIntentDone.current || !readyToIssuePaid) return
+    arrivalIntentDone.current = true
+    router.replace(pathname, { scroll: false })
+    requestIntentRef.current({ kind: 'issue_paid' })
+  }, [arrivesToIssuePaid, readyToIssuePaid, router, pathname])
+
   // ===== Confirm dialog ====================================================
   const confirmData = pendingData
   const confirmDocType = confirmData?.document_type ?? watchDocumentType
-  // Kontantfaktura (crm#1281): issued paid at once to a 19xx account active
-  // in the chart (kassa, bank, Swish). The default is the account the invoice
-  // asks to be paid to, else the primary bank account. The receipt is mailed when email can go.
+  // Kontantfaktura (crm#1281): issued paid at once to an account active in
+  // the chart that the rule allows (19xx, 1686 or a store payment-method
+  // account, crm#2324). The default is the account the webshop order this
+  // draft came from books its payment method to (crm#2323), else the
+  // account the invoice asks to be paid to, else the primary bank account.
+  // The receipt is mailed when email can go.
   const isPaidConfirm = confirmIntent?.kind === 'issue_paid'
-  const paidAccountOptions = activeAccounts.filter((account) => isPaidAtIssueAccount(account.account_number))
+  const paidProviderAccounts = paidAtIssueAccounts?.provider_accounts ?? []
+  const paidAccountOptions = activeAccounts.filter((account) =>
+    isPaidAtIssueAccount(account.account_number, paidProviderAccounts),
+  )
   const payeeLedgerAccount = (
     watchPayeeAccount ? payeeState?.accounts.find((account) => account.id === watchPayeeAccount) : defaultPayee
   )?.ledger_account
   const defaultPaidAccount =
-    [payeeLedgerAccount, paymentLedger].find(
+    [paidAtIssueAccounts?.order_account, payeeLedgerAccount, paymentLedger].find(
       (candidate) => candidate && paidAccountOptions.some((option) => option.account_number === candidate),
     ) ??
     paidAccountOptions[0]?.account_number ??
@@ -3695,10 +3913,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         ? { kind: 'invoice', invoiceId: initial.id }
         : { kind: 'staged', files: stagedAttachments, onChange: setStagedAttachments }
       : null
+  // A send or a kontantfaktura issues the invoice: a refused name or address
+  // (one that turned so while the dialog was open, as when the buyer's VAT
+  // number validates into a reverse charge) blocks the confirm, so nothing
+  // is saved and numbered for the send to refuse.
+  const partiesRefuseConfirm =
+    confirmIntent?.kind !== 'create' &&
+    (partiesUnknown || partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing')
   const confirmDisabled =
     !canWrite ||
-    (isPaidConfirm && !isPaidAtIssueAccount(paidAccount)) ||
+    (isPaidConfirm && !isPaidAtIssueAccount(paidAccount, paidProviderAccounts)) ||
     (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) ||
+    partiesRefuseConfirm ||
     (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)
 
   // ===== Top bar ===========================================================
@@ -3870,6 +4096,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                   }}
                 >
                   + {tForm('new_customer')}
+                </button>
+              ) : selectedCustomer && canWrite ? (
+                <button type="button" className={QUIET_LINK_CLASS} onClick={() => setIsEditCustomerOpen(true)}>
+                  {tForm('edit_customer')}
                 </button>
               ) : null
             }
@@ -4408,7 +4638,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             label={tForm('rows_title')}
             aside={productRowCount > 0 ? t('rows_count', { count: productRowCount }) : null}
           >
-            <div ref={entryRootRef} className="relative">
+            <div ref={entryRootRef} className={cn('relative', ROWS_CONTAINER_CLASS)}>
               {/* relative: the rows' absolutely placed helpers stay inside the
                   scroller instead of widening the page on a phone. */}
               <div className="relative overflow-x-auto">
@@ -4416,13 +4646,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                   {/* Header row: offset by the drag-grip gutter (w-8). */}
                   <div className="pl-8">
                     <div className={cn(rowGridClass, 'border-b-hairline pb-2 text-xs text-muted-foreground')}>
-                      <div className="px-2">{t('description_label')}</div>
+                      <div className={cn('px-2', ROW_CELL_DESCRIPTION_CLASS)}>{t('description_label')}</div>
                       <div className="px-2 text-right">{t('quantity_label')}</div>
                       <div className="px-2 text-right">{t('unit_price_label')}</div>
                       {showVatColumn && <div className="px-2">{t('vat_label')}</div>}
                       {showDeductionColumn && <div className="px-2">{tForm('deduction_column')}</div>}
-                      <div className="px-2 text-right">{t('amount_label')}</div>
-                      <div />
+                      <div className={cn('px-2 text-right', ROW_CELL_AMOUNT_CLASS)}>{t('amount_label')}</div>
+                      <div className={ROW_CELL_MENU_CLASS} />
                     </div>
                   </div>
 
@@ -4553,7 +4783,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                             className={cn('group border-b-hairline', settleIndex === index && 'row-settle')}
                           >
                             <div className={cn(rowGridClass, 'py-1')}>
-                              <div className="min-w-0">
+                              <div className={cn('min-w-0', ROW_CELL_DESCRIPTION_CLASS)}>
                                 <AutoGrowTextarea
                                   {...register(`items.${index}.description`)}
                                   placeholder={t('description_placeholder')}
@@ -4716,10 +4946,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               )}
-                              <div className="whitespace-nowrap px-1 text-right text-[13px] tabular-nums">
+                              <div className={cn('whitespace-nowrap px-1 text-right text-[13px] tabular-nums', ROW_CELL_AMOUNT_CLASS)}>
                                 {formatCurrency(lineTotal, watchCurrency)}
                               </div>
-                              <span className={cn('flex items-center justify-end', HOVER_REVEAL_CLASS)}>
+                              <span className={cn('flex items-center justify-end', HOVER_REVEAL_CLASS, ROW_CELL_MENU_CLASS)}>
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
                                     <button type="button" className={ROW_ICON_BUTTON_CLASS} aria-label={t('row_actions_aria')}>
@@ -5046,7 +5276,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                         }
                         aria-label={t('entry_aria')}
                         aria-describedby={entryOpen ? `${entryListId}-hint` : undefined}
-                        className={cn(CELL_INPUT_CLASS, 'w-full')}
+                        className={cn(CELL_INPUT_CLASS, 'w-full', ROW_CELL_DESCRIPTION_CLASS)}
                       />
                       {/* Ghost cells are tap targets (issues #2481, #2447): a
                           tap births the row and lands in that cell. tabIndex
@@ -5113,8 +5343,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                         </button>
                       )}
                       {showDeductionColumn && <div />}
-                      <div />
-                      <div />
+                      <div className={ROW_CELL_AMOUNT_CLASS} />
+                      <div className={ROW_CELL_MENU_CLASS} />
                     </div>
                   </div>
                 </div>
@@ -5443,7 +5673,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                   lang: documentLanguage,
                   showOcr: companySettings?.invoice_show_ocr ?? true,
                 })}
-                terms={paymentTermsTexts(companySettings, documentLanguage)}
+                terms={paymentTermsTexts(companySettings, documentLanguage, {
+                  lateInterestInvoice: initial?.is_late_interest_invoice === true,
+                })}
                 canEditCompany={isCompanyAdmin && canWrite}
                 addForm={
                   addingPayee ? (
@@ -5527,6 +5759,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 )}
               </div>
             )}
+            {/* A name or address the send refuses, or a förenklad faktura
+                that goes out without one (crm#2080): said before it is
+                issued. */}
+            {confirmIntent?.kind !== 'create' && partiesVerdict !== 'ok' && (
+              <InvoicePartiesNotice
+                verdict={partiesVerdict}
+                customerId={selectedCustomer?.id}
+                canEditCompany={isCompanyAdmin && canWrite}
+              />
+            )}
             {/* Swedish VAT to an EU customer whose reverse charge is blocked
                 needs the explicit tick before the invoice exists (#2749). */}
             {selectedCustomer && vatWarnings.length > 0 ? (
@@ -5596,6 +5838,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           />
         </DialogContent>
       </Dialog>
+
+      {/* Edit the picked customer's card without leaving the invoice */}
+      {selectedCustomer && (
+        <EditCustomerDialog
+          customerId={selectedCustomer.id}
+          open={isEditCustomerOpen}
+          onOpenChange={setIsEditCustomerOpen}
+          onSaved={handleCustomerEdited}
+        />
+      )}
 
       {/* First-invoice logo prompt (issue #520) */}
       <FirstInvoiceLogoPrompt

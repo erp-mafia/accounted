@@ -61,18 +61,48 @@ export const TEMPLATE = {
   m20ReceiptsExpired: 'm20_receipts_expired',
   m21CodeRetry: 'm21_code_retry',
   m22LookupRetry: 'm22_lookup_retry',
+  m23ListQuestion: 'm23_list_question',
+  m24ListAnswered: 'm24_list_answered',
+  m24ListClosed: 'm24_list_closed',
+  m25ListEnded: 'm25_list_ended',
+  m26ListAnswerTooLong: 'm26_list_answer_too_long',
+  m27ListLater: 'm27_list_later',
+  m28ListQuestionBack: 'm28_list_question_back',
+  m29FileTooLarge: 'm29_file_too_large',
+  m30ListSettled: 'm30_list_settled',
+  m31ListPrepared: 'm31_list_prepared',
 } as const
 
 export type TemplateId = (typeof TEMPLATE)[keyof typeof TEMPLATE]
 
+export interface ListQuestionCopyArgs {
+  question: string
+  why?: string | null
+  /** The company's name: shown first, in bold, on a line of its own. */
+  company?: string | null
+  /** False leaves the closing line out. */
+  closing?: boolean
+}
+
+/**
+ * A list question's message: the company's name in bold when one is given,
+ * the question as it was filed, why it is asked on a line of its own, then
+ * the closing line.
+ */
+function listQuestionMessage({ question, why, company, closing = true }: ListQuestionCopyArgs, closingLine: string): string {
+  const name = (company ?? '').replace(/[*\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const lines = [...(name ? [`*${name}*`] : []), question, ...(why ? [why] : [])]
+  return closing ? `${lines.join('\n')}\n\n${closingLine}` : lines.join('\n')
+}
+
 const SV = {
   m1Unlinked: () =>
     'Hej! Det här är *Accounteds dokumentmottagning*, en automatisk AI-tjänst.\n\n' +
-    'För att koppla ditt nummer: öppna Accounted, gå till *Inställningar -> WhatsApp* och skicka den 6-siffriga koden här.\n\n' +
+    'För att koppla ditt nummer: öppna Accounted, gå till *Inställningar → Kopplingar → WhatsApp* och skicka den 6-siffriga koden här.\n\n' +
     'Skriv *hjälp* för att nå en människa.',
 
   m2BadCode: () =>
-    'Koden stämmer inte eller har gått ut. Hämta en ny under *Inställningar -> WhatsApp* i Accounted och skicka den här inom 10 minuter.',
+    'Koden stämmer inte eller har gått ut. Hämta en ny under *Inställningar → Kopplingar → WhatsApp* i Accounted och skicka den här inom 10 minuter.',
 
   m3Linked: ({ companyName, companyCount = 1 }: LinkedTemplateArgs) => {
     const intro = companyName
@@ -177,7 +207,7 @@ const SV = {
   // and the panel shows the paused state as "Pausad": the copy must match.
   m11Stop: () =>
     'Okej, jag pausar och slutar svara här. Numret är kvar kopplat men jag tar inte emot något mer. Dina underlag i Accounted påverkas inte.\n\n' +
-    'Skicka *start* när du vill aktivera igen, eller koppla från numret helt under *Inställningar -> WhatsApp* i Accounted.',
+    'Skicka *start* när du vill aktivera igen, eller koppla från numret helt under *Inställningar → Kopplingar → WhatsApp* i Accounted.',
 
   m12Start: () => 'Välkommen tillbaka! Ditt nummer är aktivt igen, skicka kvitton när du vill.',
 
@@ -210,7 +240,7 @@ const SV = {
   // nothing changes until they act in the app. Honest and actionable beats
   // the old silent parking.
   m19NoCompany: () =>
-    'Jag kunde inte koppla kvittot till något företag. Öppna Accounted och kontrollera WhatsApp-kopplingen under *Inställningar -> WhatsApp*, och skicka sedan kvittot igen.',
+    'Jag kunde inte koppla kvittot till något företag. Öppna Accounted och kontrollera WhatsApp-kopplingen under *Inställningar → Kopplingar → WhatsApp*, och skicka sedan kvittot igen.',
 
   // Receipts parked behind the company question whose media WhatsApp no
   // longer serves (asked per file, not assumed from an age: #2363 saw a file
@@ -235,16 +265,67 @@ const SV = {
   // nothing about linking, and asks for the same message again.
   m22LookupRetry: () =>
     'Jag kunde inte ta emot ditt meddelande just nu. Skicka det igen om en liten stund.',
+
+  // A question from a company's question list (lib/list-question.ts): the
+  // company's name in bold when the person keeps the books of several, the
+  // question as it was filed, why it is asked on a line of its own, then a
+  // closing line saying a written answer is welcome. Its options go out as
+  // reply buttons beside it. listQuestionBody (lib/list-question.ts) keeps
+  // the whole within the length an interactive body holds.
+  m23ListQuestion: (args: ListQuestionCopyArgs) => listQuestionMessage(args, 'Du kan också svara med egna ord.'),
+
+  // The reply button that closes a list question without an answer. A button
+  // title holds at most 20 characters.
+  m23ListDontKnow: () => 'Vet inte',
+
+  m24ListAnswered: () => 'Tack! Svaret är sparat.',
+
+  m24ListClosed: () => 'Okej, då släpper jag den frågan.',
+
+  // A reply to a list question that was answered or closed somewhere else.
+  m25ListEnded: () => 'Den frågan är redan avklarad, så jag sparar inget nytt svar.',
+
+  m26ListAnswerTooLong: ({ max }: { max: number }) =>
+    `Svaret blev för långt. Skriv det gärna kortare, högst ${max} tecken.`,
+
+  // A written reply the reply reader (lib/questions/reply-reader.ts) read as
+  // "later": the question stays open and in flight.
+  m27ListLater: () => 'Okej, frågan ligger kvar. Svara här när du vet.',
+
+  // A written reply the reply reader read as a question back: its own reply
+  // goes out as it came, already cleaned and cut (readReply). The question
+  // stays open and in flight.
+  m28ListQuestionBack: ({ reply }: { reply: string }) => reply,
+
+  // A file over our own intake cap (graph-api.ts MAX_MEDIA_BYTES). M18's
+  // "försök igen" can never come true for it, and the app's Underlag upload
+  // has the same cap, so the way forward is a smaller file.
+  m29FileTooLarge: ({ maxMb }: { maxMb: number }) =>
+    `Filen är för stor. Jag tar emot filer på högst ${maxMb} MB. Skicka en mindre fil, till exempel ett foto av dokumentet eller en PDF med färre sidor.`,
+
+  // A list question in flight that was closed as settled through another
+  // door: one sentence, then the note of the close on a line of its own when
+  // it has one. listSettledBody (lib/list-question.ts) cleans and cuts the
+  // note.
+  m30ListSettled: ({ note }: { note?: string | null }) =>
+    note ? `Den här frågan är löst, du behöver inte svara.\n${note}` : 'Den här frågan är löst, du behöver inte svara.',
+
+  // A staged operation was linked to a list question the person answered in
+  // the chat: one sentence, then the app's address of the review list on a
+  // line of its own. listPreparedBody (lib/list-question.ts) builds the
+  // address.
+  m31ListPrepared: ({ url }: { url: string }) =>
+    `Jag har förberett bokföringen efter ditt svar. Den väntar på ditt godkännande i appen:\n${url}`,
 }
 
 const EN: typeof SV = {
   m1Unlinked: () =>
     'Hi! This is *Accounted document intake*, an automated AI service.\n\n' +
-    'To link your number: open Accounted, go to *Settings -> WhatsApp* and send the 6-character code here.\n\n' +
+    'To link your number: open Accounted, go to *Settings → Connections → WhatsApp* and send the 6-character code here.\n\n' +
     'Type *hjälp* to reach a human.',
 
   m2BadCode: () =>
-    'That code is wrong or has expired. Get a new one under *Settings -> WhatsApp* in Accounted and send it here within 10 minutes.',
+    'That code is wrong or has expired. Get a new one under *Settings → Connections → WhatsApp* in Accounted and send it here within 10 minutes.',
 
   m3Linked: ({ companyName, companyCount = 1 }: LinkedTemplateArgs) => {
     const intro = companyName
@@ -337,7 +418,7 @@ const EN: typeof SV = {
 
   m11Stop: () =>
     'Okay, I am pausing and will stop replying here. Your number stays linked but I will not receive anything more. Your documents in Accounted are not affected.\n\n' +
-    'Send *start* whenever you want to activate again, or disconnect the number entirely under *Settings -> WhatsApp* in Accounted.',
+    'Send *start* whenever you want to activate again, or disconnect the number entirely under *Settings → Connections → WhatsApp* in Accounted.',
 
   m12Start: () => 'Welcome back! Your number is active again, send receipts whenever you like.',
 
@@ -364,7 +445,7 @@ const EN: typeof SV = {
     'Something went wrong receiving the file. Try again in a moment, or upload the receipt directly in the app under *Underlag*. Type *hjälp* if it keeps happening.',
 
   m19NoCompany: () =>
-    'I could not assign the receipt to any company. Open Accounted and check the WhatsApp linking under *Settings -> WhatsApp*, then send the receipt again.',
+    'I could not assign the receipt to any company. Open Accounted and check the WhatsApp linking under *Settings → Connections → WhatsApp*, then send the receipt again.',
 
   m20ReceiptsExpired: ({ count }: { count: number }) =>
     count > 1
@@ -376,6 +457,32 @@ const EN: typeof SV = {
 
   m22LookupRetry: () =>
     'I could not receive your message just now. Please send it again in a moment.',
+
+  m23ListQuestion: (args: ListQuestionCopyArgs) => listQuestionMessage(args, 'You can also answer in your own words.'),
+
+  m23ListDontKnow: () => 'Do not know',
+
+  m24ListAnswered: () => 'Thanks! Your answer is saved.',
+
+  m24ListClosed: () => 'Okay, I will let that question go.',
+
+  m25ListEnded: () => 'That question is already settled, so I am not saving a new answer.',
+
+  m26ListAnswerTooLong: ({ max }: { max: number }) =>
+    `That answer is too long. Please write it shorter, at most ${max} characters.`,
+
+  m27ListLater: () => 'Okay, the question stays open. Answer here when you know.',
+
+  m28ListQuestionBack: ({ reply }: { reply: string }) => reply,
+
+  m29FileTooLarge: ({ maxMb }: { maxMb: number }) =>
+    `The file is too large. I accept files of at most ${maxMb} MB. Send a smaller file, for example a photo of the document or a PDF with fewer pages.`,
+
+  m30ListSettled: ({ note }: { note?: string | null }) =>
+    note ? `This question is settled, you do not need to answer.\n${note}` : 'This question is settled, you do not need to answer.',
+
+  m31ListPrepared: ({ url }: { url: string }) =>
+    `I have prepared the bookkeeping from your answer. It is waiting for your approval in the app:\n${url}`,
 }
 
 const COPY: Record<BotLocale, typeof SV> = { sv: SV, en: EN }

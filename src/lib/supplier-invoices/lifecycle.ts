@@ -1,43 +1,25 @@
 /**
- * Supplier-invoice lifecycle helpers for the 'overdue' label.
+ * Supplier-invoice lifecycle helpers: the attest step, what may be paid, and
+ * the fields copied onto the registration verifikat.
  *
- * 'overdue' is derived state (an unpaid payable past its due date) that we
- * store as a lifecycle status: the daily pg_cron job
- * update_overdue_supplier_invoices() flips 'registered'/'approved' rows there.
- * Because it is stored rather than computed, every path that can change
- * due_date, or that gates on the status, has to use the same predicate as the
- * cron. When they diverge the label sticks: before #1206 nothing ever flipped
- * back, so an unbooked invoice that aged past its due date became read-only
- * and could not even have its due date extended.
- *
- * Keep this file in sync with update_overdue_supplier_invoices()
- * (supabase/migrations/20261101120100_stockholm_today.sql).
- * The SQL also skips migration-reset archives, whose rows are frozen; that is
- * a company-level guard, not part of this row-level predicate.
+ * The rest status of an unsettled invoice and the 'overdue' predicate live in
+ * the ledger kernel (lib/bookkeeping/supplier-invoice-rest-status.ts), so the
+ * payment sync reads the same rule; they are re-exported here unchanged.
  */
 
-import { isPastDue } from '@/lib/dates/iso'
+import {
+  UNSETTLED_SUPPLIER_INVOICE_STATUSES,
+  type UnsettledSupplierInvoiceStatus,
+} from '@/lib/bookkeeping/supplier-invoice-rest-status'
 
-/**
- * "Nothing left to pay" threshold, mirroring the cron and the payment/match
- * paths: öre-level rounding must not leave a payable looking unsettled.
- */
-export const FULLY_PAID_EPSILON = 0.005
-
-/**
- * Statuses the overdue flip/un-flip owns. They are also exactly the statuses
- * in which an invoice is still unsettled, so metadata editing is allowed:
- * 'paid'/'partially_paid'/'credited'/'reversed'/'disputed' are settled or
- * disputed states that other flows own.
- */
-export const UNSETTLED_SUPPLIER_INVOICE_STATUSES = [
-  'registered',
-  'approved',
-  'overdue',
-] as const
-
-export type UnsettledSupplierInvoiceStatus =
-  (typeof UNSETTLED_SUPPLIER_INVOICE_STATUSES)[number]
+export {
+  FULLY_PAID_EPSILON,
+  UNSETTLED_SUPPLIER_INVOICE_STATUSES,
+  isOverduePayable,
+  resolveUnsettledStatus,
+  type SupplierInvoiceLifecycleFacts,
+  type UnsettledSupplierInvoiceStatus,
+} from '@/lib/bookkeeping/supplier-invoice-rest-status'
 
 export function isUnsettledSupplierInvoiceStatus(
   status: string,
@@ -45,61 +27,32 @@ export function isUnsettledSupplierInvoiceStatus(
   return (UNSETTLED_SUPPLIER_INVOICE_STATUSES as readonly string[]).includes(status)
 }
 
-/** The facts the overdue predicate reads. `today` is an ISO yyyy-MM-dd date. */
-export type SupplierInvoiceLifecycleFacts = {
-  due_date: string
-  remaining_amount: number
-  is_credit_note?: boolean | null
-  /** Set when the invoice has been attested; null/undefined when it has not. */
-  approved_at?: string | null
-}
-
 /**
- * True when the invoice is a payable that has fallen due: the exact predicate
- * update_overdue_supplier_invoices() flips on. Credit notes are not payables,
- * and a fully settled row has nothing to fall due.
- */
-export function isOverduePayable(
-  facts: Pick<SupplierInvoiceLifecycleFacts, 'due_date' | 'remaining_amount' | 'is_credit_note'>,
-  today: string,
-): boolean {
-  if (facts.is_credit_note) return false
-  if (facts.remaining_amount <= FULLY_PAID_EPSILON) return false
-  return isPastDue(facts.due_date, today)
-}
-
-/**
- * The status an unsettled invoice should rest at right now.
+ * True when attest is a step before payment for the company's supplier
+ * invoices: the company keeps faktureringsmetoden and has its attest policy
+ * on (company_attest_policies.enabled, attest-policy.ts). Everywhere else a
+ * registered invoice is ready to pay as it stands, and no page asks for
+ * Attestera.
  *
- * The flip collapses 'registered' and 'approved' into 'overdue', so the way
- * back needs approved_at: without it an un-flip would silently strip an
- * attested invoice of its approval (and with it the "Markera som betald"
- * path). Rows that were already 'overdue' when approved_at was introduced
- * carry no timestamp and therefore return to 'registered', where they can be
- * re-approved.
- */
-export function resolveUnsettledStatus(
-  facts: SupplierInvoiceLifecycleFacts,
-  today: string,
-): UnsettledSupplierInvoiceStatus {
-  if (isOverduePayable(facts, today)) return 'overdue'
-  return facts.approved_at ? 'approved' : 'registered'
-}
-
-/**
- * True when the company has an attest step for supplier invoices at all.
- * Kontantmetoden companies never attest: the debt is not booked before
- * payment, so their ladder skips Attesterad (stages.ts) and no page offers the
- * button. One rule for the pages and the Att göra count
- * (lib/worklist countSupplierInvoicesAwaitingApproval): while the count kept
- * its own population, cash-method companies got an attest item nobody could
+ * Kontantmetoden never attests: the debt is not booked before payment, so
+ * its ladder skips Attesterad (stages.ts). Without a policy nothing waits for
+ * the attest: the payment file and the Att betala tab take an unattested
+ * invoice, so the pages do not ask for it either. Attesting stays possible
+ * through the API and MCP (attest-service.ts), and an invoice that carries an
+ * attest keeps its mark (approved_at) and its status.
+ *
+ * One rule for the pages, the Att göra count
+ * (lib/worklist countSupplierInvoicesAwaitingApproval) and the payment
+ * paths' unattested warning (attest-policy-read.ts): while the count kept its
+ * own population, cash-method companies got an attest item nobody could
  * clear (crm#1156). A company without a setting reads as faktureringsmetoden,
  * as it always has on the pages.
  */
 export function companyAttestsSupplierInvoices(
   accountingMethod: string | null | undefined,
+  attestPolicyOn: boolean | null | undefined,
 ): boolean {
-  return accountingMethod !== 'cash'
+  return accountingMethod !== 'cash' && attestPolicyOn === true
 }
 
 /**
@@ -138,10 +91,11 @@ const PAYABLE_AFTER_ATTEST_STATUSES = ['approved', 'overdue', 'partially_paid'] 
  * right before it (#2220).
  *
  * Where the company attests, 'registered' waits for attest. Kontantmetoden
- * has no attest step (companyAttestsSupplierInvoices), so there a registered
- * invoice is payable as it stands. The pages used to hold the attesting
- * company's list for everyone, so a kontantmetod invoice could only be marked
- * paid once the overdue cron had moved it past its due date (crm#1141).
+ * and a company without an attest policy have no attest step
+ * (companyAttestsSupplierInvoices), so there a registered invoice is payable
+ * as it stands. The pages used to hold the attesting company's list for
+ * everyone, so a kontantmetod invoice could only be marked paid once the
+ * overdue cron had moved it past its due date (crm#1141).
  *
  * The settlement doors themselves (mark-paid, link-to-voucher, the bank
  * match) accept every unsettled status for every company
@@ -149,8 +103,9 @@ const PAYABLE_AFTER_ATTEST_STATUSES = ['approved', 'overdue', 'partially_paid'] 
  */
 export function payableSupplierInvoiceStatuses(
   accountingMethod: string | null | undefined,
+  attestPolicyOn: boolean | null | undefined,
 ): readonly string[] {
-  return companyAttestsSupplierInvoices(accountingMethod)
+  return companyAttestsSupplierInvoices(accountingMethod, attestPolicyOn)
     ? PAYABLE_AFTER_ATTEST_STATUSES
     : ['registered', ...PAYABLE_AFTER_ATTEST_STATUSES]
 }
@@ -163,8 +118,9 @@ export function payableSupplierInvoiceStatuses(
 export function canMarkSupplierInvoicePaid(
   invoice: { status: string },
   accountingMethod: string | null | undefined,
+  attestPolicyOn: boolean | null | undefined,
 ): boolean {
-  return payableSupplierInvoiceStatuses(accountingMethod).includes(invoice.status)
+  return payableSupplierInvoiceStatuses(accountingMethod, attestPolicyOn).includes(invoice.status)
 }
 
 /**
@@ -178,9 +134,10 @@ export function canMarkSupplierInvoicePaid(
 export function canMarkSupplierInvoiceBankEntered(
   invoice: { status: string; is_credit_note?: boolean | null },
   accountingMethod: string | null | undefined,
+  attestPolicyOn: boolean | null | undefined,
 ): boolean {
   if (invoice.is_credit_note) return false
-  return canMarkSupplierInvoicePaid(invoice, accountingMethod)
+  return canMarkSupplierInvoicePaid(invoice, accountingMethod, attestPolicyOn)
 }
 
 /**

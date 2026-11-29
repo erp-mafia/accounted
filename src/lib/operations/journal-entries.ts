@@ -77,6 +77,7 @@ export const journalEntriesCorrectMetadata = defineOperation({
       'A new date outside the entry\'s own fiscal period answers 409 JOURNAL_RATTELSE_REFUSED: use /redate for a cross-period move.',
       'Storno entries are never corrected; opening-balance, year-end and VAT-settlement entries keep their date (409 JOURNAL_RATTELSE_REFUSED).',
       'Values equal to the current ones succeed with changed=false and write no log row.',
+      "A new date on a booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Its description alone is still corrected here, and the date once another entry of the run lies in a locked or closed period, or on or before the company lock date.",
     ],
     example: {
       request: { description: 'Hyra lokal september 2026' },
@@ -119,6 +120,7 @@ export const journalEntriesCorrectMetadata = defineOperation({
   errorCodes: [
     'JOURNAL_ENTRY_NOT_FOUND',
     'CANNOT_CORRECT_NON_POSTED',
+    'SALARY_RUN_CORRECTION_OWN_FLOW',
     'JOURNAL_RATTELSE_REFUSED',
     'JOURNAL_RATTELSE_PERIOD_LOCKED',
     'JOURNAL_RATTELSE_FAILED',
@@ -178,6 +180,7 @@ export const journalEntriesStrikeLines = defineOperation({
       'strike_line_ids must be ids of this verifikat\'s lines (GET /journal-entries/{id}); a line in foreign currency or with a linked underlag cannot be struck (409 JOURNAL_RATTELSE_REFUSED).',
       'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run flags bank_anchor_check; the commit is authoritative.',
       'Striking and re-adding identical lines answers 400 MEANINGLESS_CORRECTION.',
+      "A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.",
     ],
     example: {
       request: {
@@ -221,6 +224,7 @@ export const journalEntriesStrikeLines = defineOperation({
     'ACCOUNTS_NOT_IN_CHART',
     'MEANINGLESS_CORRECTION',
     'IMPORT_VAT_WITHOUT_BASE',
+    'SALARY_RUN_CORRECTION_OWN_FLOW',
     'JOURNAL_RATTELSE_REFUSED',
     'JOURNAL_RATTELSE_PERIOD_LOCKED',
     'JOURNAL_RATTELSE_FAILED',
@@ -234,7 +238,7 @@ export const journalEntriesStrikeLines = defineOperation({
     name: 'gnubok_correct_entry_lines',
     title: 'Correct Voucher Lines (Inline Rättelse)',
     description:
-      'Stage an inline rättelse: strike lines of a posted verifikat and add balanced replacement lines in the same verifikat, originals kept in the rättelse log (BFL 5 kap 5 §). Open, unlocked periods, SEK only. Locked period: gnubok_correct_entry.',
+      'Stage an inline rättelse: strike lines of a posted verifikat and add balanced replacement lines in the same verifikat, originals kept in the rättelse log (BFL 5 kap 5 §). Open, unlocked periods, SEK only. Locked: gnubok_correct_entry.',
     keywords: ['rättelse', 'stryk rad', 'ändra verifikat', 'fel konto', 'rätta konto', 'radrättelse'],
     stage: { pendingType: 'correct_entry_lines_inline', title: () => 'Rättelse av rader i verifikat' },
   },
@@ -567,7 +571,7 @@ export const journalEntriesCancelDraft = defineOperation({
       'Only status draft can be cancelled: a posted entry answers CANNOT_CANCEL_NON_DRAFT with details.currentStatus.',
       'A draft in a locked or closed period, or behind the company lock date, answers PERIOD_LOCKED: the lock is the user\'s decision, never lift it to make a cancel fit.',
       'A draft that is already cancelled is not staged again (JOURNAL_ENTRY_ALREADY_CANCELLED): nothing is left to do.',
-      'A draft that holds underlag is refused with DRAFT_HAS_DOCUMENTS (details.documents lists them): a cancelled draft\'s documents can never be moved to another verifikat, so it must be booked instead.',
+      'A draft that holds underlag is refused with DRAFT_HAS_DOCUMENTS (details.documents lists them): a cancelled draft\'s documents can never be moved to another verifikat. The user deletes the draft in Accounted instead (Bokföring › the verifikat › Fler alternativ › Radera utkast), which keeps the documents so they can be linked to another verifikat, or books it.',
     ],
     example: {
       request: { journal_entry_id: '0e9c…' },

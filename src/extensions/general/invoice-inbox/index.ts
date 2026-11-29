@@ -13,6 +13,7 @@ import {
   completePendingDocumentUpload,
 } from '@/lib/core/documents/document-service'
 import { createServiceClient } from '@/lib/supabase/server'
+import { downloadDocumentObject, isDocumentKeyOfCompany } from '@/lib/core/documents/storage-key'
 import { validateBody } from '@/lib/api/validate'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
 import { dbError } from '@/lib/errors/db-error'
@@ -25,7 +26,7 @@ import { checkNeverCheckedInboxItems, neverChecked, neverCheckedToCheck, propose
 import type { InboxPairing } from '@/lib/inkorg/pairs'
 import { nothingRead } from '@/lib/inkorg/decision'
 import { INBOX_ITEM_DOCUMENT_HOLD, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
-import type { InkorgItem, ReadingRetry } from '@/lib/inkorg/items'
+import { inboxScope, type InkorgItem, type ReadingRetry } from '@/lib/inkorg/items'
 import { readingRetryOf } from './lib/provider-retry'
 import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairings'
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
@@ -118,6 +119,7 @@ import {
 import { convertInboxItemToSupplierInvoice } from '@/lib/operations/inbox-convert'
 import { setInboxItemPurchaseCategory, SetInboxPurchaseCategorySchema } from '@/lib/documents/inbox-purchase-category'
 import { resolveInboxPurchaseCategoryChoices } from '@/lib/categories/inbox-purchase-category'
+import { accountsMovedByInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
@@ -741,7 +743,25 @@ export const invoiceInboxExtension: Extension = {
 
         // arkiv_section: whether the Dokument section is open for this company, so the
         // "routed to the archive" line links there only when the link leads somewhere.
-        return NextResponse.json({ data: { items: withLogos, count: withLogos.length, arkiv_section: isArkivSectionEnabled(ctx.companyId) } })
+        const arkiv_section = isArkivSectionEnabled(ctx.companyId)
+        // ?scope=inbox (the Inkorg): only the rows it shows, cut after every
+        // reading above was worked out on the whole list, with the doors and
+        // the mailbox provider it reads off the rest (lib/inkorg/items.ts
+        // inboxScope). A company with years of booked underlag sent all of
+        // them, with their readings, on every load and every change.
+        if (url.searchParams.get('scope') === 'inbox') {
+          const scoped = inboxScope(withLogos as unknown as InkorgItem[])
+          return NextResponse.json({
+            data: {
+              items: scoped.items,
+              count: scoped.items.length,
+              doors: scoped.doors,
+              mail_provider: scoped.mailProvider,
+              arkiv_section,
+            },
+          })
+        }
+        return NextResponse.json({ data: { items: withLogos, count: withLogos.length, arkiv_section } })
       },
     },
 
@@ -873,6 +893,12 @@ export const invoiceInboxExtension: Extension = {
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
+        // The accounts the invoice's words move (trängselskatt against
+        // fordonsskatt): the supplier invoice editor fills its rows through it.
+        const accountByWords = accountsMovedByInvoiceWords(
+          readingLinesForWords(row.extracted_data),
+          purchaseCategory.proposal?.code ?? null,
+        )
 
         // As the list: whether the card number read off it is one of the company's own cards (crm#1534).
         let paymentCardKnown: boolean | null = null
@@ -893,6 +919,7 @@ export const invoiceInboxExtension: Extension = {
             underlag_status: underlagStatus,
             purchase_category: purchaseCategory.proposal,
             purchase_category_alternatives: purchaseCategory.alternatives,
+            account_by_words: accountByWords,
             bank_match: bankMatch,
             ...(documentReading ? { reading: documentReading } : {}),
           },
@@ -1086,7 +1113,8 @@ export const invoiceInboxExtension: Extension = {
           .eq('company_id', ctx.companyId)
           .maybeSingle()
 
-        if (!doc) {
+        // A row whose key is not inside the company has no file here (storage-key.ts).
+        if (!doc || !isDocumentKeyOfCompany(doc.storage_path, ctx.companyId)) {
           return NextResponse.json({ error: 'Bilagan kunde inte hittas.' }, { status: 404 })
         }
 
@@ -1094,10 +1122,9 @@ export const invoiceInboxExtension: Extension = {
         // only covers the uploader's own folder, and inbox documents are
         // attributed to the company creator, so ctx.supabase (user-bound)
         // cannot read them for other members. The company-scoped row fetch
-        // above is the authorization.
-        const { data: blob, error: dlError } = await createServiceClient().storage
-          .from('documents')
-          .download(doc.storage_path)
+        // above is the authorization, and only a key inside the company is
+        // read (storage-key.ts).
+        const { blob, error: dlError } = await downloadDocumentObject(createServiceClient(), doc.storage_path, ctx.companyId)
 
         if (dlError || !blob) {
           console.error('[invoice-inbox/retry-extraction] download failed:', dlError)

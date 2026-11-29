@@ -62,6 +62,8 @@ describe('inbox documents in a step', () => {
   it('opens the document in the focus view of Inkommande, and the old inbox as a page', () => {
     expect(inboxFocusHref('/inkorg', 'i1')).toBe('/inkorg?fokus=i1')
     expect(inboxFocusHref('/e/general/invoice-inbox', 'i1')).toBe('/e/general/invoice-inbox')
+    // Opened from Att bokföra: the list to return to rides along.
+    expect(inboxFocusHref('/inkorg', 'i1', '/att-bokfora?visa=utan-bankrad')).toBe('/inkorg?fokus=i1&tillbaka=%2Fatt-bokfora%3Fvisa%3Dutan-bankrad')
     expect(inboxStepItem(base, '/inkorg').href).toBe('/inkorg?fokus=i1')
   })
 })
@@ -75,7 +77,7 @@ describe('every count row says what its Börja step lists', () => {
       'verifikat_missing_document', 'deadline_action', 'agreement_payment_missed', 'reconciliation_due',
     ]
     const counts = Object.fromEntries(categories.map((c) => [c, 3])) as Record<WorklistCategory, number>
-    const specs = countRowSpecs({ counts, hasAi: true, inboxHref: '/inkorg', invoiceSetRows: 0, personAttestRows: 0 })
+    const specs = countRowSpecs({ counts, inboxHref: '/inkorg', invoiceSetRows: 0, personAttestRows: 0 })
     expect(specs).toHaveLength(18)
     expect(specs.filter((spec) => !spec.items).map((spec) => spec.key).sort()).toEqual(['arkiv-finding', 'reconciliation-due'])
     expect(specs.find((spec) => spec.key === 'inbox-documents')?.items).toBe('inbox')

@@ -118,6 +118,20 @@ describe('behandlingshistorik_sources: the rows it selects', () => {
     expect(arrayLiteral(sql, 'action')).toEqual([...GLOBAL_ACTIONS])
   })
 
+  // The window is read in two parts (20261123104000): the audited tables'
+  // rows that are not a global action, then the global actions. The two
+  // lists of actions must be the same, or a row is read twice or not at all.
+  it('splits the window on the same global actions in both parts', () => {
+    const sql = liveSourcesMigration()
+    const lists = [...sql.matchAll(/a\.action (?:= ANY|<> ALL) \(ARRAY\[([^\]]*)\]\)/g)].map((m) =>
+      [...m[1].matchAll(/'([^']+)'/g)].map((literal) => literal[1]),
+    )
+    expect(lists).toEqual([[...GLOBAL_ACTIONS], [...GLOBAL_ACTIONS]])
+    // The global actions are read without the exclusion, whose cases all name
+    // an INSERT, COMMIT or UPDATE: none of them may be a global action.
+    expect(GLOBAL_ACTIONS.filter((action) => ['INSERT', 'COMMIT', 'UPDATE'].includes(action))).toEqual([])
+  })
+
   // The function leaves these rows in the database because no event can come
   // from them; if a normaliser ever renders one, the SQL must stop excluding it.
   it('leaves out only rows auditRowToEvent turns into nothing', () => {
@@ -1206,6 +1220,60 @@ describe('generateBehandlingshistorik', () => {
     })
   })
 
+  it('shows the same events in the same order whatever order the database returns its rows in', async () => {
+    // behandlingshistorik_sources aggregates each source without ORDER BY, so
+    // its arrays come in the order the plan reads them, and an index can
+    // change that order (20261123091600). The report orders every event by
+    // time, source and id, bursts included, so what it shows cannot change.
+    const at = (iso: string) => `2026-${iso}.000Z`
+    const entries = [
+      baseEntry,
+      { ...baseEntry, id: 'entry-2', voucher_number: 13 },
+      { ...baseEntry, id: 'entry-3', voucher_number: 14, source_type: 'storno', reverses_id: 'entry-1', committed_at: at('04-01T08:00:00') },
+      { ...baseEntry, id: 'entry-4', voucher_number: 15, committed_at: at('05-01T08:00:00') },
+    ]
+    const accounts = Array.from({ length: 12 }, (_, i) =>
+      auditRow({ id: `acc-${i}`, table_name: 'chart_of_accounts', action: 'INSERT', created_at: at(`02-01T08:00:0${Math.min(i, 9)}`), new_state: { account_number: String(4000 + i), account_name: `Konto ${i}` } }),
+    )
+    const documents = ['a.pdf', 'b.pdf', 'c.pdf'].map((file_name, i) =>
+      auditRow({ id: `doc-${i}`, table_name: 'document_attachments', action: 'DELETE', created_at: at('06-01T08:00:00'), old_state: { file_name } }),
+    )
+    const audit = [
+      ...accounts,
+      ...documents,
+      // At the same instant as two commits: the source decides, then the id.
+      auditRow({ id: 'settings', table_name: 'company_settings', action: 'UPDATE', created_at: baseEntry.committed_at, old_state: { moms_period: 'quarterly' }, new_state: { moms_period: 'monthly' } }),
+      auditRow({ id: 'reverse', record_id: 'entry-1', action: 'REVERSE', created_at: at('04-01T08:00:00'), old_state: { voucher_series: 'A', voucher_number: 12, status: 'posted' }, new_state: { voucher_series: 'A', voucher_number: 12, status: 'reversed', reversed_by_id: 'entry-3' } }),
+      // The trigger's twin of the metadata rättelse below: suppressed.
+      auditRow({ id: 'twin', record_id: 'entry-2', action: 'UPDATE', created_at: at('03-11T08:00:00'), old_state: { status: 'posted', description: 'Hyra' }, new_state: { status: 'posted', description: 'Hyra mars' } }),
+    ]
+    const rattelse = [
+      { id: 'r1', journal_entry_id: 'entry-2', rattelse_type: 'metadata', old_description: 'Hyra', new_description: 'Hyra mars', old_entry_date: null, new_entry_date: null, struck_lines: null, added_lines: null, actor: 'user-1', created_at: at('03-11T08:00:00') },
+      { id: 'r2', journal_entry_id: 'entry-4', rattelse_type: 'metadata', old_description: 'Hyra', new_description: 'Hyra maj', old_entry_date: null, new_entry_date: null, struck_lines: null, added_lines: null, actor: 'user-1', created_at: at('05-02T08:00:00') },
+    ]
+    const report = async (order: <T>(rows: T[]) => T[]) => {
+      rpcResults = { behandlingshistorik_sources: ledger({ entries: order(entries), audit: order(audit), rattelse: order(rattelse) }) }
+      mockResults = {
+        fiscal_periods: [{ data: period }],
+        company_settings: [{ data: { company_name: 'T', org_number: null } }],
+        company_migration_resets: [{ data: [] }, { data: [] }],
+        app_releases: [{ data: [] }],
+        sie_imports: [{ data: [] }],
+        bank_file_imports: [{ data: [] }],
+      }
+      return generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' }, { now: new Date('2026-08-21T12:00:00.000Z') })
+    }
+
+    const asRead = await report((rows) => rows)
+    expect(asRead!.events.map((e) => e.id)).toEqual([
+      'audit:acc-0:bulk', 'entry:entry-1', 'entry:entry-2', 'audit:settings', 'rattelse:r1', 'entry:entry-3', 'audit:reverse',
+      'entry:entry-4', 'rattelse:r2', 'audit:doc-0:bulk',
+    ])
+    expect(await report((rows) => [...rows].reverse())).toEqual(asRead)
+    expect(await report((rows) => [...rows.slice(2), ...rows.slice(0, 2)])).toEqual(asRead)
+    expect(await report((rows) => [...rows].sort((a, b) => JSON.stringify(b).localeCompare(JSON.stringify(a))))).toEqual(asRead)
+  })
+
   it('fails with the SQLSTATE when a read fails', async () => {
     for (const fn of ['behandlingshistorik_sources', 'behandlingshistorik_decisions']) {
       mockResults = {
@@ -1263,6 +1331,40 @@ const undoneJob: Partial<SieRow> = {
 const summary = (events: RawBehandlingshistorikEvent[]) =>
   events.map((e) => ({ id: e.id, occurred_at: e.occurred_at, code: e.code, event: e.event }))
 
+/** What support_remove_undone_sie_import leaves on the undone import, as read from job_result (crm#1954). */
+function removal(overrides: Partial<NonNullable<SieRow['support_removal']>> = {}): NonNullable<SieRow['support_removal']> {
+  return {
+    removed_at: '2027-03-02T09:00:00.000Z',
+    fiscal_period_id: 'period-1',
+    imported_verifikat: 400,
+    stornos: 400,
+    reason: 'Den första importen var ofullständig.',
+    actor_label: 'Support: Anna',
+    series: [{
+      series: 'A', mode: 'renumber', removed_numbers: [{ from: 1, to: 800 }], renumbered: 558,
+      renumbered_from: { from: 801, to: 1358 }, renumbered_to: { from: 1, to: 558 }, gap_explanations: [],
+    }],
+    ...overrides,
+  }
+}
+
+/** The same receipt as the migration stores it in job_result.support_removal. */
+function storedRemoval(fiscalPeriodId: string) {
+  return {
+    ok: true, dry_run: false, import_id: 's1', filename: 'bokio.se',
+    fiscal_period: { id: fiscalPeriodId, name: 'RÅ 2026', start: '2026-01-01', end: '2026-12-31', locked_at: '2027-01-10T08:00:00+00:00' },
+    removed: { imported_verifikat: 400, stornos: 400, verifikat: 800, lines: 1600 },
+    series: [{
+      series: 'A', mode: 'renumber', not_renumbered_because: null, removed_numbers: [{ from: 1, to: 800 }],
+      replacement_import_id: 's2', replacement_filename: 'full.se', renumbered: 558,
+      renumbered_from: { from: 801, to: 1358 }, renumbered_to: { from: 1, to: 558 },
+      last_number_before: 1358, last_number_after: 558, gap_explanations: [],
+    }],
+    reason: 'Den första importen var ofullständig.', actor_label: 'Support: Anna',
+    removed_at: '2027-03-02T09:00:00.000+00:00',
+  }
+}
+
 describe('sieImportEvents', () => {
   it('reads a completed durable import as imported, at imported_at', () => {
     const events = sieImportEvents(sieRow(completedJob))
@@ -1287,6 +1389,37 @@ describe('sieImportEvents', () => {
     // The import itself stays the importer's; the undo never says "raderade".
     expect(events[0].actor).toEqual({ type: 'user', user_id: 'user-3', actor_label: null })
     expect(events.map((e) => e.event).join(' ')).not.toContain('raderade')
+  })
+
+  it('reads an import support removed from the ledger as imported, undone, then removed, with what was renumbered', () => {
+    const events = sieImportEvents(sieRow({ ...undoneJob, support_removal: removal() }))
+    expect(events.map((e) => e.code)).toEqual(['sie_import.completed', 'sie_import.undone', 'sie_import.removed'])
+    expect(events[2]).toMatchObject({
+      id: 'sie:s1:removed',
+      occurred_at: '2027-03-02T09:00:00.000Z',
+      category: 'import',
+      event: 'Ångrad SIE-import borttagen ur bokföringen av support',
+      object: 'bokio.se',
+      actor: { type: 'system', user_id: null, actor_label: 'Support: Anna' },
+    })
+    expect(events[2].details).toEqual([
+      'Raderade: 400 importerade verifikationer och 400 vändningsverifikationer (A1-A800)',
+      'Serie A: A801-A1358 omnumrerade till A1-A558, det tidigare systemets nummer',
+      'Skäl: Den första importen var ofullständig.',
+    ])
+  })
+
+  it('says a removal that renumbered nothing explained the freed numbers as a gap', () => {
+    const events = sieImportEvents(sieRow({
+      ...undoneJob,
+      support_removal: removal({
+        series: [{
+          series: 'A', mode: 'gap_explanations', removed_numbers: [{ from: 1, to: 800 }], renumbered: 0,
+          renumbered_from: null, renumbered_to: null, gap_explanations: [{ gap_start: 1, gap_end: 800 }],
+        }],
+      }),
+    }))
+    expect(events[2].details[1]).toBe('Serie A: inte omnumrerad, de borttagna numren är förklarade som lucka (A1-A800)')
   })
 
   it('names the user when the undo recorded no credential', () => {
@@ -1441,6 +1574,26 @@ describe('generateBehandlingshistorik: SIE imports', () => {
     const select = client.from.mock.results[client.from.mock.calls.findIndex(([t]: [string]) => t === 'sie_imports')].value.select
     expect(select.mock.calls[0][0]).toContain('job_result')
     expect(select.mock.calls[0][0]).not.toContain('->>')
+  })
+
+  it('shows a support removal in the import\'s own fiscal year, after the year ended, read from job_result', async () => {
+    mockResults = {
+      ...base(),
+      sie_imports: [{ data: [{ ...sieRow(undoneJob), job_result: { success: true, support_removal: storedRemoval('period-1') } }] }],
+    }
+    const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' })
+    const sie = report!.events.filter((e) => e.source === 'sie_import')
+    expect(sie.map((e) => e.code)).toEqual(['sie_import.completed', 'sie_import.undone', 'sie_import.removed'])
+    expect(sie[2].details).toContain('Serie A: A801-A1358 omnumrerade till A1-A558, det tidigare systemets nummer')
+  })
+
+  it('leaves out the removal of another year\'s import that happened outside the window', async () => {
+    mockResults = {
+      ...base(),
+      sie_imports: [{ data: [{ ...sieRow(undoneJob), job_result: { support_removal: storedRemoval('period-0') } }] }],
+    }
+    const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' })
+    expect(report!.events.filter((e) => e.source === 'sie_import').map((e) => e.code)).toEqual(['sie_import.completed', 'sie_import.undone'])
   })
 
   it('fails on any other read error', async () => {
@@ -2328,6 +2481,83 @@ describe('auditRowToEvent: employee pay basis (accounted#30)', () => {
   })
 })
 
+describe('auditRowToEvent: bank-anchor moves (#2407)', () => {
+  // What write_audit_log stores: the whole bank row, and the whole link row.
+  const tx = {
+    id: 'tx-1',
+    company_id: 'company-1',
+    date: '2026-03-10',
+    description: 'Kortköp Kontorsvaror',
+    amount: -700,
+    currency: 'SEK',
+    journal_entry_id: 'entry-1',
+    is_business: true,
+  }
+  const link = {
+    id: 'link-1',
+    company_id: 'company-1',
+    transaction_id: 'tx-1',
+    journal_entry_id: 'entry-1',
+    allocated_amount: -700,
+    role: 'bank_line',
+  }
+  const entries = new Map([
+    ['entry-1', { id: 'entry-1', voucher_series: 'A', voucher_number: 12, source_type: 'bank_transaction', source_id: 'tx-1' }],
+    ['entry-2', { id: 'entry-2', voucher_series: 'A', voucher_number: 14, source_type: 'manual', source_id: null }],
+  ])
+  const ctx = { rattelseMetadataAt: new Map(), entryById: new Map(), linkedEntryById: entries }
+  const audit = (
+    table_name: 'transactions' | 'transaction_voucher_links',
+    old_state: Record<string, unknown> | null,
+    new_state: Record<string, unknown> | null,
+    action: AuditLogEntry['action'] = 'UPDATE',
+  ) => auditRow({ table_name, record_id: String((old_state ?? new_state)?.id), action, old_state, new_state })
+
+  it('both anchors are audited tables', () => {
+    expect(AUDITED_TABLES).toContain('transactions')
+    expect(AUDITED_TABLES).toContain('transaction_voucher_links')
+  })
+
+  it('a correction moving the bank row names the row and both verifikat', () => {
+    expect(auditRowToEvent(audit('transactions', tx, { ...tx, journal_entry_id: 'entry-2' }), ctx)).toMatchObject({
+      category: 'verifikation',
+      code: 'bank_transaction.moved',
+      event: 'Bankhändelse flyttad till annat verifikat',
+      object: '2026-03-10 Kortköp Kontorsvaror',
+      details: ['Verifikat: A12 → A14', 'Belopp: −700,00 SEK'],
+      actor: { type: 'user', user_id: 'user-1' },
+    })
+  })
+
+  it('a storno releasing the bank row names the verifikat it left', () => {
+    expect(auditRowToEvent(audit('transactions', tx, { ...tx, journal_entry_id: null, is_business: null }), ctx)).toMatchObject({
+      code: 'bank_transaction.released',
+      event: 'Bankhändelsens koppling till verifikat borttagen',
+      details: ['Verifikat: A12', 'Belopp: −700,00 SEK'],
+    })
+  })
+
+  it('a moved link and a removed link carry the bank row, the role and the allocated amount', () => {
+    expect(auditRowToEvent(audit('transaction_voucher_links', link, { ...link, journal_entry_id: 'entry-2' }), ctx)).toMatchObject({
+      category: 'verifikation',
+      code: 'bank_link.moved',
+      event: 'Bankkoppling flyttad till annat verifikat',
+      details: ['Verifikat: A12 → A14', 'Bankhändelse: tx-1', 'Roll: bankrad', 'Belopp: −700,00'],
+    })
+    expect(auditRowToEvent(audit('transaction_voucher_links', { ...link, role: 'clearing' }, null, 'DELETE'), ctx)).toMatchObject({
+      code: 'bank_link.released',
+      event: 'Bankkoppling borttagen',
+      details: ['Verifikat: A12', 'Bankhändelse: tx-1', 'Roll: clearing', 'Belopp: −700,00'],
+    })
+  })
+
+  it('renders nothing for a first booking, an insert, or a bank-row delete', () => {
+    expect(auditRowToEvent(audit('transactions', { ...tx, journal_entry_id: null }, tx), ctx)).toBeNull()
+    expect(auditRowToEvent(audit('transaction_voucher_links', null, link, 'INSERT'), ctx)).toBeNull()
+    expect(auditRowToEvent(audit('transactions', tx, null, 'DELETE'), ctx)).toBeNull()
+  })
+})
+
 describe('auditRowToEvent: skattekonto links and ignores (accounted#50)', () => {
   // What write_audit_log stores for a skattekonto row (the whole row).
   const row = {
@@ -2862,5 +3092,425 @@ describe('auditRowToEvent: pågående arbeten, method and account (accounted#111
       event: 'Pågående arbeten används inte längre',
       details: ['Metod: Successiv vinstavräkning', 'Konto för upparbetade intäkter: 3095'],
     })
+  })
+})
+
+// ============================================================
+// A period decision: the trigger's row and the decision's own row
+// ============================================================
+
+describe('generateBehandlingshistorik: a period decision is one event', () => {
+  // The whole period row, as write_audit_log stores it for an UPDATE.
+  const periodRow = (over: Record<string, unknown> = {}) => ({
+    id: 'fp-2025',
+    company_id: 'company-1',
+    name: 'RÅ 2025',
+    period_start: '2025-01-01',
+    period_end: '2025-12-31',
+    is_closed: false,
+    closed_at: null,
+    closed_externally: false,
+    locked_at: null,
+    closing_entry_id: null,
+    ...over,
+  })
+  const LOCKED = '2026-01-10T08:00:00.000+00:00'
+  const CLOSED = '2026-03-10T10:00:00.000+00:00'
+
+  /**
+   * The report's events for these audit rows (fiscal-year mode, nothing else
+   * in the year). The trigger row comes from an API key here, so the event
+   * shows which actor it takes.
+   */
+  async function eventsFor(audit: AuditLogEntry[]) {
+    rpcResults = { behandlingshistorik_sources: ledger({ audit }) }
+    mockResults = {
+      fiscal_periods: [{ data: period }],
+      company_settings: [{ data: { company_name: 'T', org_number: null } }],
+      company_migration_resets: [{ data: [] }, { data: [] }],
+      app_releases: [{ data: [] }],
+      sie_imports: [{ data: [] }],
+      bank_file_imports: [{ data: [] }],
+    }
+    const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' })
+    return report!.events.filter((e) => e.category === 'period')
+  }
+
+  const triggerRow = (over: Partial<AuditLogEntry>) =>
+    auditRow({
+      table_name: 'fiscal_periods',
+      record_id: 'fp-2025',
+      actor_type: 'api_key',
+      actor_label: 'Byråns nyckel',
+      created_at: '2026-03-10T10:00:00.000Z',
+      ...over,
+    })
+  // recordPeriodDecision's row, written about 40 ms after the trigger's.
+  const decisionRow = (over: Partial<AuditLogEntry>) =>
+    auditRow({ table_name: 'fiscal_periods', record_id: 'fp-2025', action: 'UPDATE', created_at: '2026-03-10T10:00:00.040Z', ...over })
+
+  it('an unlock shows once, with the decision row\'s detail and the trigger row\'s actor', async () => {
+    const events = await eventsFor([
+      triggerRow({ id: 'trig', action: 'UPDATE', old_state: periodRow({ locked_at: LOCKED }), new_state: periodRow() }),
+      decisionRow({
+        id: 'decision',
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      id: 'audit:decision',
+      code: 'period.unlocked',
+      event: 'Räkenskapsår upplåst',
+      object: 'RÅ 2025',
+    })
+    // The decision row says only 'user'; the trigger row names the key.
+    expect(events[0].actor).toMatchObject({ type: 'api_key', label: 'Byråns nyckel åt Användare user-1' })
+  })
+
+  it('klarmarkera shows once, as marked closed in the previous system, not as a lock', async () => {
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'LOCK_PERIOD',
+        old_state: periodRow(),
+        new_state: periodRow({ is_closed: true, closed_at: CLOSED, closed_externally: true, locked_at: CLOSED }),
+        description: 'Locked fiscal period "RÅ 2025"',
+      }),
+      decisionRow({
+        id: 'decision',
+        old_state: { is_closed: false, closed_at: null, locked_at: null },
+        new_state: { is_closed: true, closed_at: CLOSED, closed_externally: true, locked_at: CLOSED },
+        description: 'Period marked as closed in previous system: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events.map((e) => e.code)).toEqual(['period.closed_externally'])
+    expect(events[0]).toMatchObject({ id: 'audit:decision', object: 'RÅ 2025' })
+    expect(events[0].actor.label).toBe('Byråns nyckel åt Användare user-1')
+  })
+
+  it('undoing klarmarkera shows once, as reopened, in Swedish', async () => {
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        old_state: periodRow({ is_closed: true, closed_at: CLOSED, closed_externally: true, locked_at: CLOSED }),
+        new_state: periodRow(),
+      }),
+      decisionRow({
+        id: 'decision',
+        old_state: { is_closed: true, closed_at: CLOSED, closed_externally: true, locked_at: CLOSED },
+        new_state: { is_closed: false, closed_at: null, closed_externally: false, locked_at: null },
+        description: 'Period reopened, previous-system close undone: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      id: 'audit:decision',
+      code: 'period.reopened_externally',
+      object: 'RÅ 2025',
+    })
+    expect(events[0].event).toMatch(/^Räkenskapsår öppnat igen/)
+  })
+
+  it('an undo with only its trigger row reads as reopened too', async () => {
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        old_state: periodRow({ is_closed: true, closed_at: CLOSED, closed_externally: true, locked_at: CLOSED }),
+        new_state: periodRow(),
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.code} ${e.object}`)).toEqual(['audit:trig period.reopened_externally RÅ 2025'])
+  })
+
+  it('a decision row more than 30 seconds after the change is not taken for its twin', async () => {
+    const events = await eventsFor([
+      triggerRow({ id: 'trig', action: 'UPDATE', old_state: periodRow({ locked_at: LOCKED }), new_state: periodRow() }),
+      decisionRow({
+        id: 'decision',
+        created_at: '2026-03-10T10:00:31.000Z',
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events.map((e) => e.id)).toEqual(['audit:trig', 'audit:decision'])
+  })
+
+  // reopen_closed_fiscal_year writes its row in the transaction that opens the
+  // year, so it carries the trigger row's own timestamp.
+  const ownerReopenRow = (over: Partial<AuditLogEntry>) =>
+    decisionRow({
+      id: 'owner-reopen',
+      created_at: '2026-03-10T10:00:00.000Z',
+      description:
+        'Fiscal year reopened by the owner: RÅ 2025 (2025-01-01 to 2025-12-31). The owner confirmed the årsredovisning ' +
+        'was not signed, adopted at a stämma or filed; the year-end closing is reversed by storno, nothing is deleted.',
+      ...over,
+    })
+
+  it('the owner\'s reopen of a year closed with a bokslut shows once, with what the owner confirmed', async () => {
+    const closed = { is_closed: true, closed_at: CLOSED, locked_at: CLOSED, closing_entry_id: 'ce-1' }
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        old_state: periodRow(closed),
+        new_state: periodRow({ closing_entry_id: 'ce-1' }),
+      }),
+      ownerReopenRow({
+        old_state: closed,
+        new_state: {
+          is_closed: false,
+          closed_at: null,
+          locked_at: null,
+          resumed: false,
+          entries_to_reverse: [{ id: 'je-1' }],
+          superseded_annual_report_version_ids: ['arv-1'],
+          voided_signature_request_ids: ['sig-1', 'sig-2'],
+          confirmation: { confirmed_name: 'RÅ 2025', annual_report_not_signed_adopted_or_filed: true },
+          registry: null,
+        },
+      }),
+    ])
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      id: 'audit:owner-reopen',
+      code: 'period.reopened',
+      event: 'Räkenskapsår öppnat igen av ägaren (bokslutet återförs med storno)',
+      object: 'RÅ 2025',
+    })
+    expect(events[0].details).toEqual([
+      'Ägaren bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad',
+      'Osignerade årsredovisningsversioner som ersattes: 1',
+      'Väntande underskrifter som inte längre kan göras: 2',
+    ])
+    expect(events[0].actor.label).toBe('Byråns nyckel åt Användare user-1')
+  })
+
+  it('an owner\'s reopen of a year left open with its closing entry, and locked again, shows once too', async () => {
+    // Open with the bokslutsverifikat still linked, then locked: the reopen lifts the lock.
+    const resumed = { is_closed: false, closed_at: null, locked_at: LOCKED, closing_entry_id: 'ce-1' }
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        old_state: periodRow(resumed),
+        new_state: periodRow({ closing_entry_id: 'ce-1' }),
+      }),
+      ownerReopenRow({
+        old_state: resumed,
+        new_state: {
+          is_closed: false,
+          closed_at: null,
+          locked_at: null,
+          resumed: true,
+          confirmation: { confirmed_name: 'RÅ 2025', annual_report_not_signed_adopted_or_filed: true },
+        },
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.code}`)).toEqual(['audit:owner-reopen period.reopened'])
+    expect(events[0].details).toContain('Året var redan öppet med bokslutsverifikatet kvar')
+  })
+
+  it('an owner\'s reopen that changed nothing on the year shows once, in Swedish', async () => {
+    // Already open and unlocked: the RPC's UPDATE matches no row, so no trigger row exists.
+    const events = await eventsFor([
+      ownerReopenRow({
+        old_state: { is_closed: false, closed_at: null, locked_at: null, closing_entry_id: 'ce-1' },
+        new_state: { is_closed: false, closed_at: null, locked_at: null, resumed: true },
+      }),
+    ])
+
+    expect(events.map((e) => `${e.code} ${e.object}`)).toEqual(['period.reopened RÅ 2025 (2025-01-01 to 2025-12-31)'])
+  })
+
+  it('an owner\'s reopen does not take an earlier unlock\'s trigger row', async () => {
+    // A plain unlock lifted another lock ten seconds before: the values differ.
+    const events = await eventsFor([
+      triggerRow({
+        id: 'unlock',
+        action: 'UPDATE',
+        old_state: periodRow({ locked_at: LOCKED, closing_entry_id: 'ce-1' }),
+        new_state: periodRow({ closing_entry_id: 'ce-1' }),
+      }),
+      ownerReopenRow({
+        created_at: '2026-03-10T10:00:10.000Z',
+        old_state: { is_closed: false, closed_at: null, locked_at: null, closing_entry_id: 'ce-1' },
+        new_state: { is_closed: false, closed_at: null, locked_at: null, resumed: true },
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.code}`)).toEqual(['audit:unlock period.unlocked', 'audit:owner-reopen period.reopened'])
+  })
+
+  it('a support script\'s row about the same change is not taken for a decision row', async () => {
+    const closed = { is_closed: true, closed_at: CLOSED, locked_at: CLOSED, closing_entry_id: 'ce-1' }
+    const events = await eventsFor([
+      triggerRow({ id: 'trig', action: 'UPDATE', old_state: periodRow(closed), new_state: periodRow({ closing_entry_id: 'ce-1' }) }),
+      decisionRow({
+        id: 'script',
+        old_state: closed,
+        // The same values as the trigger row: only the description keeps it apart.
+        new_state: { is_closed: false, closed_at: null, locked_at: null, closing_entry_id: 'ce-1' },
+        description: 'Administrative year-end undo: period reopened (RÅ 2025, 2025-01-01 to 2025-12-31); closing entry A40 reversed.',
+      }),
+    ])
+
+    expect(events.map((e) => e.id)).toEqual(['audit:trig', 'audit:script'])
+  })
+
+  it('a trigger row that names another person lends no credential either', async () => {
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        user_id: 'user-9',
+        actor_id: 'user-9',
+        old_state: periodRow({ locked_at: LOCKED }),
+        new_state: periodRow(),
+      }),
+      decisionRow({
+        id: 'decision',
+        user_id: 'user-2',
+        actor_id: null,
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.actor.type} ${e.actor.user_id}`)).toEqual(['audit:decision user user-2'])
+  })
+
+  it('a trigger row that names another person and no credential does not lend its actor', async () => {
+    // A write outside any actor scope: the trigger falls back to the row's own user_id.
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        user_id: 'user-9',
+        actor_id: 'user-9',
+        actor_type: 'user',
+        actor_label: null,
+        old_state: periodRow({ locked_at: LOCKED }),
+        new_state: periodRow(),
+      }),
+      decisionRow({
+        id: 'decision',
+        user_id: 'user-2',
+        actor_id: null,
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.actor.user_id}`)).toEqual(['audit:decision user-2'])
+  })
+
+  it('a trigger row without its decision row still shows', async () => {
+    const events = await eventsFor([
+      triggerRow({ id: 'trig', action: 'UPDATE', old_state: periodRow({ locked_at: LOCKED }), new_state: periodRow() }),
+    ])
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ id: 'audit:trig', code: 'period.unlocked', object: 'RÅ 2025' })
+  })
+
+  it('two unlocks of the same year a minute apart stay two events', async () => {
+    const unlock = (n: number, at: string, decisionAt: string) => [
+      triggerRow({ id: `trig-${n}`, action: 'UPDATE', created_at: at, old_state: periodRow({ locked_at: LOCKED }), new_state: periodRow() }),
+      decisionRow({
+        id: `decision-${n}`,
+        created_at: decisionAt,
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ]
+    const events = await eventsFor([
+      ...unlock(1, '2026-03-10T10:00:00.000Z', '2026-03-10T10:00:00.040Z'),
+      ...unlock(2, '2026-03-10T10:01:00.000Z', '2026-03-10T10:01:00.050Z'),
+    ])
+
+    expect(events.map((e) => e.id)).toEqual(['audit:decision-1', 'audit:decision-2'])
+  })
+
+  it('a decision row written late keeps its own twin when the year was relocked and unlocked again', async () => {
+    // Key A unlocks, the year is locked again, key B unlocks it; A's decision
+    // row lands after B's change. Each row repeats the lock it lifted.
+    const RELOCKED = '2026-03-10T10:00:05.000+00:00'
+    const events = await eventsFor([
+      triggerRow({ id: 'trig-a', action: 'UPDATE', actor_label: 'Nyckel A', old_state: periodRow({ locked_at: LOCKED }), new_state: periodRow() }),
+      triggerRow({
+        id: 'relock',
+        action: 'LOCK_PERIOD',
+        created_at: '2026-03-10T10:00:05.000Z',
+        old_state: periodRow(),
+        new_state: periodRow({ locked_at: RELOCKED }),
+      }),
+      triggerRow({
+        id: 'trig-b',
+        action: 'UPDATE',
+        actor_label: 'Nyckel B',
+        created_at: '2026-03-10T10:00:10.000Z',
+        old_state: periodRow({ locked_at: RELOCKED }),
+        new_state: periodRow(),
+      }),
+      decisionRow({
+        id: 'decision-a',
+        created_at: '2026-03-10T10:00:10.020Z',
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+      decisionRow({
+        id: 'decision-b',
+        created_at: '2026-03-10T10:00:10.050Z',
+        old_state: { locked_at: RELOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.code} ${e.actor.label}`)).toEqual([
+      'audit:relock period.locked Byråns nyckel åt Användare user-1',
+      'audit:decision-a period.unlocked Nyckel A åt Användare user-1',
+      'audit:decision-b period.unlocked Nyckel B åt Användare user-1',
+    ])
+  })
+
+  it('a lock in the same minute is not taken for the unlock\'s twin', async () => {
+    const events = await eventsFor([
+      triggerRow({ id: 'lock', action: 'LOCK_PERIOD', old_state: periodRow(), new_state: periodRow({ locked_at: LOCKED }) }),
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        created_at: '2026-03-10T10:00:20.000Z',
+        old_state: periodRow({ locked_at: LOCKED }),
+        new_state: periodRow(),
+      }),
+      decisionRow({
+        id: 'decision',
+        created_at: '2026-03-10T10:00:20.040Z',
+        old_state: { locked_at: LOCKED },
+        new_state: { locked_at: null },
+        description: 'Period unlocked: RÅ 2025 (2025-01-01 to 2025-12-31)',
+      }),
+    ])
+
+    expect(events.map((e) => `${e.id} ${e.code}`)).toEqual(['audit:lock period.locked', 'audit:decision period.unlocked'])
   })
 })

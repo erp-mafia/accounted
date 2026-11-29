@@ -1,10 +1,13 @@
 'use client'
 
+import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { createCompanyFromOnboarding } from '@/lib/company/actions'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { computeFiscalPeriod } from '@/lib/company/compute-fiscal-period'
+import { getCurrentFiscalYearStart } from '@/lib/company/fiscal-year'
 import { deriveFirstYearDefaults } from '@/lib/company/first-year-defaults'
 import { parseStartMonthDay } from '@/lib/company/first-year-defaults'
 import {
@@ -23,6 +26,7 @@ import {
 import { mapEntityType } from '@/lib/company-lookup/entity-type-map'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
+import { FORMATION_PATH } from '@/lib/company/no-company-routes'
 import { useBranding } from '@/lib/branding/brand-context'
 import { BOOKS_PATH } from '@/lib/onboarding/books-gate'
 import { useOnboardingNavigation } from '@/lib/hooks/use-onboarding-navigation'
@@ -123,7 +127,7 @@ function plannedFormLabel(code: string | null | undefined): string | null {
 }
 import JourneyTrack from './JourneyTrack'
 import Question from './Question'
-import ChipRow from './ChipRow'
+import ChipRow, { type ChipOption } from './ChipRow'
 import YearBand from './YearBand'
 import JourneyDatePicker from './JourneyDatePicker'
 import AddressFields from './AddressFields'
@@ -236,6 +240,10 @@ export default function OnboardingJourney({
   // Säte as the register gave it at creation (SCB Säteskommun). The postal
   // town in settings.city is never shown as säte.
   const [registeredOffice, setRegisteredOffice] = useState<string | null>(null)
+  // The server's own sentence for a failed company creation (a refused role,
+  // a legal form it does not take), shown on the attn line in place of the
+  // generic one; only read while serverError is 'generic', so it needs no reset.
+  const [submitErrorText, setSubmitErrorText] = useState<string | null>(null)
   // The companies the user already has under the org number being set up
   // (oldest first), and the org number they explicitly chose a separate copy
   // for. Together they drive the duplicate stop (shouldGateDuplicate).
@@ -570,6 +578,19 @@ export default function OnboardingJourney({
         submitRan.current = false
         if (result.error || !result.companyId) {
           logError('journey create company failed', { error: result.error })
+          // An expired session cannot create anything: sign in again and come
+          // back here (the journey's answers are kept as a draft).
+          if (result.error === 'Unauthorized') {
+            const url = new URL('/login', window.location.origin)
+            url.searchParams.set('next', window.location.pathname + window.location.search)
+            window.location.assign(url.toString())
+            return
+          }
+          setSubmitErrorText(
+            result.error
+              ? getErrorMessage(result.error, { locale: locale as ErrorLocale, fallback: t('journey_err_generic') })
+              : null,
+          )
           dispatch({
             type: 'SUBMIT_FAILED',
             code:
@@ -593,9 +614,10 @@ export default function OnboardingJourney({
         logError('journey create company threw', {
           error: err instanceof Error ? err.message : String(err),
         })
+        setSubmitErrorText(getErrorMessage(err, { locale: locale as ErrorLocale, fallback: t('journey_err_generic') }))
         dispatch({ type: 'SUBMIT_FAILED', code: 'generic' })
       })
-  }, [state, t, teamId])
+  }, [state, t, teamId, locale])
 
   /* ── derived display ──────────────────────────────────────────── */
 
@@ -921,6 +943,16 @@ export default function OnboardingJourney({
               }
               {...flyProps}
             />
+            {/* A company that is not registered yet: the formation flow
+                prepares it and sets it up here once registered. */}
+            {firmByPersonnummer ? null : (
+              <p className="jny-more">
+                {t('journey_start_ab_pre')}{' '}
+                <Link className="jny-link" href={FORMATION_PATH}>
+                  {t('journey_start_ab_link')}
+                </Link>
+              </p>
+            )}
           </Question>
         )
       }
@@ -1096,7 +1128,6 @@ export default function OnboardingJourney({
                 }
                 {...flyProps}
               />
-              <FirstYearLine t={t} onPick={() => dispatch({ type: 'FY_FIRST_SELECTED' })} />
             </Question>
           )
         }
@@ -1110,6 +1141,21 @@ export default function OnboardingJourney({
           : false
         const confirmMode = startMonth !== null
         const title = confirmMode ? t('journey_fy_confirm_title') : t('journey_fy_ask_title')
+        // With the registered year on screen, the answer that agrees with it
+        // is the one chip; the other answers sit on a quiet line under it. A
+        // first year the registration day points at stays a chip.
+        const firstChip: ChipOption<'confirm' | 'other' | 'first'> = {
+          key: 'first',
+          label: t('journey_fy_first'),
+          rec: firstYearSuggested ? t('journey_suggested') : undefined,
+        }
+        const fyChips: ChipOption<'confirm' | 'other' | 'first'>[] = confirmMode
+          ? [{ key: 'confirm', label: t('journey_fy_yes') }, ...(firstYearSuggested ? [firstChip] : [])]
+          : [
+              { key: 'confirm', label: t('journey_fy_calendar') },
+              { key: 'other', label: t('journey_fy_other') },
+              firstChip,
+            ]
         const sub = confirmMode
           ? startMonth === 1
             ? t('journey_fy_confirm_sub_calendar')
@@ -1126,18 +1172,7 @@ export default function OnboardingJourney({
             attn={state.serverError === 'period_invalid' ? t('journey_err_period') : undefined}
           >
             <ChipRow
-              options={[
-                {
-                  key: 'confirm',
-                  label: confirmMode ? t('journey_fy_yes') : t('journey_fy_calendar'),
-                },
-                { key: 'other', label: t('journey_fy_other') },
-                {
-                  key: 'first',
-                  label: t('journey_fy_first'),
-                  rec: firstYearSuggested ? t('journey_suggested') : undefined,
-                },
-              ]}
+              options={fyChips}
               onPick={(k) => {
                 if (k === 'other') dispatch({ type: 'FY_OTHER_SELECTED' })
                 else if (k === 'first') dispatch({ type: 'FY_FIRST_SELECTED' })
@@ -1147,7 +1182,22 @@ export default function OnboardingJourney({
               }}
               {...flyProps}
             />
-            <FirstYearLine t={t} onPick={() => dispatch({ type: 'FY_FIRST_SELECTED' })} />
+            {confirmMode ? (
+              <p className="jny-more">
+                {t('journey_fy_wrong_lead')}{' '}
+                <button type="button" className="jny-link" onClick={() => dispatch({ type: 'FY_OTHER_SELECTED' })}>
+                  {t('journey_fy_other')}
+                </button>
+                {firstYearSuggested ? null : (
+                  <>
+                    {' · '}
+                    <button type="button" className="jny-link" onClick={() => dispatch({ type: 'FY_FIRST_SELECTED' })}>
+                      {t('journey_fy_first')}
+                    </button>
+                  </>
+                )}
+              </p>
+            ) : null}
           </Question>
         )
       }
@@ -1175,7 +1225,13 @@ export default function OnboardingJourney({
               regIso
                 ? t('journey_fystart_reg_sub', { date: formatDayMonthYear(regIso) })
                 : personOwned
-                  ? t('journey_fystart_ef_sub')
+                  // Someone who has not registered yet has no registration
+                  // day to give: a sole trader's bookkeeping duty begins
+                  // with the first business event (BFL 2 kap.), said here
+                  // in plain words.
+                  ? state.settings.f_skatt === false
+                    ? t('journey_fystart_ef_sub_unregistered')
+                    : t('journey_fystart_ef_sub')
                   : t('journey_fystart_ab_sub')
             }
           >
@@ -1257,7 +1313,7 @@ export default function OnboardingJourney({
           <Question
             title={personOwned ? t('journey_method_ef_title') : t('journey_method_ab_title')}
             info={t('journey_method_info')}
-            attn={state.serverError === 'generic' ? t('journey_err_generic') : undefined}
+            attn={state.serverError === 'generic' ? (submitErrorText ?? t('journey_err_generic')) : undefined}
           >
             <ChipRow
               options={[
@@ -1442,7 +1498,10 @@ function FyMonthStep({
   const [sel, setSel] = useState(0)
   const [hover, setHover] = useState(0)
   const m = hover || sel
-  const year0 = stockholmYearMonth().year
+  // The band starts on the year computeFiscalPeriod creates: the one running today.
+  const year0 = m
+    ? Number(getCurrentFiscalYearStart({ fiscal_year_start_month: (m % 12) + 1 }).slice(0, 4))
+    : stockholmYearMonth().year
   const span: [number, number] | null = m ? (m === 12 ? [0, 11] : [m, m + 11]) : null
   const label = m
     ? m === 12

@@ -4,6 +4,8 @@ import { eventBus } from '@/lib/events/bus'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { formatCurrency } from '@/lib/utils'
+import { bookedBalanceOnDay, type BankBalanceCheck, type BankBalanceCheckRefusal } from './bank-balance-check'
 import { parseAccountKey, type ReconciliationSignoff, type ReconciliationStatus } from './schemas'
 import { getAccountStatus } from './service'
 import { getLatestSignoff, getSignoffById, insertSignoff, stampReopen } from './signoff-store'
@@ -21,6 +23,13 @@ const log = createLogger('reconciliation/signoff')
  *
  * Same function for the dashboard routes, the v1 API and the MCP executor,
  * so the rule is one rule.
+ *
+ * On a bank account the bridge compares movements in the window, never
+ * balances. Beside it the sign-off carries the bank's own balance against the
+ * books at the end of the date (bank_balance) and a warning when they differ
+ * or the bank has no balance for the date. The warning never blocks. A bank
+ * account no bank connection feeds may instead be signed against the
+ * statement's balance (external_balance), judged as on a manual account.
  */
 
 export type SignoffErrorCode =
@@ -39,6 +48,43 @@ export type SignoffErrorCode =
 export interface SignoffErrorDetails {
   /** NOT_RECONCILED: the unexplained difference the engine saw for the window, so a dialog can name the amount. */
   unexplained_difference?: number | null
+  /** NOT_RECONCILED on a bank account: the balance comparison, so a dialog shows it before a forced sign-off too. */
+  bank_balance?: SignoffBankBalance | null
+  warning?: SignoffWarning | null
+}
+
+export type SignoffWarningCode = 'BANK_BALANCE_DIFFERS' | 'NO_BANK_BALANCE'
+
+/** What the signer should see beside a sign-off; never a refusal. */
+export interface SignoffWarning {
+  code: SignoffWarningCode
+  /** Plain Swedish, for the signer. */
+  message: string
+}
+
+/**
+ * Bank accounts: the bank's own balance against the booked balance on the
+ * account at the end of the through-date, as the bank balance check reads
+ * them (bank-balance-check.ts). Shown and warned about, never judged.
+ */
+export interface SignoffBankBalance {
+  as_of: string
+  /** What the bank reported for the day, else the balance after its last row through it; null when the feed has none. */
+  bank_balance: number | null
+  /** Booked balance at the end of as_of, opening balance included; null when it cannot be read in the account's currency. */
+  booked_balance: number | null
+  /** bank_balance - booked_balance; null when either is unknown. */
+  difference: number | null
+  /** Bank rows through as_of without a verifikat (BankBalanceCheck.unbooked); null without a comparison. */
+  unbooked: { count: number; total: number } | null
+  /**
+   * The part of the difference from before the bank's first row
+   * (BankBalanceCheck.before_history): usually an opening balance that never
+   * reached the books. Null without a comparison or a first row.
+   */
+  before_history: { history_start: string; difference: number } | null
+  /** The rest of the difference (BankBalanceCheck.rest); null without a comparison. */
+  rest: number | null
 }
 
 export class ReconciliationSignoffError extends Error {
@@ -61,9 +107,11 @@ export interface SignoffInput {
   force?: boolean
   /**
    * The balance per the signer's underlag, in ledger sign (liabilities
-   * negative). Only for manual accounts without a system specification; the
-   * bank, the skattekonto and the reskontra/semesterskuld accounts have their
-   * own outside truth and refuse it.
+   * negative). For manual accounts without a system specification, and bank
+   * accounts no bank connection feeds (the statement's balance at the end of
+   * the date); a connected bank account, the skattekonto and the
+   * reskontra/semesterskuld accounts have their own outside truth and refuse
+   * it. Judged against the booked balance at the end of the date.
    */
   external_balance?: number | null
 }
@@ -91,11 +139,15 @@ export interface SignoffPreview {
   forced: boolean
   /** The active sign-off this one supersedes in the rail, when any (earlier through_date). */
   previous_through_date: string | null
+  /** Bank accounts (null for the others): the bank's balance against the books at the end of through_date. */
+  bank_balance: SignoffBankBalance | null
+  /** The bank's balance differs from the books on through_date, or there is none to compare with. */
+  warning: SignoffWarning | null
 }
 
 export type SignoffResult =
   | { dry_run: true; would_sign: SignoffPreview }
-  | { dry_run: false; signoff: ReconciliationSignoff }
+  | { dry_run: false; signoff: ReconciliationSignoff; bank_balance: SignoffBankBalance | null; warning: SignoffWarning | null }
 
 /**
  * The start of the fiscal period that covers `throughDate`, or null when no
@@ -129,6 +181,113 @@ async function fiscalPeriodStartFor(
   }
   const start = (data as { period_start?: string | null } | null)?.period_start
   return typeof start === 'string' && ISO_DATE_RE.test(start) ? start : null
+}
+
+/**
+ * Whether a bank connection feeds the cash account: the same test the
+ * account list makes for its source (psd2 when it has one). A failed read
+ * is no answer, so it throws rather than let a stated balance through, and a
+ * row that is gone (removed while the sign-off ran) counts as connected:
+ * only an account known to have no connection takes a stated balance.
+ */
+async function hasBankConnection(supabase: SupabaseClient, companyId: string, cashAccountId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .select('bank_connection_id')
+    .eq('company_id', companyId)
+    .eq('id', cashAccountId)
+    .maybeSingle()
+  if (error) throw new Error(`Kunde inte läsa kassakontot: ${error.message}`)
+  const row = data as { bank_connection_id?: string | null } | null
+  return row === null || Boolean(row.bank_connection_id)
+}
+
+/**
+ * The bank's balance against the books at the end of the through-date, from
+ * the status read with balanceCheckOn, with the check's parts of the
+ * difference. Without a balance from the bank the booked side still comes
+ * along, so the signer can hold it against the statement. None for an
+ * account kept in another currency than the ledger, or a date outside every
+ * fiscal year: the books hold no balance to compare the bank's with there,
+ * while the bank may well have one, so nothing is claimed either way.
+ */
+async function bankBalanceAt(
+  supabase: SupabaseClient,
+  companyId: string,
+  status: ReconciliationStatus,
+  throughDate: string,
+): Promise<SignoffBankBalance | null> {
+  if (status.kind !== 'bank') return null
+  const bank = status.bank as unknown as {
+    balance_check?: BankBalanceCheck | null
+    balance_check_refusal?: BankBalanceCheckRefusal | null
+  } | null
+  const check = bank?.balance_check ?? null
+  if (check) {
+    return {
+      as_of: check.as_of,
+      bank_balance: check.bank_balance,
+      booked_balance: check.booked_balance,
+      difference: check.difference,
+      unbooked: check.unbooked,
+      before_history: check.before_history
+        ? { history_start: check.before_history.history_start, difference: check.before_history.difference }
+        : null,
+      rest: check.rest,
+    }
+  }
+  const refusal = bank?.balance_check_refusal ?? null
+  if (refusal === 'FOREIGN_CURRENCY_ACCOUNT' || refusal === 'NO_FISCAL_PERIOD') return null
+  let booked: number | null = null
+  if (refusal === 'NO_BANK_BALANCE') {
+    booked = await bookedBalanceOnDay(supabase, companyId, status.account_number, throughDate).catch((err) => {
+      log.warn('booked balance for sign-off failed', {
+        companyId,
+        accountKey: status.account_key,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    })
+  }
+  return {
+    as_of: throughDate,
+    bank_balance: null,
+    booked_balance: booked,
+    difference: null,
+    unbooked: null,
+    before_history: null,
+    rest: null,
+  }
+}
+
+function bankBalanceWarning(
+  comparison: SignoffBankBalance | null,
+  accountNumber: string,
+  currency: string,
+): SignoffWarning | null {
+  if (!comparison) return null
+  const { as_of: date, bank_balance: bank, booked_balance: booked, difference, unbooked, before_history: before } = comparison
+  const money = (amount: number) => formatCurrency(amount, currency)
+  if (bank !== null && booked !== null && difference !== null) {
+    if (Math.abs(difference) < 0.005) return null
+    // The parts the user can act on, as the account page names them.
+    const unbookedPart =
+      unbooked && unbooked.count > 0
+        ? ` ${unbooked.count === 1 ? '1 banktransaktion' : `${unbooked.count} banktransaktioner`} utan verifikation står för ${money(unbooked.total)}.`
+        : ''
+    const beforePart =
+      before && Math.abs(before.difference) >= 0.005
+        ? ` Av skillnaden ligger ${money(before.difference)} före bankens första transaktion ${before.history_start}, oftast ett ingående saldo som aldrig bokfördes.`
+        : ''
+    return {
+      code: 'BANK_BALANCE_DIFFERS',
+      message: `Bankens saldo per ${date} är ${money(bank)}, men ${accountNumber} visar ${money(booked)} samma dag: en skillnad på ${money(difference)}.${unbookedPart}${beforePart} Signeringen stoppas inte av det; kontrollera skillnaden mot kontoutdraget.`,
+    }
+  }
+  return {
+    code: 'NO_BANK_BALANCE',
+    message: `Det finns inget saldo från banken per ${date} att jämföra ${accountNumber} med${booked !== null ? ` (bokfört samma dag: ${money(booked)})` : ''}. Signeringen stoppas inte av det; kontrollera saldot mot kontoutdraget.`,
+  }
 }
 
 /**
@@ -173,6 +332,7 @@ export async function signOffAccount(
     today,
     windowTo: throughDate,
     ...(windowFrom ? { windowFrom } : {}),
+    ...(parsed.kind === 'bank' ? { balanceCheckOn: throughDate } : {}),
   })
   if (!status) return null
   const asOfDate = status.as_of.slice(0, 10)
@@ -185,20 +345,47 @@ export async function signOffAccount(
 
   // A stated outside balance is the manual adapter's outside truth for the
   // date. Where the system keeps a specification (or a feed) the stated
-  // number would only hide a real difference, so it is refused there.
-  if (input.external_balance != null) {
-    if (status.kind !== 'manual' || status.manual?.specification) {
-      throw new ReconciliationSignoffError(
-        'Kontot har redan en sanning utanför bokföringen (bank, Skatteverket, reskontra eller beräkning). Ange inget saldo manuellt; signera med en notering om något avviker.',
-        'EXTERNAL_BALANCE_NOT_ALLOWED',
-      )
-    }
-    const external = roundOre(input.external_balance)
-    const difference = status.ledger_balance == null ? null : roundOre(status.ledger_balance - external)
-    status.external_balance = external
+  // number would only hide a real difference, so it is refused there. A bank
+  // account no bank connection feeds, though it has a cash account (a card
+  // or a cash box kept by hand or from files), has no balance from the bank
+  // to hold the books against: there the statement's balance for the date is
+  // taken as on a manual account (decision 2026-11-23).
+  const stated = input.external_balance != null ? roundOre(input.external_balance) : null
+  const statedOnBank =
+    stated != null &&
+    parsed.kind === 'bank' &&
+    status.kind === 'bank' &&
+    !(await hasBankConnection(supabase, companyId, parsed.cashAccountId))
+  if (stated != null && !statedOnBank && (status.kind !== 'manual' || status.manual?.specification)) {
+    throw new ReconciliationSignoffError(
+      'Kontot har redan en sanning utanför bokföringen (bank, Skatteverket, reskontra eller beräkning). Ange inget saldo manuellt; signera med en notering om något avviker.',
+      'EXTERNAL_BALANCE_NOT_ALLOWED',
+    )
+  }
+  const bankRefusal = (status.bank as { balance_check_refusal?: BankBalanceCheckRefusal | null } | null)?.balance_check_refusal
+  if (statedOnBank && bankRefusal === 'FOREIGN_CURRENCY_ACCOUNT') {
+    throw new ReconciliationSignoffError(
+      'Kontot förs i en annan valuta än bokföringen, så ett angivet saldo kan inte jämföras med det bokförda. Signera utan saldo, med en notering om något avviker.',
+      'EXTERNAL_BALANCE_NOT_ALLOWED',
+    )
+  }
+
+  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate)
+  let warning = bankBalanceWarning(bankBalance, status.account_number, status.currency)
+
+  if (stated != null) {
+    // The booked side at the end of the date. A bank account's own
+    // ledger_balance is what the books moved in the window, so on a bank
+    // account it is the booked side of the bank balance comparison.
+    const ledger = statedOnBank ? (bankBalance?.booked_balance ?? null) : status.ledger_balance
+    const difference = ledger == null ? null : roundOre(ledger - stated)
+    status.external_balance = stated
+    status.ledger_balance = ledger
     status.difference = difference
     status.unexplained_difference = difference
     status.is_reconciled = difference != null && Math.abs(difference) < 0.005
+    // The statement's balance is the one the bank had none of.
+    if (warning?.code === 'NO_BANK_BALANCE') warning = null
   }
 
   // The sign-off's rule is the explained difference (decision 2026-08-23):
@@ -217,7 +404,7 @@ export async function signOffAccount(
     throw new ReconciliationSignoffError(
       'Kontot har en oförklarad differens. Koppla eller bokför raderna först, eller signera med en notering.',
       'NOT_RECONCILED',
-      { unexplained_difference: unexplained },
+      { unexplained_difference: unexplained, ...(bankBalance ? { bank_balance: bankBalance, warning } : {}) },
     )
   }
 
@@ -238,6 +425,8 @@ export async function signOffAccount(
     is_reconciled: status.is_reconciled,
     forced: !explained,
     previous_through_date: latest?.through_date ?? null,
+    bank_balance: bankBalance,
+    warning,
   }
   if (options.dryRun) return { dry_run: true, would_sign: preview }
 
@@ -277,7 +466,7 @@ export async function signOffAccount(
   } catch (err) {
     log.warn('reconciliation.signed_off emit failed', { companyId, accountKey, error: err instanceof Error ? err.message : String(err) })
   }
-  return { dry_run: false, signoff }
+  return { dry_run: false, signoff, bank_balance: bankBalance, warning }
 }
 
 /**

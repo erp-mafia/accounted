@@ -69,9 +69,9 @@ export const WORKLIST_CATEGORIES = [
    *           approved_at null (ATTESTABLE_SUPPLIER_INVOICE_STATUSES: an
    *           unattested invoice past its due date still waits, crm#1631),
    *           not a credit note (a credit note is a reversal, never a
-   *           payable), in a company that attests at all: never under
-   *           kontantmetoden, which has no attest step
-   *           (companyAttestsSupplierInvoices).
+   *           payable), in a company that attests at all: faktureringsmetoden
+   *           with the attest policy on (companyAttestsSupplierInvoices);
+   *           kontantmetoden and a company without a policy have no attest step.
    * Done:     attested (approved_at set), or the status moves to
    *           paid/partially_paid/credited/….
    */
@@ -626,6 +626,20 @@ export interface WorklistCounts {
    * inbox row links here. Absent from older payloads.
    */
   inboxHref?: string
+  /**
+   * Att bokföra's own figures, where the booking screen is switched on:
+   * every open bank row (open_bank_rows, rows triaged as business but never
+   * booked included) and the receipts the list shows on their bank row.
+   * Hem's Att bokföra row counts with them as the list does. Absent elsewhere
+   * and from older payloads.
+   */
+  toBook?: { bankRows: number; foundPairs: number }
+  /**
+   * True when at least one count could not be read and answered zero
+   * (lib/worklist/categories.ts watchCountFailures): a zero total then does
+   * not mean nothing waits. Absent from older payloads.
+   */
+  incomplete?: boolean
 }
 
 /**

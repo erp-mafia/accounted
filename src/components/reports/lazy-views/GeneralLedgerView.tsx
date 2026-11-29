@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AccountNumber } from '@/components/ui/account-number'
-import { SortableTh } from '@/components/ui/dry-table'
+import { QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { ToolbarSearch } from '@/components/ui/toolbar-search'
 import { MagnifyingGlassIcon } from '@/components/icons'
@@ -130,7 +130,9 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
 
   // Only the request for the current parameters may land: the window changes
   // right after mount (the date-range control resolves its preset, or a
-  // drill-down's window), and the superseded answer is dropped.
+  // drill-down's window), and the superseded answer is dropped. The Excel
+  // file is asked for with the same parameters, so it holds the accounts the
+  // screen shows: a kontoanalys downloads its one account, not the whole ledger.
   const params = new URLSearchParams({ period_id: periodId })
   if (applied.from) params.set('account_from', applied.from)
   if (applied.to) params.set('account_to', applied.to)
@@ -162,7 +164,11 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
     return <ReportErrorCard message={error} onRetry={refetch} />
   }
 
-  if (!data || data.accounts.length === 0) {
+  // An applied account range that holds nothing keeps the range fields on
+  // screen, so it can be changed or cleared; only an unfiltered empty
+  // ledger is the period's empty state.
+  const rangeApplied = applied.from !== '' || applied.to !== ''
+  if (!data || (data.accounts.length === 0 && !rangeApplied)) {
     return (
       <ReportEmptyState
         title="Inga verifikationer i perioden"
@@ -171,9 +177,15 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
     )
   }
 
+  const clearAccountRange = () => {
+    setAccountFrom('')
+    setAccountTo('')
+    setApplied({ from: '', to: '' })
+  }
+
   return (
     <div className="space-y-4">
-      <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/general-ledger/xlsx?${reportQuery(periodId, dateRange, dimensionFilter)}` }]} />
+      <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/general-ledger/xlsx?${params}` }]} />
       {/* Account range filter: flat toolbar on the panel, no box. The labels
           are hidden (field-label) and the placeholders say what the fields are. */}
       <div className="flex flex-wrap items-end gap-3">
@@ -206,12 +218,20 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
         </Button>
       </div>
 
-      {data.period.start && (
+      {data.accounts.length === 0 && (
+        <p className="px-1 py-3 text-[13px] text-muted-foreground">
+          {t('no_accounts_in_range', { range: `${applied.from}-${applied.to}` })}{' '}
+          <button type="button" className={QUIET_LINK_CLASS} onClick={clearAccountRange}>
+            {t('clear_account_range')}
+          </button>
+        </p>
+      )}
+      {data.accounts.length > 0 && data.period.start && (
         <p className="text-sm text-muted-foreground tabular-nums">
           Period {data.period.start} till {data.period.end} · {data.accounts.length} konton
         </p>
       )}
-      {!data.lines_included && (
+      {data.accounts.length > 0 && !data.lines_included && (
         <p className="text-sm text-muted-foreground">
           {t('paged_hint', { count: data.accounts.reduce((sum, a) => sum + a.line_count, 0) })}
         </p>

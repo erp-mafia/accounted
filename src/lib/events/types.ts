@@ -13,6 +13,7 @@ import type {
   SupplierInvoice,
 } from '@/types'
 import type { ReopenedVatPeriod } from '@/lib/vat/filed-periods-reopened'
+import type { QuestionCloseReason } from '@/lib/questions/types'
 
 /**
  * The door a lock date change came through: the settings page ('app'), a
@@ -112,6 +113,12 @@ export type CoreEvent =
   | { type: 'invoice.cancelled'; payload: { invoice: Invoice; userId: string; companyId: string } }
   | { type: 'invoice.paid'; payload: { invoice: Invoice; paymentAmount: number; paymentDate: string; userId: string; companyId: string } }
   | { type: 'credit_note.created'; payload: { creditNote: CreditNote; userId: string; companyId: string } }
+  // "Ångra kreditering" (lib/invoices/uncredit-invoice.ts): the original
+  // back from 'credited', its credit note kept as cancelled. The event log is
+  // the audit trail: who undid it, the storno (null when the credit note's
+  // verifikat was already stornoed or never posted), and on what the person
+  // relied that the credit note never reached the customer.
+  | { type: 'invoice.uncredited'; payload: { invoice: Invoice; creditNoteId: string; reversalEntryId: string | null; deliveryBasis: 'no_delivery' | 'attested_not_delivered'; userId: string; companyId: string } }
   // Recurring invoices: emitted by the daily cron after a schedule spawns
   // an invoice. `autoSent` tells observers whether the email also went out
   // (false means it was created as draft for manual review).
@@ -297,8 +304,8 @@ export type CoreEvent =
   | { type: 'company.accounting_framework_changed'; payload: { companyId: string; userId: string; fiscalPeriodId: string | null; framework: 'k2' | 'k3'; previousFramework: 'k2' | 'k3' | null; cascadedPeriodIds: string[]; k3ToK2: boolean } }
   | { type: 'account.deleted'; payload: { userId: string; deletedAt: string } }
   // MCP telemetry: fired from the MCP dispatcher.
-  // Persisted to event_log (180-day TTL for mcp.*/agent.* rows, vs 30 days for
-  // delivery events) for hot-tool / error-rate / latency analytics.
+  // Persisted to event_log (180-day TTL for mcp.*/agent.* rows, while every
+  // other event type is kept) for hot-tool / error-rate / latency analytics.
   // Intentionally lightweight: no args, no result body, only metadata.
   | { type: 'mcp.tool_called'; payload: {
       tool: string                                  // e.g. 'gnubok_create_invoice'
@@ -496,6 +503,23 @@ export type CoreEvent =
       companyId: string
       userId: string
     }}
+  // The question list (lib/questions): a question filed for a company,
+  // answered, closed without an answer, and opened again by an undo; and a
+  // staged operation linked to a question (prepared). Ids and state only: the
+  // text of a question, its options, its evidence and the text of an answer
+  // never travel on the bus. `status` is the question's status after the
+  // write; `createdAt` is when it was filed and `answeredAt` when it was
+  // answered or closed, as the question records them; `answeredVia` is the
+  // door the answer or the close came through; `operationId` is the pending
+  // operation that was linked. userId is the person behind the write, null
+  // when there is none. Public: listed in the webhook catalogue
+  // (lib/webhooks/public-events.ts), so delivered to webhooks and persisted
+  // to event_log.
+  | { type: 'company_question.filed'; payload: { questionId: string; status: 'open'; createdAt: string; userId: string | null; companyId: string } }
+  | { type: 'company_question.answered'; payload: { questionId: string; status: 'answered'; answeredVia: string | null; answeredAt: string | null; userId: string | null; companyId: string } }
+  | { type: 'company_question.closed'; payload: { questionId: string; status: 'closed'; closeReason: QuestionCloseReason; answeredVia: string | null; answeredAt: string | null; userId: string | null; companyId: string } }
+  | { type: 'company_question.reopened'; payload: { questionId: string; status: 'open'; createdAt: string; userId: string | null; companyId: string } }
+  | { type: 'company_question.prepared'; payload: { questionId: string; operationId: string; userId: string | null; companyId: string } }
   // Agent self-reported feedback (gnubok_feedback tool). The product team
   // queries event_log for `agent.feedback` and routes to a backlog.
   | { type: 'agent.feedback'; payload: {

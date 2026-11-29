@@ -102,6 +102,7 @@ export type BankFileFormatId =
   | 'avanza'
   | 'wise'
   | 'wise_statement'
+  | 'mynt'
   | 'generic_csv'
   | 'camt053'
 

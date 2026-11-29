@@ -53,7 +53,10 @@
  * by default) without its invoice (crm#1146, PH 176). A supplier-invoice file
  * is linked to the verifikat that booked the invoice, which Fortnox names on
  * the invoice (series, number, financial year) and the SIE import preserved
- * as the source ref: the same resolution as a voucher file. That source is
+ * as the source ref: the same resolution as a voucher file. Under
+ * kontantmetoden Fortnox books the invoice only when it is paid, so that
+ * verifikat is its one payment, taken only in a year Fortnox marks CASH and
+ * only once the invoice is paid in full (crm#2112). That source is
  * additive: a refusal on it (scope or licence) is reported in
  * `unreachableSources` and never stops the voucher files.
  *
@@ -75,6 +78,13 @@
  * Fortnox call, and the database keeps one imported copy per invoice.
  * Additive like the supplier-invoice files: a refusal is reported in
  * `unreachableSources` and the other files carry on.
+ *
+ * From Visma the customer invoice copy is the only source (vismaSource):
+ * Visma's own PDF of each invoice the migration imported from that account,
+ * stored the same way. Visma names an invoice's booking voucher by number
+ * alone, without a year or a date, and the migration already weighed that
+ * number against the amount when it linked the invoice: the copy goes on the
+ * verifikat of that link, or on the invoice only.
  *
  * Resumable: one call works through the provider's attachment list (sorted
  * by provider id so the order is stable between calls) until `timeBudgetMs`
@@ -121,6 +131,8 @@ import {
   type FortnoxBookingVoucher,
   type FortnoxFinancialYear,
 } from '@/lib/providers/fortnox/attachments'
+import { VismaApiError, VismaClient } from '@/lib/providers/visma/client'
+import { fetchVismaInvoicePdf } from '@/lib/providers/visma/attachments'
 import { providerRefusalReason, type ProviderRefusalReason } from '@/lib/providers/with-provider-call'
 import {
   uploadDocument,
@@ -143,7 +155,13 @@ import {
   recordImportedInvoiceDelivery,
 } from '@/lib/invoices/invoice-deliveries'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
+import { dbError } from '@/lib/errors/db-error'
+import {
+  checkExecutionBudget,
+  currentExecutionBudget,
+  ExecutionBudgetExceeded,
+  withExecutionDeadline,
+} from '@/lib/http/execution-budget'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
 import { createLogger } from '@/lib/logger'
@@ -243,7 +261,9 @@ export interface ImportDocumentsOptions {
    * Also stop the sweep at this moment (on `now`'s clock), whichever comes
    * first. The server's continuation (document-import-continuation.ts) sweeps
    * until its function's deadline instead of 30 s: a large Fortnox listing
-   * alone takes about two minutes, paid again by every slice (crm#1581).
+   * alone takes about two minutes, paid again by every slice (crm#1581). The
+   * listing's supplier-invoice index gets half the time left to it at most
+   * (SUPPLIER_INVOICE_INDEX_MAX_MS).
    */
   sweepDeadline?: number
   /** A server continuation re-checks the run and connection between files. */
@@ -253,6 +273,16 @@ export interface ImportDocumentsOptions {
 }
 
 export const DEFAULT_IMPORT_DOCUMENTS_TIME_BUDGET_MS = 30_000
+
+/**
+ * The longest a call reads Fortnox's supplier-invoice list as its index of
+ * booking vouchers; with a sweep deadline, also no more than half the time
+ * left to it. Every slice reads the list again. Without it each invoice is
+ * asked on its own detail form, as when the list times out (crm#1642), so its
+ * files still link. One company's list outlasted the server's whole slice on
+ * most tries (2026-11-22), so the slice ended in its listing.
+ */
+const SUPPLIER_INVOICE_INDEX_MAX_MS = 60_000
 
 export interface ImportDocumentsResult {
   provider: string
@@ -313,7 +343,7 @@ export type UnmatchedReason =
   | UnresolvedRefReason
 
 /**
- * Customer invoice copies (Fortnox's PDF of each imported invoice). Each one
+ * Customer invoice copies (Fortnox's or Visma's PDF of each imported invoice). Each one
  * is also in the general counts: linked and invoiceOnly in `linked`, skipped,
  * locked and failed in theirs.
  */
@@ -377,15 +407,17 @@ interface ProviderAttachment {
   ref: AttachmentRef | null
   /** The ref needs one more provider read (resolveRef) before it is known. */
   refPending?: boolean
-  /** A migrated customer invoice whose own PDF the sweep archives (Fortnox). */
+  /** A migrated customer invoice whose own PDF the sweep archives (Fortnox, Visma). */
   customerInvoice?: CustomerInvoiceCopy
 }
 
-/** A customer invoice the migration imported from Fortnox. */
+/** A customer invoice the migration imported from Fortnox or Visma. */
 interface CustomerInvoiceCopy {
   invoiceId: string
-  /** Fortnox's DocumentNumber: the preview's key and the printed number. */
+  /** The printed invoice number. From Fortnox also the preview's key (DocumentNumber). */
   documentNumber: string
+  /** The provider's own key for the invoice when it is not the printed number: Visma's invoice Id. */
+  providerInvoiceId?: string
   /** The registration verifikat the migration linked, when it did. */
   journalEntryId: string | null
   /** The invoice already holds its imported copy: skipped before any call. */
@@ -413,6 +445,16 @@ interface ProviderAttachmentSource {
   resolveRef?(attachment: ProviderAttachment): Promise<AttachmentRef | null>
 }
 
+/** Visma refuses the register (403): the connection lacks the right, asking again does not help. */
+function vismaRefusedRegister(error: unknown): boolean {
+  return error instanceof VismaApiError && error.statusCode === 403
+}
+
+/** The provider refuses the customer invoice register, not one invoice. */
+function customerInvoiceRegisterRefused(error: unknown): boolean {
+  return isFortnoxPermissionError(error) || vismaRefusedRegister(error)
+}
+
 function unreachableFrom(
   scope: FortnoxDocumentScope,
   error: unknown,
@@ -421,7 +463,11 @@ function unreachableFrom(
   return {
     source,
     scope,
-    reason: isFortnoxPermissionError(error) ? providerRefusalReason(error) : 'error',
+    reason: isFortnoxPermissionError(error)
+      ? providerRefusalReason(error)
+      : vismaRefusedRegister(error)
+        ? 'permission'
+        : 'error',
     providerMessage: fortnoxErrorMessage(error),
   }
 }
@@ -557,6 +603,110 @@ function importedCopyReference(copy: CustomerInvoiceCopy): string {
   return `invoice:${copy.documentNumber}:${copy.invoiceId}`
 }
 
+/**
+ * One attachment per customer invoice this connection's migration imported:
+ * the invoice's own PDF. Read from the migration's source records, so a
+ * native invoice, or one from another connection, is never touched. Read from
+ * the database alone; the invoices that already hold their imported copy are
+ * marked so the sweep skips them without a provider call.
+ *
+ * Fortnox keys an invoice by its DocumentNumber, the printed number. Visma
+ * keys it by its invoice Id: the printed number is read from the invoice, and
+ * the Id is kept as the key the PDF is fetched by.
+ */
+async function importedCustomerInvoiceCopies(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: 'fortnox' | 'visma',
+  accountKey: string,
+): Promise<ProviderAttachment[]> {
+  const sourceRecords = await fetchAllRows<{ id: string; source_id: string; target_id: string }>(
+    ({ from, to }) =>
+      supabase
+        .from('migration_source_records')
+        .select('id, source_id, target_id')
+        .eq('company_id', companyId)
+        .eq('provider', provider)
+        .eq('account_key', accountKey)
+        .eq('resource', 'salesInvoices')
+        .order('id', { ascending: true })
+        .range(from, to),
+  )
+  if (sourceRecords.length === 0) return []
+
+  const sourceIdByInvoice = new Map(sourceRecords.map((record) => [record.target_id, String(record.source_id).trim()]))
+  const invoiceIds = [...sourceIdByInvoice.keys()]
+  type ImportedInvoice = { id: string; status: string | null; journal_entry_id: string | null; invoice_number: string | null }
+  const invoices: ImportedInvoice[] = []
+  for (let index = 0; index < invoiceIds.length; index += INVOICE_ID_CHUNK) {
+    const chunk = invoiceIds.slice(index, index + INVOICE_ID_CHUNK)
+    invoices.push(
+      ...(await fetchAllRows<ImportedInvoice>(({ from, to }) =>
+        supabase
+          .from('invoices')
+          .select('id, status, journal_entry_id, invoice_number')
+          .eq('company_id', companyId)
+          .in('id', chunk)
+          .order('id', { ascending: true })
+          .range(from, to),
+      )),
+    )
+  }
+  const archived = await fetchInvoicesWithImportedCopy(companyId)
+
+  const attachments: ProviderAttachment[] = []
+  for (const invoice of invoices) {
+    if (invoice.status && NEVER_ISSUED_INVOICE_STATUSES.has(invoice.status)) continue
+    const sourceId = sourceIdByInvoice.get(invoice.id) ?? ''
+    const documentNumber = provider === 'fortnox' ? sourceId : String(invoice.invoice_number ?? '').trim()
+    if (provider === 'fortnox' ? !/^\d+$/.test(documentNumber) : !documentNumber || !sourceId) continue
+    attachments.push({
+      id: `${CUSTOMER_INVOICE_ATTACHMENT_PREFIX}${documentNumber}`,
+      fileName: `Faktura ${documentNumber}.pdf`,
+      fileNameIsBaseName: false,
+      declaredContentType: 'application/pdf',
+      ref: null,
+      customerInvoice: {
+        invoiceId: invoice.id,
+        documentNumber,
+        ...(provider === 'visma' ? { providerInvoiceId: sourceId } : {}),
+        journalEntryId: invoice.journal_entry_id,
+        archived: archived.has(invoice.id),
+      },
+    })
+  }
+  return attachments
+}
+
+/**
+ * Visma: the customer invoices' own PDFs and nothing else. No resolveRef:
+ * the copy goes on the verifikat the migration linked the invoice to, or on
+ * the invoice only (the header above). A failed listing is a database read
+ * and fails the call, which is retried as a whole.
+ */
+function vismaSource(
+  client: VismaClient,
+  accessToken: () => string,
+  supabase: SupabaseClient,
+  companyId: string,
+  /** The migration's account key for this connection (migration_source_records.account_key). */
+  accountKey: string,
+): ProviderAttachmentSource {
+  return {
+    async list() {
+      return {
+        attachments: await importedCustomerInvoiceCopies(supabase, companyId, 'visma', accountKey),
+        unreachable: [],
+      }
+    },
+    async download(attachment) {
+      const invoiceId = attachment.customerInvoice?.providerInvoiceId
+      if (!invoiceId) throw new Error('VISMA_ATTACHMENT_NOT_A_CUSTOMER_INVOICE')
+      return fetchVismaInvoicePdf(client, accessToken(), invoiceId)
+    },
+  }
+}
+
 function fortnoxSource(
   client: FortnoxClient,
   accessToken: () => string,
@@ -564,9 +714,13 @@ function fortnoxSource(
   companyId: string,
   /** The migration's account key for this connection (migration_source_records.account_key). */
   accountKey: string,
+  /** How long the supplier-invoice index may be read from now (SUPPLIER_INVOICE_INDEX_MAX_MS). */
+  indexBudgetMs: () => number,
 ): ProviderAttachmentSource {
   // Read by resolveRef on later attachments of the same call.
   let financialYearById = new Map<number, FortnoxFinancialYear>()
+  /** Fortnox's kontantmetod years: a supplier invoice's payment there booked it. */
+  let cashYearIds = new Set<number>()
 
   /**
    * The register's list form, read as an index of booking vouchers, or null
@@ -578,13 +732,22 @@ function fortnoxSource(
    * register's list timed out on 3 of 65 slices over three runs, and each
    * such slice ended its run with its supplier-invoice files unreached
    * (crm#1642). A refusal still propagates: the detail form would be refused
-   * the same way, and the caller names the scope.
+   * the same way, and the caller names the scope. So does the end of the
+   * slice's own time; a list that outlasts its share (indexBudgetMs) is
+   * given up on like one that timed out.
    */
   const supplierInvoiceBookingIndex = async () => {
+    const shareEnd = Date.now() + indexBudgetMs()
+    const sliceEnd = currentExecutionBudget()?.deadline ?? Infinity
     try {
-      return await fetchFortnoxSupplierInvoiceBookings(client, accessToken())
+      return await withExecutionDeadline(shareEnd, 'fortnox-supplier-invoice-index', () =>
+        fetchFortnoxSupplierInvoiceBookings(client, accessToken()),
+      )
     } catch (error) {
-      if (isFortnoxPermissionError(error) || error instanceof ExecutionBudgetExceeded) throw error
+      if (isFortnoxPermissionError(error)) throw error
+      // Cut where the slice itself ends: the slice's time, not the list's share.
+      if (error instanceof ExecutionBudgetExceeded && sliceEnd <= shareEnd) throw error
+      checkExecutionBudget()
       log.warn('fortnox supplier-invoice list not read: each file asks its invoice instead', {
         providerStatus: error instanceof FortnoxApiError ? error.statusCode : undefined,
         providerMessage: fortnoxErrorMessage(error),
@@ -598,7 +761,10 @@ function fortnoxSource(
    * Files on supplier invoices, linked through each invoice's booking
    * voucher. Additive to the voucher files: any refusal or failure here is
    * reported and the voucher files carry on, because this source must never
-   * take away what the voucher sweep already delivers.
+   * take away what the voucher sweep already delivers. The end of the
+   * slice's time is neither: it ends the slice, as in the voucher listing.
+   * Reported as an unreachable source, it let the sweep start past the hard
+   * stop, which cut the first file and counted it failed (2026-11-22).
    */
   const supplierInvoiceAttachments = async (
     voucherFileKeys: Set<string>,
@@ -637,6 +803,7 @@ function fortnoxSource(
       }
       return { attachments, unreachable: [] }
     } catch (error) {
+      if (error instanceof ExecutionBudgetExceeded) throw error
       log.error('fortnox supplier-invoice files not listed', error as Error, {
         scope,
         providerStatus: error instanceof FortnoxApiError ? error.statusCode : undefined,
@@ -647,71 +814,13 @@ function fortnoxSource(
   }
 
   /**
-   * One attachment per customer invoice this Fortnox account's migration
-   * imported: the invoice's own PDF. Read from the migration's source records,
-   * so a native invoice, or one from another connection, is never touched.
-   * Read from the database alone; the invoices that already hold their
-   * imported copy are marked so the sweep skips them without a Fortnox call.
-   * Additive like the supplier-invoice files: a failure is reported and the
-   * other files carry on.
+   * The customer invoices this Fortnox account's migration imported
+   * (importedCustomerInvoiceCopies). Additive like the supplier-invoice
+   * files: a failure is reported and the other files carry on.
    */
   const customerInvoiceAttachments = async (): Promise<ProviderAttachmentListing> => {
     try {
-      const sourceRecords = await fetchAllRows<{ id: string; source_id: string; target_id: string }>(
-        ({ from, to }) =>
-          supabase
-            .from('migration_source_records')
-            .select('id, source_id, target_id')
-            .eq('company_id', companyId)
-            .eq('provider', 'fortnox')
-            .eq('account_key', accountKey)
-            .eq('resource', 'salesInvoices')
-            .order('id', { ascending: true })
-            .range(from, to),
-      )
-      if (sourceRecords.length === 0) return { attachments: [], unreachable: [] }
-
-      const documentNumberByInvoice = new Map(
-        sourceRecords.map((record) => [record.target_id, String(record.source_id).trim()]),
-      )
-      const invoiceIds = [...documentNumberByInvoice.keys()]
-      const invoices: { id: string; status: string | null; journal_entry_id: string | null }[] = []
-      for (let index = 0; index < invoiceIds.length; index += INVOICE_ID_CHUNK) {
-        const chunk = invoiceIds.slice(index, index + INVOICE_ID_CHUNK)
-        invoices.push(
-          ...(await fetchAllRows<{ id: string; status: string | null; journal_entry_id: string | null }>(
-            ({ from, to }) =>
-              supabase
-                .from('invoices')
-                .select('id, status, journal_entry_id')
-                .eq('company_id', companyId)
-                .in('id', chunk)
-                .order('id', { ascending: true })
-                .range(from, to),
-          )),
-        )
-      }
-      const archived = await fetchInvoicesWithImportedCopy(companyId)
-
-      const attachments: ProviderAttachment[] = []
-      for (const invoice of invoices) {
-        if (invoice.status && NEVER_ISSUED_INVOICE_STATUSES.has(invoice.status)) continue
-        const documentNumber = documentNumberByInvoice.get(invoice.id) ?? ''
-        if (!/^\d+$/.test(documentNumber)) continue
-        attachments.push({
-          id: `${CUSTOMER_INVOICE_ATTACHMENT_PREFIX}${documentNumber}`,
-          fileName: `Faktura ${documentNumber}.pdf`,
-          fileNameIsBaseName: false,
-          declaredContentType: 'application/pdf',
-          ref: null,
-          customerInvoice: {
-            invoiceId: invoice.id,
-            documentNumber,
-            journalEntryId: invoice.journal_entry_id,
-            archived: archived.has(invoice.id),
-          },
-        })
-      }
+      const attachments = await importedCustomerInvoiceCopies(supabase, companyId, 'fortnox', accountKey)
       return { attachments, unreachable: [] }
     } catch (error) {
       if (error instanceof ExecutionBudgetExceeded) throw error
@@ -735,6 +844,7 @@ function fortnoxSource(
           financialYears.map((year) => year.id),
         )
         financialYearById = new Map(financialYears.map((year) => [year.id, year]))
+        cashYearIds = new Set(financialYears.filter((year) => year.accountingMethod === 'CASH').map((year) => year.id))
 
         voucherAttachments = connections.map((connection): ProviderAttachment => {
           voucherFileKeys.add(fortnoxFileVoucherKey(connection.fileId, connection))
@@ -788,9 +898,54 @@ function fortnoxSource(
         client,
         accessToken(),
         attachment.supplierInvoiceNumber,
+        cashYearIds,
       )
       return voucher ? fortnoxRef(voucher, financialYearById) : null
     },
+  }
+}
+
+/** One page of the existing-attachments read: what one PostgREST response carries. */
+const EXISTING_ATTACHMENTS_PAGE = 1000
+
+interface ExistingAttachmentRow {
+  id: string
+  sha256_hash: string
+  journal_entry_id: string | null
+  upload_source: string | null
+}
+
+/**
+ * Every document_attachments row of the company, in id order, for the dedup
+ * sets each slice builds. Keyset pages: each page is the next thousand ids
+ * after the last one read, a range of idx_document_attachments_company_id_id.
+ * The offset pages this replaces made every page fetch and sort all of the
+ * company's rows again (27 pages of 26 000 rows in 7 300 heap blocks for the
+ * largest archive), and a page that met a cold cache passed the 8 s
+ * statement timeout at the start of every slice. The order is the same total
+ * id order, so the rows are the same rows.
+ */
+async function fetchExistingAttachments(supabase: SupabaseClient, companyId: string): Promise<ExistingAttachmentRow[]> {
+  const rows: ExistingAttachmentRow[] = []
+  let after: string | null = null
+  while (true) {
+    let query = supabase
+      .from('document_attachments')
+      .select('id, sha256_hash, journal_entry_id, upload_source')
+      .eq('company_id', companyId)
+    if (after !== null) query = query.gt('id', after)
+    const { data, error } = await query.order('id', { ascending: true }).limit(EXISTING_ATTACHMENTS_PAGE)
+    // dbError keeps the SQLSTATE, as fetchAllRows does: a statement timeout
+    // stays a 57014 for the continuation's retry.
+    if (error) throw dbError(error, null)
+    const page = (data ?? []) as ExistingAttachmentRow[]
+    rows.push(...page)
+    if (page.length < EXISTING_ATTACHMENTS_PAGE) return rows
+    const last = page[page.length - 1].id
+    // A full page that does not move past the last id would ask for the same
+    // page for ever.
+    if (!last || last === after) throw new Error('existing attachments: a full page gave no id to continue after')
+    after = last
   }
 }
 
@@ -841,7 +996,7 @@ export async function importProviderDocuments(
     failed: 0,
     refused: 0,
   }
-  if (provider === 'fortnox') result.customerInvoicePdfs = copyCounts
+  if (provider === 'fortnox' || provider === 'visma') result.customerInvoicePdfs = copyCounts
 
   // Unsupported providers are a no-op rather than an error
   // so a mixed-provider caller can invoke this unconditionally. The migration
@@ -858,16 +1013,33 @@ export async function importProviderDocuments(
   // The account key the migration recorded its source records under: the
   // connection's organisation number, else the provider's company id (as the
   // migration job worker derives it).
-  const fortnoxAccountKey =
+  const migrationAccountKey =
     String(resolved.consent.org_number ?? '').replace(/[^a-z0-9]/gi, '') || resolved.providerCompanyId || ''
   const fortnox =
     provider === 'fortnox'
-      ? fortnoxSource(new FortnoxClient(), () => resolved.accessToken, supabase, companyId, fortnoxAccountKey)
+      ? fortnoxSource(
+          new FortnoxClient(),
+          () => resolved.accessToken,
+          supabase,
+          companyId,
+          migrationAccountKey,
+          () =>
+            sweepDeadline === undefined
+              ? SUPPLIER_INVOICE_INDEX_MAX_MS
+              : Math.min(SUPPLIER_INVOICE_INDEX_MAX_MS, (sweepDeadline - now()) / 2),
+        )
+      : null
+  // Like Fortnox's, Visma's source reads the token on every request.
+  const visma =
+    provider === 'visma'
+      ? vismaSource(new VismaClient(), () => resolved.accessToken, supabase, companyId, migrationAccountKey)
       : null
   const source = (): ProviderAttachmentSource =>
     provider === 'bokio'
       ? bokioSource(bokioClient as BokioClient, resolved)
-      : (fortnox as ProviderAttachmentSource)
+      : provider === 'visma'
+        ? (visma as ProviderAttachmentSource)
+        : (fortnox as ProviderAttachmentSource)
 
   // The token a refresh after a Fortnox 401 handed out. A 401 on that very
   // token means the grant itself is gone, not that the token aged out.
@@ -884,6 +1056,9 @@ export async function importProviderDocuments(
     error instanceof ProviderConnectionRefusedError || (refreshFailure !== undefined && error === refreshFailure)
   const refusal = (error: unknown): ProviderConnectionRefusedError | null => {
     if (provider === 'fortnox' && error instanceof FortnoxApiError && error.statusCode === 401) {
+      return new ProviderConnectionRefusedError(provider, 'PROVIDER_AUTH_EXPIRED', 401)
+    }
+    if (provider === 'visma' && error instanceof VismaApiError && error.statusCode === 401) {
       return new ProviderConnectionRefusedError(provider, 'PROVIDER_AUTH_EXPIRED', 401)
     }
     // Bokio tokens never expire and cannot be refreshed: a refusal is final.
@@ -910,7 +1085,7 @@ export async function importProviderDocuments(
     } catch (error) {
       const refused = refusal(error)
       if (!refused) throw error
-      if (provider !== 'fortnox' || tokenFromRefresh === resolved.accessToken) throw refused
+      if ((provider !== 'fortnox' && provider !== 'visma') || tokenFromRefresh === resolved.accessToken) throw refused
       try {
         resolved = await resolveConsent(companyId, consentId, { rejectedAccessToken: resolved.accessToken })
       } catch (refreshError) {
@@ -931,22 +1106,7 @@ export async function importProviderDocuments(
     withUnauthorizedRefresh(() => source().list()),
     fetchFiscalPeriods(supabase, companyId),
     fetchSourceRefVouchers(supabase, companyId),
-    // A stable `.order('id')` is required: fetchAllRows pages with `.range()`,
-    // and PostgREST paging without a deterministic order can skip or repeat
-    // rows once a table exceeds one page, which would defeat the hash dedup.
-    fetchAllRows<{
-      id: string
-      sha256_hash: string
-      journal_entry_id: string | null
-      upload_source: string | null
-    }>(({ from, to }) =>
-      supabase
-        .from('document_attachments')
-        .select('id, sha256_hash, journal_entry_id, upload_source')
-        .eq('company_id', companyId)
-        .order('id', { ascending: true })
-        .range(from, to),
-    ),
+    fetchExistingAttachments(supabase, companyId),
   ])
 
   // Stable order across calls: a provider may page its listing differently
@@ -1073,7 +1233,7 @@ export async function importProviderDocuments(
     }
   }
 
-  // ── Customer invoice copies (Fortnox) ──
+  // ── Customer invoice copies (Fortnox, Visma) ──
   // Live migrated verifikat: the only ones an invoice's own link may hand its
   // copy to (isLiveCopy: never a reversed copy left by an SIE re-sync).
   const liveEntryIds = new Set(vouchers.filter(isLiveCopy).map((voucher) => voucher.id))
@@ -1085,8 +1245,10 @@ export async function importProviderDocuments(
     if (customerInvoiceCopiesRefused) return
     customerInvoiceCopiesRefused = true
     result.unreachableSources.push(unreachableFrom('invoice', error, 'customer_invoice_files'))
-    log.warn('fortnox refused customer invoice copies', {
-      providerStatus: error instanceof FortnoxApiError ? error.statusCode : undefined,
+    log.warn('provider refused customer invoice copies', {
+      provider,
+      providerStatus:
+        error instanceof FortnoxApiError || error instanceof VismaApiError ? error.statusCode : undefined,
       providerMessage: fortnoxErrorMessage(error),
     })
   }
@@ -1095,11 +1257,11 @@ export async function importProviderDocuments(
   // the ones an earlier run was told about are counted without a call, the
   // ones this call is told about are kept for the next run. Best effort both
   // ways: without the memory every copy is simply asked, as before.
-  const copyRefusalScope = { companyId, userId, accountKey: fortnoxAccountKey }
+  const copyRefusalScope = { companyId, userId, accountKey: migrationAccountKey }
   let knownCopyRefusals = new Map<string, CopyRefusal>()
   if (provider === 'fortnox' && attachments.some((a) => a.customerInvoice && !a.customerInvoice.archived)) {
     try {
-      knownCopyRefusals = await readCopyRefusals(supabase, companyId, fortnoxAccountKey, now())
+      knownCopyRefusals = await readCopyRefusals(supabase, companyId, migrationAccountKey, now())
     } catch (error) {
       log.warn('customer invoice copy refusals not read: every copy is asked', {
         reason: error instanceof Error ? error.message : 'unknown',
@@ -1252,6 +1414,10 @@ export async function importProviderDocuments(
     let invoiceOnlyReason: InvoiceOnlyReason | null = null
     if (copy.journalEntryId && liveEntryIds.has(copy.journalEntryId)) {
       journalEntryId = copy.journalEntryId
+    } else if (!source().resolveRef) {
+      // The provider names no verifikat the import may trust on its own
+      // (Visma): without the migration's link the copy goes on the invoice.
+      invoiceOnlyReason = 'no_voucher_ref'
     } else {
       // The dry run spends no provider calls past the listing.
       if (dryRun) return
@@ -1261,7 +1427,7 @@ export async function importProviderDocuments(
       } catch (error) {
         if (cut(error)) return 'cut'
         if (stopsTheSweep(error)) throw error
-        if (isFortnoxPermissionError(error)) {
+        if (customerInvoiceRegisterRefused(error)) {
           refuseCustomerInvoiceCopies(error)
           return
         }
@@ -1340,7 +1506,7 @@ export async function importProviderDocuments(
         companyId,
         userId,
         invoiceId: copy.invoiceId,
-        provider: 'fortnox',
+        provider,
         providerMessageId: importedCopyReference(copy),
         documentId,
       })
@@ -1387,7 +1553,7 @@ export async function importProviderDocuments(
       if (unheldCopyId) await discardUnheldCopy(unheldCopyId)
       if (cut(error)) return 'cut'
       if (stopsTheSweep(error)) throw error
-      if (isFortnoxPermissionError(error)) {
+      if (customerInvoiceRegisterRefused(error)) {
         refuseCustomerInvoiceCopies(error)
         return
       }
@@ -1398,6 +1564,9 @@ export async function importProviderDocuments(
   // The listing above is paid again by every slice; it must not eat the
   // slice itself (or cut the in-memory dry run short).
   const sweepStartedAt = now()
+  // The listing ran up to the sweep deadline: the first file gets only the
+  // time to the hard stop, no sweep of its own.
+  const sweepStartedLate = sweepDeadline !== undefined && sweepStartedAt >= sweepDeadline
 
   for (let index = startIndex; index < attachments.length; index++) {
     if (shouldContinue && !(await shouldContinue())) {
@@ -1423,9 +1592,14 @@ export async function importProviderDocuments(
     // it, so the next slice retries it with a full budget. A file that a fresh
     // slice could not finish either is counted failed and passed, as before,
     // so one slow file never holds the run (the server refuses a slice that
-    // does not advance).
+    // does not advance). Not one whose slice began past its sweep deadline:
+    // it never had a sweep to fail in, so the slice ends out of time and the
+    // file stays next in line. Counting it failed skipped 11 receipts on
+    // 2026-11-22, one per slice whose listing had eaten the slice.
     const cutInFlight = (error: unknown): boolean => {
-      if (!(error instanceof ExecutionBudgetExceeded) || index === startIndex) return false
+      if (!(error instanceof ExecutionBudgetExceeded)) return false
+      if (index === startIndex && sweepStartedLate) throw error
+      if (index === startIndex) return false
       result.scanned--
       result.partial = true
       result.nextCursor = attachments[index - 1].id

@@ -93,6 +93,33 @@ export interface BookingWhyData {
   /** Null when the receipts could not be read: unknown, not "none". */
   decisions: BookingWhyDecisions | null
   people: Record<string, BookingWhyPerson>
+  /**
+   * The counterpart rule the latest decision's chosen suggestion came from,
+   * while the rule exists. Absent or null: no rule to name.
+   */
+  rule?: BookingWhyRule | null
+  /**
+   * The other verifikat the request that committed this one committed, read
+   * by the request's trace id on their audit rows. Absent or null: none
+   * recorded, or not readable.
+   */
+  same_request?: BookingWhySameRequest | null
+}
+
+export interface BookingWhyRule {
+  id: string
+  /** The counterparty as the Regler page names it. */
+  name: string
+}
+
+/** At most this many of the request's other verifikat are named; the rest are counted. */
+export const MAX_SAME_REQUEST_VOUCHERS = 10
+
+export interface BookingWhySameRequest {
+  /** Their voucher references, at most MAX_SAME_REQUEST_VOUCHERS. */
+  vouchers: string[]
+  /** How many other verifikat the request committed. */
+  total: number
 }
 
 export interface BookingWhyOptions {
@@ -106,7 +133,18 @@ export interface BookingWhyOptions {
 
 export type EvidenceLevel = 'exact' | 'strong' | 'likely' | 'your_choice'
 
-export type BookingWhyRowId = 'decision' | 'proposal' | 'reason' | 'grounds' | 'changes' | 'checks' | 'review' | 'policy' | 'more'
+export type BookingWhyRowId =
+  | 'decision'
+  | 'proposal'
+  | 'rule'
+  | 'reason'
+  | 'grounds'
+  | 'changes'
+  | 'checks'
+  | 'review'
+  | 'policy'
+  | 'more'
+  | 'same_request'
 
 export interface BookingWhyRow {
   id: BookingWhyRowId
@@ -114,6 +152,8 @@ export interface BookingWhyRow {
   value: string
   /** A list under the value (the other decisions, one line each). */
   items?: string[]
+  /** Where the value leads (the rule's page). */
+  href?: string
 }
 
 export interface BookingWhyView {
@@ -282,7 +322,7 @@ function summaryText(how: How, who: Who, whoText: string, r: ReceiptLike | null,
 
 // ── Grounds ─────────────────────────────────────────────────────────
 
-const LIKELY_SOURCES = new Set<string>(['assistant', 'extraction', 'catalog', 'recent', 'clearing'])
+const LIKELY_SOURCES = new Set<string>(['assistant', 'extraction', 'catalog', 'recent', 'clearing', 'precedent'])
 
 /**
  * The grounds of a decision as an evidence level, from what the receipt
@@ -293,7 +333,8 @@ const LIKELY_SOURCES = new Set<string>(['assistant', 'extraction', 'catalog', 'r
  *     review), or the counterpart's history was settled (band 'direct');
  *   - likely: a reading or a guess (the assistant, a document reading, a
  *     catalog keyword, a template used lately, the till's record of money
- *     already booked on a clearing account), or a band of 'review';
+ *     already booked on a clearing account, the company's own earlier
+ *     booking of the counterparty), or a band of 'review';
  *   - exact: reserved for an exact match such as an OCR reference. No booking
  *     door records one as a suggestion yet, so nothing returns it today.
  * Null when the receipt cannot tell: an agent's own choice, or counterpart
@@ -326,7 +367,7 @@ const VIA_KEYS: Record<string, string> = {
   migration: 'via_import',
 }
 
-const KNOWN_SOURCES = new Set<string>(['rule', 'counterparty_template', 'assistant', 'catalog', 'recent', 'extraction', 'clearing'])
+const KNOWN_SOURCES = new Set<string>(['rule', 'counterparty_template', 'assistant', 'catalog', 'recent', 'extraction', 'clearing', 'precedent'])
 
 /** InboxFields keys (inbox-classify.ts) a receipt can name as changed. */
 const KNOWN_FIELDS = new Set<string>([
@@ -449,6 +490,15 @@ function moreRow(d: BookingWhyDecisions, data: BookingWhyData, o: BookingWhyOpti
   return { id: 'more', label: o.t('row_more'), value: o.t('more_value', { count: d.total }), items }
 }
 
+/** What else the request that committed the verifikat committed: the vouchers named, the rest counted. */
+function sameRequestRow(same: BookingWhySameRequest | null | undefined, o: BookingWhyOptions): BookingWhyRow | null {
+  if (!same || same.total <= 0) return null
+  const items = same.vouchers.slice(0, MAX_SAME_REQUEST_VOUCHERS)
+  const rest = same.total - items.length
+  if (rest > 0) items.push(o.t('more_rest', { count: rest }))
+  return { id: 'same_request', label: o.t('row_same_request'), value: o.t('same_request_value', { count: same.total }), items }
+}
+
 /** Whether the review was shown, as recorded; nothing when the door did not say. */
 function reviewRow(r: ReceiptLike, o: BookingWhyOptions): string | null {
   if (r.review_shown === false) return o.t('review_skipped')
@@ -484,6 +534,7 @@ export function bookingWhy(data: BookingWhyData, o: BookingWhyOptions): BookingW
   push('decision', upperFirst([whoText, viaText(who, r?.decided_by.commit_method ?? entry.commit_method, o, how, r), when].filter(Boolean).join(' · ')))
   if (r) {
     push('proposal', proposalRow(r, data, o))
+    if (data.rule) rows.push({ id: 'rule', label: o.t('row_rule'), value: data.rule.name, href: `/rules/${data.rule.id}` })
     // The agent's own words, as recorded: shown as given, never paraphrased.
     push('reason', text(r.agent_reason))
     push('grounds', groundsRow(r, o))
@@ -494,6 +545,8 @@ export function bookingWhy(data: BookingWhyData, o: BookingWhyOptions): BookingW
     const more = data.decisions ? moreRow(data.decisions, data, o) : null
     if (more) rows.push(more)
   }
+  const same = sameRequestRow(data.same_request, o)
+  if (same) rows.push(same)
 
   return { summary: { text: upperFirst(summaryText(how, who, whoText, r, data, o)), when }, rows }
 }

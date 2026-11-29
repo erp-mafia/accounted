@@ -1,10 +1,12 @@
 'use client'
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import dynamic from 'next/dynamic'
+import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { ArrowTopRightOnSquareIcon } from '@/components/icons'
+import { ArrowTopRightOnSquareIcon, ArrowUpTrayIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { useToast } from '@/components/ui/use-toast'
@@ -13,10 +15,12 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { cn } from '@/lib/utils'
-import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
+import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_HREF, INKORG_VIEW_QUERY } from '@/lib/inkorg/flag'
+import { TO_BOOK_PATH, TO_BOOK_RETURN_PARAM, toBookReturnPath } from '@/lib/bookkeeping/to-book'
+import { useClaimNavRow } from '@/components/dashboard/nav-row-claim'
 import { ALL_STARTABLE, offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
-import { companionOf, doorOf, doorsInUse, needCount, parseViewKey, queueFor, recentlyRoutedAway, viewKey, type InkorgItem, type InkorgView } from '@/lib/inkorg/items'
+import { companionOf, doorsInUse, mailProviderOf, needCount, parseViewKey, queueFor, recentlyRoutedAway, viewKey, type InkorgItem, type InkorgView } from '@/lib/inkorg/items'
 import {
   dragCarriesFiles,
   keepAttachedInPlace,
@@ -27,8 +31,8 @@ import {
   splitMissing,
   type AttachedHere,
 } from '@/lib/inkorg/missing'
+import { pageDropUploads, splitPageDrop } from '@/lib/inkorg/page-drop'
 import { portalRows, purchasesAtPortal } from '@/lib/inkorg/portals'
-import { AddMailboxDialog } from './AddMailboxDialog'
 import { useDoorName } from './door-icon'
 import { InkorgFocus, type FocusMotion } from './InkorgFocus'
 import { InkorgList } from './InkorgList'
@@ -44,7 +48,7 @@ import { FocusStage, type FinePrintOpen } from './FocusStage'
 import { FetchWithAiButton } from './FetchWithAiButton'
 import { followCompanion } from './follow-companion'
 import { WORK_AREA_CLASS } from './frame'
-import { UploadButton } from './UploadButton'
+import { UploadButton, useInboxUpload } from './UploadButton'
 import { useAttachUnderlag } from './use-attach-underlag'
 import { PayInBankDialog, type PayInBankTarget } from './PayInBankDialog'
 import { useInkorgData } from './use-inkorg-data'
@@ -61,6 +65,9 @@ import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+
+/** The mailbox dialog, loaded when it is first opened: the page's first view does not render it. */
+const AddMailboxDialog = dynamic(() => import('./AddMailboxDialog').then((mod) => mod.AddMailboxDialog), { ssr: false })
 
 /** How long "Klart" stays on a finished item when it did not leave the queue after all. */
 const DONE_MARK_MS = 600
@@ -129,6 +136,7 @@ export function InkorgPage({
 
 function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartable; ownerAccount: string | null }) {
   const t = useTranslations('inkorg')
+  const tToBook = useTranslations('to_book_list')
   const locale = useLocale()
   const searchParams = useSearchParams()
   const { toast } = useToast()
@@ -137,15 +145,17 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   // A viewer reads the portals but adds and changes none: useCanWrite's rule, which the
   // routes and RLS enforce. Outside a provider (the sandbox) the server still decides.
   const canWrite = !companyContext || (companyContext.role !== null && companyContext.role !== 'viewer')
-  const { items, itemsState, purchases, purchasesState, refresh } = useInkorgData(companyId)
+  const { items, doorsUsed, mailProvider: listedMailProvider, itemsState, purchases, purchasesState, refresh } = useInkorgData(companyId)
 
-  const [view, setView] = useState<InkorgView>(() => parseViewKey(searchParams.get('view')))
+  const [view, setView] = useState<InkorgView>(() => parseViewKey(searchParams.get(INKORG_VIEW_QUERY)))
   const [focusId, setFocusId] = useState<string | null>(null)
   const [motionState, setMotionState] = useState<FocusMotion>({ direction: 0, completed: false })
   const [revision, setRevision] = useState(0)
   const [finishingId, setFinishingId] = useState<string | null>(null)
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
+  // The dialog's code loads the first time it is opened, then stays mounted.
+  const [addLoaded, setAddLoaded] = useState(false)
   const [finePrint, setFinePrint] = useState<FinePrintOpen>({ booking: false, fields: false })
   // "Jag betalar i banken": what to type in the bank, open over whatever comes next.
   const [payInBank, setPayInBank] = useState<PayInBankTarget | null>(null)
@@ -170,6 +180,96 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   // A one-click booking the voucher guard questions: its warnings, and the booking to send again if the person confirms.
   const [voucherConfirm, setVoucherConfirm] = useState<{ itemId: string; body: OneClickBooking; warnings: VoucherWarning[] } | null>(null)
   const [confirmingVoucher, setConfirmingVoucher] = useState(false)
+
+  // Ladda upp and a file dropped on the page: one upload, so the two share a queue and a button label.
+  const inboxUpload = useInboxUpload(refresh)
+  // Where the page's drop outline is drawn while files are dragged over it; null at rest.
+  const [dropRect, setDropRect] = useState<DOMRect | null>(null)
+  const takesPageDrop = canWrite && pageDropUploads(view)
+  const uploadDropped = useEffectEvent((dropped: File[]) => {
+    if (dropped.length === 0) return
+    // The button waits while files go up; a drop meanwhile is said, not lost in silence.
+    if (inboxUpload.progress !== null) {
+      toast({ title: t('page_drop_busy') })
+      return
+    }
+    const { upload, refused } = splitPageDrop(dropped)
+    void (async () => {
+      const { sent, failed } = await inboxUpload.upload(upload)
+      // The page shows one toast at a time: what was left out comes after the upload's own
+      // toast, and names what did go in; a failed upload's message is the one that stays.
+      if (refused.length === 0 || failed > 0) return
+      toast({
+        title: t('page_drop_refused', { count: refused.length }),
+        description: sent > 0 ? t('page_drop_refused_body_rest', { count: sent }) : t('page_drop_refused_body'),
+        ...(sent > 0 ? {} : { variant: 'destructive' as const }),
+      })
+    })()
+  })
+  // A file dropped anywhere on the panel goes up as Ladda upp sends it (Behöver dig and the
+  // doors; Saknar underlag keeps its drop on the purchase, below). Native listeners on the
+  // panel, as Arkiv's surface has (DocumentUploadZone): a dragenter/dragleave pair fires for
+  // every child crossed, so a depth counter tells "left the panel" from "moved between rows",
+  // and the panel reaches below a short list, where a missed drop would open the file in the tab.
+  useEffect(() => {
+    const surface = document.getElementById('main-content')
+    if (!surface || !takesPageDrop) return
+    let depth = 0
+    // dragover repeats every few hundred ms at most while files are over the panel. A row
+    // replaced mid-drag never sends its dragleave and leaves the count above zero, so the
+    // outline also goes when the repeats stop.
+    let idle: ReturnType<typeof setTimeout> | null = null
+    const reset = () => {
+      depth = 0
+      if (idle) clearTimeout(idle)
+      idle = null
+      setDropRect(null)
+    }
+    const onDragEnter = (e: globalThis.DragEvent) => {
+      if (!dragCarriesFiles(e.dataTransfer?.types)) return
+      depth += 1
+      if (depth === 1) setDropRect(surface.getBoundingClientRect())
+    }
+    const onDragOver = (e: globalThis.DragEvent) => {
+      if (!dragCarriesFiles(e.dataTransfer?.types)) return
+      // Without this the browser refuses the drop and opens the file instead.
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      if (depth === 0) {
+        depth = 1
+        setDropRect(surface.getBoundingClientRect())
+      }
+      if (idle) clearTimeout(idle)
+      idle = setTimeout(reset, 1000)
+    }
+    const onDragLeave = (e: globalThis.DragEvent) => {
+      if (!dragCarriesFiles(e.dataTransfer?.types)) return
+      depth = Math.max(0, depth - 1)
+      if (depth === 0) setDropRect(null)
+    }
+    const onDrop = (e: globalThis.DragEvent) => {
+      if (!dragCarriesFiles(e.dataTransfer?.types)) return
+      e.preventDefault()
+      reset()
+      uploadDropped(Array.from(e.dataTransfer?.files ?? []))
+    }
+    surface.addEventListener('dragenter', onDragEnter)
+    surface.addEventListener('dragover', onDragOver)
+    surface.addEventListener('dragleave', onDragLeave)
+    surface.addEventListener('drop', onDrop)
+    // A drag that ends elsewhere (on the desktop, escaped) sends the panel no dragleave.
+    window.addEventListener('dragend', reset)
+    window.addEventListener('drop', reset)
+    return () => {
+      reset()
+      surface.removeEventListener('dragenter', onDragEnter)
+      surface.removeEventListener('dragover', onDragOver)
+      surface.removeEventListener('dragleave', onDragLeave)
+      surface.removeEventListener('drop', onDrop)
+      window.removeEventListener('dragend', reset)
+      window.removeEventListener('drop', reset)
+    }
+  }, [takesPageDrop])
   const queue = useMemo(
     () => queueFor(items, view).filter((item) => !following.has(item.id) && !booking.has(item.id)),
     [items, view, following, booking],
@@ -234,12 +334,13 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     [view.kind, missing, queue],
   )
   const missingContext = useMissingContext(view.kind === 'missing')
-  const doors = useMemo(() => doorsInUse(items), [items])
-  // The connected mailbox's provider, read off its items (Gmail unless they say Microsoft).
-  const mailProvider = useMemo(
-    () => items.find((item) => doorOf(item) === 'mailbox' && item.channel_context?.mail_provider)?.channel_context?.mail_provider ?? null,
-    [items],
-  )
+  // The list carries what is still in the inbox; the doors whose items are
+  // all handled come from the server beside it.
+  const doors = useMemo(() => doorsInUse(items, doorsUsed), [items, doorsUsed])
+  // The connected mailbox's provider, read off its items (Gmail unless they
+  // say Microsoft): the server reads it off the whole list, the rows on
+  // screen stand in when it says nothing.
+  const mailProvider = useMemo(() => listedMailProvider ?? mailProviderOf(items), [listedMailProvider, items])
   const doorName = useDoorName(mailProvider)
   // A one-click booking on its way needs nobody any more.
   const need = itemsState === 'ready' ? needCount(booking.size ? items.filter((item) => !booking.has(item.id)) : items) : null
@@ -251,17 +352,24 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   // of the queue, in the focus view: opened once, when the list has loaded.
   // One that is not waiting any more leaves the list as it is.
   const wantedFocus = useRef<string | null>(searchParams.get(INKORG_FOCUS_QUERY))
+  // Opened from Att bokföra (a document row): the way back leads there, with
+  // its filter, and the list stays lit in the menu.
+  const router = useRouter()
+  const [returnTo] = useState(() => (wantedFocus.current ? toBookReturnPath(searchParams.get(TO_BOOK_RETURN_PARAM)) : null))
+  useClaimNavRow(INKORG_HREF, returnTo ? TO_BOOK_PATH : null)
   useEffect(() => {
     const wanted = wantedFocus.current
     if (!wanted || itemsState !== 'ready' || view.kind !== 'need') return
     wantedFocus.current = null
     const id = wanted === INKORG_FOCUS_FIRST ? (queueIds[0] ?? null) : queueIds.includes(wanted) ? wanted : null
     if (id) setFocusId(id)
+    else if (returnTo) router.replace(returnTo)
     // The address keeps no stale focus: a reload shows the list, as before.
     const url = new URL(window.location.href)
     url.searchParams.delete(INKORG_FOCUS_QUERY)
+    url.searchParams.delete(TO_BOOK_RETURN_PARAM)
     window.history.replaceState(window.history.state, '', url)
-  }, [itemsState, queueIds, view.kind])
+  }, [itemsState, queueIds, view.kind, returnTo, router])
 
   const previousQueue = useRef<string[]>(queueIds)
   useEffect(() => {
@@ -273,6 +381,8 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     if (next === null) {
       setLastOpenedId(null)
       setFocusId(null)
+      // Nothing left to decide: back to the list it was opened from.
+      if (returnTo) router.push(returnTo)
       return
     }
     setMotionState({ direction: 1, completed: true })
@@ -301,9 +411,13 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   )
 
   const back = useCallback(() => {
+    if (returnTo) {
+      router.push(returnTo)
+      return
+    }
     setLastOpenedId(focusId)
     setFocusId(null)
-  }, [focusId])
+  }, [focusId, returnTo, router])
 
   const chooseView = useCallback((next: InkorgView) => {
     setView(next)
@@ -312,8 +426,8 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     setEditingPortal(false)
     // The view in the address, so a reload or a shared link opens it; no navigation, no server render.
     const url = new URL(window.location.href)
-    if (next.kind === 'need') url.searchParams.delete('view')
-    else url.searchParams.set('view', viewKey(next))
+    if (next.kind === 'need') url.searchParams.delete(INKORG_VIEW_QUERY)
+    else url.searchParams.set(INKORG_VIEW_QUERY, viewKey(next))
     window.history.replaceState(null, '', url)
   }, [])
 
@@ -683,22 +797,32 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
 
   return (
     <div {...missingDropGuard}>
+      {/* Shown only while files are dragged over the panel: the page keeps no drop box at rest. */}
+      {dropRect &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[70] flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/85"
+            style={{ top: dropRect.top, left: dropRect.left, width: dropRect.width, height: dropRect.height }}
+          >
+            <div className="flex flex-col items-center gap-2 text-center">
+              <ArrowUpTrayIcon className="h-8 w-8 text-primary" />
+              <p className="text-sm font-medium text-foreground">{t('page_drop_surface_prompt')}</p>
+              <p className="text-xs text-muted-foreground">{t('page_drop_surface_hint')}</p>
+            </div>
+          </div>,
+          document.body,
+        )}
       <PageHeader
         title={t('title')}
         // A viewer uploads nothing and adds no mailbox: neither button is offered.
-        action={canWrite ? <UploadButton onUploaded={refresh} /> : undefined}
+        action={canWrite ? <UploadButton upload={inboxUpload} /> : undefined}
         help={
           <HelpPopover>
             <p>{t('help_body')}</p>
             <p className="mt-2">{t('help_missing')}</p>
             <p className="mt-2">{t('help_portals')}</p>
             <p className="mt-2">{t('help_expected')}</p>
-            <p className="mt-2">
-              {t('help_legacy')}{' '}
-              <Link href={LEGACY_INBOX_HREF} className={QUIET_LINK_CLASS}>
-                {t('help_legacy_link')}
-              </Link>
-            </p>
           </HelpPopover>
         }
       />
@@ -714,7 +838,7 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
             doors={doors}
             portals={portals}
             mailProvider={mailProvider}
-            onAddMailbox={canWrite ? () => setAddOpen(true) : undefined}
+            onAddMailbox={canWrite ? () => { setAddLoaded(true); setAddOpen(true) } : undefined}
           />
         )}
 
@@ -724,7 +848,8 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
               ids={queueIds}
               focusId={focusId}
               motionState={motionState}
-              viewLabel={viewLabel}
+              // Opened from Att bokföra, the way back is named after it.
+              viewLabel={returnTo ? tToBook('title') : viewLabel}
               onStep={step}
               onBack={back}
               renderStage={(id) => {
@@ -862,7 +987,7 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
         </div>
       </div>
 
-      <AddMailboxDialog open={addOpen} onOpenChange={setAddOpen} />
+      {addLoaded ? <AddMailboxDialog open={addOpen} onOpenChange={setAddOpen} /> : null}
       <PayInBankDialog target={payInBank} onClose={() => setPayInBank(null)} />
       <VoucherWarningsDialog
         warnings={voucherConfirm?.warnings ?? null}

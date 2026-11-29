@@ -38,7 +38,7 @@ import {
   requireWritePermission,
 } from '@/lib/auth/require-write'
 import { getActiveCompanyId } from '@/lib/company/context'
-import type { ActiveCompanyFacts } from '@/lib/company/active-company'
+import { CompanyContextError, type ActiveCompanyFacts } from '@/lib/company/active-company'
 import type { CompanyRole } from '@/types'
 import { createLogger, type Logger } from '@/lib/logger'
 import { shouldExposeTimingHeaders } from '@/lib/observability/timing-headers'
@@ -51,7 +51,13 @@ import { startPackageForSessionRequest } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { invoicerRouteAccess, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { createCompanyScopedClient } from '@/lib/auth/company-scoped-client'
+import {
+  ACTIVE_COMPANY_HEADER,
+  TAB_COMPANY_HEADER,
+  shouldRefuseForTabCompany,
+} from '@/lib/company/tab-guard'
 import { sessionShadow, type TodayOutcome } from '@/lib/permissions/shadow'
+import { malformedUuidParam, type UuidParamCodes } from '@/lib/api/uuid-params'
 
 export interface RouteContext {
   /** Stable id for this HTTP request: appears in logs, error envelope, X-Request-Id header. */
@@ -68,9 +74,10 @@ export interface RouteContext {
    */
   supabase: SupabaseClient
   /**
-   * Resolved active company id. The wrapper short-circuits with
-   * COMPANY_CONTEXT_MISSING before invoking the handler when no company is
-   * resolved, so handlers can treat this as guaranteed non-null. Routes that
+   * Resolved active company id. The wrapper short-circuits before invoking
+   * the handler when no company is resolved (resolveSessionCompany:
+   * COMPANY_CONTEXT_MISSING, or TRANSIENT_ERROR when the resolution itself
+   * failed), so handlers can treat this as guaranteed non-null. Routes that
    * need to opt out of the guarantee (e.g. onboarding) shouldn't use
    * withRouteContext.
    *
@@ -92,7 +99,7 @@ export interface RouteContext {
   role?: CompanyRole
 }
 
-interface RouteContextOptions {
+interface RouteContextOptions<P extends DynamicParams = DynamicParams> {
   /**
    * Defaults to false. When true, the wrapper rejects callers whose role in
    * the active company is `viewer` (or who have no membership). Mirrors the
@@ -114,6 +121,16 @@ interface RouteContextOptions {
   requireAdmin?: boolean
   /** File exports must not escape while a company has an incomplete import. */
   requireCompleteLedger?: boolean | ((request: Request) => boolean)
+  /**
+   * The path parameters that name a uuid row, each with the code the route
+   * answers for a row that is not there: `{ id: 'ASSET_NOT_FOUND' }`, or
+   * NOT_FOUND where the route has no code of its own. A value that is not a
+   * uuid names no row, and in a uuid filter Postgres refuses it (22P02), which
+   * a route's error branch answered as a 500. The wrapper answers the code in
+   * the handler's place, after the auth, company and role gates, so a 401 or
+   * a 403 still comes first (lib/api/uuid-params.ts).
+   */
+  uuidParams?: UuidParamCodes<ParamName<P>>
 }
 
 // Next.js 16 always passes a `{ params: Promise<...> }` second arg to route
@@ -122,6 +139,9 @@ interface RouteContextOptions {
 // having to declare any params at the call site.
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 type DynamicParams = { params: Promise<Record<string, string | string[]>> } | { params: Promise<{}> }
+
+/** The names of a route's path parameters, as its params type declares them. */
+type ParamName<P extends DynamicParams> = Extract<keyof Awaited<P['params']>, string>
 
 type RouteHandler<P extends DynamicParams = { params: Promise<Record<string, never>> }> = (
   request: Request,
@@ -134,10 +154,77 @@ function generateRequestId(): string {
   return `req_${crypto.randomUUID()}`
 }
 
+/**
+ * The response with ACTIVE_COMPANY_HEADER set to the company the server acted
+ * on. A response whose headers are immutable (one relayed from fetch) is
+ * rebuilt around the same body stream; any failure returns it as it was.
+ */
+export function withActiveCompanyHeader(response: Response, companyId: string): Response {
+  try {
+    response.headers.set(ACTIVE_COMPANY_HEADER, companyId)
+    return response
+  } catch {
+    try {
+      const headers = new Headers(response.headers)
+      headers.set(ACTIVE_COMPANY_HEADER, companyId)
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+    } catch {
+      // The answer is still correct without the header: send it as it is.
+      return response
+    }
+  }
+}
+
+export type SessionCompany = { ok: true; companyId: string } | { ok: false; response: NextResponse }
+
+/**
+ * The active company of a cookie-session request, or the answer when there
+ * is none. Both session doors resolve through this, withRouteContext and the
+ * extension dispatcher (app/api/extensions/ext/[...path]/route.ts), so a
+ * route answers alike whichever door it sits behind:
+ *
+ *   - the user has no company to resolve: COMPANY_CONTEXT_MISSING (400);
+ *   - the resolution failed (CompanyContextError 'resolution_failed': a query
+ *     that got no answer, lib/company/active-company.ts): TRANSIENT_ERROR
+ *     (503, retryable). The active company is unknown for the moment, not
+ *     absent: "Välj ett företag" would be the wrong answer, and no other
+ *     company is tried in its place.
+ *
+ * `facts` receives what the resolution reported (the caller's role). Any
+ * other throw is not an answer about the company and propagates.
+ */
+export async function resolveSessionCompany(
+  supabase: SupabaseClient,
+  userId: string,
+  facts: ActiveCompanyFacts,
+  log: Logger,
+  requestId: string,
+): Promise<SessionCompany> {
+  let companyId: string | null
+  try {
+    companyId = await getActiveCompanyId(supabase, userId, facts)
+  } catch (err) {
+    if (!(err instanceof CompanyContextError && err.code === 'resolution_failed')) throw err
+    log.error('failed to resolve active company', err)
+    return {
+      ok: false,
+      response: errorResponseFromCode('TRANSIENT_ERROR', log, { requestId, reason: 'active company resolution failed' }),
+    }
+  }
+  if (!companyId) {
+    return { ok: false, response: errorResponseFromCode('COMPANY_CONTEXT_MISSING', log, { requestId }) }
+  }
+  return { ok: true, companyId }
+}
+
 export function withRouteContext<P extends DynamicParams = { params: Promise<Record<string, never>> }>(
   operation: string,
   handler: RouteHandler<P>,
-  options: RouteContextOptions = {},
+  options: RouteContextOptions<P> = {},
 ): (request: Request, params: P) => Promise<Response> {
   const { requireWrite = false, requireAdmin = false } = options
 
@@ -154,6 +241,11 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
     // nothing; a no-op until the role is known.
     let recordShadow: (today: TodayOutcome) => void = () => {}
     let handlerStarted = false
+    // Set once the active company is resolved: every answer from then on
+    // names it in ACTIVE_COMPANY_HEADER.
+    let activeCompanyId: string | null = null
+    const stamp = <R extends Response>(response: R): R | Response =>
+      activeCompanyId ? withActiveCompanyHeader(response, activeCompanyId) : response
 
     try {
       const authStart = Date.now()
@@ -174,20 +266,30 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       const userLog = log.child({ userId: user.id })
       errLog = userLog
 
-      let companyId: string | null = null
       // The resolver RPC also reports the caller's role in that company, so
       // the write guard below needs no company_members read of its own.
       const resolved: ActiveCompanyFacts = {}
       const companyStart = Date.now()
-      try {
-        companyId = await getActiveCompanyId(supabase, user.id, resolved)
-      } catch (err) {
-        userLog.error('failed to resolve active company', err as Error)
-      }
+      const company = await resolveSessionCompany(supabase, user.id, resolved, userLog, requestId)
       const companyMs = Date.now() - companyStart
 
-      if (!companyId) {
-        return errorResponseFromCode('COMPANY_CONTEXT_MISSING', userLog, { requestId })
+      if (!company.ok) return company.response
+      const { companyId } = company
+      activeCompanyId = companyId
+
+      // A write from a tab that shows another company than the session has
+      // active now is refused before anything runs: the tab names its company
+      // in TAB_COMPANY_HEADER (lib/company/tab-guard.ts). No header, no check.
+      if (
+        shouldRefuseForTabCompany({
+          method: request.method,
+          pathname: new URL(request.url).pathname,
+          tabCompanyHeader: request.headers.get(TAB_COMPANY_HEADER),
+          activeCompanyId: companyId,
+        })
+      ) {
+        userLog.warn('write refused: the tab shows another company than the active one')
+        return stamp(errorResponseFromCode('ACTIVE_COMPANY_CHANGED', userLog.child({ companyId }), { requestId }))
       }
 
       recordShadow = sessionShadow({
@@ -212,12 +314,12 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
         if (!access) {
           userLog.warn('invoicer role refused outside its routes')
           recordShadow({ outcome: 'deny', code: 'INVOICER_ROUTE_NOT_ALLOWED', by: 'gate' })
-          return errorResponseFromCode('FORBIDDEN', userLog.child({ companyId }), {
+          return stamp(errorResponseFromCode('FORBIDDEN', userLog.child({ companyId }), {
             requestId,
             messageSv: 'Rollen Fakturering når bara kunder, fakturor, offerter, order och artiklar.',
             messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
             details: { code: 'INVOICER_ROUTE_NOT_ALLOWED' },
-          })
+          }))
         }
         if (access === 'scoped') {
           handlerSupabase = createCompanyScopedClient({ companyId, userId: user.id }, userLog.child({ companyId }))
@@ -227,7 +329,7 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       if (requireAdmin) {
         if (!(await isCompanyAdmin(supabase, companyId))) {
           recordShadow({ outcome: 'deny', code: 'ADMIN_REQUIRED', by: 'gate' })
-          return companyAdminRequiredResponse(userLog.child({ companyId }), requestId)
+          return stamp(companyAdminRequiredResponse(userLog.child({ companyId }), requestId))
         }
       } else if (requireWrite) {
         // Delegate to the existing helper so tests that already mock it
@@ -247,7 +349,7 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
           if (!writeCheck.response.headers.get('X-Request-Id')) {
             writeCheck.response.headers.set('X-Request-Id', requestId)
           }
-          return writeCheck.response
+          return stamp(writeCheck.response)
         }
       }
 
@@ -258,12 +360,12 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       if (startPackage) {
         const refusal = await packageStartRefusal(handlerSupabase, companyId, startPackage)
         if (refusal) {
-          return errorResponseFromCode(refusal.code, userLog.child({ companyId }), {
+          return stamp(errorResponseFromCode(refusal.code, userLog.child({ companyId }), {
             requestId,
             messageSv: refusal.messageSv,
             messageEn: refusal.messageEn,
             details: refusal.details,
-          })
+          }))
         }
       }
 
@@ -279,6 +381,11 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
 
       const handlerStart = Date.now()
       handlerStarted = true
+      // A path id that is not a uuid names no row: the route's not-found,
+      // answered in the handler's place before anything queries with it.
+      const malformedParam = options.uuidParams
+        ? malformedUuidParam(await params?.params, options.uuidParams)
+        : null
       const requireCompleteLedger = typeof options.requireCompleteLedger === 'function'
         ? options.requireCompleteLedger(request) : options.requireCompleteLedger
       // Every commit the handler makes, however many frames down, is stamped
@@ -288,10 +395,15 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       // The user's id rides along so a write the handler makes through a
       // service-role client (the invoicer role's scoped client, a service
       // client) is audited as theirs, not the row creator's.
-      const response = await runWithActor({ type: 'user', userId: user.id }, () =>
-        requireCompleteLedger
-          ? withSIEPeriodRead(handlerSupabase, companyId, 'report_export', () => handler(request, ctx, params))
-          : handler(request, ctx, params))
+      let response = malformedParam
+        ? errorResponseFromCode(malformedParam.code, ctx.log, {
+            requestId,
+            reason: `path parameter ${malformedParam.param} is not a uuid`,
+          })
+        : await runWithActor({ type: 'user', userId: user.id }, () =>
+            requireCompleteLedger
+              ? withSIEPeriodRead(handlerSupabase, companyId, 'report_export', () => handler(request, ctx, params))
+              : handler(request, ctx, params))
       const handlerMs = Date.now() - handlerStart
       // A 403 from the handler is a check of its own after the gates passed.
       recordShadow(
@@ -318,6 +430,8 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
         )
       }
 
+      if (response instanceof Response) response = stamp(response)
+
       ctx.log.info('op completed', {
         durationMs: Date.now() - start,
         status: response.status,
@@ -331,7 +445,7 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       // status - thrown 4xx domain errors are expected outcomes (warn), only
       // 5xx are runtime errors. errorResponse logs the error itself at the
       // same threshold.
-      const response = errorResponse(err, errLog, { requestId })
+      const response = stamp(errorResponse(err, errLog, { requestId }))
       if (handlerStarted) {
         recordShadow(
           response.status === 403 ? { outcome: 'deny', code: 'HANDLER_FORBIDDEN', by: 'handler' } : { outcome: 'allow' },

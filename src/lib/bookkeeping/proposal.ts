@@ -35,9 +35,15 @@ import type {
  * it is exactly one of the shapes the categorize API accepts, so a
  * proposal is always bookable as shown.
  *
+ * 'precedent' is how the company last booked a bank row of the same
+ * counterparty, read from the posted verifikat where no counterparty rule
+ * proposes (lib/transactions/booking-precedent.ts): one account against the
+ * bank, with seen_count the earlier bookings that agree. It is no rule, and
+ * never books without a review.
+ *
  * Client-safe: pure data and pure functions over the static catalog.
  */
-export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing'
+export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent'
 
 /**
  * What a clearing proposal (source 'clearing') rests on: another block's own
@@ -105,6 +111,8 @@ export interface BookingProposal {
   /** Evidence: what the why line and the direct-booking policy read. */
   seen_count?: number
   rule_mode?: CategorizationTemplate['mode']
+  /** The version of the counterpart rule that proposed it (categorization_templates.version). */
+  template_version?: number
   rule_own?: boolean
   rule_requires_review?: boolean
   /** A learned counterpart rule a person set to always ask (categorization_templates.always_review). */
@@ -149,8 +157,33 @@ export interface BookingProposal {
    * proposal's one click away.
    */
   read_reverse_charge_kind?: ReverseChargeKind
+  /**
+   * A learned counterpart of one pair that books reverse charge in the box it
+   * replays by default (ruta 21, an EU service), which neither its cost
+   * account nor the company's posted bookings of the counterparty confirm
+   * (lib/transactions/reverse-charge-box-evidence.ts). Ruta 22 is a seller
+   * outside the EU, and the pair never learned where the seller is, so it is
+   * never booked without a review.
+   */
+  reverse_charge_box_unconfirmed?: boolean
+  /**
+   * A learned counterpart whose bookings carried moms that is no one Swedish
+   * rate of the net, such as a mixed invoice's (hasUnknownVat in
+   * counterparty-templates.ts). It books no moms of its own, so the
+   * underlag's moms is stated in a review: it is never booked without one,
+   * and never offered as momsfri.
+   */
+  vat_unknown?: boolean
   /** Source 'clearing': the record behind it. Never booked without a review. */
   clearing?: ClearingEvidence
+  /**
+   * Set on the assistant's proposal for a row that one of the company's
+   * auto-learned mapping rows would have proposed for, where those rows are
+   * not read (lib/bookkeeping/mapping-engine.ts readsAutoLearnedMappingRules):
+   * the read stands where the rule stood, and never books without a review.
+   * Set by proposeForTransactions.
+   */
+  replaces_learned_rule?: boolean
 }
 
 /** The leg that is not the bank: what the chip, the assistant and Claude call "the account". */
@@ -238,6 +271,32 @@ export function accountProposal(input: {
     requires_review: false,
     vat_treatment: vat,
     has_underlag: input.has_underlag,
+  }
+}
+
+/**
+ * The rate a proposal whose moms is unknown (vat_unknown) opens its review
+ * with. Not a reading of the moms: a rate-based moms line is what the review
+ * replaces with the underlag's moms (applyVatAmountOverride), and the person
+ * states the moms before it books (booksWithoutReview). Proposed without
+ * one, the row booked as if it carried no moms.
+ */
+export const UNKNOWN_VAT_REVIEW_TREATMENT = 'standard_25' as const satisfies VatTreatment
+
+/**
+ * An account proposal whose moms is unknown: booked through a review with the
+ * underlag's moms (UNKNOWN_VAT_REVIEW_TREATMENT), never with none and never
+ * without a person.
+ */
+export function withUnknownVat(p: BookingProposal): BookingProposal {
+  if (p.booking.kind !== 'account') return p
+  const { reverse_charge_kind: _box, ...booking } = p.booking
+  return {
+    ...p,
+    booking: { ...booking, vat_treatment: UNKNOWN_VAT_REVIEW_TREATMENT },
+    vat_treatment: UNKNOWN_VAT_REVIEW_TREATMENT,
+    requires_review: true,
+    vat_unknown: true,
   }
 }
 
@@ -554,6 +613,8 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
       return { key: 'rec_why_catalog' }
     case 'recent':
       return { key: 'rec_why_recent' }
+    case 'precedent':
+      return { key: 'rec_why_precedent', values: { count: p.seen_count ?? 1 } }
     case 'assistant':
       return { key: p.has_underlag ? 'rec_why_assistant_doc' : 'rec_why_assistant_row' }
     default:
@@ -592,13 +653,17 @@ export function categoryForAccount(
  * categorize_transaction (category + account_override + vat_treatment):
  * the same booking the app makes, in the one shape that tool accepts.
  * Null for a counterpart pattern with several business lines, which only
- * the app's own booking can post as stored.
+ * the app's own booking can post as stored, and for a counterpart whose
+ * moms is unknown (vat_unknown): no vat_treatment states it, and 'exempt'
+ * would drop the moms the underlag states. The agent reads the underlag and
+ * books its moms itself (vat_amount).
  */
 export function agentBookingFor(
   p: BookingProposal,
   entityType?: EntityType,
   skattekontoAccount?: SkattekontoLedgerAccount,
 ): { category: TransactionCategory; account_override: string; vat_treatment: VatTreatment } | null {
+  if (p.vat_unknown) return null
   if (p.booking.kind === 'account') {
     return { category: p.booking.category, account_override: p.booking.account, vat_treatment: p.booking.vat_treatment }
   }
@@ -682,9 +747,16 @@ export function clearingReasonSv(e: ClearingEvidence): string {
 
 /** The why in Swedish, for surfaces without the UI's message catalog (the MCP tool). */
 export function whyTextSv(p: BookingProposal): string {
-  const why = sourceWhySv(p)
+  // Unknown moms is said first; a box the read disputes is said after it.
+  const why = p.vat_unknown
+    ? `${sourceWhySv(p)}, men momsen på motpartens bokningar är inte 25, 12 eller 6 % av beloppet och går inte att föreslå: bokför momsen som underlaget anger (vat_amount), inte som momsfri`
+    : sourceWhySv(p)
   const box = reverseChargeBoxDispute(p)
-  if (!box) return why
+  if (!box) {
+    return p.reverse_charge_box_unconfirmed
+      ? `${why}, men motpartens ruta för omvänd skattskyldighet är inte inlärd: förslaget bokför ruta 21 (tjänst från en säljare i ett annat EU-land), ruta 22 gäller en säljare utanför EU. Se fakturan`
+      : why
+  }
   if (box.proposal === 'swedish_vat') {
     return `${why}, men assistentens läsning säger att säljaren finns utomlands: omvänd skattskyldighet i ruta ${reverseChargeBoxNumber(box.read)}, inte svensk moms. Svensk moms gäller bara om fakturan visar svensk moms och säljarens svenska momsregistreringsnummer`
   }
@@ -709,6 +781,10 @@ function sourceWhySv(p: BookingProposal): string {
       return 'Känt mönster i bankens text'
     case 'recent':
       return 'Nyligen använd mall (matchade inte raden)'
+    case 'precedent': {
+      const count = p.seen_count ?? 1
+      return `Som förra gången: motparten är bokförd så ${count} ${count === 1 ? 'gång' : 'gånger'} tidigare. Ingen regel finns för motparten, så bokningen granskas`
+    }
     case 'assistant':
       return p.has_underlag ? 'Assistentens läsning av underlaget' : 'Assistentens läsning av raden'
     default:

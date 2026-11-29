@@ -16,7 +16,6 @@ vi.mock('@/lib/init', () => ({
 }))
 
 vi.mock('@/lib/company/context', () => ({
-  requireCompanyId: vi.fn().mockResolvedValue('company-1'),
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
 
@@ -63,7 +62,7 @@ import { mfaStepUpApplies, shouldEnforceMfa } from '@/lib/auth/mfa'
 import { requireCapability } from '@/lib/entitlements/has-capability'
 import { requiredCapabilityForExtensionId } from '@/lib/extensions/sectors'
 import { extensionRegistry } from '@/lib/extensions/registry'
-import { requireCompanyId } from '@/lib/company/context'
+import { getActiveCompanyId } from '@/lib/company/context'
 import { getActor } from '@/lib/bookkeeping/actor-context'
 import { DELETE, GET, PATCH, POST, PUT } from '../route'
 import { getTraceId } from '@/lib/observability/trace-context'
@@ -421,6 +420,87 @@ describe('Extension Catch-All Route', () => {
     expect(handler).toHaveBeenCalled()
   })
 
+  describe('the company the tab shows', () => {
+    function registerConnect() {
+      const handler = vi.fn().mockResolvedValue(NextResponse.json({ ok: true }))
+      extensionRegistry.register({
+        id: 'test-ext',
+        name: 'Test',
+        version: '1.0.0',
+        apiRoutes: [
+          { method: 'POST', path: '/connect', handler },
+          { method: 'GET', path: '/status', handler },
+        ],
+      })
+      const { supabase } = createQueuedMockSupabase()
+      supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null })
+      mockCreateClient.mockResolvedValue(supabase as never)
+      return handler
+    }
+
+    it('refuses a write from a tab that shows another company, before the handler runs', async () => {
+      const handler = registerConnect()
+      const request = createMockRequest('/api/extensions/ext/test-ext/connect', {
+        method: 'POST',
+        body: { foo: 'bar' },
+        headers: { 'x-tab-company-id': 'company-2' },
+      })
+      const response = await POST(request, createPathParams(['test-ext', 'connect']))
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+      expect(response.headers.get('x-active-company-id')).toBe('company-1')
+      expect(handler).not.toHaveBeenCalled()
+    })
+
+    it('runs a write from a tab that shows the active company, and names that company in the answer', async () => {
+      const handler = registerConnect()
+      const request = createMockRequest('/api/extensions/ext/test-ext/connect', {
+        method: 'POST',
+        body: { foo: 'bar' },
+        headers: { 'x-tab-company-id': 'company-1' },
+      })
+      const response = await POST(request, createPathParams(['test-ext', 'connect']))
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get('x-active-company-id')).toBe('company-1')
+      expect(handler).toHaveBeenCalled()
+    })
+
+    it('names the active company in a refusal of a gate too', async () => {
+      const handler = vi.fn().mockResolvedValue(NextResponse.json({ ok: true }))
+      extensionRegistry.register({
+        id: 'test-ext',
+        name: 'Test',
+        version: '1.0.0',
+        apiRoutes: [{ method: 'GET', path: '/admin', handler, requireAdmin: true }],
+      })
+      const { supabase } = createQueuedMockSupabase()
+      supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null })
+      mockCreateClient.mockResolvedValue(supabase as never)
+      mockIsCompanyAdmin.mockResolvedValueOnce(false)
+
+      const response = await GET(createMockRequest('/api/extensions/ext/test-ext/admin'), createPathParams(['test-ext', 'admin']))
+
+      expect(response.status).toBe(403)
+      expect(response.headers.get('x-active-company-id')).toBe('company-1')
+      expect(handler).not.toHaveBeenCalled()
+    })
+
+    it('runs a read from a tab that shows another company, and names the active company in the answer', async () => {
+      const handler = registerConnect()
+      const request = createMockRequest('/api/extensions/ext/test-ext/status', {
+        headers: { 'x-tab-company-id': 'company-2' },
+      })
+      const response = await GET(request, createPathParams(['test-ext', 'status']))
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get('x-active-company-id')).toBe('company-1')
+      expect(handler).toHaveBeenCalled()
+    })
+  })
+
   // Paywall: the dispatcher gates every company-context route of an extension
   // that declares a required capability (invoice-inbox → ai). The resolver is
   // mocked so the test is deterministic in any build; requireCapability is
@@ -595,7 +675,7 @@ describe('Extension Catch-All Route', () => {
       const handler = vi.fn()
       register({ handler })
       signIn()
-      vi.mocked(requireCompanyId).mockImplementationOnce(async (_s, _u, facts) => {
+      vi.mocked(getActiveCompanyId).mockImplementationOnce(async (_s, _u, facts) => {
         if (facts) facts.role = 'invoicer'
         return 'company-1'
       })
@@ -682,7 +762,7 @@ describe('Extension Catch-All Route', () => {
     async function asRole(role: string) {
       const actual = await vi.importActual<typeof import('@/lib/auth/require-write')>('@/lib/auth/require-write')
       mockRequireWritePermission.mockImplementation(actual.requireWritePermission)
-      vi.mocked(requireCompanyId).mockImplementationOnce(async (_s, _u, facts) => {
+      vi.mocked(getActiveCompanyId).mockImplementationOnce(async (_s, _u, facts) => {
         if (facts) facts.role = role as never
         return 'company-1'
       })
@@ -783,7 +863,7 @@ describe('Extension Catch-All Route', () => {
       expect(response.status).toBe(200)
       expect(handler).toHaveBeenCalledTimes(1)
       expect(supabase.auth.getUser).not.toHaveBeenCalled()
-      expect(requireCompanyId).not.toHaveBeenCalled()
+      expect(getActiveCompanyId).not.toHaveBeenCalled()
       expect(mockRequireWritePermission).not.toHaveBeenCalled()
     })
 
@@ -796,7 +876,7 @@ describe('Extension Catch-All Route', () => {
 
       expect(response.status).toBe(200)
       expect(handler).toHaveBeenCalledTimes(1)
-      expect(requireCompanyId).not.toHaveBeenCalled()
+      expect(getActiveCompanyId).not.toHaveBeenCalled()
       expect(mockRequireWritePermission).not.toHaveBeenCalled()
     })
   })

@@ -47,21 +47,19 @@ const HAND_ROLLED_GATES: Readonly<Record<string, Gate>> = {
   // The assistant: requireAuth and a membership; the handler refuses only the invoicer.
   'POST /api/agent/ask': 'reader',
   'POST /api/agent/invoke': 'reader',
-  // The assistant's onboarding pipeline writes agent_profiles: the handler refuses viewer and invoicer.
-  'POST /api/agent/onboarding/stream': 'write',
-  // withRouteContext without a role option; the handler refuses a viewer.
-  'PATCH /api/agent/profile': 'write',
-  'POST /api/agent/profile/verify': 'write',
   // The handler refuses everyone but the owner.
   'POST /api/company/:id/delete': 'owner',
   // Bank payment packs charge the company's card: the handler refuses everyone but the owner.
   'POST /api/billing/payment-packs': 'owner',
   // requireWrite at the route; reset_company_for_migration refuses everyone but the owner.
   'POST /api/company/:id/migration-reset': 'owner',
-  // requireWrite at the route; the handler (or loadInviteForManagement) asks for owner or admin.
+  // requireWrite at the route; loadMemberForManagement asks for the owner, as enforce_company_member_role_transitions does.
+  'PATCH /api/company/members/:id': 'owner',
+  // requireWrite at the route; the handler (or loadMemberForManagement, loadInviteForManagement) asks for owner or admin.
   'DELETE /api/company/members/:id': 'admin',
   'POST /api/company/members/invite': 'admin',
   'POST /api/company/members/invite/:id': 'admin',
+  'PATCH /api/company/members/invite/:id': 'admin',
   'DELETE /api/company/members/invite/:id': 'admin',
   // requireWrite at the route; minting a key asks for owner or admin in the handler.
   'POST /api/settings/api-keys': 'admin',

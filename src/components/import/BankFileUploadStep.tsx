@@ -36,6 +36,7 @@ const FORMAT_NAMES: Record<string, string> = {
   northmill: 'Northmill',
   avanza: 'Avanza',
   wise: 'Wise',
+  mynt: 'Mynt',
   generic_csv: 'CSV (manuell mappning)',
   camt053: 'ISO 20022 camt.053',
 }
@@ -55,6 +56,7 @@ const EXPORT_PATH_KEYS: Partial<Record<BankFileFormatId, string>> = {
   lunar: 'bank_export_lunar',
   northmill: 'bank_export_northmill',
   avanza: 'bank_export_avanza',
+  mynt: 'bank_export_mynt',
 }
 
 interface BankFileUploadStepProps {
@@ -144,6 +146,7 @@ export default function BankFileUploadStep({
                   <SelectItem value="avanza">Avanza</SelectItem>
                   <SelectItem value="wise">Wise</SelectItem>
                   <SelectItem value="wise_statement">{t('bank_format_wise_statement')}</SelectItem>
+                  <SelectItem value="mynt">Mynt</SelectItem>
                   <SelectItem value="camt053">ISO 20022 camt.053 (XML)</SelectItem>
                   <SelectItem value="generic_csv">{t('bank_format_generic_csv')}</SelectItem>
                 </SelectContent>

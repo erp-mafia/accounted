@@ -65,6 +65,7 @@ import type { Transaction } from '@/types'
 import { applyProviderState } from './apply-state'
 import { linkOrderToDebit, settleOrderWithDebit, withFinishedSignings } from './auto-settle'
 import {
+  DEBIT_FEEDS,
   DEBIT_LINKABLE_ORDER_STATUSES,
   DEBIT_WINDOW_DAYS_AFTER,
   DEBIT_WINDOW_DAYS_BEFORE,
@@ -78,7 +79,13 @@ import {
 } from './debit-match'
 import { paymentAccountContext } from './debtor'
 import { cancelForClosedInvoice, endFailedSigning, unpayableOrders } from './release'
-import { SCHEDULED_PAYMENT_AHEAD_DAYS, SCHEDULED_PAYMENT_READ_EVERY_MS, UNANSWERED_SIGNING_MINUTES, type PaymentOrderStatus } from './status'
+import {
+  BANK_HELD_PAYMENT_ORDER_STATUSES,
+  SCHEDULED_PAYMENT_AHEAD_DAYS,
+  SCHEDULED_PAYMENT_READ_EVERY_MS,
+  UNANSWERED_SIGNING_MINUTES,
+  type PaymentOrderStatus,
+} from './status'
 import { logPaymentOrderEvents, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
 /**
@@ -111,8 +118,6 @@ export const SIGNING_PASS_RESERVE_MS = 90_000
 export const CANCEL_FOLLOW_DAYS = 7
 /** An executed order is swept for its debit this long after the bank executed it. */
 export const EXECUTED_ORDER_SWEEP_DAYS = 14
-/** The bank feeds whose unbooked debits the sweep may book. */
-const DEBIT_FEEDS = ['open_payments', 'enable_banking'] as const
 /**
  * The debit read is bounded by booking date; the matcher then applies the
  * exact window to the booking date or the value date, which may lie a few
@@ -125,7 +130,7 @@ const DEBIT_READ_SLACK_DAYS = 3
  * cancelled when its invoice closed. Its signing's kept IP address stays
  * while one of its orders is in one of these.
  */
-const AT_THE_BANK: readonly PaymentOrderStatus[] = ['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']
+const AT_THE_BANK = BANK_HELD_PAYMENT_ORDER_STATUSES
 
 /** Statuses only a finished signing reaches. */
 const SIGNED: ReadonlySet<PaymentOrderStatus> = new Set(['awaiting_second_signer', 'accepted', 'executed'])
@@ -439,13 +444,18 @@ async function settleAbandonedSignings(
         : statuses.every((s) => s === 'cancelled')
           ? 'cancelled'
           : 'failed'
-      await writer
+      const { error: closeError } = await writer
         .from('payment_order_batches')
         .update({ status: to })
         .eq('id', batch.id)
         .eq('company_id', batch.company_id)
         .eq('status', 'awaiting_signature')
         .eq('provider_authorisation_id', attempt)
+      // Still waiting, so the next run closes it; reported so a write that keeps failing is seen.
+      if (closeError) {
+        result.errors += 1
+        log.error('a signing the bank closed could not be closed', closeError, { batchId: batch.id, status: to })
+      }
       continue
     }
 
@@ -526,12 +536,33 @@ async function settleAbandonedSignings(
       .eq('provider_authorisation_id', attempt)
       .select('id')
     if ((reset ?? []).length !== 1) continue
-    await writer
+    const { error: ordersBackError } = await writer
       .from('payment_orders')
       .update({ status: 'submitted' })
       .eq('company_id', batch.company_id)
       .eq('batch_id', batch.id)
       .eq('status', 'awaiting_signature')
+    if (ordersBackError) {
+      // Orders left awaiting_signature under a reset signing are lost: this
+      // pass reads only signings still waiting, and Signera igen needs them
+      // submitted (crm#2085). The signing goes back to waiting for the same
+      // attempt, so the next run does this again; one restarted or stopped
+      // meanwhile is not touched.
+      const { data: back, error: backError } = await writer
+        .from('payment_order_batches')
+        .update({ status: 'awaiting_signature' })
+        .eq('id', batch.id)
+        .eq('company_id', batch.company_id)
+        .eq('status', 'created')
+        .eq('provider_authorisation_id', attempt)
+        .select('id')
+      result.errors += 1
+      log.error('orders of an abandoned signing could not go back to submitted', ordersBackError, {
+        batchId: batch.id,
+        retried: !backError && (back ?? []).length === 1,
+      })
+      continue
+    }
     result.abandoned += 1
     await logPaymentOrderEvents(writer, [
       {
@@ -868,6 +899,7 @@ async function settleExecutedOrdersByDebit(writer: SupabaseClient, log: Logger, 
         confidence: debit.confidence,
         basis: debit.basis,
         log,
+        writer,
       })
       if (outcome.ok) {
         result.settledByDebit += 1
@@ -983,7 +1015,7 @@ async function linkOrdersWithoutInvoiceByDebit(writer: SupabaseClient, log: Logg
     try {
       const debit = await linkableDebitFor(writer, order, orders.filter((o) => o.company_id === order.company_id))
       if (!debit) continue
-      const outcome = await linkOrderToDebit(writer, { order, transaction: debit.transaction, basis: debit.basis, log })
+      const outcome = await linkOrderToDebit(writer, { order, transaction: debit.transaction, basis: debit.basis, log, writer })
       if (outcome.ok) {
         result.linkedByDebit += 1
         log.info('payment order without an invoice linked to its debit', {

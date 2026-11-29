@@ -98,6 +98,8 @@ export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackage
   billing: null,
   // The Bolaget registers (aktiebok, roles): Bokföring's package, never switched off.
   bolaget: null,
+  // Starting an aktiebolag: before the company exists, so no package applies.
+  formation: null,
   bookkeeping: null,
   // Budgets (accounted#134): planning beside the resultatrapport, part of Bokföring.
   budgets: null,
@@ -126,6 +128,8 @@ export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackage
   onboarding: null,
   parties: null,
   'pending-operations': null,
+  // The question list (lib/questions): answering, closing and reopening a question.
+  questions: null,
   reconciliation: null,
   reports: null,
   rules: null,
@@ -228,6 +232,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/invoices',
     'POST /api/invoices/:id/convert',
     'POST /api/invoices/:id/convert-to-order',
+    'POST /api/invoices/late-payment-interest/invoices',
     'POST /api/invoices/recurring',
     'POST /api/invoices/recurring/:id/run',
     'POST /api/invoices/self-billed',
@@ -302,6 +307,8 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/invoices/:id/resend',
     'POST /api/invoices/:id/send',
     'POST /api/invoices/:id/send-payment-confirmation',
+    // Ångra kreditering: undoes a credit of an invoice already issued.
+    'POST /api/invoices/:id/uncredit',
     'POST /api/invoices/bulk-book',
     'POST /api/invoices/preview-email',
     'POST /api/invoices/preview-pdf',
@@ -695,6 +702,7 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'POST /api/extensions/ext/shopify/connect',
     'POST /api/extensions/ext/woocommerce/connect',
     'POST /api/extensions/ext/woocommerce/manual-connect',
+    'POST /api/extensions/ext/woocommerce/verify-store',
     'POST /api/extensions/ext/zettle/connect',
     'POST /api/pos-sales/connections',
     'op:pos-sales.connect',
@@ -721,6 +729,9 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'POST /api/webshop-orders/:id/mark-booked',
     'POST /api/webshop-orders/:id/underlag',
     'POST /api/webshop-orders/bulk-book',
+    // A Kustom settlement report read by hand opens no connection, as a
+    // document upload opens no mailbox: it starts nothing that stays open.
+    'POST /api/webshop-orders/kustom-settlement',
     'PUT /api/webshop-orders/settings',
     'op:pos-sales.day-book',
     'op:pos-sales.disconnect',

@@ -47,6 +47,8 @@ import {
   payoutFeeTotal,
   payoutFeesWithinInvoices,
 } from '@/lib/bookkeeping/payout-fee-lines'
+import { SUPPLIER_DEBT_DESCRIPTION_MAX, isSupplierDebtAccount } from '@/lib/bookkeeping/supplier-debt-lines'
+import { CUSTOMER_RECEIVABLE_DESCRIPTION_MAX, isCustomerReceivableAccount } from '@/lib/bookkeeping/customer-receivable-lines'
 import {
   isAccruedCostAccount,
   pastPeriodDeferralSuggestion,
@@ -54,7 +56,12 @@ import {
 } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { VOUCHER_WARNING_CODES } from '@/lib/bookkeeping/voucher-plausibility'
-import { isPaidAtIssueAccount } from '@/lib/invoices/paid-at-issue'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
+import {
+  INVOICE_COLOR_PATTERN,
+  INVOICE_FOOTER_TEXT_MAX_LENGTH,
+  INVOICE_HEADER_TEXT_MAX_LENGTH,
+} from '@/lib/invoices/branding-constants'
 import { DIMENSION_RULE_TYPES, ruleValueProblem } from '@/lib/dimensions/rule-value'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
@@ -85,7 +92,6 @@ import {
   ARTICLE_HOUSEWORK_TYPE_VALUES,
   DEDUCTION_LINE_ERRORS,
   DEDUCTION_TYPES,
-  HUS_DEDUCTION_TYPES,
   deductionLineIssues,
   normalizeHouseworkType,
   type DeductionType,
@@ -123,6 +129,8 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 
 export const SIECreateAccountsSchema = z.object({
   accounts: z.array(z.object({ number: accountNumberSchema, name: z.string().max(500) })).min(1).max(10_000),
@@ -714,8 +722,11 @@ export const CreateInvoiceItemSchema = z
     if (item.description.trim().length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['description'], message: 'Item description is required' })
     }
-    if (item.quantity <= 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message: 'Quantity must be positive' })
+    // Zero and negative quantities are allowed, except on a skattereduktion
+    // row or (negative) a sales order row: lib/invoices/line-quantity.ts.
+    const quantityIssue = lineQuantityIssue(item)
+    if (quantityIssue) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message: LINE_QUANTITY_MESSAGES[quantityIssue] })
     }
     if (item.unit.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unit'], message: 'Unit is required' })
@@ -798,7 +809,7 @@ export const InvoiceVatOverrideShape = {
     .nullable()
     .optional()
     .describe(
-      "This invoice's own VAT treatment instead of the customer's. standard = Swedish VAT at the line rates (ruta 05). export with delivery_country = export of goods (0 %, 3105, ruta 36); reverse_charge with delivery_country = intra-EU supply of goods (0 %, 3108, ruta 35). Without delivery_country, export / reverse_charge are the services treatments and only accepted where the customer already gets them. reverse_charge_domestic = omvänd betalningsskyldighet for construction services (0 %, 3231, ruta 41, ML 16 kap. 13 §): only to a swedish_business customer with a Swedish VAT number (SE + 12 digits), never with delivery_country; every line 0 %. Omit to let the customer decide; null clears.",
+      "This invoice's own VAT treatment instead of the customer's. standard = Swedish VAT at the line rates (ruta 05). export with delivery_country = export of goods (0 %, 3105, ruta 36); reverse_charge with delivery_country = intra-EU supply of goods (0 %, 3108, ruta 35). Without delivery_country, export / reverse_charge are the services treatments and only accepted where the customer already gets them. reverse_charge_domestic = omvänd betalningsskyldighet for construction services (0 %, 3231, ruta 41, ML 16 kap. 13 §): only to a swedish_business customer with a Swedish VAT number (SE + 12 digits), never with delivery_country; every line 0 %. outside_scope = no Swedish VAT and no ruta, for an amount that is not a supply (a räntefaktura's dröjsmålsränta): every line 0 % with revenue_account on an interest-income account (e.g. 8313), never with delivery_country. Omit to let the customer decide; null clears.",
     ),
   delivery_country: z
     .string()
@@ -1080,6 +1091,9 @@ export const InvoicePreviewSchema = z.object({
   qr_mode: z.union([InvoiceQrModeSchema, z.literal('')]).nullish().transform((v) => v || null),
   ore_rounding: z.boolean().nullish(),
   ...InvoiceVatOverrideShape,
+  // A räntefaktura draft (is_late_interest_invoice): no late-payment terms
+  // on its PDF, so the preview prints none either.
+  is_late_interest_invoice: z.boolean().optional(),
   deduction_personnummer: z.string().max(20).nullish(),
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
@@ -1094,9 +1108,8 @@ export type InvoicePreviewInput = z.infer<typeof InvoicePreviewSchema>
 // ============================================================
 
 export const RotRutPayoutFileSchema = z.object({
-  // The HUS file: ROT and RUT only. Grön teknik is requested in its own
-  // e-tjänst with its own schema, so gron_teknik is a 400 here.
-  deduction_type: z.enum(HUS_DEDUCTION_TYPES),
+  // rot and rut make the HUS file, gron_teknik the grön teknik Begaran file.
+  deduction_type: z.enum(DEDUCTION_TYPES),
   invoice_ids: z.array(uuid).min(1).max(500),
   // NamnPaBegaran: the XSD caps it at 16 chars; omitted → generated.
   name: z.string().min(1).max(16).optional(),
@@ -1429,7 +1442,7 @@ export const MarkInvoicePaidSchema = z.object({
   // accounts (resolveInvoicePaymentAccount). Custom lines carry their own
   // accounts, so the two are not sent together.
   payment_account: accountNumber
-    .refine(isPaidAtIssueAccount, { message: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish)' })
+    .refine(isCashLedger, { message: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish)' })
     .optional()
     .describe(
       'The 19xx account the payment landed on (on a credit note: the account the refund left). One of the company\'s own enabled cash accounts, else 400 INVOICE_PAID_PAYMENT_ACCOUNT_INVALID with the accounts that can be named. Omitted: the account the invoice asked to be paid to, else the company\'s primary bank account. Not combinable with lines.',
@@ -1465,16 +1478,18 @@ export const MarkInvoiceSentSchema = z.object({
 
 // The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): mark-sent
 // only. The invoice is issued already paid, on its fakturadatum, to this
-// 19xx account (kassa, bank, Swish), as one cash verifikat in either
-// accounting method. Deliberately NOT on MarkInvoiceSentSchema: the send
+// account, as one cash verifikat in either accounting method. Which accounts
+// it may be paid to depends on the company's webshop stores (crm#2324), so
+// issueAndBookInvoice decides it (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED),
+// not this schema. Deliberately NOT on MarkInvoiceSentSchema: the send
 // route extends that schema and would silently drop the field, emailing an
 // unpaid invoice while the caller believes it is paid.
 export const MarkInvoiceSentPaidAtIssueSchema = z.object({
   paid_at_issue: z
     .object({
-      account_number: accountNumber.refine(isPaidAtIssueAccount, {
-        message: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish)',
-      }),
+      account_number: accountNumber.describe(
+        'The account the customer paid to: a 19xx cash or bank account, 1686 (a card acquirer or payment provider owes it until the payout), or an account a webshop store books a payment method to. Any other account returns 400 INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED.',
+      ),
     })
     .optional(),
 })
@@ -1535,6 +1550,16 @@ export const SendInvoiceSchema = MarkInvoiceSentSchema.extend({
  */
 export const LinkInvoiceAttachmentsSchema = z.object({
   document_ids: z.array(uuid).min(1).max(10),
+})
+
+/**
+ * POST /api/invoices/[id]/uncredit: Ångra kreditering
+ * (lib/invoices/uncredit-invoice.ts). attest_not_delivered is the person's
+ * word that a credit note marked as sent never reached the customer.
+ */
+export const UncreditInvoiceSchema = z.object({
+  dry_run: z.boolean().optional(),
+  attest_not_delivered: z.boolean().optional(),
 })
 
 /** POST /api/invoices/preview-email: the preview draft plus this send's own texts. */
@@ -1601,6 +1626,17 @@ const CustomerInvoiceMarkingSchema = z
  */
 const CustomerAddressStateSchema = z.string().trim().max(100).optional()
 
+/**
+ * Skickas som: one of the ways of the company's send order, tried first for
+ * this customer (lib/invoices/send-order.ts sendOrderForCustomer). Null
+ * follows the company's order; on update it clears a stored way.
+ */
+const CustomerInvoiceSendWaySchema = z
+  .enum(SEND_ORDER_WAYS)
+  .nullable()
+  .optional()
+  .describe("The way this customer's invoices go out first: peppol, kivra, billo or email. The invoice editor picks it when the invoice can go that way, else the company's invoice_send_order decides. Null follows the company's order.")
+
 export const CreateCustomerSchema = z.object({
   name: z.string().min(1, 'Customer name is required'),
   customer_type: CustomerTypeSchema,
@@ -1637,6 +1673,7 @@ export const CreateCustomerSchema = z.object({
   default_payment_terms: z.number().int().min(0).max(365).optional(),
   invoice_reference: CustomerInvoiceReferenceSchema,
   invoice_marking: CustomerInvoiceMarkingSchema,
+  invoice_send_way: CustomerInvoiceSendWaySchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (customer.personal_number && customer.customer_type !== 'individual') {
@@ -1791,6 +1828,7 @@ export const UpdateCustomerSchema = z.object({
   default_payment_terms: z.number().int().min(0).max(365).optional(),
   invoice_reference: CustomerInvoiceReferenceSchema,
   invoice_marking: CustomerInvoiceMarkingSchema,
+  invoice_send_way: CustomerInvoiceSendWaySchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (
@@ -1842,11 +1880,16 @@ const supplierOrgNumber = z.string().transform((v) => orgNumberKey(v) ?? v.trim(
  * agent's create_supplier used to apply three different rule sets). An empty
  * string passes: on create it means "not set", on update "clear it".
  */
-function paymentRoutingField(max: number, valid: (compact: string) => boolean, message: string) {
+/**
+ * A payment routing number, blank or valid. The refusal is Swedish, for the
+ * person at the form; params.en keeps the English for an agent's field
+ * refusal (lib/errors/refusal.ts fieldIssue).
+ */
+function paymentRoutingField(max: number, valid: (compact: string) => boolean, message: { sv: string; en: string }) {
   return z
     .string()
     .max(max)
-    .refine((v) => v.trim() === '' || valid(v.replace(/\s/g, '').toUpperCase()), message)
+    .refine((v) => v.trim() === '' || valid(v.replace(/\s/g, '').toUpperCase()), { message: message.sv, params: { en: message.en } })
     .optional()
 }
 
@@ -1870,11 +1913,23 @@ export const CreateSupplierSchema = z.object({
   // Free text: a non-EU supplier's tax number has no VIES prefix, and reverse
   // charge never reads it (see lib/bookkeeping/supplier-invoice-entries.ts).
   vat_number: z.string().max(20).optional(),
-  bankgiro: paymentRoutingField(20, validateBankgiroNumber, 'Invalid Bankgiro (must be 7-8 digits with valid Luhn check digit)'),
-  plusgiro: paymentRoutingField(20, (v) => /^\d{1,7}-?\d$/.test(v), 'Invalid Plusgiro (expected 2-8 digits)'),
+  bankgiro: paymentRoutingField(20, validateBankgiroNumber, {
+    sv: 'Bankgironumret stämmer inte: det har 7 eller 8 siffror och en kontrollsiffra. Kontrollera det mot fakturan.',
+    en: 'Invalid Bankgiro (must be 7-8 digits with valid Luhn check digit)',
+  }),
+  plusgiro: paymentRoutingField(20, (v) => /^\d{1,7}-?\d$/.test(v), {
+    sv: 'Plusgironumret stämmer inte: det har 2 till 8 siffror. Kontrollera det mot fakturan.',
+    en: 'Invalid Plusgiro (expected 2-8 digits)',
+  }),
   bank_account: z.string().max(50).optional(),
-  iban: paymentRoutingField(42, (v) => /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(v), 'Invalid IBAN format'),
-  bic: paymentRoutingField(11, (v) => /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(v), 'Invalid BIC/SWIFT format'),
+  iban: paymentRoutingField(42, (v) => /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(v), {
+    sv: 'IBAN stämmer inte: det börjar med två bokstäver för landet, till exempel SE, och två siffror.',
+    en: 'Invalid IBAN format',
+  }),
+  bic: paymentRoutingField(11, (v) => /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(v), {
+    sv: 'BIC/SWIFT stämmer inte: den har 8 eller 11 tecken, till exempel ESSESESS.',
+    en: 'Invalid BIC/SWIFT format',
+  }),
   clearing_number: z.string().optional(),
   account_number: z.string().optional(),
   default_expense_account: emptyStringAsUndefined(accountNumber),
@@ -2216,12 +2271,17 @@ export const CreateSupplierInvoiceSchema = z.object({
 // (company_id, supplier_id, supplier_invoice_number), which excludes
 // credited/reversed invoices, so the advisory never warns on the re-issue
 // pattern the index was widened to allow. The payment reference is looked
-// for among the same live invoices; the number, the reference or both.
+// for among the same live invoices; the number, the reference or both. The
+// invoice date and the amount to pay (with its currency, SEK when omitted)
+// look for the same document again among the invoices with the reference.
 export const SupplierInvoiceExistsQuerySchema = z
   .object({
     supplier_id: uuid,
     number: z.string().min(1).max(200).optional(),
     reference: z.string().min(1).max(200).optional(),
+    invoice_date: isoDate.optional(),
+    total: z.coerce.number().finite().optional(),
+    currency: CurrencySchema.optional(),
   })
   .refine((query) => query.number !== undefined || query.reference !== undefined, {
     path: ['number'],
@@ -2507,6 +2567,15 @@ export const CreateDashboardJournalEntrySchema = CreateJournalEntrySchema.extend
   // (lib/reports/vat-settlement-booking.ts, accounted#58). Lazy because the
   // period shape is declared further down this module.
   vat_settlement_period: z.lazy(() => VatSettlementPeriodSchema).optional(),
+  // "Inget underlag krävs" chosen in the form's no-underlag step: the route
+  // marks the posted verifikat through setNoDocumentRequired, the function
+  // POST /journal-entries/[id]/no-document-required runs, with the same
+  // optional reason (max 200 characters). Ignored with ?as_draft: only a
+  // posting is marked.
+  no_document_required: z
+    .object({ reason: z.string().trim().max(200).nullable().optional() })
+    .strict()
+    .optional(),
 })
 
 /** Body of the dashboard's draft commit: only the confirmed warnings. */
@@ -2758,7 +2827,8 @@ export const CategorizeTransactionSchema = z
     // eu_goods ruta 20, eu_services ruta 21, non_eu_services ruta 22. Only
     // with vat_treatment 'reverse_charge'. Omitted, the v1 door reads the box
     // off the row's underlag (or refuses, #94); the dashboard books an EU
-    // service, the box its review shows.
+    // service, the box its review shows. Beside a template, a v1 door refuses
+    // a box the template does not book (templateBoxRefusal).
     reverse_charge_kind: z.enum(['eu_goods', 'eu_services', 'non_eu_services']).optional(),
     // The underlag's actual moms, in the transaction's currency. Replaces the
     // rate-based VAT line of a category or template booking (see
@@ -2781,7 +2851,8 @@ export const CategorizeTransactionSchema = z
     // the seller charged in error: a reverse charge is then booked on the
     // whole amount paid instead of refused (crm#1765,
     // TX_CATEGORIZE_REVERSE_CHARGE_SELLER_VAT). A Swedish seller's VAT is
-    // refused all the same.
+    // refused all the same; a Swedish VAT number beside an address abroad
+    // is no Swedish seller, and the flag then says it is not established here.
     confirm_foreign_seller_vat: z.boolean().optional(),
     // Booking-time duplicate guard (TRANSACTION_BOOK_POSSIBLE_DUPLICATE). force
     // bypasses it after the user reviews the candidate; the bypass is bound to
@@ -2875,7 +2946,7 @@ export const BookTransactionSchema = z
 
 // ── Webshop orders (Orders page) ──────────────────────────────
 
-export const WebshopPlatformSchema = z.enum(['woocommerce', 'shopify', 'zettle'])
+export const WebshopPlatformSchema = z.enum(['woocommerce', 'shopify', 'zettle', 'kustom'])
 
 export const WebshopOrdersListQuerySchema = z.object({
   platform: WebshopPlatformSchema.optional(),
@@ -2979,15 +3050,29 @@ export const CreateInvoiceFromWebshopOrderSchema = z.object({
    * is given, and an existing customer with the same email wins over it.
    */
   customer: WebshopOrderNewCustomerSchema.optional(),
+  /**
+   * The draft is for a kontantfaktura (crm#2322): the order must be paid, and
+   * the invoice is dated the day it was paid, the day Bokför books it, so the
+   * sale and its VAT land on the day the customer paid.
+   */
+  paid_at_issue: z.boolean().optional(),
 })
 
 /**
  * Mark a webshop order as booked/handled outside the integration, with an
- * optional reference to the existing (posted) verifikat that covers it.
+ * optional reference to the existing (posted) verifikat that covers it, or
+ * (voided: true) as voided: an order the store cancelled, which books
+ * nothing and so links no verifikat.
  */
-export const MarkWebshopOrderBookedSchema = z.object({
-  journal_entry_id: uuid.optional(),
-})
+export const MarkWebshopOrderBookedSchema = z
+  .object({
+    journal_entry_id: uuid.optional(),
+    voided: z.boolean().optional(),
+  })
+  .refine((body) => !(body.voided && body.journal_entry_id), {
+    message: 'A voided order links no journal entry',
+    path: ['journal_entry_id'],
+  })
 
 /** {"<payment_method>": {mode:'book', account:'1930'} | {mode:'invoice'}} */
 /**
@@ -3434,16 +3519,59 @@ export const MatchBatchSchema = z
     // MatchInvoiceSchema.expected_journal_entry_id).
     expected_journal_entry_ids: z.array(uuid).max(10).optional(),
     // A payment service's fee on the row (lib/bookkeeping/payout-fee-lines.ts):
-    // a debit on a class 6 cost account, no VAT.
+    // a debit on a class 6 cost account, no VAT. The fee and debt rows are
+    // bare in the MCP tool's listed schema (refinements, not regex or bounds,
+    // which pays for supplier_debts in the frozen tools/list budget); the
+    // refusals say the rule. At most five rows of the two together, below.
     fees: z
       .array(
         z.object({
-          account: accountNumber.refine(isPayoutFeeAccount, 'Fee account must be a BAS class 6 cost account, e.g. 6570'),
-          amount: z.number().positive('Fee amount must be greater than 0'),
-          description: z.string().max(PAYOUT_FEE_DESCRIPTION_MAX).optional(),
+          account: z.string().refine(isPayoutFeeAccount, 'Fee account must be a BAS class 6 cost account, e.g. 6570'),
+          amount: z.number().refine((amount) => amount > 0, 'Fee amount must be greater than 0'),
+          description: z
+            .string()
+            .refine((text) => text.length <= PAYOUT_FEE_DESCRIPTION_MAX, `At most ${PAYOUT_FEE_DESCRIPTION_MAX} characters`)
+            .optional(),
         }),
       )
-      .max(MAX_PAYOUT_FEES)
+      .optional(),
+    // A supplier invoice the row also pays that was registered before the
+    // company kept its books here, so it is only in the 2440 balance
+    // (lib/bookkeeping/supplier-debt-lines.ts): a debit on a 244x account, no
+    // VAT. Supplier batches only; not a fee, so it may exceed the invoices.
+    supplier_debts: z
+      .array(
+        z.object({
+          account: z.string().refine(isSupplierDebtAccount, 'Debt account must be a supplier debt account 2440 to 2449, e.g. 2440'),
+          amount: z.number().refine((amount) => amount > 0, 'Debt amount must be greater than 0'),
+          description: z
+            .string()
+            .refine((text) => text.length <= SUPPLIER_DEBT_DESCRIPTION_MAX, `At most ${SUPPLIER_DEBT_DESCRIPTION_MAX} characters`)
+            .optional(),
+        }),
+      )
+      .optional(),
+    // The customer side of supplier_debts: a customer invoice the row also
+    // pays that was issued before the company kept its books here, so it is
+    // only in the 1510 balance (lib/bookkeeping/customer-receivable-lines.ts):
+    // a credit on a 151x account, no VAT. Customer batches only; not a fee,
+    // so it may exceed the invoices.
+    customer_receivables: z
+      .array(
+        z.object({
+          account: z
+            .string()
+            .refine(isCustomerReceivableAccount, 'Receivable account must be a customer receivable account 1510 to 1519, e.g. 1510'),
+          amount: z.number().refine((amount) => amount > 0, 'Receivable amount must be greater than 0'),
+          description: z
+            .string()
+            .refine(
+              (text) => text.length <= CUSTOMER_RECEIVABLE_DESCRIPTION_MAX,
+              `At most ${CUSTOMER_RECEIVABLE_DESCRIPTION_MAX} characters`,
+            )
+            .optional(),
+        }),
+      )
       .optional(),
   })
   .superRefine((data, ctx) => {
@@ -3463,6 +3591,30 @@ export const MatchBatchSchema = z
           message: 'The fees must be smaller than the invoices they settle',
         })
       }
+    }
+    if (data.supplier_debts?.length && data.allocations.some((a) => a.kind !== 'supplier_invoice')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['supplier_debts'],
+        message: 'supplier_debts go with supplier_invoice allocations only (an outgoing payment)',
+      })
+    }
+    if (data.customer_receivables?.length && data.allocations.some((a) => a.kind !== 'customer_invoice')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['customer_receivables'],
+        message: 'customer_receivables go with customer_invoice allocations only (an incoming payment)',
+      })
+    }
+    // At most five extra rows on the verifikat, fees and the rows from before together, as the RPC.
+    const debtRows = data.supplier_debts?.length ?? 0
+    const receivableRows = data.customer_receivables?.length ?? 0
+    if ((data.fees?.length ?? 0) + debtRows + receivableRows > MAX_PAYOUT_FEES) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [debtRows > 0 ? 'supplier_debts' : receivableRows > 0 ? 'customer_receivables' : 'fees'],
+        message: `At most ${MAX_PAYOUT_FEES} fee, debt and receivable rows together`,
+      })
     }
     // Reject mixed customer + supplier in a single batch: semantically a
     // single bank transfer settles invoices on one side. The RPC also guards
@@ -3971,6 +4123,9 @@ export const UpdateSettingsSchema = z.object({
   tax_contact_email: z.string().email().nullable().optional().or(z.literal('')),
   fiscal_year_start_month: z.number().int().min(1).max(12).optional(),
   preliminary_tax_monthly: z.number().nullable().optional(),
+  // The first förfallodag in Skatteverket's decision on debiterad
+  // preliminärskatt: no F-skatt payment deadline for a month before it.
+  preliminary_tax_first_due_date: saneIsoDate.nullable().optional(),
   // Share capital per Bolagsverket (annual report aktiekapital note).
   aktiekapital: z.number().int('Aktiekapital anges i hela kronor').positive('Aktiekapital måste vara större än 0').nullable().optional(),
   antal_aktier: z.number().int('Antal aktier måste vara ett heltal').positive('Antal aktier måste vara större än 0').nullable().optional(),
@@ -4083,6 +4238,10 @@ export const UpdateSettingsSchema = z.object({
   // Invoice PDF settings
   ore_rounding: z.boolean().optional(),
   invoice_show_ocr: z.boolean().optional(),
+  invoice_ocr_length_digit: z
+    .boolean()
+    .optional()
+    .describe("true: the OCR reference on invoices carries Bankgirot's length digit before the check digit (invoice 1042 is paid as 104265, not 10421). For a bankgiro whose OCR control at the bank checks the reference's length; such a bankgiro refuses a reference without it. Default false."),
   invoice_show_bankgiro: z.boolean().optional(),
   invoice_show_plusgiro: z.boolean().optional(),
   invoice_show_swish: z.boolean().optional(),
@@ -4131,6 +4290,15 @@ export const UpdateSettingsSchema = z.object({
   // Opt-in for the invoice payment-link feature (editor field + automatic
   // Stripe link on send). Default off at the DB level.
   invoice_payment_links_enabled: z.boolean().optional(),
+  // The ways invoices go out, in the order the editor tries them: a non-empty
+  // list of distinct ways; null clears the order.
+  invoice_send_order: z
+    .array(z.enum(SEND_ORDER_WAYS))
+    .min(1)
+    .refine((ways) => new Set(ways).size === ways.length, { message: 'Each way may appear once.' })
+    .nullable()
+    .optional()
+    .describe('The order invoices are sent in: peppol, kivra, billo, email, each at most once. The invoice editor picks the first way in the list that the invoice can use. Null clears the order.'),
   // Editable invoice email texts: { sv?: {...}, en?: {...} }; null clears
   // all overrides. Without this entry the generic PUT would silently strip
   // the field (the schema is the de-facto column whitelist).
@@ -4141,22 +4309,22 @@ export const UpdateSettingsSchema = z.object({
   // sending user. Owner/admin only, like the copy lists (settings route).
   invoice_email_reply_to: invoiceEmailAddress.nullable().optional(),
   // Invoice branding: colors enforced as #RRGGBB at the DB level too
-  // (see migration 20260526120200_invoice_branding.sql). The dedicated
-  // /api/settings/invoicing/branding route is the primary path; these
-  // entries let the generic PUT /api/settings also accept the same fields.
+  // (see migration 20260526120200_invoice_branding.sql). Set under
+  // Inställningar > Fakturor (PdfPrintSettings) through this PUT, and by the
+  // v1 settings operation and its MCP tool.
   invoice_primary_color: z
     .string()
-    .regex(/^#[0-9A-Fa-f]{6}$/, 'Ange en giltig hex-färg (#RRGGBB)')
+    .regex(INVOICE_COLOR_PATTERN, 'Ange en giltig hex-färg (#RRGGBB)')
     .optional(),
   invoice_accent_color: z
     .string()
-    .regex(/^#[0-9A-Fa-f]{6}$/, 'Ange en giltig hex-färg (#RRGGBB)')
+    .regex(INVOICE_COLOR_PATTERN, 'Ange en giltig hex-färg (#RRGGBB)')
     .optional(),
   invoice_font_family: z
     .enum(['Helvetica', 'Times-Roman', 'Courier', 'Source Sans 3', 'Source Serif 4', 'Custom'])
     .optional(),
-  invoice_header_text: z.string().max(200).nullable().optional(),
-  invoice_footer_text: z.string().max(500).nullable().optional(),
+  invoice_header_text: z.string().max(INVOICE_HEADER_TEXT_MAX_LENGTH).nullable().optional(),
+  invoice_footer_text: z.string().max(INVOICE_FOOTER_TEXT_MAX_LENGTH).nullable().optional(),
   // Automation
   send_invoice_reminders: z.boolean().optional(),
   reminder_days_level_1: z.number().int().min(1).max(365).optional(),
@@ -4189,6 +4357,11 @@ export const UpdateSettingsSchema = z.object({
   // every suggestion opens its review. Dashboard only (owner/admin): no
   // settings operation writes it, so a key cannot turn its own review off.
   direct_booking_enabled: z.boolean().optional(),
+  // An incoming payment that names one open customer invoice by its OCR or
+  // invoice number books against it on arrival, without a person (crm#2226).
+  // Dashboard only (owner/admin), like the switch above: no settings
+  // operation writes it.
+  auto_book_customer_payments: z.boolean().optional(),
   // Körjournal (mileage log): UI-visibility toggle only, never load-bearing
   // for correctness (trips created via API/MCP work regardless).
   mileage_enabled: z.boolean().optional(),
@@ -4249,9 +4422,10 @@ export const UpdateSettingsSchema = z.object({
   // Avvikelseperiod (migration 20260918120000): which month's absence and
   // worked days a new run reads. Snapshotted onto each run at creation.
   salary_deviation_period: z.enum(['same_month', 'previous_month']).optional(),
-  // Vacation year basis (payroll gap-closure 3.1): sammanfallande calendar
-  // year (default) or the statutory Apr 1 - Mar 31 split. The settings route
-  // blocks changing this while open vacation-ledger rows exist.
+  // Vacation year basis (payroll gap-closure 3.1): the statutory Apr 1 - Mar
+  // 31 split (a new company's default) or the sammanfallande calendar year.
+  // The settings route blocks changing this while open vacation-ledger rows
+  // exist.
   salary_vacation_year_basis: z.enum(['calendar', 'statutory_apr_mar']).optional(),
 }).refine(
   (data) => (
@@ -4465,6 +4639,27 @@ export const UpdateAccountSchema = z.object({
   default_vat_treatment: defaultVatTreatment,
   vat_box: vatBox,
   sru_code: z.string().nullable().optional(),
+})
+
+/**
+ * Which EU country each OSS account is for (unionsordningen): the request of
+ * every door (accounts.oss-countries). Which account may take what is decided
+ * in lib/vat/oss-account-countries.ts.
+ */
+export const SetOssAccountCountriesSchema = z.object({
+  accounts: z
+    .array(
+      z.object({
+        account_number: z.string().min(1).max(10),
+        country: z
+          .string()
+          .nullable()
+          .describe('ISO 3166-1 alpha-2 of another EU country, e.g. "DE". "EU" on a VAT account shared by every country. null clears the account.'),
+        vat_rate: z.number().nullable().optional().describe('Percent, e.g. 19 or 25.5. Sales accounts only.'),
+      }),
+    )
+    .min(1)
+    .max(200),
 })
 
 // Looser account-number shape than the 4-digit primitive on purpose: imported
@@ -4821,10 +5016,19 @@ export const OpeningBalanceSplitApplySchema = z.object({
 // Register import schemas (customers, suppliers)
 // ============================================================
 
+/** What a register row states of the type: TypeStated in lib/import/shared/stated-fields.ts. */
+const statedTypeField = z.enum(['type', 'business']).nullable().default(null)
+
 const ImportedCustomerRowSchema = z.object({
   row_index: z.number().int(),
   name: z.string().min(1),
   customer_type: CustomerTypeSchema,
+  // What the file (or the review step) states of the type and the country
+  // (lib/import/customers/types.ts): an update writes only that. Nothing
+  // stated for a wizard opened before the fields existed, so its update
+  // leaves both.
+  customer_type_stated: statedTypeField,
+  country_stated: z.boolean().default(false),
   // Defaulted so a wizard opened before the field existed can still submit.
   customer_number: z.string().trim().max(32).nullable().default(null),
   org_number: z.string().nullable(),
@@ -4882,6 +5086,13 @@ const ImportedSupplierRowSchema = z.object({
   row_index: z.number().int(),
   name: z.string().min(1),
   supplier_type: SupplierTypeSchema,
+  // What the file (or the review step) states of the type, the country and
+  // the currency (lib/import/suppliers/types.ts): an update writes only that.
+  // Nothing stated for a wizard opened before the fields existed, so its
+  // update leaves all three.
+  supplier_type_stated: statedTypeField,
+  country_stated: z.boolean().default(false),
+  default_currency_stated: z.boolean().default(false),
   org_number: z.string().nullable(),
   email: z.string().nullable(),
   phone: z.string().nullable(),
@@ -5801,13 +6012,22 @@ export const CreateSalaryLineItemSchema = z.object({
   // Origin year of the sparade dagar a 'saved' line consumes. Omitted = the
   // oldest saved year first (the one that expires first).
   vacation_saved_year: fiscalYearSchema.nullable().optional(),
+  // Semesterlön for rörliga lönedelar paid with this salary
+  // (lib/salary/variable-vacation-pay.ts): only on a positive
+  // semesterersattning row of an employee on sammalöneregeln. true is the
+  // caller's confirmation that a central kollektivavtal lets it be paid with
+  // the salary (Semesterlagen 2 a § andra stycket), recorded in audit_log.
+  // The calculation then counts the row as already paid.
+  settles_variable_vacation_pay: z.boolean().optional(),
 })
 
 // account_number is an override only (lib/salary/account-mapping.ts): null
 // drops a stored override so the line books on the default the booking
-// resolves from the item type and the employee.
+// resolves from the item type and the employee. settles_variable_vacation_pay
+// is set when the line is added, with its confirmation: a changed mind is a
+// deleted line and a new one.
 export const UpdateSalaryLineItemSchema = CreateSalaryLineItemSchema.partial()
-  .omit({ salary_run_employee_id: true })
+  .omit({ salary_run_employee_id: true, settles_variable_vacation_pay: true })
   .extend({ account_number: accountNumber.nullable().optional() })
 
 // ── Absence (frånvaro) per-day records ──────────────────────────────
@@ -6385,6 +6605,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'avanza',
   'wise',
   'wise_statement',
+  'mynt',
   'generic_csv',
   'camt053',
 ] as const satisfies readonly BankFileFormatId[]
@@ -6588,6 +6809,9 @@ export const CreateSalesOrderSchema = z.object({
   currency: CurrencySchema.optional(),
   your_reference: z.string().max(200).nullable().optional(),
   our_reference: z.string().max(200).nullable().optional(),
+  // Märkning for the order's invoices, the same 200 as on the invoice. Null
+  // or blank leaves each invoice to the customer card's.
+  invoice_marking: z.string().max(200).nullable().optional(),
   notes: z.string().max(4000).nullable().optional(),
   default_dimensions: DimensionsBagSchema.optional(),
   items: z.array(SalesOrderItemSchema).min(1, 'Minst en orderrad krävs').max(500),

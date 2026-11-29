@@ -9,6 +9,7 @@ import { tools, isDefaultCatalogTool } from '../server'
 import { coerceStringifiedScalars, toolInputSchema } from '../operation-tools'
 import { toToolError } from '../tool-result'
 import { OPERATIONS } from '@/lib/operations/registry'
+import { createRowsMockSupabase } from '@/tests/helpers'
 
 describe('toolInputSchema', () => {
   it('is a closed object without the $schema header, uuid regexes or safe-integer bounds', () => {
@@ -24,9 +25,10 @@ describe('toolInputSchema', () => {
     expect(schema.required).toEqual(['id', 'nested'])
   })
 
-  it('names the types of an enum that lists numbers, and leaves a string enum bare', () => {
+  it('names the types of every enum', () => {
     // A bare enum is a parameter without a type, which clients send as a
-    // string: default_vat_rate 0 arrived as "0" (agent feedback seq 1088767).
+    // string: default_vat_rate 0 arrived as "0" (agent feedback seq 1088767),
+    // and a connector directory review refuses it.
     const schema = toolInputSchema(
       z.object({
         rate: z.literal([0, 0.06, 0.12, 0.25, null]).optional(),
@@ -37,7 +39,7 @@ describe('toolInputSchema', () => {
     const properties = schema.properties as Record<string, Record<string, unknown>>
     expect(properties.rate).toEqual({ type: ['number', 'null'], enum: [0, 0.06, 0.12, 0.25, null] })
     expect(properties.flag).toEqual({ type: 'number', enum: [0, 1] })
-    expect(properties.box).toEqual({ enum: ['10', '11', null] })
+    expect(properties.box).toEqual({ type: ['string', 'null'], enum: ['10', '11', null] })
   })
 })
 
@@ -123,6 +125,166 @@ describe('generated operation tools', () => {
     ).rejects.toMatchObject({ code: 'DIMENSION_SYSTEM_DELETE' })
     expect(inserts).toEqual([])
   })
+  // A credit note rests at 'credited' like its original, so its own id passed
+  // the uncredit's gate: the preview promised to restore the credit note as an
+  // invoice to pay, and the staged proposal could only fail at approval
+  // (supplier_invoices_credit_note_not_payable refuses that write).
+  it("refuses to stage undoing a credit from the credit note's own id, without staging anything", async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_uncredit_supplier_invoice')!
+    const original = '5b1e0000-0000-4000-8000-000000000001'
+    const creditNote = '5b1e0000-0000-4000-8000-000000000002'
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase } = createRowsMockSupabase(
+      {
+        supplier_invoices: [
+          { id: original, company_id: 'company-1', status: 'credited', is_credit_note: false, credited_invoice_id: null, total: 1250, remaining_amount: 0, due_date: '2026-10-31', approved_at: null, registration_journal_entry_id: null, payments: [] },
+          { id: creditNote, company_id: 'company-1', status: 'credited', is_credit_note: true, credited_invoice_id: original, total: 1250, remaining_amount: 0, due_date: '2026-11-02', approved_at: null, registration_journal_entry_id: null, payments: [] },
+        ],
+        pending_operations: [],
+      },
+      writes,
+    )
+
+    const refusal = await tool
+      .execute({ supplier_invoice_id: creditNote }, 'company-1', 'user-1', supabase as never)
+      .then(
+        () => null,
+        (err: unknown) => err,
+      )
+
+    // Nothing staged: no proposal for an approver that could only fail.
+    expect(writes).toEqual([])
+    const { error } = toToolError(refusal)
+    expect(error).toMatchObject({ code: 'SI_UNCREDIT_CREDIT_NOTE', retryable: false })
+    expect(error.details).toMatchObject({ credit_note_id: creditNote, credited_invoice_id: original })
+    expect(error.remediation?.tool).toBe('gnubok_uncredit_supplier_invoice')
+  })
+
+  // correct_entry_lines_inline refuses the lines of a booked salary run's
+  // verifikat while Korrigera lönekörning can act (migration 20261128150000):
+  // the staging dry run refuses it the way the storno track does.
+  it("refuses to stage a line rättelse of a booked salary run's verifikat, naming the run", async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_correct_entry_lines')!
+    const entryId = '5a1a0000-0000-4000-8000-000000000001'
+    const avgifterId = '5a1a0000-0000-4000-8000-000000000002'
+    const runId = '5a1a0000-0000-4000-8000-0000000000a1'
+    const voucher = (id: string) => ({
+      id,
+      company_id: 'company-1',
+      status: 'posted',
+      description: 'Lön mars',
+      entry_date: '2026-03-25',
+      source_type: 'salary_payment',
+      source_id: runId,
+      fiscal_period_id: 'fp-2026',
+      voucher_series: 'A',
+      voucher_number: 12,
+    })
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase } = createRowsMockSupabase(
+      {
+        journal_entries: [voucher(entryId), voucher(avgifterId)],
+        fiscal_periods: [
+          { id: 'fp-2026', company_id: 'company-1', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null, opening_balance_entry_id: null },
+        ],
+        company_settings: [{ company_id: 'company-1', bookkeeping_locked_through: null }],
+        salary_runs: [
+          { id: runId, company_id: 'company-1', status: 'booked', salary_entry_id: entryId, avgifter_entry_id: avgifterId, vacation_entry_id: null, pension_entry_id: null },
+        ],
+        pending_operations: [],
+      },
+      writes,
+    )
+
+    const refusal = await tool
+      .execute(
+        {
+          journal_entry_id: entryId,
+          strike_line_ids: ['5a1a0000-0000-4000-8000-0000000000b1'],
+          lines: [{ account_number: '7211', debit_amount: 30000 }],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )
+      .then(
+        () => null,
+        (err: unknown) => err,
+      )
+
+    // Nothing staged; the error correctEntry throws for the same verifikat.
+    expect(writes).toEqual([])
+    expect(refusal).toMatchObject({ code: 'SALARY_RUN_CORRECTION_OWN_FLOW', salaryRunId: runId })
+    const { error } = toToolError(refusal)
+    expect(error).toMatchObject({ code: 'SALARY_RUN_CORRECTION_OWN_FLOW', retryable: false })
+    expect(error.remediation?.tool).toBe('gnubok_correct_salary_run')
+  })
+
+  // correct_entry_metadata refuses a new date on a booked salary run's
+  // verifikat the same way (migration 20261128170000); its text is still
+  // corrected, so a text-only rättelse stages as before.
+  describe("a metadata rättelse of a booked salary run's verifikat", () => {
+    const entryId = '5a1a0000-0000-4000-8000-000000000011'
+    const avgifterId = '5a1a0000-0000-4000-8000-000000000012'
+    const runId = '5a1a0000-0000-4000-8000-0000000000a2'
+    const voucher = (id: string) => ({
+      id,
+      company_id: 'company-1',
+      status: 'posted',
+      description: 'Lön mars',
+      entry_date: '2026-03-25',
+      source_type: 'salary_payment',
+      source_id: runId,
+      fiscal_period_id: 'fp-2026',
+      voucher_series: 'A',
+      voucher_number: 12,
+    })
+    const stage = (input: Record<string, unknown>, writes: { table: string; method: string; row: unknown }[]) => {
+      const { supabase } = createRowsMockSupabase(
+        {
+          journal_entries: [voucher(entryId), voucher(avgifterId)],
+          fiscal_periods: [
+            { id: 'fp-2026', company_id: 'company-1', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null, opening_balance_entry_id: null },
+          ],
+          company_settings: [{ company_id: 'company-1', bookkeeping_locked_through: null }],
+          salary_runs: [
+            { id: runId, company_id: 'company-1', status: 'booked', salary_entry_id: entryId, avgifter_entry_id: avgifterId, vacation_entry_id: null, pension_entry_id: null },
+          ],
+          pending_operations: [],
+        },
+        writes,
+      )
+      const tool = tools.find((t) => t.name === 'gnubok_correct_entry_metadata')!
+      return tool.execute({ journal_entry_id: entryId, ...input }, 'company-1', 'user-1', supabase as never)
+    }
+
+    it('refuses to stage a new date, naming the run', async () => {
+      const writes: { table: string; method: string; row: unknown }[] = []
+      const refusal = await stage({ entry_date: '2026-03-24' }, writes).then(
+        () => null,
+        (err: unknown) => err,
+      )
+
+      expect(writes).toEqual([])
+      expect(refusal).toMatchObject({ code: 'SALARY_RUN_CORRECTION_OWN_FLOW', salaryRunId: runId })
+      const { error } = toToolError(refusal)
+      expect(error).toMatchObject({ code: 'SALARY_RUN_CORRECTION_OWN_FLOW', retryable: false })
+      expect(error.remediation?.tool).toBe('gnubok_correct_salary_run')
+    })
+
+    it('previews a text-only rättelse of the same verifikat', async () => {
+      const writes: { table: string; method: string; row: unknown }[] = []
+      const staged = (await stage({ description: 'Lön mars, rättad text', dry_run: true }, writes)) as {
+        dry_run?: boolean
+        preview?: Record<string, unknown>
+      }
+
+      expect(writes).toEqual([])
+      expect(staged.dry_run).toBe(true)
+      expect(staged.preview).toMatchObject({ new_description: 'Lön mars, rättad text', new_entry_date: '2026-03-25' })
+    })
+  })
+
   it('refuses a sub-dimension whose parent is not in the registry at staging, without staging anything', async () => {
     const tool = tools.find((t) => t.name === 'gnubok_create_dimension')!
     const written: string[] = []

@@ -7,7 +7,7 @@
  *
  * Which verifikat the declaration reads is decided in SQL, over posted
  * verifikat only (vat_declaration_special_entries, latest definition in
- * migration 20261023094030). A staged voucher is not in the ledger yet, so
+ * migration 20261127171804). A staged voucher is not in the ledger yet, so
  * the per-verifikat part of that decision is restated here over its lines.
  * Only that part: a manual voucher is never tagged vat_settlement, never a
  * kontantmetod cut-off reversal and never the posted bokslut, so what is left
@@ -16,10 +16,11 @@
  * to the SQL (VAT_ACCOUNTS, VAT_SETTLEMENT_NET_ACCOUNTS, and the SQL's own
  * skattekonto_shape_accounts), so a list can never differ; the predicate
  * cases are those the pg tests pin on the SQL
- * (tests/pg/vat-skattekonto-counter-entries.pg.test.ts and
- * tests/pg/vat-totals-shape-pass.pg.test.ts), repeated in this module's unit
- * test. A change to the shapes in SQL must change momsredovisningShapeOfLines
- * with it.
+ * (tests/pg/vat-skattekonto-counter-entries.pg.test.ts,
+ * tests/pg/vat-totals-shape-pass.pg.test.ts and
+ * tests/pg/vat-net-shape-sales-base.pg.test.ts), repeated in this module's
+ * unit test. A change to the shapes in SQL must change
+ * momsredovisningShapeOfLines with it.
  *
  * The rutor a counted voucher moves come from vatRutaContributions, the fold
  * rutorFromTotals files, over the voucher's own account totals: the same
@@ -33,7 +34,6 @@ import { createLogger } from '@/lib/logger'
 import {
   formatPeriodLabel,
   isMomsAccount,
-  resolvePeriodDates,
   RUTA_49_TERMS,
   VAT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
@@ -41,6 +41,7 @@ import {
   type MomsredovisningDetection,
 } from '@/lib/reports/vat-declaration'
 import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
+import { vatPeriodHolding } from '@/lib/reports/vat-settlement'
 import { filedVatPeriodsOfDates } from './filed-period-for-date'
 
 const log = createLogger('vat/voucher-vat-impact')
@@ -57,7 +58,9 @@ export type VoucherMomsredovisningShape = Exclude<MomsredovisningDetection, 'tag
 
 /**
  * Why the declaration would leave the voucher out:
- *   - `net_account_shape`: a line on a declaration account AND one on 2650/1650;
+ *   - `net_account_shape`: a line on a declaration account AND one on
+ *     2650/1650, unless it is a sale or a purchase next to a same-side
+ *     2650/1650 line;
  *   - `tax_account_shape`: only 26xx, the skattekonto and 3740, with a 26xx
  *     declaration line and a skattekonto line;
  *   - `opening_balance`: an ingående balans dated on the VAT period's first
@@ -69,11 +72,27 @@ const DECLARATION_ACCOUNTS: ReadonlySet<string> = new Set(VAT_ACCOUNTS)
 const NET_ACCOUNTS: ReadonlySet<string> = new Set(VAT_SETTLEMENT_NET_ACCOUNTS)
 
 /**
- * The momsredovisning shape of a verifikat with these line accounts, or null
- * when it is an ordinary verifikat the rutor read. The shape_flags predicates
- * of vat_declaration_special_entries over one verifikat:
+ * The side a line stands on, as the SQL reads it: debit when debit exceeds
+ * credit, credit the other way round, none for a zero line.
+ */
+function sideOfLine(line: VoucherImpactLine): 'debit' | 'credit' | null {
+  const debit = Number(line.debit_amount) || 0
+  const credit = Number(line.credit_amount) || 0
+  return debit > credit ? 'debit' : debit < credit ? 'credit' : null
+}
+
+/**
+ * The momsredovisning shape of a verifikat with these lines, or null when it
+ * is an ordinary verifikat the rutor read. The shape_flags predicates of
+ * vat_declaration_special_entries over one verifikat:
  *
- *   net_shape: a line on a declaration account AND a line on 2650/1650.
+ *   net_shape: a line on a declaration account AND a line on 2650/1650,
+ *     unless no declaration-account line stands against a 2650/1650 line
+ *     (one in debit, the other in credit) and a declaration line is a sales
+ *     or purchase base (a declaration account outside 26xx, on a side): a
+ *     sale or a purchase with a 2650/1650 line next to it, which the rutor
+ *     read. Only 26xx declaration lines next to a same-side 2650/1650 line
+ *     move VAT balances and keep the shape.
  *   tax_shape: a 26xx declaration line, a skattekonto line, no 2650/1650
  *     line, and nothing else but 26xx, the skattekonto and 3740.
  *
@@ -81,13 +100,25 @@ const NET_ACCOUNTS: ReadonlySet<string> = new Set(VAT_SETTLEMENT_NET_ACCOUNTS)
  * 2012 for an enskild firma. The shapes are disjoint on the 2650/1650 line.
  */
 export function momsredovisningShapeOfLines(
-  accounts: readonly string[],
+  lines: readonly VoucherImpactLine[],
   taxAccounts: readonly string[],
 ): VoucherMomsredovisningShape | null {
   const tax = new Set(taxAccounts)
+  const accounts = lines.map((line) => line.account_number)
   const netLine = accounts.some((a) => NET_ACCOUNTS.has(a))
   if (netLine) {
-    return accounts.some((a) => DECLARATION_ACCOUNTS.has(a)) ? 'net_account_shape' : null
+    if (!accounts.some((a) => DECLARATION_ACCOUNTS.has(a))) return null
+    const stands = (on: ReadonlySet<string>, side: 'debit' | 'credit') =>
+      lines.some((line) => on.has(line.account_number) && sideOfLine(line) === side)
+    const against =
+      (stands(DECLARATION_ACCOUNTS, 'debit') && stands(NET_ACCOUNTS, 'credit')) ||
+      (stands(DECLARATION_ACCOUNTS, 'credit') && stands(NET_ACCOUNTS, 'debit'))
+    const baseLine = lines.some((line) =>
+      DECLARATION_ACCOUNTS.has(line.account_number) &&
+      !isMomsAccount(line.account_number) &&
+      sideOfLine(line) !== null,
+    )
+    return against || !baseLine ? 'net_account_shape' : null
   }
   const momsDeclarationLine = accounts.some((a) => DECLARATION_ACCOUNTS.has(a) && isMomsAccount(a))
   const taxLine = accounts.some((a) => tax.has(a))
@@ -238,7 +269,7 @@ export function voucherVatDeclarationImpact(input: {
     }
   }
 
-  const shape = momsredovisningShapeOfLines(lines.map((l) => l.account_number), input.taxAccounts)
+  const shape = momsredovisningShapeOfLines(lines, input.taxAccounts)
   if (shape) {
     return {
       ...base,
@@ -269,15 +300,14 @@ async function vatPeriodOfDate(
   companyId: string,
   momsPeriod: MomsPeriod,
   entryDate: string,
-  fiscalPeriodId: string | null,
 ): Promise<VoucherVatPeriod> {
   const year = Number(entryDate.slice(0, 4))
   const month = Number(entryDate.slice(5, 7))
   const period = momsPeriod === 'monthly' ? month : momsPeriod === 'quarterly' ? Math.ceil(month / 3) : 1
-  // Helårsmoms is the räkenskapsår (resolvePeriodDates), named by the year it ends.
-  const { start, end } = await resolvePeriodDates(
-    supabase, companyId, momsPeriod, year, period, fiscalPeriodId ?? undefined,
-  )
+  // Helårsmoms is the räkenskapsår that holds the date (vatPeriodHolding),
+  // named by the year it ends. Not the one ending in the date's calendar
+  // year: on a broken räkenskapsår that one can end before the date.
+  const { start, end } = await vatPeriodHolding(supabase, companyId, momsPeriod, entryDate)
   const periodYear = momsPeriod === 'yearly' ? Number(end.slice(0, 4)) : year
   const filed = (await filedVatPeriodsOfDates(supabase, companyId, [entryDate])).get(entryDate)
   return {
@@ -307,7 +337,6 @@ export async function previewVoucherVatDeclaration(
   companyId: string,
   input: {
     entryDate: string
-    fiscalPeriodId: string | null
     lines: readonly VoucherImpactLine[]
     isOpeningBalance: boolean
   },
@@ -335,7 +364,7 @@ export async function previewVoucherVatDeclaration(
       supabase.rpc('skattekonto_shape_accounts', { p_company_id: companyId }),
       fetchDynamicVatAccounts(supabase, companyId),
       isMomsPeriod(row?.moms_period)
-        ? vatPeriodOfDate(supabase, companyId, row.moms_period, input.entryDate, input.fiscalPeriodId)
+        ? vatPeriodOfDate(supabase, companyId, row.moms_period, input.entryDate)
         : Promise.resolve(null),
     ])
     if (taxAccountsResult.error) throw new Error(taxAccountsResult.error.message)

@@ -18,10 +18,10 @@ import {
   readBankIdFlow,
   setBankIdFlowCookies,
 } from './lib/bankid-flow-cookie'
-import { lookupCompanyByOrgNumber, searchCompaniesForLookup } from './lib/lookup'
+import { lookupCompanyByOrgNumber, lookupCompanyOutcome, searchCompaniesForLookup } from './lib/lookup'
 import { buildCompanyProfile } from './lib/profile'
 import { toTicCallPurpose } from '@/lib/tic-budget/budget'
-import { COMPANY_SEARCH_MIN_CHARS } from '@/lib/company-lookup/types'
+import { COMPANY_SEARCH_MIN_CHARS, LOOKUP_COMPANY_SERVICE } from '@/lib/company-lookup/types'
 import type { RegistryHint } from '@/lib/company-lookup/types'
 import { createScbClient } from '@/lib/parties/scb/client'
 import { isScbConfigured, scbConfigFromEnv } from '@/lib/parties/scb/config'
@@ -521,16 +521,19 @@ export const ticExtension: Extension = {
   sector: 'general',
 
   // Core-callable services, resolved via the extension registry (core never
-  // imports extension code). The agent onboarding snapshot
+  // imports extension code). The company snapshot
   // (lib/agent/composer/tic-fetch) reads the company profile here. The BankID
   // signing ceremony (lib/signing/bankid-provider) starts and polls sign
-  // sessions here.
+  // sessions here. The organisationsnummer lookup the v1 API serves
+  // (lib/company-lookup/registry-lookup.ts) asks here.
   services: {
     // opts.purpose: what the Lens calls are charged to (lib/tic-budget).
     fetchCompanyProfile: (orgNumber: string, opts?: { purpose?: unknown }) =>
       buildCompanyProfile(orgNumber, console, {
         purpose: opts?.purpose === undefined ? undefined : toTicCallPurpose(opts.purpose),
       }),
+    [LOOKUP_COMPANY_SERVICE]: (orgNumber: string, charge?: { purpose?: unknown; subject?: unknown }) =>
+      lookupCompanyOutcome(orgNumber, charge),
     ...bankIdSigningServices,
   },
 
@@ -1334,8 +1337,8 @@ export const ticExtension: Extension = {
       // Requires a Supabase session but NOT a company: a user who just
       // signed up (or hasn't finished onboarding) must be able to manage
       // their BankID connection from /settings/account. Without this flag
-      // the dispatcher's requireCompanyId() throws 'No company context'
-      // for zero-company users. skipCompanyContext dispatches without ctx,
+      // the dispatcher answers zero-company users COMPANY_CONTEXT_MISSING
+      // (400). skipCompanyContext dispatches without ctx,
       // so the handler resolves the caller itself via requireAuth() (same
       // MFA/AAL2 enforcement the dispatcher applies).
       skipCompanyContext: true,

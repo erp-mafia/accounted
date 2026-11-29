@@ -21,6 +21,7 @@ import { supersededTwins, type TwinCandidate } from '@/lib/cash-accounts/twins'
 import { toError } from '@/lib/errors/to-error'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import {
@@ -54,7 +55,7 @@ import { readPaymentAccounts } from '@/lib/payments/orders/payment-accounts'
 import { paymentsReadiness } from '@/lib/payments/orders/readiness'
 import { ATTESTABLE_SUPPLIER_INVOICE_STATUSES, companyAttestsSupplierInvoices } from '@/lib/supplier-invoices/lifecycle'
 import { attestsAtAnyStep, invoiceNeedsAttest, ruleOnApproval } from '@/lib/supplier-invoices/attest-policy'
-import { loadAttestLimits, loadAttestPolicy, loadAttestTrails, loadInvoiceProjects, withProjects } from '@/lib/supplier-invoices/attest-policy-read'
+import { loadAttestLimits, loadAttestPolicy, loadAttestPolicyOn, loadAttestTrails, loadInvoiceProjects, withProjects } from '@/lib/supplier-invoices/attest-policy-read'
 import { loadToPayQueue } from '@/lib/supplier-invoices/attest-queues'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { listSupplierPayeeAlerts } from '@/lib/payments/payee-alerts'
@@ -124,8 +125,38 @@ function logAndZero(category: string, companyId: string, error: unknown): number
     log.warn(`worklist count skipped, schema not migrated yet: ${category}`, fields)
   } else {
     log.error(`worklist count failed: ${category}`, fields)
+    for (const listener of countFailureListeners) listener(category, companyId)
   }
   return 0
+}
+
+/**
+ * A zero from a failed read looks like nothing to do. A caller that shows
+ * "Allt är klart" on a zero total (Hem) watches the failures while its
+ * counts run, so it can say instead that not everything could be read.
+ * Listeners are keyed by company, not by request: two overlapping reads for
+ * one company can each see the other's failure, which only ever shows the
+ * warning, never hides work. A schema gap (the minutes between deploy and
+ * migrate) is not reported: that count is correctly zero until it exists.
+ */
+type CountFailureListener = (category: string, companyId: string) => void
+const countFailureListeners = new Set<CountFailureListener>()
+
+export async function watchCountFailures<T>(
+  companyId: string,
+  run: () => Promise<T>,
+): Promise<{ result: T; failed: string[] }> {
+  const failed: string[] = []
+  const listener: CountFailureListener = (category, id) => {
+    if (id === companyId && !failed.includes(category)) failed.push(category)
+  }
+  countFailureListeners.add(listener)
+  try {
+    const result = await run()
+    return { result, failed }
+  } finally {
+    countFailureListeners.delete(listener)
+  }
 }
 
 /**
@@ -153,6 +184,57 @@ export async function countUnbookedTransactions(
     .eq('is_ignored', false)
   if (error) return logAndZero('book_transaction', companyId, error)
   return count ?? 0
+}
+
+/**
+ * Att bokföra's bank rows: every open bank row (the open_bank_rows view the
+ * list reads), the rows triaged as business that never got a verifikat
+ * included, where countUnbookedTransactions counts only the rows still
+ * waiting for a triage decision.
+ */
+export async function countOpenBankRows(supabase: SupabaseClient, companyId: string): Promise<number> {
+  const { count, error } = await supabase
+    .from('open_bank_rows')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+  if (error) return logAndZero('book_transaction', companyId, error)
+  return count ?? 0
+}
+
+/**
+ * The inbox documents Att bokföra shows on their bank row (Kvitto hittat)
+ * instead of as rows of their own: one per open bank row without underlag
+ * that an open inbox item looks paid by (bank_match_transaction_id), as
+ * lib/bookkeeping/to-book.ts buildToBookRows pairs them. Subtracted from
+ * the documents so a receipt and its bank row count once. The scan stops at
+ * INBOX_SCAN_CAP matched items, the cap countInboxDocuments counts the
+ * documents within, so the two stay bounded alike on every Hem load (at
+ * most seven head counts of 150 ids).
+ */
+export async function countFoundPairs(supabase: SupabaseClient, companyId: string): Promise<number> {
+  const { data, error } = await whereInboxItemOpen(
+    supabase
+      .from('invoice_inbox_items')
+      .select('bank_match_transaction_id')
+      .eq('company_id', companyId)
+      .not('document_id', 'is', null)
+      .not('bank_match_transaction_id', 'is', null),
+  ).limit(INBOX_SCAN_CAP)
+  if (error) return logAndZero('inbox_document', companyId, error)
+  const matched = (data ?? []) as { bank_match_transaction_id: string | null }[]
+  const ids = [...new Set(matched.map((r) => r.bank_match_transaction_id).filter((id): id is string => !!id))]
+  let pairs = 0
+  for (let i = 0; i < ids.length; i += IN_CLAUSE_CHUNK) {
+    const { count, error: rowError } = await supabase
+      .from('open_bank_rows')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .in('id', ids.slice(i, i + IN_CLAUSE_CHUNK))
+      .is('document_id', null)
+    if (rowError) return logAndZero('inbox_document', companyId, rowError)
+    pairs += count ?? 0
+  }
+  return pairs
 }
 
 /**
@@ -267,17 +349,18 @@ export async function countSuggestedMatches(
  * of canApproveSupplierInvoice and the list's Registrerade tab). An invoice
  * that passes its due date unattested is stored as 'overdue' and still waits
  * for its attest: counting 'registered' alone dropped it from Att göra the
- * day it fell due (crm#1631). Zero for a company on kontantmetoden: it has no
- * attest step (companyAttestsSupplierInvoices, the rule the detail page and
- * the list read), so every invoice counted here was an item nobody could
- * clear (crm#1156). Every surface reads this count: the Att göra row and
- * total, the AI task list and the MCP attention resource.
+ * day it fell due (crm#1631). Zero for a company without an attest step
+ * (companyAttestsSupplierInvoices, the rule the detail page and the list
+ * read: kontantmetoden, or no attest policy on), where the pages offer no
+ * attest, so every invoice counted here was an item nobody could clear
+ * (crm#1156). Every surface reads this count: the Att göra row and total, the
+ * AI task list and the MCP attention resource.
  */
 export async function countSupplierInvoicesAwaitingApproval(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<number> {
-  const [{ count, error }, { data: settings, error: settingsError }] = await Promise.all([
+  const [{ count, error }, { data: settings, error: settingsError }, policy] = await Promise.all([
     supabase
       .from('supplier_invoices')
       .select('id', { count: 'exact', head: true })
@@ -298,11 +381,16 @@ export async function countSupplierInvoicesAwaitingApproval(
       .select('accounting_method')
       .eq('company_id', companyId)
       .maybeSingle(),
+    loadAttestPolicyOn(supabase, companyId).then(
+      (on) => ({ on, error: null as unknown }),
+      (policyError: unknown) => ({ on: false, error: policyError }),
+    ),
   ])
   if (error) return logAndZero('supplier_invoice_approval', companyId, error)
   if (settingsError) return logAndZero('supplier_invoice_approval', companyId, settingsError)
+  if (policy.error) return logAndZero('supplier_invoice_approval', companyId, policy.error)
   const accountingMethod = (settings as { accounting_method?: string | null } | null)?.accounting_method
-  if (!companyAttestsSupplierInvoices(accountingMethod)) return 0
+  if (!companyAttestsSupplierInvoices(accountingMethod, policy.on)) return 0
   return count ?? 0
 }
 
@@ -349,7 +437,7 @@ export async function listSupplierInvoiceAttestsDue(
     const attesters = new Set(
       ((memberRows ?? []) as Array<{ user_id: string; role: string }>).filter((m) => isAttestRole(m.role)).map((m) => m.user_id),
     )
-    if (!attesters.has(userId) || !companyAttestsSupplierInvoices(accountingMethod)) return []
+    if (!attesters.has(userId) || !companyAttestsSupplierInvoices(accountingMethod, policy.enabled)) return []
 
     const { data: invoices, error } = await supabase
       .from('supplier_invoices')
@@ -1216,23 +1304,28 @@ export async function listInvoiceCombinationSuggestions(
         .map((invoice) => invoice.id)
     const customerIds = fullyOpen(true)
     const supplierIds = fullyOpen(false)
+    // In slices (readInSlices): the ids travel in the GET query string, which
+    // the gateway refuses past its limit, and the sets of 200 bank rows can
+    // name every invoice of a pool of up to 499. Unpaged: only an invoice whose
+    // status leaked has such a row. A slice that cannot be read fails the
+    // guard, as the one read did.
     const [paidCustomer, paidSupplier] = await Promise.all([
-      customerIds.length > 0
-        ? supabase
-            .from('invoice_payments')
-            .select('invoice_id')
-            .eq('company_id', companyId)
-            .in('invoice_id', customerIds)
-            .not('journal_entry_id', 'is', null)
-        : Promise.resolve({ data: [], error: null }),
-      supplierIds.length > 0
-        ? supabase
-            .from('supplier_invoice_payments')
-            .select('supplier_invoice_id')
-            .eq('company_id', companyId)
-            .in('supplier_invoice_id', supplierIds)
-            .not('journal_entry_id', 'is', null)
-        : Promise.resolve({ data: [], error: null }),
+      readInSlices<{ invoice_id: string }>(customerIds, (slice) =>
+        supabase
+          .from('invoice_payments')
+          .select('invoice_id')
+          .eq('company_id', companyId)
+          .in('invoice_id', slice)
+          .not('journal_entry_id', 'is', null),
+      ),
+      readInSlices<{ supplier_invoice_id: string }>(supplierIds, (slice) =>
+        supabase
+          .from('supplier_invoice_payments')
+          .select('supplier_invoice_id')
+          .eq('company_id', companyId)
+          .in('supplier_invoice_id', slice)
+          .not('journal_entry_id', 'is', null),
+      ),
     ])
     const guardError = paidCustomer.error ?? paidSupplier.error
     if (guardError) {

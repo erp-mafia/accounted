@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { WEBSHOP_ORDER_CANCELLED_STATUS } from '@/lib/webshop-orders/booking-status'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
 import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -410,8 +411,13 @@ export function orderCountryOf(
   return shipsNothing(order) ? isoCountryOf(order.billingAddress) : null
 }
 
-/** Row status: the financial status lowercased (paid, partially_refunded, …). */
-function orderStatus(order: ShopifyOrder): string {
+/**
+ * Row status: 'cancelled' when the store cancelled the order (cancelledAt),
+ * else the financial status lowercased (paid, partially_refunded, …). The
+ * Orders page reads the cancelled status the same way for every platform.
+ */
+export function orderStatus(order: Pick<ShopifyOrder, 'cancelledAt' | 'displayFinancialStatus'>): string {
+  if (order.cancelledAt) return WEBSHOP_ORDER_CANCELLED_STATUS
   return (order.displayFinancialStatus ?? 'paid').toLowerCase()
 }
 
@@ -720,8 +726,8 @@ export async function syncShopifyOrders(
     // Watermark advance: a fully-listed window means "scanned through run
     // start", even when it produced no rows. Without this, an empty first run
     // keeps a NULL cursor forever, and the cron's oldest-first selection
-    // (nullsFirst, limit 50) lets quiet stores permanently occupy the batch
-    // and starve other connections. Capped by the failure floor like every
+    // (nullsFirst) lets quiet stores permanently take the front of every
+    // night's run. Capped by the failure floor like every
     // other cursor write; the 24h overlap re-poll still covers updates that
     // landed while the run was in flight.
     if (windowExhausted) {

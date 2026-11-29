@@ -226,6 +226,101 @@ describe('POST /api/user/ui-state', () => {
     expect(res.status).toBe(400)
   })
 
+  it('merges first_thing_closed per company', async () => {
+    enqueue({
+      data: {
+        ui_state: { first_thing_closed: { '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z' } },
+      },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { first_thing_closed: Record<string, string> } }
+    }>(
+      await POST(
+        request({ first_thing_closed: { '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z' } }),
+      ),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.first_thing_closed).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z',
+    })
+  })
+
+  it('returns 400 when first_thing_closed has a key that is not a company UUID', async () => {
+    const res = await POST(request({ first_thing_closed: { 'not-a-uuid': '2026-11-25T09:00:00.000Z' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when first_thing_closed is not a timestamp', async () => {
+    const res = await POST(request({ first_thing_closed: { '11111111-1111-4111-8111-111111111111': 'yes' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('merges hem_questions_passed per company', async () => {
+    enqueue({
+      data: {
+        ui_state: { hem_questions_passed: { '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z' } },
+      },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { hem_questions_passed: Record<string, string> } }
+    }>(
+      await POST(
+        request({ hem_questions_passed: { '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z' } }),
+      ),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.hem_questions_passed).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z',
+    })
+  })
+
+  it('returns 400 when hem_questions_passed has a key that is not a company UUID', async () => {
+    const res = await POST(request({ hem_questions_passed: { 'not-a-uuid': '2026-11-25T09:00:00.000Z' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when hem_questions_passed is not a timestamp', async () => {
+    const res = await POST(request({ hem_questions_passed: { '11111111-1111-4111-8111-111111111111': 'yes' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('merges start_page per company, so choosing for one company keeps the others', async () => {
+    enqueue({
+      data: { ui_state: { start_page: { '11111111-1111-4111-8111-111111111111': 'bookkeeping' } } },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { start_page: Record<string, string> } }
+    }>(await POST(request({ start_page: { '22222222-2222-4222-8222-222222222222': 'supplier_invoices' } })))
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.start_page).toEqual({
+      '11111111-1111-4111-8111-111111111111': 'bookkeeping',
+      '22222222-2222-4222-8222-222222222222': 'supplier_invoices',
+    })
+  })
+
+  it('returns 400 for a start page that is not one of the choices', async () => {
+    for (const page of ['payroll', '/settings', 'https://evil.example/']) {
+      const res = await POST(request({ start_page: { '11111111-1111-4111-8111-111111111111': page } }))
+      expect(res.status).toBe(400)
+    }
+  })
+
+  it('returns 400 when a start_page key is not a company UUID', async () => {
+    const res = await POST(request({ start_page: { 'not-a-uuid': 'bookkeeping' } }))
+    expect(res.status).toBe(400)
+  })
+
   it('returns 500 when the upsert fails', async () => {
     enqueue({ data: null })
     enqueue({ data: null, error: { message: 'boom' } })
@@ -325,6 +420,28 @@ describe('POST /api/user/ui-state', () => {
     expect(shown.body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, support_fab_hidden: false })
   })
 
+  it('stores the verifikat list row density beside the existing keys, and switches it back', async () => {
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] } } } })
+    enqueue({ data: null })
+    const compact = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ journal_density: 'compact' })),
+    )
+    expect(compact.status).toBe(200)
+    expect(compact.body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, journal_density: 'compact' })
+
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] }, journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const comfortable = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ journal_density: 'comfortable' })),
+    )
+    expect(comfortable.body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, journal_density: 'comfortable' })
+  })
+
+  it('returns 400 on an unknown journal_density value', async () => {
+    const res = await POST(request({ journal_density: 'tiny' }))
+    expect(res.status).toBe(400)
+  })
+
   it('returns 400 when support_fab_hidden is not a boolean', async () => {
     const res = await POST(request({ support_fab_hidden: 'yes' }))
     expect(res.status).toBe(400)
@@ -332,6 +449,81 @@ describe('POST /api/user/ui-state', () => {
 
   it('returns 400 when discord_invite_dismissed_at is not an ISO timestamp', async () => {
     const res = await POST(request({ discord_invite_dismissed_at: 'yes' }))
+    expect(res.status).toBe(400)
+  })
+
+  it('stores the favourite menu rows whole, in the order sent, beside the existing keys', async () => {
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] }, nav_favorites: ['/invoices', '/dimensions'] } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ nav_favorites: ['/accounts', '/reports/vat-declaration', '/wiki?view=map'] })),
+    )
+
+    expect(status).toBe(200)
+    // Replaced, never merged: the rows left out of the new list are gone.
+    expect(body.data.ui_state).toEqual({
+      tx_columns: { hidden: ['date'] },
+      nav_favorites: ['/accounts', '/reports/vat-declaration', '/wiki?view=map'],
+    })
+  })
+
+  it('stores an empty favourites list when the last one is removed', async () => {
+    enqueue({ data: { ui_state: { nav_favorites: ['/accounts'] } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ nav_favorites: [] })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state).toEqual({ nav_favorites: [] })
+  })
+
+  it('leaves the stored favourites alone when another key is written', async () => {
+    enqueue({ data: { ui_state: { nav_favorites: ['/accounts'] } } })
+    enqueue({ data: null })
+
+    const { body } = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ support_fab_hidden: true })),
+    )
+
+    expect(body.data.ui_state).toEqual({ nav_favorites: ['/accounts'], support_fab_hidden: true })
+  })
+
+  it('stores as many favourites as the cap allows', async () => {
+    enqueue({ data: null })
+    enqueue({ data: null })
+    const full = Array.from({ length: 12 }, (_, index) => `/page-${index}`)
+
+    const res = await POST(request({ nav_favorites: full }))
+    expect(res.status).toBe(200)
+  })
+
+  it('returns 400 when nav_favorites is not a list', async () => {
+    const asString = await POST(request({ nav_favorites: '/accounts' }))
+    expect(asString.status).toBe(400)
+    const asObject = await POST(request({ nav_favorites: { hrefs: ['/accounts'] } }))
+    expect(asObject.status).toBe(400)
+  })
+
+  it('returns 400 when nav_favorites holds more than the cap', async () => {
+    const tooMany = Array.from({ length: 13 }, (_, index) => `/page-${index}`)
+    const res = await POST(request({ nav_favorites: tooMany }))
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when a nav_favorites entry is not a route path', async () => {
+    const relative = await POST(request({ nav_favorites: ['/accounts', 'invoices'] }))
+    expect(relative.status).toBe(400)
+    const absolute = await POST(request({ nav_favorites: ['https://example.com/accounts'] }))
+    expect(absolute.status).toBe(400)
+    const notText = await POST(request({ nav_favorites: [42] }))
+    expect(notText.status).toBe(400)
+  })
+
+  it('returns 400 when a nav_favorites entry is longer than a route path gets', async () => {
+    const res = await POST(request({ nav_favorites: [`/${'a'.repeat(200)}`] }))
     expect(res.status).toBe(400)
   })
 })

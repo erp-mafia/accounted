@@ -263,6 +263,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'dimension-rules.create': BOOK_RECORD,
   'dimension-rules.update': BOOK_RECORD,
   'dimension-rules.delete': BOOK_RECORD,
+  // A learned booking rule, as the session routes /api/rules and
+  // /api/settings/counterparty-templates classify it.
+  'counterparty-templates.rename': BOOK_RECORD,
+  'counterparty-templates.update': BOOK_RECORD,
   // Budgets (accounted#134): planning data beside the books, never a
   // verifikat, so a register write; staged at low risk over MCP. Their reads
   // (budgets.list, budgets.get, reports.budget-vs-actual) keep the
@@ -301,8 +305,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'employees.worked-days.delete': PAYROLL_RECORD,
   // Filings and moms.
   'agi-filings.mark': TAX,
-  // A tick on a reminder changes no books, like the dashboard's /api/deadlines.
+  // A tick on a reminder, or its removal, changes no books, like the
+  // dashboard's /api/deadlines.
   'deadlines.complete': BOOK_HOUSE,
+  'deadlines.delete': BOOK_HOUSE,
   'vat-filings.mark': TAX,
   'vat-filings.unmark': TAX,
   'vat-check-reviews.mark': TAX_RECORD,
@@ -592,6 +598,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/verifiera': OUTSIDE.public,
     '/api/community': OUTSIDE.platform,
     'POST /api/company/check-org-number': OUTSIDE.newCompany,
+    // Starting an aktiebolag (lib/formation): the founder's own draft before
+    // the company exists, and the setup that creates it.
+    '/api/formation': OUTSIDE.newCompany,
     'POST /api/pending-operations/:id/commit': OUTSIDE.approval,
     'POST /api/pending-operations/:id/reject': OUTSIDE.approval,
     'POST /api/pending-operations/bulk-commit': OUTSIDE.approval,
@@ -600,11 +609,11 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
 
     // ── The assistant and the agents' own surfaces ────────────────────
     '/api/agent': BOOK_HOUSE,
+    // The question list (lib/questions): answering, closing and reopening a question, as the saved facts beside it.
+    '/api/questions': BOOK_HOUSE,
     'POST /api/agent/ask': READER_HOUSE,
     'POST /api/agent/invoke': READER_HOUSE,
     'POST /api/agent/categorize': READ,
-    '/api/agent/onboarding': BOOK_RECORD,
-    '/api/agent/profile': BOOK_RECORD,
     '/api/agents/knowledge': BOOK_HOUSE,
     '/api/skills': BOOK_HOUSE,
     '/api/grants': BOOK_HOUSE,
@@ -621,6 +630,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/settings/oauth-clients': OUTSIDE.personal,
 
     // ── The company, its members and settings ──────────────────────────
+    // The person's own active company (user_preferences); the route checks
+    // the membership and the seat gate of the company switched to.
+    'POST /api/company/switch': OUTSIDE.personal,
     '/api/company/:id/delete': SETTINGS,
     '/api/company/:id/migration-reset': SETTINGS,
     'PATCH /api/company/current': SETTINGS,
@@ -737,6 +749,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/pos-sales/days/:id/book': BOOK,
     '/api/webshop-orders': BOOK,
     'POST /api/webshop-orders/:id/create-invoice': INVOICING,
+    // Reads a Kustom settlement file onto the Orders page; books nothing.
+    'POST /api/webshop-orders/kustom-settlement': BOOK_HOUSE,
     'PUT /api/webshop-orders/settings': BOOK_RECORD,
 
     // ── Bolaget: the company's statutory registers ─────────────────────

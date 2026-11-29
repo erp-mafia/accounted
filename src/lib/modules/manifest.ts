@@ -61,6 +61,7 @@ export const MODULE_IDS = [
   'parties',
   'corporate',
   'capital',
+  'formation',
   'agent',
   'byra',
 ] as const
@@ -248,6 +249,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       // Bokföring package like the other reports.
       'cash-forecast',
       'cash-forecast-rows',
+      // Riksbanken's rate for a currency and day (lib/currency, shared): the
+      // rate the books translate foreign amounts at, read on its own.
+      'exchange-rates',
     ],
     v1Segments: [
       'journal-entries',
@@ -283,7 +287,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // vat: a reverse charge booked in bulk reads its box off the seller (vat/reverse-charge-box).
     uses: ['deadlines', 'inbox', 'vat'],
     libFolders: ['transactions', 'rules', 'booking-review', 'reconciliation'],
-    operationPrefixes: ['transactions'],
+    // counterparty-templates: the learned booking rules (lib/rules).
+    operationPrefixes: ['transactions', 'counterparty-templates'],
     v1Segments: ['transactions', 'reconciliation'],
     jurisdictions: SE,
   },
@@ -312,7 +317,11 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Customer invoices from draft to paid or credited, quotes and sales orders, the customer and article registers, and Peppol e-invoicing.',
     dependsOn: [],
     layer: 'process',
-    uses: ['payments', 'transactions', 'vat'],
+    // webshop: a kontantfaktura may be paid to an account a webshop store
+    // books a payment method to, and one made from an order defaults to it
+    // (lib/invoices/paid-at-issue.ts, paid-at-issue-accounts.ts). Code only:
+    // a company without webshop stores pays it to 19xx or 1686.
+    uses: ['payments', 'transactions', 'vat', 'webshop'],
     libFolders: ['invoices', 'customers', 'articles', 'sales-orders', 'customer-loss'],
     operationPrefixes: ['invoices', 'peppol', 'customers'],
     v1Segments: ['invoices', 'customers', 'articles', 'peppol', 'setoffs'],
@@ -432,7 +441,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     layer: 'composite',
     // inbox: commitments (lib/commitments) shares the agreement store, its
     // schedule dates and its Viktiga datum sync with the Arkiv pipeline.
-    uses: ['import', 'inbox', 'parties', 'payroll', 'transactions'],
+    // corporate: the årsredovisning checks the aktiekapital note's share count
+    // against the aktiebok, when the company keeps one (bolaget/reconcile.ts).
+    uses: ['import', 'inbox', 'parties', 'payroll', 'transactions', 'corporate'],
     // commitments: agreements, ställda säkerheter and eventualförpliktelser,
     // the group structure (Bolaget, behind BOLAGET_COMPANY_IDS).
     libFolders: ['bokslut', 'commitments'],
@@ -474,7 +485,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Incoming documents: the inbox, reading and extracting documents, the document graph archive, mail search and the receipt hunt that finds missing underlag.',
     dependsOn: [],
     layer: 'foundation',
-    uses: ['parties'],
+    // vat: the reading's seller country asks lib/vat/seller-country.ts.
+    uses: ['parties', 'vat'],
     libFolders: [
       'arkiv',
       // The new Inkorg page's rollout flag and its pure view logic (views,
@@ -608,8 +620,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     uses: [],
     // vendor-logos: each counterpart's own icon, fetched once per domain from its website.
     libFolders: ['parties', 'company-lookup', 'vendor-logos'],
-    operationPrefixes: [],
-    v1Segments: [],
+    // company-lookup: the public register by organisationsnummer (lib/company-lookup/registry-lookup.ts).
+    operationPrefixes: ['company-lookup'],
+    v1Segments: ['company-lookup'],
     jurisdictions: SE,
   },
   {
@@ -645,6 +658,21 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     jurisdictions: SE,
   },
   {
+    id: 'formation',
+    kind: 'block',
+    name: 'Company formation',
+    nameSv: 'Starta aktiebolag',
+    summary:
+      'Starting an aktiebolag before it exists: the interview checked against the registration rules, the founding documents and the answers for the e-service, and the setup that turns the registered company into one in Accounted with its aktiebok, roles, beneficial owners and share capital booked.',
+    dependsOn: ['corporate', 'capital'],
+    layer: 'composite',
+    uses: ['parties'],
+    libFolders: ['formation'],
+    operationPrefixes: [],
+    v1Segments: [],
+    jurisdictions: SE,
+  },
+  {
     id: 'agent',
     kind: 'block',
     name: 'AI agent',
@@ -652,7 +680,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'The in-product AI assistant: chat, categorization reads, the ledger context it reasons over and its skills.',
     dependsOn: [],
     layer: 'surface',
-    uses: ['deadlines', 'inbox', 'transactions'],
+    uses: ['bank-feed', 'deadlines', 'inbox', 'transactions'],
     libFolders: ['agent', 'agent-context', 'agent-panel', 'agent-skills', 'ai-handoff', 'context-graph'],
     operationPrefixes: [],
     v1Segments: [],
@@ -745,6 +773,9 @@ export const INFRA_LIB_FOLDERS: readonly string[] = Object.freeze([
   // Permissions: the one catalog of what people and their agents may do,
   // the role presets and the door classes every door reads, across modules.
   'permissions',
+  // The question list: questions put to the company's people. Filing reads
+  // the records of several modules to check what a question rests on.
+  'questions',
   'rate-limits',
   'reference-data',
   'sandbox',

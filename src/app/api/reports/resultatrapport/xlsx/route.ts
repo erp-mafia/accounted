@@ -15,7 +15,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { fileResponse } from '@/lib/api/file-response'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { budgetDisclosure, parseBudgetParam, ReportBudgetError } from '@/lib/budgets/report-budget'
-import type { BudgetComparison } from '@/types'
+import type { BudgetComparison, ResultatrapportRow, ResultatrapportSubgroup } from '@/types'
 
 interface FlatRow {
   group: string
@@ -49,7 +49,7 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
     return NextResponse.json({ error: budgetParam.error }, { status: 400 })
   }
 
-  const [{ data: companyRow }, { data: period }] = await Promise.all([
+  const [{ data: companyRow }, { data: period, error: periodError }] = await Promise.all([
     supabase
       .from('company_settings')
       .select('company_name')
@@ -60,16 +60,20 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
       .select('period_start, period_end')
       .eq('id', periodId)
       .eq('company_id', companyId)
-      .single(),
+      .maybeSingle(),
   ])
 
-  let range: { fromDate?: string; toDate?: string } = {}
-  if (period) {
-    const parsed = parseReportDateRange(searchParams, period)
-    if (!parsed.ok) {
-      return NextResponse.json({ error: parsed.error }, { status: 400 })
-    }
-    range = parsed.range
+  if (periodError) throw periodError
+  // A period_id that is not the active company's (a page still holding the
+  // previous company's year right after a company switch) is a stale request,
+  // not a failure: say so, and generate nothing from another company's period.
+  if (!period) {
+    return errorResponseFromCode('PERIOD_NOT_FOUND', log.child({ periodId }), { requestId })
+  }
+
+  const parsed = parseReportDateRange(searchParams, period)
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 })
   }
 
   const dimFilter = parseDimensionFilterParams(searchParams)
@@ -79,17 +83,17 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
 
   try {
     const report = await generateResultatrapport(supabase, companyId, periodId, {
-      ...range,
+      ...parsed.range,
       dimensions: dimFilter.dimensions,
       budgetId: budgetParam.budgetId,
     })
     const withBudget = report.budget?.applied === true
 
     const rows: FlatRow[] = []
-    for (const g of report.groups) {
-      for (const r of g.rows) {
+    const pushRows = (group: string, accounts: ResultatrapportRow[], sum: FlatRow) => {
+      for (const r of accounts) {
         rows.push({
-          group: g.class_label,
+          group,
           account_number: r.account_number,
           account_name: r.account_name,
           current_period: r.current_period,
@@ -97,7 +101,36 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
           budget: r.budget,
         })
       }
-      rows.push({
+      rows.push(sum)
+    }
+    const pushSubgroup = (sub: ResultatrapportSubgroup) =>
+      pushRows(sub.label, sub.rows, {
+        group: sub.label,
+        account_number: '',
+        account_name: sub.total_label,
+        current_period: sub.subtotal_current,
+        prior_period: sub.subtotal_prior,
+        budget: sub.subtotal_budget,
+      })
+    for (const g of report.groups) {
+      if (g.subgroups) {
+        // Class 8 in the resultaträkning's blocks: Resultat efter finansiella
+        // poster after the blocks above that line.
+        g.subgroups.filter((sub) => sub.above_result_after_financial).forEach(pushSubgroup)
+        if (report.result_after_financial) {
+          rows.push({
+            group: 'Resultat',
+            account_number: '',
+            account_name: report.result_after_financial.label,
+            current_period: report.result_after_financial.current,
+            prior_period: report.result_after_financial.prior,
+            budget: report.result_after_financial.budget,
+          })
+        }
+        g.subgroups.filter((sub) => !sub.above_result_after_financial).forEach(pushSubgroup)
+        continue
+      }
+      pushRows(g.class_label, g.rows, {
         group: g.class_label,
         account_number: '',
         account_name: `Summa ${g.class_label}`,
@@ -174,6 +207,7 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
     return fileResponse(new Uint8Array(buffer), { filename: filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   } catch (err) {
     if (err instanceof ReportBudgetError) return errorResponseFromCode(err.code, log, { requestId })
+    log.error('resultatrapport xlsx generation failed', err as Error, { periodId })
     return NextResponse.json(
       { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera resultatrapport' },
       { status: 500 }

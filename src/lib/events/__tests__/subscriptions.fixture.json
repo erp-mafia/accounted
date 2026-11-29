@@ -37,6 +37,30 @@
   "company.deleted": [
     "deleted-company-bank-feeds"
   ],
+  "company_question.answered": [
+    "event-log",
+    "webhooks",
+    "ext:whatsapp-inbox"
+  ],
+  "company_question.closed": [
+    "event-log",
+    "webhooks",
+    "ext:whatsapp-inbox"
+  ],
+  "company_question.filed": [
+    "event-log",
+    "webhooks",
+    "ext:whatsapp-inbox"
+  ],
+  "company_question.prepared": [
+    "event-log",
+    "webhooks",
+    "ext:whatsapp-inbox"
+  ],
+  "company_question.reopened": [
+    "event-log",
+    "webhooks"
+  ],
   "credit_note.created": [
     "event-log",
     "webhooks",
@@ -102,12 +126,16 @@
     "event-log",
     "webhooks"
   ],
+  "invoice.uncredited": [
+    "event-log"
+  ],
   "journal_entry.committed": [
     "event-log",
     "webhooks"
   ],
   "journal_entry.corrected": [
     "unlearn-on-reversal",
+    "tax-account-row-follows-correction",
     "event-log",
     "webhooks"
   ],

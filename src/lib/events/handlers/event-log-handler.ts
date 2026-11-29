@@ -22,6 +22,8 @@ const INTERNAL_PERSISTED_EVENT_TYPES: CoreEventType[] = [
   'document.deleted',
   'invoice.draft_deleted',
   'invoice.cancelled',
+  // Ångra kreditering: who undid a credit, and on what basis (lib/invoices/uncredit-invoice.ts).
+  'invoice.uncredited',
   'transaction.synced',
   'article.deleted',
   'invoice.match_confirmed',
@@ -29,7 +31,8 @@ const INTERNAL_PERSISTED_EVENT_TYPES: CoreEventType[] = [
   'supplier_invoice.confirmed',
   // MCP telemetry: every tool invocation, tools/list call, and resources/read.
   // Lightweight metadata only. mcp.*/agent.* rows are retained 180 days by the
-  // cleanup cron (error-rate trends need more than the 30-day delivery window).
+  // cleanup cron, then kept only as anonymous daily counts; every other event
+  // type is kept.
   'mcp.tool_called',
   'mcp.tools_list_called',
   'mcp.resource_read',
@@ -110,12 +113,13 @@ function extractEntityId(payload: Record<string, unknown>): string | null {
   // Flat-string ID fields on events that don't carry a full entity object.
   // Bank connection events fall into this category: the connection lives in
   // an extension table, so we record its id directly. invoice.draft_deleted
-  // carries only invoiceId because the row is already gone. The payroll and
-  // reconciliation events carry ids only. event_log.entity_id is a uuid
-  // column, so a value that is not one is skipped instead of failing the
-  // whole insert (the event matters more than its index column).
+  // carries only invoiceId because the row is already gone. The payroll,
+  // reconciliation and question list events carry ids only.
+  // event_log.entity_id is a uuid column, so a value that is not one is
+  // skipped instead of failing the whole insert (the event matters more than
+  // its index column).
   const flatIdKeys = [
-    'connectionId', 'invoiceId', 'articleId', 'salaryRunId', 'agiId', 'signoffId', 'externalId',
+    'connectionId', 'invoiceId', 'articleId', 'salaryRunId', 'agiId', 'signoffId', 'externalId', 'questionId',
   ] as const
   for (const key of flatIdKeys) {
     const id = payload[key]

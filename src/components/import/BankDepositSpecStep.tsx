@@ -19,15 +19,15 @@ type DepositSpecResponse = AttachSummary & {
 }
 
 interface BankDepositSpecStepProps {
-  /** The BG Max file the bank-file parse recognized (crm#1170). */
+  /** The BG Max or camt.054 file the bank-file parse recognized (crm#1170, crm#1883). */
   file: File
   onNewImport: () => void
 }
 
 /**
- * Bankgirot's deposit specification (BG Max) in the bank-file import: the
- * file creates no bank rows, it attaches each deposit's payments to the row
- * that is the deposit. Shows what would be attached (the route's preview),
+ * A deposit specification (Bankgirot's BG Max or the bank's camt.054) in the
+ * bank-file import: the file creates no bank rows, it attaches each
+ * deposit's payments to the row that is the deposit. Shows what would be attached (the route's preview),
  * attaches on one click, and says what is left: deposits whose row has not
  * synced attach when the same file is uploaded again.
  */
@@ -108,6 +108,7 @@ export default function BankDepositSpecStep({ file, onNewImport }: BankDepositSp
                   <CheckCircleIcon className="h-4 w-4 flex-shrink-0 text-success" />
                   {t('bgmax_result', { payments: summary.matched_payments, rows: summary.matched_deposits })}
                 </div>
+                {summary.booked_rows > 0 && <p>{t('bgmax_result_booked', { count: summary.booked_rows })}</p>}
                 {summary.ready_rows > 0 && <p>{t('bgmax_result_ready', { count: summary.ready_rows })}</p>}
               </>
             ) : summary.matched_deposits > 0 ? (

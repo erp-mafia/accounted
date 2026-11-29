@@ -16,6 +16,7 @@ import {
   AssetOpeningChangedError,
   AssetValueAdjustmentBlockedError,
   BookkeepingDatabaseError,
+  sieSourceVoucherTaken,
   ContractRevenueRefusedError,
   contractRevenueRefusalFromRpc,
   DeferredTaxAlreadyPostedError,
@@ -38,10 +39,12 @@ import {
   JournalEntryNotFoundError,
   UnattendedCommitLimitExceededError,
   AccrualDraftPostedByScheduleError,
+  isBankBookingContextRefusal,
   valueAdjustmentBlockFromRpc,
   type BookkeepingOperation,
 } from '@/lib/bookkeeping/errors'
 import {
+  correctedOriginalOf,
   correctionChainDepth,
   CORRECTION_CHAIN_GUARD_DEPTH,
 } from '@/lib/core/bookkeeping/correction-chain'
@@ -59,7 +62,12 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { isPaymentSourceType } from '@/lib/bookkeeping/payment-sync'
-import { selectReversalHooks, type ReversalHookAfterContext, type ReversalHookContext } from '@/lib/bookkeeping/reversal-hooks'
+import {
+  selectCorrectionReversalHooks,
+  selectReversalHooks,
+  type ReversalHookAfterContext,
+  type ReversalHookContext,
+} from '@/lib/bookkeeping/reversal-hooks'
 import { REVERSAL_HOOKS } from '@/lib/composition/reversal-hooks'
 import { defaultCommitMethod, getActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
@@ -68,6 +76,7 @@ import { commitAsReviewed, isBookingReviewRefusal } from '@/lib/bookkeeping/book
 import { linkBusinessEventToDraft, type BusinessEventLink, type SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
 import { callWithBusinessEvents } from '@/lib/bookkeeping/business-event-rpc'
 import type { PayoutFeeLine } from '@/lib/bookkeeping/payout-fee-lines'
+import type { SupplierDebtLine } from '@/lib/bookkeeping/supplier-debt-lines'
 import {
   findKontantmetodCarry,
   kontantmetodCarryHasSettlements,
@@ -96,7 +105,9 @@ export async function commitSIEImportChunk(supabase: SupabaseClient, job: SIEJob
     p_company_id: job.company_id, p_import_id: job.id, p_worker_id: job.worker_id,
     p_attempt: job.job_attempt, p_phase: phase, p_chunk_no: chunk,
   })
-  if (error) throw new BookkeepingDatabaseError('import_sie_chunk', error.message)
+  // A voucher whose source series and number the year already holds is
+  // refused on every try: its own error, so the worker stops the job.
+  if (error) throw sieSourceVoucherTaken(error) ?? new BookkeepingDatabaseError('import_sie_chunk', error.message)
   if (!data) throw new BookkeepingDatabaseError('import_sie_chunk', 'Missing completion receipt')
   return data as SIEChunkResult
 }
@@ -120,12 +131,16 @@ const log = createLogger('bookkeeping.engine')
  * Log a failed journal write. A refusal the database raises on purpose is a
  * warning: a PT409 conflict (a busy bank account, a bank row that changed
  * under the booking), which the doors answer as a 409 to retry or refresh,
- * and a write behind a period lock or the lock date, answered as a 4xx.
+ * a write behind a period lock or the lock date, answered as a 4xx, and the
+ * bank-booking guard's refusal of a draft that does not name its bank row,
+ * answered as a 409 that says where to book it instead.
  * Logged at error they filled Vercel's runtime errors with expected
  * answers. Anything else stays an error.
  */
 function logWriteFailure(message: string, error: unknown, context: Record<string, unknown>): void {
-  const expected = (error as { code?: unknown } | null)?.code === 'PT409' || isPeriodLockRefusal(error)
+  const raised = error as { code?: unknown; message?: unknown } | null
+  const expected = raised?.code === 'PT409' || isPeriodLockRefusal(error) ||
+    isBankBookingContextRefusal(raised?.code, raised?.message)
   if (expected) log.warn(message, error, context)
   else log.error(message, error, context)
 }
@@ -2420,6 +2435,14 @@ export interface MatchBatchAllocationInput {
     }>
   >
   /**
+   * A supplier batch: the supplier debt from before the company kept its
+   * books here that the row also pays (supplierDebtLines,
+   * lib/bookkeeping/supplier-debt-lines.ts), sent as p_debt_lines (migration
+   * 20261120150000). Empty or omitted: the parameter is not sent. Sent to a
+   * database without it, the call answers PGRST202: a refusal, never a fee row.
+   */
+  debtLines?: SupplierDebtLine[]
+  /**
    * The posting port's events, one per allocation (sale.payment_received or
    * purchase.paid), linked to the samlingsverifikat before its number is
    * drawn. Omitted: the RPC is called as before.
@@ -2459,6 +2482,7 @@ export async function commitMatchBatchAllocation(
       p_user_id: userId,
       ...(input.feeLines?.length ? { p_fee_lines: input.feeLines } : {}),
       ...(input.cashLines && Object.keys(input.cashLines).length > 0 ? { p_cash_lines: input.cashLines } : {}),
+      ...(input.debtLines?.length ? { p_debt_lines: input.debtLines } : {}),
       ...events,
     }),
   )
@@ -2983,6 +3007,22 @@ export async function reverseEntry(
      */
     collectionsRebook?: boolean
     /**
+     * Korrigera lönekörning only (lib/salary/correct-run.ts): lets the storno
+     * of a booked salary run's verifikat through, since the correction
+     * reverses all of them and marks the run corrected after. Every other
+     * caller leaves it unset, so the generic storno of such a verifikat stays
+     * refused (the salary run's reversal hook).
+     */
+    salaryRunCorrection?: boolean
+    /**
+     * Ta bort on an expense claim only (deleteExpenseClaim,
+     * lib/expenses/expense-claims-service.ts): lets the storno of the claim's
+     * verifikat through, since the claim is removed right after it. Every
+     * other caller leaves it unset, so the generic storno of such a verifikat
+     * stays refused while the claim stands (the expense claim's reversal hook).
+     */
+    expenseClaimRemoval?: boolean
+    /**
      * Posting port: the business event the storno answers, linked right
      * after the reversal's draft header and before its voucher number is
      * drawn (see CreateEntryOptions.businessEvent). Absent, nothing changes.
@@ -3020,6 +3060,29 @@ export async function reverseEntry(
     throw new CannotReverseStornoError(original.source_type)
   }
 
+  // A correction (correctEntry) is booked as source_type 'correction' with no
+  // source_id, while the records the verifikat it corrects booked now name it
+  // (correction-payment-relink.ts). The storno rules follow it back to that
+  // verifikat (correctedOriginalOf, over correction_of_id): the collected
+  // payment refusal below and the reversal hooks marked followsCorrection
+  // apply as for its source type, to the records that name the correction.
+  // One read per correction generation; a storno of anything else reads
+  // nothing here. A chain that ends before its root (a parent not found,
+  // MAX_CHAIN_WALK) runs no hook, as before; a failed read refuses the storno
+  // before anything is written.
+  const correctedRoot =
+    original.source_type === 'correction' && original.correction_of_id
+      ? await correctedOriginalOf(supabase, companyId, original)
+      : null
+  const correctedOriginal: ReversalHookContext['correctedOriginal'] =
+    correctedRoot?.source_type
+      ? {
+          id: correctedRoot.id,
+          source_type: correctedRoot.source_type as JournalEntrySourceType,
+          source_id: correctedRoot.source_id,
+        }
+      : undefined
+
   // A payment the collections provider collected (invoice_payments.source
   // 'collections', step C in lib/collections/collected-payments.ts) is
   // corrected only through the collections rebook, which reopens and
@@ -3027,9 +3090,10 @@ export async function reverseEntry(
   // reverse the voucher while block_delete_collected_payment keeps the
   // payment row: the invoice would stay paid against a reopened receivable,
   // and the provider's payout would still clear the reversed capital.
-  // Checked before any voucher number is drawn.
+  // Checked before any voucher number is drawn. A correction of a payment
+  // verifikat carries its payment rows, so it is checked by its own id.
   let collectionsRebook = false
-  if (isPaymentSourceType(original.source_type)) {
+  if (isPaymentSourceType(correctedOriginal?.source_type ?? original.source_type)) {
     const { data: collected, error: collectedError } = await supabase
       .from('invoice_payments')
       .select('id')
@@ -3107,15 +3171,23 @@ export async function reverseEntry(
   // voucher number: a source type that needs a mirror with none registered
   // throws ReversalHookMissingError, and a beforeReversal may refuse (a
   // migrated invoice's deduction reclassification while a begäran holds the
-  // invoice).
-  const reversalHooks = selectReversalHooks(REVERSAL_HOOKS, original.source_type)
+  // invoice). The storno of a correction runs the hooks that follow one, for
+  // the source type of the verifikat it corrects.
+  const reversalHooks = correctedOriginal
+    ? selectCorrectionReversalHooks(REVERSAL_HOOKS, correctedOriginal.source_type)
+    : selectReversalHooks(REVERSAL_HOOKS, original.source_type)
   const reversalHookContext: ReversalHookContext = {
     supabase,
     companyId,
     userId,
     entry: original as JournalEntry,
+    ...(correctedOriginal ? { correctedOriginal } : {}),
     // The rebook removes the collections payment row itself, inside its window.
     ...(collectionsRebook ? { leaveCollectedPaymentRows: true } : {}),
+    // Korrigera lönekörning reverses all of the run's verifikat together.
+    ...(options?.salaryRunCorrection === true ? { salaryRunCorrection: true } : {}),
+    // Ta bort on an expense claim reverses its verifikat and removes the claim.
+    ...(options?.expenseClaimRemoval === true ? { expenseClaimRemoval: true } : {}),
   }
   for (const hook of reversalHooks) {
     if (hook.beforeReversal) await hook.beforeReversal(reversalHookContext)
@@ -3143,7 +3215,8 @@ export async function reverseEntry(
   // original's fiscal year, so its date must lie inside that year and the year
   // must be open (BFL 5 kap 5 §, BFNAR 2013:2 p. 2.17-2.18). Checked before
   // anything is written: the period-lock trigger only refused the insert.
-  const entryDate = await assertStornoTarget(supabase, companyId, original, reversalDate)
+  // Also refused when a posted storno already reverses the original.
+  const { date: entryDate } = await assertStornoTarget(supabase, companyId, original, reversalDate)
 
   // Resolve account IDs: include inactive rows. The accounts on the
   // original committed entry were active at commit time; if the user has
@@ -3312,6 +3385,30 @@ export async function reverseEntry(
       .eq('journal_entry_id', entryId)
     if (depreciationReleaseError) {
       log.error('failed to release depreciation schedule from reversed entry', depreciationReleaseError, {
+        entryId,
+      })
+    }
+  }
+
+  // Same hazard on the tax account: a row booked from the skattekonto names
+  // this voucher as its booking (skattekonto_transactions.journal_entry_id).
+  // Left in place, the row reads as booked against a voucher that no longer
+  // stands: it is not open work, and booking it again is refused until
+  // someone unlinks it by hand. Clearing the pointer is the module's own
+  // unlink (unlinkSkattekontoRow writes exactly this), and the row is open
+  // work again. Scoped to this entryId. A skattekonto booking is source_type
+  // 'tax_account', and 'system' when it was booked before that type existed
+  // (migration 20261109170200). Should the storno itself be deleted and this
+  // voucher stand again, journal_entries_system_source_live_unique refuses a
+  // second live voucher for the row, so the release cannot book it twice.
+  if (original.source_type === 'tax_account' || original.source_type === 'system') {
+    const { error: taxRowReleaseError } = await supabase
+      .from('skattekonto_transactions')
+      .update({ journal_entry_id: null })
+      .eq('company_id', companyId)
+      .eq('journal_entry_id', entryId)
+    if (taxRowReleaseError) {
+      log.error('failed to release tax account rows from reversed entry', taxRowReleaseError, {
         entryId,
       })
     }

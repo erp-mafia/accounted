@@ -66,6 +66,8 @@ import type { AccountingFramework, EntityType, CompanyRole, Team } from '@/types
 import { parseEntityType } from '@/lib/company/entity-type'
 import { invoicerPageRedirect, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { isSupportAssistantEnabled } from '@/lib/agent/support/rollout'
+import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
+import { isSendOrderSetupEnabled } from '@/lib/invoices/send-order-rollout'
 import { createCompanyScopedClient } from '@/lib/auth/company-scoped-client'
 import {
   getDashboardAuthContext,
@@ -93,9 +95,11 @@ void DashboardLoading
  * frame is exactly the window (h-dvh), so a banner takes its height from the
  * panel instead of pushing it out of view. The page (<main>) is the panel's
  * right column and its own scroll container. On mobile the panel dissolves:
- * full-width document flow with the bottom nav.
+ * full-width document flow with the bottom nav. The frame pads by the side
+ * safe-area insets (safe-area-x-padding), so a phone held sideways keeps the
+ * rail and the page clear of its notch; the insets are 0 everywhere else.
  */
-const SHELL_FRAME_CLASS = 'min-h-dvh bg-frame md:flex md:h-dvh md:flex-col md:overflow-hidden'
+const SHELL_FRAME_CLASS = 'safe-area-x-padding min-h-dvh bg-frame md:flex md:h-dvh md:flex-col md:overflow-hidden'
 const MAIN_PANEL_CLASS =
   'safe-area-main-padding md:!pb-0 relative bg-background min-h-dvh ' +
   'md:min-h-0 md:min-w-0 md:flex-1 md:overflow-y-auto'
@@ -199,6 +203,11 @@ export default async function DashboardLayout({
       return c && !c.archived_at ? c.org_number : null
     }),
   )
+
+  // The person's favourite menu rows (ui_state.nav_favorites), handed to the
+  // sidebar of every shell below so the Favoriter group is there on first
+  // paint. Per person, so it is read before any company is.
+  const navFavorites = ((userPrefs?.ui_state ?? {}) as import('@/types').UserUiState).nav_favorites
 
   const pathname = headerStore.get('x-pathname') ?? ''
   // Dashboard pages that stay reachable without an active company (Profil
@@ -312,6 +321,7 @@ export default async function DashboardLayout({
             <DashboardNav
               navGate={{ entityType: 'enskild_firma', surface: capabilitySurfaceWithoutCompany('enskild_firma') }}
               extensionNavItems={getExtensionNavItems()}
+              navFavorites={navFavorites}
             >
             <main
               id="main-content"
@@ -499,6 +509,7 @@ export default async function DashboardLayout({
             <DashboardNav
               navGate={{ entityType: 'enskild_firma', surface: capabilitySurfaceWithoutCompany('enskild_firma') }}
               extensionNavItems={getExtensionNavItems()}
+              navFavorites={navFavorites}
             >
             <main id="main-content" className={MAIN_PANEL_CLASS} role="main">
               <MainContainer companyId={null}>
@@ -585,7 +596,7 @@ export default async function DashboardLayout({
     hasMileage,
     hasExpenseClaims: navFlags.hasExpenseClaims,
     hasPosSales: navFlags.hasPosSales,
-    ...navRollouts(companyId),
+    ...navRollouts(companyId, { bolagetRegisters: (companyRow as { bolaget_registers_enabled?: boolean }).bolaget_registers_enabled === true }),
   }
 
   const isSandbox = settings?.is_sandbox === true
@@ -682,6 +693,10 @@ export default async function DashboardLayout({
     // company, so never for the invoicing-only role, and never in the sandbox.
     supportAssistant:
       isSupportAssistantEnabled(companyId) && getAiStatus().configured && !isInvoicer && !isSandbox,
+    // Manual booking on the booking screen (/bokfor) instead of the dialogs.
+    bookingScreen: isBookingScreenEnabled(companyId),
+    // The send order on Utskick, for the listed users (a saved order shows it to everyone).
+    sendOrderSetup: isSendOrderSetupEnabled(user.id),
   }
 
   // Signpost gate (WL-01): a company is opened ONLY on its home domain. When
@@ -719,6 +734,11 @@ export default async function DashboardLayout({
       <DashboardRouteShell
         onboarding={
           <div className="relative min-h-dvh bg-background">
+            {/* The books act writes into the active company like any page: it
+                runs inside the same company guard as the shell below. First in
+                the branch, so its fetch guard is installed before the act's
+                own first request. */}
+            <CompanyTabSync />
             <OnboardingBackdrop />
             <main id="main-content" className="relative z-10">
               {showSignpost ? (
@@ -764,6 +784,7 @@ export default async function DashboardLayout({
             userName={userProfile?.full_name ?? null}
             userEmail={user.email ?? null}
             showDiscordInvite={showDiscordInvite}
+            navFavorites={navFavorites}
           >
           <main id="main-content" className={MAIN_PANEL_CLASS} role="main">
             <MainContainer companyId={companyId}>

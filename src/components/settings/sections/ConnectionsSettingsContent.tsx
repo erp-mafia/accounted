@@ -26,7 +26,7 @@ import { useBankConnectResume } from '@/components/bank-feed/use-bank-connect-re
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { useOpenPaymentsConnections } from '@/components/bank-feed/use-open-payments-connections'
 import { useBankSwitchCampaign } from '@/components/bank-feed/use-bank-switch-campaign'
-import { SWITCH_DEEP_LINK_PARAM } from '@/lib/bank-feed/switch-link'
+import { BANK_FILE_IMPORT_PATH, SWITCH_DEEP_LINK_PARAM } from '@/lib/bank-feed/switch-link'
 import { bankCoveredByOpenPayments } from '@/lib/bank-feed/bank-coverage'
 import { useFormat } from '@/lib/hooks/use-format'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
@@ -55,8 +55,7 @@ import {
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
-import { useCapability, useCompany } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useCompany } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createClient } from '@/lib/supabase/client'
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
@@ -161,9 +160,10 @@ function DigitalMailboxConnectionRow({ door, status, connected = false, notes, e
 
 interface Status {
   bankName: string | null
-  bankCount: number
-  /** The caller's Skatteverket connection, as the settings panel and the agent's tool judge it. */
-  skv: 'connected' | 'reconnect' | 'off'
+  /** Null when the connections could not be read: unknown, never "not connected". */
+  bankCount: number | null
+  /** The caller's Skatteverket connection, as the settings panel and the agent's tool judge it; 'unknown' when /status could not be read. */
+  skv: 'connected' | 'reconnect' | 'off' | 'unknown'
   /** Receiving published, sending access only, or neither: the Peppol page's own reading. */
   peppol: 'receiving' | 'sending' | 'off'
   /** Null when the mailboxes could not be read (the row then shows no state). */
@@ -255,14 +255,12 @@ export function ConnectionsSettingsContent() {
   const hasSkatteverket = ENABLED_EXTENSION_IDS.has('skatteverket') && !isSandbox
   const hasWhatsApp = ENABLED_EXTENSION_IDS.has('whatsapp-inbox') && !isSandbox
   const hasMail = ENABLED_EXTENSION_IDS.has('mail') && !isSandbox
-  // The inbox needs the AI capability (lib/entitlements/keys.ts): without it
-  // the address route refuses, so the row is left out without asking.
-  const hasInboxCapability = useCapability(CAPABILITY.ai)
-  const hasInvoiceInbox = ENABLED_EXTENSION_IDS.has('invoice-inbox') && !isSandbox && hasInboxCapability
-  // Kivra and Billo deliver into the inbox, so they follow its gate: a
-  // company that cannot open the inbox is not offered a mailbox it could not
-  // read. A row shows once the read says this deployment receives from the
-  // provider for this company (Accounted's credentials and the rollout).
+  // The inbox is open on every plan; only reading a document with AI needs the
+  // AI capability (lib/entitlements/keys.ts).
+  const hasInvoiceInbox = ENABLED_EXTENSION_IDS.has('invoice-inbox') && !isSandbox
+  // Kivra and Billo deliver into the inbox, so they follow its gate. A row
+  // shows once the read says this deployment receives from the provider for
+  // this company (Accounted's credentials and the rollout).
   const digitalMailboxes = useDigitalMailboxes(hasInvoiceInbox)
   const offersKivra = digitalMailboxes.state.status === 'ready' && digitalMailboxes.state.providers.kivra.available.receive
   const offersBillo = digitalMailboxes.state.status === 'ready' && digitalMailboxes.state.providers.billo.available.receive
@@ -282,7 +280,7 @@ export function ConnectionsSettingsContent() {
     // stored but expired session reads as such instead of as Ansluten.
     const skvState: Promise<Status['skv']> = hasSkatteverket
       ? fetch('/api/extensions/ext/skatteverket/status').then(async (res) =>
-          res.ok ? skvConnectionState((await res.json()) as SkvStatusLike) : 'off',
+          res.ok ? skvConnectionState((await res.json()) as SkvStatusLike) : 'unknown',
         )
       : Promise.resolve('off')
     Promise.allSettled([
@@ -301,7 +299,12 @@ export function ConnectionsSettingsContent() {
         .eq('status', 'active'),
     ]).then(([bank, skv, peppol, mail, pos]) => {
       if (cancelled) return
-      const banks = bank.status === 'fulfilled' ? ((bank.value.data ?? []) as Array<{ bank_name: string | null }>) : []
+      // A failed read (rejected, or an error with no rows) is unknown: the row
+      // must not offer Koppla to a company whose bank may be connected.
+      const banks =
+        bank.status === 'fulfilled' && !bank.value.error
+          ? ((bank.value.data ?? []) as Array<{ bank_name: string | null }>)
+          : null
       const peppolData =
         peppol.status === 'fulfilled'
           ? (peppol.value as {
@@ -309,9 +312,9 @@ export function ConnectionsSettingsContent() {
             } | null)?.data
           : null
       setStatus({
-        bankName: banks[0]?.bank_name ?? null,
-        bankCount: banks.length,
-        skv: skv.status === 'fulfilled' ? skv.value : 'off',
+        bankName: banks?.[0]?.bank_name ?? null,
+        bankCount: banks ? banks.length : null,
+        skv: skv.status === 'fulfilled' ? skv.value : 'unknown',
         peppol: peppolConnectionState(peppolData?.access, peppolData?.registration?.status),
         mail: mail.status === 'fulfilled' && mail.value ? summarizeMailboxes(mail.value) : null,
         pos: (() => {
@@ -484,30 +487,34 @@ export function ConnectionsSettingsContent() {
           // no longer waits for already has its new connection: it says it
           // was replaced and offers neither. Before that, a bank the new
           // provider does not reach offers no switch either: it would end at
-          // the bank's refusal after the BankID.
+          // the bank's refusal after the BankID. While the campaign runs, its
+          // row says the feed ends on the deadline and offers the file import.
           const stoppedFeed = Boolean(switchDeadline) && switchPassed
           const pendingSwitch = pendingSwitchIds.has(connection.id)
           const uncovered = !bankCoveredByOpenPayments(connection.bank_name)
           const uncoveredStopped = stoppedFeed && uncovered
+          const uncoveredEnding = Boolean(switchDeadline) && !switchPassed && uncovered && connection.status === 'active'
           const replacedStopped = stoppedFeed && !uncoveredStopped && !pendingSwitch && connection.status === 'active'
           const state = uncoveredStopped
             ? t('switch_stopped_uncovered')
-            : replacedStopped
-              ? t('switch_replaced')
-              : stoppedFeed
-                ? t('switch_stopped')
-                : pendingSwitch && switchDeadline
-                  ? t('switch_by', { date: formatDateLong(switchDeadline) })
-                  : connection.status === 'error'
-                    ? t('sync_failed')
-                    : t('connected')
+            : uncoveredEnding && switchDeadline
+              ? t('switch_uncovered_by', { date: formatDateLong(switchDeadline) })
+              : replacedStopped
+                ? t('switch_replaced')
+                : stoppedFeed
+                  ? t('switch_stopped')
+                  : pendingSwitch && switchDeadline
+                    ? t('switch_by', { date: formatDateLong(switchDeadline) })
+                    : connection.status === 'error'
+                      ? t('sync_failed')
+                      : t('connected')
           // One button per row and the rest behind its menu, so the state,
           // the button and the menu share one line in the control column and
           // every bank row ends on the same edge. With no switch or import to
           // offer, Hantera is the button.
-          const primaryAction = uncoveredStopped ? (
+          const primaryAction = uncoveredStopped || uncoveredEnding ? (
             <Button asChild>
-              <Link href="/import?mode=bank"><ArrowUpTrayIcon className="h-4 w-4" />{t('import_statements')}</Link>
+              <Link href={BANK_FILE_IMPORT_PATH}><ArrowUpTrayIcon className="h-4 w-4" />{t('import_statements')}</Link>
             </Button>
           ) : replacedStopped || uncovered ? null : (
             <Button
@@ -530,7 +537,7 @@ export function ConnectionsSettingsContent() {
                 state,
                 href: '/settings/banking',
                 connected: true,
-                attention: pendingSwitch || (stoppedFeed && !replacedStopped) || connection.status === 'error',
+                attention: pendingSwitch || uncoveredEnding || (stoppedFeed && !replacedStopped) || connection.status === 'error',
                 actions: (
                   <>
                     {primaryAction ?? (
@@ -603,14 +610,16 @@ export function ConnectionsSettingsContent() {
               name: t('bank'),
               help: t('bank_help'),
               state: status
-                ? status.bankCount > 0
-                  ? status.bankCount > 1
-                    ? t('bank_connected_many', { bank: status.bankName ?? '', count: status.bankCount })
-                    : t('bank_connected', { bank: status.bankName ?? '' })
-                  : off
+                ? status.bankCount === null
+                  ? t('status_unknown')
+                  : status.bankCount > 0
+                    ? status.bankCount > 1
+                      ? t('bank_connected_many', { bank: status.bankName ?? '', count: status.bankCount })
+                      : t('bank_connected', { bank: status.bankName ?? '' })
+                    : off
                 : null,
               href: '/settings/banking',
-              connected: (status?.bankCount ?? 0) > 0,
+              connected: status?.bankCount === null ? null : (status?.bankCount ?? 0) > 0,
               // A cardless trial with a bank connection: the new connection
               // (Open Payments) opens once a card is in,
               // so say so where the switch would be instead of hiding it.
@@ -636,10 +645,12 @@ export function ConnectionsSettingsContent() {
                   ? t('connected')
                   : status.skv === 'reconnect'
                     ? t('skatteverket_reconnect')
-                    : off
+                    : status.skv === 'unknown'
+                      ? t('status_unknown')
+                      : off
                 : null,
               href: '/settings/skatteverket',
-              connected: status?.skv === 'connected',
+              connected: status?.skv === 'unknown' ? null : status?.skv === 'connected',
               attention: status?.skv === 'reconnect',
             })}
           {bankPayments === 'on' &&

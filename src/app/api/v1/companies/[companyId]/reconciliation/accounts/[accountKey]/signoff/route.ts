@@ -28,9 +28,31 @@ const SignoffRequest = z.object({
   external_balance: z.number().finite().nullable().optional(),
 })
 
+const SignoffBankBalance = z
+  .object({
+    as_of: z.string(),
+    bank_balance: z.number().nullable(),
+    booked_balance: z.number().nullable(),
+    difference: z.number().nullable(),
+    unbooked: z.object({ count: z.number(), total: z.number() }).nullable(),
+    before_history: z.object({ history_start: z.string(), difference: z.number() }).nullable(),
+    rest: z.number().nullable(),
+  })
+  .nullable()
+  .describe(
+    "Bank accounts only: the bank's own balance against the booked balance on the account at the end of through_date. bank_balance is what the bank reported for that day, else the balance after its last row through it; null when the feed has none. unbooked, before_history and rest split the difference as bank.balance_check does (before_history is usually an opening balance that never reached the books). Null for an account kept in another currency than the books.",
+  )
+
+const SignoffWarning = z
+  .object({ code: z.enum(['BANK_BALANCE_DIFFERS', 'NO_BANK_BALANCE']), message: z.string() })
+  .nullable()
+  .describe('Set when the bank balance differs from the books on through_date, or there is none to compare with. Never blocks the sign-off.')
+
 const SignoffResponse = z.object({
   dry_run: z.boolean(),
   signoff: ReconciliationSignoffSchema.optional(),
+  bank_balance: SignoffBankBalance.optional(),
+  warning: SignoffWarning.optional(),
   would_sign: z
     .object({
       account_key: z.string(),
@@ -41,6 +63,8 @@ const SignoffResponse = z.object({
       is_reconciled: z.boolean(),
       forced: z.boolean(),
       previous_through_date: z.string().nullable(),
+      bank_balance: SignoffBankBalance,
+      warning: SignoffWarning,
     })
     .optional(),
 })
@@ -106,7 +130,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/reconciliation/accounts/:accountKey/signoff',
   summary: 'Mark an account reconciled through a date (sign-off).',
   description:
-    'Body: { through_date: "YYYY-MM-DD", note?, force?, external_balance? }. Recomputes the bridge through the date and refuses unless unexplained_difference is zero; with force: true and a note it signs anyway and records the difference. Refuses dates in the future, dates past the skattekonto snapshot (NOT_FETCHED_THROUGH), and dates at or before an existing active sign-off (ALREADY_SIGNED_OFF: reopen that one first). For a manual:NNNN account without a system specification (anything but 1510/2440/2920/2940), external_balance is the balance per the signer\'s underlag in ledger sign (liabilities negative); the difference against the booked balance is recorded, and a non-zero one still needs force + note. On bank, skattekonto and specification accounts external_balance is refused (EXTERNAL_BALANCE_NOT_ALLOWED). ?dry_run=true returns would_sign without writing. Undo with POST .../signoff/{signoffId}/reopen.',
+    'Body: { through_date: "YYYY-MM-DD", note?, force?, external_balance? }. Recomputes the bridge through the date and refuses unless unexplained_difference is zero; with force: true and a note it signs anyway and records the difference. Refuses dates in the future, dates past the skattekonto snapshot (NOT_FETCHED_THROUGH), and dates at or before an existing active sign-off (ALREADY_SIGNED_OFF: reopen that one first). For a manual:NNNN account without a system specification (anything but 1510/2440/2920/2940), external_balance is the balance per the signer\'s underlag in ledger sign (liabilities negative); the difference against the booked balance is recorded, and a non-zero one still needs force + note. A bank:<id> account without a bank connection (a card or cash account kept by hand or from files) takes the statement\'s balance at the end of through_date the same way: it is judged against the booked balance that day (ledger_balance) instead of the bridge, and refused on an account kept in another currency than the books. On a bank account with a bank connection, the skattekonto and specification accounts external_balance is refused (EXTERNAL_BALANCE_NOT_ALLOWED). ?dry_run=true returns would_sign without writing. Undo with POST .../signoff/{signoffId}/reopen.',
   useWhen: 'The month (or period) is explained and you want the account marked as reconciled through its last day, as a human would in the Avstämning page.',
   doNotUseFor: 'Linking rows or booking anything: a sign-off changes no data in the ledger. Use .../links and the booking endpoints first.',
   pitfalls: [
@@ -117,7 +141,7 @@ registerEndpoint({
   example: {
     request: { through_date: '2026-07-31' },
     response: {
-      data: { dry_run: false, signoff: EXAMPLE_SIGNOFF },
+      data: { dry_run: false, signoff: EXAMPLE_SIGNOFF, bank_balance: null, warning: null },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
     },
   },

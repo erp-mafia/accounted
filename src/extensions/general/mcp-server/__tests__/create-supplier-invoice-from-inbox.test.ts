@@ -84,6 +84,8 @@ function makeMock(opts: {
   companySettings?: Record<string, unknown>
   /** When set, the company_settings read answers exactly this (a failed or empty read). */
   settingsRead?: { data: unknown; error: unknown }
+  /** When set, company_attest_policies answers this read (the attest policy); no row otherwise. */
+  attestPolicyRead?: { data: unknown; error: unknown }
 }) {
   const inboxResult = { data: opts.inbox ?? null, error: opts.inbox ? null : { message: 'not found' } }
   const supplierByOrgResult = { data: opts.supplierByOrg ?? null, error: null }
@@ -201,6 +203,9 @@ function makeMock(opts: {
           },
           error: null,
         })
+      }
+      if (table === 'company_attest_policies') {
+        return staticChain(opts.attestPolicyRead ?? { data: null, error: null })
       }
       if (table === 'dimensions' && opts.dimensions) {
         return staticChain({ data: opts.dimensions.registry ?? [], error: null })
@@ -530,6 +535,90 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     const items = result.preview.items_preview
     expect(items[0].account_number).toBe('6550')  // untouched, extracted suggestion wins
     expect(items[1].account_number).toBe('6420')  // override wins over extracted suggestion
+  })
+
+  it("moves the supplier's one account to what the lines name within the same kind, and an override still wins", async () => {
+    const vehicleTaxReading = {
+      ...baseExtracted,
+      totals: { subtotal: 1200, vat: 0, total: 1200 },
+      lineItems: [
+        { description: 'Fordonsskatt ABC123', quantity: 1, unit_price: 1000, line_total: 1000, vat_rate: 0, vat_amount: 0 },
+        { description: 'Fordonsskatt ABC123 tillägg', quantity: 1, unit_price: 200, line_total: 200, vat_rate: 0, vat_amount: 0 },
+      ],
+    }
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-words',
+        status: 'received',
+        extracted_data: vehicleTaxReading,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-words',
+      },
+      supplierRecord: { id: 'supplier-1', default_expense_account: '5616' },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute(
+      { inbox_item_id: 'inbox-words', dry_run: true, vat_treatment_override: 'exempt', line_overrides: [{ line_number: 2, account_number: '5616' }] },
+      'company-1', 'user-1', supabase,
+    )) as { preview: { items_preview: Array<{ line_number: number; account_number: string }> } }
+
+    const items = result.preview.items_preview
+    expect(items[0].account_number).toBe('5612')
+    expect(items[1].account_number).toBe('5616')
+  })
+
+  it('moves line by line: a line naming the card\'s own kind stays on it, and a person\'s choice is never overruled', async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const mixed = {
+      ...baseExtracted,
+      totals: { subtotal: 1300, vat: 0, total: 1300 },
+      lineItems: [
+        // The AI reading's own shape: the category reads lineTotal.
+        { description: 'Fordonsskatt ABC123', quantity: 1, unitPrice: 1000, lineTotal: 1000, vatRate: 0 },
+        { description: 'Trängselskatt oktober', quantity: 1, unitPrice: 300, lineTotal: 300, vatRate: 0 },
+      ],
+    }
+    const stage = async (extracted: Record<string, unknown>) =>
+      (await tool.execute(
+        { inbox_item_id: 'inbox-mixed', dry_run: true, vat_treatment_override: 'exempt' },
+        'company-1', 'user-1',
+        makeMock({
+          inbox: { id: 'inbox-mixed', status: 'received', extracted_data: extracted, matched_supplier_id: 'supplier-1', created_supplier_invoice_id: null, document_id: 'doc-mixed' },
+          supplierRecord: { id: 'supplier-1', default_expense_account: '5616' },
+        }),
+      )) as { preview: { items_preview: Array<{ account_number: string }> } }
+
+    const byWords = await stage(mixed)
+    expect(byWords.preview.items_preview.map((i) => i.account_number)).toEqual(['5612', '5616'])
+
+    const personSaid = await stage({ ...mixed, purchaseCategory: { code: 'expense.vehicle.congestion_tax', source: 'person', set_at: '2026-11-28T10:00:00Z' } })
+    expect(personSaid.preview.items_preview.map((i) => i.account_number)).toEqual(['5616', '5616'])
+  })
+
+  it("keeps the supplier's account when the lines name what it books", async () => {
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-words-2',
+        status: 'received',
+        extracted_data: {
+          ...baseExtracted,
+          totals: { subtotal: 90, vat: 0, total: 90 },
+          lineItems: [{ description: 'Trängselskatt oktober', quantity: 1, unit_price: 90, line_total: 90, vat_rate: 0, vat_amount: 0 }],
+        },
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-words-2',
+      },
+      supplierRecord: { id: 'supplier-1', default_expense_account: '5616' },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute(
+      { inbox_item_id: 'inbox-words-2', dry_run: true, vat_treatment_override: 'exempt' },
+      'company-1', 'user-1', supabase,
+    )) as { preview: { items_preview: Array<{ account_number: string }> } }
+
+    expect(result.preview.items_preview[0].account_number).toBe('5616')
   })
 
   it('stages resolved default_dimensions top-level and per-line bags via line_overrides', async () => {
@@ -2348,8 +2437,9 @@ describe('gnubok_create_supplier_invoice_from_inbox: the preview says whether a 
     vi.clearAllMocks()
   })
 
-  async function stageDry(companySettings?: Record<string, unknown>) {
+  async function stageDry(companySettings?: Record<string, unknown>, attestPolicyRead?: { data: unknown; error: unknown }) {
     const supabase = makeMock({
+      ...(attestPolicyRead ? { attestPolicyRead } : {}),
       inbox: {
         id: 'inbox-will',
         status: 'received',
@@ -2392,11 +2482,25 @@ describe('gnubok_create_supplier_invoice_from_inbox: the preview says whether a 
   })
 
   it('sends a kontantmetoden agent to payment, never to an attest step the company does not have (crm#1156)', async () => {
-    const cash = await stageDry({ accounting_method: 'cash' })
+    const policyOn = { data: { enabled: true }, error: null }
+    const cash = await stageDry({ accounting_method: 'cash' }, policyOn)
     expect(cash.next?.description).toMatch(/kontantmetoden has no attest step/)
     expect(cash.next?.description).not.toMatch(/gnubok_approve_supplier_invoice/)
-    const accrual = await stageDry({ accounting_method: 'accrual', defer_invoice_booking: false })
+    const accrual = await stageDry({ accounting_method: 'accrual', defer_invoice_booking: false }, policyOn)
     expect(accrual.next?.description).toMatch(/attest via gnubok_approve_supplier_invoice/)
+  })
+
+  it('sends the agent of a company without an attest policy on to payment: no attest step there', async () => {
+    for (const attestPolicyRead of [undefined, { data: { enabled: false }, error: null }]) {
+      const accrual = await stageDry({ accounting_method: 'accrual', defer_invoice_booking: false }, attestPolicyRead)
+      expect(accrual.next?.description).toMatch(/no attest policy on/)
+      expect(accrual.next?.description).not.toMatch(/gnubok_approve_supplier_invoice/)
+    }
+  })
+
+  it('keeps the attest hint when the policy cannot be read', async () => {
+    const failed = await stageDry({ accounting_method: 'accrual', defer_invoice_booking: false }, { data: null, error: { message: 'boom' } })
+    expect(failed.next?.description).toMatch(/attest via gnubok_approve_supplier_invoice/)
   })
 
   // #96: the preview read the method fail-open. A failed read staged from a

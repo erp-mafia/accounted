@@ -7,17 +7,22 @@ import {
   bankRowVatLines,
   generateReverseChargePurchaseLines,
   DEFAULT_REVERSE_CHARGE_KIND,
+  isImportBasisAccount,
   isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
   outputVatTreatmentOfAccount,
   RC_BASIS_OFFSET_ACCOUNT,
   reverseChargeKindForBasisAccount,
+  reverseChargePurchasesOn,
+  resolveReverseChargeRate,
   vatAccountNature,
   type ReverseChargeKind,
   type ReverseChargePurchase,
 } from './vat-entries'
 import {
   isNotVatRegistered,
+  isRateBearing,
+  readVatRegistration,
   vatTreatmentForRegistration,
   type VatRegistration,
 } from './vat-registration'
@@ -29,19 +34,22 @@ import {
 } from './dimension-resolver'
 import { DimensionValidationError, type DimensionValidationIssue } from './dimension-errors'
 import { resolveSekAmount } from './currency-utils'
-import { grossVat, treatmentForRate } from '@/lib/bookkeeping/gross-split'
+import { roundOre } from '@/lib/money'
+import { grossVat, rateOfStatedVat, treatmentForRate } from '@/lib/bookkeeping/gross-split'
 import { stripBankNoise as stripBankMethodPhrases } from './booking-templates'
 import { bankSideOf, isMoneyLedger, learnableBankPair, settleBankLeg, type BankSide } from './bank-leg'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { isSkatteverketPayment } from './skatteverket-payment'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { TRANSACTION_FALLBACK_DESCRIPTION } from '@/types'
 import type {
   CategorizationTemplate,
   CategorizationTemplateSource,
   EntityType,
   LinePatternEntry,
   MappingResult,
+  TemplateVatTreatment,
   Transaction,
   VatJournalLine,
   VatTreatment,
@@ -181,8 +189,15 @@ export function normalizeCounterpartyName(raw: string): string {
  * suppliers (PostHog PH 118). The phrases are the catalog matcher's list
  * (stripBankNoise in ./booking-templates), not a second one; the persisted
  * key (normalizeCounterpartyName) is untouched.
+ *
+ * Nor does the title a row is stored with when the bank sent no text at all
+ * (TRANSACTION_FALLBACK_DESCRIPTION, "Okänd transaktion"): every such row
+ * carries it, whoever was paid, so one booking of it was proposed for all
+ * of them. A template already learned under it (its key is the same text)
+ * is skipped by the matcher like any other key that names no one.
  */
 export function namesCounterparty(raw: string): boolean {
+  if (raw.trim().toLowerCase() === TRANSACTION_FALLBACK_DESCRIPTION.toLowerCase()) return false
   return /\p{L}/u.test(stripBankMethodPhrases(raw.toLowerCase()))
 }
 
@@ -196,7 +211,12 @@ export function namesCounterparty(raw: string): boolean {
  * deposit and a card payout alike (crm#1707).
  */
 export function mappingPatternNamesCounterparty(pattern: string): boolean {
-  return namesCounterparty(pattern.replace(/\\(.)/g, '$1'))
+  return namesCounterparty(mappingPatternText(pattern))
+}
+
+/** A learned rule's merchant pattern (an escaped regex literal) read back as the text it was learned from. */
+export function mappingPatternText(pattern: string): string {
+  return pattern.replace(/\\(.)/g, '$1')
 }
 
 /**
@@ -372,9 +392,13 @@ const REVERSE_CHARGE_VAT_ACCOUNTS = new Set([
   '2614', '2624', '2634', '2615', '2625', '2635', '2645', '2647',
 ])
 
-/** Legal Swedish VAT rates a learned pattern is allowed to carry. */
-const LEGAL_VAT_RATES = [0.25, 0.12, 0.06]
-
+/**
+ * What a template stores for moms its bookings carried that is no one
+ * Swedish rate of the net: part of the purchase without moms or at another
+ * rate (a mixed invoice). Never stored as none: the deductible moms would be
+ * dropped on every replay. See hasUnknownVat.
+ */
+export const UNKNOWN_VAT = 'unknown' as const satisfies TemplateVatTreatment
 
 /**
  * Livsmedel VAT dropped from 12% to 6% on 2026-04-01 (Prop. 2025/26:55);
@@ -431,9 +455,94 @@ export async function findCounterpartyTemplatesBatch(
   companyId: string,
   transactions: Transaction[]
 ): Promise<Map<string, CounterpartyTemplateMatch>> {
-  const result = new Map<string, CounterpartyTemplateMatch>()
-
   const allTemplates = await fetchActiveTemplates(supabase, companyId)
+  const result = matchCounterpartyTemplates(allTemplates, transactions)
+  if (allTemplates.length === 0) return result
+
+  // Every consumer of a match applies its learned bags (the proposals and
+  // their Bokför, the mapping engine, suggestions), so the codes the
+  // registry no longer accepts are dropped here, once, for the matched
+  // templates only.
+  const matched = [...new Map([...result.values()].map((m) => [m.template.id, m.template])).values()]
+  const pruned = new Map(
+    (await pruneLearnedTemplateDimensions(supabase, companyId, matched)).map((t) => [t.id, t]),
+  )
+  for (const [txId, match] of result) {
+    const template = pruned.get(match.template.id)
+    if (template && template !== match.template) result.set(txId, { ...match, template })
+  }
+
+  return result
+}
+
+/**
+ * The bank rows a counterparty rule the company has switched off (paused, or
+ * removed: is_active false) would match, by the tiers an active rule is
+ * matched by. The row's proposals take nothing from such a rule; a reader
+ * that would otherwise propose from the counterparty's history asks here, so
+ * a switched-off rule silences that proposal too.
+ */
+export async function findSwitchedOffCounterpartyRules(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactions: Transaction[],
+): Promise<Set<string>> {
+  const switchedOff = await fetchAllRows<CategorizationTemplate>(({ from, to }) =>
+    supabase
+      .from('categorization_templates')
+      .select('*')
+      .eq('company_id', companyId)
+      .eq('is_active', false)
+      .order('id')
+      .range(from, to),
+  )
+  return new Set(matchCounterpartyTemplates(switchedOff, transactions).keys())
+}
+
+/** A counterparty rule the company switched off, as a learned mapping row beside it is read against it. */
+export type SwitchedOffCounterpartyRule = Pick<CategorizationTemplate, 'debit_account' | 'credit_account'>
+
+/**
+ * The company's switched-off counterparty rules by the names they answer to:
+ * each one's key and aliases, trimmed and lowercased. A pause in Regler and a
+ * rule the system took back (an undone first booking, a cleanup) are the same
+ * write: is_active false, which categorization_templates_sync_mode shows as
+ * paused. Read by mappingRulesBesideSwitchedOff (./mapping-engine.ts). Throws
+ * when the read fails.
+ */
+export async function readSwitchedOffRulesByName(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<Map<string, SwitchedOffCounterpartyRule[]>> {
+  const rows = await fetchAllRows<
+    Pick<CategorizationTemplate, 'id' | 'counterparty_name' | 'counterparty_aliases' | 'debit_account' | 'credit_account'>
+  >(({ from, to }) =>
+    supabase
+      .from('categorization_templates')
+      .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account')
+      .eq('company_id', companyId)
+      .eq('is_active', false)
+      .order('id')
+      .range(from, to),
+  )
+  const byName = new Map<string, SwitchedOffCounterpartyRule[]>()
+  for (const row of rows) {
+    const rule = { debit_account: row.debit_account, credit_account: row.credit_account }
+    const names = new Set([row.counterparty_name, ...(row.counterparty_aliases ?? [])].map((name) => name?.trim().toLowerCase()))
+    for (const name of names) if (name) byName.set(name, [...(byName.get(name) ?? []), rule])
+  }
+  return byName
+}
+
+/**
+ * The four match tiers over templates already read: no query, no pruning of
+ * learned bags. A row that matches none has no entry.
+ */
+function matchCounterpartyTemplates(
+  allTemplates: CategorizationTemplate[],
+  transactions: Transaction[],
+): Map<string, CounterpartyTemplateMatch> {
+  const result = new Map<string, CounterpartyTemplateMatch>()
 
   if (allTemplates.length === 0) return result
 
@@ -613,19 +722,6 @@ export async function findCounterpartyTemplatesBatch(
         confidence: Math.round(Number(bestMatch.confidence) * similarity * 100) / 100,
       })
     }
-  }
-
-  // Every consumer of a match applies its learned bags (the proposals and
-  // their Bokför, the mapping engine, suggestions), so the codes the
-  // registry no longer accepts are dropped here, once, for the matched
-  // templates only.
-  const matched = [...new Map([...result.values()].map((m) => [m.template.id, m.template])).values()]
-  const pruned = new Map(
-    (await pruneLearnedTemplateDimensions(supabase, companyId, matched)).map((t) => [t.id, t]),
-  )
-  for (const [txId, match] of result) {
-    const template = pruned.get(match.template.id)
-    if (template && template !== match.template) result.set(txId, { ...match, template })
   }
 
   return result
@@ -1014,9 +1110,7 @@ export function buildMappingResultFromCounterpartyTemplate(
   // The learned treatment resolved for the company's VAT registration: a
   // pattern learned while the company booked 2641 it could never reclaim
   // must not keep doing so (lib/bookkeeping/vat-registration.ts).
-  const vatTreatment = vatTreatmentForRegistration(
-    tmpl.vat_treatment as VatTreatment | null, vatRegistered,
-  )
+  const vatTreatment = vatTreatmentForRegistration(tmpl.vat_treatment, vatRegistered)
 
   const vatLines = learnedPairVatLines(tmpl.vat_account, vatTreatment, absAmount, isExpense, mirror)
 
@@ -1033,7 +1127,9 @@ export function buildMappingResultFromCounterpartyTemplate(
     credit_account: tmpl.credit_account,
     risk_level: 'NONE',
     confidence: match.confidence,
-    requires_review: isStaleReduced12Match(
+    // Unknown moms books none of its own (bankRowVatLines has no rate for
+    // it): the underlag's moms is stated in the review (hasUnknownVat).
+    requires_review: reviewsUnknownVat(tmpl, vatRegistered) || isStaleReduced12Match(
       tmpl.vat_treatment === 'reduced_12', transaction.date, tmpl.last_seen_date
     ),
     default_private: isPrivate,
@@ -1068,8 +1164,8 @@ export function buildMappingResultFromCounterpartyTemplate(
  */
 function learnedPairVatLines(
   vatAccount: string | null,
-  /** tmpl.vat_treatment resolved for the company's VAT registration. */
-  vatTreatment: VatTreatment | null,
+  /** tmpl.vat_treatment resolved for the company's VAT registration; unknown moms has no rate and books none. */
+  vatTreatment: TemplateVatTreatment | null,
   absAmount: number,
   isExpense: boolean,
   mirror: boolean,
@@ -1245,7 +1341,8 @@ function buildMultiLineMappingResult(
     credit_account: mirror ? tmpl.debit_account : tmpl.credit_account,
     risk_level: 'NONE',
     confidence: match.confidence,
-    requires_review: mirror || isStaleReduced12Match(
+    // A moms line without a rate is skipped above: the review states it.
+    requires_review: mirror || reviewsUnknownVat(tmpl, vatRegistered) || isStaleReduced12Match(
       pattern.some(e => e.type === 'vat' && e.vat_rate === 0.12),
       transaction.date,
       tmpl.last_seen_date
@@ -1282,6 +1379,22 @@ export interface TemplateUpsertParams {
    * user stopped tagging this counterparty).
    */
   defaultDimensions?: Record<string, string> | null
+  /**
+   * company_settings.vat_registered as the caller read it. Only true lets a
+   * booking without moms correct a template at a rate: a company that is not
+   * registered books such a template without moms (vatTreatmentForRegistration),
+   * and a flag nobody read says nothing either way.
+   */
+  vatRegistered?: VatRegistration
+  /**
+   * The booking's moms are the template's own, as the caller established it:
+   * the categorize doors booked the template as it replays
+   * (counterparty_template_id), or the matcher's link found a verifikat with
+   * the template's moms (lib/transactions/link-learning.ts). A template whose
+   * moms is unknown replays none, and that replay, booked after a review, is
+   * no sign that the purchase carries no moms.
+   */
+  momsAsTemplate?: boolean
 }
 
 /**
@@ -1367,6 +1480,137 @@ export function samePairButBankLedger(
 }
 
 /**
+ * The kind of moms a template books or a booking carries, the rate aside:
+ * none, Swedish moms (at a rate, or unknown moms of no one rate), or reverse
+ * charge. What a stated reverse charge is checked against
+ * (lib/transactions/categorize-core.ts); learning compares the moms itself
+ * (learnedMoms).
+ */
+export type MomsKind = 'none' | 'rated' | 'reverse_charge'
+
+export function momsKindOfTreatment(treatment: string | null | undefined): MomsKind {
+  if (treatment === 'reverse_charge' || treatment === 'reverse_charge_domestic') return 'reverse_charge'
+  return isRateBearing(treatment) || treatment === UNKNOWN_VAT ? 'rated' : 'none'
+}
+
+/**
+ * The kind of moms a counterparty template replays. A single pair replays its
+ * field. A pattern replays its own lines and never the field
+ * (contradictsLearnedMoms): a moms line at a rate is booked whatever the field
+ * or a basis pair beside it says, and only a basis pair books a reverse
+ * charge (patternReplayPlan).
+ */
+export function momsKindOfTemplate(template: Pick<CategorizationTemplate, 'vat_treatment' | 'line_pattern'>): MomsKind {
+  const pattern = template.line_pattern
+  if (!pattern || pattern.length === 0) return momsKindOfTreatment(template.vat_treatment)
+  if (pattern.some((e) => e.type === 'vat' && !!e.vat_rate)) return 'rated'
+  return patternReplayPlan(pattern).rcPair ? 'reverse_charge' : 'none'
+}
+
+/**
+ * The moms a template replays, or a booking teaches, as one value: two that
+ * differ are two different bookings. none, a rate (standard_25, reduced_12,
+ * reduced_6), reverse_charge, 'unknown', or for a pattern with several moms
+ * lines their accounts and rates.
+ *
+ * A single pair replays its field; export and exempt book no moms line, so
+ * they are none. A pattern replays its own lines and never the field: a moms
+ * line without a rate is unknown moms (extractVoucherLinePattern), one moms
+ * line is its rate, and a pattern without one books reverse charge when it
+ * holds a basis pair (patternReplayPlan), else none.
+ */
+export function learnedMoms(template: Pick<CategorizationTemplate, 'vat_treatment' | 'line_pattern'>): string {
+  const pattern = template.line_pattern
+  if (!pattern || pattern.length === 0) {
+    const treatment = template.vat_treatment
+    if (treatment === 'reverse_charge' || treatment === 'reverse_charge_domestic') return 'reverse_charge'
+    if (treatment === UNKNOWN_VAT || isRateBearing(treatment)) return treatment
+    return 'none'
+  }
+  const vat = pattern.filter((e) => e.type === 'vat')
+  if (vat.length === 0) return patternReplayPlan(pattern).rcPair ? 'reverse_charge' : 'none'
+  if (vat.some((e) => !e.vat_rate)) return UNKNOWN_VAT
+  if (vat.length === 1) return treatmentForRate(vat[0].vat_rate!) ?? UNKNOWN_VAT
+  return vat.map((e) => `${e.account}@${e.vat_rate}`).sort().join('+')
+}
+
+/**
+ * Whether a template's moms is unknown (learnedMoms): its bookings carried
+ * moms that is no one Swedish rate of the net. It books no moms of its own,
+ * and never without a review: replayed as none it drops the deductible moms,
+ * replayed at a rate it deducts the wrong amount (13 kap. 6 § ML 2023:200
+ * deducts the moms the invoice states, 17 kap. 24 § p. 11).
+ */
+export function hasUnknownVat(template: Pick<CategorizationTemplate, 'vat_treatment' | 'line_pattern'>): boolean {
+  return learnedMoms(template) === UNKNOWN_VAT
+}
+
+/**
+ * Whether a template's unknown moms (hasUnknownVat) must be stated before it
+ * books: for every company that books moms. One known not to be
+ * VAT-registered books the gross without a moms line whatever the template
+ * learned (keepsVatEntry, vatTreatmentForRegistration), so there is no moms
+ * to state.
+ */
+export function reviewsUnknownVat(
+  template: Pick<CategorizationTemplate, 'vat_treatment' | 'line_pattern'>,
+  vatRegistered: VatRegistration,
+): boolean {
+  return hasUnknownVat(template) && !isNotVatRegistered(vatRegistered)
+}
+
+/**
+ * Whether moms booked contradicts the moms a template replays: another
+ * value of learnedMoms, the rate and unknown moms included. A booking without
+ * moms says nothing against moms at a rate (one rate, or a pattern's several
+ * rated moms lines) unless the company is known to be VAT-registered, and
+ * nothing against unknown moms for a company known not to be: one that is
+ * not registered replays such a template without moms
+ * (vatTreatmentForRegistration, keepsVatEntry).
+ */
+function contradictsLearnedMoms(
+  template: Pick<CategorizationTemplate, 'vat_treatment' | 'line_pattern'>,
+  booked: string,
+  vatRegistered: VatRegistration,
+): boolean {
+  const held = learnedMoms(template)
+  if (booked === held) return false
+  if (booked !== 'none') return true
+  // A pattern's several moms lines read as account@rate pairs, each rated
+  // (learnedMoms returns unknown for any line without a rate).
+  const heldAtRates = isRateBearing(held) || held.includes('@')
+  // A company that is not VAT-registered replays every such template
+  // without moms (keepsVatEntry), unknown moms included.
+  if (isNotVatRegistered(vatRegistered)) return !(heldAtRates || held === UNKNOWN_VAT)
+  return !(heldAtRates && vatRegistered !== true)
+}
+
+/**
+ * Whether a booking on a template's own accounts books other moms than the
+ * template replays (contradictsLearnedMoms): the person correcting it, as
+ * another account is. The whole booking is compared, moms included, so
+ * another rate, moms where the template has none, or moms of no one rate
+ * (unknown) is a correction, never one more approval of the old moms
+ * (a pair learned without moms counted every booking with moms as
+ * a confirmation, and proposed none forever). An SIE import's history is
+ * compared too, as its accounts already are: counted as a confirmation, it
+ * raised a template's count on bookings with other moms and kept its moms.
+ * A booking whose moms are the template's own (momsAsTemplate), such as the
+ * template's own replay, is no correction.
+ */
+export function learnsOtherMoms(
+  existing: Pick<CategorizationTemplate, 'vat_treatment' | 'line_pattern'>,
+  params: Pick<TemplateUpsertParams, 'vatTreatment' | 'linePattern' | 'source' | 'vatRegistered' | 'momsAsTemplate'>,
+): boolean {
+  if (params.momsAsTemplate) return false
+  const booked = learnedMoms({
+    vat_treatment: params.vatTreatment as TemplateVatTreatment | null,
+    line_pattern: params.linePattern ?? null,
+  })
+  return contradictsLearnedMoms(existing, booked, params.vatRegistered)
+}
+
+/**
  * Low-level insert-or-update for a counterparty template.
  *
  * - existingTemplate undefined → DB lookup by (companyId, counterpartyName)
@@ -1374,7 +1618,8 @@ export function samePairButBankLedger(
  * - existingTemplate object → use directly (batch mode: pre-fetched)
  *
  * Re-approval: accumulates occurrence_count, recalculates confidence from total.
- * Correction: uses params.occurrenceCount/confidence, updates accounts. A
+ * Correction (other accounts, or other moms: learnsOtherMoms): uses
+ * params.occurrenceCount/confidence, updates accounts and moms. A
  * "correction" whose settlement direction opposes the existing template's
  * (a refund shape against an expense-learned template) is skipped: it is a
  * different kind of event, not a correction, and must never flip the
@@ -1409,7 +1654,8 @@ export async function insertOrUpdateTemplate(
   }
 
   if (existing) {
-    const isCorrection = !samePairButBankLedger(existing, params.debitAccount, params.creditAccount, moneyLedgers)
+    const isCorrection = !samePairButBankLedger(existing, params.debitAccount, params.creditAccount, moneyLedgers) ||
+      learnsOtherMoms(existing, params)
 
     // Merge aliases (deduplicated)
     const mergedAliases = [...(existing.counterparty_aliases || [])]
@@ -1457,7 +1703,11 @@ export async function insertOrUpdateTemplate(
           // Rules ladder: a changed proposal is a correction the Regler page
           // shows next to the hit count (migration 20260907121500).
           corrections: (existing.corrections ?? 0) + 1,
-          line_pattern: params.linePattern !== undefined ? params.linePattern : existing.line_pattern,
+          // A booking that teaches a pair (no pattern) replaces a pattern too:
+          // kept, the pattern went on replaying the accounts and moms the
+          // booking had just corrected, since a pattern never reads the
+          // fields above.
+          line_pattern: params.linePattern ?? null,
           ...(params.defaultDimensions && Object.keys(params.defaultDimensions).length > 0
             ? { default_dimensions: params.defaultDimensions }
             : {}),
@@ -1482,6 +1732,14 @@ export async function insertOrUpdateTemplate(
           counterparty_aliases: mergedAliases,
           category: params.category || existing.category,
           ...(params.linePattern !== undefined ? { line_pattern: params.linePattern } : {}),
+          // The moms fields travel with a pattern they describe: a new
+          // pattern beside the old field showed one moms on the Regler page
+          // and booked another. A pair replays its field, so a re-approval
+          // never writes it (a booking without moms re-approves a rated pair
+          // for a company not known to be registered, and keeps its rate).
+          ...(params.linePattern && params.linePattern.length > 0
+            ? { vat_treatment: params.vatTreatment, vat_account: params.vatAccount }
+            : {}),
           ...(params.defaultDimensions && Object.keys(params.defaultDimensions).length > 0
             ? { default_dimensions: params.defaultDimensions }
             : {}),
@@ -1534,6 +1792,8 @@ export async function insertOrUpdateTemplate(
  */
 export interface UpsertCounterpartyOptions {
   bookedOnTemplateId?: string | null
+  /** company_settings.vat_registered as the booking read it (TemplateUpsertParams.vatRegistered). */
+  vatRegistered?: VatRegistration
 }
 
 /**
@@ -1598,14 +1858,17 @@ export async function upsertCounterpartyTemplate(
   // at all had a cost account that reports ruta 20-24 itself
   // (reconcileRcBasisWithChart dropped the pair), and a replay on the same
   // account is settled the same way, so that one is learned.
+  // The moms the booking carried, read off its lines against the payment
+  // (SEK, as the lines are).
+  const bookedVat = detectVatTreatment(
+    mappingResult.vat_lines,
+    Math.abs(resolveSekAmount(transaction.amount, transaction.amount_sek, transaction.currency, transaction.exchange_rate)),
+  )
   const bookedBasis = rcBasisKey(mappingResult.vat_lines)
-  if (
-    detectVatTreatment(mappingResult) === 'reverse_charge' &&
+  const unreplayableBasis =
+    bookedVat === 'reverse_charge' &&
     bookedBasis !== '' &&
     bookedBasis !== rcBasisKey(learnedReverseChargeLines(100))
-  ) {
-    return
-  }
 
   // Learn from the immutable bank original (see findCounterpartyTemplatesBatch):
   // learning and lookup MUST derive the key from the same string, or the
@@ -1637,6 +1900,17 @@ export async function upsertCounterpartyTemplate(
     existing = await findTemplateByReferenceFreeKey(supabase, companyId, referenceFreeKey(rawName))
     if (existing) aliases.unshift(normalized)
   }
+  if (unreplayableBasis) {
+    // The booking teaches no pair, but it says a habit without reverse charge
+    // is wrong: left as it was, a pair learned without moms kept coming back
+    // as the row's proposal after every booking that rejected it. One
+    // occurrence comes off, as a reversal takes one, so a habit with a long
+    // history is not lost to one purchase.
+    if (existing && rejectedByUnlearnableReverseCharge(existing)) {
+      await takeOccurrenceBack(supabase, companyId, existing)
+    }
+    return
+  }
   if (!existing && options.bookedOnTemplateId) {
     const chosen = await bookedOnTemplate(supabase, companyId, options.bookedOnTemplateId)
     if (chosen && samePairButBankLedger(chosen, learned.debit_account, learned.credit_account, moneyLedgers)) {
@@ -1650,9 +1924,7 @@ export async function upsertCounterpartyTemplate(
     aliases,
     debitAccount: learned.debit_account,
     creditAccount: learned.credit_account,
-    vatTreatment: mappingResult.vat_lines.length > 0
-      ? detectVatTreatment(mappingResult)
-      : null,
+    vatTreatment: bookedVat,
     vatAccount: mappingResult.vat_lines[0]?.account_number || null,
     category,
     occurrenceCount: 1,
@@ -1663,7 +1935,26 @@ export async function upsertCounterpartyTemplate(
     // Latest-explicit-wins inside insertOrUpdateTemplate: empty bags never
     // erase a learned one.
     defaultDimensions: mappingResult.dimensions ?? null,
+    vatRegistered: options.vatRegistered,
+    // Booked on this template: the lines are its replay, moms included.
+    momsAsTemplate: !!existing && existing.id === options.bookedOnTemplateId,
   }, existing, moneyLedgers)
+}
+
+/**
+ * Whether a reverse-charge purchase the pair cannot replay (its basis is not
+ * the EU-services pair, crm#1028) rejects the template: an active
+ * single-pair expense habit that books no reverse charge. One that books
+ * reverse charge differs at most in an account or a basis it cannot store,
+ * and may be right for the same name's EU purchases; a rule the person set
+ * to book on its own ('auto') or a pattern template is theirs, not a habit.
+ * All three are left alone.
+ */
+function rejectedByUnlearnableReverseCharge(existing: CategorizationTemplate): boolean {
+  if (!existing.is_active || existing.mode === 'auto') return false
+  if (existing.line_pattern && existing.line_pattern.length > 0) return false
+  if (legacyTemplateDirection(existing.debit_account, existing.credit_account) !== 'expense') return false
+  return momsKindOfTreatment(existing.vat_treatment) !== 'reverse_charge'
 }
 
 export type UnlearnOutcome = 'decremented' | 'deactivated'
@@ -1677,7 +1968,9 @@ export type UnlearnOutcome = 'decremented' | 'deactivated'
  *
  * The template is found the way upsertCounterpartyTemplate found it (the same
  * key from the same bank text), and only a template whose pair the verifikat
- * carries is touched: a booking on other accounts never taught it. One
+ * carries, with moms it does not contradict, is touched: a booking on other
+ * accounts or with moms the template was corrected away from never taught
+ * what it holds now. One
  * occurrence comes off; a template left with none is switched off, the same
  * write as "Ta bort mall". A correction cannot be rolled back (the pair it
  * replaced is not kept): it reset the count to one, so reversing it switches
@@ -1689,6 +1982,8 @@ export async function unlearnCounterpartyTemplate(
   companyId: string,
   transaction: Pick<Transaction, 'merchant_name' | 'original_description' | 'description'>,
   lines: ReadonlyArray<{ account_number: string; debit_amount: number | string; credit_amount: number | string }>,
+  /** The company's VAT registration (company_settings.vat_registered), as learning reads it. */
+  vatRegistered?: VatRegistration,
 ): Promise<UnlearnOutcome | null> {
   const rawName = transaction.merchant_name || transaction.original_description || transaction.description
   if (!rawName || !namesCounterparty(rawName)) return null
@@ -1698,7 +1993,47 @@ export async function unlearnCounterpartyTemplate(
   const template = await findTemplateByKey(supabase, companyId, normalized)
   if (!template || !template.is_active || template.mode === 'auto') return null
   if (!verifikatCarriesPair(template, lines)) return null
+  // A verifikat whose moms the template has since been corrected away from
+  // (no moms, where it now books reverse charge or moms of no one rate) is
+  // not what it holds now: taking its occurrence back would switch off the
+  // corrected template. A pattern books its moms from its own lines, which a
+  // pair's verifikat does not repeat, so its moms is not compared.
+  const isPattern = !!template.line_pattern && template.line_pattern.length > 0
+  if (!isPattern && contradictsLearnedMoms(template, verifikatMoms(template, lines), vatRegistered)) return null
+  return takeOccurrenceBack(supabase, companyId, template)
+}
 
+/**
+ * The moms a posted verifikat carried, as learning reads it (learnedMoms):
+ * any fiktiv-moms account is reverse charge, else its moms lines off the
+ * template's own accounts read against its gross, the larger side of its
+ * lines off 26xx (the bank leg of a bank booking).
+ */
+function verifikatMoms(
+  template: Pick<CategorizationTemplate, 'debit_account' | 'credit_account'>,
+  lines: readonly MomsReadLine[],
+): string {
+  const momsLines = lines.filter((l) => l.account_number !== template.debit_account && l.account_number !== template.credit_account)
+  if (momsLines.some((l) => REVERSE_CHARGE_VAT_ACCOUNTS.has(l.account_number))) return 'reverse_charge'
+  let debit = 0
+  let credit = 0
+  for (const line of lines) {
+    if (line.account_number.startsWith('26')) continue
+    debit += Number(line.debit_amount) || 0
+    credit += Number(line.credit_amount) || 0
+  }
+  return detectVatTreatment(momsLines, Math.max(roundOre(debit), roundOre(credit))) ?? 'none'
+}
+
+/**
+ * One occurrence of a template comes off; a template left with none is
+ * switched off, the same write as "Ta bort mall".
+ */
+async function takeOccurrenceBack(
+  supabase: SupabaseClient,
+  companyId: string,
+  template: Pick<CategorizationTemplate, 'id' | 'occurrence_count'>,
+): Promise<UnlearnOutcome | null> {
   const remaining = (Number(template.occurrence_count) || 0) - 1
   const outcome: UnlearnOutcome = remaining >= 1 ? 'decremented' : 'deactivated'
   const { error } = outcome === 'decremented'
@@ -1737,41 +2072,56 @@ function verifikatCarriesPair(
   return debits(template.debit_account) && credits(template.credit_account)
 }
 
+/** A booked line as the moms reading takes it. */
+type MomsReadLine = { account_number: string; debit_amount: number | string; credit_amount: number | string }
+
+/** Ingående moms, which names no rate: a purchase's moms account (264x) other than the fiktiv-moms ones. */
+function isInputVatAccount(account: string): boolean {
+  return vatAccountNature(account) === 'expense' && !REVERSE_CHARGE_VAT_ACCOUNTS.has(account)
+}
+
 /**
- * Detect VAT treatment from a MappingResult's VAT lines.
+ * The moms a booking carried, read off its lines against the payment
+ * (absGross, in SEK as the lines are): what a learned template stores and
+ * what learning compares (learnsOtherMoms).
+ *   - reverse_charge: fiktiv ingående moms on 2645;
+ *   - a rate: the moms is that rate of the net (the gross less the moms),
+ *     within rounding (rateOfStatedVat), on ingående moms (264x, which
+ *     names no rate) or on utgående moms accounts of that rate (2611 is
+ *     25 %);
+ *   - unknown (UNKNOWN_VAT): moms of no one rate of the net, such as a mixed
+ *     invoice's, ingående and utgående moms in one booking, or utgående
+ *     moms of two rates;
+ *   - null: no moms.
+ * The rate is read off the amounts, never off a line's text: a line booked
+ * from an underlag's moms amount states none ("Ingående moms (enligt
+ * underlag)"). Read as 25 % by default, 125 kr of moms on a 725 kr
+ * payment became a 25 % template, and a 12 % one a 25 % one.
  */
-function detectVatTreatment(result: MappingResult): string | null {
-  if (result.vat_lines.length === 0) return null
+function detectVatTreatment(lines: readonly MomsReadLine[], absGross: number): TemplateVatTreatment | null {
+  if (lines.some((l) => l.account_number === '2645')) return 'reverse_charge'
 
-  // Check for reverse charge (2645 debit = fiktiv ingående)
-  const hasReverseCharge = result.vat_lines.some(
-    (l) => l.account_number === '2645'
-  )
-  if (hasReverseCharge) return 'reverse_charge'
-
-  // Utgående moms (26x1): the account names the rate. Missing here, every
-  // pair learned from a sale kept its 2611 as vat_account but no treatment,
-  // and replayed the next sale gross (crm#1632).
-  for (const line of result.vat_lines) {
+  let vat = 0
+  let input = false
+  const outputRates = new Set<VatTreatment>()
+  for (const line of lines) {
     const output = outputVatTreatmentOfAccount(line.account_number)
-    if (output) return output
+    if (output) outputRates.add(output)
+    else if (isInputVatAccount(line.account_number)) input = true
+    else continue
+    // Netted across the moms lines: a line taking back part of another
+    // (a correction inside the verifikat) leaves only what was booked.
+    vat += (Number(line.debit_amount) || 0) - (Number(line.credit_amount) || 0)
   }
+  vat = roundOre(Math.abs(vat))
+  if (vat === 0) return null
+  if (outputRates.size > 1 || (input && outputRates.size > 0)) return UNKNOWN_VAT
 
-  // Check for input VAT (2641 debit)
-  const inputVat = result.vat_lines.find(
-    (l) => l.account_number === '2641' && l.debit_amount > 0
-  )
-  if (!inputVat) return null
-
-  // Derive rate from the line description (as bankRowVatLines writes it)
-  // Format: "Ingående moms 25%", "Ingående moms 12%", "Ingående moms 6%"
-  const rateMatch = inputVat.description?.match(/(\d+)%/)
-  if (rateMatch) {
-    const pct = parseInt(rateMatch[1], 10)
-    if (pct === 12) return 'reduced_12'
-    if (pct === 6) return 'reduced_6'
-  }
-  return 'standard_25'
+  const rate = rateOfStatedVat(vat, roundOre(absGross - vat))
+  const treatment = rate === null ? null : treatmentForRate(rate)
+  if (!treatment) return UNKNOWN_VAT
+  const [named] = outputRates
+  return named && named !== treatment ? UNKNOWN_VAT : treatment
 }
 
 // ── SIE Voucher Template Population ──────────────────────────
@@ -1832,6 +2182,14 @@ interface VoucherLinePattern {
   settlementAccount: string
   settlementSide: 'debit' | 'credit'
   hasReverseCharge: boolean
+  /** The voucher's fiktiv-moms accounts, sorted and joined; '' for none. */
+  fiktivMoms: string
+  /**
+   * The voucher's moms lines as account@rate ('unknown' for a rate that could
+   * not be read), sorted and joined; '' for none. Vouchers with other moms on
+   * the same accounts are other bookings to the SIE learner.
+   */
+  vatKey: string
 }
 
 /**
@@ -1845,7 +2203,7 @@ function extractVoucherLinePattern(
   const settlement: PatternLine[] = []
   const vat: PatternLine[] = []
   const business: PatternLine[] = []
-  let hasReverseCharge = false
+  const fiktivMoms = new Set<string>()
 
   for (const line of lines) {
     if (isSettlementAccount(line.account)) {
@@ -1856,8 +2214,8 @@ function extractVoucherLinePattern(
     } else if (REVERSE_CHARGE_VAT_ACCOUNTS.has(line.account)) {
       // Fiktiv moms nets to zero inside the voucher: exclude it from the VAT
       // total (it must not shrink the base the business ratios use) and only
-      // remember that the counterparty is reverse-charge.
-      hasReverseCharge = true
+      // remember which accounts it was on.
+      fiktivMoms.add(line.account)
       continue
     } else if (isVatAccount(line.account)) {
       vat.push(line)
@@ -1884,30 +2242,40 @@ function extractVoucherLinePattern(
 
   const entries: LinePatternEntry[] = []
 
-  // VAT lines: store vat_rate, not ratio
-  for (const v of vat) {
-    let rate: number
-    if (v.account === '2641' && vat.length === 1) {
-      // 2641 (debiterad ingående moms) is rate-agnostic in BAS: the account
-      // alone says nothing about 25/12/6%. Infer the rate from the voucher's
-      // own amounts and snap it to a legal rate. If nothing snaps, drop the
-      // VAT leg rather than learn a wrong rate. Only safe with a single VAT
-      // line: with several, each line's base is unknowable.
-      const observed = Math.abs(v.amount) / nonVatTotal
-      const snapped = LEGAL_VAT_RATES.find(r => Math.abs(observed - r) <= 0.015)
-      if (snapped === undefined) continue
-      rate = snapped
+  // VAT lines: store vat_rate, not ratio. A line whose rate cannot be read
+  // keeps no vat_rate: unknown moms (learnedMoms), never dropped and never a
+  // rate by default. Dropped, the voucher taught a pattern without moms, and
+  // every later booking with moms on the same accounts counted as one more
+  // approval of none.
+  // 2641 (debiterad ingående moms) is rate-agnostic in BAS: the account
+  // alone says nothing about 25/12/6 %. Its lines are one moms, summed, and
+  // the rate is read off the voucher's own amounts (rateOfStatedVat): the
+  // rate a replay books on the whole payment (buildMultiLineMappingResult),
+  // so a rate is learned only where that replay gives the voucher's moms.
+  // Beside another moms account the base of each is unknowable. Every other
+  // moms account names its rate.
+  const rateAgnostic = '2641'
+  const inputVat = vat.filter((v) => v.account === rateAgnostic)
+  const inputVatNet = roundOre(inputVat.reduce((sum, v) => sum + v.amount, 0))
+  const inputVatRate =
+    inputVat.length === vat.length ? rateOfStatedVat(Math.abs(inputVatNet), nonVatTotal) : null
+  const momsLines = [
+    ...(inputVat.length > 0 && inputVatNet !== 0 ? [{ account: rateAgnostic, amount: inputVatNet }] : []),
+    ...vat.filter((v) => v.account !== rateAgnostic),
+  ]
+  for (const v of momsLines) {
+    let rate: number | undefined
+    if (v.account === rateAgnostic) {
+      rate = inputVatRate ?? undefined
     } else {
-      const treatment = VAT_ACCOUNT_TREATMENT[v.account]
-      if (!treatment) continue
-      rate = vatTreatmentToRate(treatment)
+      rate = vatTreatmentToRate(VAT_ACCOUNT_TREATMENT[v.account])
       if (rate === 0) continue
     }
     entries.push({
       account: v.account,
       type: 'vat',
       side: v.amount >= 0 ? 'debit' : 'credit',
-      vat_rate: rate,
+      ...(rate !== undefined ? { vat_rate: rate } : {}),
     })
   }
 
@@ -1931,8 +2299,83 @@ function extractVoucherLinePattern(
     entries,
     settlementAccount: settlement[0].account,
     settlementSide,
-    hasReverseCharge,
+    hasReverseCharge: fiktivMoms.size > 0,
+    fiktivMoms: [...fiktivMoms].sort().join(','),
+    vatKey: entries
+      .filter((e) => e.type === 'vat')
+      .map((e) => `${e.account}@${e.vat_rate ?? UNKNOWN_VAT}`)
+      .sort()
+      .join('+'),
   }
+}
+
+/** The amount a replay is simulated on (replayedFiktivMomsKey): large enough that no ratio rounds away. */
+const REPLAY_PROBE_AMOUNT = 10000
+
+/**
+ * The fiktiv-moms accounts a learned shape books when it is replayed, sorted
+ * and joined, '' when it books none. A simple shape replays the legacy set
+ * (learnedReverseChargeLines), and only on a purchase without a deductible
+ * moms line beside it (learnedPairVatLines, templateFieldsFromVoucherPatterns);
+ * a line pattern replays its basis pair's set (patternReverseChargeLines), none
+ * without a pair. Both settled on their cost lines as the booking door settles
+ * them (reverseChargePurchasesOn), with no momskod known: a cost line on a
+ * basis account takes its own sats. null when the replay would book the
+ * purchase's basis twice: a cost line on an import account (4545-4547, ruta
+ * 50) gets a reverse-charge basis pair (ruta 20-24) beside it.
+ */
+function replayedFiktivMomsKey(
+  entries: readonly LinePatternEntry[],
+  settlementSide: 'debit' | 'credit',
+): string | null {
+  let purchase: { base: number; rate: number; kind: ReverseChargeKind }
+  let costLines: { account: string; amount: number }[]
+  if (isSimpleShape(entries)) {
+    const business = entries.find((e) => e.type === 'business')
+    // A business line on the credit side is a sale or a credit note, and so
+    // is a template whose settlement (its first settlement line) is debited:
+    // the simple builder books reverse charge on neither sign of them.
+    if (
+      !business || business.side !== 'debit' || settlementSide !== 'credit' ||
+      entries.some((e) => e.type === 'vat')
+    ) return ''
+    purchase = { base: REPLAY_PROBE_AMOUNT, rate: resolveReverseChargeRate({}), kind: DEFAULT_REVERSE_CHARGE_KIND }
+    costLines = [{ account: business.account, amount: REPLAY_PROBE_AMOUNT }]
+  } else {
+    // As buildMultiLineMappingResult shares a payment with no moms line.
+    const { rcPair, entries: rest, ratioScale } = patternReplayPlan(entries)
+    if (!rcPair) return ''
+    costLines = rest
+      .filter((e) => e.type === 'business' && e.side === rcPair.basis.side && (e.ratio ?? 0) > 0)
+      .map((e) => ({ account: e.account, amount: roundOre(REPLAY_PROBE_AMOUNT * (e.ratio ?? 0) * ratioScale) }))
+    purchase = { base: REPLAY_PROBE_AMOUNT, rate: rcPair.rate, kind: rcPair.kind }
+  }
+  if (costLines.some((line) => isImportBasisAccount(line.account))) return null
+  const accounts = reverseChargePurchasesOn(purchase, costLines, new Map())
+    .flatMap(generateReverseChargePurchaseLines)
+    .map((line) => line.account_number)
+    .filter((account) => REVERSE_CHARGE_VAT_ACCOUNTS.has(account))
+  return [...new Set(accounts)].sort().join(',')
+}
+
+/** Whether an account occurs on more than one of the entries. */
+function repeatsAccount(entries: readonly Pick<LinePatternEntry, 'account'>[]): boolean {
+  return new Set(entries.map((e) => e.account)).size !== entries.length
+}
+
+/**
+ * A shape the simple builder books from the legacy fields: one business line,
+ * at most one VAT line, no tax line. Any other is stored as a line_pattern.
+ */
+function isSimpleShape(entries: readonly LinePatternEntry[]): boolean {
+  let business = 0
+  let vat = 0
+  for (const e of entries) {
+    if (e.type === 'tax') return false
+    if (e.type === 'business') business++
+    if (e.type === 'vat') vat++
+  }
+  return business === 1 && vat <= 1
 }
 
 // ── Counterparty group types ─────────────────────────────────
@@ -2056,18 +2499,45 @@ function averageLinePatterns(voucherPatterns: VoucherLinePattern[]): LinePattern
  */
 function templateFieldsFromVoucherPatterns(
   voucherPatterns: VoucherLinePattern[],
-): Pick<TemplateUpsertParams, 'debitAccount' | 'creditAccount' | 'vatTreatment' | 'vatAccount'> & {
+): (Pick<TemplateUpsertParams, 'debitAccount' | 'creditAccount' | 'vatTreatment' | 'vatAccount'> & {
   linePattern: LinePatternEntry[] | null
-} {
+}) | null {
   // Average the line patterns from all vouchers in the group
   const avgPattern = averageLinePatterns(voucherPatterns)
+
+  // A replay regenerates the fiktiv moms instead of reading it back, so a
+  // group whose fiktiv moms the replay of what it teaches would book on other
+  // accounts teaches nothing (#997): import VAT (2615, ruta 60) came back as
+  // 2614 (ruta 30) beside a 4535 basis (ruta 21), domestic reverse charge's
+  // basis in ruta 21 instead of 24, 12 % as 25 %, and a pattern with an import
+  // pair (4545) lost its moms. Judged on the averaged pattern, which is what
+  // is stored and replayed. Averaging keeps one line per account, so a line
+  // pattern whose voucher books a basis or offset account twice (two basis
+  // pairs on one 4598, one per sats) replays another split of the sats and
+  // teaches nothing either; a cost account booked on several lines merges as
+  // it does without reverse charge. A line pattern with a basis pair replays
+  // fiktiv moms whether or not its vouchers booked any, so it is judged too,
+  // and a replay that would book the basis twice (an import account beside a
+  // generated pair) teaches nothing. A categorize booking whose replay would
+  // land in another ruta teaches nothing too (crm#1028).
   const { settlementAccount, settlementSide } = voucherPatterns[0]
+  const rcPair = isSimpleShape(avgPattern) ? null : patternReplayPlan(avgPattern).rcPair
+  if (rcPair !== null || voucherPatterns.some((vp) => vp.fiktivMoms !== '')) {
+    const replayed = replayedFiktivMomsKey(avgPattern, settlementSide)
+    const isPairLeg = (account: string) =>
+      reverseChargeKindForBasisAccount(account) !== null ||
+      account === rcPair?.basis.account ||
+      account === rcPair?.offset.account
+    if (replayed === null || voucherPatterns.some((vp) =>
+      vp.fiktivMoms !== replayed ||
+      (rcPair !== null && repeatsAccount(vp.entries.filter((e) => isPairLeg(e.account)))),
+    )) return null
+  }
 
   // Decide: simple (1 business + 0-1 VAT) → legacy fields; otherwise → line_pattern
   const businessEntries = avgPattern.filter(e => e.type === 'business')
   const vatEntries = avgPattern.filter(e => e.type === 'vat')
-  const taxEntries = avgPattern.filter(e => e.type === 'tax')
-  const isSimple = businessEntries.length === 1 && taxEntries.length === 0 && vatEntries.length <= 1
+  const isSimple = isSimpleShape(avgPattern)
 
   // Determine primary business account and settlement for debit/credit fields
   const primaryBusiness = businessEntries.sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0))[0]
@@ -2084,12 +2554,13 @@ function templateFieldsFromVoucherPatterns(
 
   // VAT info from first VAT entry (for legacy fields). The learned rate is
   // authoritative: for 2641 it was inferred from the voucher amounts, so
-  // mapping it back through the account table would re-hardcode 25%.
+  // mapping it back through the account table would re-hardcode 25%. A moms
+  // line whose rate could not be read makes the template's moms unknown.
   const firstVat = vatEntries[0]
   let vatAccount = firstVat?.account ?? null
-  let vatTreatment = firstVat?.vat_rate !== undefined
-    ? treatmentForRate(firstVat.vat_rate)
-    : (vatAccount ? (VAT_ACCOUNT_TREATMENT[vatAccount] ?? null) : null)
+  let vatTreatment: string | null = vatEntries.some((e) => e.vat_rate === undefined)
+    ? UNKNOWN_VAT
+    : firstVat?.vat_rate !== undefined ? treatmentForRate(firstVat.vat_rate) : null
 
   // Reverse-charge counterparty (fiktiv moms in every source voucher, no
   // deductible VAT): the simple builder regenerates the RC legs from the
@@ -2115,7 +2586,7 @@ function patternAccountSet(entries: readonly Pick<LinePatternEntry, 'account'>[]
 }
 
 /** A verifikat's template fields plus its shape key (verifikatTemplateShape). */
-export type VerifikatTemplateShape = ReturnType<typeof templateFieldsFromVoucherPatterns> & {
+export type VerifikatTemplateShape = NonNullable<ReturnType<typeof templateFieldsFromVoucherPatterns>> & {
   accountSet: string
 }
 
@@ -2123,17 +2594,21 @@ export type VerifikatTemplateShape = ReturnType<typeof templateFieldsFromVoucher
  * What one posted verifikat teaches as a counterparty template, read the way
  * the SIE learner reads an imported voucher (extractVoucherLinePattern):
  * pension plus särskild löneskatt stays one multi-line template. `lines` are
- * signed like SIE amounts (debit positive). `accountSet` is the shape's key,
- * the same one the SIE learner groups vouchers by. null when the verifikat
+ * signed like SIE amounts (debit positive). `accountSet` is the shape's
+ * account key, the one the SIE learner groups vouchers by beside their
+ * fiktiv-moms accounts (populateTemplatesFromSieVouchers). null when the verifikat
  * cannot be a pattern (no business line, no settlement line, more than five
- * business accounts, nothing left beside the VAT).
+ * business accounts, nothing left beside the VAT), or when its replay would
+ * book its fiktiv moms on other accounts (templateFieldsFromVoucherPatterns).
  */
 export function verifikatTemplateShape(
   lines: { account: string; amount: number; dimensions?: Record<string, string> }[],
 ): VerifikatTemplateShape | null {
   const pattern = extractVoucherLinePattern(lines)
   if (!pattern) return null
-  return { accountSet: patternAccountSet(pattern.entries), ...templateFieldsFromVoucherPatterns([pattern]) }
+  const fields = templateFieldsFromVoucherPatterns([pattern])
+  if (!fields) return null
+  return { accountSet: patternAccountSet(pattern.entries), ...fields }
 }
 
 /**
@@ -2203,9 +2678,14 @@ export async function populateTemplatesFromSieVouchers(
     const linePattern = extractVoucherLinePattern(voucher.lines)
     if (!linePattern) continue
 
-    // Group key: sorted set of non-settlement accounts
+    // Group key: sorted set of non-settlement accounts, and the fiktiv-moms
+    // accounts, which the pattern leaves out: import VAT and EU reverse
+    // charge on the same cost account are two shapes, and the dominant one
+    // decides (#997). So are other moms on the same accounts (another rate,
+    // or moms of no one rate): averaged together, the first voucher's rate
+    // stood for all of them.
     const accountSet = patternAccountSet(linePattern.entries)
-    const groupKey = `${normalized}|${accountSet}`
+    const groupKey = `${normalized}|${accountSet}|${linePattern.fiktivMoms}|${linePattern.vatKey}`
 
     let group = groups.get(normalized)
     if (!group) {
@@ -2233,6 +2713,7 @@ export async function populateTemplatesFromSieVouchers(
     normalizedName: string
     aliases: string[]
     pattern: MultiLinePatternCount
+    fields: NonNullable<ReturnType<typeof templateFieldsFromVoucherPatterns>>
     confidence: number
   }[] = []
 
@@ -2251,12 +2732,18 @@ export async function populateTemplatesFromSieVouchers(
     const dominance = dominant.count / group.totalCount
     if (dominance < 0.6) continue
 
+    // A dominant shape that teaches nothing leaves the counterparty untaught:
+    // a minority shape never stands in for it.
+    const fields = templateFieldsFromVoucherPatterns(dominant.voucherPatterns)
+    if (!fields) continue
+
     const confidence = Math.round(Math.min(0.95, dominance * (1 - 1 / dominant.count)) * 100) / 100
 
     accepted.push({
       normalizedName: group.normalizedName,
       aliases: [...group.aliases],
       pattern: dominant,
+      fields,
       confidence,
     })
   }
@@ -2265,6 +2752,9 @@ export async function populateTemplatesFromSieVouchers(
 
   // Step 4: Batch write
   const existingTemplates = await fetchActiveTemplates(supabase, companyId)
+  // History without moms against a rated template is a correction only for a
+  // company known to book moms (contradictsLearnedMoms), as on every door.
+  const vatRegistered = await readVatRegistration(supabase, companyId)
 
   // Keyed by counterparty_name, then by alias: a renamed template keeps its
   // old bank-derived key as an alias (see findTemplateByKey), and a SIE
@@ -2286,12 +2776,13 @@ export async function populateTemplatesFromSieVouchers(
     const written = await insertOrUpdateTemplate(supabase, companyId, {
       counterpartyName: item.normalizedName,
       aliases: item.aliases,
-      ...templateFieldsFromVoucherPatterns(item.pattern.voucherPatterns),
+      ...item.fields,
       category: null,
       occurrenceCount: item.pattern.count,
       confidence: item.confidence,
       lastSeenDate: toDateString(item.pattern.latestDate),
       source: 'sie_import',
+      vatRegistered,
     }, existing)
 
     if (written) count += 1

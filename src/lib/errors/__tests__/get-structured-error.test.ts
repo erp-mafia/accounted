@@ -5,6 +5,9 @@ import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { dbError } from '../db-error'
 import { badArgument, codedRefusal } from '../refusal'
 import { userFacing } from '../user-facing'
+import { gatewayErrorMessage } from '@/lib/supabase/gateway-error-page'
+import { getErrorEntry } from '../structured-errors'
+import { getErrorMessage } from '../get-error-message'
 
 describe('getStructuredError', () => {
   it.each([
@@ -199,6 +202,18 @@ describe('retryable contract (always present, transient inference)', () => {
     expect(getStructuredError(new Error('connect ECONNRESET 1.2.3.4:443')).retryable).toBe(true)
   })
 
+  // The gateway page a database read meets is cut to its title
+  // (lib/supabase/gateway-error-page.ts): Cloudflare's timeouts stay transient.
+  it("classifies Cloudflare's timeout pages as transient by the title they keep", () => {
+    for (const [status, title] of [[522, 'x.supabase.co | 522: Connection timed out'], [524, 'x.supabase.co | 524: A timeout occurred']] as const) {
+      // The body said "timed out" (what the transient patterns matched); the title is what is kept.
+      const page = `<html><head><title>${title}</title></head><body>The origin web server timed out responding to this request.</body></html>`
+      const result = getStructuredError(new Error(`Database error: ${gatewayErrorMessage(status, page)}`))
+      expect(result.code).toBe('TRANSIENT_ERROR')
+      expect(result.retryable).toBe(true)
+    }
+  })
+
   // A fetch that outlives AbortSignal.timeout rejects with the platform's own
   // error: a DOMException named TimeoutError, "The operation was aborted due
   // to timeout". No pattern knew that sentence, so twelve Skatteverket calls
@@ -275,6 +290,55 @@ describe('getStructuredError: throw-site remediation', () => {
     expect(result.code).toBe('PERIOD_NOT_LOCKED')
     expect(result.remediation?.tool).toBe('gnubok_lock_period')
     expect(result.remediation?.description).toBeTruthy()
+  })
+})
+
+describe('getStructuredError: a typed error thrown without a sentence', () => {
+  class NoSentence extends Error {
+    readonly code = 'ASSET_JAMKNING_DATA_REQUIRED'
+  }
+  class CodeAsSentence extends Error {
+    readonly code = 'ASSET_ADJUSTMENT_DOCUMENT_REQUIRED'
+    constructor() {
+      super('ASSET_ADJUSTMENT_DOCUMENT_REQUIRED')
+    }
+  }
+
+  it('answers the registry text in both languages when the thrown message is empty', () => {
+    expect(getStructuredError(new NoSentence())).toEqual({
+      code: 'ASSET_JAMKNING_DATA_REQUIRED',
+      message_sv: getErrorEntry('ASSET_JAMKNING_DATA_REQUIRED')!.message_sv,
+      message_en: getErrorEntry('ASSET_JAMKNING_DATA_REQUIRED')!.message_en,
+      retryable: false,
+    })
+  })
+
+  it('answers the registry English when the thrown message is only the code', () => {
+    const result = getStructuredError(new CodeAsSentence())
+    expect(result.message_en).toBe(getErrorEntry('ASSET_ADJUSTMENT_DOCUMENT_REQUIRED')!.message_en)
+    expect(result.message_sv).toBe(getErrorEntry('ASSET_ADJUSTMENT_DOCUMENT_REQUIRED')!.message_sv)
+  })
+
+  it('answers the registry Swedish for a plain object whose message is only the code', () => {
+    const result = getStructuredError({
+      code: 'ASSET_ADJUSTMENT_DOCUMENT_REQUIRED',
+      message: 'ASSET_ADJUSTMENT_DOCUMENT_REQUIRED',
+    })
+    expect(result.message_en).toBe(getErrorEntry('ASSET_ADJUSTMENT_DOCUMENT_REQUIRED')!.message_en)
+    expect(result.message_sv).toBe(getErrorEntry('ASSET_ADJUSTMENT_DOCUMENT_REQUIRED')!.message_sv)
+  })
+
+  it('keeps a sentence the thrower wrote', () => {
+    const err = Object.assign(new Error('Asset 1224 was sold in March'), { code: 'ASSET_ALREADY_DISPOSED' })
+    expect(getStructuredError(err).message_en).toBe('Asset 1224 was sold in March')
+  })
+
+  it('keeps the Swedish sentence built from the details of an envelope with an empty message', () => {
+    const envelope = {
+      error: { code: 'JOURNAL_ENTRY_NOT_BALANCED', message: '', details: { totalDebit: 100, totalCredit: 90 } },
+    }
+    expect(getStructuredError(envelope).message_sv).toBe(getErrorMessage(envelope))
+    expect(getStructuredError(envelope).message_sv).toMatch(/100/)
   })
 })
 

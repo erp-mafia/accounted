@@ -99,6 +99,97 @@ describe('importRotRutBeslutFile', () => {
     })
   })
 
+  it('adds up the ärenden of one grön teknik invoice (one per installation type) on its one item', async () => {
+    enqueue(ORG_SETTINGS)
+    enqueue({ data: [makeRequestRow({ name: 'GT 2026-11-23', requested_total: 17500 })] })
+    enqueue({ data: [makeItemRow({ requested_amount: 17500 })] })
+    enqueue({ data: null }) // apply_rot_rut_beslut rpc
+
+    const result = await importRotRutBeslutFile(
+      db,
+      'company-1',
+      makeFile({
+        beslut: [
+          {
+            namn: 'GT 2026-11-23',
+            referensnummer: '20260000300-01',
+            arenden: [
+              { personnummer: PNR, fakturanummer: '96458', godkantBelopp: 7500 },
+              { personnummer: PNR, fakturanummer: '96458', godkantBelopp: 10000 },
+            ],
+          },
+        ],
+      }),
+    )
+
+    expect(result.ok && result.results[0]).toMatchObject({ status: 'imported', decided_total: 17500, items_updated: 1 })
+    expect(supabase.rpc).toHaveBeenCalledWith('apply_rot_rut_beslut', expect.objectContaining({
+      p_items: [{ item_id: 'item-1', decided_amount: 17500 }],
+      p_decided_total: 17500,
+    }))
+  })
+
+  it('matches the 20-character FakturaNr the file sent for a longer invoice number', async () => {
+    const longNumber = 'PROJ-2026-SOLAR-000123'
+    enqueue(ORG_SETTINGS)
+    enqueue({ data: [makeRequestRow({ name: 'GT 2026-11-23', requested_total: 17500 })] })
+    enqueue({
+      data: [
+        makeItemRow({
+          requested_amount: 17500,
+          invoice: { invoice_number: longNumber, deduction_personnummer_encrypted: encryptPersonnummer(PNR) },
+        }),
+      ],
+    })
+    enqueue({ data: null }) // apply_rot_rut_beslut rpc
+
+    const sent = longNumber.slice(0, 20)
+    const result = await importRotRutBeslutFile(
+      db,
+      'company-1',
+      makeFile({
+        beslut: [
+          {
+            namn: 'GT 2026-11-23',
+            referensnummer: '20260000301-01',
+            arenden: [
+              { personnummer: PNR, fakturanummer: sent, godkantBelopp: 7500 },
+              { personnummer: PNR, fakturanummer: sent, godkantBelopp: 10000 },
+            ],
+          },
+        ],
+      }),
+    )
+
+    expect(result.ok && result.results[0]).toMatchObject({ status: 'imported', decided_total: 17500, items_updated: 1 })
+  })
+
+  it('never lets two ärenden without fakturanummer take the same item by personnummer', async () => {
+    enqueue(ORG_SETTINGS)
+    enqueue({ data: [makeRequestRow()] })
+    enqueue({ data: [makeItemRow()] })
+
+    const result = await importRotRutBeslutFile(
+      db,
+      'company-1',
+      makeFile({
+        beslut: [
+          {
+            namn: 'ROT 2026-07-02',
+            referensnummer: '20260000185-01',
+            arenden: [
+              { personnummer: PNR, godkantBelopp: 1000 },
+              { personnummer: PNR, godkantBelopp: 1000 },
+            ],
+          },
+        ],
+      }),
+    )
+
+    expect(result.ok && result.results[0]).toMatchObject({ status: 'error' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
   it('matches by personnummer when fakturanummer is absent', async () => {
     enqueue(ORG_SETTINGS)
     enqueue({ data: [makeRequestRow()] })
@@ -161,14 +252,158 @@ describe('importRotRutBeslutFile', () => {
   it('errors on ambiguous names instead of guessing', async () => {
     enqueue(ORG_SETTINGS)
     enqueue({ data: [makeRequestRow(), makeRequestRow({ id: 'other-request' })] })
+    // The same buyer in both requests, and an ärende without fakturanummer:
+    // the ärenden fit either request.
+    enqueue({ data: [makeItemRow()] })
+    enqueue({ data: [makeItemRow({ id: 'item-2', invoice_id: 'inv-2', invoice: { invoice_number: '777', deduction_personnummer_encrypted: encryptPersonnummer(PNR) } })] })
 
-    const result = await importRotRutBeslutFile(db, 'company-1', makeFile())
+    const file = makeFile()
+    file.beslut[0].arenden = [{ personnummer: PNR, godkantBelopp: 1500 }]
+    const result = await importRotRutBeslutFile(db, 'company-1', file)
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.errors).toBe(1)
     expect(result.results[0].status).toBe('error')
     expect(result.results[0].error).toContain('entydigt')
+  })
+
+  it('tells two requests with the same name apart by the invoices their ärenden name', async () => {
+    // Two files made the same day without a name share the default name.
+    const OTHER_ID = '33333333-3333-4333-8333-333333333333'
+    enqueue(ORG_SETTINGS)
+    enqueue({
+      data: [
+        makeRequestRow({ name: 'ROT 2026-11-24' }),
+        makeRequestRow({ id: OTHER_ID, name: 'ROT 2026-11-24' }),
+      ],
+    })
+    // First beslut: both candidates' items are read, only the second holds 9265412.
+    enqueue({ data: [makeItemRow()] })
+    enqueue({
+      data: [
+        makeItemRow({
+          id: 'item-2',
+          invoice_id: 'inv-2',
+          invoice: { invoice_number: '9265412', deduction_personnummer_encrypted: encryptPersonnummer(PNR2) },
+        }),
+      ],
+    })
+    enqueue({ data: null }) // apply_rot_rut_beslut rpc, first beslut
+    // Second beslut: the other request is decided, so only the first is left.
+    enqueue({ data: [makeItemRow()] })
+    enqueue({ data: null }) // apply_rot_rut_beslut rpc, second beslut
+
+    const result = await importRotRutBeslutFile(
+      db,
+      'company-1',
+      makeFile({
+        beslut: [
+          {
+            namn: 'ROT 2026-11-24',
+            referensnummer: '20260000186-01',
+            arenden: [{ personnummer: PNR2, fakturanummer: '9265412', godkantBelopp: 800 }],
+          },
+          {
+            namn: 'ROT 2026-11-24',
+            referensnummer: '20260000185-01',
+            arenden: [{ personnummer: PNR, fakturanummer: '96458', godkantBelopp: 2000 }],
+          },
+        ],
+      }),
+    )
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.imported).toBe(2)
+    expect(result.results[0]).toMatchObject({ status: 'imported', request_id: OTHER_ID, decided_total: 800 })
+    expect(result.results[1]).toMatchObject({ status: 'imported', request_id: REQUEST_ID, decided_total: 2000 })
+    expect(supabase.rpc).toHaveBeenNthCalledWith(1, 'apply_rot_rut_beslut', expect.objectContaining({
+      p_request_id: OTHER_ID,
+      p_items: [{ item_id: 'item-2', decided_amount: 800 }],
+    }))
+    expect(supabase.rpc).toHaveBeenNthCalledWith(2, 'apply_rot_rut_beslut', expect.objectContaining({
+      p_request_id: REQUEST_ID,
+      p_items: [{ item_id: 'item-1', decided_amount: 2000 }],
+    }))
+  })
+
+  it('never lets the same buyer in another request of the name take the beslut by personnummer', async () => {
+    // One buyer with an invoice in each request: by number only the first fits.
+    const OTHER_ID = '33333333-3333-4333-8333-333333333333'
+    enqueue(ORG_SETTINGS)
+    enqueue({
+      data: [
+        makeRequestRow({ name: 'ROT 2026-11-24' }),
+        makeRequestRow({ id: OTHER_ID, name: 'ROT 2026-11-24' }),
+      ],
+    })
+    enqueue({ data: [makeItemRow()] })
+    enqueue({
+      data: [
+        makeItemRow({
+          id: 'item-2',
+          invoice_id: 'inv-2',
+          invoice: { invoice_number: '777', deduction_personnummer_encrypted: encryptPersonnummer(PNR) },
+        }),
+      ],
+    })
+    enqueue({ data: null }) // apply_rot_rut_beslut rpc
+
+    const file = makeFile()
+    file.beslut[0].namn = 'ROT 2026-11-24'
+    const result = await importRotRutBeslutFile(db, 'company-1', file)
+
+    expect(result.ok && result.results[0]).toMatchObject({ status: 'imported', request_id: REQUEST_ID, decided_total: 2000 })
+    expect(supabase.rpc).toHaveBeenCalledWith('apply_rot_rut_beslut', expect.objectContaining({
+      p_request_id: REQUEST_ID,
+      p_items: [{ item_id: 'item-1', decided_amount: 2000 }],
+    }))
+  })
+
+  it('applies nothing when no request of the name holds the invoices in the beslut', async () => {
+    const OTHER_ID = '33333333-3333-4333-8333-333333333333'
+    enqueue(ORG_SETTINGS)
+    enqueue({
+      data: [
+        makeRequestRow({ name: 'ROT 2026-11-24' }),
+        makeRequestRow({ id: OTHER_ID, name: 'ROT 2026-11-24' }),
+      ],
+    })
+    // Both hold the buyer, neither holds invoice 96458.
+    enqueue({ data: [makeItemRow({ invoice: { invoice_number: '555', deduction_personnummer_encrypted: encryptPersonnummer(PNR) } })] })
+    enqueue({ data: [makeItemRow({ id: 'item-2', invoice_id: 'inv-2', invoice: { invoice_number: '777', deduction_personnummer_encrypted: encryptPersonnummer(PNR) } })] })
+
+    const file = makeFile()
+    file.beslut[0].namn = 'ROT 2026-11-24'
+    const result = await importRotRutBeslutFile(db, 'company-1', file)
+
+    expect(result.ok && result.results[0]).toMatchObject({ status: 'error' })
+    expect(result.ok && result.results[0].error).toContain('ingen av dem har fakturorna')
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('records nothing for a beslut without ärenden, and imports the rest of the file', async () => {
+    enqueue(ORG_SETTINGS)
+    enqueue({ data: [makeRequestRow()] })
+    enqueue({ data: [makeItemRow()] }) // items for the second beslut
+    enqueue({ data: null }) // apply_rot_rut_beslut rpc for the second beslut
+
+    const file = makeFile()
+    // An empty beslut under the request's own name must not read as an avslag.
+    file.beslut.unshift({ namn: 'ROT 2026-07-02', referensnummer: '20260000184', arenden: [] })
+    const result = await importRotRutBeslutFile(db, 'company-1', file)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.results[0]).toMatchObject({ status: 'error' })
+    expect(result.results[0].error).toContain('inga ärenden')
+    expect(result.results[1]).toMatchObject({ status: 'imported', request_id: REQUEST_ID, decided_total: 2000, rejected: false })
+    expect(supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(supabase.rpc).toHaveBeenCalledWith('apply_rot_rut_beslut', expect.objectContaining({
+      p_skv_referensnummer: '20260000185-01',
+      p_new_status: 'submitted',
+    }))
   })
 
   it('errors when no active request carries the name', async () => {

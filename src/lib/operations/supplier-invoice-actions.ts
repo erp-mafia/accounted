@@ -81,6 +81,7 @@ export const supplierInvoicesDelete = defineOperation({
       'An invoice with a registration verifikat, a payment or an accrual schedule answers 400 SI_DELETE_HAS_BOOKING with details.reason (registration_journal_entry, payments, accrual_schedule).',
       'A credit note answers 400 SI_DELETE_CREDIT_NOTE; paid, partially paid or credited invoices answer 400 SI_DELETE_INVALID_STATUS.',
       'An invoice in a payment batch (even a cancelled one) answers 409 SI_DELETE_IN_PAYMENT_BATCH: the batch rows document the payment instruction.',
+      'An invoice that bank matching ever suggested or linked a bank transaction for answers 409 SI_DELETE_HAS_MATCH_HISTORY: the payment match log is append-only and keeps its reference.',
       'The ankomstnummer the invoice held is not reused.',
     ],
     example: {
@@ -95,6 +96,7 @@ export const supplierInvoicesDelete = defineOperation({
     'SI_DELETE_INVALID_STATUS',
     'SI_DELETE_HAS_BOOKING',
     'SI_DELETE_IN_PAYMENT_BATCH',
+    'SI_DELETE_HAS_MATCH_HISTORY',
   ],
   http: {
     method: 'DELETE',
@@ -125,13 +127,14 @@ export const supplierInvoicesUncredit = defineOperation({
   docs: {
     summary: 'Undo the credit of a supplier invoice ("Ångra kreditering"): storno the credit note\'s verifikat and restore the invoice.',
     description:
-      'For an original supplier invoice with status credited: posts a storno cancelling the live credit note\'s verifikat (dated on that verifikat\'s date, never an edit or delete), marks the credit note reversed (the row is kept for the archive and the ankomstnummer series), and restores the original\'s status and remaining amount from its payments (paid, partially_paid, overdue, approved, or registered when it has no verifikat). The invoice can be credited again afterwards. An invoice that is not credited is an idempotent no-op (changed=false). Dry-runnable: the preview names the storno and the restored status.',
+      'For an original supplier invoice with status credited: posts a storno cancelling the live credit note\'s verifikat (dated on that verifikat\'s date, never an edit or delete), marks the credit note reversed (the row is kept for the archive and the ankomstnummer series), and restores the original\'s status and remaining amount from its payments (paid, partially_paid, overdue, approved when it was attested, else registered, where it waits for attest again). The invoice can be credited again afterwards. An original that is not credited is an idempotent no-op (changed=false); a credit note\'s own id is refused. Dry-runnable: the preview names the storno and the restored status.',
     useWhen: 'A supplier invoice was credited by mistake and the credit should be taken back.',
     doNotUseFor:
       'Crediting an invoice (POST /supplier-invoices/{id}/credit), deleting an unbooked invoice (DELETE /supplier-invoices/{id}) or reversing an arbitrary verifikat.',
     pitfalls: [
-      'Pass the ORIGINAL invoice id, not the credit note\'s.',
+      'Pass the ORIGINAL invoice id, not the credit note\'s: a credit note\'s id answers 400 SI_UNCREDIT_CREDIT_NOTE, on a dry run too. details.credited_invoice_id names its original; when it is null the credit note is linked to none and its credit cannot be undone here, so ask the person instead of picking an original. A credit note whose details.credit_note_status is reversed is already undone.',
       'The credit note\'s verifikat must lie in an open, unlocked period: otherwise the dry run answers 400 PERIOD_LOCKED and the commit 400 SI_UNCREDIT_FAILED.',
+      'Once the underlag the credit released is booked again (another live supplier invoice, or a posted verifikat holding a copy), the undo answers 409 SI_UNCREDIT_REGISTERED_AGAIN with details.supplier_invoice_id or details.journal_entry_id: undone, the credit would book the purchase twice.',
       'A credit verifikat already reversed by hand is fine: the row cleanup still runs and reversal_entry_id is null.',
     ],
     example: {
@@ -164,7 +167,7 @@ export const supplierInvoicesUncredit = defineOperation({
     reversed_credit_note_id: z.string().uuid().nullable(),
     changed: z.boolean().describe('False when the invoice was not credited (nothing done).'),
   }),
-  errorCodes: ['SI_NOT_FOUND', 'PERIOD_LOCKED', 'SI_UNCREDIT_FAILED'],
+  errorCodes: ['SI_NOT_FOUND', 'SI_UNCREDIT_CREDIT_NOTE', 'SI_UNCREDIT_REGISTERED_AGAIN', 'PERIOD_LOCKED', 'SI_UNCREDIT_FAILED'],
   http: {
     method: 'POST',
     path: '/api/v1/companies/:companyId/supplier-invoices/:id/uncredit',
@@ -174,7 +177,7 @@ export const supplierInvoicesUncredit = defineOperation({
     name: 'gnubok_uncredit_supplier_invoice',
     title: 'Uncredit Supplier Invoice',
     description:
-      'Stage undoing a supplier invoice credit: a storno cancels the credit note\'s verifikat, the credit note is kept as reversed and the original is restored from its payments. Pass the original invoice id. No-op when not credited.',
+      'Stage undoing a supplier invoice credit: a storno cancels the credit note\'s verifikat, the credit note is kept as reversed and the original is restored from its payments. Pass the original invoice id; a credit note\'s id is refused. No-op when the original is not credited.',
     keywords: ['ångra kreditering', 'ångra kreditfaktura', 'återställ leverantörsfaktura', 'felaktig kreditering'],
     stage: { pendingType: 'uncredit_supplier_invoice', title: () => 'Ångra kreditering av leverantörsfaktura' },
   },
@@ -355,6 +358,7 @@ export const supplierInvoicesUpdateItemAccount = defineOperation({
     'SI_ITEM_ACCOUNT_SETTLED',
     'SI_ITEM_ACCOUNT_NO_MATCHING_LINE',
     'SI_ITEM_ACCOUNT_FX_RATE_UNKNOWN',
+    'SI_REVERSE_CHARGE_ACCOUNT',
     'JOURNAL_RATTELSE_PERIOD_LOCKED',
     'JOURNAL_RATTELSE_REFUSED',
     'SI_ITEM_ACCOUNT_UPDATE_FAILED',
@@ -392,11 +396,11 @@ export const supplierInvoicesMarkBankEntered = defineOperation({
   docs: {
     summary: 'Mark a supplier invoice as entered in the internet bank ("inlagd i banken"), or clear the mark.',
     description:
-      'Records that the payment was entered in the bank by hand, so the invoice stops showing as waiting to be paid. A mark, not a payment: it books nothing and changes no amount or status; the payment is still recorded by :mark-paid or the bank match, and the mark clears itself when one of those lands. entered=true needs an unpaid, payable invoice (approved, overdue, partially_paid, and registered under kontantmetoden, which has no attest step; never a credit note); entered=false clears it in any status. Marking an already marked invoice keeps the first timestamp. Idempotent. Dry-runnable.',
+      'Records that the payment was entered in the bank by hand, so the invoice stops showing as waiting to be paid. A mark, not a payment: it books nothing and changes no amount or status; the payment is still recorded by :mark-paid or the bank match, and the mark clears itself when one of those lands. entered=true needs an unpaid, payable invoice (approved, overdue, partially_paid, and registered where the company has no attest step: kontantmetoden, or no attest policy on; never a credit note); entered=false clears it in any status. Marking an already marked invoice keeps the first timestamp. Idempotent. Dry-runnable.',
     useWhen: 'The user paid the invoice by typing it into the internet bank (not through a betalfil) and wants the list to say so until the bank transaction arrives.',
     doNotUseFor: 'Recording the payment itself (POST /supplier-invoices/{id}/mark-paid) or payment batches (betalfil).',
     pitfalls: [
-      'A registered invoice still waiting for attest (faktureringsmetoden), a paid or credited invoice, or a credit note, answers 400 SI_BANK_ENTERED_NOT_PAYABLE with details.currentStatus.',
+      'A registered invoice still waiting for attest (faktureringsmetoden with the attest policy on), a paid or credited invoice, or a credit note, answers 400 SI_BANK_ENTERED_NOT_PAYABLE with details.currentStatus.',
       'details.reason race means a payment landed between the read and the write: reload.',
     ],
     example: {

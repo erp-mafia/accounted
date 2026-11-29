@@ -1,7 +1,10 @@
 import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
 import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
+import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
+import { readFortnoxTopup } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
+import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
 import { buildTheaterModel } from '@/lib/import/theater-model'
 import { submitSIEJob } from '@/lib/import/sie-jobs'
@@ -100,6 +103,7 @@ import {
   classifyProviderError,
   fortnoxLoginLicenceRefusal,
   isMissingLicenseError,
+  isProviderRefusal,
   ProviderCallError,
   subscriptionRefusal,
 } from '@/lib/providers/with-provider-call'
@@ -344,6 +348,19 @@ function providerFailureResponse(error: unknown, fallbackCode: string): NextResp
 }
 
 /**
+ * Log a failed preview or migration before it is answered. A provider's
+ * refusal (an API module not activated, an expired grant, a missing licence,
+ * a closed register) is the customer's own state at the provider, answered
+ * with a typed 4xx that says what to do: a warning. Logged at error, a Visma
+ * company without its API module and an expired Fortnox grant filled
+ * PostHog's error issues. Anything else stays an error.
+ */
+function logRunFailure(log: ExtensionContext['log'], message: string, error: unknown): void {
+  if (isProviderRefusal(error)) log.warn(message, error as Error)
+  else log.error(message, error as Error)
+}
+
+/**
  * Map a failed /migrate run to its structured error response. Shared by the
  * JSON path (returned as-is) and the NDJSON path (body re-sent as the
  * terminal `error` event, since the stream's 200 status is already
@@ -378,6 +395,7 @@ export const arcimMigrationExtension: Extension = {
     ...migrationJobRoutes,
     ...invoiceCompletionRoutes,
     ...deductionBackfillRoutes,
+    ...fortnoxTopupRoutes,
     // ── Check existing connections and import history ──────────────
     {
       method: 'GET',
@@ -477,6 +495,18 @@ export const arcimMigrationExtension: Extension = {
             latestCompletedSieImport && consents.some(c => supportsUnderlagImport(c.provider as string))
               ? await countUnderlagOnReplacedCopies(supabase, companyId)
               : 0
+          // The nightly top-up's switch and its latest run, for the Fortnox
+          // row (lib/fortnox-topup.ts). Display only: a failed read leaves
+          // the line out.
+          const fortnoxTopup = ctx.settings && consents.some(c => c.provider === 'fortnox')
+            ? await readFortnoxTopup(ctx.settings, supabase, companyId).catch((error: unknown) => {
+              moduleLog.warn('fortnox top-up state unavailable', {
+                companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+            : null
 
           return NextResponse.json({
             consents: consents.map(c => ({
@@ -485,7 +515,9 @@ export const arcimMigrationExtension: Extension = {
               status: c.status,
               companyName: c.companyName,
               createdAt: c.createdAt,
-              ...(keyUseFacts && { keyUse: providerKeyUse(c.id, keyUseFacts) }),
+              ...(keyUseFacts && {
+                keyUse: providerKeyUse(c.id, { ...keyUseFacts, topupConsentId: fortnoxTopup?.enabled ? fortnoxTopup.consentId : null }),
+              }),
             })),
             sieImports: sieImports ?? [],
             hasCompletedSieImport: latestCompletedSieImport != null,
@@ -493,6 +525,7 @@ export const arcimMigrationExtension: Extension = {
             unfinishedConnect,
             latestDocumentImport,
             underlagOnReplacedCopies,
+            fortnoxTopup,
             entityCounts: {
               customers: customerCount ?? 0,
               suppliers: supplierCount ?? 0,
@@ -869,11 +902,6 @@ export const arcimMigrationExtension: Extension = {
           if (consentId) fallbackUrl.searchParams.set('consentId', consentId)
           if (cancelled) fallbackUrl.searchParams.set('cancelled', '1')
 
-          const escapedReason = reason
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-
           // The popup deliberately stays open on error: the postMessage is
           // dropped whenever the popup's origin differs from the opener's
           // (browser targetOrigin/origin checks), and closing anyway turns any
@@ -887,13 +915,19 @@ export const arcimMigrationExtension: Extension = {
           // can only fail (a cancel leaves the state unspent, and a reload of
           // it repeats the cancel sentence). no-store keeps it out of the
           // browser cache for the same reason.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen misslyckades',
+            message: reason,
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-error', reason: ${jsLiteral(reason)}, cancelled: ${cancelled} }, ${jsLiteral(responseOrigin)});
             } else {
               window.location.replace(${jsLiteral(fallbackUrl.toString())});
             }
-          </script><p>Anslutningen misslyckades: ${escapedReason}</p><p>Du kan stänga detta fönster.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
@@ -1060,14 +1094,19 @@ export const arcimMigrationExtension: Extension = {
           // consequence of leaving the URL in history: a second delivery 19
           // seconds after a successful connect, answered with a red "ingen
           // giltig migrationssession" about a connection that had just worked.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen lyckades',
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-success', consentId: ${jsLiteral(consentId)} }, ${jsLiteral(responseOrigin)});
               window.close();
             } else {
               window.location.replace(${jsLiteral(successUrl)});
             }
-          </script><p>Anslutningen lyckades. Du kan stänga denna flik.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
@@ -1286,7 +1325,7 @@ export const arcimMigrationExtension: Extension = {
             hasSieData: (sieImportCount ?? 0) > 0,
           })
         } catch (error) {
-          log.error('arcim preview failed', error as Error)
+          logRunFailure(log, 'arcim preview failed', error)
           // Consent missing or owned by another company: same 404 either way.
           if (error instanceof ConsentNotFoundError) {
             return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog, {
@@ -1912,7 +1951,7 @@ export const arcimMigrationExtension: Extension = {
                   await acceptConsent(consentId)
                   send({ kind: 'done', success: true, results })
                 } catch (error) {
-                  log.error('arcim migration failed', error as Error)
+                  logRunFailure(log, 'arcim migration failed', error)
                   const envelope = await migrateFailureResponse(error, consentId).json()
                   send({ kind: 'error', ...envelope })
                 } finally {
@@ -1943,7 +1982,7 @@ export const arcimMigrationExtension: Extension = {
 
           return NextResponse.json({ success: true, results })
         } catch (error) {
-          log.error('arcim migration failed', error as Error)
+          logRunFailure(log, 'arcim migration failed', error)
           return migrateFailureResponse(error, consentId)
         }
       },

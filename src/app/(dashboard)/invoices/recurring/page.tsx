@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { PageHeader } from '@/components/ui/page-header'
+import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -42,6 +43,7 @@ export default function RecurringInvoicesPage() {
   const [runningId, setRunningId] = useState<string | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [searchTerm, setSearchTerm] = useState('')
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
   const { dialogProps, confirm: confirmAction } = useDestructiveConfirm()
@@ -85,6 +87,19 @@ export default function RecurringInvoicesPage() {
     fetchSchedules()
   }, [])
 
+  // The search narrows the rows already loaded, by the schedule's name and
+  // its customer's: the two columns a person scans for. The full list stays
+  // in `schedules`, so ?edit=<id> still finds a schedule the search hides.
+  const filteredSchedules = useMemo(() => {
+    const term = searchTerm.trim().toLocaleLowerCase('sv-SE')
+    if (!term) return schedules
+    return schedules.filter(
+      (s) =>
+        s.name.toLocaleLowerCase('sv-SE').includes(term) ||
+        (s.customer?.name ?? '').toLocaleLowerCase('sv-SE').includes(term),
+    )
+  }, [schedules, searchTerm])
+
   async function togglePause(s: ScheduleRow) {
     // In-flight guard: the confirm dialog closes before the PATCH settles,
     // so a second click would fire a duplicate request.
@@ -114,11 +129,21 @@ export default function RecurringInvoicesPage() {
         })
         fetchSchedules()
       } else {
+        // The server's sentence says why (a schedule that cannot resume, a
+        // missing customer e-mail), not only that it failed.
+        const json = await res.json().catch(() => null)
         toast({
           title: t('schedule_update_failed_title'),
+          description: getErrorMessage(json, { locale, statusCode: res.status }),
           variant: 'destructive',
         })
       }
+    } catch (err) {
+      toast({
+        title: t('schedule_update_failed_title'),
+        description: getErrorMessage(err, { locale }),
+        variant: 'destructive',
+      })
     } finally {
       setTogglingId(null)
     }
@@ -160,6 +185,13 @@ export default function RecurringInvoicesPage() {
         // The schedule's own warning says what to do next (accounted#213).
         fetchSchedules()
       }
+    } catch (err) {
+      toast({
+        title: t('run_now_failed_title'),
+        description: getErrorMessage(err, { locale }),
+        variant: 'destructive',
+      })
+      fetchSchedules()
     } finally {
       setRunningId(null)
     }
@@ -183,8 +215,19 @@ export default function RecurringInvoicesPage() {
         toast({ title: t('schedule_deleted_title') })
         fetchSchedules()
       } else {
-        toast({ title: t('schedule_delete_failed_title'), variant: 'destructive' })
+        const json = await res.json().catch(() => null)
+        toast({
+          title: t('schedule_delete_failed_title'),
+          description: getErrorMessage(json, { locale, statusCode: res.status }),
+          variant: 'destructive',
+        })
       }
+    } catch (err) {
+      toast({
+        title: t('schedule_delete_failed_title'),
+        description: getErrorMessage(err, { locale }),
+        variant: 'destructive',
+      })
     } finally {
       setDeletingId(null)
     }
@@ -209,6 +252,16 @@ export default function RecurringInvoicesPage() {
           )
         }
       />
+
+      {/* Toolbar: search at the right end (V7 list toolbars) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <ToolbarSearch
+          containerClassName={TOOLBAR_SEARCH_END_CLASS}
+          placeholder={t('search_placeholder')}
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+        />
+      </div>
 
       {loadFailed && schedules.length > 0 && !isLoading && (
         <AttnLine action={{ label: tCommon('retry'), onClick: () => void fetchSchedules() }}>
@@ -239,6 +292,14 @@ export default function RecurringInvoicesPage() {
           actionLabel={canWrite ? t('new_schedule') : undefined}
           onAction={canWrite ? openNewSchedule : undefined}
         />
+      ) : filteredSchedules.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+          {/* data-ph-mask: the search term is what the user typed. */}
+          <span data-ph-mask="">{t('no_search_results_description', { term: searchTerm })}</span>
+          <Button variant="link" onClick={() => setSearchTerm('')}>
+            {tCommon('clear_search')}
+          </Button>
+        </div>
       ) : (
         <div className="-mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
@@ -254,7 +315,7 @@ export default function RecurringInvoicesPage() {
               </tr>
             </thead>
             <tbody className="stagger-enter">
-              {schedules.map((s) => (
+              {filteredSchedules.map((s) => (
                 <tr
                   key={s.id}
                   className={cn(

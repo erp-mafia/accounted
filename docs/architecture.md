@@ -112,10 +112,8 @@ The boundary is strict and CI-enforced:
   files that name a provider API host directly and fails when a new file
   names one.
 
-Licensing follows the same boundary: the project is AGPL-3.0, with an
-extension exception that allows third-party extensions using only the
-documented Extension API to be licensed under any terms. See
-[LICENSE](../LICENSE) and [docs/EXTENSIONS.md](EXTENSIONS.md).
+The project, extensions included, is licensed under AGPL-3.0-or-later. See
+[LICENSE](../LICENSE).
 
 ## Agent surface (MCP)
 
@@ -125,10 +123,18 @@ transactions, draft vouchers, reconcile periods, generate reports and
 declarations.
 
 - Authentication uses scoped API keys (stored as SHA-256 hashes, rate limited
-  per key). Claude, ChatGPT, Grok and Gemini connectors instead authenticate with OAuth 2.1
+  per key). Claude, ChatGPT, Grok, Gemini and Copilot Studio connectors instead authenticate with OAuth 2.1
   (PKCE; `src/app/api/mcp-oauth/{authorize,register,token}` plus the
   `.well-known` discovery documents), which mints a scoped API key behind the
-  scenes. Authentication is lazy: a client can connect, list tools, and call a
+  scenes. A native app (iPhone, Android, desktop) signs in the same way through
+  the system browser, with the code sent back to its own reverse-domain URI
+  scheme (RFC 8252, for example `se.example.app:/oauth/callback`), so its users
+  never paste a key. These are public clients: PKCE alone binds the code. A
+  partner client (`oauth_partner_clients`) can also be issued a client secret
+  (`issue_oauth_partner_client_secret`); it is then a confidential client whose
+  client_id is its slug, and it authenticates with HTTP Basic or in the form
+  body on every code exchange and refresh, PKCE still required
+  (`src/lib/auth/oauth-client-auth.ts`). Authentication is lazy: a client can connect, list tools, and call a
   small set of public discovery tools before an account exists; the first
   tenant-touching call answers 401 and triggers the client's connect prompt
   (`src/extensions/general/mcp-server/public-tools.ts`).

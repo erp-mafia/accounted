@@ -88,6 +88,12 @@ export function PaymentOrdersPage() {
   const { dialogProps: releaseDialogProps, confirm: confirmRelease } = useDestructiveConfirm()
 
   const [availability, setAvailability] = useState<PaymentsAvailability | null>(null)
+  /**
+   * The last availability read failed. Kept apart from a real "not
+   * available": a failed read must not tell a company with bank payments on
+   * that they are off. The availability already on screen stays.
+   */
+  const [availabilityFailed, setAvailabilityFailed] = useState(false)
   /** Where the company's verification at the provider stands; null until read, or when payments are not available. */
   const [verification, setVerification] = useState<CompanyVerification | null>(null)
   /** The form link opened from this page in this sitting, so it can be opened again. */
@@ -127,8 +133,10 @@ export function PaymentOrdersPage() {
 
   const load = useCallback(async () => {
     const [avail, list, links] = await Promise.allSettled([fetchPaymentsAvailability(), listPaymentOrders(), listOpenSigningLinks()])
-    const availabilityValue = avail.status === 'fulfilled' ? avail.value : { available: false, reason: null, provider: null, accounts: [], signer_known: false }
-    setAvailability(availabilityValue)
+    const availabilityValue = avail.status === 'fulfilled' ? avail.value : null
+    if (availabilityValue) setAvailability(availabilityValue)
+    else setAvailability((current) => current ?? { available: false, reason: null, provider: null, accounts: [], signer_known: false })
+    setAvailabilityFailed(avail.status === 'rejected')
     // A failed read keeps the orders already on screen and says so (ordersFailed).
     if (list.status === 'fulfilled') setOrders(list.value)
     else setOrders((current) => current ?? [])
@@ -136,7 +144,7 @@ export function PaymentOrdersPage() {
     setOpenLinks(links.status === 'fulfilled' ? links.value : [])
     // The verification rides on the availability (lib/payments/orders/readiness);
     // the line is informational: a failed read leaves it out rather than blocking the page.
-    setVerification(availabilityValue.available ? (availabilityValue.verification ?? null) : null)
+    if (availabilityValue) setVerification(availabilityValue.available ? (availabilityValue.verification ?? null) : null)
   }, [])
 
   // A form is out (opened here, or earlier by someone, or with the
@@ -362,11 +370,11 @@ export function PaymentOrdersPage() {
       )
     }
     // The step by state (lib/payments/orders/readiness verificationStep): a
-    // form this page opened is opened again; one with the firmatecknare is
-    // waited for; one opened elsewhere, or none, gets a fresh link.
+    // form this page opened is opened again; one opened elsewhere or handed
+    // to a firmatecknare, or none, gets a fresh link.
     const step = verificationStep(verification.state, { formAtHand: verificationUrl !== null })
     const action =
-      verificationBusy || step === 'wait' || step === 'none'
+      verificationBusy || step === 'none'
         ? undefined
         : step === 'open_form' && verificationUrl
           ? { label: t('verification_open_form'), onClick: () => window.open(verificationUrl, '_blank', 'noopener,noreferrer') }
@@ -432,7 +440,7 @@ export function PaymentOrdersPage() {
       {header}
 
       {/* A failed reload takes the place of the verification line: one attention line per page. */}
-      {ordersFailed && hasOrders ? (
+      {(ordersFailed || availabilityFailed) && hasOrders ? (
         <AttnLine action={{ label: tCommon('retry'), onClick: refresh }}>{tCommon('refresh_failed')}</AttnLine>
       ) : (
         verificationLine
@@ -454,6 +462,7 @@ export function PaymentOrdersPage() {
 
       {!available &&
         !hasOrders &&
+        !availabilityFailed &&
         (availability?.reason === 'subscription' ? (
           <>
             {filesSection}
@@ -473,9 +482,9 @@ export function PaymentOrdersPage() {
           />
         ))}
 
-      {available && !hasOrders && ordersFailed && <LoadError title={t('load_failed_title')} onRetry={refresh} />}
+      {!hasOrders && (ordersFailed || availabilityFailed) && <LoadError title={t('load_failed_title')} onRetry={refresh} />}
 
-      {(available || hasOrders) && !hasOrders && !ordersFailed && (
+      {(available || hasOrders) && !hasOrders && !ordersFailed && !availabilityFailed && (
         <EmptyState
           icon={BuildingLibraryIcon}
           title={t('empty_title')}
@@ -526,11 +535,11 @@ export function PaymentOrdersPage() {
                     <tr>
                       {isToSign && <th className={cn(TH_CLASS, 'w-10')} aria-hidden="true"></th>}
                       <th className={cn(TH_CLASS, 'w-full')}>{t('th_invoice')}</th>
-                      <th className={TH_CLASS}>{t('th_payee')}</th>
-                      <th className={TH_CLASS}>{t('th_date')}</th>
-                      {showStatus && <th className={TH_CLASS}>{t('th_status')}</th>}
+                      <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_payee')}</th>
+                      <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_date')}</th>
+                      {showStatus && <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_status')}</th>}
                       <th className={cn(TH_CLASS, 'text-right')}>{t('th_amount')}</th>
-                      <th className={cn(TH_CLASS, 'w-[200px]')} aria-hidden="true"></th>
+                      <th className={cn(TH_CLASS, 'hidden w-[200px] sm:table-cell')} aria-hidden="true"></th>
                     </tr>
                   </thead>
                   <tbody className="stagger-enter">
@@ -540,6 +549,89 @@ export function PaymentOrdersPage() {
                       const silentSince = bankSilentSince(order)
                       const checked = selected.has(order.id)
                       const canPick = isToSign && canWrite && available && selectable(order)
+                      // The payee warning, the status and the row's actions are
+                      // written once: on a phone (below sm) their columns hide
+                      // and the same content folds under the label.
+                      const payeeWarning =
+                        order.supplier_invoice_id && payeeMarkers.has(order.supplier_invoice_id) && (order.status === 'draft' || order.status === 'approved') ? (
+                          <Badge variant="warning" className="ml-2 font-normal">
+                            {tStatus('payee_alert_badge')}
+                          </Badge>
+                        ) : (
+                          (order.payee_check === 'new' || order.payee_check === 'changed') &&
+                          order.status === 'draft' && (
+                            <Badge variant={order.payee_check === 'changed' ? 'warning' : 'outline'} className="ml-2 font-normal">
+                              {tStatus(order.payee_check === 'changed' ? 'payee_changed' : 'payee_new')}
+                            </Badge>
+                          )
+                        )
+                      const statusContent = showStatus && (
+                        <>
+                          {held ? (
+                            <Badge variant="warning" className="font-normal">
+                              {tStatus('status_outcome_unknown')}
+                            </Badge>
+                          ) : order.bank_confirming ? (
+                            <Badge variant="outline" className="font-normal">
+                              {tStatus('status_bank_confirming')}
+                            </Badge>
+                          ) : variant ? (
+                            <Badge variant={variant} className="font-normal">
+                              {order.sign_second ? tStatus('status_awaiting_second_signer_here') : statusLabel(order.status)}
+                            </Badge>
+                          ) : (
+                            <span className="text-muted-foreground">{statusLabel(order.status)}</span>
+                          )}
+                          {order.status === 'approved' && linkByOrder.has(order.id) && (
+                            <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
+                          )}
+                          {order.provider_error_code && (order.status === 'failed' || order.status === 'rejected') && (
+                            <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, order.provider_error_code) ?? order.provider_error_code}</span>
+                          )}
+                          {silentSince && (
+                            <span className="ml-2 text-xs text-muted-foreground">{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>
+                          )}
+                        </>
+                      )
+                      const actions = canWrite && (
+                        <>
+                          {order.status === 'draft' && available && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => setApproving([order])} disabled={busyId !== null}>
+                              {t('approve_one')}
+                            </button>
+                          )}
+                          {order.status === 'approved' && available && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSigning([order])} disabled={busyId !== null}>
+                              {t('sign_one')}
+                            </button>
+                          )}
+                          {order.status === 'approved' && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => unapprove(order)} disabled={busyId !== null}>
+                              {t('unapprove')}
+                            </button>
+                          )}
+                          {order.sign_again && available && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => signAgain(order)} disabled={busyId !== null}>
+                              {t('sign_again')}
+                            </button>
+                          )}
+                          {order.sign_second && available && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => signSecond(order)} disabled={busyId !== null}>
+                              {t('sign_second')}
+                            </button>
+                          )}
+                          {held && available && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => setResolving(order)} disabled={busyId !== null}>
+                              {t('resolve')}
+                            </button>
+                          )}
+                          {canCancel(order) && !held && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => cancel(order)} disabled={busyId !== null}>
+                              {order.bank_confirming ? t('cancel_bank_confirming_one') : t('cancel_one')}
+                            </button>
+                          )}
+                        </>
+                      )
                       return (
                         <tr
                           key={order.id}
@@ -576,56 +668,28 @@ export function PaymentOrdersPage() {
                                 <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">{order.reference}</span>
                               ) : null}
                             </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:hidden [&>*]:ml-0">
+                              <span className="date-figures">{formatDate(order.requested_execution_date)}</span>
+                              {payeeWarning}
+                              {statusContent}
+                              {canWrite && <span className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', HOVER_REVEAL_CLASS)}>{actions}</span>}
+                            </span>
                           </td>
-                          <td className={cn(TD_CLASS, 'whitespace-nowrap tabular-nums')}>
+                          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>
                             {payeeLabel(order)}
-                            {order.supplier_invoice_id && payeeMarkers.has(order.supplier_invoice_id) && (order.status === 'draft' || order.status === 'approved') ? (
-                              <Badge variant="warning" className="ml-2 font-normal">
-                                {tStatus('payee_alert_badge')}
-                              </Badge>
-                            ) : (order.payee_check === 'new' || order.payee_check === 'changed') && order.status === 'draft' && (
-                              <Badge variant={order.payee_check === 'changed' ? 'warning' : 'outline'} className="ml-2 font-normal">
-                                {tStatus(order.payee_check === 'changed' ? 'payee_changed' : 'payee_new')}
-                              </Badge>
-                            )}
+                            {payeeWarning}
                           </td>
-                          <td className={cn(TD_CLASS, 'whitespace-nowrap date-figures')}>{formatDate(order.requested_execution_date)}</td>
-                          {showStatus && (
-                            <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
-                              {held ? (
-                                <Badge variant="warning" className="font-normal">
-                                  {tStatus('status_outcome_unknown')}
-                                </Badge>
-                              ) : order.bank_confirming ? (
-                                <Badge variant="outline" className="font-normal">
-                                  {tStatus('status_bank_confirming')}
-                                </Badge>
-                              ) : variant ? (
-                                <Badge variant={variant} className="font-normal">
-                                  {order.sign_second ? tStatus('status_awaiting_second_signer_here') : statusLabel(order.status)}
-                                </Badge>
-                              ) : (
-                                <span className="text-muted-foreground">{statusLabel(order.status)}</span>
-                              )}
-                              {order.status === 'approved' && linkByOrder.has(order.id) && (
-                                <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
-                              )}
-                              {order.provider_error_code && (order.status === 'failed' || order.status === 'rejected') && (
-                                <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, order.provider_error_code) ?? order.provider_error_code}</span>
-                              )}
-                              {silentSince && (
-                                <span className="ml-2 text-xs text-muted-foreground">{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>
-                              )}
-                            </td>
-                          )}
+                          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>{formatDate(order.requested_execution_date)}</td>
+                          {showStatus && <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>{statusContent}</td>}
                           {/* The paying account sits before the amount on the
-                              same line, so the amounts still align right. */}
+                              same line, so the amounts still align right. A
+                              phone shows the amount alone. */}
                           <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask')}>
                             <span className="inline-flex items-center justify-end gap-2">
                               {(() => {
                                 const from = availability?.accounts.find((a) => a.id === order.cash_account_id)
                                 return from ? (
-                                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                                  <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
                                     <BankMark bankName={from.bank_name} size={14} />
                                     {from.ledger_account}
                                   </span>
@@ -634,46 +698,8 @@ export function PaymentOrdersPage() {
                               {formatRowAmount(Number(order.amount), order.currency)}
                             </span>
                           </td>
-                          <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
-                            {canWrite && (
-                              <span className={cn('flex items-center justify-end gap-4', HOVER_REVEAL_CLASS)}>
-                                {order.status === 'draft' && available && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => setApproving([order])} disabled={busyId !== null}>
-                                    {t('approve_one')}
-                                  </button>
-                                )}
-                                {order.status === 'approved' && available && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSigning([order])} disabled={busyId !== null}>
-                                    {t('sign_one')}
-                                  </button>
-                                )}
-                                {order.status === 'approved' && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => unapprove(order)} disabled={busyId !== null}>
-                                    {t('unapprove')}
-                                  </button>
-                                )}
-                                {order.sign_again && available && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => signAgain(order)} disabled={busyId !== null}>
-                                    {t('sign_again')}
-                                  </button>
-                                )}
-                                {order.sign_second && available && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => signSecond(order)} disabled={busyId !== null}>
-                                    {t('sign_second')}
-                                  </button>
-                                )}
-                                {held && available && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => setResolving(order)} disabled={busyId !== null}>
-                                    {t('resolve')}
-                                  </button>
-                                )}
-                                {canCancel(order) && !held && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => cancel(order)} disabled={busyId !== null}>
-                                    {order.bank_confirming ? t('cancel_bank_confirming_one') : t('cancel_one')}
-                                  </button>
-                                )}
-                              </span>
-                            )}
+                          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right sm:table-cell')}>
+                            {canWrite && <span className={cn('flex items-center justify-end gap-4', HOVER_REVEAL_CLASS)}>{actions}</span>}
                           </td>
                         </tr>
                       )
