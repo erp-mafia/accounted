@@ -3987,6 +3987,7 @@ describe('salary calculation policy and engångsskatt shapes', () => {
       expect(result.data.salary_calculation_policy).toEqual({
         partial_month: 'workdays',
         sick_rate: 'annual_hourly',
+        short_leave_rate: 'daily_divisor',
         long_leave: 'workdays',
         leave_context: 'all_registered',
         net_rounding: 'up',
