@@ -14,7 +14,10 @@ import { eventBus } from '@/lib/events/bus'
 import type { UnlinkedGLLine } from '../bank-reconciliation'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '../voucher-bank-link'
 
-vi.mock('@/lib/supabase/server')
+// The koppla-bort history is read with the service client (most of its rows
+// carry no company_id, which RLS hides from a session): each case's own.
+const service = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => service.client }))
 
 const CASH_1930 = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -84,11 +87,13 @@ function makeDb(state: {
   unlinks?: TableMockResult
 }) {
   const glLines = state.glLines ?? { data: [] }
-  return createTableMockSupabase({
-    // The verifikat as a rättelse left it, and whether somebody once unlinked
-    // it from a bank row (linkOpenBankRowsToCorrectedVoucher).
+  // Whether somebody once unlinked the verifikat from a bank row, on the
+  // service client (linkOpenBankRowsToCorrectedVoucher).
+  const serviceDb = createTableMockSupabase({ payment_match_log: state.unlinks ?? { data: [] } })
+  service.client = serviceDb.supabase
+  return Object.assign(createTableMockSupabase({
+    // The verifikat as a rättelse left it (linkOpenBankRowsToCorrectedVoucher).
     journal_entries: state.entry ?? { data: null },
-    payment_match_log: state.unlinks ?? { data: [] },
     cash_accounts: state.cashAccounts ?? { data: [CASH_1930] },
     // get_unlinked_gl_lines' answer, read in its two halves: the narrowing
     // names the lines' verifikat, the predicate answers the lines. A failed
@@ -100,7 +105,7 @@ function makeDb(state: {
     open_bank_rows: { data: state.openRows ?? [] },
     account_reconciliation_settlements: { data: [] },
     transactions: (chain) => (chain.some((call) => call.method === 'update') ? { data: [{ id: 'updated' }] } : { data: null }),
-  })
+  }), { service: serviceDb })
 }
 
 type Db = ReturnType<typeof makeDb>
@@ -319,13 +324,24 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
     const { result } = await runCorrected(db)
 
     expect(result).toEqual({ linked: 0, suggested: 0 })
-    expect(db.tables()).toEqual(['journal_entries', 'payment_match_log'])
-    // Asked about this verifikat's koppla bort in this company.
-    const eqs = db.findCalls('payment_match_log', 'eq')
-    expect(eqs).toContainEqual(['company_id', 'company-1'])
+    // The matcher never ran: nothing after the verifikat was read.
+    expect(db.tables()).toEqual(['journal_entries'])
+    expect(rowWrites(db)).toEqual([])
+  })
+
+  it('asks the koppla-bort history about this verifikat by its id, as the pointer and among a split row\'s verifikat', async () => {
+    const db = makeDb({ entry: corrected(), glLines: { data: [typedLine()] }, openRows: [openRow()] })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 1, suggested: 0 })
+    expect(db.service.tables()).toEqual(['payment_match_log', 'payment_match_log'])
+    const eqs = db.service.findCalls('payment_match_log', 'eq')
     expect(eqs).toContainEqual(['action', 'unmatched'])
     expect(eqs).toContainEqual(['previous_state->>journal_entry_id', VOUCHER_ID])
-    expect(rowWrites(db)).toEqual([])
+    // Most rows of the log carry no company_id: never filtered on it.
+    expect(eqs.some(([column]) => column === 'company_id')).toBe(false)
+    expect(db.service.findCalls('payment_match_log', 'contains')).toEqual([['previous_state', { journal_entry_ids: [VOUCHER_ID] }]])
   })
 
   it('links nothing when the koppla-bort history cannot be read, and says so', async () => {

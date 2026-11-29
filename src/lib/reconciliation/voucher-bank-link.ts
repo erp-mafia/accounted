@@ -43,6 +43,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { createServiceClient } from '@/lib/supabase/server'
 import { addDaysIso } from '@/lib/dates/iso'
 import { MATCH_DATE_RANGE_DAYS } from './bank-reconciliation'
 import { runUnattendedReconciliationSweep } from './unattended-sweep'
@@ -130,7 +131,7 @@ export async function linkOpenBankRowsToCorrectedVoucher(
       .maybeSingle()
     if (error) throw new Error(error.message)
     entry = data
-    if (entry?.status === 'posted' && (await wasUnlinkedFromBankRow(supabase, companyId, journalEntryId))) {
+    if (entry?.status === 'posted' && (await wasUnlinkedFromBankRow(journalEntryId))) {
       log.info('verifikat corrected; once unlinked from a bank row, so the bank matcher leaves it to a person', {
         companyId,
         journalEntryId,
@@ -157,22 +158,29 @@ export async function linkOpenBankRowsToCorrectedVoucher(
 /**
  * Whether somebody once unlinked this verifikat from a bank row: koppla bort
  * (unlinkReconciliation) leaves an 'unmatched' row in the behandlingshistorik
- * that names the verifikat the row was linked to. The matcher only ever makes
- * a link of one row to one verifikat, so the pointer it names is the one to
- * read.
+ * that names it, as the row's pointer (journal_entry_id) or, since a split
+ * row's every verifikat is named, in journal_entry_ids; some writers name
+ * only the pointer. Most rows of that log carry no company_id, which RLS
+ * hides from a session, so it is read with the service client, by the
+ * verifikat's id: the caller has read the verifikat in its company.
  */
-export async function wasUnlinkedFromBankRow(
-  supabase: SupabaseClient,
-  companyId: string,
-  journalEntryId: string,
-): Promise<boolean> {
-  const { data, error } = await supabase
-    .from('payment_match_log')
-    .select('id')
-    .eq('company_id', companyId)
-    .eq('action', 'unmatched')
-    .eq('previous_state->>journal_entry_id', journalEntryId)
-    .limit(1)
-  if (error) throw new Error(error.message)
-  return (data ?? []).length > 0
+export async function wasUnlinkedFromBankRow(journalEntryId: string): Promise<boolean> {
+  const db = createServiceClient()
+  const [byPointer, bySplit] = await Promise.all([
+    db
+      .from('payment_match_log')
+      .select('id')
+      .eq('action', 'unmatched')
+      .eq('previous_state->>journal_entry_id', journalEntryId)
+      .limit(1),
+    db
+      .from('payment_match_log')
+      .select('id')
+      .eq('action', 'unmatched')
+      .contains('previous_state', { journal_entry_ids: [journalEntryId] })
+      .limit(1),
+  ])
+  if (byPointer.error) throw new Error(byPointer.error.message)
+  if (bySplit.error) throw new Error(bySplit.error.message)
+  return (byPointer.data ?? []).length > 0 || (bySplit.data ?? []).length > 0
 }

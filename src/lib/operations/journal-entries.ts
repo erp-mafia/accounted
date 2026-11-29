@@ -264,8 +264,9 @@ export const journalEntriesStrikeLines = defineOperation({
       { dryRun },
     )
     if (!outcome.ok || outcome.dryRun) return outcome
-    // A line added on a bank account: the verifikat meets the open bank row it
-    // now books (lib/reconciliation/voucher-bank-link.ts).
+    // The verifikat as the rättelse left it meets an open bank row it books,
+    // as a posting does: a line added on a bank account books one from now on
+    // (lib/reconciliation/voucher-bank-link.ts).
     await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, journal_entry_id, ctx.log)
     const d = outcome.data
     return {
