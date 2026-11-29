@@ -380,6 +380,9 @@ export const journalEntriesRedate = defineOperation({
     })
     if (!outcome.ok || outcome.dryRun) return outcome
     const { reversal, corrected } = outcome.data
+    // The verifikat posted on its new date meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, corrected.id, ctx.log)
     return {
       ...outcome,
       data: {

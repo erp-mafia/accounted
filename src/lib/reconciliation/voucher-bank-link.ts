@@ -12,9 +12,11 @@
  * verifikat once it is posted: the voucher form and its drafts, the v1
  * commit, the chat's create_voucher, and an inbox underlag booked on the
  * person's own lines with no bank row named (inbox-book-direct.ts). So does
- * an inline rättelse that gives a posted verifikat a line on a bank account
- * or moves its date (linkOpenBankRowsToCorrectedVoucher): the verifikat books
- * the row only from then on. Nothing here decides what a match is:
+ * every rättelse a person or an agent makes (linkOpenBankRowsToCorrectedVoucher):
+ * an inline rättelse that gives a posted verifikat a line on a bank account or
+ * moves its date, and a storno rättelse or a move to another date, whose
+ * corrected verifikat is a new one: the verifikat books the row only from then
+ * on. Nothing here decides what a match is:
  * tryReconcileTransaction does, with the unattended floor and the writes of
  * every other sweep (the link, its behandlingshistorik row, the event). Same
  * amount on the same date on the same account links the row; a date a few
@@ -56,6 +58,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { addDaysIso } from '@/lib/dates/iso'
 import { MATCH_DATE_RANGE_DAYS } from './bank-reconciliation'
 import { runUnattendedReconciliationSweep } from './unattended-sweep'
@@ -133,16 +136,27 @@ export function linkOtherAccountRows(
 }
 
 /**
- * The same meeting for a posted verifikat that an inline rättelse changed
- * inside itself (correct_entry_lines_inline, correct_entry_metadata): a line
- * added on a bank account books the row from now on, and so does a date
- * moved onto the row's date. A card purchase typed on 2330 and given its
- * payment from 1930 by a rättelse an hour later left the row open beside the
- * verifikat that books it. The verifikat is read as the rättelse left it,
+ * The same meeting for a posted verifikat a rättelse left: one an inline
+ * rättelse changed inside itself (correct_entry_lines_inline,
+ * correct_entry_metadata), or the corrected verifikat a storno rättelse or a
+ * move to another date posted (correctEntry). A line added on a bank account
+ * books the row from now on, and so does a date moved onto the row's date or
+ * an amount corrected to the row's. A card purchase typed on 2330 and given
+ * its payment from 1930 by a rättelse an hour later left the row open beside
+ * the verifikat that books it. The verifikat is read as the rättelse left it,
  * every line it has now; one that is no longer posted meets nothing, and
- * neither does one somebody once unlinked from a bank row (koppla bort): that
- * was a person's answer, and no unattended run gives it again.
- * Best-effort, as above: the rättelse stands whatever happens here.
+ * neither does one somebody once unlinked from a bank row (koppla bort), nor
+ * a later rättelse of one they did, however many steps down the chain: that
+ * was a person's answer, and no unattended run gives it again. A chain longer
+ * than the walk reads (MAX_CHAIN_WALK) is left to a person too. A corrected
+ * verifikat that took over its original's bank row (the storno service moves
+ * it) is held by that row on that row's account; on another bank-fed account
+ * it is a second leg, which takes that account's row only when nothing rivals
+ * it, as in every sweep. A rättelse whose original still stands (a locked
+ * year's verifikat corrected in the first open period), or a later rättelse
+ * of one, meets nothing either: its bank line restates the original's, whose
+ * money moved with the original's own row. Best-effort, as above: the
+ * rättelse stands whatever happens here.
  */
 export async function linkOpenBankRowsToCorrectedVoucher(
   supabase: SupabaseClient,
@@ -154,13 +168,34 @@ export async function linkOpenBankRowsToCorrectedVoucher(
   try {
     const { data: entry, error } = await supabase
       .from('journal_entries')
-      .select('entry_date, status, lines:journal_entry_lines(account_number)')
+      .select('entry_date, status, correction_of_id, lines:journal_entry_lines(account_number)')
       .eq('id', journalEntryId)
       .eq('company_id', companyId)
-      .maybeSingle<{ entry_date: string; status: string; lines: Array<{ account_number: string }> | null }>()
+      .maybeSingle<{
+        entry_date: string
+        status: string
+        correction_of_id: string | null
+        lines: Array<{ account_number: string }> | null
+      }>()
     if (error) throw new Error(error.message)
     if (entry?.status !== 'posted') return { linked: 0, suggested: 0 }
-    if (await wasUnlinkedFromBankRow(journalEntryId)) {
+    const chain = await correctionChainOf(supabase, companyId, entry.correction_of_id)
+    if (!chain.complete) {
+      log.info('verifikat corrected; its rättelse chain runs past what the walk reads, so the bank matcher leaves it to a person', {
+        companyId,
+        journalEntryId,
+      })
+      return { linked: 0, suggested: 0 }
+    }
+    if (chain.originalStands) {
+      log.info('verifikat corrected; a rättelse of a verifikat that still stands, so its bank row stays with that verifikat', {
+        companyId,
+        journalEntryId,
+      })
+      return { linked: 0, suggested: 0 }
+    }
+    const unlinked = await Promise.all([journalEntryId, ...chain.ids].map(wasUnlinkedFromBankRow))
+    if (unlinked.some(Boolean)) {
       log.info('verifikat corrected; once unlinked from a bank row, so the bank matcher leaves it to a person', {
         companyId,
         journalEntryId,
@@ -181,6 +216,41 @@ export async function linkOpenBankRowsToCorrectedVoucher(
     })
     return { linked: 0, suggested: 0 }
   }
+}
+
+/**
+ * The verifikat a rättelse chain leads back through, by correction_of_id,
+ * from `parentId` to the chain's start, and whether one of them still stands
+ * (posted): a rättelse moved to the first open period leaves its original so,
+ * however many rättelser follow. A cycle or a parent not found ends the walk.
+ * It reads at most MAX_CHAIN_WALK steps; `complete` is false when the chain
+ * goes on past them, and what was not read could be unlinked or still stand.
+ * The core walker (correction-chain.ts) answers a chain's depth and root;
+ * this one needs every step's id and status.
+ */
+async function correctionChainOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  parentId: string | null,
+): Promise<{ ids: string[]; originalStands: boolean; complete: boolean }> {
+  const ids: string[] = []
+  let originalStands = false
+  let next = parentId
+  while (next && !ids.includes(next)) {
+    if (ids.length === MAX_CHAIN_WALK) return { ids, originalStands, complete: false }
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('id, status, correction_of_id')
+      .eq('id', next)
+      .eq('company_id', companyId)
+      .maybeSingle<{ id: string; status: string; correction_of_id: string | null }>()
+    if (error) throw new Error(error.message)
+    if (!data) break
+    originalStands ||= data.status === 'posted'
+    ids.push(data.id)
+    next = data.correction_of_id
+  }
+  return { ids, originalStands, complete: true }
 }
 
 /**
