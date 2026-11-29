@@ -4943,7 +4943,7 @@
     "toast_import_done": "Import complete",
     "toast_import_count": "{count} template(s) imported.",
     "toast_invalid_file": "Invalid file",
-    "toast_fill_all_fields": "Fill in all fields",
+    "toast_fill_all_fields": "Enter a name, and an account on every line",
     "toast_create_failed": "Could not create template",
     "toast_created": "Template created",
     "export": "Export",
@@ -4981,7 +4981,7 @@
     "lines_label": "Lines",
     "line_types_help": "The line type controls how the amount is split, not which account is booked. Payment is the line where the money actually moves (e.g. 1930 business account) and takes the full amount. Cost/Revenue is what the purchase or sale is about (e.g. 5410 or 3011). VAT is calculated automatically from the total. To be selectable directly on a bank transaction, the template needs exactly one cost/revenue line and one payment line on opposite sides.",
     "account_placeholder": "Account",
-    "description_short_placeholder": "Description",
+    "description_short_placeholder": "Text (optional)",
     "debit_label": "Debit",
     "credit_label": "Credit",
     "add_line": "Add line",
@@ -5005,7 +5005,10 @@
     "copy_name_suffix": "{name} (customized)",
     "save_button": "Save",
     "toast_updated": "Template saved",
-    "duplicate_name_warning": "A template with this name already exists."
+    "duplicate_name_warning": "A template with this name already exists.",
+    "per_line_label": "Enter amounts per line",
+    "per_line_help": "Each line gets its own amount when the template is used, instead of one total that is split. Lines without an amount are not posted. Suits, for example, the daily report from the cash register.",
+    "per_line_meta": "Amount per line"
   },
   "settings_counterparty_templates": {
     "title": "Bookkeeping templates",
@@ -11218,6 +11221,7 @@
     "tpl_not_balancing_diff": "Does not balance, difference {amount}",
     "tpl_line_incomplete": "A line is missing an account or has an invalid amount",
     "tpl_lines_hint": "Change accounts and amounts before you post; the template is not changed. Double-click an amount to fill in the difference.",
+    "tpl_lines_hint_per_line": "Enter the amounts line by line. Lines without an amount are not posted, and the entry can be posted once debit and credit match.",
     "tpl_fill_balance_tooltip": "Double-click to fill in the amount that balances the entry",
     "tpl_reset_lines": "Reset the template's lines",
     "tpl_book": "Post",

@@ -203,6 +203,37 @@ describe('POST /api/settings/booking-templates', () => {
     })
   })
 
+  it('stores a template as a ratio template unless told otherwise', async () => {
+    const { supabase, inserted } = createInsertingSupabase()
+    auth(supabase)
+    expect((await post({ name: 'Hyra', lines })).status).toBe(201)
+    expect(inserted[0]).toMatchObject({ amount_mode: 'ratio', lines })
+  })
+
+  it('stores a per-line template whose lines have no text, an empty text or null', async () => {
+    const { supabase, inserted } = createInsertingSupabase()
+    auth(supabase)
+    const zReport = [
+      { account: '1910', side: 'debit', type: 'settlement' },
+      { account: '3001', label: '', side: 'credit', type: 'business' },
+      { account: '2611', label: null, side: 'credit', type: 'vat' },
+    ]
+    expect((await post({ name: 'Dagskassa', amount_mode: 'per_line', lines: zReport })).status).toBe(201)
+    expect(inserted[0]).toMatchObject({ amount_mode: 'per_line' })
+    expect(inserted[0].lines).toEqual([
+      { account: '1910', label: '', side: 'debit', type: 'settlement' },
+      { account: '3001', label: '', side: 'credit', type: 'business' },
+      { account: '2611', label: '', side: 'credit', type: 'vat' },
+    ])
+  })
+
+  it('returns 400 for an amount mode that does not exist', async () => {
+    const { supabase, inserted } = createInsertingSupabase()
+    auth(supabase)
+    expect((await post({ name: 'Hyra', amount_mode: 'total', lines })).status).toBe(400)
+    expect(inserted).toHaveLength(0)
+  })
+
   it('stores a team template without the dimensions its lines were sent with', async () => {
     // A tag is one company's own code; a team template is booked by every
     // company of the team.

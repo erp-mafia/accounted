@@ -17,14 +17,15 @@ import { useHeldUnderlag } from './use-held-underlag'
 import { bankRowInitialLines } from './bank-row-lines'
 import { HeldUnderlagRows } from './HeldUnderlagRows'
 import { resolveSekAmount, buildCurrencyMetadata } from '@/lib/bookkeeping/currency-utils'
-import { applyTemplate } from '@/lib/bookkeeping/template-library'
+import { isPerLineTemplate, templateFormLines, type TemplateAccountName } from '@/lib/bookkeeping/template-library'
+import { formatAmountInput } from '@/lib/money'
 import { bankSideOf, templateBankLeg } from '@/lib/bookkeeping/bank-leg'
 import { proposalLinesToFormLines } from '@/lib/bookkeeping/proposal-lines'
 import type { ProposalLine } from '@/lib/bookkeeping/proposal-lines'
 import type { BookingTemplateLibrary } from '@/types'
 import type { TransactionWithInvoice } from './transaction-types'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
-import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 
 interface TransactionBookingDialogProps {
   open: boolean
@@ -61,6 +62,7 @@ function buildInitialLinesFromTemplate(
   transaction: TransactionWithInvoice,
   template: BookingTemplateLibrary,
   bankAccount: string = '1930',
+  accountName?: TemplateAccountName,
 ): FormLine[] {
   const sekAmount = Math.round(Math.abs(resolveSekAmount(
     transaction.amount,
@@ -68,7 +70,10 @@ function buildInitialLinesFromTemplate(
     transaction.currency,
     transaction.exchange_rate
   )) * 100) / 100
-  const lines = applyTemplate(template.lines, sekAmount)
+  // A per-line mall's lines come without amounts; its bank line takes the
+  // row's amount below, the rest are typed line by line.
+  const lines = templateFormLines(template, sekAmount, accountName)
+  const perLine = isPerLineTemplate(template)
 
   const isForeign = !!transaction.currency && transaction.currency !== 'SEK'
   const currencyMeta = isForeign
@@ -82,11 +87,15 @@ function buildInitialLinesFromTemplate(
   // The mall books the accounts it was saved with; only its bank line moves
   // to the bank this transaction came from (templateBankLeg). The FX
   // metadata goes on that line.
-  const bankLeg = templateBankLeg(template.lines, bankSideOf(transaction.amount), bankAccount)
+  const bankSide = bankSideOf(transaction.amount)
+  const bankLeg = templateBankLeg(template.lines, bankSide, bankAccount)
+  const rowAmount = formatAmountInput(sekAmount, '.')
+  const perLineBankAmount = bankSide === 'debit' ? { debit_amount: rowAmount } : { credit_amount: rowAmount }
   return lines.map((line, i) => {
     if (i !== bankLeg?.index) return line
     return {
       ...line,
+      ...(perLine ? perLineBankAmount : {}),
       ...(isForeign ? currencyMeta : {}),
       ...(bankLeg.moves ? { account_number: bankAccount } : {}),
     }
@@ -125,6 +134,12 @@ export default function TransactionBookingDialog({
   // on the first paint instead of after a /api/cash-accounts round trip on
   // every open. null only while the list is genuinely still loading.
   const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts()
+  // A mall line saved without text gets its account's name (templateLineLabel).
+  const { accounts } = useAccounts()
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
   const { bankAccount, bankAccountName } = useMemo(() => {
     if (!transaction || cashAccountsLoading) {
       return { bankAccount: null as string | null, bankAccountName: null as string | null }
@@ -347,7 +362,7 @@ export default function TransactionBookingDialog({
                         settlementLineDescription: bankAccountName ?? t('bank_line_description'),
                       })
                     : preselectedTemplate
-                      ? buildInitialLinesFromTemplate(transaction, preselectedTemplate, bankAccount)
+                      ? buildInitialLinesFromTemplate(transaction, preselectedTemplate, bankAccount, (account) => accountNames.get(account))
                       : bankRowInitialLines(transaction, bankAccountName ?? t('bank_line_description'), bankAccount, preselectedAccount)
                 }
                 initialDate={transaction.date}

@@ -2,15 +2,26 @@
 
 import { useTranslations, useLocale } from 'next-intl'
 import { useState, useMemo } from 'react'
-import type { EntityType } from '@/types'
+import type { BookingTemplateAmountMode, EntityType } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/components/ui/use-toast'
 import { PlusIcon, TrashIcon } from '@/components/icons'
-import { convertLibraryToBookingTemplate, applyTemplate, getTemplateScope, linesWithoutDimensions, templateShareLines } from '@/lib/bookkeeping/template-library'
+import {
+  convertLibraryToBookingTemplate,
+  applyTemplate,
+  DEFAULT_TEMPLATE_VAT_RATE,
+  getTemplateScope,
+  linesWithoutDimensions,
+  templateLinesToSave,
+  templateLineVatRate,
+  templateShareLines,
+  withTemplateLineAccount,
+} from '@/lib/bookkeeping/template-library'
 import { deriveLibraryCategory } from '@/lib/bookkeeping/template-groups'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
@@ -18,7 +29,7 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
 
 export type TemplateFormMode = 'create' | 'edit' | 'duplicate'
 
@@ -80,6 +91,18 @@ export function TemplateForm({
           { account: '', label: '', side: 'credit', type: 'settlement', ratio: 1 },
         ],
   )
+  // 'per_line': each line gets its own amount when the template is used and
+  // there is no total, so the lines need no shares. "Spara som mall" can save
+  // a verifikat's accounts and sides this way as well.
+  const [amountMode, setAmountMode] = useState<BookingTemplateAmountMode>(initialTemplate?.amount_mode ?? 'ratio')
+  const perLine = amountMode === 'per_line'
+  // A line left without text books and shows its account's name: the name is
+  // its placeholder.
+  const { accounts } = useAccounts()
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
 
   function updateLine(index: number, field: keyof BookingTemplateLibraryLine, value: string | number) {
     setLines((prev) => {
@@ -87,6 +110,11 @@ export function TemplateForm({
       updated[index] = { ...updated[index], [field]: value }
       return updated
     })
+  }
+
+  /** Another account on a line; a moms line's rate follows it unless one was chosen (withTemplateLineAccount). */
+  function updateLineAccount(index: number, account: string) {
+    setLines((prev) => prev.map((line, i) => (i === index ? withTemplateLineAccount(line, account) : line)))
   }
 
   /** Sets or clears one dimension (by SIE dimension number) on a cost/revenue line. */
@@ -112,11 +140,8 @@ export function TemplateForm({
       const next: BookingTemplateLibraryLine = { ...current, type: newType }
       // Only a cost/revenue line carries dimensions.
       if (newType !== 'business') delete next.dimensions
-      // Auto-pick a sensible default for the type-specific field so the
-      // converter (and applyTemplate) sees a complete line shape.
-      if (newType === 'vat' && next.vat_rate === undefined) {
-        next.vat_rate = 0.25
-      }
+      // A moms line without a chosen rate takes its account's (2621 is 12 %),
+      // else 25 %; templateLinesToSave completes the line shape on save.
       updated[index] = next
       return updated
     })
@@ -128,7 +153,7 @@ export function TemplateForm({
   // (which requires exactly one business line) and the template would
   // disappear from the transaction picker.
   function addLine() {
-    setLines((prev) => [...prev, { account: '', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 }])
+    setLines((prev) => [...prev, { account: '', label: '', side: 'debit', type: 'vat' }])
   }
 
   function removeLine(index: number) {
@@ -144,7 +169,8 @@ export function TemplateForm({
   // in the sum check (templateShareLines).
   const shareLines = templateShareLines(lines)
   const businessLineCount = shareLines.length
-  const showRatio = businessLineCount > 1
+  // A per-line template splits no total, so it has no shares.
+  const showRatio = !perLine && businessLineCount > 1
   // The ratio only validates against cost/revenue lines (businessRatioSum), so
   // only those get an editable input. The settlement leg is the full counter-
   // amount (ratio 1.0) and is shown in the live preview, not as a control:
@@ -155,16 +181,21 @@ export function TemplateForm({
   const businessRatioSum = shareLines.reduce((sum, l) => sum + (l.ratio ?? 1), 0)
   const ratioSumOff = showRatio && Math.abs(businessRatioSum - 1) > 0.001
 
+  // The lines as they are saved: a moms line's rate as the select shows it,
+  // and no shares on a per-line template.
+  const savedLines = useMemo(() => templateLinesToSave(lines, amountMode), [lines, amountMode])
+
   // Live split preview for a 1 000 kr amount. Computed only once every line has
-  // an account so the table doesn't flicker while the form is half-filled.
+  // an account so the table doesn't flicker while the form is half-filled. A
+  // per-line template has no total to preview.
   const preview = useMemo(() => {
-    if (lines.some((l) => !l.account)) return null
+    if (perLine || savedLines.some((l) => !l.account)) return null
     try {
-      return applyTemplate(lines, 1000)
+      return applyTemplate(savedLines, 1000, (account) => accountNames.get(account))
     } catch {
       return null
     }
-  }, [lines])
+  }, [perLine, savedLines, accountNames])
 
   // Soft, non-blocking hint when the chosen name collides with an existing
   // company template (no DB unique constraint - duplicates are allowed).
@@ -186,7 +217,8 @@ export function TemplateForm({
       description,
       category: deriveLibraryCategory(lines),
       entity_type: entityType,
-      lines,
+      lines: savedLines,
+      amount_mode: amountMode,
       is_system: false,
       is_active: true,
       created_at: '',
@@ -197,7 +229,8 @@ export function TemplateForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!name || lines.some((l) => !l.account || !l.label)) {
+    // A line's text is optional: without one it books its account's name.
+    if (!name || lines.some((l) => !l.account)) {
       toast({ title: t('toast_fill_all_fields'), variant: 'destructive' })
       return
     }
@@ -213,7 +246,14 @@ export function TemplateForm({
       const res = await fetch(url, {
         method: isEdit ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, category: deriveLibraryCategory(lines), entity_type: entityType, lines }),
+        body: JSON.stringify({
+          name,
+          description,
+          category: deriveLibraryCategory(savedLines),
+          entity_type: entityType,
+          lines: savedLines,
+          amount_mode: amountMode,
+        }),
       })
       if (!res.ok) {
         const json = await res.json().catch(() => ({}))
@@ -257,6 +297,18 @@ export function TemplateForm({
         </div>
       </div>
 
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="template-amount-per-line">{t('per_line_label')}</Label>
+          <InfoTooltip content={t('per_line_help')} />
+        </div>
+        <Switch
+          id="template-amount-per-line"
+          checked={perLine}
+          onCheckedChange={(checked) => setAmountMode(checked ? 'per_line' : 'ratio')}
+        />
+      </div>
+
       <div>
         <div className="flex items-center gap-1">
           <Label>{t('lines_label')}</Label>
@@ -270,7 +322,7 @@ export function TemplateForm({
               <div className="flex items-center gap-2">
                 <Input
                   value={line.account}
-                  onChange={(e) => updateLine(i, 'account', e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  onChange={(e) => updateLineAccount(i, e.target.value.replace(/\D/g, '').slice(0, 4))}
                   placeholder={t('account_placeholder')}
                   className="w-20 font-mono"
                   maxLength={4}
@@ -278,7 +330,8 @@ export function TemplateForm({
                 <Input
                   value={line.label}
                   onChange={(e) => updateLine(i, 'label', e.target.value)}
-                  placeholder={t('description_short_placeholder')}
+                  placeholder={accountNames.get(line.account) || t('description_short_placeholder')}
+                  aria-label={t('th_description')}
                   className="flex-1 min-w-0"
                 />
                 <Button
@@ -311,7 +364,7 @@ export function TemplateForm({
                 </Select>
                 {line.type === 'vat' && (
                   <Select
-                    value={String(line.vat_rate ?? 0.25)}
+                    value={String(templateLineVatRate(line) ?? DEFAULT_TEMPLATE_VAT_RATE)}
                     onValueChange={(v) => updateLine(i, 'vat_rate', Number(v))}
                   >
                     <SelectTrigger className="w-24" aria-label={t('vat_rate_label')}><SelectValue /></SelectTrigger>
@@ -397,7 +450,7 @@ export function TemplateForm({
         </div>
       )}
 
-      {!isConvertible && (
+      {!isConvertible && !perLine && (
         <div className="rounded-lg px-3 py-2 bg-control shadow-raised">
           <p className="text-xs text-attn leading-snug">
             {t('unconvertible_hint')}
