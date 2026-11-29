@@ -55,6 +55,11 @@ vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
 vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
   createTransactionJournalEntry: (...args: unknown[]) => mockCreateJE(...args),
 }))
+// The other accounts' rows a booking links (its own reads) are covered in
+// lib/reconciliation, not by this file's queued client.
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOtherAccountRows: vi.fn(async () => ({ linked: 0, suggested: 0 })),
+}))
 vi.mock('@/lib/transactions/booking-duplicate-detection', () => ({
   detectBookingDuplicate: (...args: unknown[]) => mockDetectDup(...args),
 }))

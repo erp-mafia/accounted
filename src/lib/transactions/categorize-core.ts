@@ -101,6 +101,7 @@ import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { OPEN_INVOICES } from '@/lib/composition/open-invoices'
 import { invoiceMatchSide } from '@/lib/transactions/invoice-match-side'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -1603,6 +1604,18 @@ export async function categorizeTransaction(
   // the new verifikat (BFL 7 kap). Best-effort by contract: the verifikat is
   // posted, and re-running the step repairs a failed link.
   await propagateUnderlagForBookedTransaction(supabase, companyId, txId, bookedEntry.id)
+
+  // A counter line on another bank-fed account (a transfer to the savings
+  // account, a card bill) meets that account's open row, so the transfer's
+  // other row is not left to be booked a second time. Best-effort.
+  await linkOtherAccountRows(
+    supabase,
+    companyId,
+    userId,
+    { journalEntryId: bookedEntry.id, entryDate: bookedEntry.entry_date, lines: bookedEntry.lines ?? [] },
+    [settlementAccount],
+    txLog,
+  )
 
   // Learning runs only after the booking won its write, so it never learns
   // from a booking that did not happen. direction_mismatch = a mirrored

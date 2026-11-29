@@ -37,6 +37,13 @@
  * warning the same doors give before posting (voucher-duplicate-check.ts,
  * BANK_MOVEMENT_ALREADY_BOOKED).
  *
+ * A door that books a bank row (categorize, the typed-lines dialog, bulk
+ * book) asks the same for the verifikat it posted, on its other accounts
+ * only (linkOtherAccountRows): the row it booked holds the line on its own
+ * account, and the other side of a transfer between own accounts, a card
+ * bill or a payout has a row of its own that would otherwise wait under Att
+ * bokföra and invite a second booking of the transfer.
+ *
  * Best-effort: the verifikat is posted whatever happens here. A failure is
  * logged and the row stays open for Matcha mot befintlig verifikation.
  */
@@ -98,4 +105,22 @@ export async function linkOpenBankRowsToVoucher(
     })
     return { linked: 0, suggested: 0 }
   }
+}
+
+/**
+ * The door that booked a bank row asks about `voucher` on its other accounts
+ * (see the top). `bookedAccounts` are the booked rows' own ledger accounts,
+ * left out: those rows hold their lines already.
+ */
+export function linkOtherAccountRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  voucher: PostedTypedVoucher,
+  bookedAccounts: readonly string[],
+  log: Logger,
+): Promise<VoucherBankLinkResult> {
+  const own = new Set(bookedAccounts)
+  const lines = voucher.lines.filter((line) => !own.has(line.account_number))
+  return linkOpenBankRowsToVoucher(supabase, companyId, userId, { ...voucher, lines }, log)
 }
