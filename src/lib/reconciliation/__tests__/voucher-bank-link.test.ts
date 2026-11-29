@@ -12,9 +12,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createTableMockSupabase, makeTransaction, type TableMockResult } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import type { UnlinkedGLLine } from '../bank-reconciliation'
-import { linkOpenBankRowsToVoucher, linkOtherAccountRows } from '../voucher-bank-link'
+import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher, linkOtherAccountRows } from '../voucher-bank-link'
 
-vi.mock('@/lib/supabase/server')
+// The koppla-bort history is read with the service client (most of its rows
+// carry no company_id, which RLS hides from a session): each case's own.
+const service = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => service.client }))
 
 const CASH_1930 = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -76,9 +79,21 @@ const TYPED_VOUCHER = {
  * window (the mock applies no filter, so each case hands it what the database
  * would answer), and a write on a bank row answering with the row.
  */
-function makeDb(state: { cashAccounts?: TableMockResult; glLines?: TableMockResult; openRows?: unknown[] }) {
+function makeDb(state: {
+  cashAccounts?: TableMockResult
+  glLines?: TableMockResult
+  openRows?: unknown[]
+  entry?: TableMockResult
+  unlinks?: TableMockResult
+}) {
   const glLines = state.glLines ?? { data: [] }
-  return createTableMockSupabase({
+  // Whether somebody once unlinked the verifikat from a bank row, on the
+  // service client (linkOpenBankRowsToCorrectedVoucher).
+  const serviceDb = createTableMockSupabase({ payment_match_log: state.unlinks ?? { data: [] } })
+  service.client = serviceDb.supabase
+  return Object.assign(createTableMockSupabase({
+    // The verifikat as a rättelse left it (linkOpenBankRowsToCorrectedVoucher).
+    journal_entries: state.entry ?? { data: null },
     cash_accounts: state.cashAccounts ?? { data: [CASH_1930] },
     // get_unlinked_gl_lines' answer, read in its two halves: the narrowing
     // names the lines' verifikat, the predicate answers the lines. A failed
@@ -90,20 +105,22 @@ function makeDb(state: { cashAccounts?: TableMockResult; glLines?: TableMockResu
     open_bank_rows: { data: state.openRows ?? [] },
     account_reconciliation_settlements: { data: [] },
     transactions: (chain) => (chain.some((call) => call.method === 'update') ? { data: [{ id: 'updated' }] } : { data: null }),
-  })
+  }), { service: serviceDb })
 }
 
 type Db = ReturnType<typeof makeDb>
+/** The session's mock alone: what a test that builds its own reads hands the helpers below. */
+type SessionDb = ReturnType<typeof createTableMockSupabase>
 
 /** Every update written on a bank row, and whether one named this row. */
-const rowWrites = (db: Db) => db.payloads('transactions', 'update') as Array<Record<string, unknown>>
-const wroteRow = (db: Db, id: string) => db.findCalls('transactions', 'eq').some(([column, value]) => column === 'id' && value === id)
+const rowWrites = (db: SessionDb) => db.payloads('transactions', 'update') as Array<Record<string, unknown>>
+const wroteRow = (db: SessionDb, id: string) => db.findCalls('transactions', 'eq').some(([column, value]) => column === 'id' && value === id)
 
 function makeLog() {
   return { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }
 
-async function run(db: Db, voucher = TYPED_VOUCHER) {
+async function run(db: SessionDb, voucher = TYPED_VOUCHER) {
   const log = makeLog()
   const result = await linkOpenBankRowsToVoucher(db.supabase as never, 'company-1', 'user-1', voucher, log as never)
   return { result, log }
@@ -308,5 +325,127 @@ describe('linkOtherAccountRows: a booked bank row meets its verifikat\'s other a
 
     expect(await runOther(db, { ...TYPED_VOUCHER, lines: [{ account_number: '1930' }, { account_number: '6570' }] })).toEqual({ linked: 0, suggested: 0 })
     expect(db.tables()).toEqual(['cash_accounts'])
+  })
+})
+
+/**
+ * The same meeting after an inline rättelse. The case behind it: a card
+ * purchase typed on the credit account, then given its payment from 1930 by
+ * a line rättelse an hour later; the bank row the feed had brought in stayed
+ * open beside the verifikat that now books it.
+ */
+describe('linkOpenBankRowsToCorrectedVoucher', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+  })
+
+  const corrected = (overrides: Record<string, unknown> = {}) => ({
+    data: {
+      entry_date: '2026-09-01',
+      status: 'posted',
+      lines: [{ account_number: '2890' }, { account_number: '5410' }, { account_number: '1930' }, { account_number: '2890' }],
+      ...overrides,
+    },
+  })
+
+  /** The verifikat as the rättelse left it, its line on the bank account and the open row it books. */
+  const correctedDb = (state: Parameters<typeof makeDb>[0] = {}) =>
+    makeDb({ entry: corrected(), glLines: { data: [typedLine()] }, openRows: [openRow()], ...state })
+
+  async function runCorrected(db: Db) {
+    const log = makeLog()
+    const result = await linkOpenBankRowsToCorrectedVoucher(db.supabase as never, 'company-1', 'user-1', VOUCHER_ID, log as never)
+    return { result, log }
+  }
+
+  it('links the open row the verifikat books once a rättelse gave it the bank line', async () => {
+    const db = correctedDb()
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 1, suggested: 0 })
+    expect(rowWrites(db)).toHaveLength(1)
+    expect(rowWrites(db)[0]).toMatchObject({ journal_entry_id: VOUCHER_ID, reconciliation_method: 'auto_exact' })
+    expect(wroteRow(db, ROW_ID)).toBe(true)
+    // The verifikat's date as the rättelse left it sets the window.
+    for (const [args] of db.findCalls('rpc:bank_account_unlinked_entries', 'rpc')) {
+      expect(args).toMatchObject({ p_account_number: '1930', p_date_from: '2026-08-29', p_date_to: '2026-09-04' })
+    }
+  })
+
+  it('reads the verifikat in the company it was corrected in', async () => {
+    const db = correctedDb()
+
+    await runCorrected(db)
+
+    const eqs = db.findCalls('journal_entries', 'eq')
+    expect(eqs).toContainEqual(['id', VOUCHER_ID])
+    expect(eqs).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it('leaves a verifikat somebody once unlinked from a bank row to a person', async () => {
+    const db = correctedDb({ unlinks: { data: [{ id: 'unmatched-1' }] } })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    // The matcher never ran: nothing after the verifikat was read.
+    expect(db.tables()).toEqual(['journal_entries'])
+    expect(rowWrites(db)).toEqual([])
+  })
+
+  it('asks the koppla-bort history about this verifikat by its id, as the pointer and among a split row\'s verifikat', async () => {
+    const db = correctedDb()
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 1, suggested: 0 })
+    expect(db.service.tables()).toEqual(['payment_match_log', 'payment_match_log'])
+    const eqs = db.service.findCalls('payment_match_log', 'eq')
+    expect(eqs).toContainEqual(['action', 'unmatched'])
+    expect(eqs).toContainEqual(['previous_state->>journal_entry_id', VOUCHER_ID])
+    // Most rows of the log carry no company_id: never filtered on it.
+    expect(eqs.some(([column]) => column === 'company_id')).toBe(false)
+    expect(db.service.findCalls('payment_match_log', 'contains')).toEqual([['previous_state', { journal_entry_ids: [VOUCHER_ID] }]])
+    // An ignore's release carries a reason and is no koppla bort: both reads leave it out.
+    expect(db.service.findCalls('payment_match_log', 'is')).toEqual([
+      ['previous_state->>reason', null],
+      ['previous_state->>reason', null],
+    ])
+  })
+
+  it('links nothing when the koppla-bort history cannot be read, and says so', async () => {
+    const db = correctedDb({ unlinks: { data: null, error: { message: 'connection reset' } } })
+
+    const { result, log } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(log.error).toHaveBeenCalledTimes(1)
+    expect(rowWrites(db)).toEqual([])
+  })
+
+  it.each([
+    ['reversed', corrected({ status: 'reversed' })],
+    ['draft', corrected({ status: 'draft' })],
+    ['cancelled', corrected({ status: 'cancelled' })],
+    ['not found', { data: null }],
+  ])('meets nothing for a verifikat that is %s', async (_state, entry) => {
+    const db = correctedDb({ entry })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(db.tables()).toEqual(['journal_entries'])
+  })
+
+  it('never fails the rättelse when the verifikat cannot be read: the row stays open and the failure is logged', async () => {
+    const db = correctedDb({ entry: { data: null, error: { message: 'connection reset' } } })
+
+    const { result, log } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(log.error).toHaveBeenCalledTimes(1)
+    expect(rowWrites(db)).toEqual([])
   })
 })
