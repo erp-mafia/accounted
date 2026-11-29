@@ -119,9 +119,9 @@ export function withGrantOutcome(
   }
   if (outcome.committed) {
     const { approve: _approve, ...rest } = result
-    // What the staging warned about still holds once a rule booked it: a bank
-    // line in a momsperiod already filed, say (lib/pending-operations/
-    // filed-vat-note.ts). The staged answer said it after WARNING:.
+    // What the staging warned about still holds once a rule booked it (a
+    // rule never books a filed momsperiod's row once 20261129131729 is
+    // applied). The staged answer said it after WARNING:.
     const preview = result.preview as Record<string, unknown> | undefined
     const warning = typeof preview?.compliance_warning === 'string' && preview.compliance_warning ? ` WARNING: ${preview.compliance_warning}` : ''
     return {
