@@ -1,36 +1,39 @@
 -- READ ONLY. The dry run of /api/reconciliation/bank-row-repair/cron
 -- (lib/reconciliation/bank-row-link-repair.ts): the open bank rows it links on
--- the same day, per kind, worked out without the app.
+-- the same day, per kind, worked out without the app. It assumes the
+-- matcher's per-account candidate read (20261129103517) is live; before it,
+-- the job links no second leg, and only one leg of a transfer typed by hand.
 --
--- A candidate is a posted verifikat (not the IB, not a storno, not a moved
+-- A candidate is a posted verifikat (not the IB, not a storno, not a
 -- rättelse whose original still stands, not settled against another
 -- verifikat on the account) with a line on an enabled SEK cash account that
--- no bank row of that account holds, the way the matcher's candidate read
--- asks per account (20261129103517). A row holds a verifikat by its pointer
+-- no bank row of that account holds. A row holds a verifikat by its pointer
 -- or by a voucher link. A row with no cash account holds it on the account
--- too, unless (20260828220000) the account is not the primary one, the
--- verifikat has lines on two cash accounts or more, and the row moves money
--- the other way than the verifikat's line on the account. A verifikat that a
--- row of an account it has no line on holds is no candidate.
+-- too, unless (20260828220000) the company's primary account is another one,
+-- the verifikat has lines on two cash accounts or more, and the row moves
+-- money the other way than the verifikat's line on the account. A verifikat
+-- that a row of an account it has no line on holds is no candidate.
 -- The job repairs two kinds of them:
 --   typed       a source type a person or an agent types the lines of
 --               (manual, vat_settlement, inbox_item, correction: the job's
---               TYPED_VOUCHER_SOURCE_TYPES);
+--               TYPED_VOUCHER_SOURCE_TYPES), no row holding it anywhere;
 --   second leg  any source type, held by rows of its other bank accounts and
 --               none of this one (a transfer between own accounts, a card or
 --               a payout account).
--- A pair is an open row on the account and a candidate's line on the same
+-- A pair is an open SEK row on the account and a candidate's line on the same
 -- date for the same amount that nothing rivals: no other open row of the
 -- account for the line, no other candidate line (any kind) for the row. A
 -- verifikat once unlinked from a bank row (koppla bort) is left out, as the
 -- job leaves it.
 --
--- What this does not count: a pair one to three days apart whose bank
--- reference the verifikat names (the matcher's auto_reference, which links at
--- the unattended floor), and second legs before the per-account read is live
--- in production (until then the job links the typed pairs only). A currency
--- account's lines never score in the matcher's read (it carries no amount in
--- the currency), so only SEK accounts are counted.
+-- Where it may differ from the job, all small: it does not count a pair one
+-- to three days apart whose bank reference the verifikat names (the
+-- matcher's auto_reference, which links at the unattended floor); it leaves
+-- out every live settlement on the account and every rättelse whose original
+-- stands, where the matcher leaves out only those that still settle or that a
+-- same-day storno cancels. A currency account's lines never score in the
+-- matcher's read (it carries no amount in the currency), so only SEK accounts
+-- are counted.
 --
 -- Run before the job (what it should link) and after (what is left: pairs a
 -- rival keeps for a person, and rows that arrived since).
@@ -43,7 +46,7 @@ keys as materialized (
   select distinct o.company_id, o.date, ca.id as cash_id, ca.ledger_account, ca.is_primary
   from public.open_bank_rows o
   join ca on ca.company_id = o.company_id
-   and coalesce(o.currency, 'SEK') = 'SEK'
+   and o.currency = 'SEK'
    and (o.cash_account_id = ca.id or (o.cash_account_id is null and ca.is_primary))
   where o.journal_entry_id is null
 ),
@@ -74,7 +77,8 @@ lines as materialized (
             where v.company_id = e.company_id and v.journal_entry_id = e.id) h
       where h.cash_account_id = k.cash_id
          or (h.cash_account_id is null and not (
-               not k.is_primary
+               exists (select 1 from public.cash_accounts p
+                       where p.company_id = e.company_id and p.is_primary and p.ledger_account <> k.ledger_account)
                and (select count(distinct x.account_number) from public.journal_entry_lines x
                     join public.cash_accounts c2 on c2.company_id = e.company_id and c2.ledger_account = x.account_number
                     where x.journal_entry_id = e.id) >= 2
@@ -102,7 +106,7 @@ cand as materialized (
   from lines ln
   join ca on ca.id = ln.cash_id
   join public.open_bank_rows o on o.company_id = ln.company_id and o.date = ln.entry_date
-   and round(o.amount, 2) = ln.amount and coalesce(o.currency, 'SEK') = 'SEK'
+   and round(o.amount, 2) = ln.amount and o.currency = 'SEK'
    and (o.cash_account_id = ca.id or (o.cash_account_id is null and ca.is_primary))
   where o.journal_entry_id is null
 ),

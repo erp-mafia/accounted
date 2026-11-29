@@ -21,10 +21,11 @@
  * accounts hold it, none of this one does) that the matcher's own score
  * (tryReconcileTransaction) pairs with an open row inside the date rule's
  * reach at the unattended floor. Only those can link, so a verifikat that
- * could at most become a suggestion is never handed over and nothing is
- * written for it. For each it asks exactly what a rättelse door asks
- * (linkOpenBankRowsToCorrectedVoucher): the matcher over that verifikat's own
- * window, with the floor and the rival rule. A pair that nothing rivals links,
+ * could at most become a suggestion is never handed over (the run of one
+ * that is handed over may still leave a suggestion on another of its
+ * accounts, as a door's run would). For each it asks exactly what a rättelse
+ * door asks (linkOpenBankRowsToCorrectedVoucher): the matcher over that
+ * verifikat's own window, with the floor and the rival rule. A pair that nothing rivals links,
  * with its behandlingshistorik row and its event, and can be undone with
  * koppla bort (unlinkReconciliation); a verifikat somebody once unlinked from
  * a bank row is left to a person.
@@ -96,7 +97,11 @@ export interface BankRowLinkRepairSummary {
   second_legs: number
   /** Bank rows linked to the verifikat that books them. */
   linked: number
-  /** Candidates the matcher linked nothing for: a rival, or a run that failed (logged under the run's id). */
+  /**
+   * Candidates the matcher linked nothing for: a rival, a verifikat somebody
+   * once unlinked or one settled against another, or a run that failed
+   * (logged under the run's id). A rerun hands them over again.
+   */
   left: number
   /** Bank rows given a verifikat as a suggestion by the matcher's run. */
   suggested: number
