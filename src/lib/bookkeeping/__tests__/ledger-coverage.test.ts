@@ -66,38 +66,47 @@ describe('ledgerCoveredThrough', () => {
       ['gte', ['entry_date', '2026-10-17']],
     ])
     expect(options.entryColumns).toContain('bank_booking_context')
+    expect(options.lineColumns).toBe('account_number, debit_amount, credit_amount')
     expect(recordFilters(options.filterLines!)).toEqual([['in', ['account_number', ['1686']]]])
   })
 
-  it('leaves out a line that books the voucher\'s own rows on the account (bulk book from Stripe rows)', async () => {
-    vi.mocked(fetchEntryLines).mockResolvedValueOnce([
-      {
-        account_number: '1686',
-        journal_entry: {
-          id: 'je-1',
-          entry_date: '2026-10-20',
-          voucher_series: 'A',
-          voucher_number: 1,
-          bank_booking_context: [{ settlement_account: '1686' }, { settlement_account: '1686' }],
-        },
-      },
-    ])
+  /** One voucher dated 2026-10-20 with the given lines and bank_booking_context. */
+  function contextVoucher(
+    lines: Array<[account: string, debit: number, credit: number]>,
+    context: Array<{ settlement_account: string; amount: number }>,
+  ) {
+    const entry = {
+      id: 'je-1',
+      entry_date: '2026-10-20',
+      voucher_series: 'A',
+      voucher_number: 1,
+      bank_booking_context: context,
+    }
+    vi.mocked(fetchEntryLines).mockResolvedValueOnce(
+      lines.map(([account_number, debit_amount, credit_amount]) => ({
+        account_number,
+        debit_amount,
+        credit_amount,
+        journal_entry: entry,
+      })),
+    )
+  }
+
+  it('leaves out lines that move exactly the voucher\'s own rows on the account (bulk book from Stripe rows)', async () => {
+    contextVoucher(
+      [['1686', 125, 0], ['1686', 0, 5.25]],
+      [{ settlement_account: '1686', amount: 100 }, { settlement_account: '1686', amount: 19.75 }],
+    )
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
   })
 
+  it('counts a voucher that names one row but books more on the account (a period entered by hand)', async () => {
+    contextVoucher([['1686', 500, 0]], [{ settlement_account: '1686', amount: 125 }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
   it('counts a 1686 line of a voucher booked from rows on another account (a payout on 1930)', async () => {
-    vi.mocked(fetchEntryLines).mockResolvedValueOnce([
-      {
-        account_number: '1686',
-        journal_entry: {
-          id: 'je-1',
-          entry_date: '2026-10-20',
-          voucher_series: 'A',
-          voucher_number: 1,
-          bank_booking_context: [{ settlement_account: '1930' }],
-        },
-      },
-    ])
+    contextVoucher([['1686', 0, 800]], [{ settlement_account: '1930', amount: 800 }])
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
   })
 

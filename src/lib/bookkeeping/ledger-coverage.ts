@@ -23,17 +23,22 @@
  * line booked from the settlement account's own rows, such as the
  * samlingsverifikat bulk_book_transactions posts with source_type 'manual'
  * from Stripe rows: the voucher names those rows in bank_booking_context, each
- * with the account it settles on. Counting it made each booked Stripe day
- * refuse every earlier day and the day's second verifikat. A voucher booked
- * from rows on another account (a payout on 1930 that also books the period's
- * sales on 1686) still counts on 1686. The context stays as posted
- * (guard_bank_booking_context), so a later link does not change what counts.
+ * with the account it settles on and its amount. Counting it made each booked
+ * Stripe day refuse every earlier day and the day's second verifikat. Its
+ * lines on an account are left out only when they move exactly the named
+ * rows' total there, the check bulk_book_transactions makes itself
+ * (BANK_BOOKING_SETTLEMENT_CHANGED): a manual voucher that names one row but
+ * books a period on the account (the API takes a context on any manual
+ * voucher), or a payout on 1930 that also books the period's sales on 1686,
+ * still counts. The context stays as posted (guard_bank_booking_context), so
+ * a later link does not change what counts.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { equalOre, sumOre } from '@/lib/money'
 
 /** The kind of voucher that says the books already hold a day. */
 export type LedgerCoverageSource = 'migrated_ledger' | 'manual_voucher'
@@ -75,16 +80,21 @@ export async function ledgerCoverage(
     entry_date: string
     voucher_series?: string | null
     voucher_number?: number | null
-    bank_booking_context?: Array<{ settlement_account?: string | null }> | null
+    bank_booking_context?: Array<{ settlement_account?: string | null; amount?: number | null }> | null
   }
   const [migratedThrough, handLines] = await Promise.all([
     fetchMigrationCoverageEnd(supabase, companyId),
     settlementAccounts.length === 0
       ? Promise.resolve([])
-      : fetchEntryLines<{ account_number: string; journal_entry: HandEntry }>({
+      : fetchEntryLines<{
+          account_number: string
+          debit_amount: number
+          credit_amount: number
+          journal_entry: HandEntry
+        }>({
           supabase,
           entryColumns: 'entry_date, voucher_series, voucher_number, bank_booking_context',
-          lineColumns: 'account_number',
+          lineColumns: 'account_number, debit_amount, credit_amount',
           filterEntries: (q: EntryLinesQuery) =>
             q
               .eq('company_id', companyId)
@@ -96,14 +106,29 @@ export async function ledgerCoverage(
         }),
   ])
 
+  // Each voucher's net movement on each settlement account.
+  const netKey = (entryId: string, account: string) => `${entryId}\u0000${account}`
+  const lineNets = new Map<string, number[]>()
+  for (const line of handLines) {
+    if (!line.journal_entry) continue
+    const k = netKey(line.journal_entry.id, line.account_number)
+    lineNets.set(k, [...(lineNets.get(k) ?? []), Number(line.debit_amount) - Number(line.credit_amount)])
+  }
+  // The voucher's lines on the account move exactly the rows it names there:
+  // a feed booking. A row without an amount never matches, so it counts.
+  const booksOwnRows = (entry: HandEntry, account: string): boolean => {
+    const rows = (entry.bank_booking_context ?? []).filter((row) => row.settlement_account === account)
+    if (rows.length === 0) return false
+    return equalOre(sumOre(rows.map((row) => Number(row.amount))), sumOre(lineNets.get(netKey(entry.id, account)) ?? []))
+  }
+
   let latest: LedgerCoverage | null =
     migratedThrough && migratedThrough >= fromDay ? { through: migratedThrough, source: 'migrated_ledger' } : null
   for (const line of handLines) {
     const entry = line.journal_entry
     const day = entry?.entry_date
     if (!day) continue
-    // The line books the voucher's own rows on this account: a feed booking.
-    if (entry.bank_booking_context?.some((row) => row.settlement_account === line.account_number)) continue
+    if (booksOwnRows(entry, line.account_number)) continue
     if (latest === null || day > latest.through || (day === latest.through && latest.source === 'migrated_ledger')) {
       latest = {
         through: day,

@@ -13,7 +13,8 @@
  * reads it through a real supabase-js client signed in as the company's
  * owner, with the PostgREST hop played by the postgrest-over-pg.ts shim. A
  * voucher a person entered by hand still covers its days, and so does a
- * voucher booked from a payout row on 1930 that also books the sales on 1686.
+ * voucher booked from a payout row on 1930 that also books the sales on 1686,
+ * and a manual voucher that names one Stripe row but books more on 1686.
  */
 import { describe, expect, it } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -180,6 +181,48 @@ describe('ledger coverage: the feed\'s own samlingsverifikat', () => {
         covered_by: 'manual_voucher',
         covering_voucher: { journal_entry_id: payoutEntry },
         transaction_ids: [sale.id],
+      },
+    ])
+  })
+
+  it('still counts a manual voucher that names one row but books the period on 1686', async () => {
+    const books = await stripeBooks()
+    const { client, unsupported } = ownerClient(books.userId)
+
+    // A samlingsverifikat for 1-5 June entered through a door that takes a
+    // bank_booking_context on a manual voucher (the v1 API), naming one sale.
+    const named = await feedRow(books, 125, '2026-06-05')
+    const handEntered = await insertPostedJournalEntry({
+      userId: books.userId,
+      companyId: books.companyId,
+      fiscalPeriodId: books.fiscalPeriodId,
+      entryDate: '2026-06-05',
+      voucherNumber: 901,
+      bankBookingContext: [{
+        transaction_id: named.id,
+        cash_account_id: books.stripe,
+        settlement_account: '1686',
+        date: named.date,
+        amount: 125,
+        currency: 'SEK',
+      }],
+      lines: [
+        { accountNumber: '1686', debitAmount: 500, creditAmount: 0 },
+        { accountNumber: '3001', debitAmount: 0, creditAmount: 400 },
+        { accountNumber: '2611', debitAmount: 0, creditAmount: 100 },
+      ],
+    })
+
+    const early = await feedRow(books, 250, '2026-06-03')
+    const covered = await coveredFeedRows(client, books.companyId, [early], () => '1686')
+    expect(unsupported).toEqual([])
+    expect(covered).toEqual([
+      {
+        settlement_account: '1686',
+        covered_through: '2026-06-05',
+        covered_by: 'manual_voucher',
+        covering_voucher: { journal_entry_id: handEntered, voucher_label: 'A901' },
+        transaction_ids: [early.id],
       },
     ])
   })
