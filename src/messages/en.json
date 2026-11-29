@@ -2318,6 +2318,7 @@
     "inbox_address_copied": "Address copied",
     "inbox_address_copy_failed": "The address was not copied. Select it and copy it manually: {address}",
     "viewer_disabled_tooltip": "You only have viewer access in this company",
+    "tab_outstanding": "Outstanding",
     "tab_all": "All",
     "tab_registered": "Registered",
     "tab_approved": "Approved",
@@ -2327,6 +2328,8 @@
     "empty_title": "No invoices",
     "empty_description_all": "Register supplier invoices to keep track of purchases and payments.",
     "empty_description_category": "No invoices in this category.",
+    "empty_outstanding_title": "No invoices to handle.",
+    "empty_outstanding_other_years": "{count, plural, one {# invoice to handle is dated outside the selected fiscal year.} other {# invoices to handle are dated outside the selected fiscal year.}}",
     "th_supplier": "Supplier",
     "th_invoice_number": "Invoice no.",
     "number_missing": "Missing",
@@ -2377,7 +2380,10 @@
     "bank_entered_label": "In bank",
     "bank_entered_aria": "Mark as entered at the bank",
     "bank_entered_failed_title": "Could not save the mark",
-    "no_search_results_description": "No supplier invoices match \"{term}\"."
+    "no_search_results_description": "No supplier invoices match \"{term}\".",
+    "search_hidden_hits_settled": "{count, plural, one {# match among paid, credited and reversed invoices.} other {# matches among paid, credited and reversed invoices.}}",
+    "search_hidden_hits": "{count, plural, one {# match among other invoices.} other {# matches among other invoices.}}",
+    "show_all": "Show all"
   },
   "supplier_payment_files": {
     "excluded_reason_payee_unconfirmed": "the invoice states new bank details nobody has approved (review them under Att göra)",
