@@ -14,6 +14,8 @@ import { Switch } from '@/components/ui/switch'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
+import { DoneChip } from '@/components/ui/done-chip'
+import { RollingCount } from '@/components/ui/rolling-count'
 import { useToast } from '@/components/ui/use-toast'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
 import { MAIL_SETTINGS_HREF, summarizeMailboxes } from '@/components/extensions/general/mail-connections'
@@ -21,16 +23,16 @@ import { RequestGmailAccessButton } from '@/components/extensions/general/Reques
 import { useMailConnections } from '@/components/extensions/general/use-mail-connections'
 import type { ConnectionSummary } from '@/lib/digital-mailboxes/connections'
 import { phoneToE164 } from '@/lib/digital-mailboxes/identifiers'
-import type { DigitalMailboxAvailability } from '@/lib/digital-mailboxes/providers'
 import type { SyncResult } from '@/lib/digital-mailboxes/receive'
 import type { DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { digitalMailboxRowView, type DigitalMailboxRowView, type DigitalMailboxSending } from '@/lib/inkorg/digital-mailbox-row'
-import { billoLeftOutForKivra, mailboxEntries, type MailboxDoor } from '@/lib/inkorg/mailboxes'
+import { billoLeftOutForKivra, mailboxEntries, type DigitalMailboxAnswer, type MailboxDoor } from '@/lib/inkorg/mailboxes'
 import { formatDateTime } from '@/lib/utils'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { DoorMark } from './door-icon'
+import { useKivraActivation, type KivraActivationEvent, type KivraAsk, type KivraMoment } from './use-kivra-activation'
 
 type AddressState =
   | { status: 'loading' }
@@ -75,6 +77,7 @@ export function MailboxList({
   connectVariant,
   connectLabel,
   oneDigitalMailbox = false,
+  onKivraActivation,
 }: {
   doors?: readonly MailboxDoor[]
   /** Leaves out the sending line of Kivra and Billo: the list is only about what comes in. */
@@ -85,6 +88,8 @@ export function MailboxList({
   connectLabel?: string
   /** Kivra and Billo are offered as one choice: Billo is left out for a company Kivra already has (billoLeftOutForKivra). */
   oneDigitalMailbox?: boolean
+  /** Follows Kivra's activation, for a page that draws its own stage around the list. */
+  onKivraActivation?: (event: KivraActivationEvent) => void
 } = {}) {
   const t = useTranslations('inkorg')
   const digital = useDigitalMailboxes(true, { companyMailbox: true })
@@ -93,12 +98,7 @@ export function MailboxList({
   const receives = (provider: DigitalMailboxProviderId) =>
     digital.state.status !== 'ready' || digital.state.providers[provider].available.receive
   const kivraCompanyMailbox = digital.state.status === 'ready' ? (digital.state.providers.kivra.company_mailbox ?? null) : null
-  const billoLeftOut = oneDigitalMailbox && billoLeftOutForKivra({
-    read: digital.state.status,
-    kivraCompanyMailbox,
-    kivraConnected: digital.state.status === 'ready' && digital.state.providers.kivra.connection !== null,
-    billoConnected: digital.state.status === 'ready' && digital.state.providers.billo.connection !== null,
-  })
+  const billoLeftOut = oneDigitalMailbox && billoLeftOutForKivra(digital.state)
   const entries = mailboxEntries(
     {
       whatsapp: ENABLED_EXTENSION_IDS.has('whatsapp-inbox'),
@@ -125,7 +125,7 @@ export function MailboxList({
         ) : entry.door === 'mailbox' ? (
           <GmailRow key={entry.door} />
         ) : entry.door === 'kivra' ? (
-          <KivraRow key={entry.door} {...digital.rowProps('kivra')} receiveOnly={receiveOnly} connectVariant={connectVariant} connectLabel={connectLabel} />
+          <KivraRow key={entry.door} {...digital.rowProps('kivra')} receiveOnly={receiveOnly} connectVariant={connectVariant} connectLabel={connectLabel} onActivation={onKivraActivation} />
         ) : entry.door === 'billo' ? (
           <BilloRow key={entry.door} {...digital.rowProps('billo')} receiveOnly={receiveOnly} connectVariant={connectVariant} connectLabel={connectLabel} />
         ) : (
@@ -414,12 +414,7 @@ function GmailRow() {
 // Kivra and Billo: the company's digital mailbox, connected in the row
 // ---------------------------------------------------------------------------
 
-interface DigitalProviderAnswer {
-  available: DigitalMailboxAvailability
-  connection: ConnectionSummary | null
-  /** Kivra, while it is not connected for receiving: whether the company already has a company mailbox there. */
-  company_mailbox?: 'has' | 'none' | 'unknown'
-}
+type DigitalProviderAnswer = DigitalMailboxAnswer
 
 type DigitalState =
   | { status: 'loading' }
@@ -575,12 +570,8 @@ function useDigitalMailboxActions(provider: DigitalMailboxProviderId, { onConnec
   const [busy, setBusy] = useState<DigitalBusy>(null)
   const name = t(`mailbox_${provider}_name`)
 
-  /**
-   * "Hämta nu", and Kivra's "Kontrollera" (`checking`): the sync route first
-   * asks Kivra whether a waiting connection was activated. Not yet is no
-   * failure: the row keeps waiting.
-   */
-  async function sync(checking: boolean): Promise<void> {
+  /** "Hämta nu": one run of the mailbox. A waiting Kivra row asks with "Kolla igen" instead (KivraRow). */
+  async function sync(): Promise<void> {
     setBusy('sync')
     const answer = await mailboxRequest<SyncResult>(`${provider}/sync`, 'POST', locale)
     setBusy(null)
@@ -588,13 +579,7 @@ function useDigitalMailboxActions(provider: DigitalMailboxProviderId, { onConnec
       const filed = t('digital_sync_done', { count: answer.data.filed })
       // What one run did not file (more waiting, or a document that failed) follows with the cron.
       const rest = answer.data.more || answer.data.failed > 0 ? t('digital_sync_more') : null
-      toast(
-        checking
-          ? { title: t('kivra_activated'), description: rest ? `${filed} ${rest}` : filed }
-          : { title: filed, description: rest ?? undefined },
-      )
-    } else if (checking && answer.code === 'DIGITAL_MAILBOX_NOT_CONNECTED') {
-      toast({ title: t('kivra_not_active_yet') })
+      toast({ title: filed, description: rest ?? undefined })
     } else {
       toast({ title: t('digital_sync_failed'), description: answer.message, variant: 'destructive' })
     }
@@ -654,6 +639,31 @@ function DigitalPlaceholderRow({
   const t = useTranslations('inkorg')
   if (status === 'loading') return <Row door={door} status={<Skeleton className="mt-1 h-4 w-48 rounded-sm" />} />
   return <Row door={door} status={<AttnLine>{t('digital_load_failed')}</AttnLine>} />
+}
+
+/**
+ * The line under the confirmation chip while Kivra's mailbox is read for the
+ * first time, then what it brought: the count rolls up from zero (the
+ * rolling counter), or one sentence when nothing was waiting.
+ */
+function KivraMomentLine({ moment }: { moment: KivraMoment }) {
+  const t = useTranslations('inkorg')
+  const filed = moment.phase === 'fetched' ? moment.filed : 0
+  // Rendered at zero first, so the digits roll to the count on the next frame.
+  const [shown, setShown] = useState(0)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setShown(filed))
+    return () => cancelAnimationFrame(frame)
+  }, [filed])
+  if (moment.phase === 'fetching') return <>{t('kivra_moment_fetching')}</>
+  if (moment.filed === 0) return <>{t(moment.more ? 'kivra_moment_later' : 'kivra_moment_none')}</>
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-1 animate-rise">
+      <RollingCount value={shown} className="font-medium text-foreground" />
+      <span>{t('kivra_moment_fetched', { count: moment.filed })}</span>
+      {moment.more ? <span>{t('digital_sync_more')}</span> : null}
+    </span>
+  )
 }
 
 /** The state of a mailbox that is read or waits, in one line. */
@@ -753,16 +763,37 @@ function DigitalRowMenu({ provider, onDisconnect }: { provider: DigitalMailboxPr
 /**
  * Kivra: the company activates Accounted at Kivra (the onboarding page opens
  * in a new tab); the row waits until Kivra confirms, by its webhook, the
- * cron's lookup or "Kontrollera", and then reads the mailbox.
+ * cron's lookup or "Kolla igen", and then reads the mailbox. While the
+ * activation page is open the row watches by itself (use-kivra-activation),
+ * and when Kivra confirms it plays the connect moment: the confirmation
+ * chip, then the documents the first run filed, rolling in.
  */
-export function KivraRow({ slot, onConnection, reload, Row = DialogDigitalRow, connectVariant, connectLabel, receiveOnly = false }: DigitalRowProps) {
+export function KivraRow({
+  slot,
+  onConnection,
+  reload,
+  Row = DialogDigitalRow,
+  connectVariant,
+  connectLabel,
+  receiveOnly = false,
+  onActivation,
+}: DigitalRowProps & {
+  /** Follows the activation, for a page that draws its own stage around the row (the onboarding step). */
+  onActivation?: (event: KivraActivationEvent) => void
+}) {
   const actions = useDigitalMailboxActions('kivra', { onConnection, reload })
-  const { t, busy } = actions
+  const { t, busy, locale } = actions
   // Kivra's activation page from the last connect answer, reopened without another round trip.
   const [onboardingUrl, setOnboardingUrl] = useState<string | null>(null)
+  const view = slot.status === 'ready' ? digitalMailboxRowView(slot.answer.available, slot.answer.connection) : null
+  const ask = useCallback<KivraAsk>(async () => {
+    const answer = await mailboxRequest<SyncResult>('kivra/sync', 'POST', locale)
+    if (answer.ok) return { ok: true, result: answer.data }
+    return { ok: false, waiting: answer.code === 'DIGITAL_MAILBOX_NOT_CONNECTED', message: answer.message }
+  }, [locale])
+  const activation = useKivraActivation({ receive: view?.receive ?? null, reload, ask, onEvent: onActivation })
 
-  if (slot.status !== 'ready') return <DigitalPlaceholderRow door="kivra" status={slot.status} Row={Row} />
-  const view = digitalMailboxRowView(slot.answer.available, slot.answer.connection)
+  if (slot.status !== 'ready' || !view) return <DigitalPlaceholderRow door="kivra" status={slot.status === 'ready' ? 'loading' : slot.status} Row={Row} />
   const status = <DigitalStatus provider="kivra" view={view} />
   const notes = hasDigitalNotes(view) ? <DigitalNotes provider="kivra" view={view} /> : undefined
 
@@ -785,17 +816,38 @@ export function KivraRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
       return
     }
     onConnection(answer.data.connection)
+    // Already active at Kivra: nothing to open, the moment plays at once.
+    if (answer.data.connection.receive_state === 'active') {
+      tab?.close()
+      void activation.celebrate()
+      return
+    }
     const url = httpsUrl(answer.data.onboarding_url)
     setOnboardingUrl(url)
-    // Already active at Kivra: nothing to open. A blocked tab leaves the row
-    // waiting with "Öppna Kivra", which opens the page from a click of its own.
-    if (url && tab) tab.location.href = url
-    else tab?.close()
+    // A blocked tab leaves the row waiting with "Öppna Kivra", which opens
+    // the page from a click of its own.
+    if (url && tab) {
+      tab.location.href = url
+      activation.arm()
+    } else tab?.close()
   }
 
   function openKivra() {
-    if (onboardingUrl) window.open(onboardingUrl, '_blank', 'noopener,noreferrer')
-    else void connect()
+    if (onboardingUrl) {
+      window.open(onboardingUrl, '_blank', 'noopener,noreferrer')
+      activation.arm()
+    } else void connect()
+  }
+
+  /** "Kolla igen": one question to Kivra; a confirmation plays the moment instead of a toast. */
+  async function check() {
+    actions.setBusy('sync')
+    const outcome = await activation.askNow()
+    actions.setBusy(null)
+    if (outcome.status === 'waiting') actions.toast({ title: t('kivra_not_active_yet') })
+    else if (outcome.status === 'failed') {
+      actions.toast({ title: t('digital_sync_failed'), description: outcome.message ?? undefined, variant: 'destructive' })
+    }
   }
 
   const companyMailboxLine =
@@ -814,6 +866,13 @@ export function KivraRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
     />
   ) : undefined
 
+  if (activation.moment) {
+    return (
+      <Row door="kivra" status={<KivraMomentLine moment={activation.moment} />} connected extra={sending}>
+        <DoneChip>{t('kivra_activated')}</DoneChip>
+      </Row>
+    )
+  }
   if (view.receive === 'off') {
     return (
       <Row door="kivra" status={companyMailboxLine} extra={sending}>
@@ -825,11 +884,11 @@ export function KivraRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
   }
   if (view.receive === 'pending') {
     return (
-      <Row door="kivra" status={status} notes={notes} extra={sending}>
+      <Row door="kivra" status={activation.watching ? t('kivra_watching') : status} notes={notes} extra={sending}>
         <Button variant="outline" loading={busy === 'connect'} onClick={openKivra}>
           {t('kivra_open')}
         </Button>
-        <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync(true)}>
+        <Button variant="outline" loading={busy === 'sync'} onClick={() => void check()}>
           {t('kivra_check')}
         </Button>
       </Row>
@@ -837,7 +896,7 @@ export function KivraRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
   }
   return (
     <Row door="kivra" status={status} connected notes={notes} extra={sending}>
-      <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync(false)}>
+      <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync()}>
         {t('digital_fetch_now')}
       </Button>
       <DigitalRowMenu provider="kivra" onDisconnect={() => void actions.disconnect()} />
@@ -894,7 +953,7 @@ export function BilloRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
       extra={sending}
     >
       {view.receive === 'active' && (
-        <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync(false)}>
+        <Button variant="outline" loading={busy === 'sync'} onClick={() => void actions.sync()}>
           {t('digital_fetch_now')}
         </Button>
       )}

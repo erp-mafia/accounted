@@ -27,6 +27,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   correctJournalEntryMetadata,
   getJournalEntryRattelseLog,
+  rattelseMovedDate,
   redateJournalEntry,
   strikeJournalEntryLines,
 } from '@/lib/core/bookkeeping/journal-entry-corrections'
@@ -41,6 +42,7 @@ import {
   clearNoDocumentRequired,
   setNoDocumentRequired,
 } from '@/lib/bookkeeping/no-doc-required'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import type { JournalEntry } from '@/types'
 import { defineOperation } from './types'
 
@@ -77,6 +79,7 @@ export const journalEntriesCorrectMetadata = defineOperation({
       'A new date outside the entry\'s own fiscal period answers 409 JOURNAL_RATTELSE_REFUSED: use /redate for a cross-period move.',
       'Storno entries are never corrected; opening-balance, year-end and VAT-settlement entries keep their date (409 JOURNAL_RATTELSE_REFUSED).',
       'Values equal to the current ones succeed with changed=false and write no log row.',
+      "A new date on a booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Its description alone is still corrected here, and the date once another entry of the run lies in a locked or closed period, or on or before the company lock date.",
     ],
     example: {
       request: { description: 'Hyra lokal september 2026' },
@@ -119,6 +122,7 @@ export const journalEntriesCorrectMetadata = defineOperation({
   errorCodes: [
     'JOURNAL_ENTRY_NOT_FOUND',
     'CANNOT_CORRECT_NON_POSTED',
+    'SALARY_RUN_CORRECTION_OWN_FLOW',
     'JOURNAL_RATTELSE_REFUSED',
     'JOURNAL_RATTELSE_PERIOD_LOCKED',
     'JOURNAL_RATTELSE_FAILED',
@@ -140,6 +144,11 @@ export const journalEntriesCorrectMetadata = defineOperation({
     const outcome = await correctJournalEntryMetadata(ctx, journal_entry_id, { description, entry_date }, { dryRun })
     if (!outcome.ok || outcome.dryRun) return outcome
     const d = outcome.data
+    // A date moved onto a bank row's: the verifikat meets the open row it now
+    // books (lib/reconciliation/voucher-bank-link.ts).
+    if (rattelseMovedDate(d)) {
+      await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, journal_entry_id, ctx.log)
+    }
     return {
       ...outcome,
       data: {
@@ -179,6 +188,7 @@ export const journalEntriesStrikeLines = defineOperation({
       'A line in a foreign currency needs currency (three letters), amount_in_currency and exchange_rate, both above zero; a line with no currency, or SEK, is kronor and stores neither. Striking a foreign-currency line needs currency on every added line (its code, or SEK to put it in kronor): 409 JOURNAL_RATTELSE_REFUSED otherwise.',
       'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run flags bank_anchor_check; the commit is authoritative.',
       'Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.',
+      "A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.",
     ],
     example: {
       request: {
@@ -224,6 +234,7 @@ export const journalEntriesStrikeLines = defineOperation({
     'ACCOUNTS_NOT_IN_CHART',
     'MEANINGLESS_CORRECTION',
     'IMPORT_VAT_WITHOUT_BASE',
+    'SALARY_RUN_CORRECTION_OWN_FLOW',
     'JOURNAL_RATTELSE_REFUSED',
     'JOURNAL_RATTELSE_PERIOD_LOCKED',
     'JOURNAL_RATTELSE_FAILED',
@@ -261,6 +272,10 @@ export const journalEntriesStrikeLines = defineOperation({
       { dryRun },
     )
     if (!outcome.ok || outcome.dryRun) return outcome
+    // The verifikat as the rättelse left it meets an open bank row it books,
+    // as a posting does: a line added on a bank account books one from now on
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, journal_entry_id, ctx.log)
     const d = outcome.data
     return {
       ...outcome,
@@ -371,6 +386,9 @@ export const journalEntriesRedate = defineOperation({
     })
     if (!outcome.ok || outcome.dryRun) return outcome
     const { reversal, corrected } = outcome.data
+    // The verifikat posted on its new date meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, corrected.id, ctx.log)
     return {
       ...outcome,
       data: {
@@ -573,7 +591,7 @@ export const journalEntriesCancelDraft = defineOperation({
       'Only status draft can be cancelled: a posted entry answers CANNOT_CANCEL_NON_DRAFT with details.currentStatus.',
       'A draft in a locked or closed period, or behind the company lock date, answers PERIOD_LOCKED: the lock is the user\'s decision, never lift it to make a cancel fit.',
       'A draft that is already cancelled is not staged again (JOURNAL_ENTRY_ALREADY_CANCELLED): nothing is left to do.',
-      'A draft that holds underlag is refused with DRAFT_HAS_DOCUMENTS (details.documents lists them): a cancelled draft\'s documents can never be moved to another verifikat, so it must be booked instead.',
+      'A draft that holds underlag is refused with DRAFT_HAS_DOCUMENTS (details.documents lists them): a cancelled draft\'s documents can never be moved to another verifikat. The user deletes the draft in Accounted instead (Bokföring › the verifikat › Fler alternativ › Radera utkast), which keeps the documents so they can be linked to another verifikat, or books it.',
     ],
     example: {
       request: { journal_entry_id: '0e9c…' },

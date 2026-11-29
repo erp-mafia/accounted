@@ -210,6 +210,9 @@ export const SCOPE_DOORS: Readonly<Record<ApiKeyScope, DoorSpec | null>> = Objec
   // The liquidity forecast's rows: planning data no verifikat reads, written
   // directly over v1 and MCP, never staged (decision 2026-10-28).
   'forecast:write': BOOK_HOUSE,
+  // The accounting firm's recurring tasks for a client: its planning, never
+  // bookkeeping, written directly over v1 and MCP (#4166).
+  'tasks:write': BOOK_HOUSE,
 })
 
 export function isApiKeyScope(value: string | null | undefined): value is ApiKeyScope {
@@ -305,8 +308,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'employees.worked-days.delete': PAYROLL_RECORD,
   // Filings and moms.
   'agi-filings.mark': TAX,
-  // A tick on a reminder changes no books, like the dashboard's /api/deadlines.
+  // A tick on a reminder, or its removal, changes no books, like the
+  // dashboard's /api/deadlines.
   'deadlines.complete': BOOK_HOUSE,
+  'deadlines.delete': BOOK_HOUSE,
   'vat-filings.mark': TAX,
   'vat-filings.unmark': TAX,
   'vat-check-reviews.mark': TAX_RECORD,

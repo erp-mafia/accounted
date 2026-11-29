@@ -184,4 +184,47 @@ describe('gnubok_categorize_transaction: account_override', () => {
     const payload = (insertArgs as unknown[])[0] as { params?: { account_override?: string | null } }
     expect(payload.params?.account_override).toBe('4020')
   })
+
+  // An own transfer booked from the SEK row onto another cash account's ledger
+  // (the production shape, 2026-11): on a USD account the line is kronor
+  // only, so the account cannot be reconciled in USD until its own row is
+  // linked. guardCounterLegs reads the cash accounts already; nothing else is read.
+  async function stageTransfer(ledger: string, currency: string, amount: number) {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: coreTxRow({ amount, amount_sek: amount, description: 'Overforing' }) }) // core: transactions
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueue({ data: settingsRow }) // core: company_settings
+    enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: { account_number: ledger, account_class: 1, is_active: true } }) // override chart hit
+    enqueue({ data: [{ id: 'cash-other', ledger_account: ledger, currency, enabled: true, bank_connection_id: null }] }) // guardCounterLegs: the topology
+    enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
+    enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
+    enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
+    enqueue({ data: { id: 'op-transfer' } }) // pending_operations insert
+
+    const result = (await categorize.execute(
+      { transaction_id: TX_ID, category: 'income_other', vat_treatment: 'exempt', account_override: ledger },
+      'company-1',
+      'user-1',
+      supabase as never,
+      { type: 'api_key' },
+    )) as { staged: boolean; message: string; preview: Record<string, unknown> }
+    const insert = (findCall('pending_operations', 'insert') as unknown[])[0] as { preview_data?: { compliance_warning?: string } }
+    return { result, warning: insert.preview_data?.compliance_warning }
+  }
+
+  it('tells the approver and the agent to link the USD row when the override is a USD cash account', async () => {
+    const { result, warning } = await stageTransfer('1982', 'USD', 47250)
+    expect(result.staged).toBe(true)
+    expect(result.preview.credit_account).toBe('1982')
+    expect(warning).toMatch(/Konto 1982 förs i USD, men raden på kontot bokförs bara i kronor/)
+    expect(result.message).toMatch(/WARNING: .*Koppla kontots egen transaktion i USD till verifikatet/)
+  })
+
+  it('says nothing when the override is a SEK cash account', async () => {
+    const { result, warning } = await stageTransfer('1931', 'SEK', 1000)
+    expect(result.staged).toBe(true)
+    expect(warning).toBeUndefined()
+    expect(result.message).not.toMatch(/WARNING/)
+  })
 })

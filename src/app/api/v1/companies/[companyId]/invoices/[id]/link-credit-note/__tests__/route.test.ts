@@ -131,6 +131,31 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/link-credit-note', () =
     })
   })
 
+  it('returns 400 VALIDATION_ERROR for a journal_entry_id that is not a UUID', async () => {
+    const res = await linkCreditNote(makeRequest({ body: { credit_note_id: CREDIT_ID, journal_entry_id: 'C7' } }), params)
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(mockLink).not.toHaveBeenCalled()
+  })
+
+  it('hands a named verifikat to the service and answers it as the credit note\'s', async () => {
+    const VOUCHER_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    mockLink.mockResolvedValue({
+      ok: true,
+      dryRun: false,
+      ...PAIR,
+      openAmount: 0,
+      journalEntry: { id: VOUCHER_ID, entryDate: '2026-02-10', voucher: 'C7' },
+    })
+
+    const res = await linkCreditNote(makeRequest({ body: { credit_note_id: CREDIT_ID, journal_entry_id: VOUCHER_ID } }), params)
+
+    expect(res.status).toBe(200)
+    expect(mockLink.mock.calls[0][0]).toMatchObject({ journalEntryId: VOUCHER_ID })
+    expect((await res.json()).data.journal_entry_id).toBe(VOUCHER_ID)
+  })
+
   it('previews on ?dry_run=true through the service\'s own dry run', async () => {
     mockLink.mockResolvedValue({
       ok: true,
@@ -151,6 +176,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/link-credit-note', () =
 
   it.each([
     ['INVOICE_CREDIT_LINK_BOOKING_REQUIRED', 409, { reason: 'accrual_method' }],
+    ['INVOICE_CREDIT_LINK_VOUCHER_UNSUITABLE', 409, { reason: 'not_a_refund' }],
     ['INVOICE_CREDIT_LINK_AMOUNT_MISMATCH', 400, { reason: 'partial_credit', credit_amount: 5000, open_amount: 12500 }],
     ['INVOICE_CREDIT_LINK_CUSTOMER_MISMATCH', 400, undefined],
     ['INVOICE_CREDIT_LINK_CURRENCY_MISMATCH', 400, { reason: 'currency' }],

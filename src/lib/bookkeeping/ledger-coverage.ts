@@ -19,7 +19,14 @@
  *   booking.
  * A voucher the booking of a feed row created (bank_transaction), an invoice
  * payment or a single booked order is one movement, not the period, and is
- * left out: it would floor a backfill on one sale.
+ * left out: it would floor a backfill on one sale. So is a samlingsverifikat
+ * bulk book created over bank or feed rows: it is source_type 'manual', but
+ * it books exactly the rows its bank_booking_context names, which the feed's
+ * external_id dedup already sees. Counted, it refused the next row of its own
+ * day and every earlier day, so a second samlingsverifikat for one day, or
+ * days booked out of date order, never passed. bank_booking_context is fixed
+ * when the voucher is made (guard_bank_booking_context), so a feed row linked
+ * to a hand-entered voucher later leaves it '[]' and counted.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -76,6 +83,8 @@ export async function ledgerCoverage(
               .eq('company_id', companyId)
               .eq('status', 'posted')
               .eq('source_type', 'manual')
+              // Written by hand, not made to book bank or feed rows.
+              .eq('bank_booking_context', '[]')
               .gte('entry_date', fromDay),
           filterLines: (q: EntryLinesQuery) => q.in('account_number', [...settlementAccounts]),
           attachEntriesAs: 'journal_entry',

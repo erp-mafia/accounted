@@ -1020,7 +1020,9 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // real generator's lines, which reads the fiscal period and writes nothing.
   gnubok_book_invoice: { rows: DEFERRED_BOOKING_ROWS },
   gnubok_bulk_book_invoices: { rows: DEFERRED_BOOKING_ROWS },
-  gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS },
+  // No registration verifikat booked from the supplier invoice stands
+  // (lib/supplier-invoices/standing-registration.ts), so it is still to book.
+  gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS, empty: ['journal_entries'] },
   // Revoke a service account: the caller owns the company and sponsors a live
   // account with one live key; the preview reads them and writes nothing.
   gnubok_revoke_service_account: {
@@ -1070,7 +1072,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Delete: an unbooked, unpaid invoice with nothing hanging off it.
   gnubok_delete_supplier_invoice: {
     rows: { supplier_invoices: { status: 'registered', registration_journal_entry_id: null, is_credit_note: false } },
-    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items'],
+    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items', 'payment_match_log'],
   },
   // Uncredit: a credited original whose live credit note has a posted
   // verifikat in an open, unlocked 2026; the preview never calls reverseEntry.
@@ -1194,6 +1196,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { deadline_id: SOME_UUID, is_completed: true },
     rows: {
       deadlines: { title: 'Skicka underlag till revisorn', due_date: '2026-11-20', is_completed: false, completed_at: null, status: 'upcoming', dismissed_at: null },
+    },
+  },
+  // A generated preliminary-tax deadline for a month before the first
+  // debitering, taken off the list (dismissed, since it is generated).
+  gnubok_delete_deadline: {
+    args: { deadline_id: SOME_UUID },
+    rows: {
+      deadlines: { title: 'Betala preliminärskatt december 2026', due_date: '2026-12-14', source: 'system', is_completed: false, tax_deadline_type: 'f_skatt', tax_period: '2026-12', dismissed_at: null },
     },
   },
   // Utlägg (expense claims): an aktiebolag owner's open claim on 2893, nothing

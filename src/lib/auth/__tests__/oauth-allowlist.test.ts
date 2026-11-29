@@ -37,6 +37,11 @@ describe('isBuiltInRedirectUri', () => {
     ['https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1-x?next=x', false],
     ['https://oauth-redirect.googleusercontent.com/user_bound_custom-mcp-1-x', false],
     ['https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-1-x', false],
+    // Google's newer opaque id is admitted; the twins Gemini registers beside
+    // it (/a/, the -test host) never are, so /authorize refuses them.
+    ['https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4815162342c0ffee15deadbe', true],
+    ['https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-4815162342c0ffee15deadbe', false],
+    ['https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-4815162342c0ffee15deadbe', false],
     ['https://oauth-redirect.googleusercontent.com.evil.com/r/user_bound_custom-mcp-1-x', false],
     ['https://evil.googleusercontent.com/r/user_bound_custom-mcp-1-x', false],
     ['http://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1-x', false],
@@ -540,6 +545,19 @@ describe('lookupCompanyRole', () => {
     const result = await lookupCompanyRole(fakeClient(DB, 'company_members'), 'user-1', 'company-1')
     expect(result.role).toBeNull()
     expect(result.error).toBe('db down')
+  })
+})
+
+describe('builtInCallbackNeedsNavigationPage', () => {
+  it("holds for Gemini's admitted callback only, not for its twins or another client", async () => {
+    const { builtInCallbackNeedsNavigationPage } = await import('../oauth-allowlist')
+    const id = 'user_bound_custom-mcp-1234567890-app_accounted_se'
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect.googleusercontent.com/r/${id}`)).toBe(true)
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect.googleusercontent.com/a/${id}`)).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect-test.googleusercontent.com/r/${id}`)).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://oauth-redirect.googleusercontent.com/r/some-project')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://claude.ai/api/mcp/auth_callback')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://www.cursor.com/agents/mcp/oauth/callback')).toBe(false)
   })
 })
 

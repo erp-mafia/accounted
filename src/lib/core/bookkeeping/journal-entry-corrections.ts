@@ -43,6 +43,7 @@ import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
+import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
 import {
   AccountsNotInChartError,
   CannotCorrectNonPostedError,
@@ -50,6 +51,7 @@ import {
   JournalEntryNotFoundError,
   MeaninglessCorrectionError,
   NoOpenPeriodForDateError,
+  SalaryRunCorrectionOwnFlowError,
   TargetPeriodClosedError,
   TargetPeriodLockedError,
   isBookkeepingError,
@@ -76,15 +78,18 @@ function voucherLabel(entry: { voucher_series?: string | null; voucher_number?: 
  * The RPCs report every rule violation as a plain RAISE EXCEPTION (P0001)
  * with a Swedish sentence, and the tenant guard as 42501. Map them to the
  * registry: the sentence rides along as messageSv so every door shows the
- * rule the database named.
+ * rule the database named. The one P0001 with a HINT of ours, a booked salary
+ * run's verifikat, answers as the error correctEntry throws for it.
  */
 function rpcFailure(
   ctx: OperationContext,
   rpc: string,
   entryId: string,
-  error: { code?: string; message?: string },
+  error: { code?: string; message?: string; hint?: string | null; details?: string | null },
 ): Failure {
   if (error.code === 'P0001') {
+    const salaryRun = salaryRunOwnFlowRefusal(error)
+    if (salaryRun) return { ok: false, code: salaryRun.code, error: salaryRun }
     const messageSv = getErrorMessage(error)
     // The RPC's own not-found (wrong company or no such entry): a 404, not a
     // refused rule, so an API caller can tell a typo from a legal refusal.
@@ -118,6 +123,7 @@ interface PostedEntryRow {
   description: string
   entry_date: string
   source_type: string
+  source_id: string | null
   fiscal_period_id: string
   voucher_series: string | null
   voucher_number: number | null
@@ -137,7 +143,7 @@ async function loadPostedEntry(
 ): Promise<{ ok: true; entry: PostedEntryRow } | Failure> {
   const { data, error } = await ctx.supabase
     .from('journal_entries')
-    .select('id, status, description, entry_date, source_type, fiscal_period_id, voucher_series, voucher_number')
+    .select('id, status, description, entry_date, source_type, source_id, fiscal_period_id, voucher_series, voucher_number')
     .eq('id', entryId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -260,6 +266,14 @@ export async function correctJournalEntryMetadata(
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 
+/**
+ * Whether a metadata rättelse moved the verifikat's date: the RPC answers
+ * changed with the old and the new values, or changed: false.
+ */
+export function rattelseMovedDate(data: Record<string, unknown>): boolean {
+  return data.changed === true && data.new_entry_date !== data.old_entry_date
+}
+
 async function previewMetadataCorrection(
   ctx: OperationContext,
   entryId: string,
@@ -289,6 +303,13 @@ async function previewMetadataCorrection(
       `Nytt datum måste ligga inom samma bokföringsperiod (${period.period_start} till ${period.period_end}). Använd "Flytta till annat datum" för att byta period.`,
       { period_start: period.period_start, period_end: period.period_end, use: 'POST /journal-entries/{id}/redate' },
     )
+  }
+
+  // A booked salary run's verifikat keeps its date, as correct_entry_metadata
+  // refuses it (migration 20261128170000); its text alone is corrected.
+  if (dateMoves) {
+    const salaryRun = await salaryRunRefusal(ctx, entry)
+    if (salaryRun) return salaryRun
   }
 
   const changed = newDescription !== entry.description || dateMoves
@@ -481,6 +502,9 @@ async function previewLineRattelse(
 
   const open = await loadOpenPeriod(ctx, entry, [entry.entry_date])
   if (!open.ok) return open
+
+  const salaryRun = await salaryRunRefusal(ctx, entry)
+  if (salaryRun) return salaryRun
 
   if (isOpeningBalance) {
     if (open.period.opening_balance_entry_id !== entry.id) {
@@ -679,6 +703,28 @@ async function previewLineRattelse(
         : {}),
       will: `strike ${struck.length} line(s) and add ${added.length} line(s) inside the same verifikat, logging the struck originals with who and when (BFL 5 kap 5 §); no new verifikat, no voucher number`,
     },
+  }
+}
+
+/**
+ * A booked salary run's verifikat, while Korrigera lönekörning can correct
+ * the run: refused by the rule correctEntry runs (own-correction-flow.ts), as
+ * correct_entry_lines_inline refuses it at commit (migration 20261128150000)
+ * and correct_entry_metadata a date change of it (20261128170000).
+ * Its own period is open here, so the rättelse is not moved. Asked for
+ * salary_payment only: an opening balance is corrected inline (its own flow
+ * uses this RPC), and the excluded types never reach here. Fails closed when
+ * the run cannot be read.
+ */
+async function salaryRunRefusal(ctx: OperationContext, entry: PostedEntryRow): Promise<Failure | null> {
+  if (entry.source_type !== 'salary_payment') return null
+  try {
+    await assertNoOwnCorrectionFlow(ctx.supabase, ctx.companyId, entry, { moved: false })
+    return null
+  } catch (err) {
+    if (err instanceof SalaryRunCorrectionOwnFlowError) return { ok: false, code: err.code, error: err }
+    ctx.log.error('failed to read the salary run for rättelse preview', toError(err), { entryId: entry.id })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
   }
 }
 

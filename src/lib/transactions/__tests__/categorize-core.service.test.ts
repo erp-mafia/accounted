@@ -10,14 +10,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, makeCategorizationTemplate, type TableMockResolver } from '@/tests/helpers'
 
-const { createTxJE, propagate, saveRule, intercept, lock, covered } = vi.hoisted(() => ({
+const { createTxJE, propagate, saveRule, intercept, lock, covered, linkOther } = vi.hoisted(() => ({
   createTxJE: vi.fn(),
   propagate: vi.fn(),
   saveRule: vi.fn(),
   intercept: vi.fn(),
   lock: vi.fn(),
   covered: vi.fn(),
+  linkOther: vi.fn(),
 }))
+
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({ linkOtherAccountRows: linkOther }))
 
 vi.mock('@/lib/bookkeeping/ledger-coverage', () => ({ ledgerCoverage: covered }))
 
@@ -97,6 +100,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   createTxJE.mockResolvedValue({ id: 'je-1', lines: [] })
   propagate.mockResolvedValue(undefined)
+  linkOther.mockResolvedValue({ linked: 0, suggested: 0 })
   saveRule.mockResolvedValue(undefined)
   intercept.mockResolvedValue(null)
   lock.mockResolvedValue({ locked: false })
@@ -333,6 +337,27 @@ describe('categorizeTransaction: after the booking', () => {
     expect(propagate).toHaveBeenCalledWith(supabase, COMPANY_ID, TX_ID, 'je-1')
   })
 
+  it("asks the bank matcher about the verifikat's other bank-fed accounts, the row's own left out", async () => {
+    const { supabase } = ledger()
+
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', COMPANY_ID, TX_ID, business, live)
+
+    expect(outcome.ok).toBe(true)
+    expect(linkOther).toHaveBeenCalledTimes(1)
+    expect(linkOther).toHaveBeenCalledWith(
+      supabase, COMPANY_ID, 'user-1', expect.objectContaining({ journalEntryId: 'je-1', lines: [] }), ['1930'], expect.anything(),
+    )
+  })
+
+  it('asks nothing for a booking that lost its write', async () => {
+    const { supabase } = ledger({ transactions: [{ data: row(), error: null }, { data: [], error: null }] })
+
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', COMPANY_ID, TX_ID, business, live)
+
+    expect(outcome).toMatchObject({ ok: false, code: 'TX_CATEGORIZE_RACE' })
+    expect(linkOther).not.toHaveBeenCalled()
+  })
+
   it('learns the merchant rule only from a booking that won its write', async () => {
     const won = await categorizeTransaction(ledger().supabase as never, 'user-1', COMPANY_ID, TX_ID, business, live)
     expect(won.ok).toBe(true)
@@ -373,15 +398,41 @@ describe('categorizeTransaction: after the booking', () => {
       expect.objectContaining({ id: TX_ID }),
       expect.objectContaining({ debit_account: '5410' }),
       'user_approved',
-      { bookedOnTemplateId: 'tmpl-1' },
+      // The company's registration rides along: a booking without moms
+      // corrects a rated template only for a VAT-registered company.
+      { bookedOnTemplateId: 'tmpl-1', vatRegistered: true },
     )
+  })
+
+  it('refuses to book a template whose moms is unknown as the template: its replay has no moms line for it', async () => {
+    const template = makeCategorizationTemplate({
+      id: 'tmpl-1',
+      company_id: COMPANY_ID,
+      debit_account: '5410',
+      credit_account: '1930',
+      vat_treatment: 'unknown',
+      vat_account: '2641',
+    })
+    const { supabase } = ledger({ categorization_templates: { data: template, error: null } })
+
+    const outcome = await categorizeTransaction(
+      supabase as never,
+      'user-1',
+      COMPANY_ID,
+      TX_ID,
+      { is_business: true, counterparty_template_id: 'tmpl-1' },
+      live,
+    )
+
+    expect(outcome).toMatchObject({ ok: false, code: 'TX_CATEGORIZE_TEMPLATE_VAT_UNKNOWN' })
+    expect(createTxJE).not.toHaveBeenCalled()
   })
 
   it('names no template to the learner for a category booking', async () => {
     const booked = await categorizeTransaction(ledger().supabase as never, 'user-1', COMPANY_ID, TX_ID, business, live)
 
     expect(booked.ok).toBe(true)
-    expect(vi.mocked(upsertCounterpartyTemplate).mock.calls[0]?.[5]).toEqual({ bookedOnTemplateId: undefined })
+    expect(vi.mocked(upsertCounterpartyTemplate).mock.calls[0]?.[5]).toEqual({ bookedOnTemplateId: undefined, vatRegistered: true })
   })
 })
 

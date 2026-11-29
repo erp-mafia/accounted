@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   getBranding: vi.fn(),
   createAuthCode: vi.fn<(...args: unknown[]) => string>(() => 'test-auth-code'),
   resolveBrandResultByHost: vi.fn(),
+  // Default: no partner client holds a secret, so no request is refused for
+  // its client_id; the confidential-client tests override it.
+  refuseForeignPartnerClientId: vi.fn(async (..._args: unknown[]): Promise<Response | null> => null),
   // Default: a single-company user, so the consent page renders no picker and
   // every pre-existing test keeps its shape. Multi-company tests override
   // with mockResolvedValue; clearAllMocks keeps this implementation.
@@ -58,6 +61,11 @@ vi.mock('@/lib/auth/oauth-allowlist', async (importOriginal) => {
 
 vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: (...args: unknown[]) => mocks.getActiveCompanyId(...args),
+}))
+
+vi.mock('@/lib/auth/oauth-client-auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/oauth-client-auth')>()),
+  refuseForeignPartnerClientId: (...args: unknown[]) => mocks.refuseForeignPartnerClientId(...args),
 }))
 
 vi.mock('@/lib/branding/service', () => ({
@@ -744,6 +752,74 @@ describe('client identity on the consent page', () => {
   })
 })
 
+describe('a partner client that holds a secret (confidential client)', () => {
+  const params = {
+    response_type: 'code',
+    redirect_uri: 'https://gateway.example.com/oauth/callback',
+    client_id: 'acme',
+    code_challenge: 'abc',
+    code_challenge_method: 'S256',
+    state: 'xyz',
+  }
+  const refusal = () =>
+    Response.json(
+      { error: 'invalid_request', error_description: 'client_id is not the client this redirect_uri belongs to' },
+      { status: 400 },
+    )
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key'
+    mocks.createClient.mockResolvedValue(buildSupabase({ id: 'user-1' }))
+    mocks.resolveRedirectUri.mockResolvedValue(PARTNER)
+    mocks.refuseForeignPartnerClientId.mockResolvedValue(null)
+    mocks.getActiveCompanyId.mockResolvedValue('company-1')
+    mocks.getBranding.mockReturnValue({ appName: 'Accounted' })
+  })
+
+  it('shows no consent for its callback under another client_id, and never redirects (RFC 6749 section 4.1.2.1)', async () => {
+    mocks.refuseForeignPartnerClientId.mockResolvedValueOnce(refusal())
+    const res = await GET(new Request(buildAuthorizeUrl({ ...params, client_id: 'b9f6a1e2-1111-4222-8333-944455556666' })))
+
+    expect(res.status).toBe(400)
+    expect(res.headers.get('location')).toBeNull()
+    expect((await res.json()).error).toBe('invalid_request')
+    expect(mocks.refuseForeignPartnerClientId).toHaveBeenCalledWith('acme', 'b9f6a1e2-1111-4222-8333-944455556666')
+  })
+
+  it('mints no code on a POST under another client_id', async () => {
+    mocks.refuseForeignPartnerClientId.mockResolvedValueOnce(refusal())
+    const res = await POST(
+      new Request(buildAuthorizeUrl({ ...params, client_id: 'other' }), { method: 'POST', body: consentForm('') }),
+    )
+
+    expect(res.status).toBe(400)
+    expect(mocks.createAuthCode).not.toHaveBeenCalled()
+  })
+
+  it('binds the code it issues to the partner client', async () => {
+    const res = await POST(new Request(buildAuthorizeUrl(params), { method: 'POST', body: consentForm('') }))
+
+    expect(res.status).toBe(303)
+    expect(mocks.refuseForeignPartnerClientId).toHaveBeenCalledWith('acme', 'acme')
+    expect(lastMintedPayload().partnerClientId).toBe('acme')
+  })
+
+  it('binds no partner and asks nothing for a built-in client', async () => {
+    mocks.resolveRedirectUri.mockResolvedValue(CLAUDE)
+    const res = await POST(
+      new Request(buildAuthorizeUrl({ ...params, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' }), {
+        method: 'POST',
+        body: consentForm(''),
+      }),
+    )
+
+    expect(res.status).toBe(303)
+    expect(mocks.refuseForeignPartnerClientId).not.toHaveBeenCalled()
+    expect(lastMintedPayload()).not.toHaveProperty('partnerClientId')
+  })
+})
+
 describe('scope defaults for DB-registered clients', () => {
   const params = {
     response_type: 'code',
@@ -1313,6 +1389,13 @@ describe('Gemini custom apps', () => {
     expect((await response.json()).error).toBe('invalid_scope')
   })
 
+  /** The URL a navigation page sends the browser to, read from its meta refresh. */
+  function refreshTarget(html: string): URL {
+    const content = html.match(/<meta http-equiv="refresh" content="0;url=([^"]+)">/)?.[1]
+    expect(content).toBeDefined()
+    return new URL(content!.replace(/&amp;/g, '&'))
+  }
+
   it('POST keeps the write scopes the user left ticked', async () => {
     const response = await POST(
       new Request(buildAuthorizeUrl(params), {
@@ -1320,11 +1403,46 @@ describe('Gemini custom apps', () => {
         body: consentForm('mcp offline_access', ['transactions:read', 'transactions:write']),
       }),
     )
-    expect(response.status).toBe(303)
-    const location = new URL(response.headers.get('location')!)
-    expect(location.origin).toBe('https://oauth-redirect.googleusercontent.com')
-    expect(location.searchParams.get('code')).toBe('test-auth-code')
+    const target = refreshTarget(await response.text())
+    expect(target.origin).toBe('https://oauth-redirect.googleusercontent.com')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
     expect(lastMintedPayload().scopes).toEqual(['transactions:read', 'transactions:write'])
+  })
+
+  // Google's relay forwards the callback to another Google origin before
+  // Gemini reads the code. Chromium checks a form post's CSP form-action on
+  // every redirect hop, so a 303 from the consent POST stops at that hop and
+  // the Allow button looks dead. A page that navigates on its own is not a
+  // form submission, so the hops after it are not checked.
+  it('POST answers with a page that navigates to the callback, not a redirect form-action would stop', async () => {
+    const response = await POST(
+      new Request(buildAuthorizeUrl(params), { method: 'POST', body: consentForm('mcp offline_access') }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('content-type')).toContain('text/html')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    const html = await response.text()
+    const target = refreshTarget(html)
+    expect(target.pathname).toBe('/r/user_bound_custom-mcp-1234567890-app_accounted_se')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
+    expect(target.searchParams.get('state')).toBe('xyz')
+    expect(target.searchParams.get('iss')).toBeTruthy()
+    // A link for a browser that does not follow the refresh.
+    expect(html).toContain(`href="${target.toString().replace(/&/g, '&amp;')}"`)
+  })
+
+  it('POST sends a denial to the callback through the same page', async () => {
+    const formData = consentForm('mcp offline_access')
+    formData.set('consent', 'deny')
+    const response = await POST(new Request(buildAuthorizeUrl(params), { method: 'POST', body: formData }))
+
+    expect(response.status).toBe(200)
+    const target = refreshTarget(await response.text())
+    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(target.searchParams.get('state')).toBe('xyz')
   })
 })
 

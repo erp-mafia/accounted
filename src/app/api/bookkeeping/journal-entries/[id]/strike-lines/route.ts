@@ -4,6 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { StrikeLinesSchema } from '@/lib/api/schemas'
 import { strikeJournalEntryLines } from '@/lib/core/bookkeeping/journal-entry-corrections'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 
 /**
  * POST /api/bookkeeping/journal-entries/[id]/strike-lines
@@ -33,6 +34,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+    // The verifikat as the rättelse left it meets an open bank row it books,
+    // as a posting does: a line added on a bank account books one from now
+    // on (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, user.id, id, log)
     return NextResponse.json({ data: outcome.data })
   },
   { requireWrite: true },
