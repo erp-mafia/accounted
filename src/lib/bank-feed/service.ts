@@ -1193,7 +1193,7 @@ export async function pollBankFeedConsent(
   if (chosen && !listingOnly) {
     const fresh = await loadRow(ctx, row.id)
     if (fresh) {
-      const saved = await saveSelection(ctx, fresh, chosen.map((a) => ({ uid: a.uid, enabled: a.enabled, ledgerAccount: a.ledger_account })), { skipInitialSync: true })
+      const saved = await saveSelection(ctx, fresh, secondConsentSelection(chosen, row.accounts_data ?? [], fresh.accounts_data ?? []), { skipInitialSync: true })
       if (!saved.ok) return saved
     }
     const listingConsentId = row.consent_attempt?.listing_consent_id
@@ -1207,6 +1207,35 @@ export async function pollBankFeedConsent(
     consent_expires: expires,
     needs_second_consent: listingOnly,
     status: 'pending_selection',
+  })
+}
+
+/**
+ * Svea's earlier choice, as the accounts of the second consent. The choice
+ * covers every account the listing consent listed, chosen or not; the
+ * second consent names the chosen ones by IBAN, and the accounts it lists
+ * can leave the others out and carry ids of their own. So each account it
+ * lists takes the choice of the listed account with the same IBAN (by id
+ * when it has none), and an account it left out is not part of the
+ * selection at all: saved as it was, the choice named accounts the
+ * connection no longer has, and the save was refused.
+ */
+function secondConsentSelection(
+  chosen: NonNullable<NonNullable<ConsentAttempt['selection']>['accounts']>,
+  listed: readonly BankFeedAccount[],
+  second: readonly BankFeedAccount[],
+): SelectionInput[] {
+  const byUid = new Map(chosen.map((choice) => [choice.uid, choice]))
+  const byIban = new Map<string, (typeof chosen)[number]>()
+  for (const account of listed) {
+    const iban = normalizeIban(account.iban)
+    const choice = byUid.get(account.uid)
+    if (iban && choice) byIban.set(iban, choice)
+  }
+  return second.map((account) => {
+    const iban = normalizeIban(account.iban)
+    const choice = (iban ? byIban.get(iban) : undefined) ?? byUid.get(account.uid)
+    return { uid: account.uid, enabled: choice?.enabled === true, ledgerAccount: choice?.ledger_account ?? null }
   })
 }
 
