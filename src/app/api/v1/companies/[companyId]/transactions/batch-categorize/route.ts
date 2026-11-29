@@ -25,7 +25,7 @@ import { CategorizeTransactionSchema } from '@/lib/api/schemas'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { categorizeTransaction, type CategorizeOutcome } from '@/lib/transactions/categorize-core'
-import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
+import { filedPeriodCategorizeWarning, transactionsInFiledVatPeriods } from '@/lib/transactions/filed-vat-categorize'
 import { filedVatResponseWarning, type ResponseWarning } from '@/lib/api/v1/response'
 import { ResponseWarningSchema } from '@/lib/api/v1/registry'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -208,6 +208,14 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const suggestionSnapshot = ctx.dryRun
       ? undefined
       : await snapshotSuggestions(ctx.supabase, ctx.companyId!, body.items.map((item) => item.transaction_id))
+    // The rows dated in a filed momsperiod, read once for the batch: only
+    // their bookings are asked the question below.
+    const inFiledPeriod = await transactionsInFiledVatPeriods(
+      ctx.supabase,
+      ctx.companyId!,
+      body.items.filter((item) => item.categorization.is_business).map((item) => item.transaction_id),
+      ctx.log,
+    )
     for (let i = 0; i < body.items.length; i++) {
       const item = body.items[i]
       let r: Item
@@ -225,12 +233,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         }
         // As on :categorize: a booking that changes a filed momsdeklaration
         // is booked and says so on its item, asked before it is booked.
-        const filedVat = item.categorization.is_business
-          ? await filedPeriodCategorizeWarning(ctx.supabase, ctx.userId, ctx.companyId!, item.transaction_id, item.categorization, {
-              ...coreOptions,
-              log: itemLog,
-            })
-          : null
+        const filedVat =
+          item.categorization.is_business && inFiledPeriod.has(item.transaction_id)
+            ? await filedPeriodCategorizeWarning(ctx.supabase, ctx.userId, ctx.companyId!, item.transaction_id, item.categorization, {
+                ...coreOptions,
+                log: itemLog,
+              })
+            : null
         const outcome = await categorizeTransaction(
           ctx.supabase,
           ctx.userId,
@@ -240,8 +249,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           { ...coreOptions, dryRun: ctx.dryRun, suggestionSnapshot, log: itemLog },
         )
         r = itemFromOutcome(i, item.transaction_id, outcome)
-        const posts = outcome.ok && (outcome.dryRun ? outcome.preview.would_create_journal_entry : outcome.booked.journal_entry_created)
-        if (filedVat && posts) r.warnings = [filedVatResponseWarning(filedVat)]
+        // The question answers only a booking that posts, so a booked item carries it.
+        if (filedVat && outcome.ok) r.warnings = [filedVatResponseWarning(filedVat)]
       } catch (err) {
         // An unexpected failure of one item never fails the batch.
         ctx.log.error('batch-categorize: item failed', err as Error, { request_index: i })

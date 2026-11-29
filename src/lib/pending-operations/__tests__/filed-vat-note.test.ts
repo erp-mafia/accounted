@@ -555,7 +555,7 @@ describe('stagedFiledVatNote: a verifikat the approval builds at the click', () 
     const [, userId, companyId, input, options] = built.bulkBookMatchedInboxItems.mock.calls[0]
     expect([userId, companyId]).toEqual(['u-1', 'c-1'])
     expect(input).toMatchObject({ category: 'expense_software', vat_treatment: 'standard_25', item_ids: ['i-1'] })
-    expect(options.filedVat).toMatchObject({ confirmed: false, askOnly: true })
+    expect(options.filedVat).toEqual({ askOnly: true, ask: expect.any(Function) })
     // The question the dashboard's Bokför valda asks, about a booking.
     await options.filedVat.ask('t-1', { category: 'expense_software' }, { onBooked: 'refuse' })
     expect(built.filedPeriodCategorizeWarning).toHaveBeenCalledWith(

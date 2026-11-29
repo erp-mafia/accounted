@@ -301,19 +301,6 @@ describe('a registration of an already-booked supplier invoice', () => {
       complianceWarningOf({ operation_type: 'create_supplier_invoice_from_inbox', preview_data: { compliance_warning: note } }),
     ).toEqual({ kind: 'note', text: note })
   })
-
-  it("shows an agent's invoice's reused reference and its filed momsperiod in the warning line, as staged (crm#2253)", () => {
-    const note =
-      'Referensen används redan på faktura 1001 (2026-10-01, 1 250 kr), verifikat A71. Den är betald 2026-10-28. ' +
-      'Momsdeklarationen för 2026-Q3 är redan inlämnad (2026-11-11), och leverantörsfakturans verifikation ändrar underlaget för den. ' +
-      'Godkänns förslaget kan deklarationen behöva rättas.'
-    const preview_data = {
-      compliance_warning: note,
-      payment_reference_reused: { invoice: { id: 'si-1' }, count: 1, twin: false },
-      filed_vat_periods: [{ tax_period: '2026-Q3' }],
-    }
-    expect(complianceWarningOf({ operation_type: 'create_supplier_invoice_from_inbox', preview_data })).toEqual({ kind: 'note', text: note })
-  })
 })
 
 describe('operationLabel', () => {

@@ -44,6 +44,7 @@ import { createSupplierInvoice } from '@/lib/supplier-invoices/create'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
@@ -451,18 +452,12 @@ registerEndpoint({
   response: { success: dataEnvelope(SupplierInvoiceCreated) },
 })
 
-/** A verifikat the registration posts (or would post), as the filed-period check reads it. */
-interface AdvisedVerifikat {
-  entry_date: string
-  lines: ReadonlyArray<{ account_number: string; debit_amount: number; credit_amount: number }>
-}
-
 /** The verifikat a registration posted: its own, and the utlägg verifikat when a person paid. */
 async function postedVerifikat(
   supabase: SupabaseClient,
   companyId: string,
   ids: Array<string | null>,
-): Promise<AdvisedVerifikat[]> {
+): Promise<VoucherBlockWarningInput[]> {
   const posted = ids.filter((id): id is string => !!id)
   if (posted.length === 0) return []
   const { data, error } = await supabase
@@ -501,14 +496,11 @@ async function registrationAdvice(
   supabase: SupabaseClient,
   companyId: string,
   log: Logger,
-  input: Parameters<typeof referenceReuseNotice>[2] & { verifikat: AdvisedVerifikat[] },
+  reference: Parameters<typeof referenceReuseNotice>[2],
+  verifikat: VoucherBlockWarningInput[],
 ): Promise<ResponseWarning[]> {
-  const { verifikat, ...reference } = input
   const [reuse, filed] = await Promise.all([
-    referenceReuseNotice(supabase, companyId, reference).catch((err: unknown) => {
-      log.warn('payment reference lookup failed on a v1 registration (continuing)', err as Error)
-      return null
-    }),
+    referenceReuseNotice(supabase, companyId, reference, log),
     Promise.all(verifikat.map((entry) => filedPeriodVoucherWarning(supabase, companyId, entry, 'booking'))).catch(
       (err: unknown): Array<VoucherWarning | null> => {
         log.warn('filed VAT period check failed on a v1 registration (continuing)', err as Error)
@@ -590,30 +582,43 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         details: result.details,
       })
     }
-    const advice = (invoice: { id?: string; supplier_invoice_number: string | null; invoice_date: string; total: number; currency: string }, verifikat: AdvisedVerifikat[]) =>
-      registrationAdvice(ctx.supabase, ctx.companyId!, ctx.log, {
-        supplierId: body.supplier_id,
-        number: invoice.supplier_invoice_number,
-        reference: body.payment_reference ?? null,
-        invoiceDate: invoice.invoice_date,
-        total: invoice.total,
-        currency: invoice.currency,
-        ...(invoice.id ? { excludeInvoiceId: invoice.id } : {}),
+    const advice = (
+      invoice: { id?: string; supplier_invoice_number: string | null; invoice_date: string; total: number; currency: string },
+      verifikat: VoucherBlockWarningInput[],
+    ) =>
+      registrationAdvice(
+        ctx.supabase,
+        ctx.companyId!,
+        ctx.log,
+        {
+          supplierId: body.supplier_id,
+          number: invoice.supplier_invoice_number,
+          reference: body.payment_reference ?? null,
+          invoiceDate: invoice.invoice_date,
+          total: invoice.total,
+          currency: invoice.currency,
+          ore_rounding: body.ore_rounding ?? null,
+          paidPrivately: body.paid_with_private_funds === true,
+          ...(invoice.id ? { excludeInvoiceId: invoice.id } : {}),
+        },
         verifikat,
-      })
+      )
 
     if (result.dryRun) {
       const warnings = await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [])
       return dryRunPreview(result.preview, { requestId: ctx.requestId, log: ctx.log, ...(warnings.length > 0 ? { warnings } : {}) })
     }
 
-    // Refetch with the response projection and the items.
-    const { data: complete } = await ctx.supabase
-      .from('supplier_invoices')
-      .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SI_ITEMS_RESPONSE_COLUMNS})`)
-      .eq('company_id', ctx.companyId!)
-      .eq('id', result.invoice.id)
-      .maybeSingle()
+    // Refetch with the response projection and the items, beside the verifikat the advice reads.
+    const [{ data: complete }, posted] = await Promise.all([
+      ctx.supabase
+        .from('supplier_invoices')
+        .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SI_ITEMS_RESPONSE_COLUMNS})`)
+        .eq('company_id', ctx.companyId!)
+        .eq('id', result.invoice.id)
+        .maybeSingle(),
+      postedVerifikat(ctx.supabase, ctx.companyId!, [result.registrationJournalEntryId, result.paymentJournalEntryId]),
+    ])
 
     const warnings = [
       ...result.warnings,
@@ -625,7 +630,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           total: Number(result.invoice.total),
           currency: result.invoice.currency ?? 'SEK',
         },
-        await postedVerifikat(ctx.supabase, ctx.companyId!, [result.registrationJournalEntryId, result.paymentJournalEntryId]),
+        posted,
       )),
     ]
 

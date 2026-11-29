@@ -228,17 +228,18 @@ export async function lookupSupplierInvoiceDuplicates(
     normalizeOcrReference(row.payment_reference) === referenceDigits &&
     (!number || row.supplier_invoice_number !== number)
 
+  const numberQuery = () => {
+    const query = supabase
+      .from('supplier_invoices')
+      .select(INVOICE_COLUMNS)
+      .eq('company_id', companyId)
+      .eq('supplier_id', input.supplierId)
+      .eq('supplier_invoice_number', number)
+      .not('status', 'in', '(credited,reversed)')
+    return (input.excludeInvoiceId ? query.neq('id', input.excludeInvoiceId) : query).limit(1)
+  }
   const [numberRes, referenceRes] = await Promise.all([
-    number
-      ? supabase
-          .from('supplier_invoices')
-          .select(INVOICE_COLUMNS)
-          .eq('company_id', companyId)
-          .eq('supplier_id', input.supplierId)
-          .eq('supplier_invoice_number', number)
-          .not('status', 'in', '(credited,reversed)')
-          .limit(1)
-      : Promise.resolve({ data: [], error: null }),
+    number ? numberQuery() : Promise.resolve({ data: [], error: null }),
     referenceDigits
       ? supabase
           .from('supplier_invoices')

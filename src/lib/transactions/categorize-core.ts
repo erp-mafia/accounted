@@ -2047,13 +2047,6 @@ export interface BulkBookInboxResult {
 export interface BulkBookInboxFiledVatQuestion {
   /** The person has read the warning and books anyway. */
   confirmed: boolean
-  /**
-   * Nothing is booked: every item is prepared and asked, and the ones whose
-   * booking would change the underlag for a filed declaration come back
-   * skipped with the warning. What the staged proposal of the same booking
-   * tells its approver (lib/pending-operations/filed-vat-note.ts).
-   */
-  askOnly?: boolean
   ask: (
     transactionId: string,
     booking: CategorizeInput,
@@ -2061,6 +2054,18 @@ export interface BulkBookInboxFiledVatQuestion {
   ) => Promise<VoucherWarning | null>
   /** Called for a booking made past the warning. */
   record: (journalEntryId: string, warning: VoucherWarning) => Promise<void>
+}
+
+/**
+ * The same question with nothing booked: every item is prepared as it would
+ * be booked and asked, and the ones whose booking would change the underlag
+ * for a filed declaration come back skipped with the warning. What the staged
+ * proposal of the same booking tells its approver
+ * (lib/pending-operations/filed-vat-note.ts).
+ */
+export interface BulkBookInboxFiledVatAskOnly {
+  askOnly: true
+  ask: BulkBookInboxFiledVatQuestion['ask']
 }
 
 /**
@@ -2082,7 +2087,7 @@ export async function bulkBookMatchedInboxItems(
   userId: string,
   companyId: string,
   input: BulkBookInboxInput,
-  options: { filedVat?: BulkBookInboxFiledVatQuestion } = {},
+  options: { filedVat?: BulkBookInboxFiledVatQuestion | BulkBookInboxFiledVatAskOnly } = {},
 ): Promise<BulkBookInboxResult> {
   const { item_ids, category, vat_treatment, vat_amount, notes, allow_duplicate, dimensions } = input
 
@@ -2228,11 +2233,11 @@ export async function bulkBookMatchedInboxItems(
         categorizeInputFromStaged(booking),
         matchedTransactionOptions(booking, exclude),
       )
-      if (filedVat && (!options.filedVat.confirmed || options.filedVat.askOnly)) {
+      if (filedVat && ('askOnly' in options.filedVat || !options.filedVat.confirmed)) {
         skipped.push({ item_id: itemId, reason: 'filed_vat_period', detail: filedVat.message_sv, warning: filedVat })
         continue
       }
-      if (options.filedVat.askOnly) continue
+      if ('askOnly' in options.filedVat) continue
     }
 
     // The model's reading of the underlag, taken before the booking.
@@ -2289,7 +2294,7 @@ export async function bulkBookMatchedInboxItems(
       transaction_id: bookedTxId,
       journal_entry_id: bookedJeId,
     })
-    if (filedVat && bookedJeId) await options.filedVat?.record(bookedJeId, filedVat)
+    if (filedVat && bookedJeId && options.filedVat && 'record' in options.filedVat) await options.filedVat.record(bookedJeId, filedVat)
 
     // The bank line's own row came from categorizeMatchedTransaction; this
     // one records the underlag: booked as read, or with a total that differs.

@@ -748,7 +748,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
       details: { payment_reference_reused: REUSED },
     }
 
-    function client() {
+    function client(overrides: Record<string, TableResp | TableResp[] | TableMockResolver> = {}) {
       return supabaseFor({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         suppliers: { data: SAMPLE_SUPPLIER, error: null },
@@ -771,6 +771,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
           error: null,
         },
         idempotency_keys: { data: null, error: null },
+        ...overrides,
       })
     }
     const post = (body: Record<string, unknown>, query = '') =>
@@ -788,14 +789,21 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.meta.warnings).toEqual([REUSED_WARNING])
-      expect(advice.referenceReuseNotice).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, {
-        supplierId: SUPPLIER_ID,
-        number: '2026-1234',
-        reference: '7350 0123 4567',
-        invoiceDate: '2026-05-10',
-        total: 1250,
-        currency: 'SEK',
-      })
+      expect(advice.referenceReuseNotice).toHaveBeenCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        {
+          supplierId: SUPPLIER_ID,
+          number: '2026-1234',
+          reference: '7350 0123 4567',
+          invoiceDate: '2026-05-10',
+          total: 1250,
+          currency: 'SEK',
+          ore_rounding: null,
+          paidPrivately: false,
+        },
+        expect.anything(),
+      )
       expect(mockedReg).not.toHaveBeenCalled()
     })
 
@@ -813,6 +821,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
         expect.anything(),
         COMPANY_ID,
         expect.objectContaining({ supplierId: SUPPLIER_ID, reference: '7350 0123 4567', excludeInvoiceId: SI_ID }),
+        expect.anything(),
       )
     })
 
@@ -842,14 +851,36 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
       expect((await created.json()).meta.warnings).toEqual([filedWarning])
     })
 
-    it('a lookup that fails says nothing and stops nothing', async () => {
+    it("hands the notice the invoice's öresavrundning and whether a person paid it, as the editor reads them", async () => {
       mockServiceClient.mockReturnValue(client().supabase)
-      advice.referenceReuseNotice.mockRejectedValue(new Error('read failed'))
+      const rounded = {
+        ...withReference,
+        ore_rounding: true,
+        items: [{ description: 'Office supplies', amount: 987.65, account_number: '5410', vat_rate: 0.25 }],
+      }
 
-      const res = await post(withReference)
+      const res = await post(rounded, '?dry_run=true')
 
-      expect(res.status).toBe(201)
-      expect((await res.json()).meta.warnings).toBeUndefined()
+      expect(res.status).toBe(200)
+      expect((await res.json()).data.preview.total).toBe(1234.56)
+      expect(advice.referenceReuseNotice).toHaveBeenCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        expect.objectContaining({ total: 1234.56, ore_rounding: true, paidPrivately: false }),
+        expect.anything(),
+      )
+
+      mockServiceClient.mockReturnValue(
+        client({ companies: { data: { entity_type: 'aktiebolag' }, error: null }, chart_of_accounts: chart(['5410', '2641', '2893']) }).supabase,
+      )
+      const paid = await post({ ...withReference, paid_with_private_funds: true }, '?dry_run=true')
+      expect(paid.status).toBe(200)
+      expect(advice.referenceReuseNotice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        expect.objectContaining({ paidPrivately: true }),
+        expect.anything(),
+      )
     })
   })
 

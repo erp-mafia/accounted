@@ -537,7 +537,11 @@ import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { resolveInboxPurchaseCategories } from '@/lib/categories/inbox-purchase-category'
 import { keepPersonChoices } from '@/lib/documents/person-corrections'
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
-import { resolveSupplierInvoiceReverseCharge, resolveSupplierInvoiceReverseChargeKind } from '@/lib/supplier-invoices/create'
+import {
+  resolveSupplierInvoiceReverseCharge,
+  resolveSupplierInvoiceReverseChargeKind,
+  supplierInvoicePayableTotal,
+} from '@/lib/supplier-invoices/create'
 import { deductStagedLines } from '@/lib/supplier-invoices/limited-deduction'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
@@ -677,9 +681,8 @@ import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlemen
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
-import { stagedFiledVatNote } from '@/lib/pending-operations/filed-vat-note'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
-import { withStagedAdvisories } from '@/lib/pending-operations/staged-advisories'
+import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
@@ -2692,18 +2695,15 @@ async function stagePendingOperation(
   assertNoPlaintextPersonnummer(params, 'params')
   assertNoPlaintextPersonnummer(previewData, 'preview_data')
 
-  // An approval that would change the moms of a period already declared is
-  // said to the stager and the approver like any other advisory
-  // (lib/pending-operations/filed-vat-note.ts).
-  const filedVatNote = await stagedFiledVatNote(
-    { supabase, companyId, userId, log },
-    { operation_type: operationType, params, preview_data: previewData },
-  )
-
   // Fold the advisory compliance note into the preview so the agent response
   // and the persisted preview_data (rendered by the /pending approval card)
-  // carry the same warning.
-  const advised = withStagedAdvisories(previewData, options.complianceNote, filedVatNote)
+  // carry the same warning: the tool's own, and an approval that would change
+  // the moms of a period already declared (lib/pending-operations/filed-vat-note.ts).
+  const advised = await stagedAdvisories(
+    { supabase, companyId, userId, log },
+    { operation_type: operationType, params, preview_data: previewData },
+    options.complianceNote,
+  )
   const complianceNote = advised.complianceNote
   previewData = advised.preview
 
@@ -20032,23 +20032,21 @@ export const tools: McpTool[] = [
       // with the same date and amount), the preview names that invoice, the
       // approver reads the editor's sentence, and a company rule that would
       // book it without a person holds it (supplier_invoice_operation_unfit:
-      // payment_reference_reused). A lookup that fails says nothing, as before.
-      const referenceReuse = paymentReference
-        ? await referenceReuseNotice(supabase, companyId, {
-            supplierId,
-            number: supplierInvoiceNumber,
-            reference: paymentReference,
-            invoiceDate,
-            total: params.total,
-            currency,
-          }).catch((err: unknown) => {
-            log.warn('payment reference lookup failed while staging a supplier invoice', {
-              inboxItemId,
-              error: err instanceof Error ? err.message : String(err),
-            })
-            return null
-          })
-        : null
+      // payment_reference_reused). The amount is the payable the approval
+      // stores; a lookup that fails says nothing, as before.
+      const referenceReuse = await referenceReuseNotice(
+        supabase,
+        companyId,
+        {
+          supplierId,
+          number: supplierInvoiceNumber,
+          reference: paymentReference,
+          invoiceDate,
+          total: supplierInvoicePayableTotal(params.subtotal, params.vat_amount, reverseCharge),
+          currency,
+        },
+        log,
+      )
 
       const previewData = {
         inbox_item_id: inboxItemId,

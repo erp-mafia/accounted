@@ -2628,14 +2628,12 @@ describe('gnubok_create_supplier_invoice_from_inbox: an OCR another invoice of t
 
     const { supabase, result } = await stageDry(withReference)
 
-    expect(reuse.referenceReuseNotice).toHaveBeenCalledWith(supabase, 'company-1', {
-      supplierId: 'supplier-1',
-      number: 'INV-100',
-      reference: '7350 0123 4567',
-      invoiceDate: '2026-03-15',
-      total: 1250,
-      currency: 'SEK',
-    })
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      { supplierId: 'supplier-1', number: 'INV-100', reference: '7350 0123 4567', invoiceDate: '2026-03-15', total: 1250, currency: 'SEK' },
+      expect.anything(),
+    )
     expect(result.dry_run).toBe(true)
     expect(result.preview.payment_reference_reused).toEqual({ ...REUSED, note: NOTICE.message_en })
     // What the Rutin row and the review show in their warning line, and what a company rule holds it on.
@@ -2643,10 +2641,10 @@ describe('gnubok_create_supplier_invoice_from_inbox: an OCR another invoice of t
     expect(result.message).toContain(`WARNING: ${NOTICE.message_sv}`)
   })
 
-  it('asks nothing for an invoice without a payment reference', async () => {
+  it('stages nothing about a reference for an invoice without one', async () => {
     const { result } = await stageDry(baseExtracted)
 
-    expect(reuse.referenceReuseNotice).not.toHaveBeenCalled()
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ reference: null }), expect.anything())
     expect(result.preview).not.toHaveProperty('payment_reference_reused')
   })
 
@@ -2656,15 +2654,5 @@ describe('gnubok_create_supplier_invoice_from_inbox: an OCR another invoice of t
     expect(reuse.referenceReuseNotice).toHaveBeenCalledTimes(1)
     expect(result.preview).not.toHaveProperty('payment_reference_reused')
     expect(String(result.preview.compliance_warning ?? '')).not.toContain('Referensen')
-  })
-
-  it('stages as before when the lookup fails', async () => {
-    reuse.referenceReuseNotice.mockRejectedValue(new Error('read failed'))
-
-    const { result } = await stageDry(withReference)
-
-    expect(result.dry_run).toBe(true)
-    expect(result.preview).not.toHaveProperty('payment_reference_reused')
-    expect(result.preview.payment_reference).toBe('7350 0123 4567')
   })
 })

@@ -19,8 +19,7 @@
 import { z } from 'zod'
 import type { PeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { AGENT_REASON_ARG, splitAgentReason } from '@/lib/pending-operations/agent-reason'
-import { stagedFiledVatNote } from '@/lib/pending-operations/filed-vat-note'
-import { withStagedAdvisories } from '@/lib/pending-operations/staged-advisories'
+import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { insertStagedOperation, stagedRiskLevel } from '@/lib/pending-operations/stage'
 import {
   checkTransactionClaims,
@@ -152,15 +151,15 @@ export async function stageOperation(
     // The proposal as its approver would read it: the advisories staging
     // folds into preview_data.compliance_warning (insertStagedOperation),
     // the filed-momsperiod note among them.
-    const filedVatNote = await stagedFiledVatNote(ctx, {
-      operation_type: plan.pendingType,
-      params: plan.params,
-      preview_data: plan.preview,
-    })
+    const { preview } = await stagedAdvisories(
+      ctx,
+      { operation_type: plan.pendingType, params: plan.params, preview_data: plan.preview },
+      plan.extras.complianceNote,
+    )
     return {
       ok: true,
       dryRun: true,
-      plan: { ...plan, preview: withStagedAdvisories(plan.preview, plan.extras.complianceNote, filedVatNote).preview },
+      plan: { ...plan, preview },
       riskLevel: stagedRiskLevel(plan.pendingType, plan.params),
       previewToken,
       ...(toSupersede.length > 0 ? { wouldSupersedeOperationIds: toSupersede.map((operation) => operation.id) } : {}),

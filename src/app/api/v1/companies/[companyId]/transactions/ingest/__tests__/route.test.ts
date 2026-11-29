@@ -77,7 +77,10 @@ vi.mock('@/lib/transactions/booking-duplicate-detection', async (importActual) =
 // The filed-momsperiod question each booking asks first
 // (lib/transactions/filed-vat-categorize.ts, tested there): stubbed, so its
 // reads never consume the queued rows below; nothing to say.
-vi.mock('@/lib/transactions/filed-vat-categorize', () => ({ filedPeriodCategorizeWarning: vi.fn(async () => null) }))
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
+  filedPeriodCategorizeWarning: vi.fn(async () => null),
+  transactionsInFiledVatPeriods: vi.fn(async () => new Set()),
+}))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { POST as ingestPOST } from '../route'

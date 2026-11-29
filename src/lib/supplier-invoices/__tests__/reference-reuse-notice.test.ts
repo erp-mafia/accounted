@@ -19,6 +19,7 @@ import { formatCurrency } from '@/lib/utils'
 import { referenceReuseNotice } from '../reference-reuse-notice'
 
 const supabase = {} as SupabaseClient
+const log = { warn: vi.fn() }
 
 const EARLIER: RegisteredSupplierInvoice = {
   id: 'si-1',
@@ -52,7 +53,7 @@ describe('referenceReuseNotice', () => {
   it('names the one other invoice with the reference, in the editor\'s words, and says it is paid', async () => {
     lookup.lookupSupplierInvoiceDuplicates.mockResolvedValue(answer({ invoice: EARLIER, count: 1, twin: null, needs_acknowledgement: true }))
 
-    const notice = await referenceReuseNotice(supabase, 'c-1', INPUT)
+    const notice = await referenceReuseNotice(supabase, 'c-1', INPUT, log)
 
     expect(lookup.lookupSupplierInvoiceDuplicates).toHaveBeenCalledWith(supabase, 'c-1', INPUT)
     expect(notice?.reused).toEqual({ invoice: EARLIER, count: 1, twin: false })
@@ -68,7 +69,7 @@ describe('referenceReuseNotice', () => {
     const twin: RegisteredSupplierInvoice = { ...EARLIER, id: 'si-2', supplier_invoice_number: null, arrival_number: 7, voucher: null, payment: { state: 'unpaid' } }
     lookup.lookupSupplierInvoiceDuplicates.mockResolvedValue(answer({ invoice: EARLIER, count: 4, twin, needs_acknowledgement: true }))
 
-    const notice = await referenceReuseNotice(supabase, 'c-1', INPUT)
+    const notice = await referenceReuseNotice(supabase, 'c-1', INPUT, log)
 
     expect(notice?.reused).toEqual({ invoice: twin, count: 4, twin: true })
     expect(notice?.message_sv).toBe('Samma referens, datum och belopp finns redan på fakturan med ankomstnummer 7. Den är inte betald.')
@@ -77,19 +78,33 @@ describe('referenceReuseNotice', () => {
 
   it('says nothing when the reference is how the supplier invoices, when no other invoice carries it, or when there is none', async () => {
     lookup.lookupSupplierInvoiceDuplicates.mockResolvedValue(answer({ invoice: EARLIER, count: 3, twin: null, needs_acknowledgement: false }))
-    expect(await referenceReuseNotice(supabase, 'c-1', INPUT)).toBeNull()
+    expect(await referenceReuseNotice(supabase, 'c-1', INPUT, log)).toBeNull()
 
     lookup.lookupSupplierInvoiceDuplicates.mockResolvedValue(answer(null))
-    expect(await referenceReuseNotice(supabase, 'c-1', INPUT)).toBeNull()
+    expect(await referenceReuseNotice(supabase, 'c-1', INPUT, log)).toBeNull()
 
     lookup.lookupSupplierInvoiceDuplicates.mockClear()
-    expect(await referenceReuseNotice(supabase, 'c-1', { ...INPUT, reference: null })).toBeNull()
+    expect(await referenceReuseNotice(supabase, 'c-1', { ...INPUT, reference: null }, log)).toBeNull()
     expect(lookup.lookupSupplierInvoiceDuplicates).not.toHaveBeenCalled()
   })
 
-  it('leaves a failed lookup to the caller', async () => {
+  it('asks with the amount to pay, öresavrundning applied, and nothing about a person\'s utlägg', async () => {
+    lookup.lookupSupplierInvoiceDuplicates.mockResolvedValue(answer(null))
+
+    await referenceReuseNotice(supabase, 'c-1', { ...INPUT, total: 1234.56, ore_rounding: true }, log)
+    expect(lookup.lookupSupplierInvoiceDuplicates).toHaveBeenLastCalledWith(supabase, 'c-1', { ...INPUT, total: 1235 })
+    await referenceReuseNotice(supabase, 'c-1', { ...INPUT, total: 1234.56 }, log)
+    expect(lookup.lookupSupplierInvoiceDuplicates).toHaveBeenLastCalledWith(supabase, 'c-1', { ...INPUT, total: 1234.56 })
+
+    lookup.lookupSupplierInvoiceDuplicates.mockClear()
+    expect(await referenceReuseNotice(supabase, 'c-1', { ...INPUT, paidPrivately: true }, log)).toBeNull()
+    expect(lookup.lookupSupplierInvoiceDuplicates).not.toHaveBeenCalled()
+  })
+
+  it('says nothing when the lookup fails, and logs it', async () => {
     lookup.lookupSupplierInvoiceDuplicates.mockRejectedValue(new Error('read failed'))
 
-    await expect(referenceReuseNotice(supabase, 'c-1', INPUT)).rejects.toThrow('read failed')
+    expect(await referenceReuseNotice(supabase, 'c-1', INPUT, log)).toBeNull()
+    expect(log.warn).toHaveBeenCalledTimes(1)
   })
 })

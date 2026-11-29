@@ -113,9 +113,9 @@ const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.f
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const TX_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 
-function makeRequest(body: unknown): Request {
+function makeRequest(body: unknown, query = ''): Request {
   return new Request(
-    `https://x.test/api/v1/companies/${COMPANY_ID}/transactions/${TX_ID}/categorize`,
+    `https://x.test/api/v1/companies/${COMPANY_ID}/transactions/${TX_ID}/categorize${query}`,
     {
       method: 'POST',
       headers: {
@@ -252,14 +252,7 @@ describe('POST /api/v1/.../transactions/{id}/categorize: a momsperiod already fi
     mockServiceClient.mockReturnValue(supabase)
     filedVatAsk.mockResolvedValue(FILED_WARNING)
 
-    const res = await POST(
-      new Request(makeRequest({ is_business: true, category: 'expense_office' }).url + '?dry_run=true', {
-        method: 'POST',
-        headers: makeRequest({}).headers,
-        body: JSON.stringify({ is_business: true, category: 'expense_office' }),
-      }),
-      routeParams(),
-    )
+    const res = await POST(makeRequest({ is_business: true, category: 'expense_office' }, '?dry_run=true'), routeParams())
 
     const body = await res.json()
     expect(res.status).toBe(200)

@@ -16,6 +16,10 @@
  * payment_reference_reused).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
+import type { Locale } from '@/i18n/config'
+import type { Logger } from '@/lib/logger'
+import { loadMessageTree } from '@/lib/agent/support/page-texts'
 import { lookupSupplierInvoiceDuplicates, type RegisteredSupplierInvoice } from './duplicate-lookup'
 import { reusedReferenceText, type SupplierInvoiceEditorTranslator } from './duplicate-sentences'
 
@@ -41,32 +45,48 @@ export interface ReferenceReuseNotice {
  * with the module: the v1 routes import this, and the scripts that read their
  * registry (the API skill generator) run without the React it loads.
  */
-async function editorTranslator(locale: 'sv' | 'en'): Promise<SupplierInvoiceEditorTranslator> {
-  const { createTranslator } = await import('next-intl')
-  const mod = locale === 'en' ? await import('@/messages/en.json') : await import('@/messages/sv.json')
-  const messages = ((mod as { default?: unknown }).default ?? mod) as Record<string, unknown>
+async function editorTranslator(locale: Locale): Promise<SupplierInvoiceEditorTranslator> {
+  const [{ createTranslator }, messages] = await Promise.all([import('next-intl'), loadMessageTree(locale)])
   return createTranslator({ locale, messages, namespace: 'supplier_invoice_editor' }) as unknown as SupplierInvoiceEditorTranslator
 }
 
 /**
  * What the registration is told about its payment reference, or null: no
- * reference, none of the supplier's other live invoices carries it, or it is
- * routine for the supplier. `excludeInvoiceId` leaves out the invoice just
- * registered, when the question is asked after it. Throws when the lookup
- * fails: the caller decides what that means for its door.
+ * reference, a person's utlägg (paid already, so the editor asks nothing),
+ * none of the supplier's other live invoices carries it, or it is routine
+ * for the supplier. Asked as the editor asks it
+ * (lib/supplier-invoices/duplicate-lookup-query.ts): the amount is the one
+ * to pay, öresavrundning applied. `excludeInvoiceId` leaves out the invoice
+ * just registered, when the question is asked after it. A lookup that fails
+ * says nothing, logged.
  */
 export async function referenceReuseNotice(
   supabase: SupabaseClient,
   companyId: string,
-  input: Parameters<typeof lookupSupplierInvoiceDuplicates>[2],
+  input: Omit<Parameters<typeof lookupSupplierInvoiceDuplicates>[2], 'total'> & {
+    /** Total incl. VAT as registered; the amount to pay is worked out from it. */
+    total: number
+    ore_rounding?: boolean | null
+    paidPrivately?: boolean
+  },
+  log: Pick<Logger, 'warn'>,
 ): Promise<ReferenceReuseNotice | null> {
-  if (!input.reference) return null
-  const { reference } = await lookupSupplierInvoiceDuplicates(supabase, companyId, input)
-  if (!reference?.needs_acknowledgement) return null
-  const [sv, en] = await Promise.all([editorTranslator('sv'), editorTranslator('en')])
-  return {
-    reused: { invoice: reference.twin ?? reference.invoice, count: reference.count, twin: reference.twin !== null },
-    message_sv: reusedReferenceText(sv, reference),
-    message_en: reusedReferenceText(en, reference),
+  const { total, ore_rounding, paidPrivately, ...asked } = input
+  if (!asked.reference || paidPrivately) return null
+  try {
+    const toPay = supplierInvoiceDisplayFigures({ total, currency: asked.currency ?? 'SEK', ore_rounding: ore_rounding ?? null }).toPay
+    const { reference } = await lookupSupplierInvoiceDuplicates(supabase, companyId, { ...asked, total: toPay })
+    if (!reference?.needs_acknowledgement) return null
+    const [sv, en] = await Promise.all([editorTranslator('sv'), editorTranslator('en')])
+    return {
+      reused: { invoice: reference.twin ?? reference.invoice, count: reference.count, twin: reference.twin !== null },
+      message_sv: reusedReferenceText(sv, reference),
+      message_en: reusedReferenceText(en, reference),
+    }
+  } catch (err) {
+    log.warn('payment reference lookup failed (nothing said about a reused reference)', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return null
   }
 }

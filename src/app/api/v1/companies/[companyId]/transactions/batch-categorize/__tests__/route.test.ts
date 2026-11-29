@@ -104,8 +104,11 @@ vi.mock('@/lib/processing-history/append', async (importActual) => ({
 // The filed-momsperiod question (lib/transactions/filed-vat-categorize.ts,
 // tested there and in lib/vat/__tests__/filed-period-chain.test.ts): stubbed,
 // so its reads never consume the queued rows below; nothing to say by default.
-const { filedVatAsk } = vi.hoisted(() => ({ filedVatAsk: vi.fn() }))
-vi.mock('@/lib/transactions/filed-vat-categorize', () => ({ filedPeriodCategorizeWarning: filedVatAsk }))
+const { filedVatAsk, filedRows } = vi.hoisted(() => ({ filedVatAsk: vi.fn(), filedRows: vi.fn() }))
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
+  filedPeriodCategorizeWarning: filedVatAsk,
+  transactionsInFiledVatPeriods: filedRows,
+}))
 const FILED_WARNING = {
   code: 'VAT_PERIOD_ALREADY_FILED',
   message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
@@ -152,6 +155,7 @@ beforeEach(() => {
   appendHistoryMock.mockReset().mockResolvedValue('evt-1')
   categoryMappingOverride.current = null
   filedVatAsk.mockReset().mockResolvedValue(null)
+  filedRows.mockReset().mockResolvedValue(new Set())
   mockValidate.mockResolvedValue({
     userId: 'user-1',
     companyId: COMPANY_ID,
@@ -564,7 +568,9 @@ describe('POST batch-categorize', () => {
         ],
       }).supabase,
     )
-    filedVatAsk.mockImplementation(async (_s: unknown, _u: unknown, _c: unknown, transactionId: string) => (transactionId === TX_A ? FILED_WARNING : null))
+    // Only TX_A is dated in a filed period: TX_B is never asked.
+    filedRows.mockResolvedValue(new Set([TX_A]))
+    filedVatAsk.mockResolvedValue(FILED_WARNING)
 
     const res = await POST(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/transactions/batch-categorize`, {
@@ -588,8 +594,12 @@ describe('POST batch-categorize', () => {
       },
     ])
     expect(body.data.results[1].warnings).toBeUndefined()
-    // The second item is asked with the first one's fresh verifikat left out of its guard, as it is booked.
-    expect(filedVatAsk.mock.calls[1][5].exclude).toEqual({ excludeTransactionIds: [TX_A], excludeJournalEntryIds: ['je-fresh'] })
+    // One read of the rows' dates for the batch; the question asked of the filed row only, with its booking's options.
+    expect(filedRows).toHaveBeenCalledTimes(1)
+    expect(filedRows.mock.calls[0][2]).toEqual([TX_A, TX_B])
+    expect(filedVatAsk).toHaveBeenCalledTimes(1)
+    expect(filedVatAsk.mock.calls[0][3]).toBe(TX_A)
+    expect(filedVatAsk.mock.calls[0][5]).toMatchObject({ onBooked: 'update_flags', exclude: { excludeTransactionIds: [], excludeJournalEntryIds: [] } })
   })
 
   it('isolates a settlement lookup failure to its item and continues the batch', async () => {

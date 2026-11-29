@@ -214,7 +214,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         category: booked.category,
         ...(booked.already_had_journal_entry ? { already_had_journal_entry: true } : {}),
       },
-      { requestId: ctx.requestId, ...(warnings && booked.journal_entry_created ? { warnings } : {}) },
+      { requestId: ctx.requestId, ...(warnings ? { warnings } : {}) },
     )
   },
   { requireIdempotencyKey: true },

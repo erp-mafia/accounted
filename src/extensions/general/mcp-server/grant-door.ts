@@ -134,13 +134,13 @@ export function withGrantOutcome(
         journal_entry_id: outcome.journalEntryId,
         ...(outcome.patternVerified === false ? { pattern_verified: false } : {}),
       },
-      message: supplierInvoice
-        ? `Registered and booked without approval under the company's rule for this supplier (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
-          'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel", where the invoice opens to correct or credit it.' +
-          warning
-        : `Booked without approval under the company's rule for this counterparty (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
-          'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel" and can undo it there.' +
-          warning,
+      message:
+        (supplierInvoice
+          ? `Registered and booked without approval under the company's rule for this supplier (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
+            'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel", where the invoice opens to correct or credit it.'
+          : `Booked without approval under the company's rule for this counterparty (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
+            'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel" and can undo it there.') +
+        warning,
     }
   }
   const operationStatus = outcome.result.operation_status
