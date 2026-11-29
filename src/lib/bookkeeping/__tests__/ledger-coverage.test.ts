@@ -74,7 +74,7 @@ describe('ledgerCoveredThrough', () => {
   /** One voucher dated 2026-10-20 with the given lines and bank_booking_context. */
   function contextVoucher(
     lines: Array<[account: string, debit: number, credit: number]>,
-    context: Array<{ settlement_account: string; amount: number }>,
+    context: Array<{ settlement_account: string; amount: number; currency?: string }>,
   ) {
     const entry = {
       id: 'je-1',
@@ -148,6 +148,32 @@ describe('ledgerCoveredThrough', () => {
       [{ settlement_account: '1930', amount: 1000 }, { settlement_account: '1930', amount: -200 }],
     )
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
+  it('counts a voucher whose row on the account is in another currency, whatever its figure', async () => {
+    contextVoucher([['1686', 100, 0]], [{ settlement_account: '1686', amount: 100, currency: 'EUR' }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
+  it('counts a 1686 line that mirrors a payout row in another currency on another account', async () => {
+    contextVoucher([['1686', 0, 800]], [{ settlement_account: '1932', amount: 800, currency: 'EUR' }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
+  it('matches its kronor row on the account though it also names a foreign row on another', async () => {
+    contextVoucher(
+      [['1686', 125, 0]],
+      [
+        { settlement_account: '1686', amount: 125, currency: 'SEK' },
+        { settlement_account: '1932', amount: 800, currency: 'EUR' },
+      ],
+    )
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
+  })
+
+  it('reads a row without a currency as kronor', async () => {
+    contextVoucher([['1686', 125, 0]], [{ settlement_account: '1686', amount: 125 }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
   })
 
   it('counts a 1686 line that moves more than the payout it was booked from', async () => {

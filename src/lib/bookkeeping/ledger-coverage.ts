@@ -36,11 +36,17 @@
  * manual voucher that names one row but books a period on the account (the
  * API takes a context on any manual voucher), or a payout on 1930 that also
  * books the period's sales on 1686, still counts, also when its lines there
- * go both ways and net to exactly the rows. The context stays as posted
+ * go both ways and net to exactly the rows. So does a voucher whose rows the
+ * lines are matched against (those on the account, else all its rows for the
+ * mirror) include one in another currency: its amount is in that currency and
+ * the lines are kronor, so the two are never compared. bulk_book_transactions
+ * refuses such rows (BULK_BOOK_FOREIGN_CURRENCY); only a voucher whose author
+ * wrote the lines carries one. The context stays as posted
  * (guard_bank_booking_context), so a later link does not change what counts.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -86,7 +92,11 @@ export async function ledgerCoverage(
     entry_date: string
     voucher_series?: string | null
     voucher_number?: number | null
-    bank_booking_context?: Array<{ settlement_account?: string | null; amount?: number | null }> | null
+    bank_booking_context?: Array<{
+      settlement_account?: string | null
+      amount?: number | null
+      currency?: string | null
+    }> | null
   }
   const [migratedThrough, handLines] = await Promise.all([
     fetchMigrationCoverageEnd(supabase, companyId),
@@ -131,20 +141,32 @@ export async function ledgerCoverage(
   // transfer off this account): a feed booking. They move nothing besides:
   // all one way (the rows netted), or, for rows on this account, as much each
   // way as the rows (row by row). Lines that go both ways further can hold a
-  // period's sales and still net to the rows. A row without an amount never
-  // matches, so it counts.
+  // period's sales and still net to the rows. A row without an amount, or in
+  // another currency than kronor, never matches, so the voucher counts.
   const booksOwnRows = (entry: HandEntry, account: string): boolean => {
     const context = entry.bank_booking_context ?? []
     if (context.length === 0) return false
+    const own = context.filter((row) => row.settlement_account === account)
+    const rows = own.length > 0 ? own : context
+    if (!rows.every((row) => isKronorCurrency(row.currency))) return false
     const move = moves.get(netKey(entry.id, account))
     const net = sumOre(move?.nets ?? [])
     const size = sumOre(move?.sizes ?? [])
-    const own = context.filter((row) => row.settlement_account === account)
-    const amounts = (own.length > 0 ? own : context).map((row) => Number(row.amount))
+    const amounts = rows.map((row) => Number(row.amount))
     const rowsNet = own.length > 0 ? sumOre(amounts) : -sumOre(amounts)
     if (!equalOre(rowsNet, net)) return false
     if (equalOre(size, Math.abs(net))) return true
     return own.length > 0 && equalOre(size, sumOre(amounts.map(Math.abs)))
+  }
+  // Once per voucher and account, not once per line.
+  const ownRows = new Map<string, boolean>()
+  const isOwnBooking = (entry: HandEntry, account: string): boolean => {
+    const k = netKey(entry.id, account)
+    const known = ownRows.get(k)
+    if (known !== undefined) return known
+    const own = booksOwnRows(entry, account)
+    ownRows.set(k, own)
+    return own
   }
 
   let latest: LedgerCoverage | null =
@@ -153,7 +175,7 @@ export async function ledgerCoverage(
     const entry = line.journal_entry
     const day = entry?.entry_date
     if (!day) continue
-    if (booksOwnRows(entry, line.account_number)) continue
+    if (isOwnBooking(entry, line.account_number)) continue
     if (latest === null || day > latest.through || (day === latest.through && latest.source === 'migrated_ledger')) {
       latest = {
         through: day,
