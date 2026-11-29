@@ -2555,6 +2555,7 @@
     "accrued_income_hint": "Accrued income: booked on the last day of each month in the period, without VAT. The VAT is booked on the invoice date.",
     "accrued_income_period_invalid": "Accrued income must cover months before the invoice month. Split the line if the period runs into the invoice's month.",
     "remove_aria": "Remove deferral",
+    "apply_to_all": "Apply to all lines",
     "preview": "{months} months × {amount}, {first} to {last}",
     "preview_one_month": "The whole amount is booked in {month}",
     "preview_with_floor": "{months} months × {amount}, {first} to {last}. Earlier months are booked {date}.",

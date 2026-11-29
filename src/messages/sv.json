@@ -2555,6 +2555,7 @@
     "accrued_income_hint": "Upplupen intäkt: bokförs sista dagen i varje månad i perioden, utan moms. Momsen bokförs på fakturadatumet.",
     "accrued_income_period_invalid": "En upplupen intäkt måste avse månader före fakturamånaden. Dela raden om perioden fortsätter in i fakturans månad.",
     "remove_aria": "Ta bort periodisering",
+    "apply_to_all": "Använd på alla rader",
     "preview": "{months} månader × {amount}, {first} till {last}",
     "preview_one_month": "Hela beloppet bokförs i {month}",
     "preview_with_floor": "{months} månader × {amount}, {first} till {last}. Tidigare månader bokförs {date}.",
