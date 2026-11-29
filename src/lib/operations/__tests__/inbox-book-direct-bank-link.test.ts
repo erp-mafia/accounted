@@ -17,11 +17,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 const ENTRY_ID = '55555555-5555-4555-8555-555555555555'
 const TX_ID = '11111111-1111-4111-8111-111111111111'
 
-const { mockPost, mockClaimItem, mockMeetBankRows, order } = vi.hoisted(() => ({
+const { mockPost, mockClaimItem, mockMeetBankRows } = vi.hoisted(() => ({
   mockPost: vi.fn(),
   mockClaimItem: vi.fn(),
   mockMeetBankRows: vi.fn(),
-  order: [] as string[],
 }))
 vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: mockPost } }))
 vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({ reverseOrphanedJournalEntry: vi.fn() }))
@@ -89,16 +88,9 @@ function book(options: { transactionId?: string; matchedTransactionId?: string |
 
 beforeEach(() => {
   vi.clearAllMocks()
-  order.length = 0
   mockPost.mockResolvedValue({ id: ENTRY_ID, entry_date: '2026-10-15', lines: [] })
-  mockClaimItem.mockImplementation(async () => {
-    order.push('claim')
-    return { status: 'claimed' }
-  })
-  mockMeetBankRows.mockImplementation(async () => {
-    order.push('bank-link')
-    return { linked: 1, suggested: 0 }
-  })
+  mockClaimItem.mockResolvedValue({ status: 'claimed' })
+  mockMeetBankRows.mockResolvedValue({ linked: 1, suggested: 0 })
 })
 
 describe('bookInboxItemDirectly: an open bank row the verifikat books', () => {
@@ -116,18 +108,15 @@ describe('bookInboxItemDirectly: an open bank row the verifikat books', () => {
       log,
     )
     // Never before the claim: a verifikat reversed for a lost claim takes no row.
-    expect(order).toEqual(['claim', 'bank-link'])
+    expect(mockClaimItem).toHaveBeenCalledTimes(1)
+    expect(mockClaimItem.mock.invocationCallOrder[0]).toBeLessThan(mockMeetBankRows.mock.invocationCallOrder[0])
   })
 
-  it('leaves a named bank row to the door\'s own claim of it', async () => {
-    const result = await book({ transactionId: TX_ID }).outcome
-
-    expect(result).toMatchObject({ ok: true, transactionId: TX_ID })
-    expect(mockMeetBankRows).not.toHaveBeenCalled()
-  })
-
-  it('leaves the row the item was already matched to to the door\'s own claim of it', async () => {
-    const result = await book({ matchedTransactionId: TX_ID }).outcome
+  it.each([
+    ['a named bank row', { transactionId: TX_ID }],
+    ['the row the item was already matched to', { matchedTransactionId: TX_ID }],
+  ])('leaves %s to the door\'s own claim of it', async (_row, options) => {
+    const result = await book(options).outcome
 
     expect(result).toMatchObject({ ok: true, transactionId: TX_ID })
     expect(mockMeetBankRows).not.toHaveBeenCalled()

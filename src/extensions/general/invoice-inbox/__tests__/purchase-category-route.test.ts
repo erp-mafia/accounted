@@ -174,3 +174,44 @@ describe('GET /items/:id', () => {
     ])
   })
 })
+
+describe('GET /items/:id: account_by_words', () => {
+  const readDetail = async (extracted: Record<string, unknown>) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({
+      data: {
+        id: ITEM,
+        document_id: null,
+        matched_transaction_id: null,
+        created_journal_entry_id: null,
+        created_supplier_invoice_id: null,
+        extraction_skipped: false,
+        extracted_data: extracted,
+      },
+    })
+    return parseJsonResponse<{ data: { account_by_words: Record<string, string> } }>(
+      await detailRoute.handler(createMockRequest(`/items/${ITEM}`, { searchParams: { _id: ITEM } }), buildCtx(mock.supabase)),
+    )
+  }
+
+  it('carries the accounts the invoice words move, for the supplier invoice editor', async () => {
+    const { status, body } = await readDetail({ ...READING, lineItems: [{ description: 'Fordonsskatt ABC123', lineTotal: 1200 }] })
+    expect(status).toBe(200)
+    expect(body.data.account_by_words['5616']).toBe('5612')
+    expect(body.data.account_by_words['5612']).toBeUndefined()
+  })
+
+  it('is empty when the lines name nothing', async () => {
+    const { body } = await readDetail(READING)
+    expect(body.data.account_by_words).toEqual({})
+  })
+
+  it("is empty when a person chose another category for the item than the lines name", async () => {
+    const { body } = await readDetail({
+      ...READING,
+      lineItems: [{ description: 'Fordonsskatt ABC123', lineTotal: 1200 }],
+      purchaseCategory: { code: 'expense.vehicle.congestion_tax', source: 'person', set_at: 't' },
+    })
+    expect(body.data.account_by_words).toEqual({})
+  })
+})

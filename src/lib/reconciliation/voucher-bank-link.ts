@@ -121,23 +121,29 @@ export async function linkOpenBankRowsToCorrectedVoucher(
   journalEntryId: string,
   log: Logger,
 ): Promise<VoucherBankLinkResult> {
-  let entry: { entry_date: string; status: string; lines: Array<{ account_number: string }> | null } | null
   try {
-    const { data, error } = await supabase
+    const { data: entry, error } = await supabase
       .from('journal_entries')
       .select('entry_date, status, lines:journal_entry_lines(account_number)')
       .eq('id', journalEntryId)
       .eq('company_id', companyId)
-      .maybeSingle()
+      .maybeSingle<{ entry_date: string; status: string; lines: Array<{ account_number: string }> | null }>()
     if (error) throw new Error(error.message)
-    entry = data
-    if (entry?.status === 'posted' && (await wasUnlinkedFromBankRow(journalEntryId))) {
+    if (entry?.status !== 'posted') return { linked: 0, suggested: 0 }
+    if (await wasUnlinkedFromBankRow(journalEntryId)) {
       log.info('verifikat corrected; once unlinked from a bank row, so the bank matcher leaves it to a person', {
         companyId,
         journalEntryId,
       })
       return { linked: 0, suggested: 0 }
     }
+    return await linkOpenBankRowsToVoucher(
+      supabase,
+      companyId,
+      userId,
+      { journalEntryId, entryDate: entry.entry_date, lines: entry.lines ?? [] },
+      log,
+    )
   } catch (err) {
     log.error('verifikat corrected but reading it for the bank matcher failed; its bank row stays open', err as Error, {
       companyId,
@@ -145,14 +151,6 @@ export async function linkOpenBankRowsToCorrectedVoucher(
     })
     return { linked: 0, suggested: 0 }
   }
-  if (!entry || entry.status !== 'posted') return { linked: 0, suggested: 0 }
-  return linkOpenBankRowsToVoucher(
-    supabase,
-    companyId,
-    userId,
-    { journalEntryId, entryDate: entry.entry_date, lines: entry.lines ?? [] },
-    log,
-  )
 }
 
 /**
@@ -160,27 +158,23 @@ export async function linkOpenBankRowsToCorrectedVoucher(
  * (unlinkReconciliation) leaves an 'unmatched' row in the behandlingshistorik
  * that names it, as the row's pointer (journal_entry_id) or, since a split
  * row's every verifikat is named, in journal_entry_ids; some writers name
- * only the pointer. Most rows of that log carry no company_id, which RLS
- * hides from a session, so it is read with the service client, by the
- * verifikat's id: the caller has read the verifikat in its company.
+ * only the pointer. An 'unmatched' row with a reason is not one: ignoring a
+ * row releases a pointer at a verifikat that books no bank line, or is no
+ * longer posted (lib/transactions/ignore.ts), and says nothing about the
+ * verifikat's own bank line. Most rows of that log carry no company_id,
+ * which RLS hides from a session, so it is read with the service client, by
+ * the verifikat's id: the caller has read the verifikat in its company.
  */
-export async function wasUnlinkedFromBankRow(journalEntryId: string): Promise<boolean> {
+async function wasUnlinkedFromBankRow(journalEntryId: string): Promise<boolean> {
   const db = createServiceClient()
-  const [byPointer, bySplit] = await Promise.all([
-    db
-      .from('payment_match_log')
-      .select('id')
-      .eq('action', 'unmatched')
-      .eq('previous_state->>journal_entry_id', journalEntryId)
-      .limit(1),
-    db
-      .from('payment_match_log')
-      .select('id')
-      .eq('action', 'unmatched')
-      .contains('previous_state', { journal_entry_ids: [journalEntryId] })
-      .limit(1),
+  const unlinks = () =>
+    db.from('payment_match_log').select('id').eq('action', 'unmatched').is('previous_state->>reason', null).limit(1)
+  const answers = await Promise.all([
+    unlinks().eq('previous_state->>journal_entry_id', journalEntryId),
+    unlinks().contains('previous_state', { journal_entry_ids: [journalEntryId] }),
   ])
-  if (byPointer.error) throw new Error(byPointer.error.message)
-  if (bySplit.error) throw new Error(bySplit.error.message)
-  return (byPointer.data ?? []).length > 0 || (bySplit.data ?? []).length > 0
+  for (const { error } of answers) {
+    if (error) throw new Error(error.message)
+  }
+  return answers.some(({ data }) => (data ?? []).length > 0)
 }
