@@ -3700,7 +3700,18 @@
     "wrapper_saved": "Saved",
     "wrapper_saving": "Saving...",
     "wrapper_save_changes": "Save changes",
-    "wrapper_readonly_tooltip": "You have read-only access to this company"
+    "wrapper_readonly_tooltip": "You have read-only access to this company",
+    "take_in_request_title": "{byra} wants to add the company to its clients",
+    "take_in_request_body": "{person} at {byra} asks to add the company to the byrå's clients. Nothing is lost: the books, documents and users stay, and the byrå's staff get access to the company. The company's subscription does not change.",
+    "take_in_request_domain": "After the move you open the company at {domain}.",
+    "take_in_request_accept": "Approve",
+    "take_in_request_decline": "Decline",
+    "take_in_request_cancel": "Cancel",
+    "take_in_request_confirm_title": "Move the company to {byra}?",
+    "take_in_request_confirm_body": "The company joins the clients of {byra} and the byrå's staff get access to it. You cannot move it back yourself in the app.",
+    "take_in_request_accepted": "The company is now with {byra}",
+    "take_in_request_declined": "You declined the byrå's request",
+    "take_in_request_failed": "The answer could not be saved"
   },
   "settings_invoicing_preview": {
     "title": "Preview",
@@ -10779,7 +10790,18 @@
     "bank_switch_bulk_title": "Remind {count, plural, =1 {1 client} other {# clients}} about the bank switch?",
     "bank_switch_bulk_description": "Every client that has not switched gets an email to its owners and admins with a link to the switch. Clients emailed in the last seven days are skipped.",
     "bank_switch_bulk_confirm": "Send reminders",
-    "bank_switch_bulk_sent": "{sent, plural, =0 {No emails sent} =1 {1 email sent} other {# emails sent}}{recent, plural, =0 {} other {, # skipped (emailed recently)}}"
+    "bank_switch_bulk_sent": "{sent, plural, =0 {No emails sent} =1 {1 email sent} other {# emails sent}}{recent, plural, =0 {} other {, # skipped (emailed recently)}}",
+    "take_in_button": "Take in existing company",
+    "take_in_title": "Take in an existing company",
+    "take_in_description": "Companies where the client has already invited you. The owner gets an email and answers in the company. Once the owner approves, the company joins your clients and is added to your agreement.",
+    "take_in_empty": "No companies to take in. Ask the client to invite you to their company under Settings > Users, and it will show up here.",
+    "take_in_load_failed": "The companies could not be loaded. Try again.",
+    "take_in_ask": "Ask the owner",
+    "take_in_waiting": "Waiting for the owner",
+    "take_in_asked_mailed": "The owner has been emailed the request.",
+    "take_in_asked": "The owner will find the request under Settings > Users in the company.",
+    "take_in_failed": "The request could not be sent",
+    "take_in_declined": "The owner said no"
   },
   "byra": {
     "home_title": "Home",
