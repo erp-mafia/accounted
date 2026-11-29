@@ -19,7 +19,15 @@
  *   booking.
  * A voucher the booking of a feed row created (bank_transaction), an invoice
  * payment or a single booked order is one movement, not the period, and is
- * left out: it would floor a backfill on one sale.
+ * left out: it would floor a backfill on one sale. So is a manual voucher's
+ * line booked from the settlement account's own rows, such as the
+ * samlingsverifikat bulk_book_transactions posts with source_type 'manual'
+ * from Stripe rows: the voucher names those rows in bank_booking_context, each
+ * with the account it settles on. Counting it made each booked Stripe day
+ * refuse every earlier day and the day's second verifikat. A voucher booked
+ * from rows on another account (a payout on 1930 that also books the period's
+ * sales on 1686) still counts on 1686. The context stays as posted
+ * (guard_bank_booking_context), so a later link does not change what counts.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -62,14 +70,20 @@ export async function ledgerCoverage(
   settlementAccounts: readonly string[],
   fromDay: string,
 ): Promise<LedgerCoverage | null> {
-  type HandEntry = { id: string; entry_date: string; voucher_series?: string | null; voucher_number?: number | null }
+  type HandEntry = {
+    id: string
+    entry_date: string
+    voucher_series?: string | null
+    voucher_number?: number | null
+    bank_booking_context?: Array<{ settlement_account?: string | null }> | null
+  }
   const [migratedThrough, handLines] = await Promise.all([
     fetchMigrationCoverageEnd(supabase, companyId),
     settlementAccounts.length === 0
       ? Promise.resolve([])
-      : fetchEntryLines<{ journal_entry: HandEntry }>({
+      : fetchEntryLines<{ account_number: string; journal_entry: HandEntry }>({
           supabase,
-          entryColumns: 'entry_date, voucher_series, voucher_number',
+          entryColumns: 'entry_date, voucher_series, voucher_number, bank_booking_context',
           lineColumns: 'account_number',
           filterEntries: (q: EntryLinesQuery) =>
             q
@@ -88,6 +102,8 @@ export async function ledgerCoverage(
     const entry = line.journal_entry
     const day = entry?.entry_date
     if (!day) continue
+    // The line books the voucher's own rows on this account: a feed booking.
+    if (entry.bank_booking_context?.some((row) => row.settlement_account === line.account_number)) continue
     if (latest === null || day > latest.through || (day === latest.through && latest.source === 'migrated_ledger')) {
       latest = {
         through: day,

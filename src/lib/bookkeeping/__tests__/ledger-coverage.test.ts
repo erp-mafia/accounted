@@ -65,7 +65,40 @@ describe('ledgerCoveredThrough', () => {
       ['eq', ['source_type', 'manual']],
       ['gte', ['entry_date', '2026-10-17']],
     ])
+    expect(options.entryColumns).toContain('bank_booking_context')
     expect(recordFilters(options.filterLines!)).toEqual([['in', ['account_number', ['1686']]]])
+  })
+
+  it('leaves out a line that books the voucher\'s own rows on the account (bulk book from Stripe rows)', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValueOnce([
+      {
+        account_number: '1686',
+        journal_entry: {
+          id: 'je-1',
+          entry_date: '2026-10-20',
+          voucher_series: 'A',
+          voucher_number: 1,
+          bank_booking_context: [{ settlement_account: '1686' }, { settlement_account: '1686' }],
+        },
+      },
+    ])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
+  })
+
+  it('counts a 1686 line of a voucher booked from rows on another account (a payout on 1930)', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValueOnce([
+      {
+        account_number: '1686',
+        journal_entry: {
+          id: 'je-1',
+          entry_date: '2026-10-20',
+          voucher_series: 'A',
+          voucher_number: 1,
+          bank_booking_context: [{ settlement_account: '1930' }],
+        },
+      },
+    ])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
   })
 
   it('reaches the end of the migrated ledger on any account', async () => {
