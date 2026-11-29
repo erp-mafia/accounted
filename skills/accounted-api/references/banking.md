@@ -3660,6 +3660,7 @@ Response `200`:
     counterparty_org_number?: string | null,
     billing_country?: string | null,
     card_country?: string | null,
+    stripe_managed_payments?: boolean,
     instructed_amount?: number | null,
     instructed_currency?: string | null,
     balance_after?: number | null,
