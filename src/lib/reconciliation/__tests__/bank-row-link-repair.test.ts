@@ -33,7 +33,8 @@ const CORRELATION = '7f3c2a10-1d2e-4f5a-8b6c-9d0e1f2a3b4c'
 const CASH_1930 = { id: 'cash-1930', company_id: COMPANY, ledger_account: '1930', currency: 'SEK', is_primary: true }
 const CASH_1932 = { id: 'cash-1932', company_id: COMPANY, ledger_account: '1932', currency: 'EUR', is_primary: false }
 
-function line(journalEntryId: string, overrides: Partial<UnlinkedGLLine> = {}): UnlinkedGLLine {
+/** A candidate line; linked_elsewhere is what the per-account read (20261129103517) adds. */
+function line(journalEntryId: string, overrides: Partial<UnlinkedGLLine> & { linked_elsewhere?: boolean } = {}): UnlinkedGLLine {
   return {
     line_id: `line-${journalEntryId}`,
     journal_entry_id: journalEntryId,
