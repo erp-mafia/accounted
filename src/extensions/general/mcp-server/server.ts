@@ -726,7 +726,13 @@ import {
   SALARY_RUN_MISSING_HINT,
   type SalaryRunPayout,
 } from '@/lib/transactions/salary-run-payouts'
-import { isStripeSaleRow, latestStripeSalesVoucher, stripeDailySalesProposal } from './stripe-sales'
+import { isManagedPaymentsRow, readWithManagedPayments } from '@/lib/transactions/managed-payments'
+import {
+  isStripeSaleRow,
+  latestStripeSalesVoucher,
+  stripeDailySalesProposal,
+  stripeManagedPaymentsProposal,
+} from './stripe-sales'
 import { businessAccount, categorizeArgsFor, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
@@ -9540,23 +9546,29 @@ export const tools: McpTool[] = [
       // tools/list catalog sits at its token ceiling
       // (payload-size.bench.test.ts), and output schemas are open. The IBAN
       // is often the only thing a foreign payment names its payee by (PH 196).
-      let listQuery = supabase
-        .from('open_bank_rows')
-        .select(
-          'id, date, description, amount, currency, merchant_name, reference, is_business, category, cash_account_id, ' +
-          'counterparty_org_number, billing_country, card_country, instructed_amount, instructed_currency, balance_after, is_enriched, potential_match_method, ' +
-          'counterparty_account, counterparty_iban, original_description, external_id, provider_transaction_id, ' + SUGGESTION_POINTER_COLUMNS,
-          { count: 'exact' },
-        )
-        .eq('company_id', companyId)
-      if (cashAccountId) listQuery = listQuery.eq('cash_account_id', cashAccountId)
-      if (dateFrom) listQuery = listQuery.gte('date', dateFrom)
-      if (dateTo) listQuery = listQuery.lte('date', dateTo)
-      if (textFilter) listQuery = listQuery.or(textFilter)
-      const { data, error, count } = await listQuery
-        .order('date', { ascending: false })
-        .order('id', { ascending: true })
-        .range(offset, offset + limit - 1)
+      // stripe_managed_payments (migration 20261129163917) is left out of a
+      // second read while the view does not have it (readWithManagedPayments).
+      const readPage = (managedPayments: boolean) => {
+        let listQuery = supabase
+          .from('open_bank_rows')
+          .select(
+            'id, date, description, amount, currency, merchant_name, reference, is_business, category, cash_account_id, ' +
+            'counterparty_org_number, billing_country, card_country, ' + (managedPayments ? 'stripe_managed_payments, ' : '') +
+            'instructed_amount, instructed_currency, balance_after, is_enriched, potential_match_method, ' +
+            'counterparty_account, counterparty_iban, original_description, external_id, provider_transaction_id, ' + SUGGESTION_POINTER_COLUMNS,
+            { count: 'exact' },
+          )
+          .eq('company_id', companyId)
+        if (cashAccountId) listQuery = listQuery.eq('cash_account_id', cashAccountId)
+        if (dateFrom) listQuery = listQuery.gte('date', dateFrom)
+        if (dateTo) listQuery = listQuery.lte('date', dateTo)
+        if (textFilter) listQuery = listQuery.or(textFilter)
+        return listQuery
+          .order('date', { ascending: false })
+          .order('id', { ascending: true })
+          .range(offset, offset + limit - 1)
+      }
+      const { data, error, count } = await readWithManagedPayments(readPage)
       if (error) throw dbError(error)
       const totalCount = count ?? 0
 
@@ -14338,7 +14350,7 @@ export const tools: McpTool[] = [
       // are booked, the verifikat that booked the
       // latest one, and where the moms comes from (./stripe-sales.ts). A
       // failed read of that verifikat is logged and only leaves it out.
-      const stripeSales = (transactions as Transaction[]).filter(isStripeSaleRow)
+      const stripeSales = (transactions as Transaction[]).filter((tx) => isStripeSaleRow(tx) && !isManagedPaymentsRow(tx))
       if (stripeSales.length > 0) {
         const example = await latestStripeSalesVoucher(supabase, companyId).catch((error: unknown) => {
           log.warn('gnubok_suggest_categories latest Stripe sale verifikat read failed', {
@@ -14348,6 +14360,17 @@ export const tools: McpTool[] = [
         })
         const stripeProposal = stripeDailySalesProposal(example)
         for (const tx of stripeSales) proposals[tx.id] = [stripeProposal, ...(proposals[tx.id] ?? [])]
+      }
+
+      // A row of a sale Stripe made as the seller (Managed Payments) has one
+      // proposal only: ask the user. Stripe has handled the end customer's
+      // moms, and no booking of such a row is decided in Accounted, so no
+      // suggestion, counterpart or proposal names an account for it (the
+      // engine makes none either, lib/transactions/managed-payments.ts).
+      for (const tx of (transactions as Transaction[]).filter(isManagedPaymentsRow)) {
+        suggestions[tx.id] = []
+        delete counterpartyResult[tx.id]
+        proposals[tx.id] = [stripeManagedPaymentsProposal()]
       }
 
       // Honest absence beats fabricated confidence: mark transactions where
