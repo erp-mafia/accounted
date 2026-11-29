@@ -213,6 +213,8 @@ export async function lookupSupplierInvoiceDuplicates(
     total?: number | null
     /** Of the invoice being registered; SEK when not given. */
     currency?: string | null
+    /** The invoice being registered, when it is asked about after its row exists: never its own duplicate. */
+    excludeInvoiceId?: string
   },
 ): Promise<SupplierInvoiceDuplicateLookup> {
   const number = (input.number ?? '').trim()
@@ -222,7 +224,9 @@ export async function lookupSupplierInvoiceDuplicates(
   const referencePattern = `%${[...referenceDigits].join('%')}%`
   // Under another number: the invoice with this number is the number's hit.
   const sharesTheReference = (row: InvoiceRow) =>
-    normalizeOcrReference(row.payment_reference) === referenceDigits && (!number || row.supplier_invoice_number !== number)
+    row.id !== input.excludeInvoiceId &&
+    normalizeOcrReference(row.payment_reference) === referenceDigits &&
+    (!number || row.supplier_invoice_number !== number)
 
   const [numberRes, referenceRes] = await Promise.all([
     number

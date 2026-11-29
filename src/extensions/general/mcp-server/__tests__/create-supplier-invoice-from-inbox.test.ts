@@ -23,6 +23,12 @@ vi.mock('@/lib/currency/riksbanken', () => ({
   convertToSEK: vi.fn(),
 }))
 
+// The payment reference on another invoice of the supplier (crm#2253):
+// lib/supplier-invoices/reference-reuse-notice.ts, tested there; nothing to
+// say unless a test says otherwise.
+const reuse = vi.hoisted(() => ({ referenceReuseNotice: vi.fn(async (..._args: unknown[]) => null as unknown) }))
+vi.mock('@/lib/supplier-invoices/reference-reuse-notice', () => reuse)
+
 const mockResolveRate = vi.fn()
 vi.mock('@/lib/currency/supplier-invoice-rate', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/currency/supplier-invoice-rate')>()
@@ -2565,5 +2571,100 @@ describe('gnubok_create_supplier_invoice_from_inbox: begränsat momsavdrag per l
     expect((err as Error).message).toMatch(/omvänd skattskyldighet/)
     // The person the agent relays to reads why, not the generic sentence.
     expect(getStructuredError(err).message_sv).toBe(SI_CREATE_INVALID_INPUT_REASONS.limited_deduction_without_seller_vat.message_sv)
+  })
+})
+
+describe('gnubok_create_supplier_invoice_from_inbox: an OCR another invoice of the supplier carries (crm#2253)', () => {
+  const REUSED = {
+    invoice: {
+      id: 'si-earlier',
+      supplier_invoice_number: 'INV-099',
+      arrival_number: 40,
+      invoice_date: '2026-02-15',
+      total: 1250,
+      currency: 'SEK',
+      ore_rounding: null,
+      status: 'paid',
+      voucher: { journal_entry_id: 'je-1', label: 'A71' },
+      payment: { state: 'paid', paid_at: '2026-03-01' },
+    },
+    count: 1,
+    twin: false,
+  }
+  const NOTICE = {
+    reused: REUSED,
+    message_sv: 'Referensen används redan på faktura INV-099 (2026-02-15, 1 250 kr), verifikat A71. Den är betald 2026-03-01.',
+    message_en: 'The reference is already on invoice INV-099 (2026-02-15, 1 250 kr), verifikat A71. It was paid on 2026-03-01.',
+  }
+  const withReference = { ...baseExtracted, invoice: { ...baseExtracted.invoice, paymentReference: ' 7350 0123 4567 ' } }
+  const stageDry = async (extracted: Record<string, unknown>) => {
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-ocr',
+        status: 'received',
+        extracted_data: extracted,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-ocr',
+      },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute({ inbox_item_id: 'inbox-ocr', dry_run: true }, 'company-1', 'user-1', supabase)) as {
+      staged: boolean
+      dry_run?: boolean
+      message: string
+      preview: Record<string, unknown>
+    }
+    return { supabase, result }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reuse.referenceReuseNotice.mockResolvedValue(null)
+  })
+
+  it('names the other invoice in the preview, with the editor\'s sentence for the approver and English for the agent', async () => {
+    reuse.referenceReuseNotice.mockResolvedValue(NOTICE)
+
+    const { supabase, result } = await stageDry(withReference)
+
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledWith(supabase, 'company-1', {
+      supplierId: 'supplier-1',
+      number: 'INV-100',
+      reference: '7350 0123 4567',
+      invoiceDate: '2026-03-15',
+      total: 1250,
+      currency: 'SEK',
+    })
+    expect(result.dry_run).toBe(true)
+    expect(result.preview.payment_reference_reused).toEqual({ ...REUSED, note: NOTICE.message_en })
+    // What the Rutin row and the review show in their warning line, and what a company rule holds it on.
+    expect(result.preview.compliance_warning).toContain(NOTICE.message_sv)
+    expect(result.message).toContain(`WARNING: ${NOTICE.message_sv}`)
+  })
+
+  it('asks nothing for an invoice without a payment reference', async () => {
+    const { result } = await stageDry(baseExtracted)
+
+    expect(reuse.referenceReuseNotice).not.toHaveBeenCalled()
+    expect(result.preview).not.toHaveProperty('payment_reference_reused')
+  })
+
+  it('says nothing when the reference is how the supplier invoices (the lookup answers none)', async () => {
+    const { result } = await stageDry(withReference)
+
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledTimes(1)
+    expect(result.preview).not.toHaveProperty('payment_reference_reused')
+    expect(String(result.preview.compliance_warning ?? '')).not.toContain('Referensen')
+  })
+
+  it('stages as before when the lookup fails', async () => {
+    reuse.referenceReuseNotice.mockRejectedValue(new Error('read failed'))
+
+    const { result } = await stageDry(withReference)
+
+    expect(result.dry_run).toBe(true)
+    expect(result.preview).not.toHaveProperty('payment_reference_reused')
+    expect(result.preview.payment_reference).toBe('7350 0123 4567')
   })
 })

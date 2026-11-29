@@ -678,6 +678,7 @@ import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
 import { stagedFiledVatNote } from '@/lib/pending-operations/filed-vat-note'
+import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { withStagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
@@ -18999,7 +19000,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_supplier_invoice_from_inbox',
     keywords: ['leverantörsfaktura', 'inkorg', 'underlag'],
     title: 'Create Supplier Invoice from Inbox',
-    description: "Atomic: turn an OCR'd inbox item into a staged supplier invoice. Resolves supplier, builds lines from extracted_data, applies VAT + FX + dimension tags, attaches the document. Honors dry_run. Unresolved supplier, a line with no account, or a credit note → staged:false + next.",
+    description: "Stage an OCR'd inbox item as a supplier invoice: resolves supplier, builds lines from extracted_data, applies VAT, FX and dimension tags, attaches the document. Unresolved supplier, an unaccounted line or a credit note → staged:false + next. preview.payment_reference_reused: its OCR is on another invoice of the supplier.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -20026,6 +20027,29 @@ export const tools: McpTool[] = [
           : {}),
       }
 
+      // The OCR on another invoice of the supplier (crm#2253): in the two
+      // cases the editor asks a person about (one other live invoice, or one
+      // with the same date and amount), the preview names that invoice, the
+      // approver reads the editor's sentence, and a company rule that would
+      // book it without a person holds it (supplier_invoice_operation_unfit:
+      // payment_reference_reused). A lookup that fails says nothing, as before.
+      const referenceReuse = paymentReference
+        ? await referenceReuseNotice(supabase, companyId, {
+            supplierId,
+            number: supplierInvoiceNumber,
+            reference: paymentReference,
+            invoiceDate,
+            total: params.total,
+            currency,
+          }).catch((err: unknown) => {
+            log.warn('payment reference lookup failed while staging a supplier invoice', {
+              inboxItemId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            return null
+          })
+        : null
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -20071,6 +20095,7 @@ export const tools: McpTool[] = [
           ? { reverse_charge_kind: supplierInvoiceReverseChargeKind(supplierType as ReverseChargeSupplierType, reverseChargeKind.kind) }
           : {}),
         payment_reference: paymentReference,
+        ...(referenceReuse ? { payment_reference_reused: { ...referenceReuse.reused, note: referenceReuse.message_en } } : {}),
         subtotal: params.subtotal,
         vat_amount: params.vat_amount,
         total: params.total,
@@ -20150,6 +20175,7 @@ export const tools: McpTool[] = [
       // What the approval card shows above the preview (preview.compliance_warning).
       const complianceNotes = [
         payeeAssessment.alert ? payeeAlertWarning(payeeAssessment.alert).message_sv : null,
+        referenceReuse?.message_sv ?? null,
         reverseChargeOverridden
           ? `Leverantören är ${supplierType === 'eu_business' ? 'ett företag i ett annat EU-land' : 'ett företag utanför EU'}, så köp från den bokförs normalt med omvänd skattskyldighet (beräknad moms på 2645 och 2614). `
             + `Momsbehandlingen är ändå satt till ${vatTreatment}, vilket bara stämmer när köpet inte omfattas av omvänd skattskyldighet, till exempel en momsfri finansiell tjänst eller försäkring, en persontransport eller en leverantör som tar ut svensk moms.`
