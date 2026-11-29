@@ -282,6 +282,10 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
     },
   })
 
+  /** The verifikat as the rättelse left it, its line on the bank account and the open row it books. */
+  const correctedDb = (state: Parameters<typeof makeDb>[0] = {}) =>
+    makeDb({ entry: corrected(), glLines: { data: [typedLine()] }, openRows: [openRow()], ...state })
+
   async function runCorrected(db: Db) {
     const log = makeLog()
     const result = await linkOpenBankRowsToCorrectedVoucher(db.supabase as never, 'company-1', 'user-1', VOUCHER_ID, log as never)
@@ -289,7 +293,7 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
   }
 
   it('links the open row the verifikat books once a rättelse gave it the bank line', async () => {
-    const db = makeDb({ entry: corrected(), glLines: { data: [typedLine()] }, openRows: [openRow()] })
+    const db = correctedDb()
 
     const { result } = await runCorrected(db)
 
@@ -304,7 +308,7 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
   })
 
   it('reads the verifikat in the company it was corrected in', async () => {
-    const db = makeDb({ entry: corrected(), glLines: { data: [typedLine()] }, openRows: [openRow()] })
+    const db = correctedDb()
 
     await runCorrected(db)
 
@@ -314,12 +318,7 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
   })
 
   it('leaves a verifikat somebody once unlinked from a bank row to a person', async () => {
-    const db = makeDb({
-      entry: corrected(),
-      glLines: { data: [typedLine()] },
-      openRows: [openRow()],
-      unlinks: { data: [{ id: 'unmatched-1' }] },
-    })
+    const db = correctedDb({ unlinks: { data: [{ id: 'unmatched-1' }] } })
 
     const { result } = await runCorrected(db)
 
@@ -330,7 +329,7 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
   })
 
   it('asks the koppla-bort history about this verifikat by its id, as the pointer and among a split row\'s verifikat', async () => {
-    const db = makeDb({ entry: corrected(), glLines: { data: [typedLine()] }, openRows: [openRow()] })
+    const db = correctedDb()
 
     const { result } = await runCorrected(db)
 
@@ -342,15 +341,15 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
     // Most rows of the log carry no company_id: never filtered on it.
     expect(eqs.some(([column]) => column === 'company_id')).toBe(false)
     expect(db.service.findCalls('payment_match_log', 'contains')).toEqual([['previous_state', { journal_entry_ids: [VOUCHER_ID] }]])
+    // An ignore's release carries a reason and is no koppla bort: both reads leave it out.
+    expect(db.service.findCalls('payment_match_log', 'is')).toEqual([
+      ['previous_state->>reason', null],
+      ['previous_state->>reason', null],
+    ])
   })
 
   it('links nothing when the koppla-bort history cannot be read, and says so', async () => {
-    const db = makeDb({
-      entry: corrected(),
-      glLines: { data: [typedLine()] },
-      openRows: [openRow()],
-      unlinks: { data: null, error: { message: 'connection reset' } },
-    })
+    const db = correctedDb({ unlinks: { data: null, error: { message: 'connection reset' } } })
 
     const { result, log } = await runCorrected(db)
 
@@ -359,17 +358,13 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
     expect(rowWrites(db)).toEqual([])
   })
 
-  it.each(['reversed', 'draft', 'cancelled'])('meets nothing for a verifikat that is %s', async (status) => {
-    const db = makeDb({ entry: corrected({ status }), glLines: { data: [typedLine()] }, openRows: [openRow()] })
-
-    const { result } = await runCorrected(db)
-
-    expect(result).toEqual({ linked: 0, suggested: 0 })
-    expect(db.tables()).toEqual(['journal_entries'])
-  })
-
-  it('meets nothing when the verifikat is not found', async () => {
-    const db = makeDb({ glLines: { data: [typedLine()] }, openRows: [openRow()] })
+  it.each([
+    ['reversed', corrected({ status: 'reversed' })],
+    ['draft', corrected({ status: 'draft' })],
+    ['cancelled', corrected({ status: 'cancelled' })],
+    ['not found', { data: null }],
+  ])('meets nothing for a verifikat that is %s', async (_state, entry) => {
+    const db = correctedDb({ entry })
 
     const { result } = await runCorrected(db)
 
@@ -378,7 +373,7 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
   })
 
   it('never fails the rättelse when the verifikat cannot be read: the row stays open and the failure is logged', async () => {
-    const db = makeDb({ entry: { data: null, error: { message: 'connection reset' } }, openRows: [openRow()] })
+    const db = correctedDb({ entry: { data: null, error: { message: 'connection reset' } } })
 
     const { result, log } = await runCorrected(db)
 

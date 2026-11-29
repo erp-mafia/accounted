@@ -270,7 +270,7 @@ export async function correctJournalEntryMetadata(
  * changed with the old and the new values, or changed: false.
  */
 export function rattelseMovedDate(data: Record<string, unknown>): boolean {
-  return data.changed === true && data.new_entry_date != null && String(data.new_entry_date) !== String(data.old_entry_date)
+  return data.changed === true && data.new_entry_date !== data.old_entry_date
 }
 
 async function previewMetadataCorrection(
