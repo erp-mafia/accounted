@@ -225,6 +225,33 @@ describe('linkOpenBankRowsToVoucher', () => {
     expect(asked).toEqual(['1930', '2890'])
   })
 
+  it('links a typed transfer to its row on each account: the second account still finds it once the first has linked it', async () => {
+    const savings = { id: '33333333-3333-4333-8333-333333333333', ledger_account: '1940', currency: 'SEK', is_primary: false }
+    const SAVINGS_ROW_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    const leg1930 = typedLine({ line_id: 'line-1930', credit_amount: 5000, entry_description: 'Till sparkontot' })
+    // On 1940 the verifikat is listed after its 1930 row was linked: a second leg.
+    const leg1940 = typedLine({ line_id: 'line-1940', credit_amount: 0, debit_amount: 5000, linked_elsewhere: true })
+    // One account run after the other, 1930 first: each read answers its own account.
+    const db = createTableMockSupabase({
+      cash_accounts: { data: [CASH_1930, savings] },
+      'rpc:bank_account_unlinked_entries': [{ data: [VOUCHER_ID] }, { data: [VOUCHER_ID] }],
+      'rpc:bank_account_unlinked_lines': [{ data: [leg1930] }, { data: [leg1940] }],
+      open_bank_rows: [
+        { data: [openRow({ amount: -5000 })] },
+        { data: [openRow({ id: SAVINGS_ROW_ID, amount: 5000, cash_account_id: savings.id })] },
+      ],
+      account_reconciliation_settlements: { data: [] },
+      transactions: (chain) => (chain.some((call) => call.method === 'update') ? { data: [{ id: 'updated' }] } : { data: null }),
+    })
+
+    const { result } = await run(db, { ...TYPED_VOUCHER, lines: [{ account_number: '1930' }, { account_number: '1940' }] })
+
+    expect(result).toEqual({ linked: 2, suggested: 0 })
+    expect(rowWrites(db).map((write) => write.journal_entry_id)).toEqual([VOUCHER_ID, VOUCHER_ID])
+    expect(wroteRow(db, ROW_ID)).toBe(true)
+    expect(wroteRow(db, SAVINGS_ROW_ID)).toBe(true)
+  })
+
   it('never fails the posting when the matcher cannot run: the row stays open and the failure is logged', async () => {
     const db = makeDb({ cashAccounts: { data: null, error: { message: 'connection reset' } } })
 
