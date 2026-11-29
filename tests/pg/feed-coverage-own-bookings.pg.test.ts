@@ -14,7 +14,8 @@
  * owner, with the PostgREST hop played by the postgrest-over-pg.ts shim. A
  * voucher a person entered by hand still covers its days, and so does a
  * voucher booked from a payout row on 1930 that also books the sales on 1686,
- * and a manual voucher that names one Stripe row but books more on 1686.
+ * and a manual voucher that names one Stripe row but books more on 1686. A
+ * payout booked from its 1930 row as the transfer off 1686 does not.
  */
 import { describe, expect, it } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -183,6 +184,19 @@ describe('ledger coverage: the feed\'s own samlingsverifikat', () => {
         transaction_ids: [sale.id],
       },
     ])
+  })
+
+  it('does not cover the days before a payout booked from its 1930 row as the transfer off 1686', async () => {
+    const books = await stripeBooks()
+    const { client, unsupported } = ownerClient(books.userId)
+
+    const payout = await insertTransaction({ ...books, amount: 800, date: '2026-06-06' })
+    await bulkBookNew(client, books.companyId, [payout], [line('1930', 800, 0), line('1686', 0, 800)])
+
+    const sale = await feedRow(books, 125, '2026-06-05')
+    const covered = await coveredFeedRows(client, books.companyId, [sale], () => '1686')
+    expect(unsupported).toEqual([])
+    expect(covered).toEqual([])
   })
 
   it('still counts a manual voucher that names one row but books the period on 1686', async () => {

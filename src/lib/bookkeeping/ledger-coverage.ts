@@ -27,7 +27,11 @@
  * Stripe day refuse every earlier day and the day's second verifikat. Its
  * lines on an account are left out only when they move exactly the named
  * rows' total there, the check bulk_book_transactions makes itself
- * (BANK_BOOKING_SETTLEMENT_CHANGED): a manual voucher that names one row but
+ * (BANK_BOOKING_SETTLEMENT_CHANGED). A voucher that names rows only on other
+ * accounts, such as a Stripe payout booked from its row on 1930, has its lines
+ * on the account left out when they move exactly the mirror of those rows:
+ * the transfer of that money off the account, one movement like the same
+ * payout booked through categorize. A manual voucher that names one row but
  * books a period on the account (the API takes a context on any manual
  * voucher), or a payout on 1930 that also books the period's sales on 1686,
  * still counts. The context stays as posted (guard_bank_booking_context), so
@@ -114,12 +118,17 @@ export async function ledgerCoverage(
     const k = netKey(line.journal_entry.id, line.account_number)
     lineNets.set(k, [...(lineNets.get(k) ?? []), Number(line.debit_amount) - Number(line.credit_amount)])
   }
-  // The voucher's lines on the account move exactly the rows it names there:
-  // a feed booking. A row without an amount never matches, so it counts.
+  // The voucher's lines on the account move exactly the rows it names there,
+  // or, when it names rows only on other accounts, exactly their mirror (the
+  // transfer off this account): a feed booking. A row without an amount never
+  // matches, so it counts.
   const booksOwnRows = (entry: HandEntry, account: string): boolean => {
-    const rows = (entry.bank_booking_context ?? []).filter((row) => row.settlement_account === account)
-    if (rows.length === 0) return false
-    return equalOre(sumOre(rows.map((row) => Number(row.amount))), sumOre(lineNets.get(netKey(entry.id, account)) ?? []))
+    const context = entry.bank_booking_context ?? []
+    if (context.length === 0) return false
+    const net = sumOre(lineNets.get(netKey(entry.id, account)) ?? [])
+    const own = context.filter((row) => row.settlement_account === account)
+    if (own.length > 0) return equalOre(sumOre(own.map((row) => Number(row.amount))), net)
+    return equalOre(-sumOre(context.map((row) => Number(row.amount))), net)
   }
 
   let latest: LedgerCoverage | null =
