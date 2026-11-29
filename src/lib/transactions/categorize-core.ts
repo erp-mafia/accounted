@@ -49,7 +49,7 @@ import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { coveredDayMessage, coveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
 import { learnableBankPair } from '@/lib/bookkeeping/bank-leg'
 import { loadCardLedgers, needsCardLedgers } from '@/lib/cash-accounts/load-card-ledgers'
-import { guardCounterLegs } from '@/lib/cash-accounts/service'
+import { guardCounterLegs, type CurrencyCounterLeg } from '@/lib/cash-accounts/service'
 import { buildTransactionEntryLines, createTransactionJournalEntry } from '@/lib/bookkeeping/transaction-entries'
 import { finalFromCategorize, recordDecisions, snapshotSuggestions, type SuggestionSnapshot } from '@/lib/suggestion-log/record'
 import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
@@ -287,6 +287,26 @@ export interface CategorizePreview {
   transaction: Transaction
   /** The reverse-charge box booked: the one sent, or the one read off the underlag (reverseChargeBoxParam). */
   reverse_charge_kind?: ReverseChargeKind
+  /**
+   * Counter legs on a cash account kept in another currency (an own
+   * transfer): booked in kronor only, they count in that currency once that
+   * account's own row is linked to the verifikat (guardCounterLegs).
+   */
+  currency_counter_legs?: CurrencyCounterLeg[]
+}
+
+/**
+ * What the approver and the agent are told about such legs, in Swedish as
+ * the staged operation's other notes; null when there are none.
+ */
+export function currencyCounterLegsNote(legs: readonly CurrencyCounterLeg[]): string | null {
+  if (legs.length === 0) return null
+  return legs
+    .map(({ account_number, currency }) =>
+      `Konto ${account_number} förs i ${currency}, men raden på kontot bokförs bara i kronor. ` +
+      `Koppla kontots egen transaktion i ${currency} till verifikatet när den finns: då räknas raden i ${currency} och kontot kan stämmas av.`,
+    )
+    .join(' ')
 }
 
 export interface CategorizeBooked {
@@ -703,7 +723,10 @@ export async function buildCategorizeMapping(
   input: CategorizeInput,
   context: CategorizeContext,
   options: CategorizeMappingOptions,
-): Promise<{ ok: true; mappingResult: MappingResult; settlementAccount: string } | CategorizeRefusal> {
+): Promise<
+  | { ok: true; mappingResult: MappingResult; settlementAccount: string; currencyCounterLegs: CurrencyCounterLeg[] }
+  | CategorizeRefusal
+> {
   const isBusiness = input.is_business
   const { template, finalCategory, entityType, vatRegistered } = context
 
@@ -955,7 +978,7 @@ export async function buildCategorizeMapping(
         },
     })
   }
-  return { ok: true, mappingResult: guarded.mappingResult, settlementAccount }
+  return { ok: true, mappingResult: guarded.mappingResult, settlementAccount, currencyCounterLegs: guarded.currencyLegs }
 }
 
 // ── The service ──────────────────────────────────────────────────────
@@ -1236,7 +1259,7 @@ export async function categorizeTransaction(
     statedReverseChargeBox,
   })
   if (!mapped.ok) return { ...mapped, transaction }
-  const { mappingResult, settlementAccount } = mapped
+  const { mappingResult, settlementAccount, currencyCounterLegs } = mapped
   // A feed row (Stripe) on a day a samlingsverifikat or the migrated ledger
   // already holds is the same money a second time (accounted#101): link it to
   // that verifikat or ignore it. Bank rows are never read for. The refusal
@@ -1402,6 +1425,7 @@ export async function categorizeTransaction(
         underlag,
         transaction,
         ...(input.reverse_charge_kind ? { reverse_charge_kind: input.reverse_charge_kind } : {}),
+        ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
       },
     }
   }

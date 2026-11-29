@@ -283,14 +283,19 @@ export interface ReconciliationStatus {
   /** Counted ledger lines on the account that carry no amount in `currency`
    *  (see {@link ledgerLineAmountIn}). Always 0 on a SEK account. The opening
    *  balance at the window's floor is not counted: it is outside the movement
-   *  the two sides are compared on. */
+   *  the two sides are compared on. Nor is a line booked in kronor whose
+   *  verifikat the account's own bank row books (an own transfer booked from
+   *  the SEK row, its currency row linked afterwards): the read takes that
+   *  row's amount, the figure the engine stamps on a bank line at posting
+   *  (account_line_amounts_from_bank_rows, 20261129104317). */
   unconvertible_gl_line_count: number
   /**
    * Machine-readable reason the window cannot be reconciled at all, or null
    * when it can. Currently the single code `gl_lines_missing_currency_amount`:
    * a foreign-currency account whose ledger lines hold only SEK figures with no
-   * per-row rate. There is nothing to convert with, so no difference is
-   * reported as if it meant something and `is_reconciled` is forced false.
+   * per-row rate and no bank row of the account that books them. There is
+   * nothing to convert with, so no difference is reported as if it meant
+   * something and `is_reconciled` is forced false.
    */
   not_reconcilable_reason: string | null
   /**
