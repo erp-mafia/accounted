@@ -2,7 +2,7 @@
  * The one-off repair's two cron doors: the cron secret, the run's one
  * correlation id, and the undo that takes back only the runs it names.
  * What the repair links is tested in lib/reconciliation/__tests__ and on
- * real Postgres (tests/pg/typed-voucher-link-repair.pg.test.ts).
+ * real Postgres (tests/pg/bank-row-link-repair.pg.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCronRequest } from '@/tests/helpers'
@@ -13,9 +13,9 @@ const { mockRepair, mockUndo, serviceClient } = vi.hoisted(() => ({
   serviceClient: { from: () => ({}) },
 }))
 vi.mock('@/lib/supabase/service-client', () => ({ createServiceRoleClient: () => serviceClient }))
-vi.mock('@/lib/reconciliation/typed-voucher-link-repair', () => ({
-  repairTypedVoucherBankLinks: mockRepair,
-  undoTypedVoucherBankLinkRepair: mockUndo,
+vi.mock('@/lib/reconciliation/bank-row-link-repair', () => ({
+  repairBankRowLinks: mockRepair,
+  undoBankRowLinkRepair: mockUndo,
 }))
 
 import { GET as repair } from '../route'
@@ -33,6 +33,7 @@ beforeEach(() => {
     complete: true,
     companies_with_open_rows: 1,
     candidates: 1,
+    second_legs: 0,
     linked: 1,
     suggested: 0,
     unrecorded: 0,
@@ -41,16 +42,16 @@ beforeEach(() => {
   mockUndo.mockResolvedValue({ correlation_ids: [], recorded: 0, unlinked: 0, changed_since: 0, failed: 0, complete: true })
 })
 
-describe('GET /api/reconciliation/typed-voucher-repair/cron', () => {
+describe('GET /api/reconciliation/bank-row-repair/cron', () => {
   it('returns 401 without the cron secret, and repairs nothing', async () => {
-    const response = await repair(createCronRequest('/api/reconciliation/typed-voucher-repair/cron', 'Bearer wrong'))
+    const response = await repair(createCronRequest('/api/reconciliation/bank-row-repair/cron', 'Bearer wrong'))
 
     expect(response.status).toBe(401)
     expect(mockRepair).not.toHaveBeenCalled()
   })
 
   it('runs the repair on the service client under one correlation id, the uuid of the run\'s request id', async () => {
-    const response = await repair(createCronRequest('/api/reconciliation/typed-voucher-repair/cron', 'Bearer cron-secret'))
+    const response = await repair(createCronRequest('/api/reconciliation/bank-row-repair/cron', 'Bearer cron-secret'))
     const body = (await response.json()) as { data: { correlation_id: string; linked: number } }
 
     expect(response.status).toBe(200)
@@ -63,16 +64,16 @@ describe('GET /api/reconciliation/typed-voucher-repair/cron', () => {
   })
 })
 
-describe('GET /api/reconciliation/typed-voucher-repair/undo/cron', () => {
+describe('GET /api/reconciliation/bank-row-repair/undo/cron', () => {
   it('returns 401 without the cron secret, and takes nothing back', async () => {
-    const response = await undo(createCronRequest('/api/reconciliation/typed-voucher-repair/undo/cron', 'Bearer wrong'))
+    const response = await undo(createCronRequest('/api/reconciliation/bank-row-repair/undo/cron', 'Bearer wrong'))
 
     expect(response.status).toBe(401)
     expect(mockUndo).not.toHaveBeenCalled()
   })
 
   it('names no run until one is written into the route, so a run takes nothing back', async () => {
-    const response = await undo(createCronRequest('/api/reconciliation/typed-voucher-repair/undo/cron', 'Bearer cron-secret'))
+    const response = await undo(createCronRequest('/api/reconciliation/bank-row-repair/undo/cron', 'Bearer cron-secret'))
 
     expect(response.status).toBe(200)
     expect(mockUndo).toHaveBeenCalledWith(serviceClient, expect.objectContaining({ correlationIds: [] }))

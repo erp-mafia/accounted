@@ -79,7 +79,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/reports/ledger-account-days/build/cron', schedule: '*/10 * * * *', maxDurationSeconds: 60 },
   { path: '/api/supplier-invoices/attest-mail/cron', schedule: '*/5 * * * *', maxDurationSeconds: 300 },
   { path: '/api/supplier-invoices/attest-mail/follow-up/cron', schedule: '15 6 * * *', maxDurationSeconds: 300 },
-  { path: '/api/reconciliation/typed-voucher-repair/cron', schedule: '17 5 28 * *', maxDurationSeconds: 300 },
-  { path: '/api/reconciliation/typed-voucher-repair/undo/cron', schedule: '19 5 28 * *', maxDurationSeconds: 300 },
+  { path: '/api/reconciliation/bank-row-repair/cron', schedule: '17 5 28 * *', maxDurationSeconds: 300 },
+  { path: '/api/reconciliation/bank-row-repair/undo/cron', schedule: '19 5 28 * *', maxDurationSeconds: 300 },
   { path: '/api/health/cron-runs/cron', schedule: '7-59/10 * * * *', maxDurationSeconds: 60 },
 ]

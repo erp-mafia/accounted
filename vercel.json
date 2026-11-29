@@ -263,11 +263,11 @@
       "schedule": "15 6 * * *"
     },
     {
-      "path": "/api/reconciliation/typed-voucher-repair/cron",
+      "path": "/api/reconciliation/bank-row-repair/cron",
       "schedule": "17 5 28 * *"
     },
     {
-      "path": "/api/reconciliation/typed-voucher-repair/undo/cron",
+      "path": "/api/reconciliation/bank-row-repair/undo/cron",
       "schedule": "19 5 28 * *"
     },
     {

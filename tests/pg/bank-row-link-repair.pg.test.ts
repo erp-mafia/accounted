@@ -1,12 +1,15 @@
 /**
- * The repair of the bank rows the typed-voucher doors left open
- * (lib/reconciliation/typed-voucher-link-repair.ts), on real Postgres: the
+ * The repair of the bank rows left open beside the verifikat that books them
+ * (lib/reconciliation/bank-row-link-repair.ts), on real Postgres: the
  * verifikat posted before any door met a row, the rows it links and the ones
  * it leaves, the record it keeps under the run's one correlation id, and the
- * way back.
+ * way back. The second legs of transfers are candidates only once the
+ * matcher's read asks per account (20261129103517): with that migration in
+ * the tree, the same run and the same dry run take them in; here the read is
+ * the one before it, which names none.
  *
  * Two judges. The links must be exactly the pairs the read-only dry run
- * (scripts/ops/typed-voucher-repair-count.sql, worked out in SQL without the
+ * (scripts/ops/bank-row-repair-count.sql, worked out in SQL without the
  * app) counts on the same books; and each case must come out as the matcher's
  * rules say: an exact pair links, two equal rows or a verifikat dated a day
  * off do not, an import and a verifikat somebody unlinked are left alone.
@@ -22,10 +25,10 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { unlinkReconciliation } from '@/lib/reconciliation/bank-reconciliation'
 import {
-  repairTypedVoucherBankLinks,
-  TYPED_VOUCHER_REPAIR,
-  undoTypedVoucherBankLinkRepair,
-} from '@/lib/reconciliation/typed-voucher-link-repair'
+  BANK_ROW_LINK_REPAIR,
+  repairBankRowLinks,
+  undoBankRowLinkRepair,
+} from '@/lib/reconciliation/bank-row-link-repair'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCompany } from './fixtures'
 import { getPool } from './setup'
@@ -122,8 +125,8 @@ const OPEN: RowState = { journal_entry_id: null, reconciliation_method: null, po
 
 /** The dry run's pairs for one company: the count file's own CTEs, read per pair. */
 async function dryRunPairs(companyId: string): Promise<string[]> {
-  const sql = readFileSync(join(process.cwd(), 'scripts/ops/typed-voucher-repair-count.sql'), 'utf8')
-  const ctes = sql.slice(0, sql.lastIndexOf('select coalesce(source_type'))
+  const sql = readFileSync(join(process.cwd(), 'scripts/ops/bank-row-repair-count.sql'), 'utf8')
+  const ctes = sql.slice(0, sql.lastIndexOf('select coalesce(kind'))
   const { rows } = await getPool().query<{ pair: string }>(
     `${ctes} select row_id::text || ':' || entry_id::text as pair from pairs where company_id = $1 order by 1`,
     [companyId],
@@ -140,7 +143,7 @@ beforeEach(() => {
   return () => vi.unstubAllEnvs()
 })
 
-describe('the typed-voucher bank link repair', () => {
+describe('the bank row link repair', () => {
   it('links what the dry run counts, records it under one correlation id, and is taken back', { timeout: 120_000 }, async () => {
     const b = await books()
 
@@ -187,7 +190,7 @@ describe('the typed-voucher bank link repair', () => {
     expect(await dryRunPairs(b.companyId)).toEqual([`${exact}:${exactEntry}`, `${unassigned}:${unassignedEntry}`].sort())
 
     const correlationId = randomUUID()
-    const summary = await repairTypedVoucherBankLinks(b.supabase, { correlationId, budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
+    const summary = await repairBankRowLinks(b.supabase, { correlationId, budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
 
     expect(summary).toMatchObject({ correlation_id: correlationId, complete: true, linked: 2, suggested: 1, unrecorded: 0, failed_companies: 0 })
     expect(await rowState(exact)).toMatchObject({ journal_entry_id: exactEntry, reconciliation_method: 'auto_exact' })
@@ -213,15 +216,15 @@ describe('the typed-voucher bank link repair', () => {
     )
     expect(events.map((event) => event.aggregate_id)).toEqual([exact, unassigned].sort())
     for (const event of events) {
-      expect(event.payload).toMatchObject({ repair: TYPED_VOUCHER_REPAIR, reconciliation_method: 'auto_exact', user_id: b.userId })
+      expect(event.payload).toMatchObject({ repair: BANK_ROW_LINK_REPAIR, reconciliation_method: 'auto_exact', user_id: b.userId })
     }
 
     // Run again: nothing more.
-    const again = await repairTypedVoucherBankLinks(b.supabase, { correlationId: randomUUID(), budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
+    const again = await repairBankRowLinks(b.supabase, { correlationId: randomUUID(), budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
     expect(again.linked).toBe(0)
 
     // Taken back through koppla bort; a second undo unlinks nothing more.
-    const undone = await undoTypedVoucherBankLinkRepair(b.supabase, { correlationIds: [correlationId], budget: UNLIMITED_RUN, log })
+    const undone = await undoBankRowLinkRepair(b.supabase, { correlationIds: [correlationId], budget: UNLIMITED_RUN, log })
     expect(undone).toMatchObject({ recorded: 2, unlinked: 2, changed_since: 0, failed: 0 })
     expect(await rowState(exact)).toEqual(OPEN)
     expect(await rowState(unassigned)).toEqual(OPEN)
@@ -230,11 +233,11 @@ describe('the typed-voucher bank link repair', () => {
       [[exact, unassigned]],
     )
     expect(unmatched[0]!.n).toBe(2)
-    const twice = await undoTypedVoucherBankLinkRepair(b.supabase, { correlationIds: [correlationId], budget: UNLIMITED_RUN, log })
+    const twice = await undoBankRowLinkRepair(b.supabase, { correlationIds: [correlationId], budget: UNLIMITED_RUN, log })
     expect(twice).toMatchObject({ recorded: 2, unlinked: 0, changed_since: 2 })
 
     // And a later run leaves what was taken back to a person.
-    const after = await repairTypedVoucherBankLinks(b.supabase, { correlationId: randomUUID(), budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
+    const after = await repairBankRowLinks(b.supabase, { correlationId: randomUUID(), budget: UNLIMITED_RUN, log, companyIds: [b.companyId] })
     expect(after.linked).toBe(0)
     expect(await rowState(exact)).toEqual(OPEN)
   })

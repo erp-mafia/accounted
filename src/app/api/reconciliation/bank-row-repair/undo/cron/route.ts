@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { runBudget } from '@/lib/api/run-budget'
 import { withServiceCronContext } from '@/lib/api/with-cron-context'
-import { undoTypedVoucherBankLinkRepair } from '@/lib/reconciliation/typed-voucher-link-repair'
+import { undoBankRowLinkRepair } from '@/lib/reconciliation/bank-row-link-repair'
 
 // The way back from the one-off repair beside it: unlinks, through koppla
 // bort, every row the named repair runs linked that still carries that link.
@@ -17,13 +17,13 @@ const RUN_BUDGET_MS = 240_000
 /** The repair runs to take back, by correlation id. */
 const UNDO_CORRELATION_IDS: readonly string[] = []
 
-/** GET /api/reconciliation/typed-voucher-repair/undo/cron */
-export const GET = withServiceCronContext('cron.reconciliation_typed_voucher_repair_undo', async (_request, ctx) => {
-  const summary = await undoTypedVoucherBankLinkRepair(ctx.supabase, {
+/** GET /api/reconciliation/bank-row-repair/undo/cron */
+export const GET = withServiceCronContext('cron.reconciliation_bank_row_repair_undo', async (_request, ctx) => {
+  const summary = await undoBankRowLinkRepair(ctx.supabase, {
     correlationIds: UNDO_CORRELATION_IDS,
     budget: runBudget(ctx.startedAt, RUN_BUDGET_MS),
     log: ctx.log,
   })
-  ctx.log.info('typed-voucher bank link repair undo finished', summary)
+  ctx.log.info('bank row link repair undo finished', summary)
   return NextResponse.json({ data: summary })
 })

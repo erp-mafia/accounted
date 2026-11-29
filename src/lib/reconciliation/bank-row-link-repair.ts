@@ -1,35 +1,38 @@
 /**
- * The repair that goes with the typed-voucher doors (voucher-bank-link.ts):
- * the bank rows that came in before a door met the verifikat that books them.
+ * A one-off repair: the bank rows left open beside the verifikat that books
+ * them, from before the doors met them.
  *
- * A verifikat typed by hand on a bank account, for a row the bank feed had
- * brought in already, met nothing until the doors ran the matcher when they
- * post (crm#1958), and an inbox underlag booked directly or a rättelse that
- * gave a verifikat its bank line met nothing until they did too. The rows
- * they left stay under Att bokföra with Bokför beside the verifikat that
- * books them, inviting the same money to be booked twice.
+ * Two kinds of rows stay under Att bokföra with Bokför beside the verifikat
+ * that books them, inviting the same money to be booked twice:
+ *   - a row the bank feed brought in before somebody typed its verifikat (by
+ *     hand, an inbox underlag booked directly, a rättelse that gave a
+ *     verifikat its bank line), from before the doors ran the matcher when
+ *     they post (voucher-bank-link.ts, crm#1958);
+ *   - the second leg of a verifikat on two bank-fed accounts (a transfer
+ *     between own accounts, a card or a payout account): the row on the
+ *     first account was linked, and the matcher's candidate read dropped the
+ *     verifikat for the second account's row, until it asked per account.
  *
- * Nothing here decides what a match is. For every posted verifikat the doors
- * would have met (a source type a person or an agent types the lines of) that
- * no bank row holds, with an open row on one of its bank accounts within the
- * reach of the date rule, the run asks exactly what a rättelse door asks
- * (linkOpenBankRowsToCorrectedVoucher): the app's matcher over that
- * verifikat's own window, with the unattended floor and the rival rule. Same
- * amount on the same date with nothing rivalling it links, with its
- * behandlingshistorik row and its event, and can be undone with koppla bort
- * (unlinkReconciliation); a date a few days off becomes a suggestion; a
- * verifikat somebody once unlinked from a bank row is left to a person.
+ * Nothing here decides what a match is. The matcher's own candidate read
+ * (fetchUnlinkedGLLines) names, per cash account, the posted verifikat no row
+ * of that account holds; the run keeps the typed ones (a source type a person
+ * or an agent types the lines of) and the second legs (linked_elsewhere: rows
+ * of its other bank accounts hold it, none of this one does), dated within
+ * the reach of the date rule of an open row on the account. For each it asks
+ * exactly what a rättelse door asks (linkOpenBankRowsToCorrectedVoucher): the
+ * matcher over that verifikat's own window, with the unattended floor and the
+ * rival rule. Same amount on the same date with nothing rivalling it links,
+ * with its behandlingshistorik row and its event, and can be undone with
+ * koppla bort (unlinkReconciliation); a date a few days off becomes a
+ * suggestion; a verifikat somebody once unlinked from a bank row is left to a
+ * person.
  *
  * One correlation id for a run: every row it links gets a
  * BankTransactionStrandedRelinked event under it, with the verifikat and the
  * previous state, so the run can be found and taken back
- * (undoTypedVoucherBankLinkRepair). Idempotent: a verifikat a run linked is
- * held by its row and is no candidate for the next one, so a run that stopped
- * at its budget is finished by running it again.
- *
- * Which verifikat no bank row holds, on which account, is the matcher's own
- * candidate read (fetchUnlinkedGLLines), so a verifikat it starts counting
- * as open on a second bank account is repaired there too.
+ * (undoBankRowLinkRepair). Idempotent: a verifikat a run linked on an account
+ * is held there and is no candidate on it for the next run, so a run that
+ * stopped at its budget is finished by running it again.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { DASHBOARD_VOUCHER_SOURCE_TYPES } from '@/lib/api/schemas'
@@ -40,20 +43,20 @@ import type { Logger } from '@/lib/logger'
 import { appendProcessingHistoryWithClient } from '@/lib/processing-history/append'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { fetchUnlinkedGLLines, MATCH_DATE_RANGE_DAYS, unlinkReconciliation } from './bank-reconciliation'
+import { fetchUnlinkedGLLines, MATCH_DATE_RANGE_DAYS, unlinkReconciliation, type UnlinkedGLLine } from './bank-reconciliation'
 import { linkOpenBankRowsToCorrectedVoucher } from './voucher-bank-link'
 
 /**
  * The verifikat whose lines a person or an agent typed: the voucher form's
  * and the API's (DASHBOARD_VOUCHER_SOURCE_TYPES), an inbox underlag booked
  * directly (inbox_item) and a storno rättelse's corrected verifikat
- * (correction). Verifikat the other flows post (an invoice payment, a
- * salary, an import) are met by their own flows.
+ * (correction). A verifikat another flow posts (an invoice payment, a salary,
+ * an import) is met by that flow, unless it is a second leg.
  */
 export const TYPED_VOUCHER_SOURCE_TYPES: readonly string[] = [...DASHBOARD_VOUCHER_SOURCE_TYPES, 'inbox_item', 'correction']
 
 /** What marks this repair's events among the BankTransactionStrandedRelinked ones. */
-export const TYPED_VOUCHER_REPAIR = 'typed-voucher-bank-link'
+export const BANK_ROW_LINK_REPAIR = 'bank-row-link-repair'
 
 const REPAIR_EVENT_TYPE = 'BankTransactionStrandedRelinked'
 
@@ -74,13 +77,15 @@ interface OpenRow {
   currency: string | null
 }
 
-export interface TypedVoucherRepairSummary {
+export interface BankRowLinkRepairSummary {
   correlation_id: string
   /** False when the budget ran out: run it again, it starts over on what is left. */
   complete: boolean
   companies_with_open_rows: number
   /** Verifikat handed to the matcher. */
   candidates: number
+  /** Of them, a second leg on at least one account. */
+  second_legs: number
   /** Bank rows linked to the verifikat that books them. */
   linked: number
   /** Bank rows given the verifikat as a suggestion (a date a few days off). */
@@ -92,21 +97,37 @@ export interface TypedVoucherRepairSummary {
 }
 
 /**
- * Link the open bank rows the typed doors left open, through the doors' own
- * matcher, under one correlation id. Starts no company and no verifikat
- * after the budget. `companyIds` limits the run to those companies (one
- * company first, or a test); without it every company is repaired.
+ * Whether the run hands the matcher this candidate line: a typed verifikat
+ * or a second leg, and not one that bank slices settle in part (the matcher
+ * lists those for a person). The matcher's read carries linked_elsewhere once
+ * it asks per account (20261129103517); before that, no line is a second leg.
  */
-export async function repairTypedVoucherBankLinks(
+function repairs(line: UnlinkedGLLine): boolean {
+  if (line.remaining_amount != null) return false
+  return isSecondLeg(line) || TYPED_VOUCHER_SOURCE_TYPES.includes(line.source_type)
+}
+
+function isSecondLeg(line: UnlinkedGLLine): boolean {
+  return (line as { linked_elsewhere?: boolean | null }).linked_elsewhere === true
+}
+
+/**
+ * Link the open bank rows left beside the verifikat that books them, through
+ * the doors' own matcher, under one correlation id. Starts no company and no
+ * verifikat after the budget. `companyIds` limits the run to those companies
+ * (one company first, or a test); without it every company is repaired.
+ */
+export async function repairBankRowLinks(
   supabase: SupabaseClient,
   options: { correlationId: string; budget: RunBudget; log: Logger; companyIds?: readonly string[] },
-): Promise<TypedVoucherRepairSummary> {
+): Promise<BankRowLinkRepairSummary> {
   const { correlationId, budget, log, companyIds } = options
-  const summary: TypedVoucherRepairSummary = {
+  const summary: BankRowLinkRepairSummary = {
     correlation_id: correlationId,
     complete: true,
     companies_with_open_rows: 0,
     candidates: 0,
+    second_legs: 0,
     linked: 0,
     suggested: 0,
     unrecorded: 0,
@@ -132,7 +153,7 @@ export async function repairTypedVoucherBankLinks(
       await repairCompany(supabase, companyId, companyAccounts, { correlationId, budget, log, summary })
     } catch (err) {
       summary.failed_companies++
-      log.error('typed-voucher bank link repair: a company failed; the next run tries it again', err as Error, { companyId })
+      log.error('bank row link repair: a company failed; the next run tries it again', err as Error, { companyId })
     }
   })
   return summary
@@ -142,7 +163,7 @@ async function repairCompany(
   supabase: SupabaseClient,
   companyId: string,
   accounts: CashAccountRow[],
-  run: { correlationId: string; budget: RunBudget; log: Logger; summary: TypedVoucherRepairSummary },
+  run: { correlationId: string; budget: RunBudget; log: Logger; summary: BankRowLinkRepairSummary },
 ): Promise<void> {
   const { correlationId, budget, log, summary } = run
   const openRows = await fetchAllRows<OpenRow>(({ from, to }) =>
@@ -170,9 +191,9 @@ async function repairCompany(
     daysByAccount.set(account.id, (daysByAccount.get(account.id) ?? new Set()).add(row.date))
   }
 
-  // The typed verifikat no bank row holds, near enough an open row on the
-  // same account for the matcher to reach it: the matcher's own candidate read.
-  const candidates = new Set<string>()
+  // The verifikat no row of an account holds, near enough an open row on it
+  // for the matcher to reach: the matcher's own candidate read.
+  const candidates = new Map<string, { secondLeg: boolean }>()
   for (const account of accounts) {
     const days = daysByAccount.get(account.id)
     if (!days) continue
@@ -185,14 +206,15 @@ async function repairCompany(
       addDaysIso(sorted[sorted.length - 1], MATCH_DATE_RANGE_DAYS),
     )
     for (const line of lines) {
-      if (!TYPED_VOUCHER_SOURCE_TYPES.includes(line.source_type) || line.remaining_amount != null) continue
-      if (withinReach(line.entry_date, days)) candidates.add(line.journal_entry_id)
+      if (!repairs(line) || !withinReach(line.entry_date, days)) continue
+      const known = candidates.get(line.journal_entry_id)
+      candidates.set(line.journal_entry_id, { secondLeg: (known?.secondLeg ?? false) || isSecondLeg(line) })
     }
   }
   if (candidates.size === 0) return
 
   // Who posted each one: the matcher runs as that person, as the door would have.
-  const entries = await readInSlices<{ id: string; user_id: string }>([...candidates], (slice) =>
+  const entries = await readInSlices<{ id: string; user_id: string }>([...candidates.keys()], (slice) =>
     supabase.from('journal_entries').select('id, user_id').eq('company_id', companyId).in('id', slice),
   )
   if (entries.error) throw new Error(entries.error.message)
@@ -203,11 +225,15 @@ async function repairCompany(
       return
     }
     summary.candidates++
+    if (candidates.get(entry.id)?.secondLeg) summary.second_legs++
+    // A second leg is held by its first leg's row already: only the rows this
+    // run links are its to record.
+    const before = await rowsHolding(supabase, companyId, entry.id)
     const met = await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, entry.user_id, entry.id, log)
     summary.suggested += met.suggested
     if (met.linked === 0) continue
     summary.linked += met.linked
-    await recordLinks(supabase, companyId, entry, correlationId, log, summary)
+    await recordLinks(supabase, companyId, entry, before, correlationId, log, summary)
   }
 }
 
@@ -219,58 +245,73 @@ function withinReach(entryDate: string, days: ReadonlySet<string>): boolean {
   return false
 }
 
-/** One event per row the run linked to this verifikat, under the run's correlation id. */
+/** The bank rows whose pointer names the verifikat, and how each was linked. */
+async function rowsHolding(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+): Promise<Map<string, string | null>> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('id, reconciliation_method')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+  if (error) throw new Error(error.message)
+  return new Map((data ?? []).map((row: { id: string; reconciliation_method: string | null }) => [row.id, row.reconciliation_method]))
+}
+
+/** One event per row this run linked to the verifikat, under the run's correlation id. */
 async function recordLinks(
   supabase: SupabaseClient,
   companyId: string,
   entry: { id: string; user_id: string },
+  before: ReadonlyMap<string, string | null>,
   correlationId: string,
   log: Logger,
-  summary: TypedVoucherRepairSummary,
+  summary: BankRowLinkRepairSummary,
 ): Promise<void> {
-  const { data: rows, error } = await supabase
-    .from('transactions')
-    .select('id, reconciliation_method')
-    .eq('company_id', companyId)
-    .eq('journal_entry_id', entry.id)
-  if (error || !rows) {
+  let after: Map<string, string | null>
+  try {
+    after = await rowsHolding(supabase, companyId, entry.id)
+  } catch (err) {
     summary.unrecorded++
-    log.error('typed-voucher bank link repair: linked, but the rows could not be read for the record', new Error(error?.message ?? 'no rows'), {
+    log.error('bank row link repair: linked, but the rows could not be read for the record', err as Error, {
       companyId,
       journalEntryId: entry.id,
     })
     return
   }
-  for (const row of rows as Array<{ id: string; reconciliation_method: string | null }>) {
+  for (const [rowId, method] of after) {
+    if (before.has(rowId)) continue
     try {
       await appendProcessingHistoryWithClient(supabase, {
         companyId,
         correlationId,
         aggregateType: 'BankTransaction',
-        aggregateId: row.id,
+        aggregateId: rowId,
         eventType: REPAIR_EVENT_TYPE,
         payload: {
-          repair: TYPED_VOUCHER_REPAIR,
+          repair: BANK_ROW_LINK_REPAIR,
           journal_entry_id: entry.id,
-          reconciliation_method: row.reconciliation_method,
+          reconciliation_method: method,
           user_id: entry.user_id,
           previous: { journal_entry_id: null, reconciliation_method: null },
         },
-        actor: { type: 'cron', id: correlationId, label: TYPED_VOUCHER_REPAIR },
+        actor: { type: 'cron', id: correlationId, label: BANK_ROW_LINK_REPAIR },
         occurredAt: new Date(),
       })
     } catch (err) {
       summary.unrecorded++
-      log.error('typed-voucher bank link repair: linked, but its event was not written', err as Error, {
+      log.error('bank row link repair: linked, but its event was not written', err as Error, {
         companyId,
-        transactionId: row.id,
+        transactionId: rowId,
         journalEntryId: entry.id,
       })
     }
   }
 }
 
-export interface TypedVoucherRepairUndoSummary {
+export interface BankRowLinkRepairUndoSummary {
   correlation_ids: string[]
   /** Links the runs recorded. */
   recorded: number
@@ -296,10 +337,10 @@ interface RepairEvent {
  * changed since is left as it is. Running it twice unlinks nothing more, and
  * with no run named it reads nothing.
  */
-export async function undoTypedVoucherBankLinkRepair(
+export async function undoBankRowLinkRepair(
   supabase: SupabaseClient,
   options: { correlationIds: readonly string[]; budget: RunBudget; log: Logger },
-): Promise<TypedVoucherRepairUndoSummary> {
+): Promise<BankRowLinkRepairUndoSummary> {
   const { correlationIds, budget, log } = options
   const events =
     correlationIds.length === 0
@@ -309,12 +350,12 @@ export async function undoTypedVoucherBankLinkRepair(
             .from('processing_history')
             .select('company_id, aggregate_id, correlation_id, payload')
             .eq('event_type', REPAIR_EVENT_TYPE)
-            .eq('payload->>repair', TYPED_VOUCHER_REPAIR)
+            .eq('payload->>repair', BANK_ROW_LINK_REPAIR)
             .in('correlation_id', [...correlationIds])
             .order('seq')
             .range(from, to),
         )
-  const summary: TypedVoucherRepairUndoSummary = {
+  const summary: BankRowLinkRepairUndoSummary = {
     correlation_ids: [...correlationIds],
     recorded: events.length,
     unlinked: 0,
@@ -336,7 +377,7 @@ export async function undoTypedVoucherBankLinkRepair(
       .maybeSingle()
     if (error) {
       summary.failed++
-      log.error('typed-voucher bank link repair undo: a row could not be read', new Error(error.message), {
+      log.error('bank row link repair undo: a row could not be read', new Error(error.message), {
         companyId: event.company_id,
         transactionId: event.aggregate_id,
       })
@@ -350,7 +391,7 @@ export async function undoTypedVoucherBankLinkRepair(
     if (undone.success) summary.unlinked++
     else {
       summary.failed++
-      log.error('typed-voucher bank link repair undo: koppla bort refused', new Error(undone.error ?? 'unlink failed'), {
+      log.error('bank row link repair undo: koppla bort refused', new Error(undone.error ?? 'unlink failed'), {
         companyId: event.company_id,
         transactionId: event.aggregate_id,
         code: undone.code,

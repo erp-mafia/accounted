@@ -1,9 +1,10 @@
 /**
- * The repair of the bank rows the typed-voucher doors left open: which
- * verifikat it hands the doors' own matcher, as whom, what it records under
- * the run's correlation id, and how a run is taken back. The matcher itself
+ * The repair of the bank rows left open beside the verifikat that books them
+ * (typed verifikat and the second legs of transfers): which verifikat it
+ * hands the doors' own matcher, as whom, what it records under the run's
+ * correlation id, and how a run is taken back. The matcher itself
  * (linkOpenBankRowsToCorrectedVoucher and below) is tested beside it and on
- * real Postgres (tests/pg/typed-voucher-link-repair.pg.test.ts).
+ * real Postgres (tests/pg/bank-row-link-repair.pg.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
@@ -24,7 +25,7 @@ vi.mock('../bank-reconciliation', async (importOriginal) => ({
 vi.mock('../voucher-bank-link', () => ({ linkOpenBankRowsToCorrectedVoucher: mockMeet }))
 vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistoryWithClient: mockAppend }))
 
-import { repairTypedVoucherBankLinks, undoTypedVoucherBankLinkRepair, TYPED_VOUCHER_REPAIR } from '../typed-voucher-link-repair'
+import { BANK_ROW_LINK_REPAIR, repairBankRowLinks, undoBankRowLinkRepair } from '../bank-row-link-repair'
 
 const COMPANY = 'company-1'
 const OTHER_COMPANY = 'company-2'
@@ -57,10 +58,12 @@ function makeDb(state: {
   cashAccounts?: unknown[]
   openRows?: Record<string, unknown[] | TableMockResult>
   posters?: Array<{ id: string; user_id: string }>
-  linkedRows?: TableMockResult
+  /** The answers to the reads of the rows holding the verifikat, in order (the last one sticks). */
+  holding?: TableMockResult[]
   events?: unknown[]
   rows?: Record<string, unknown>
 }) {
+  const holding = [...(state.holding ?? [{ data: [] }, { data: [{ id: 'row-1', reconciliation_method: 'auto_exact' }] }])]
   return createTableMockSupabase({
     cash_accounts: { data: state.cashAccounts ?? [CASH_1930] },
     // The open rows of the company asked for.
@@ -73,7 +76,8 @@ function makeDb(state: {
     transactions: (chain) => {
       const id = chain.find((call) => call.method === 'eq' && call.args[0] === 'id')?.args[1] as string | undefined
       if (id) return { data: state.rows?.[id] ?? null }
-      return state.linkedRows ?? { data: [{ id: 'row-1', reconciliation_method: 'auto_exact' }] }
+      // The rows holding the verifikat: before the matcher ran, then after.
+      return holding.length > 1 ? holding.shift()! : holding[0]
     },
     processing_history: { data: state.events ?? [] },
   })
@@ -81,7 +85,7 @@ function makeDb(state: {
 
 async function repair(db: ReturnType<typeof makeDb>, budget: RunBudget = UNLIMITED_RUN) {
   const log = makeLog()
-  const summary = await repairTypedVoucherBankLinks(db.supabase as never, { correlationId: CORRELATION, budget, log: log as never })
+  const summary = await repairBankRowLinks(db.supabase as never, { correlationId: CORRELATION, budget, log: log as never })
   return { summary, log }
 }
 
@@ -93,7 +97,7 @@ beforeEach(() => {
   mockUnlink.mockResolvedValue({ success: true })
 })
 
-describe('repairTypedVoucherBankLinks', () => {
+describe('repairBankRowLinks', () => {
   it('hands the matcher a typed verifikat near an open row on its account, as the person who posted it, and records the link', async () => {
     const db = makeDb({
       openRows: { [COMPANY]: [{ cash_account_id: CASH_1930.id, date: '2026-03-10', currency: 'SEK' }] },
@@ -116,7 +120,7 @@ describe('repairTypedVoucherBankLinks', () => {
       aggregateId: 'row-1',
       eventType: 'BankTransactionStrandedRelinked',
       payload: {
-        repair: TYPED_VOUCHER_REPAIR,
+        repair: BANK_ROW_LINK_REPAIR,
         journal_entry_id: 'je-typed',
         reconciliation_method: 'auto_exact',
         user_id: 'poster-1',
@@ -125,6 +129,32 @@ describe('repairTypedVoucherBankLinks', () => {
     }))
     // The rows it records are this verifikat's, in this company.
     expect(db.findCalls('transactions', 'eq')).toEqual(expect.arrayContaining([['company_id', COMPANY], ['journal_entry_id', 'je-typed']]))
+  })
+
+  it('hands the matcher a second leg of any source type, and records only the row this run linked', async () => {
+    const db = makeDb({
+      cashAccounts: [CASH_1930, { ...CASH_1930, id: 'cash-1931', ledger_account: '1931', is_primary: false }],
+      openRows: { [COMPANY]: [{ cash_account_id: 'cash-1931', date: '2026-03-10', currency: 'SEK' }] },
+      posters: [{ id: 'je-transfer', user_id: 'poster-1' }],
+      // The first leg's row on 1930 held it before; the 1931 row is the one this run links.
+      holding: [
+        { data: [{ id: 'row-1930', reconciliation_method: null }] },
+        { data: [{ id: 'row-1930', reconciliation_method: null }, { id: 'row-1931', reconciliation_method: 'auto_exact' }] },
+      ],
+    })
+    mockFetchLines.mockResolvedValue([line('je-transfer', { source_type: 'bank_transaction', linked_elsewhere: true })])
+    mockMeet.mockResolvedValue({ linked: 1, suggested: 0 })
+
+    const { summary } = await repair(db)
+
+    expect(mockFetchLines).toHaveBeenCalledWith(db.supabase, COMPANY, '1931', '2026-03-07', '2026-03-13')
+    expect(mockMeet).toHaveBeenCalledWith(db.supabase, COMPANY, 'poster-1', 'je-transfer', expect.anything())
+    expect(summary).toMatchObject({ candidates: 1, second_legs: 1, linked: 1, unrecorded: 0 })
+    expect(mockAppend).toHaveBeenCalledTimes(1)
+    expect(mockAppend).toHaveBeenCalledWith(db.supabase, expect.objectContaining({
+      aggregateId: 'row-1931',
+      payload: expect.objectContaining({ journal_entry_id: 'je-transfer', reconciliation_method: 'auto_exact' }),
+    }))
   })
 
   it.each([
@@ -236,16 +266,16 @@ describe('repairTypedVoucherBankLinks', () => {
   })
 })
 
-describe('undoTypedVoucherBankLinkRepair', () => {
+describe('undoBankRowLinkRepair', () => {
   const event = (rowId: string, overrides: Record<string, unknown> = {}) => ({
     company_id: COMPANY,
     aggregate_id: rowId,
     correlation_id: CORRELATION,
-    payload: { repair: TYPED_VOUCHER_REPAIR, journal_entry_id: 'je-typed', reconciliation_method: 'auto_exact', user_id: 'poster-1', ...overrides },
+    payload: { repair: BANK_ROW_LINK_REPAIR, journal_entry_id: 'je-typed', reconciliation_method: 'auto_exact', user_id: 'poster-1', ...overrides },
   })
 
   async function undo(db: ReturnType<typeof makeDb>, correlationIds: string[]) {
-    return undoTypedVoucherBankLinkRepair(db.supabase as never, { correlationIds, budget: UNLIMITED_RUN, log: makeLog() as never })
+    return undoBankRowLinkRepair(db.supabase as never, { correlationIds, budget: UNLIMITED_RUN, log: makeLog() as never })
   }
 
   it('reads nothing when no run is named', async () => {
@@ -278,7 +308,7 @@ describe('undoTypedVoucherBankLinkRepair', () => {
     // The repair's own events of the named run.
     expect(db.findCalls('processing_history', 'eq')).toEqual(expect.arrayContaining([
       ['event_type', 'BankTransactionStrandedRelinked'],
-      ['payload->>repair', TYPED_VOUCHER_REPAIR],
+      ['payload->>repair', BANK_ROW_LINK_REPAIR],
     ]))
     expect(db.findCalls('processing_history', 'in')).toEqual([['correlation_id', [CORRELATION]]])
   })
