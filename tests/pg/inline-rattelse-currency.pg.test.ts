@@ -9,7 +9,7 @@ import {
 } from '@/tests/pg/fixtures'
 
 /**
- * Covers 20261127180000_inline_rattelse_carries_currency.
+ * Covers 20261129222517_inline_rattelse_carries_currency.
  *
  * correct_entry_lines_inline wrote every replacement line in kronor and
  * refused to strike a line in a foreign currency, so a posted verifikat whose

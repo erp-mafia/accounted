@@ -36,7 +36,8 @@
 --      rate changed is a change. A kronor line compares as plain SEK.
 --
 -- The function is the newest definition copied byte for byte (from
--- 20261124183000_inline_rattelse_refuses_stornoed_original) with only these
+-- 20261128150000_inline_rattelse_refuses_booked_salary_run, so its refusal of
+-- a booked salary run's verifikat stays exactly as it is) with only these
 -- changes; the copied text keeps its original punctuation verbatim. The
 -- signature does not change, so CREATE OR REPLACE keeps the one candidate
 -- PostgREST resolves; SECURITY DEFINER, search_path and the grants are
@@ -44,6 +45,8 @@
 -- anon). correct_entry_metadata is not touched.
 --
 -- pg-test: tests/pg/inline-rattelse-currency.pg.test.ts
+-- The definition this starts from is the one in production (body md5
+-- 28770b2c5f8e2e3973c36b0b9620332f, verified 2026-11-29).
 
 CREATE OR REPLACE FUNCTION public.correct_entry_lines_inline(p_company_id uuid, p_entry_id uuid, p_strike_line_ids uuid[], p_new_lines jsonb DEFAULT '[]'::jsonb, p_user_id uuid DEFAULT NULL::uuid, p_actor_type text DEFAULT NULL::text, p_actor_label text DEFAULT NULL::text)
  RETURNS jsonb
@@ -95,6 +98,7 @@ DECLARE
   v_post_net     numeric;
   v_is_ob        boolean := false;
   v_linked_ob    uuid;
+  v_salary_run_id uuid;
 BEGIN
   IF v_jwt_role IN ('anon', 'authenticated') THEN
     IF NOT public.caller_is_company_member(p_company_id) THEN
@@ -182,6 +186,45 @@ BEGIN
 
   IF v_lock_date IS NOT NULL AND v_entry.entry_date <= v_lock_date THEN
     RAISE EXCEPTION 'Bokföringen är låst t.o.m. %: använd rättelseverifikat (storno).', v_lock_date;
+  END IF;
+
+  -- A verifikat of a booked salary run is corrected with Korrigera
+  -- lönekörning while that flow can act: the run's pointers do not follow a
+  -- rättelse. The run is the one the verifikat's source_id names in this
+  -- company, booked, with one of its four pointers on the verifikat. The flow
+  -- reverses each posted verifikat of the run on its own date, so one on
+  -- another date in a closed or locked period, or on or before the company
+  -- lock date, stops it, and the rättelse goes through. This verifikat's own
+  -- period passed the checks above. The application refuses the same
+  -- (own-correction-flow.ts, refuseSalaryRun).
+  IF v_entry.source_type = 'salary_payment' THEN
+    SELECT sr.id INTO v_salary_run_id
+      FROM public.journal_entries je
+      JOIN public.salary_runs sr
+        ON sr.company_id = p_company_id
+       AND sr.id = je.source_id
+     WHERE je.id = p_entry_id
+       AND sr.status = 'booked'
+       AND p_entry_id IN (sr.salary_entry_id, sr.avgifter_entry_id, sr.vacation_entry_id, sr.pension_entry_id)
+       AND NOT EXISTS (
+         SELECT 1
+           FROM public.journal_entries o
+           LEFT JOIN public.fiscal_periods ofp ON ofp.id = o.fiscal_period_id
+          WHERE o.company_id = p_company_id
+            AND o.id IN (sr.salary_entry_id, sr.avgifter_entry_id, sr.vacation_entry_id, sr.pension_entry_id)
+            AND o.status = 'posted'
+            AND o.entry_date <> v_entry.entry_date
+            AND (ofp.is_closed
+                 OR ofp.locked_at IS NOT NULL
+                 OR (v_lock_date IS NOT NULL AND o.entry_date <= v_lock_date))
+       );
+
+    IF v_salary_run_id IS NOT NULL THEN
+      RAISE EXCEPTION 'Verifikatet hör till en bokförd lönekörning och rättas med Korrigera lönekörning på lönekörningen.'
+        USING ERRCODE = 'P0001',
+              HINT = 'salary_run_correction_own_flow',
+              DETAIL = v_salary_run_id::text;
+    END IF;
   END IF;
 
   IF v_is_ob THEN
