@@ -8755,6 +8755,7 @@
     "create_and_select": "Create & select",
     "section_accounting": "Accounting",
     "account_from_history": "Account {account} suggested from previous bookings of {counterparty}",
+    "account_from_invoice_words": "Account {account} suggested from the invoice's text, instead of {given}",
     "no_suppliers_yet": "No suppliers yet",
     "supplier_invoice_number_label": "Supplier's invoice number",
     "supplier_invoice_number_placeholder": "Invoice no. from supplier",
