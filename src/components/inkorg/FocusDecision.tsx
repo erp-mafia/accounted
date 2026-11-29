@@ -492,7 +492,13 @@ export function FocusDecision({
         )
       }
       case 'open_booked_entry': {
-        const entryId = item.pairing?.role === 'booked_companion' ? (item.pairing.journal_entry_id ?? null) : null
+        // The verifikat the other half of the purchase is booked on, or the one the same file sits on.
+        const entryId =
+          decision.evidence?.kind === 'same_file_on'
+            ? decision.evidence.journalEntryId
+            : item.pairing?.role === 'booked_companion'
+              ? (item.pairing.journal_entry_id ?? null)
+              : null
         return entryId ? (
           <Button key={action} asChild variant={variant} className={width}>
             <Link href={`/bookkeeping/${entryId}`}>{t('action_open_entry')}</Link>
@@ -845,6 +851,8 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
         if (!evidence.voucher) return t('ev_booked_with_no_voucher', { doc })
         return evidence.locked ? t('ev_booked_with_locked', { doc, voucher: evidence.voucher }) : t('ev_booked_with', { doc, voucher: evidence.voucher })
       }
+      case 'same_file_on':
+        return t('ev_same_file_on', { voucher: evidence.voucher })
     }
   })()
 

@@ -495,6 +495,41 @@ describe('focusDecision: the other half of the purchase is booked already', () =
   })
 })
 
+// An invoice uploaded to the Inkorg and again straight onto its verifikat: the copy here asked how to pay
+// it, with "Ta bort ur Inkorgen" as the quietest link on the page, so the person did not find it.
+describe('focusDecision: the same file is booked on a verifikat already', () => {
+  const sameFileOnEntry = { journal_entry_id: 'je-158', voucher: 'A158' }
+  const unpaidInvoice = makeItem({ extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-12-06' } }) })
+
+  it('names the verifikat and offers to take the copy out of the Inkorg first, the verifikat second', () => {
+    const d = focusDecision(unpaidInvoice, { sameFileOnEntry, today: '2026-11-28' })
+    expect(d.question).toBe('same_file_booked')
+    expect(d.evidence).toEqual({ kind: 'same_file_on', voucher: 'A158', journalEntryId: 'je-158' })
+    expect(d.actions).toEqual(['not_underlag', 'open_booked_entry'])
+    expect(d.quietActions).toEqual([])
+    // Nothing is removed by itself, and the editor stays one link away for a case the person knows better.
+    expect(d.editorEscape).toBe(true)
+  })
+
+  it('outranks a bank row it looks paid by and a receipt-like reading alike: the file is booked', () => {
+    const match = { transaction_id: 'tx-1', date: '2026-11-26', amount: -500, currency: 'SEK', counterparty: 'ACME', basis: 'rule_amount_date' as const, evidence_level: 'trolig' as const }
+    expect(focusDecision(unpaidInvoice, { sameFileOnEntry, bankMatch: match }).question).toBe('same_file_booked')
+    expect(focusDecision(makeItem({ kind_hint: 'receipt' }), { sameFileOnEntry, canRead: true }).question).toBe('same_file_booked')
+    expect(focusDecision(makeItem({ status: 'error' }), { sameFileOnEntry }).question).toBe('same_file_booked')
+  })
+
+  it('leaves a booked, reading or bank-matched item as it was: there the copy is not waiting for a first decision', () => {
+    expect(focusDecision(makeItem({ created_journal_entry_id: 'je-9' }), { sameFileOnEntry }).question).toBe('booked')
+    expect(focusDecision(makeItem({ status: 'processing' }), { sameFileOnEntry }).question).toBe('reading')
+    expect(focusDecision(makeItem({ matched_transaction_id: 'tx-1' }), { sameFileOnEntry }).question).toBe('book_purchase')
+  })
+
+  it('asks as before without it, and the list still offers the removal', () => {
+    expect(focusDecision(unpaidInvoice, { sameFileOnEntry: null, today: '2026-11-28' }).question).toBe('invoice_paid')
+    expect(offersRemoval(unpaidInvoice)).toBe(true)
+  })
+})
+
 // PH 101: a receipt dropped in Dokument was filed in the Inkorg before its reading, and only a failed reading
 // offered "Läs igen", so a company that can read documents had no way to read it short of uploading it again.
 describe('focusDecision: a document nobody read', () => {
