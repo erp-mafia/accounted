@@ -10,6 +10,7 @@ import { loadNavGateContext, loadUiLabels, renderUiGrounding, type UiMapInput } 
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import type { Locale } from '@/i18n/config'
 import { buildAppTools, handoffTool, HANDOFF_TOOL_NAME, type HandoffOffer } from './app-tools'
+import { loadBankSwitchLines } from './bank-switch'
 import { loadMessageTree, loadPageTextIndex, stripRoleMarks } from './page-texts'
 import { SEND_TO_SUPPORT_LABEL, supportSystemPrompt } from './prompt'
 import { supportAssistantEffort } from './rollout'
@@ -96,13 +97,14 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   const locale = req.locale ?? 'sv'
   const index = loadPageTextIndex()
 
-  const [readTools, profile, snapshot, ui, messages] = await Promise.all([
+  const [readTools, profile, snapshot, bankSwitch, ui, messages] = await Promise.all([
     buildLedgerTools(req.supabase, req.companyId, req.userId, req.conversationId, [
       ...LEDGER_READ_TOOLS,
       ...SUPPORT_SKILL_TOOLS,
     ]),
     companyProfileLine(req.supabase, req.companyId),
     buildAssistantSnapshot(req.supabase, req.companyId),
+    loadBankSwitchLines(req.supabase, req.companyId),
     loadUi(req.supabase, req.companyId, locale),
     index ? loadMessageTree(locale) : Promise.resolve(null),
   ])
@@ -133,6 +135,12 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   if (snapshot) {
     promptParts.push('Företagets nuläge (grunddata, inte hela bokföringen):')
     promptParts.push(snapshot)
+    promptParts.push('')
+  }
+  // The banks still on the old connection: "why has my bank stopped" is
+  // answered from the company's own connections, not from a page text.
+  if (bankSwitch) {
+    promptParts.push(bankSwitch)
     promptParts.push('')
   }
   if (ui) {
