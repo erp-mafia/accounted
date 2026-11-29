@@ -9188,7 +9188,7 @@
     "load_failed": "Could not load the conversation. Please try again in a moment.",
     "unread_aria": "{count} unread replies",
     "attach_label": "Attach files",
-    "attach_hint": "JPG, PNG, WEBP or PDF. Up to {count} files, {limit} MB total.",
+    "attach_hint": "JPG, PNG, WEBP or PDF. Up to {count} files, {limit} MB total. You can also paste a screenshot.",
     "attach_too_many": "You can attach at most {count} files",
     "attach_too_large": "Attachments may total at most {limit} MB",
     "attach_unsupported": "Only images (JPG, PNG, WEBP) and PDF can be attached",
