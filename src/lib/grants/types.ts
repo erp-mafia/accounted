@@ -223,6 +223,9 @@ export const GRANT_REFUSAL_REASONS = [
   'inbox_item_already_claimed',
   'duplicate_invoice_number',
   'registration_not_booked',
+  // Migration 20261129121517: answered as payment_details before it is applied.
+  'payment_reference_reused',
+  'filed_vat_period',
 ] as const
 
 /**
