@@ -167,7 +167,8 @@ export interface OperationMcpBinding {
    * endpoint, instead of staging: the tool replays `idempotency_key`
    * (withRetryKey) and answers the operation's output. Only for a scope in
    * DIRECT_WRITE_SCOPES (lib/auth/scope-catalog.ts), today forecast:write
-   * (the liquidity forecast's rows, decision 2026-10-28); exclusive with
+   * (the liquidity forecast's rows, decision 2026-10-28) and tasks:write (the
+   * accounting firm's recurring tasks, #4166); exclusive with
    * `stage`. operation-contract.test.ts holds both.
    */
   direct?: true

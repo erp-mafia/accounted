@@ -45,6 +45,16 @@ vi.mock('@/lib/invoices/customer-match-expected-lines', () => ({
   customerMatchExpectedLines: vi.fn(async () => null),
 }))
 
+// The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts, tested
+// there) reads the filing record at staging: stubbed, so the queued reads stay
+// the tool's own. So is the auto-match's own question (no date in a filed
+// period), which stages payment rows only for a proposal dated in one.
+vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
+vi.mock('@/lib/vat/filed-period-for-date', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/vat/filed-period-for-date')>()),
+  filedVatPeriodsOfDates: async () => new Map(),
+}))
+
 import { tools } from '../server'
 
 const match = tools.find((t) => t.name === 'gnubok_match_transaction_to_invoice')!

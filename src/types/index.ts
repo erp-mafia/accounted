@@ -1200,6 +1200,12 @@ export interface Transaction {
   billing_country?: string | null
   card_country?: string | null
 
+  // A row of a sale Stripe made as the seller to the end customer (Stripe
+  // Managed Payments, migration 20261129163917): the sale, Stripe's fee, the
+  // tax Stripe withheld and pays on itself, and a refund of the sale. False
+  // on every other row. How such a row is booked is not decided by Accounted.
+  stripe_managed_payments?: boolean
+
   // Notes
   notes: string | null
 
@@ -4746,6 +4752,12 @@ export interface RawTransaction {
    */
   billing_country?: string | null
   card_country?: string | null
+  /**
+   * A row of a sale Stripe made as the seller to the end customer (Stripe
+   * Managed Payments), as the sale's PaymentIntent states it. Only the
+   * Stripe feed sets it.
+   */
+  stripe_managed_payments?: boolean
   /** The amount in the currency the payment was made in, when that differs from the account currency. */
   instructed_amount?: number | null
   /** The currency of instructed_amount. */

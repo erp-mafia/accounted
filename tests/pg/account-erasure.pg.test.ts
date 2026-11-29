@@ -245,6 +245,13 @@ const RETAINED = new Set([
   // Who filed and who answered a question put to the company: the company keeps its question list.
   'company_questions.answered_by',
   'company_questions.created_by_user_id',
+  // A byrå's recurring tasks for a client: who created each one, who owns it
+  // and who ticked each occurrence done. The firm's record of the work it did
+  // for the client; an erased owner leaves the team, and the week view then
+  // shows the task as having no owner.
+  'byra_task_rules.assignee_user_id',
+  'byra_task_rules.created_by',
+  'byra_task_completions.done_by',
   'agent_profiles.verified_by_user_id',
   'company_skills.created_by',
   'community_feedback.user_id', // An upvote on a shared item: one count among others, no personal content.

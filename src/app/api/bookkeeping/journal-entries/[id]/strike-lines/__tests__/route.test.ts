@@ -42,6 +42,13 @@ vi.mock('@/lib/auth/require-write', () => ({
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
+// The bank matcher a rättelse runs afterwards (its own tests in
+// lib/reconciliation/__tests__/voucher-bank-link.test.ts).
+const meetBankRowsMock = vi.fn().mockResolvedValue({ linked: 0, suggested: 0 })
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => meetBankRowsMock(...args),
+}))
+
 import { POST } from '../route'
 
 const LINE_ID = '11111111-1111-4111-8111-111111111111'
@@ -97,6 +104,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     // Failures answer the structured envelope (sessionFailureResponse) since the
     // route moved onto the shared operation service; the message is in error.message.
     expect(body.error.message).toContain('balanserar')
+    // A refused rättelse changed nothing: no bank row is met.
+    expect(meetBankRowsMock).not.toHaveBeenCalled()
   })
 
   it('answers a booked salary run\'s verifikat as 409 SALARY_RUN_CORRECTION_OWN_FLOW naming the run', async () => {
@@ -175,6 +184,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
       p_actor_type: 'user',
       p_actor_label: null,
     })
+    // The verifikat as the rättelse left it meets the open bank row it books.
+    expect(meetBankRowsMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'entry-1', expect.anything())
   })
 
   it('accepts a strike-only rättelse without new lines (skips backfill)', async () => {

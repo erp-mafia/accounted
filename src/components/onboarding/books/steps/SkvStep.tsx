@@ -10,6 +10,7 @@ import { isSkvPopupOrigin, type SkvPopupMessage } from '@/lib/skatteverket/popup
 import { InkText } from '@/components/onboarding/journey/ink'
 import { fmtKr } from '../engines/cash-draw'
 import { SkvHandshake } from '../ui/SkvHandshake'
+import { useCountUp } from '../ui/use-count-up'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 import { openOmbudDeepLink, verifyOmbudGrantWithRetries } from '@/components/skatteverket/ombud-appoint'
@@ -331,26 +332,4 @@ function SkvSaldo({
       {next ? <p className="skv-next">{t('v_deadline', { type: t(`deadline_${next.type}`), date: formatDateLong(next.dueDate) })}</p> : null}
     </div>
   )
-}
-
-/** 0 to target over `ms` with an ease-out; lands at once under reduced motion. */
-function useCountUp(target: number, ms: number): number {
-  const [value, setValue] = useState(0)
-  useEffect(() => {
-    let raf = 0
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      raf = requestAnimationFrame(() => setValue(target))
-      return () => cancelAnimationFrame(raf)
-    }
-    const t0 = performance.now()
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - t0) / ms)
-      const e = 1 - Math.pow(1 - p, 3)
-      setValue(Math.round(target * e))
-      if (p < 1) raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [target, ms])
-  return value
 }

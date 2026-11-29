@@ -117,6 +117,12 @@ import {
   type SharedAcknowledgmentGroup,
 } from '@/lib/pending-operations/shared-acknowledgment'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import {
+  countBulkResults,
+  runBulkCommit,
+  type BulkCommitItemResult,
+  type BulkCommitItemStatus,
+} from '@/lib/pending-operations/bulk-commit-run'
 import { closedByRefusalReason, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
 import { fixableRefusalFor } from '@/lib/pending-operations/fixable-refusals'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
@@ -280,12 +286,16 @@ const SHARED_ACK_LABEL_KEYS = {
   mixed: { title: 'shared_ack_title_mixed', incoming: 'shared_ack_amount_in', outgoing: 'shared_ack_amount_out' },
 } as const
 
-/** One operation's outcome in a bulk approval (bulk-commit route). */
-interface BulkItemResult {
-  id: string
-  status: 'committed' | 'failed' | 'skipped' | 'rejected'
-  error?: string
-}
+// The outcome line of a bulk approval, in this order.
+const BULK_SUMMARY_KEYS: ReadonlyArray<[BulkCommitItemStatus, string]> = [
+  ['committed', 'bulk_summary_committed'],
+  ['running', 'bulk_summary_running'],
+  ['failed', 'bulk_summary_failed'],
+  ['rejected', 'bulk_summary_rejected'],
+  ['unconfirmed', 'bulk_summary_unconfirmed'],
+  ['not_started', 'bulk_summary_not_started'],
+  ['skipped', 'bulk_summary_skipped'],
+]
 
 const SORT_ORDER_STORAGE_KEY = 'pending.sortOrder'
 const APPROVAL_RESULTS_STORAGE_KEY = 'pending.approvalResults'
@@ -561,6 +571,8 @@ export default function PendingOperationsPage() {
   const shiftHeld = useRef(false)
   const [showBulkDialog, setShowBulkDialog] = useState(false)
   const [isBulkCommitting, setIsBulkCommitting] = useState(false)
+  // Proposals with an outcome so far in a running bulk approval.
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null)
   // The one explicit acknowledgment the bulk dialog asks for before routine
   // high-risk operations join the approval (crm#1489). Cleared on every open.
   const [groupAcknowledged, setGroupAcknowledged] = useState(false)
@@ -1020,55 +1032,56 @@ export default function PendingOperationsPage() {
     typeof duplicatePrompt?.op.params?.transaction_id === 'string' ? duplicatePrompt.op.params.transaction_id : null
 
   /**
-   * Approve a selection in request-sized chunks. The route takes at most 100
-   * ids per request: "Godkänn alla" over a longer list used to send them all
-   * at once, got a 400 back and showed "Något gick fel" with nothing approved
-   * (crm#1488). Each chunk commits what it can; what was left undone is
-   * listed per operation with its reason. A chunk the server refuses as a
-   * whole (session, timeout) stops the run: the rest stays pending.
+   * Approve a selection, request after request until every proposal has an
+   * answer (lib/pending-operations/bulk-commit-run.ts). The route takes at
+   * most 100 ids per request (crm#1488) and starts proposals only while its
+   * time budget lasts, answering the rest 'not_started' for the next request.
+   * A request whose answer never comes is looked up per proposal: done,
+   * still running, or still waiting. What was left undone is listed per
+   * operation with its reason.
    */
   async function handleBulkCommit(ids: string[], acknowledgedGroups: SharedAcknowledgmentGroup[]) {
     if (ids.length === 0) return
     setIsBulkCommitting(true)
-    const results: BulkItemResult[] = []
-    const chunks = chunkIds(ids)
-    for (let index = 0; index < chunks.length; index++) {
-      const chunk = chunks[index]
-      let chunkError: string | null = null
-      try {
-        const res = await fetch('/api/pending-operations/bulk-commit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ids: chunk,
-            ...(acknowledgedGroups.length > 0 ? { acknowledged_groups: acknowledgedGroups } : {}),
-          }),
-        })
-        const json = await res.json().catch(() => ({}))
-        if (res.ok) {
-          results.push(...((json.data?.results ?? []) as BulkItemResult[]))
-        } else {
-          chunkError = getErrorMessage(json, { statusCode: res.status })
+    setBulkProgress({ done: 0, total: ids.length })
+    const results = await runBulkCommit({
+      ids,
+      send: async (chunk) => {
+        try {
+          const res = await fetch('/api/pending-operations/bulk-commit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ids: chunk,
+              ...(acknowledgedGroups.length > 0 ? { acknowledged_groups: acknowledgedGroups } : {}),
+            }),
+          })
+          const json = await res.json().catch(() => ({}))
+          if (res.ok) return { ok: true, results: (json.data?.results ?? []) as BulkCommitItemResult[] }
+          // A 4xx (bar a timeout) turned the request away before any proposal started.
+          const refused = res.status >= 400 && res.status < 500 && res.status !== 408
+          return { ok: false, error: getErrorMessage(json, { statusCode: res.status }), refused }
+        } catch {
+          return { ok: false, error: t('bulk_request_failed'), refused: false }
         }
-      } catch {
-        chunkError = t('bulk_request_failed')
-      }
-      if (chunkError !== null) {
-        for (const id of chunk) results.push({ id, status: 'failed', error: chunkError })
-        for (const id of chunks.slice(index + 1).flat()) {
-          results.push({ id, status: 'skipped', error: t('bulk_not_attempted') })
-        }
-        break
-      }
-    }
+      },
+      readStatuses: async (chunk) => {
+        if (!companyId) return null
+        const { data, error } = await createClient()
+          .from('pending_operations')
+          .select('id, status')
+          .eq('company_id', companyId)
+          .in('id', chunk)
+        if (error || !data) return null
+        return new Map(data.map((row) => [row.id as string, row.status as PendingOperation['status']]))
+      },
+      onProgress: (done, total) => setBulkProgress({ done, total }),
+    })
 
-    const count = (status: BulkItemResult['status']) => results.filter((r) => r.status === status).length
-    const summary = { committed: count('committed'), failed: count('failed'), skipped: count('skipped'), rejected: count('rejected') }
-    const parts: string[] = []
-    if (summary.committed > 0) parts.push(`${summary.committed} godkända`)
-    if (summary.failed > 0) parts.push(`${summary.failed} misslyckades`)
-    if (summary.rejected > 0) parts.push(`${summary.rejected} avvisade`)
-    if (summary.skipped > 0) parts.push(`${summary.skipped} hoppades över`)
+    const counts = countBulkResults(results)
+    const parts = BULK_SUMMARY_KEYS.filter(([status]) => counts[status] > 0).map(([status, key]) =>
+      t(key, { count: counts[status] }),
+    )
 
     // Committed create_invoice ops land as unnumbered DRAFTS: point the
     // user at the draft view where bulk Bokför finishes the job.
@@ -1076,6 +1089,25 @@ export default function PendingOperationsPage() {
     const committedInvoiceDrafts = operations.some(
       (op) => committedIds.has(op.id) && bulkActionKey(op) === 'create_invoice',
     )
+
+    // Why a proposal was left undone. The route's own reason (already mapped
+    // to the user's words there) wins; the outcomes a lookup found after a
+    // lost answer carry none of their own.
+    const reasonOf = (r: BulkCommitItemResult): string => {
+      if (r.status === 'running') return t('bulk_outcome_running')
+      if (r.status === 'unconfirmed') return t('bulk_outcome_unconfirmed')
+      if (r.error) return r.error
+      switch (r.status) {
+        case 'not_started':
+          return t('bulk_not_attempted')
+        case 'rejected':
+          return t('bulk_outcome_closed')
+        case 'failed':
+          return t('bulk_outcome_unsettled')
+        default:
+          return t('bulk_outcome_no_reason')
+      }
+    }
 
     const undone = results.filter((r) => r.status !== 'committed')
     if (undone.length > 0) {
@@ -1093,7 +1125,7 @@ export default function PendingOperationsPage() {
       const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), op.title].filter(Boolean).join(' · ')]))
       setBulkOutcome({
         summary: parts.join(', '),
-        items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: r.error ?? null })),
+        items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: reasonOf(r) })),
         draftsHint: committedInvoiceDrafts && invoiceDraftsCtaUseful,
       })
     } else {
@@ -1122,6 +1154,7 @@ export default function PendingOperationsPage() {
     if (spotCheck) setSpotCheck(false)
     afterResolve()
     setIsBulkCommitting(false)
+    setBulkProgress(null)
   }
 
   // An approval the executor refused in a way that closed the proposal
@@ -2332,6 +2365,7 @@ export default function PendingOperationsPage() {
         confirmLabel={t('approve_count', { count: bulkConfirmCount })}
         confirmDisabled={bulkConfirmCount === 0}
         isSubmitting={isBulkCommitting}
+        submittingLabel={bulkProgress ? t('bulk_progress', { done: bulkProgress.done, total: bulkProgress.total }) : undefined}
         onConfirm={() => {
           // Without the acknowledgment the routine high-risk rows stay out:
           // the rest of the selection is still approved.
