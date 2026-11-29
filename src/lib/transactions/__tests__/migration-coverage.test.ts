@@ -107,7 +107,9 @@ describe('fetchMigrationCoverageEnd', () => {
     expect(calls).toContainEqual({ method: 'limit', args: [1] })
     // Paged in a total order: a voucher sharing a date never falls between pages.
     expect(calls).toContainEqual({ method: 'order', args: ['id', { ascending: true }] })
-    expect(calls).toContainEqual({ method: 'range', args: [0, IMPORTED_VOUCHER_SCAN - 1] })
+    expect(calls).toContainEqual({ method: 'limit', args: [IMPORTED_VOUCHER_SCAN] })
+    // The first page has no cursor: the only .or() is the in-place import filter.
+    expect(calls.filter((c) => c.method === 'or')).toHaveLength(1)
   })
 
   it('never reads sie_imports.fiscal_year_end as the cutoff', async () => {
@@ -117,7 +119,7 @@ describe('fetchMigrationCoverageEnd', () => {
     const { supabase, calls } = createRecordingSupabase([armed, { data: null, error: null }])
     await fetchMigrationCoverageEnd(supabase, 'company-1')
     const selects = calls.filter((c) => c.method === 'select').map((c) => c.args[0])
-    expect(selects).toEqual(['id', 'entry_date, created_at'])
+    expect(selects).toEqual(['id', 'id, entry_date, created_at'])
   })
 
   // A file exported at the switch carries vouchers the old system dated
@@ -199,10 +201,39 @@ describe('fetchMigrationCoverageEnd', () => {
       journal_entries: planned,
     })
     await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBeNull()
-    expect(calls.filter((c) => c.table === 'journal_entries' && c.method === 'range').map((c) => c.args)).toEqual([
-      [0, IMPORTED_VOUCHER_SCAN - 1],
-      [IMPORTED_VOUCHER_SCAN, 2 * IMPORTED_VOUCHER_SCAN - 1],
+    const voucherReads = calls.filter((c) => c.table === 'journal_entries')
+    expect(voucherReads.filter((c) => c.method === 'limit').map((c) => c.args)).toEqual([
+      [IMPORTED_VOUCHER_SCAN],
+      [IMPORTED_VOUCHER_SCAN],
     ])
+    // The second page continues after the last voucher the first one read.
+    expect(voucherReads.filter((c) => c.method === 'or').map((c) => c.args[0])).toEqual([
+      'entry_date.lt.2026-12-31,and(entry_date.eq.2026-12-31,id.gt.p-049)',
+    ])
+  })
+
+  it('an undo that reverses vouchers already read between two pages skips no unread voucher', async () => {
+    // A page of planned vouchers from an import being undone, then another
+    // import's planned vouchers and its last real one. The undo reverses the
+    // first page right after it is read: an offset would then start the second
+    // page past every voucher still posted, and the end would read as none.
+    const undone = Array.from({ length: IMPORTED_VOUCHER_SCAN }, (_, i) =>
+      imported(`u-${String(i).padStart(3, '0')}`, '2026-12-31', SWITCH))
+    const kept = Array.from({ length: 10 }, (_, i) =>
+      imported(`k-${String(i).padStart(3, '0')}`, '2026-11-30', SWITCH))
+    const { supabase: client } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: [...undone, ...kept, imported('e-1', '2026-09-30', SWITCH, 'Bankavgift')],
+    })
+    const from = client.from.getMockImplementation()!
+    let voucherReads = 0
+    client.from.mockImplementation((table: string) => {
+      if (table === 'journal_entries' && ++voucherReads === 2) {
+        for (const entry of undone) entry.status = 'reversed'
+      }
+      return from(table)
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-09-30')
   })
 })
 

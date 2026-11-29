@@ -983,7 +983,7 @@ export function createTableMockSupabase(
 
 /**
  * createTableMockSupabase answering from rows: every read applies the chain's
- * eq/neq/in/lt/lte/gt/gte/is/contains/order/limit/range to the table's rows, so a door gets what
+ * eq/neq/in/lt/lte/gt/gte/is/contains/or/order/limit/range to the table's rows, so a door gets what
  * a real query would return whichever way it asks. For a test of a rule across
  * doors, where a queue of answers would pin each door's reads instead of what
  * it concludes. Writes are recorded in `writes` and answer with the row.
@@ -993,6 +993,40 @@ export function createRowsMockSupabase(
   writes: { table: string; method: string; row: unknown }[] = [],
 ) {
   type Row = Record<string, unknown>
+  // PostgREST's logic tree, as .or() takes it: 'a.lt.x,and(a.eq.x,id.gt.y)'.
+  // The comparisons of the plain filters above; any other operator narrows
+  // nothing, as .or() did here before it was read.
+  const terms = (list: string): string[] => {
+    const parts: string[] = []
+    let depth = 0
+    let start = 0
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] === '(') depth++
+      else if (list[i] === ')') depth--
+      else if (list[i] === ',' && depth === 0) {
+        parts.push(list.slice(start, i))
+        start = i + 1
+      }
+    }
+    parts.push(list.slice(start))
+    return parts
+  }
+  const holds = (row: Row, term: string): boolean => {
+    const group = /^(and|or)\((.*)\)$/.exec(term)
+    if (group) return group[1] === 'and' ? terms(group[2]).every((t) => holds(row, t)) : anyOf(row, group[2])
+    const [column, op] = term.split('.', 2)
+    const value = term.slice(column.length + op.length + 2)
+    const cell = row[column]
+    if (op === 'eq') return String(cell) === value
+    if (op === 'neq') return String(cell) !== value
+    if (op === 'lt') return String(cell) < value
+    if (op === 'lte') return String(cell) <= value
+    if (op === 'gt') return String(cell) > value
+    if (op === 'gte') return String(cell) >= value
+    if (op === 'is') return value === 'null' ? (cell ?? null) === null : String(cell) === value
+    return true
+  }
+  const anyOf = (row: Row, list: string): boolean => terms(list).some((t) => holds(row, t))
   const answer = (rows: Row[], chain: { method: string; args: unknown[] }[]) => {
     let out = [...rows]
     let one = false
@@ -1022,6 +1056,10 @@ export function createRowsMockSupabase(
       else if (method === 'contains') {
         const wanted = value as unknown[]
         out = out.filter((row) => Array.isArray(row[column]) && wanted.every((v) => (row[column] as unknown[]).includes(v)))
+      } else if (method === 'or') {
+        // A filter on an embedded resource ({ referencedTable }) is not read.
+        const options = args[1] as { referencedTable?: string; foreignTable?: string } | undefined
+        if (!options?.referencedTable && !options?.foreignTable) out = out.filter((row) => anyOf(row, String(column)))
       } else if (method === 'order') {
         const direction = (args[1] as { ascending?: boolean } | undefined)?.ascending === false ? -1 : 1
         if (orders.length === 0) {
