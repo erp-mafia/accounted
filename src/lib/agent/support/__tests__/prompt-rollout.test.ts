@@ -45,6 +45,12 @@ describe('supportSystemPrompt', () => {
     expect(full).toContain('Hitta ALDRIG på en knapp')
   })
 
+  it('answers a question about the bank from the company bank switch block, and says nothing of a switch without it', () => {
+    expect(full).toContain('Står blocket "Bankkopplingen" nedan')
+    expect(full).toContain('De länkarna får du använda fast de inte står i menyn')
+    expect(full).toContain('Står inget sådant block nedan: säg inget om att en bankkoppling upphör eller ska bytas')
+  })
+
   it('tells it when to offer a person, and that it sends nothing itself', () => {
     expect(full).toContain('offer_human_support')
     expect(full).toContain('Du skickar ingenting själv')

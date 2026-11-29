@@ -10,14 +10,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, makeCategorizationTemplate, type TableMockResolver } from '@/tests/helpers'
 
-const { createTxJE, propagate, saveRule, intercept, lock, covered } = vi.hoisted(() => ({
+const { createTxJE, propagate, saveRule, intercept, lock, covered, linkOther } = vi.hoisted(() => ({
   createTxJE: vi.fn(),
   propagate: vi.fn(),
   saveRule: vi.fn(),
   intercept: vi.fn(),
   lock: vi.fn(),
   covered: vi.fn(),
+  linkOther: vi.fn(),
 }))
+
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({ linkOtherAccountRows: linkOther }))
 
 vi.mock('@/lib/bookkeeping/ledger-coverage', () => ({ ledgerCoverage: covered }))
 
@@ -97,6 +100,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   createTxJE.mockResolvedValue({ id: 'je-1', lines: [] })
   propagate.mockResolvedValue(undefined)
+  linkOther.mockResolvedValue({ linked: 0, suggested: 0 })
   saveRule.mockResolvedValue(undefined)
   intercept.mockResolvedValue(null)
   lock.mockResolvedValue({ locked: false })
@@ -331,6 +335,27 @@ describe('categorizeTransaction: after the booking', () => {
       ['created_supplier_invoice_id', null],
     ])
     expect(propagate).toHaveBeenCalledWith(supabase, COMPANY_ID, TX_ID, 'je-1')
+  })
+
+  it("asks the bank matcher about the verifikat's other bank-fed accounts, the row's own left out", async () => {
+    const { supabase } = ledger()
+
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', COMPANY_ID, TX_ID, business, live)
+
+    expect(outcome.ok).toBe(true)
+    expect(linkOther).toHaveBeenCalledTimes(1)
+    expect(linkOther).toHaveBeenCalledWith(
+      supabase, COMPANY_ID, 'user-1', expect.objectContaining({ journalEntryId: 'je-1', lines: [] }), ['1930'], expect.anything(),
+    )
+  })
+
+  it('asks nothing for a booking that lost its write', async () => {
+    const { supabase } = ledger({ transactions: [{ data: row(), error: null }, { data: [], error: null }] })
+
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', COMPANY_ID, TX_ID, business, live)
+
+    expect(outcome).toMatchObject({ ok: false, code: 'TX_CATEGORIZE_RACE' })
+    expect(linkOther).not.toHaveBeenCalled()
   })
 
   it('learns the merchant rule only from a booking that won its write', async () => {

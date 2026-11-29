@@ -296,6 +296,13 @@ async function previewMetadataCorrection(
     )
   }
 
+  // A booked salary run's verifikat keeps its date, as correct_entry_metadata
+  // refuses it (migration 20261128170000); its text alone is corrected.
+  if (dateMoves) {
+    const salaryRun = await salaryRunRefusal(ctx, entry)
+    if (salaryRun) return salaryRun
+  }
+
   const changed = newDescription !== entry.description || dateMoves
   return {
     ok: true,
@@ -638,7 +645,8 @@ async function previewLineRattelse(
 /**
  * A booked salary run's verifikat, while Korrigera lönekörning can correct
  * the run: refused by the rule correctEntry runs (own-correction-flow.ts), as
- * correct_entry_lines_inline refuses it at commit (migration 20261128150000).
+ * correct_entry_lines_inline refuses it at commit (migration 20261128150000)
+ * and correct_entry_metadata a date change of it (20261128170000).
  * Its own period is open here, so the rättelse is not moved. Asked for
  * salary_payment only: an opening balance is corrected inline (its own flow
  * uses this RPC), and the excluded types never reach here. Fails closed when

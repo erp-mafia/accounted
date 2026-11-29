@@ -680,7 +680,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'The in-product AI assistant: chat, categorization reads, the ledger context it reasons over and its skills.',
     dependsOn: [],
     layer: 'surface',
-    uses: ['deadlines', 'inbox', 'transactions'],
+    uses: ['bank-feed', 'deadlines', 'inbox', 'transactions'],
     libFolders: ['agent', 'agent-context', 'agent-panel', 'agent-skills', 'ai-handoff', 'context-graph'],
     operationPrefixes: [],
     v1Segments: [],

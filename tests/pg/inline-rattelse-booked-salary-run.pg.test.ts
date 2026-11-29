@@ -24,8 +24,9 @@ import { insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from '@/tes
  *      verifikat lies on another open day;
  *   4. a run verifikat whose own period is locked or behind the lock date
  *      still gets the period refusals it got before (storno is the way);
- *   5. correct_entry_metadata is not changed: the text and an in-period date
- *      of a booked run's verifikat are still corrected;
+ *   5. correct_entry_metadata still corrects the text of a booked run's
+ *      verifikat, and since 20261128170000 refuses an in-period date
+ *      (covered in inline-date-rattelse-booked-salary-run.pg.test.ts);
  *   6. the function keeps one signature, SECURITY DEFINER, search_path public
  *      and its grants.
  */
@@ -351,21 +352,25 @@ describe('inline rättelse of a booked salary run\'s verifikat (pg-real)', () =>
   })
 })
 
-describe('correct_entry_metadata of a booked salary run\'s verifikat (unchanged)', () => {
-  it('still corrects the text and an in-period date', async () => {
+describe('correct_entry_metadata of a booked salary run\'s verifikat', () => {
+  // Since 20261128170000 a new date is refused as the lines are
+  // (inline-date-rattelse-booked-salary-run.pg.test.ts); the text is not.
+  it('still corrects the text, and refuses an in-period date', async () => {
     const w = await world()
-    const { voucher } = await runWithTwoVouchers(w, { month: 7 })
+    const { runId, voucher } = await runWithTwoVouchers(w, { month: 7 })
 
     const { rows } = await getPool().query<{ result: { changed: boolean } }>(METADATA_SQL, [
       w.companyId,
       voucher.id,
       'Lön juli, rättad text',
-      '2026-07-24',
+      null,
       w.userId,
     ])
     expect(rows[0]!.result.changed).toBe(true)
+    const error = await raised(getPool().query(METADATA_SQL, [w.companyId, voucher.id, null, '2026-07-24', w.userId]))
+    expect(error).toMatchObject({ code: 'P0001', hint: HINT, detail: runId })
     expect(await state(voucher.id)).toEqual({
-      entry: { status: 'posted', description: 'Lön juli, rättad text', entry_date: '2026-07-24' },
+      entry: { status: 'posted', description: 'Lön juli, rättad text', entry_date: '2026-07-25' },
       lines: UNTOUCHED,
       log: ['metadata'],
     })

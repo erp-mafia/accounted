@@ -495,6 +495,11 @@ describe('claim_company_grant: a supplier invoice from the inbox, exact match on
     await expectRefused(await stageInvoice(w, { supplierId: gone }), w.apiKeyId, 'unknown_supplier')
   })
 
+  /** What the staging tool stages for a reference on one other invoice of the supplier. */
+  const REUSED = { invoice: { id: randomUUID(), supplier_invoice_number: '1001', invoice_date: '2026-05-02', total: 1249 }, count: 1, twin: false }
+  /** What the filed-momsperiod note stages beside its text. */
+  const FILED_Q2 = { tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-12', rutor_change: { ruta48: 249.8 } }
+
   it('refuses what a plain registration of a Swedish supplier invoice never asks for', async () => {
     const w = await seedWorld()
     await createSupplierGrant(w)
@@ -513,6 +518,13 @@ describe('claim_company_grant: a supplier invoice from the inbox, exact match on
       ['payment_details', { preview: { invoice_account: 'Bankgiro 123-4567', current_supplier_account: 'Bankgiro 765-4321' } }],
       ['payment_details', { preview: { supplier_payment_details_fill: { bankgiro: '123-4567' } } }],
       ['payment_details', { preview: { compliance_warning: 'Fakturan anger ett annat konto.' } }],
+      // The reference on another invoice of the supplier, and a filed
+      // momsdeklaration: each its own reason, whatever note rides with it.
+      ['payment_reference_reused', { preview: { payment_reference_reused: REUSED, compliance_warning: 'Referensen används redan på faktura 1001.' } }],
+      ['filed_vat_period', { preview: { filed_vat_periods: [FILED_Q2], compliance_warning: 'Momsdeklarationen för 2026-Q2 är redan inlämnad.' } }],
+      // Bank details are named before either, and a reused reference before a filed period.
+      ['payment_details', { preview: { invoice_account: 'Bankgiro 123-4567', payment_reference_reused: REUSED, filed_vat_periods: [FILED_Q2] } }],
+      ['payment_reference_reused', { preview: { payment_reference_reused: REUSED, filed_vat_periods: [FILED_Q2] } }],
       ['preview_warning', { preview: { warning: 'The extracted line amounts include VAT.', line_amounts_interpreted_as: 'gross' } }],
       ['preview_warning', { preview: { payable_recomputed: { reason: 'exempt' } } }],
       ['preview_warning', { preview: { foreign_vat_in_cost: { amount: 12 } } }],

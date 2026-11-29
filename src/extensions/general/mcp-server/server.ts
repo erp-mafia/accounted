@@ -538,7 +538,11 @@ import { resolveInboxPurchaseCategories } from '@/lib/categories/inbox-purchase-
 import { accountForInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { keepPersonChoices } from '@/lib/documents/person-corrections'
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
-import { resolveSupplierInvoiceReverseCharge, resolveSupplierInvoiceReverseChargeKind } from '@/lib/supplier-invoices/create'
+import {
+  resolveSupplierInvoiceReverseCharge,
+  resolveSupplierInvoiceReverseChargeKind,
+  supplierInvoicePayableTotal,
+} from '@/lib/supplier-invoices/create'
 import { deductStagedLines } from '@/lib/supplier-invoices/limited-deduction'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
@@ -678,7 +682,8 @@ import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlemen
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
-import { stagedFiledVatNote } from '@/lib/pending-operations/filed-vat-note'
+import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
+import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
@@ -729,6 +734,7 @@ import {
   agentDuplicateMessage,
   categorizeInputFromStaged,
   categorizeTransaction,
+  currencyCounterLegsNote,
   type CategorizeRefusal,
 } from '@/lib/transactions/categorize-core'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
@@ -2691,23 +2697,17 @@ async function stagePendingOperation(
   assertNoPlaintextPersonnummer(params, 'params')
   assertNoPlaintextPersonnummer(previewData, 'preview_data')
 
-  // An approval that would change the moms of a period already declared is
-  // said to the stager and the approver like any other advisory
-  // (lib/pending-operations/filed-vat-note.ts).
-  const filedVatNote = await stagedFiledVatNote(
-    supabase,
-    companyId,
-    { operation_type: operationType, params, preview_data: previewData },
-    log,
-  )
-  const complianceNote = [options.complianceNote, filedVatNote].filter((note): note is string => !!note).join(' ')
-
   // Fold the advisory compliance note into the preview so the agent response
   // and the persisted preview_data (rendered by the /pending approval card)
-  // carry the same warning.
-  if (complianceNote) {
-    previewData = { ...previewData, compliance_warning: complianceNote }
-  }
+  // carry the same warning: the tool's own, and an approval that would change
+  // the moms of a period already declared (lib/pending-operations/filed-vat-note.ts).
+  const advised = await stagedAdvisories(
+    { supabase, companyId, userId, log },
+    { operation_type: operationType, params, preview_data: previewData },
+    options.complianceNote,
+  )
+  const complianceNote = advised.complianceNote
+  previewData = advised.preview
 
   // params-aware: create/update_recurring_schedule escalate to 'high' when
   // params.auto_send === true (standing outbound email with no per-send
@@ -10126,6 +10126,12 @@ export const tools: McpTool[] = [
             ...(foreignSellerVat.could_be_swedish_vat ? [FOREIGN_SELLER_VAT_RATE_WARNING.sv] : []),
           ].join(' ')
         : undefined
+      // An own transfer to or from a cash account kept in another currency
+      // (account_override on its ledger): the line there is booked in kronor
+      // and counts in that currency once the account's own row is linked to
+      // the verifikat, so the approver and the agent are told to link it.
+      const currencyLegsNote = currencyCounterLegsNote(preview.currency_counter_legs ?? [])
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote].filter((note): note is string => !!note).join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
@@ -10200,7 +10206,7 @@ export const tools: McpTool[] = [
           tool: 'gnubok_list_uncategorized_transactions',
         },
         dateForPeriodCheck: tx.date,
-        ...(foreignSellerVatNote ? { complianceNote: foreignSellerVatNote } : {}),
+        ...(complianceNote ? { complianceNote } : {}),
         // Categorize is the tool agents blind-retry after ambiguous
         // client-side failures (approval elicitation drops): the key makes
         // that retry safe instead of double-staging.
@@ -19002,7 +19008,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_supplier_invoice_from_inbox',
     keywords: ['leverantörsfaktura', 'inkorg', 'underlag'],
     title: 'Create Supplier Invoice from Inbox',
-    description: "Atomic: turn an OCR'd inbox item into a staged supplier invoice. Resolves supplier, builds lines from extracted_data, applies VAT + FX + dimension tags, attaches the document. Honors dry_run. Unresolved supplier, a line with no account, or a credit note → staged:false + next.",
+    description: "Stage an OCR'd inbox item as a supplier invoice: supplier, lines from extracted_data, VAT, FX, dimensions, document. Unresolved supplier, a line without account or a credit note → staged:false + next. preview.payment_reference_reused: another invoice of the supplier has its OCR.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -20046,6 +20052,27 @@ export const tools: McpTool[] = [
           : {}),
       }
 
+      // The OCR on another invoice of the supplier (crm#2253): in the two
+      // cases the editor asks a person about (one other live invoice, or one
+      // with the same date and amount), the preview names that invoice, the
+      // approver reads the editor's sentence, and a company rule that would
+      // book it without a person holds it (supplier_invoice_operation_unfit:
+      // payment_reference_reused). The amount is the payable the approval
+      // stores; a lookup that fails says nothing, as before.
+      const referenceReuse = await referenceReuseNotice(
+        supabase,
+        companyId,
+        {
+          supplierId,
+          number: supplierInvoiceNumber,
+          reference: paymentReference,
+          invoiceDate,
+          total: supplierInvoicePayableTotal(params.subtotal, params.vat_amount, reverseCharge),
+          currency,
+        },
+        log,
+      )
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -20091,6 +20118,7 @@ export const tools: McpTool[] = [
           ? { reverse_charge_kind: supplierInvoiceReverseChargeKind(supplierType as ReverseChargeSupplierType, reverseChargeKind.kind) }
           : {}),
         payment_reference: paymentReference,
+        ...(referenceReuse ? { payment_reference_reused: { ...referenceReuse.reused, note: referenceReuse.message_en } } : {}),
         subtotal: params.subtotal,
         vat_amount: params.vat_amount,
         total: params.total,
@@ -20170,6 +20198,7 @@ export const tools: McpTool[] = [
       // What the approval card shows above the preview (preview.compliance_warning).
       const complianceNotes = [
         payeeAssessment.alert ? payeeAlertWarning(payeeAssessment.alert).message_sv : null,
+        referenceReuse?.message_sv ?? null,
         reverseChargeOverridden
           ? `Leverantören är ${supplierType === 'eu_business' ? 'ett företag i ett annat EU-land' : 'ett företag utanför EU'}, så köp från den bokförs normalt med omvänd skattskyldighet (beräknad moms på 2645 och 2614). `
             + `Momsbehandlingen är ändå satt till ${vatTreatment}, vilket bara stämmer när köpet inte omfattas av omvänd skattskyldighet, till exempel en momsfri finansiell tjänst eller försäkring, en persontransport eller en leverantör som tar ut svensk moms.`
