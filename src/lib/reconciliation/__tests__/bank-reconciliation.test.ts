@@ -938,6 +938,100 @@ describe('runReconciliation', () => {
     expect(result.matches[0].transaction.id).toBe('tx-1')
   })
 
+  // A second leg: the 1940 line of a transfer whose 1930 row is linked
+  // already. The candidate read lists it on 1940 (linked_elsewhere).
+  const secondLeg = (overrides: Partial<UnlinkedGLLine> = {}) =>
+    makeGLLine({
+      line_id: 'line-transfer-1940',
+      journal_entry_id: 'je-transfer',
+      debit_amount: 5000,
+      entry_date: '2024-06-15',
+      source_type: 'bank_transaction',
+      linked_elsewhere: true,
+      ...overrides,
+    })
+
+  it("links a transfer's second leg to its own account's row: same amount, same day, nothing rivals it", async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+
+    const row = makeTransaction({ id: 'tx-1940', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+    enqueue(...candidateReads([secondLeg()]))
+    enqueue({ data: [row] })
+    enqueue({ data: [{ id: 'tx-1940' }] })
+
+    const result = await runReconciliation(supabase as never, 'company-1', 'user-1', {
+      dryRun: false,
+      accountNumber: '1940',
+      confidenceThreshold: 0.9,
+    })
+
+    expect(result.matches).toHaveLength(1)
+    expect(result.matches[0]).toMatchObject({ method: 'auto_exact', glLine: { journal_entry_id: 'je-transfer' } })
+    expect(result.applied).toBe(1)
+  })
+
+  it('leaves a second leg unlinked when two open rows of its amount sit on its day: a person picks', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+
+    // The 2026-07-23 worry about listing the second leg: an ambiguous amount
+    // on the second account. Neither row is guessed at, in a sweep too.
+    const rowA = makeTransaction({ id: 'tx-a', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+    const rowB = makeTransaction({ id: 'tx-b', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+    enqueue(...candidateReads([secondLeg()]))
+    enqueue({ data: [rowA, rowB] })
+
+    const result = await runReconciliation(supabase as never, 'company-1', 'user-1', {
+      dryRun: false,
+      accountNumber: '1940',
+      confidenceThreshold: 0.9,
+    })
+
+    expect(result.matches).toEqual([])
+    expect(result.applied).toBe(0)
+  })
+
+  it.each([
+    ['before it in the ledger order', 1, 2],
+    ['after it in the ledger order', 2, 1],
+  ])(
+    'a second leg never takes a row another verifikat books as well (that verifikat %s), which keeps the pair it always got',
+    async (_order, otherNumber, legNumber) => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+
+      const row = makeTransaction({ id: 'tx-1940', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+      const other = makeGLLine({
+        line_id: 'line-deposit',
+        journal_entry_id: 'je-deposit',
+        debit_amount: 5000,
+        entry_date: '2024-06-15',
+        voucher_number: otherNumber,
+      })
+      const lines = [other, secondLeg({ voucher_number: legNumber })].sort((a, b) => a.voucher_number - b.voucher_number)
+      enqueue(...candidateReads(lines))
+      enqueue({ data: [row] })
+
+      const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: true, accountNumber: '1940' })
+
+      expect(result.matches).toHaveLength(1)
+      expect(result.matches[0].glLine.journal_entry_id).toBe('je-deposit')
+    },
+  )
+
+  it('a weaker rival does not hold a second leg back: the exact pair links', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+
+    // A row a day off fits the leg at 0.85, below its exact pair's 0.95: no rival.
+    const row = makeTransaction({ id: 'tx-1940', amount: 5000, date: '2024-06-15', currency: 'SEK' })
+    const nearRow = makeTransaction({ id: 'tx-near', amount: 5000, date: '2024-06-16', currency: 'SEK' })
+    enqueue(...candidateReads([secondLeg()]))
+    enqueue({ data: [row, nearRow] })
+
+    const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: true, accountNumber: '1940' })
+
+    expect(result.matches).toHaveLength(1)
+    expect(result.matches[0]).toMatchObject({ transaction: { id: 'tx-1940' }, method: 'auto_exact' })
+  })
+
   it('skips matches below confidenceThreshold in apply mode but still reports them', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
 

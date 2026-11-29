@@ -273,7 +273,12 @@ function previousFunction(name: string, source = PREVIOUS_RPCS): string {
   return source.slice(match.index, end).replace(header, `CREATE FUNCTION pg_temp.previous_${name}(`)
 }
 
-/** Both candidate RPCs, now and before, over one window: the same rows. */
+/**
+ * Both candidate RPCs, now and before, over one window: the same rows. The
+ * books have one cash account, so no verifikat is held on another account
+ * and get_unlinked_gl_lines' linked_elsewhere (20261129103517, the second leg
+ * of a transfer) is false on every row.
+ */
 async function expectCandidateRpcsUnchanged(b: Books, from: string | null, to: string | null) {
   const client = await getPool().connect()
   try {
@@ -289,7 +294,11 @@ async function expectCandidateRpcsUnchanged(b: Books, from: string | null, to: s
         `SELECT * FROM ${schema}.${name}($1, '1930', $2::date, $3::date${extra}) ORDER BY line_id`
       const now = await client.query(sql('public', fn), [b.companyId, from, to])
       const before = await client.query(sql('pg_temp', `previous_${fn}`), [b.companyId, from, to])
-      expect(now.rows, `${fn}${extra}`).toEqual(before.rows)
+      const nowRows = now.rows.map(({ linked_elsewhere, ...line }) => {
+        expect(linked_elsewhere ?? false, `${fn}${extra} linked_elsewhere`).toBe(false)
+        return line
+      })
+      expect(nowRows, `${fn}${extra}`).toEqual(before.rows)
       expect(now.rows.length).toBeGreaterThan(0)
     }
   } finally {

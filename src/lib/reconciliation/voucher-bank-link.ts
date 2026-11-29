@@ -26,8 +26,12 @@
  * range: a card or a payout account has rows too. A company with no
  * cash_accounts row is left as it was (the sweep never widens a named account
  * to the pooled 1930 run). A verifikat between two accounts that both carry
- * rows gets the first account's row only, as in every sweep: the candidate
- * read drops a verifikat once a row points at it.
+ * rows (a transfer between own accounts, a card or a payout account) gets a
+ * row on each: each account's run asks about the line on that account, and
+ * the row the first run linked sits on the other account, so the second
+ * account's run still finds the verifikat, as a second leg that takes its row
+ * only when nothing rivals it (runReconciliation, as for every verifikat
+ * here).
  *
  * The other order, a typed verifikat for a row that is booked already, is the
  * warning the same doors give before posting (voucher-duplicate-check.ts,
