@@ -1725,6 +1725,10 @@ export async function ingestTransactions(
         counterparty_org_number: raw.counterparty_org_number || null,
         billing_country: raw.billing_country || null,
         card_country: raw.card_country || null,
+        // Named only on a Managed Payments row: every other row takes the
+        // column default (false), so no feed write fails in the minutes the
+        // code runs before migration 20261129163917.
+        ...(raw.stripe_managed_payments === true ? { stripe_managed_payments: true } : {}),
         instructed_amount: foreignPurchase ? raw.instructed_amount : null,
         instructed_currency: foreignPurchase ? instructedCurrency : null,
         balance_after: raw.balance_after ?? null,

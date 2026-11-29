@@ -119,6 +119,7 @@ import {
 import { convertInboxItemToSupplierInvoice } from '@/lib/operations/inbox-convert'
 import { setInboxItemPurchaseCategory, SetInboxPurchaseCategorySchema } from '@/lib/documents/inbox-purchase-category'
 import { resolveInboxPurchaseCategoryChoices } from '@/lib/categories/inbox-purchase-category'
+import { accountsMovedByInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
@@ -892,6 +893,12 @@ export const invoiceInboxExtension: Extension = {
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
+        // The accounts the invoice's words move (trängselskatt against
+        // fordonsskatt): the supplier invoice editor fills its rows through it.
+        const accountByWords = accountsMovedByInvoiceWords(
+          readingLinesForWords(row.extracted_data),
+          purchaseCategory.proposal?.code ?? null,
+        )
 
         // As the list: whether the card number read off it is one of the company's own cards (crm#1534).
         let paymentCardKnown: boolean | null = null
@@ -912,6 +919,7 @@ export const invoiceInboxExtension: Extension = {
             underlag_status: underlagStatus,
             purchase_category: purchaseCategory.proposal,
             purchase_category_alternatives: purchaseCategory.alternatives,
+            account_by_words: accountByWords,
             bank_match: bankMatch,
             ...(documentReading ? { reading: documentReading } : {}),
           },

@@ -253,6 +253,35 @@ describe('gnubok_list_uncategorized_transactions', () => {
     expect(result.transactions[0]).toMatchObject({ transaction_id: 't-sale', billing_country: 'SE', card_country: 'DE' })
   })
 
+  it('says which rows belong to a sale Stripe made as the seller (Managed Payments)', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueuePage(enqueue, [
+      { id: 't-mp', date: '2026-11-20', description: 'Stripe-betalning Kund', amount: 499, currency: 'SEK', merchant_name: null, reference: null, is_business: null, category: null, cash_account_id: null, billing_country: 'SE', card_country: 'SE', stripe_managed_payments: true },
+    ])
+
+    const result = (await tool.execute({ limit: 20 }, 'company-1', 'user-1', supabase as never)) as { transactions: Array<Record<string, unknown>> }
+
+    const select = String(findCalls('open_bank_rows', 'select')[0][0]).split(',').map((c) => c.trim())
+    expect(select).toContain('stripe_managed_payments')
+    expect(result.transactions[0]).toMatchObject({ transaction_id: 't-mp', stripe_managed_payments: true })
+  })
+
+  it('reads the page without stripe_managed_payments while its migration has not run', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '42703', message: 'column open_bank_rows.stripe_managed_payments does not exist' } })
+    enqueuePage(enqueue, [
+      { id: 't-1', date: '2026-11-20', description: 'Hyra', amount: -100, currency: 'SEK', merchant_name: null, reference: null, is_business: null, category: null, cash_account_id: null },
+    ])
+
+    const result = (await tool.execute({ limit: 20 }, 'company-1', 'user-1', supabase as never)) as { transactions: Array<Record<string, unknown>> }
+
+    const selects = findCalls('open_bank_rows', 'select').map((call) => String(call[0]))
+    expect(selects).toHaveLength(2)
+    expect(selects[0]).toContain('stripe_managed_payments')
+    expect(selects[1]).not.toContain('stripe_managed_payments')
+    expect(result.transactions.map((t) => t.transaction_id)).toEqual(['t-1'])
+  })
+
   it('reads the work queue server-side: not ignored, not private, anchored to no verifikat', async () => {
     // journal_entry_id IS NULL is only the first anchor: a row split over
     // several verifikat (#1553), bulk-booked into a samlingsverifikat or

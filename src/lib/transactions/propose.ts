@@ -28,6 +28,7 @@ import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRe
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { loadBookingPrecedents, precedentProposal, type PrecedentBooking } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
+import { isManagedPaymentsRow } from './managed-payments'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -361,6 +362,14 @@ export async function proposeForTransactions(
     for (const tx of transactions) {
       proposals[tx.id] = markBlockedProposals(proposals[tx.id] ?? [], tx, blockRules)
     }
+  }
+
+  // A row of a sale Stripe made as the seller (Managed Payments): Stripe has
+  // handled the end customer's moms, and how the company books the row is not
+  // decided here, so every proposal above would be a guess (a card fee, a sale
+  // by the buyer's country). The person, or the agent, decides.
+  for (const tx of transactions) {
+    if (isManagedPaymentsRow(tx)) proposals[tx.id] = []
   }
 
   return { proposals, assistant_reads, direct_booking }

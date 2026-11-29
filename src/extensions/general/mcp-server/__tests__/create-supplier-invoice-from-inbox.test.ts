@@ -23,6 +23,12 @@ vi.mock('@/lib/currency/riksbanken', () => ({
   convertToSEK: vi.fn(),
 }))
 
+// The payment reference on another invoice of the supplier (crm#2253):
+// lib/supplier-invoices/reference-reuse-notice.ts, tested there; nothing to
+// say unless a test says otherwise.
+const reuse = vi.hoisted(() => ({ referenceReuseNotice: vi.fn(async (..._args: unknown[]) => null as unknown) }))
+vi.mock('@/lib/supplier-invoices/reference-reuse-notice', () => reuse)
+
 const mockResolveRate = vi.fn()
 vi.mock('@/lib/currency/supplier-invoice-rate', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/currency/supplier-invoice-rate')>()
@@ -535,6 +541,90 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     const items = result.preview.items_preview
     expect(items[0].account_number).toBe('6550')  // untouched, extracted suggestion wins
     expect(items[1].account_number).toBe('6420')  // override wins over extracted suggestion
+  })
+
+  it("moves the supplier's one account to what the lines name within the same kind, and an override still wins", async () => {
+    const vehicleTaxReading = {
+      ...baseExtracted,
+      totals: { subtotal: 1200, vat: 0, total: 1200 },
+      lineItems: [
+        { description: 'Fordonsskatt ABC123', quantity: 1, unit_price: 1000, line_total: 1000, vat_rate: 0, vat_amount: 0 },
+        { description: 'Fordonsskatt ABC123 tillägg', quantity: 1, unit_price: 200, line_total: 200, vat_rate: 0, vat_amount: 0 },
+      ],
+    }
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-words',
+        status: 'received',
+        extracted_data: vehicleTaxReading,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-words',
+      },
+      supplierRecord: { id: 'supplier-1', default_expense_account: '5616' },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute(
+      { inbox_item_id: 'inbox-words', dry_run: true, vat_treatment_override: 'exempt', line_overrides: [{ line_number: 2, account_number: '5616' }] },
+      'company-1', 'user-1', supabase,
+    )) as { preview: { items_preview: Array<{ line_number: number; account_number: string }> } }
+
+    const items = result.preview.items_preview
+    expect(items[0].account_number).toBe('5612')
+    expect(items[1].account_number).toBe('5616')
+  })
+
+  it('moves line by line: a line naming the card\'s own kind stays on it, and a person\'s choice is never overruled', async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const mixed = {
+      ...baseExtracted,
+      totals: { subtotal: 1300, vat: 0, total: 1300 },
+      lineItems: [
+        // The AI reading's own shape: the category reads lineTotal.
+        { description: 'Fordonsskatt ABC123', quantity: 1, unitPrice: 1000, lineTotal: 1000, vatRate: 0 },
+        { description: 'Trängselskatt oktober', quantity: 1, unitPrice: 300, lineTotal: 300, vatRate: 0 },
+      ],
+    }
+    const stage = async (extracted: Record<string, unknown>) =>
+      (await tool.execute(
+        { inbox_item_id: 'inbox-mixed', dry_run: true, vat_treatment_override: 'exempt' },
+        'company-1', 'user-1',
+        makeMock({
+          inbox: { id: 'inbox-mixed', status: 'received', extracted_data: extracted, matched_supplier_id: 'supplier-1', created_supplier_invoice_id: null, document_id: 'doc-mixed' },
+          supplierRecord: { id: 'supplier-1', default_expense_account: '5616' },
+        }),
+      )) as { preview: { items_preview: Array<{ account_number: string }> } }
+
+    const byWords = await stage(mixed)
+    expect(byWords.preview.items_preview.map((i) => i.account_number)).toEqual(['5612', '5616'])
+
+    const personSaid = await stage({ ...mixed, purchaseCategory: { code: 'expense.vehicle.congestion_tax', source: 'person', set_at: '2026-11-28T10:00:00Z' } })
+    expect(personSaid.preview.items_preview.map((i) => i.account_number)).toEqual(['5616', '5616'])
+  })
+
+  it("keeps the supplier's account when the lines name what it books", async () => {
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-words-2',
+        status: 'received',
+        extracted_data: {
+          ...baseExtracted,
+          totals: { subtotal: 90, vat: 0, total: 90 },
+          lineItems: [{ description: 'Trängselskatt oktober', quantity: 1, unit_price: 90, line_total: 90, vat_rate: 0, vat_amount: 0 }],
+        },
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-words-2',
+      },
+      supplierRecord: { id: 'supplier-1', default_expense_account: '5616' },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute(
+      { inbox_item_id: 'inbox-words-2', dry_run: true, vat_treatment_override: 'exempt' },
+      'company-1', 'user-1', supabase,
+    )) as { preview: { items_preview: Array<{ account_number: string }> } }
+
+    expect(result.preview.items_preview[0].account_number).toBe('5616')
   })
 
   it('stages resolved default_dimensions top-level and per-line bags via line_overrides', async () => {
@@ -2565,5 +2655,88 @@ describe('gnubok_create_supplier_invoice_from_inbox: begränsat momsavdrag per l
     expect((err as Error).message).toMatch(/omvänd skattskyldighet/)
     // The person the agent relays to reads why, not the generic sentence.
     expect(getStructuredError(err).message_sv).toBe(SI_CREATE_INVALID_INPUT_REASONS.limited_deduction_without_seller_vat.message_sv)
+  })
+})
+
+describe('gnubok_create_supplier_invoice_from_inbox: an OCR another invoice of the supplier carries (crm#2253)', () => {
+  const REUSED = {
+    invoice: {
+      id: 'si-earlier',
+      supplier_invoice_number: 'INV-099',
+      arrival_number: 40,
+      invoice_date: '2026-02-15',
+      total: 1250,
+      currency: 'SEK',
+      ore_rounding: null,
+      status: 'paid',
+      voucher: { journal_entry_id: 'je-1', label: 'A71' },
+      payment: { state: 'paid', paid_at: '2026-03-01' },
+    },
+    count: 1,
+    twin: false,
+  }
+  const NOTICE = {
+    reused: REUSED,
+    message_sv: 'Referensen används redan på faktura INV-099 (2026-02-15, 1 250 kr), verifikat A71. Den är betald 2026-03-01.',
+    message_en: 'The reference is already on invoice INV-099 (2026-02-15, 1 250 kr), verifikat A71. It was paid on 2026-03-01.',
+  }
+  const withReference = { ...baseExtracted, invoice: { ...baseExtracted.invoice, paymentReference: ' 7350 0123 4567 ' } }
+  const stageDry = async (extracted: Record<string, unknown>) => {
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-ocr',
+        status: 'received',
+        extracted_data: extracted,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-ocr',
+      },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute({ inbox_item_id: 'inbox-ocr', dry_run: true }, 'company-1', 'user-1', supabase)) as {
+      staged: boolean
+      dry_run?: boolean
+      message: string
+      preview: Record<string, unknown>
+    }
+    return { supabase, result }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reuse.referenceReuseNotice.mockResolvedValue(null)
+  })
+
+  it('names the other invoice in the preview, with the editor\'s sentence for the approver and English for the agent', async () => {
+    reuse.referenceReuseNotice.mockResolvedValue(NOTICE)
+
+    const { supabase, result } = await stageDry(withReference)
+
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      { supplierId: 'supplier-1', number: 'INV-100', reference: '7350 0123 4567', invoiceDate: '2026-03-15', total: 1250, currency: 'SEK' },
+      expect.anything(),
+    )
+    expect(result.dry_run).toBe(true)
+    expect(result.preview.payment_reference_reused).toEqual({ ...REUSED, note: NOTICE.message_en })
+    // What the Rutin row and the review show in their warning line, and what a company rule holds it on.
+    expect(result.preview.compliance_warning).toContain(NOTICE.message_sv)
+    expect(result.message).toContain(`WARNING: ${NOTICE.message_sv}`)
+  })
+
+  it('stages nothing about a reference for an invoice without one', async () => {
+    const { result } = await stageDry(baseExtracted)
+
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ reference: null }), expect.anything())
+    expect(result.preview).not.toHaveProperty('payment_reference_reused')
+  })
+
+  it('says nothing when the reference is how the supplier invoices (the lookup answers none)', async () => {
+    const { result } = await stageDry(withReference)
+
+    expect(reuse.referenceReuseNotice).toHaveBeenCalledTimes(1)
+    expect(result.preview).not.toHaveProperty('payment_reference_reused')
+    expect(String(result.preview.compliance_warning ?? '')).not.toContain('Referensen')
   })
 })

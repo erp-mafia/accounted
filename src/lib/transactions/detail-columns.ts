@@ -24,8 +24,18 @@
  */
 export const TRANSACTION_DETAIL_COLUMNS =
   'id, date, value_date, description, original_description, amount, currency, amount_sek, reference, merchant_name, ' +
-  'counterparty_account, counterparty_iban, counterparty_org_number, billing_country, card_country, instructed_amount, instructed_currency, ' +
+  'counterparty_account, counterparty_iban, counterparty_org_number, billing_country, card_country, stripe_managed_payments, instructed_amount, instructed_currency, ' +
   'balance_after, is_enriched, journal_entry_id, invoice_id, supplier_invoice_id, ' +
   'potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_match_confidence, ' +
   'is_business, category, receipt_id, document_id, exchange_rate, exchange_rate_date, transaction_method, title_edited_at, ' +
   'external_id, provider_transaction_id, end_to_end_id, import_source, reconciliation_method, cash_account_id, potential_match_method, created_at, updated_at'
+
+/**
+ * TRANSACTION_DETAIL_COLUMNS as it read before migration 20261129163917 added
+ * stripe_managed_payments, for the read readWithManagedPayments
+ * (./managed-payments.ts) makes again while that migration has not run.
+ */
+export const TRANSACTION_DETAIL_COLUMNS_BEFORE_MANAGED_PAYMENTS = TRANSACTION_DETAIL_COLUMNS.replace(
+  'stripe_managed_payments, ',
+  '',
+)

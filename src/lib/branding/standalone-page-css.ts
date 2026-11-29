@@ -32,3 +32,33 @@ export const STANDALONE_HEADING_CSS = `
       margin-bottom: 0.625rem;
     }
 `
+
+/**
+ * The frame of the centred standalone pages (the bank-connection finish page,
+ * the page a sign-in popup lands on): the reset, the warm page and one centred
+ * column. Each page declares the tokens it reads: --bg and --fg.
+ */
+export const STANDALONE_FRAME_CSS = `* { margin: 0; padding: 0; box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: Inter, -apple-system, system-ui, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 2rem 1.5rem;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      max-width: 26rem;
+    }`
