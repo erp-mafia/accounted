@@ -44,7 +44,7 @@ import {
 import { dbError } from '@/lib/errors/db-error'
 import { readLinkBasis } from '@/lib/links/link-basis'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { chunk } from '@/lib/utils'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 export type UnderlagPlanStatus =
   /** Exactly one open verifikat: safe to pre-select. */
@@ -338,9 +338,6 @@ interface HolderEntry {
   source_voucher_number: number | null
 }
 
-/** PostgREST puts `.in()` lists in the URL. */
-const HOLDER_CHUNK = 150
-
 function sourceRefOf(entry: Pick<HolderEntry, 'source_voucher_series' | 'source_voucher_number'>): string | null {
   return entry.source_voucher_series && entry.source_voucher_number != null
     ? sourceRefKey(entry.source_voucher_series, entry.source_voucher_number)
@@ -351,8 +348,11 @@ function sourceRefOf(entry: Pick<HolderEntry, 'source_voucher_series' | 'source_
  * Whether the copy on `holder` and the one about to go on `target` are both
  * the old system's own word. An export lists a file once per verifikat that
  * had it (an invoice and its payment, a statement covering several fees),
- * each copy named after its own verifikat, so two copies this import placed by
- * two names are both the source's. The same name in another year is not: the
+ * each copy named after its own verifikat with its series, so two copies this
+ * import placed by two such names are both the source's. A bare number is
+ * not such a name: it can be a supplier invoice number (`42_...`), and one
+ * bare name confirmed against two series is one name read twice. The same
+ * source verifikat in another year is not the export's word either: the
  * numbering restarts every year and the filename carries no year, so that is
  * one file from one year's export resolved again in another year. The same
  * source verifikat in the same year is the copy a year imported again carries
@@ -362,9 +362,10 @@ function isTheExportsOwnCopy(
   copy: HeldCopy,
   holder: HolderEntry | undefined,
   target: UnderlagAttachTarget,
-  byFilename: boolean,
+  filename: string | null,
 ): boolean {
-  if (!byFilename || !holder) return false
+  if (!filename || !holder) return false
+  if (parseVoucherRefFromFileName(filename)?.series == null) return false
   if (readLinkBasis({ link_evidence: copy.link_evidence }).evidence?.rule_id !== UNDERLAG_FILENAME_RULE_ID) return false
   const held = sourceRefOf(holder)
   const wanted = sourceRefOf(target)
@@ -384,10 +385,12 @@ function isTheExportsOwnCopy(
  * so where the bytes already sit is the stronger word. It wins over the
  * filename unless both copies are the export's own (isTheExportsOwnCopy): a
  * copy the provider migration carried over, one a person placed, one from the
- * inbox or one this import made from the same number in another year keeps
- * the file where it is. `byFilename` is false for a target the person picked
- * by hand (override): their word on which verifikat, given without knowing the
- * file already has one.
+ * inbox, one from before links recorded their basis, or one this import made
+ * from the same number in another year keeps the file where it is.
+ *
+ * `filename` is the name the target was resolved from, or null for a target
+ * the person picked by hand (override): their word on which verifikat, given
+ * without knowing the file already has one, is never the export's.
  *
  * Bytes already on `target` itself answer null: a re-run converges on the
  * row already there, as before.
@@ -401,7 +404,7 @@ export async function underlagHeldElsewhere(
   companyId: string,
   sha256Hash: string,
   target: UnderlagAttachTarget,
-  options: { byFilename: boolean },
+  options: { filename: string | null },
 ): Promise<UnderlagHeldElsewhere | null> {
   const copies = await fetchAllRows<HeldCopy>(({ from, to }) =>
     supabase
@@ -417,20 +420,21 @@ export async function underlagHeldElsewhere(
   )
   if (copies.length === 0 || copies.some((copy) => copy.journal_entry_id === target.id)) return null
 
-  const holders = new Map<string, HolderEntry>()
-  for (const ids of chunk([...new Set(copies.map((copy) => copy.journal_entry_id))], HOLDER_CHUNK)) {
-    const { data, error } = await supabase
-      .from('journal_entries')
-      .select('id, fiscal_period_id, entry_date, voucher_series, voucher_number, source_voucher_series, source_voucher_number')
-      .eq('company_id', companyId)
-      .in('id', ids)
-    if (error) throw dbError(error, 'underlag attach: holder lookup failed')
-    for (const row of (data ?? []) as HolderEntry[]) holders.set(row.id, row)
-  }
+  const { data: holderRows, error: holderError } = await readInSlices<HolderEntry>(
+    [...new Set(copies.map((copy) => copy.journal_entry_id))],
+    (ids) =>
+      supabase
+        .from('journal_entries')
+        .select('id, fiscal_period_id, entry_date, voucher_series, voucher_number, source_voucher_series, source_voucher_number')
+        .eq('company_id', companyId)
+        .in('id', ids),
+  )
+  if (holderError) throw dbError(holderError, 'underlag attach: holder lookup failed')
+  const holders = new Map(holderRows.map((row) => [row.id, row]))
 
   for (const copy of copies) {
     const holder = holders.get(copy.journal_entry_id)
-    if (isTheExportsOwnCopy(copy, holder, target, options.byFilename)) continue
+    if (isTheExportsOwnCopy(copy, holder, target, options.filename)) continue
     return {
       voucher: holder ? formatVoucher(holder) : '-',
       journal_entry_id: copy.journal_entry_id,

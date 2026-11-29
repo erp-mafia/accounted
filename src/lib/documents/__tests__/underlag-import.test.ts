@@ -427,7 +427,7 @@ describe('underlagHeldElsewhere', () => {
     copiesError?: { message: string }
     entriesError?: { message: string }
   }) {
-    const filters: { table: string; method: string; column: string; value: unknown }[] = []
+    const filters: { table: string; method: string; args: unknown[] }[] = []
     const from = (table: string) => {
       const result = () => {
         if (table === 'document_attachments') {
@@ -437,8 +437,8 @@ describe('underlagHeldElsewhere', () => {
       }
       const chain: Record<string, unknown> = {}
       for (const method of ['eq', 'in', 'not']) {
-        chain[method] = (column: string, value: unknown) => {
-          filters.push({ table, method, column, value })
+        chain[method] = (...args: unknown[]) => {
+          filters.push({ table, method, args })
           return chain
         }
       }
@@ -453,20 +453,20 @@ describe('underlagHeldElsewhere', () => {
   it('answers null when no current underlag in the company has the bytes', async () => {
     const { supabase } = makeHolderSupabase({ copies: [] })
 
-    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })).resolves.toBeNull()
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
   })
 
   it('reads only current versions on a verifikat, inside the company, by the bytes', async () => {
     const { supabase, filters } = makeHolderSupabase({ copies: [] })
 
-    await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })
+    await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
 
     expect(filters).toEqual(
       expect.arrayContaining([
-        { table: 'document_attachments', method: 'eq', column: 'company_id', value: 'company-1' },
-        { table: 'document_attachments', method: 'eq', column: 'sha256_hash', value: HASH },
-        { table: 'document_attachments', method: 'eq', column: 'is_current_version', value: true },
-        { table: 'document_attachments', method: 'not', column: 'journal_entry_id', value: 'is' },
+        { table: 'document_attachments', method: 'eq', args: ['company_id', 'company-1'] },
+        { table: 'document_attachments', method: 'eq', args: ['sha256_hash', HASH] },
+        { table: 'document_attachments', method: 'eq', args: ['is_current_version', true] },
+        { table: 'document_attachments', method: 'not', args: ['journal_entry_id', 'is', null] },
       ]),
     )
   })
@@ -479,7 +479,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, entry_date: '2023-03-14', source_voucher_number: 31 })],
     })
 
-    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })).resolves.toEqual({
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toEqual({
       voucher: 'A12',
       journal_entry_id: 'je-earlier',
       entry_date: '2023-03-14',
@@ -487,7 +487,7 @@ describe('underlagHeldElsewhere', () => {
     })
     // The holder is read inside the company too.
     expect(filters).toEqual(
-      expect.arrayContaining([{ table: 'journal_entries', method: 'eq', column: 'company_id', value: 'company-1' }]),
+      expect.arrayContaining([{ table: 'journal_entries', method: 'eq', args: ['company_id', 'company-1'] }]),
     )
   })
 
@@ -497,9 +497,48 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-invoice', { source_voucher_series: 'D', source_voucher_number: 17 })],
     })
 
-    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { byFilename: true })
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_x.pdf' })
 
     expect(held?.journal_entry_id).toBe('je-invoice')
+  })
+
+  it('never takes a bare number for the export naming a second verifikat', async () => {
+    // The folder holds the invoice twice: D17_x.pdf from the verifikat
+    // export, which the import put on D17, and 42_y.pdf named after the
+    // supplier invoice number, confirmed against A42 in a bulk tick.
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-invoice', link_evidence: byImport('D17_x.pdf') }],
+      entries: [entry('je-invoice', { source_voucher_series: 'D', source_voucher_number: 17 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_y.pdf' })
+
+    expect(held?.journal_entry_id).toBe('je-invoice')
+  })
+
+  it('never takes one bare name confirmed against two series for two names', async () => {
+    // 42_y.pdf confirmed as D42 in one run and as A42 in the next.
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-d42', link_evidence: byImport('42_y.pdf') }],
+      entries: [entry('je-d42', { source_voucher_series: 'D', source_voucher_number: 42 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_y.pdf' })
+
+    expect(held?.journal_entry_id).toBe('je-d42')
+  })
+
+  it('lets the file reach the verifikat its series name points at after a bare number placed it elsewhere', async () => {
+    // The bare number may have been the wrong guess, and that link cannot be
+    // moved: refusing here would leave the file only there.
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-a42', link_evidence: byImport('42_y.pdf') }],
+      entries: [entry('je-a42', { source_voucher_number: 42 })],
+    })
+
+    await expect(
+      underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_series: 'D', source_voucher_number: 17 }, { filename: 'D17_x.pdf' }),
+    ).resolves.toBeNull()
   })
 
   it('names a copy this import made from the same number in another year', async () => {
@@ -508,7 +547,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, source_voucher_number: 31 })],
     })
 
-    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
 
     expect(held?.journal_entry_id).toBe('je-earlier')
   })
@@ -522,7 +561,7 @@ describe('underlagHeldElsewhere', () => {
         entries: [entry('je-invoice', { fiscal_period_id: fiscalPeriodId })],
       })
 
-      await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })).resolves.toBeNull()
+      await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
     }
   })
 
@@ -533,7 +572,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-first-copy', { source_voucher_series: 'a', source_voucher_number: 31 })],
     })
 
-    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })).resolves.toBeNull()
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
   })
 
   it('names a copy a person placed, or one with no recorded basis', async () => {
@@ -543,7 +582,7 @@ describe('underlagHeldElsewhere', () => {
         entries: [entry('je-other')],
       })
 
-      const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })
+      const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
 
       expect(held?.journal_entry_id).toBe('je-other')
     }
@@ -555,7 +594,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-invoice')],
     })
 
-    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: false })
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: null })
 
     expect(held?.journal_entry_id).toBe('je-invoice')
   })
@@ -569,7 +608,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, source_voucher_number: 31 })],
     })
 
-    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })).resolves.toBeNull()
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
   })
 
   it('names the first copy that keeps the file off, past the export copies before it', async () => {
@@ -581,7 +620,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [entry('je-invoice'), entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, source_voucher_number: 31 })],
     })
 
-    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
 
     expect(held).toMatchObject({ journal_entry_id: 'je-earlier', document_id: 'doc-2' })
   })
@@ -592,7 +631,7 @@ describe('underlagHeldElsewhere', () => {
       entries: [],
     })
 
-    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { byFilename: true })).resolves.toEqual({
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toEqual({
       voucher: '-',
       journal_entry_id: 'je-gone',
       entry_date: null,
@@ -603,7 +642,7 @@ describe('underlagHeldElsewhere', () => {
   it('throws when either read fails, so a failure never reads as nowhere else', async () => {
     const copiesDown = makeHolderSupabase({ copies: [], copiesError: { message: 'timeout' } })
     await expect(
-      underlagHeldElsewhere(copiesDown.supabase, 'company-1', HASH, TARGET, { byFilename: true }),
+      underlagHeldElsewhere(copiesDown.supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' }),
     ).rejects.toThrow('timeout')
 
     const entriesDown = makeHolderSupabase({
@@ -611,7 +650,7 @@ describe('underlagHeldElsewhere', () => {
       entriesError: { message: 'timeout' },
     })
     await expect(
-      underlagHeldElsewhere(entriesDown.supabase, 'company-1', HASH, TARGET, { byFilename: true }),
+      underlagHeldElsewhere(entriesDown.supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' }),
     ).rejects.toThrow(/holder lookup failed/)
   })
 })

@@ -467,7 +467,7 @@ describe('POST /api/import/documents/attach', () => {
 
       const res = await POST(makeRequest({}), emptyParams)
       const { status, body } = await parseJsonResponse<{
-        error: { code: string; message: string; details: Record<string, unknown> }
+        error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
       }>(res)
 
       expect(status).toBe(409)
@@ -477,8 +477,10 @@ describe('POST /api/import/documents/attach', () => {
         'Filen är redan underlag på verifikation A12 (2023-03-14) och kopplas därför inte till A47 (2024-03-14). ' +
           'Hör filen till båda, öppna A47 och lägg till filen med Lägg till underlag.',
       )
-      // What the wizard shows on the file's row.
+      // What the wizard shows on the file's row, and an English reader gets the named sentence too.
       expect(getErrorMessage(body)).toBe(body.error.message)
+      expect(body.error.message_en).toContain('verifikat A12 (2023-03-14), so it was not attached to A47 (2024-03-14)')
+      expect(getErrorMessage(body, { locale: 'en' })).toBe(body.error.message_en)
       expect(body.error.details).toMatchObject({
         voucher: 'A12',
         journal_entry_id: OTHER_ID,
@@ -509,6 +511,29 @@ describe('POST /api/import/documents/attach', () => {
       holderEntries = [OTHER_YEAR_A31]
 
       const res = await POST(makeRequest({}), emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('UNDERLAG_ALREADY_ELSEWHERE')
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('refuses a bare supplier invoice number whose bytes this import already put on their verifikat', async () => {
+      // 42_y.pdf names supplier invoice 42, not a verifikat: confirmed against
+      // A42, while the same invoice already sits on D17 from D17_x.pdf.
+      targetEntry = { ...targetEntry!, source_voucher_number: 42 }
+      vouchers = [{ ...VOUCHER, source_voucher_number: 42 }]
+      heldCopies = [
+        {
+          id: 'doc-held',
+          journal_entry_id: OTHER_ID,
+          link_evidence: { rule_id: 'underlag_filename_reference', reference: 'D17_x.pdf' },
+          created_at: '2026-11-29T08:00:00Z',
+        },
+      ]
+      holderEntries = [{ ...OTHER_YEAR_A31, fiscal_period_id: PERIOD_OPEN, source_voucher_series: 'D', source_voucher_number: 17 }]
+
+      const res = await POST(makeRequest({ fileName: '42_y.pdf' }), emptyParams)
       const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
 
       expect(status).toBe(409)

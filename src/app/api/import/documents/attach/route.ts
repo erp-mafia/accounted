@@ -201,7 +201,7 @@ export const POST = withRouteContext(
     try {
       buffer = await file.arrayBuffer()
       heldElsewhere = await underlagHeldElsewhere(supabase, companyId!, await computeSHA256(buffer), entry, {
-        byFilename: !override,
+        filename: override ? null : fileName,
       })
     } catch (err) {
       opLog.error('underlag attach content lookup failed', err as Error)
