@@ -19,7 +19,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import type { Locale } from '@/i18n/config'
 import type { Logger } from '@/lib/logger'
-import { loadMessageTree } from '@/lib/agent/support/page-texts'
 import { lookupSupplierInvoiceDuplicates, type RegisteredSupplierInvoice } from './duplicate-lookup'
 import { reusedReferenceText, type SupplierInvoiceEditorTranslator } from './duplicate-sentences'
 
@@ -46,7 +45,11 @@ export interface ReferenceReuseNotice {
  * registry (the API skill generator) run without the React it loads.
  */
 async function editorTranslator(locale: Locale): Promise<SupplierInvoiceEditorTranslator> {
-  const [{ createTranslator }, messages] = await Promise.all([import('next-intl'), loadMessageTree(locale)])
+  const [{ createTranslator }, mod] = await Promise.all([
+    import('next-intl'),
+    locale === 'en' ? import('@/messages/en.json') : import('@/messages/sv.json'),
+  ])
+  const messages = ((mod as { default?: unknown }).default ?? mod) as Record<string, unknown>
   return createTranslator({ locale, messages, namespace: 'supplier_invoice_editor' }) as unknown as SupplierInvoiceEditorTranslator
 }
 
