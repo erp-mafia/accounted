@@ -734,6 +734,7 @@ import {
   agentDuplicateMessage,
   categorizeInputFromStaged,
   categorizeTransaction,
+  currencyCounterLegsNote,
   type CategorizeRefusal,
 } from '@/lib/transactions/categorize-core'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
@@ -10125,6 +10126,12 @@ export const tools: McpTool[] = [
             ...(foreignSellerVat.could_be_swedish_vat ? [FOREIGN_SELLER_VAT_RATE_WARNING.sv] : []),
           ].join(' ')
         : undefined
+      // An own transfer to or from a cash account kept in another currency
+      // (account_override on its ledger): the line there is booked in kronor
+      // and counts in that currency once the account's own row is linked to
+      // the verifikat, so the approver and the agent are told to link it.
+      const currencyLegsNote = currencyCounterLegsNote(preview.currency_counter_legs ?? [])
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote].filter((note): note is string => !!note).join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
@@ -10199,7 +10206,7 @@ export const tools: McpTool[] = [
           tool: 'gnubok_list_uncategorized_transactions',
         },
         dateForPeriodCheck: tx.date,
-        ...(foreignSellerVatNote ? { complianceNote: foreignSellerVatNote } : {}),
+        ...(complianceNote ? { complianceNote } : {}),
         // Categorize is the tool agents blind-retry after ambiguous
         // client-side failures (approval elicitation drops): the key makes
         // that retry safe instead of double-staging.
