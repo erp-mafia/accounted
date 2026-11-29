@@ -9,7 +9,8 @@
  * stayed open beside the verifikat that books it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createTableMockSupabase, makeTransaction, type TableMockResult } from '@/tests/helpers'
+import { createTableMockSupabase, makeTransaction, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { eventBus } from '@/lib/events/bus'
 import type { UnlinkedGLLine } from '../bank-reconciliation'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher, linkOtherAccountRows } from '../voucher-bank-link'
@@ -83,8 +84,8 @@ function makeDb(state: {
   cashAccounts?: TableMockResult
   glLines?: TableMockResult
   openRows?: unknown[]
-  entry?: TableMockResult
-  unlinks?: TableMockResult
+  entry?: TableMockResult | TableMockResolver
+  unlinks?: TableMockResult | TableMockResolver
 }) {
   const glLines = state.glLines ?? { data: [] }
   // Whether somebody once unlinked the verifikat from a bank row, on the
@@ -413,6 +414,126 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
       ['previous_state->>reason', null],
       ['previous_state->>reason', null],
     ])
+  })
+
+  /** The rättelse chain behind the verifikat: each id read answers its own row. */
+  const chainOf = (rows: Record<string, Record<string, unknown>>): TableMockResolver => (chain) => {
+    const id = chain.find((call) => call.method === 'eq' && call.args[0] === 'id')?.args[1] as string
+    return { data: rows[id] ?? null }
+  }
+  /** A koppla-bort history that names only `id`, as the pointer or in a split row. */
+  const namesOnly = (id: string): TableMockResolver => (chain) =>
+    chain.some(
+      (call) =>
+        (call.method === 'eq' && call.args[0] === 'previous_state->>journal_entry_id' && call.args[1] === id) ||
+        (call.method === 'contains' && JSON.stringify(call.args[1]).includes(id)),
+    )
+      ? { data: [{ id: 'unmatched-1' }] }
+      : { data: [] }
+  const FIRST_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const SECOND_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+
+  it('leaves a later rättelse of a verifikat somebody once unlinked to a person, however far down the chain', async () => {
+    // FIRST was unlinked; SECOND corrected it; this verifikat corrected SECOND.
+    const db = makeDb({
+      entry: chainOf({
+        [VOUCHER_ID]: corrected({ correction_of_id: SECOND_ID }).data,
+        [SECOND_ID]: { id: SECOND_ID, status: 'reversed', correction_of_id: FIRST_ID },
+        [FIRST_ID]: { id: FIRST_ID, status: 'reversed', correction_of_id: null },
+      }),
+      glLines: { data: [typedLine()] },
+      openRows: [openRow()],
+      unlinks: namesOnly(FIRST_ID),
+    })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(rowWrites(db)).toEqual([])
+    // Every verifikat of the chain was asked about.
+    const asked = db.service.findCalls('payment_match_log', 'eq').filter(([column]) => column === 'previous_state->>journal_entry_id')
+    expect(asked.map(([, id]) => id).sort()).toEqual([FIRST_ID, SECOND_ID, VOUCHER_ID].sort())
+  })
+
+  it('links the corrected verifikat when nobody unlinked anything in its chain', async () => {
+    const db = makeDb({
+      entry: chainOf({
+        [VOUCHER_ID]: corrected({ correction_of_id: FIRST_ID }).data,
+        [FIRST_ID]: { id: FIRST_ID, status: 'reversed', correction_of_id: null },
+      }),
+      glLines: { data: [typedLine()] },
+      openRows: [openRow()],
+    })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 1, suggested: 0 })
+  })
+
+  it('meets nothing for a later rättelse of a moved one: a verifikat further up the chain still stands', async () => {
+    const db = makeDb({
+      entry: chainOf({
+        // This verifikat corrected SECOND in the open year (SECOND is reversed);
+        // SECOND was FIRST's rättelse moved out of a locked year (FIRST stands).
+        [VOUCHER_ID]: corrected({ correction_of_id: SECOND_ID }).data,
+        [SECOND_ID]: { id: SECOND_ID, status: 'reversed', correction_of_id: FIRST_ID },
+        [FIRST_ID]: { id: FIRST_ID, status: 'posted', correction_of_id: null },
+      }),
+      glLines: { data: [typedLine()] },
+      openRows: [openRow()],
+    })
+
+    const { result, log } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(rowWrites(db)).toEqual([])
+    expect(log.info).toHaveBeenCalledTimes(1)
+  })
+
+  /** A chain of `length` reversed rättelser behind the verifikat, none of them unlinked. */
+  const chainOfLength = (length: number): TableMockResolver => {
+    const step = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`
+    const rows: Record<string, Record<string, unknown>> = { [VOUCHER_ID]: corrected({ correction_of_id: step(1) }).data }
+    for (let n = 1; n <= length; n++) {
+      rows[step(n)] = { id: step(n), status: 'reversed', correction_of_id: n < length ? step(n + 1) : null }
+    }
+    return chainOf(rows)
+  }
+
+  it('links behind a chain of exactly MAX_CHAIN_WALK rättelser: the walk reads all of it', async () => {
+    const db = makeDb({ entry: chainOfLength(MAX_CHAIN_WALK), glLines: { data: [typedLine()] }, openRows: [openRow()] })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 1, suggested: 0 })
+  })
+
+  it('meets nothing behind a longer chain: what the walk did not read could be unlinked or still stand', async () => {
+    const db = makeDb({ entry: chainOfLength(MAX_CHAIN_WALK + 1), glLines: { data: [typedLine()] }, openRows: [openRow()] })
+
+    const { result, log } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(rowWrites(db)).toEqual([])
+    expect(log.info).toHaveBeenCalledTimes(1)
+  })
+
+  it('meets nothing for a rättelse whose original still stands: a locked year corrected in the first open period', async () => {
+    const db = makeDb({
+      entry: chainOf({
+        [VOUCHER_ID]: corrected({ correction_of_id: FIRST_ID }).data,
+        // Its storno took the bank leg out in the open year; the original keeps its own row.
+        [FIRST_ID]: { id: FIRST_ID, status: 'posted', correction_of_id: null },
+      }),
+      glLines: { data: [typedLine()] },
+      openRows: [openRow()],
+    })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(rowWrites(db)).toEqual([])
+    expect(db.tables()).toEqual(['journal_entries', 'journal_entries'])
   })
 
   it('links nothing when the koppla-bort history cannot be read, and says so', async () => {

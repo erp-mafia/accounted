@@ -46,6 +46,7 @@ import { OWNED_BY_PITFALL, VoucherOwnerSchema } from '@/lib/api/v1/voucher-owner
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { assertNoOwnCorrectionFlow } from '@/lib/core/bookkeeping/own-correction-flow'
 import { CorrectionChainTooDeepError, MeaninglessCorrectionError, isBookkeepingError } from '@/lib/bookkeeping/errors'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 
 const JournalEntryCorrected = z.object({
   reversal_id: z.string().uuid(),
@@ -306,6 +307,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           },
         },
       })
+      // The corrected verifikat meets an open bank row it books
+      // (lib/reconciliation/voucher-bank-link.ts).
+      await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId!, ctx.userId, corrected.id, ctx.log)
       return ok(
         {
           reversal_id: reversal.id,
