@@ -2354,8 +2354,8 @@ Byt leverantör: for a supplier invoice registered on the wrong supplier. Only w
 - A payment recorded, or a paid or credited status, answers 409 SI_CHANGE_SUPPLIER_NOT_UNPAID; a payment file, bank payment or the inlagd-i-banken mark answers 409 SI_CHANGE_SUPPLIER_PAYMENT_UNDER_WAY.
 - A new supplier of another kind answers 409 SI_CHANGE_SUPPLIER_OTHER_KIND; one already holding the number answers 409 SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER with details.existing.
 - A registration verifikat in a closed or locked period, or behind the lock date, answers 409 SI_CHANGE_SUPPLIER_PERIOD_LOCKED, also when its text needs no correction: past a lock only a credit and a new registration correct it.
-- A payment, credit, attest or booking that lands between staging and approval answers 409 SI_CHANGE_SUPPLIER_CONFLICT: read the invoice again and stage anew. A payment row, approval or payment file that lands while the invoice moves puts the old supplier back and answers its own refusal.
-- A move that cannot be put back after a refusal answers 500 SI_CHANGE_SUPPLIER_PARTIAL: the invoice is on details.supplier_id, its verifikat text unchanged. Do not retry; change the supplier back to details.previous_supplier_id or hand over to the user.
+- A payment or credit that lands between staging and approval answers the refusal the approval reads: 409 SI_CHANGE_SUPPLIER_NOT_UNPAID (an attest: SI_CHANGE_SUPPLIER_ATTESTED). A change that lands after the approval read the invoice and before the move is written answers 409 SI_CHANGE_SUPPLIER_CONFLICT: read the invoice again and stage anew. A payment row, approval or payment file that lands while the invoice moves puts the old supplier back and answers its own refusal.
+- A move that cannot be put back after a refusal answers 500 SI_CHANGE_SUPPLIER_PARTIAL (a staged approval lands in failed_partial): details.supplier_id is where the invoice stands, details.refused what stopped the change. Do not retry; reload the invoice and resolve what details.refused names, or hand over to the user.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

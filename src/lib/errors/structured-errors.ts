@@ -8243,9 +8243,9 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_CHANGE_SUPPLIER_PARTIAL: {
     httpStatus: 500,
     message_sv:
-      'Fakturan flyttades till den nya leverantören, men bytet kunde varken slutföras eller ångras: verifikationens text nämner fortfarande den tidigare leverantören. Byt tillbaka till den tidigare leverantören. Går det inte, kontakta supporten.',
+      'Fakturan flyttades till en annan leverantör, men bytet kunde varken slutföras eller ångras. Ladda om fakturan och kontakta supporten innan du ändrar något mer på den.',
     message_en:
-      'The invoice moved to the new supplier, but the change could neither be finished nor undone: the verifikat text still names the previous supplier (details: supplier_id, previous_supplier_id, journal_entry_id, refused). Do not retry, a retry answers changed false. Change the supplier back to details.previous_supplier_id, or hand over to the user.',
+      'The invoice moved to another supplier, but the change could neither be finished nor undone (details: supplier_id where it stands now, previous_supplier_id, refused what stopped the change, journal_entry_id when it is booked). Do not retry, a retry changes nothing. Reload the invoice and resolve what details.refused names, or hand over to the user, before any other change to it.',
   },
   // The credit released the invoice's underlag and it was registered again
   // (lib/supplier-invoices/released-underlag.ts): undone, the credit would

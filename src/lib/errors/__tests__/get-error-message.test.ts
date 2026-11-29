@@ -255,9 +255,12 @@ describe('getErrorMessage: a supplier change left half done', () => {
     const sv = getErrorMessage(body, { statusCode: 500, context: 'supplier_invoice' })
     const en = getErrorMessage(body, { statusCode: 500, context: 'supplier_invoice', locale: 'en' })
     expect(sv).toBe(getErrorEntry('SI_CHANGE_SUPPLIER_PARTIAL')!.message_sv)
-    expect(sv).toContain('flyttades till den nya leverantören')
+    expect(sv).toContain('flyttades till en annan leverantör')
     expect(en).toBe(getErrorEntry('SI_CHANGE_SUPPLIER_PARTIAL')!.message_en)
-    expect(en).toContain('moved to the new supplier')
+    expect(en).toContain('moved to another supplier')
+    // Neutral on the verifikat: an unbooked invoice has none to name.
+    expect(sv).not.toMatch(/verifikation/i)
+    expect(en).not.toMatch(/verifikat text/i)
   })
 })
 

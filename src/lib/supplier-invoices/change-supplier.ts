@@ -32,9 +32,10 @@
  *     show (a payment row, an approval, a payment file or bank payment) is
  *     read again, and a hit puts the old supplier back; then the verifikat,
  *     whose refused rättelse puts the old supplier back too, so the invoice
- *     and its verifikat never name two suppliers. A move back that fails is
- *     answered as the partial change it leaves (SI_CHANGE_SUPPLIER_PARTIAL),
- *     never as the refusal;
+ *     and its verifikat never name two suppliers. A move back that fails or
+ *     matches no row is answered as the partial change it leaves
+ *     (SI_CHANGE_SUPPLIER_PARTIAL, failed_partial when staged), never as the
+ *     refusal;
  *   - the payee check needs no write: what holds a payment back is derived
  *     from the invoice, the card and the decisions every time it is read
  *     (lib/payments/payee-alerts.ts), so the account the invoice states is
@@ -147,20 +148,34 @@ export function verifikatTextWithSupplier(
 
 function nameReplaced(text: string, oldName: string, newName: string): string {
   const escaped = oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // A name of its own in the text as it stands: no letter or digit beside it.
   const standing = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu')
-  const replace = (part: string) => part.replace(standing, () => newName)
-  // Where the new name holds the old one, the text naming the new one already stays as it is.
-  return newName.includes(oldName) ? text.split(newName).map(replace).join(newName) : replace(text)
+  // Where the new name holds the old one, the old name inside a place the
+  // text already names the new one is the new name, and stays.
+  const newNamed: [number, number][] = []
+  if (newName.includes(oldName)) {
+    for (let at = text.indexOf(newName); at >= 0; at = text.indexOf(newName, at + newName.length)) {
+      newNamed.push([at, at + newName.length])
+    }
+  }
+  return text.replace(standing, (match: string, offset: number) =>
+    newNamed.some(([start, end]) => offset >= start && offset + match.length <= end) ? match : newName,
+  )
 }
 
-async function readSupplier(ctx: OperationContext, supplierId: string): Promise<SupplierRow | null> {
-  const { data } = await ctx.supabase
+/** The supplier, null when the company has none by that id; a read that fails is the failure. */
+async function readSupplier(
+  ctx: OperationContext,
+  supplierId: string,
+): Promise<{ ok: true; supplier: SupplierRow | null } | Failure> {
+  const { data, error } = await ctx.supabase
     .from('suppliers')
     .select('id, name, supplier_type, archived_at')
     .eq('id', supplierId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
-  return (data as SupplierRow | null) ?? null
+  if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
+  return { ok: true, supplier: (data as SupplierRow | null) ?? null }
 }
 
 /**
@@ -253,7 +268,11 @@ export async function changeSupplierInvoiceSupplier(
   const refused = await readRefusal(ctx, invoice)
   if (refused) return refused
 
-  const [from, to] = await Promise.all([readSupplier(ctx, invoice.supplier_id), readSupplier(ctx, supplierId)])
+  const [fromRead, toRead] = await Promise.all([readSupplier(ctx, invoice.supplier_id), readSupplier(ctx, supplierId)])
+  if (!fromRead.ok) return fromRead
+  if (!toRead.ok) return toRead
+  const { supplier: from } = fromRead
+  const { supplier: to } = toRead
   if (!to || to.archived_at) return { ok: false, code: 'SUPPLIER_NOT_FOUND', details: { supplier_id: supplierId } }
   if (!from) return { ok: false, code: 'SUPPLIER_NOT_FOUND', details: { supplier_id: invoice.supplier_id } }
   if (kindOf(from) !== kindOf(to)) {
@@ -302,7 +321,7 @@ export async function changeSupplierInvoiceSupplier(
         ...(newText ? { new_verifikat_text: newText } : {}),
         will: newText
           ? 'move the invoice to the new supplier and correct the registration verifikat\'s text inside the same verifikat (inline rättelse, logged with who and when); no amount, account or line changes'
-          : 'move the invoice to the new supplier; no verifikat names the supplier, so nothing in the books changes',
+          : 'move the invoice to the new supplier; no verifikat text changes, so nothing in the books changes',
       },
     }
   }
@@ -341,27 +360,47 @@ export async function changeSupplierInvoiceSupplier(
   // the invoice on the new supplier with its verifikat text unchanged: that
   // is answered as it is, never as the refusal, which says nothing moved.
   const moveBack = async (why: string, refusal: Failure): Promise<Failure> => {
-    const { error: revertError } = await supabase
+    const { data: back, error: revertError } = await supabase
       .from('supplier_invoices')
       .update({ supplier_id: invoice.supplier_id })
       .eq('id', invoice.id)
       .eq('company_id', companyId)
       .eq('supplier_id', to.id)
-    if (!revertError) return refusal
+      .select('id')
+    // Put back only when the row came back: an update that matched none
+    // means another change moved the invoice on meanwhile.
+    if (!revertError && Array.isArray(back) && back.length > 0) return refusal
+    const { data: now } = await supabase
+      .from('supplier_invoices')
+      .select('supplier_id')
+      .eq('id', invoice.id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    const standsOn = (now as { supplier_id?: string } | null)?.supplier_id ?? to.id
     log.error(
-      `supplier change: ${why}, and moving the invoice back failed: it stays on the new supplier, its verifikat text unchanged`,
-      revertError as unknown as Error,
-      { supplierInvoiceId: invoice.id, journalEntryId: entryId, fromSupplierId: invoice.supplier_id, toSupplierId: to.id },
+      `supplier change: ${why}, and moving the invoice back ${revertError ? 'failed' : 'matched no row'}: it stays on another supplier than it had, its verifikat text unchanged`,
+      (revertError ?? undefined) as unknown as Error | undefined,
+      {
+        supplierInvoiceId: invoice.id,
+        journalEntryId: entryId,
+        fromSupplierId: invoice.supplier_id,
+        toSupplierId: to.id,
+        standsOnSupplierId: standsOn,
+      },
     )
     return {
       ok: false,
       code: 'SI_CHANGE_SUPPLIER_PARTIAL',
+      // The invoice moved and stays moved: a staged approval lands in
+      // failed_partial, not rejected.
+      partialPostedIds: { supplier_invoice_id: invoice.id },
       details: {
         supplier_invoice_id: invoice.id,
-        supplier_id: to.id,
+        supplier_id: standsOn,
         previous_supplier_id: invoice.supplier_id,
         journal_entry_id: entryId,
         refused: refusal.code,
+        reason: revertError ? 'move_back_failed' : 'move_back_matched_nothing',
       },
     }
   }

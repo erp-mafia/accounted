@@ -237,13 +237,24 @@ describe('Byt leverantör', () => {
     // direct write stands in for it here, in this one session with the
     // triggers that refuse it to a session off.
     const client = await getPool().connect()
+    let committed = false
+    let discard = false
     try {
       await client.query('BEGIN')
       await client.query(`SET LOCAL session_replication_role = replica`)
       await client.query(`UPDATE public.supplier_invoices SET approved_at = now(), approved_by = $2, status = 'approved' WHERE id = $1`, [invoiceId, s.userId])
       await client.query('COMMIT')
+      committed = true
     } finally {
-      client.release()
+      // A setup that failed leaves its transaction open: end it before the
+      // pool lends the client again, or drop the client when that fails too
+      // (the setup's own error is the one that propagates).
+      if (!committed) {
+        await client.query('ROLLBACK').catch(() => {
+          discard = true
+        })
+      }
+      client.release(discard)
     }
     const outcome = await changeSupplierInvoiceSupplier(ctx(s), invoiceId, s.right)
     expect(outcome).toMatchObject({ ok: false, code: 'SI_CHANGE_SUPPLIER_ATTESTED' })
