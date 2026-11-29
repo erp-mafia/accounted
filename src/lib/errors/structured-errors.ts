@@ -3520,6 +3520,37 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       description: 'Issue a credit note via POST /invoices/{id}:credit and create a fresh invoice with the corrected details.',
     },
   },
+  // A new due date on a sent invoice (lib/invoices/due-date-change.ts).
+  INVOICE_DUE_DATE_NOT_OWED: {
+    httpStatus: 409,
+    message_sv: 'Förfallodatum kan bara ändras på en skickad faktura som inte är betald.',
+    message_en: 'The due date can only be changed on a sent invoice that is not paid.',
+    remediation: {
+      description:
+        'details.currentStatus is the stored status. A draft takes its due date in the editor; a paid, credited, written-off or cancelled invoice, a credit note, a quote, a proforma or a delivery note keeps its date.',
+    },
+  },
+  INVOICE_DUE_DATE_WITH_COLLECTIONS: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ligger hos inkassobolaget, så förfallodatumet kan inte ändras här.',
+    message_en: 'The invoice is with the collection agency, so its due date cannot be changed here.',
+    remediation: {
+      description: 'The invoice has an open collection case. The provider pursues the claim on its own dates; agree a new date with the provider.',
+    },
+  },
+  INVOICE_DUE_DATE_AUTOGIRO_SENT: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är redan skickad för dragning med Autogiro, så förfallodatumet kan inte ändras.',
+    message_en: 'The invoice has already been sent for Autogiro debit, so its due date cannot be changed.',
+    remediation: {
+      description: 'A debit for the invoice is sent or debited. The payment day is in the bank already.',
+    },
+  },
+  INVOICE_DUE_DATE_CONFLICT: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades samtidigt. Ladda om och försök igen.',
+    message_en: 'The invoice changed at the same time. Reload and try again.',
+  },
   INVOICE_CANCEL_RACE: {
     httpStatus: 409,
     message_sv: 'Fakturan ändrades samtidigt och kunde inte makuleras. Ladda om och försök igen.',
