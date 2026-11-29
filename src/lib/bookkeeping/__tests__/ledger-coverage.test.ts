@@ -109,6 +109,14 @@ describe('ledgerCoveredThrough', () => {
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
   })
 
+  it('matches only the rows named on the account when the voucher also names a row on another', async () => {
+    contextVoucher(
+      [['1686', 125, 0]],
+      [{ settlement_account: '1686', amount: 125 }, { settlement_account: '1930', amount: 800 }],
+    )
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
+  })
+
   it('counts a voucher that names one row but books more on the account (a period entered by hand)', async () => {
     contextVoucher([['1686', 500, 0]], [{ settlement_account: '1686', amount: 125 }])
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
