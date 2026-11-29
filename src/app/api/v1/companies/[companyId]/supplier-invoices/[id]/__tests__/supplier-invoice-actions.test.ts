@@ -251,7 +251,7 @@ describe('DELETE /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(client.calls.some((c) => c.table === 'payment_orders' && c.method === 'delete')).toBe(false)
   })
 
-  it('deletes unsent bank payment drafts first, then the lines and the invoice', async () => {
+  it('deletes unsent bank payment drafts first, then the invoice', async () => {
     const client = makeClient({
       company_members: OWNER,
       supplier_invoices: { data: invoice() },
@@ -263,8 +263,37 @@ describe('DELETE /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     const order = client.calls.map((c) => `${c.table}.${c.method}`)
     const ordersGone = order.indexOf('payment_orders.delete')
     expect(ordersGone).toBeGreaterThan(-1)
-    expect(ordersGone).toBeLessThan(order.indexOf('supplier_invoice_items.delete'))
     expect(ordersGone).toBeLessThan(order.indexOf('supplier_invoices.delete'))
+  })
+
+  it('refuses an invoice the payment match log names (409) before anything is deleted', async () => {
+    // A bank matcher suggestion: the append-only log keeps its reference, so
+    // the invoice delete would be refused after its lines and drafts were gone.
+    const client = makeClient({
+      company_members: OWNER,
+      supplier_invoices: { data: invoice({ status: 'overdue' }) },
+      payment_orders: { data: [{ id: 'po-1', status: 'draft', submitted_at: null, provider_payment_id: null, batch_id: null }] },
+      payment_match_log: { data: { id: 'log-1' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await del()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
+    expect(wrote(client)).toBe(false)
+    expect(client.calls.some((c) => c.method === 'delete')).toBe(false)
+  })
+
+  it('a dry run of an invoice with match history answers the same refusal', async () => {
+    const client = makeClient({
+      company_members: OWNER,
+      supplier_invoices: { data: invoice() },
+      payment_match_log: { data: { id: 'log-1' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await del('?dry_run=true')
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
+    expect(wrote(client)).toBe(false)
   })
 
   it('a dry run previews the delete and writes nothing', async () => {
@@ -278,13 +307,14 @@ describe('DELETE /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(wrote(client)).toBe(false)
   })
 
-  it('deletes an unbooked invoice and its lines', async () => {
+  it('deletes an unbooked invoice, its lines going with it in the same statement', async () => {
     const client = makeClient({ company_members: OWNER, supplier_invoices: { data: invoice({ status: 'overdue' }) } })
     mockServiceClient.mockReturnValue(client)
     const res = await del()
     expect(res.status).toBe(200)
     expect((await res.json()).data).toEqual({ supplier_invoice_id: SI_ID, deleted: true })
-    expect(client.calls.some((c) => c.table === 'supplier_invoice_items' && c.method === 'delete')).toBe(true)
+    // ON DELETE CASCADE: a separate lines delete would survive a refused invoice delete.
+    expect(client.calls.some((c) => c.table === 'supplier_invoice_items' && c.method === 'delete')).toBe(false)
     expect(client.calls.some((c) => c.table === 'supplier_invoices' && c.method === 'delete')).toBe(true)
   })
 })

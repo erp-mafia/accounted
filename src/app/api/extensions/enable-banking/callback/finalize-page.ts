@@ -28,7 +28,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/user-text'
-import { STANDALONE_HEADING_CSS } from '@/lib/branding/standalone-page-css'
+import { STANDALONE_FRAME_CSS, STANDALONE_HEADING_CSS } from '@/lib/branding/standalone-page-css'
 
 /**
  * Opening chunk: full document head, styles, spinner and heading, plus a
@@ -59,30 +59,7 @@ export function renderFinalizeShell(bankName: string | null, cspNonce: string): 
       --fg-faint: hsl(40 3% 44%);
       --warm-accent: hsl(38 45% 52%);
     }
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html { -webkit-text-size-adjust: 100%; }
-    body {
-      font-family: Inter, -apple-system, system-ui, 'Segoe UI', sans-serif;
-      background: var(--bg);
-      color: var(--fg);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      padding: 2rem 1.5rem;
-      font-size: 14px;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-    }
-    main {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      max-width: 26rem;
-    }
+    ${STANDALONE_FRAME_CSS}
     .spinner {
       width: 28px;
       height: 28px;

@@ -7,19 +7,28 @@
  *   byra          a byrå client covered by its byrå team's agreement (an
  *                 active manual team grant, lib/entitlements/team-agreement.ts):
  *                 billed to the byrå by hand, never through Stripe
+ *   agreement     a company covered by a grant given by hand to the company
+ *                 itself (manual or comp, lib/entitlements/grant-coverage.ts),
+ *                 the billing page's "agreement" cover, which offers no
+ *                 subscription to start: billed by hand, never through Stripe
  *
- * A trial (trialing, or a trial grant without a subscription), a free period
- * granted by hand, a lapsed subscription and a sandbox have no payer: such a
- * company stops at what is included until it subscribes, and is never billed
- * for more. A subscription started during the trial (subscriptionStarting)
- * has no payer either until its first charge; only what the company is told
- * differs.
+ * Like every payer, an agreement opens nothing by itself: above what is
+ * included the action stops until the company asks and an operator opens the
+ * charge for it (gate.ts, consent.ts).
+ *
+ * A trial (trialing, or a trial grant without a subscription), a lapsed
+ * subscription and a sandbox have no payer: such a company stops at what is
+ * included until it subscribes, and is never billed for more. A subscription
+ * started during the trial (subscriptionStarting) has no payer either until
+ * its first charge; only what the company is told differs.
  *
  * Imports nothing that reads the payments cap, so the cap
  * (lib/payments/usage.ts) can read it without a cycle.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { coveredByAgreement, type CoverageGrantRow } from '@/lib/entitlements/grant-coverage'
+import { PAID_CAPABILITIES } from '@/lib/entitlements/keys'
 import { getTeamAgreement } from '@/lib/entitlements/team-agreement'
 
 export interface SubscriptionFacts {
@@ -29,7 +38,7 @@ export interface SubscriptionFacts {
   subscriptionId: string | null
 }
 
-export type CompanyPayer = { kind: 'subscription' } | { kind: 'byra'; teamName: string }
+export type CompanyPayer = { kind: 'subscription' } | { kind: 'byra'; teamName: string } | { kind: 'agreement' }
 
 export function subscriptionPays(facts: SubscriptionFacts): boolean {
   return !facts.isSandbox && facts.status === 'active' && !!facts.customerId && !!facts.subscriptionId
@@ -77,7 +86,44 @@ export async function readCompanyPayerState(db: SupabaseClient, companyId: strin
   if (isSandbox) return { payer: null, subscriptionStarting: false }
   const agreement = await getTeamAgreement(db, companyId)
   if (agreement) return { payer: { kind: 'byra', teamName: agreement.teamName }, subscriptionStarting: false }
+  if (await readAgreementCover(db, companyId)) return { payer: { kind: 'agreement' }, subscriptionStarting: false }
   return { payer: null, subscriptionStarting: subscriptionStarting(facts) }
+}
+
+/** The grant columns grantCoverage reads, with the company. */
+const COVERAGE_COLUMNS = 'company_id, capability_key, source, team_id, expires_at'
+
+/** Whether a grant given by hand covers the company itself (grant-coverage.ts). Throws on a failed read. */
+async function readAgreementCover(db: SupabaseClient, companyId: string): Promise<boolean> {
+  const { data, error } = await db
+    .from('capability_grants')
+    .select(COVERAGE_COLUMNS)
+    .eq('company_id', companyId)
+    .in('capability_key', [...PAID_CAPABILITIES])
+  if (error) throw new Error(`capability_grants read failed: ${error.message}`)
+  return coveredByAgreement((data ?? []) as CoverageGrantRow[], Date.now())
+}
+
+/**
+ * The companies among `companyIds` covered by a grant given by hand to the
+ * company itself: the monthly statements' batch read of readAgreementCover.
+ * Throws on a failed read (the close then stops rather than bill nobody).
+ */
+export async function readAgreementCovered(service: SupabaseClient, companyIds: string[]): Promise<Set<string>> {
+  const rows: Array<CoverageGrantRow & { company_id: string }> = []
+  for (let i = 0; i < companyIds.length; i += 100) {
+    const { data, error } = await service
+      .from('capability_grants')
+      .select(COVERAGE_COLUMNS)
+      .in('company_id', companyIds.slice(i, i + 100))
+      .in('capability_key', [...PAID_CAPABILITIES])
+    if (error) throw new Error(`capability_grants read failed: ${error.message}`)
+    rows.push(...((data ?? []) as typeof rows))
+  }
+  const byCompany = new Map<string, CoverageGrantRow[]>()
+  for (const row of rows) byCompany.set(row.company_id, [...(byCompany.get(row.company_id) ?? []), row])
+  const now = Date.now()
+  return new Set([...byCompany].filter(([, grants]) => coveredByAgreement(grants, now)).map(([companyId]) => companyId))
 }
 
 /** Whether the company has a payer. Throws on a failed read. */

@@ -55,6 +55,11 @@ vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
 vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
   createTransactionJournalEntry: (...args: unknown[]) => mockCreateJE(...args),
 }))
+// The other accounts' rows a booking links (its own reads) are covered in
+// lib/reconciliation, not by this file's queued client.
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOtherAccountRows: vi.fn(async () => ({ linked: 0, suggested: 0 })),
+}))
 vi.mock('@/lib/transactions/booking-duplicate-detection', () => ({
   detectBookingDuplicate: (...args: unknown[]) => mockDetectDup(...args),
 }))
@@ -1053,6 +1058,27 @@ describe('bulkBookMatchedInboxItems: the filed-momsperiod question', () => {
     expect(skipped).toEqual([])
     expect(booked).toHaveLength(1)
     expect(filedVat.record).not.toHaveBeenCalled()
+  })
+
+  it('asks only, when asked to: the warned underlag comes back held, the rest is not booked either', async () => {
+    const filedVat = {
+      askOnly: true as const,
+      ask: vi.fn<BulkBookInboxFiledVatQuestion['ask']>(async (transactionId) => (transactionId === 'tx-2' ? WARNING : null)),
+    }
+    const second = { data: { ...ITEM.data, id: 'i2', matched_transaction_id: 'tx-2' } }
+
+    const { booked, skipped } = await bulkBookMatchedInboxItems(
+      queuedSupabase([ITEM, second]),
+      'u1',
+      'c1',
+      { ...INPUT, item_ids: ['i1', 'i2'] },
+      { filedVat },
+    )
+
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i2', reason: 'filed_vat_period', detail: WARNING.message_sv, warning: WARNING }])
+    expect(filedVat.ask).toHaveBeenCalledTimes(2)
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 
   it('asks about a later underlag with the batch\'s earlier bookings left out of its duplicate guard', async () => {
