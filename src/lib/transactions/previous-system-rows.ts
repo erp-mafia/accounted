@@ -11,8 +11,8 @@
  * the imported books. Booking it again books it twice.
  *
  * The cut-off is fetchMigrationCoverageEnd: the entry_date of the newest
- * posted verifikat of a completed SIE import, the omföringsverifikation left
- * out. Not sie_imports.fiscal_year_end: a file exported mid-year still
+ * posted verifikat of a completed SIE import, the omföringsverifikation and
+ * any verifikat dated ahead of its import left out. Not sie_imports.fiscal_year_end: a file exported mid-year still
  * declares the whole fiscal year, so that date lies in the future and would
  * take in rows the old system never saw. No completed import, no cut-off,
  * and nothing here applies.

@@ -5,7 +5,8 @@ import {
   preMigrationScanAccount,
 } from '@/lib/transactions/migration-coverage'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { IMPORTED_VOUCHER_SCAN } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 
 /**
  * Recording chain mock: remembers every chained call so the test can assert
@@ -32,6 +33,9 @@ function createRecordingSupabase(results: Array<{ data: unknown; error: unknown 
       calls.push({ method: 'maybeSingle', args: [] })
       return Promise.resolve(result)
     })
+    // The voucher read takes a page (no maybeSingle): awaiting the chain resolves it.
+    chain.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+      Promise.resolve(result).then(resolve, reject)
     return chain
   }
   const from = vi.fn().mockImplementation((...args: unknown[]) => {
@@ -51,7 +55,7 @@ describe('fetchMigrationCoverageEnd', () => {
   it('returns the latest imported entry date for a migrated company', async () => {
     const { supabase } = createRecordingSupabase([
       armed,
-      { data: { entry_date: '2026-06-30' }, error: null },
+      { data: [{ entry_date: '2026-06-30', created_at: '2026-07-02T09:00:00+00:00' }], error: null },
     ])
     await expect(fetchMigrationCoverageEnd(supabase, 'company-1')).resolves.toBe('2026-06-30')
   })
@@ -61,7 +65,7 @@ describe('fetchMigrationCoverageEnd', () => {
     // company that never migrated must never get a cutoff from such entries.
     const { supabase, calls } = createRecordingSupabase([
       { data: null, error: null },
-      { data: { entry_date: '2026-12-31' }, error: null },
+      { data: [{ entry_date: '2026-12-31', created_at: null }], error: null },
     ])
     await expect(fetchMigrationCoverageEnd(supabase, 'company-1')).resolves.toBeNull()
     expect(calls.filter((c) => c.method === 'from').map((c) => c.args[0])).toEqual(['sie_imports'])
@@ -101,6 +105,7 @@ describe('fetchMigrationCoverageEnd', () => {
       args: ['entry_date', { ascending: false }],
     })
     expect(calls).toContainEqual({ method: 'limit', args: [1] })
+    expect(calls).toContainEqual({ method: 'limit', args: [IMPORTED_VOUCHER_SCAN] })
   })
 
   it('never reads sie_imports.fiscal_year_end as the cutoff', async () => {
@@ -110,7 +115,65 @@ describe('fetchMigrationCoverageEnd', () => {
     const { supabase, calls } = createRecordingSupabase([armed, { data: null, error: null }])
     await fetchMigrationCoverageEnd(supabase, 'company-1')
     const selects = calls.filter((c) => c.method === 'select').map((c) => c.args[0])
-    expect(selects).toEqual(['id', 'entry_date'])
+    expect(selects).toEqual(['id', 'entry_date, created_at'])
+  })
+
+  // A file exported at the switch carries vouchers the old system dated
+  // ahead of it. The old books cannot hold money that had not moved when the
+  // file was imported, so such a date never sets the coverage.
+  const imported = (id: string, entry_date: string, created_at: string | null, description = 'Avskrivningar - prel.') => ({
+    id, company_id: 'company-1', status: 'posted', source_type: 'import', entry_date, created_at, description,
+  })
+  const completed = { id: 'import-1', company_id: 'company-1', status: 'completed' }
+  const SWITCH = '2026-10-01T08:29:36.92227+00:00'
+
+  it('a file imported at the switch with preliminary depreciation to year end covers the switch, not the year', async () => {
+    // The shape seen in production: the last real vouchers dated 30
+    // September, and planned vouchers dated 10 and 12 October and the last
+    // day of each remaining month, all written by the import on 1 October.
+    const { supabase: client } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: [
+        imported('e-1', '2026-09-30', SWITCH, 'Momsredovisning juli-september 2026'),
+        imported('e-2', '2026-10-10', SWITCH, 'Leverantörsfaktura'),
+        imported('e-3', '2026-10-12', SWITCH, 'AGI'),
+        imported('e-4', '2026-10-31', SWITCH),
+        imported('e-5', '2026-11-30', SWITCH),
+        imported('e-6', '2026-12-31', SWITCH),
+      ],
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-09-30')
+  })
+
+  it('judges each voucher by its own import: a later import of another year does not let the planned vouchers back in', async () => {
+    const { supabase: client } = createRowsMockSupabase({
+      sie_imports: [completed, { ...completed, id: 'import-2' }],
+      journal_entries: [
+        imported('e-1', '2026-09-30', SWITCH, 'Bankavgift'),
+        imported('e-2', '2026-11-30', SWITCH),
+        imported('e-3', '2026-12-31', SWITCH),
+        // The year before, imported in December for comparatives.
+        imported('e-4', '2025-12-31', '2026-12-10T10:00:00+00:00', 'Bokslut'),
+      ],
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-09-30')
+  })
+
+  it('counts a voucher dated the Swedish day it was imported', async () => {
+    // 22:30 UTC on 30 September is already 1 October in Stockholm.
+    const { supabase: client } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: [imported('e-1', '2026-10-01', '2026-09-30T22:30:00+00:00', 'Kassa')],
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-10-01')
+  })
+
+  it('has no end when every voucher it scans is dated ahead of its import', async () => {
+    const { supabase: client } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: [imported('e-1', '2026-12-31', SWITCH)],
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBeNull()
   })
 })
 

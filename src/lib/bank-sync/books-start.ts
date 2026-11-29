@@ -22,9 +22,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 
-/** Imported verifikat read, newest first, to find one not dated ahead of its import. */
-export const IMPORTED_VOUCHER_SCAN = 50
+export { IMPORTED_VOUCHER_SCAN }
 
 /** Sources that are not the company's own bookkeeping here. */
 const NOT_OWN_SOURCES = ['import', 'opening_balance'] as const
@@ -106,7 +106,7 @@ export async function resolveBooksStart(
       .limit(IMPORTED_VOUCHER_SCAN)
     if (importedError) return failed('imported_vouchers', importedError)
     const lastImported = ((imported ?? []) as Array<{ entry_date: string; created_at: string | null }>)
-      .find((e) => !e.created_at || e.entry_date <= todayIsoStockholm(new Date(e.created_at)))
+      .find((e) => !importedVoucherDatedAhead(e))
 
     const { data: own, error: ownError } = await supabase
       .from('journal_entries')
