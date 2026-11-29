@@ -265,7 +265,8 @@ import { resolveAgentWorklist, verifikatNextStepKinds, type NextStepKind, type V
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
-import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
+import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { expandParty } from '@/lib/parties/party-api'
 import {
   cashAccountCurrencyMismatch,
@@ -16261,9 +16262,11 @@ export const tools: McpTool[] = [
         )
       }
 
+      // With its rows: the preview's payment rows book revenue and moms per
+      // rate under kontantmetoden, as the approval does.
       const { data: invoice, error: invError } = await supabase
         .from('invoices')
-        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete)')
+        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete), items:invoice_items(*)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .single()
@@ -17196,7 +17199,7 @@ export const tools: McpTool[] = [
       // out of scope for this tool.
       const { data: transactions, error: txError } = await supabase
         .from('open_bank_rows')
-        .select('id, description, merchant_name, amount, currency, amount_sek, exchange_rate, date, reference, journal_entry_id, invoice_id')
+        .select('id, description, merchant_name, amount, currency, amount_sek, exchange_rate, date, reference, journal_entry_id, invoice_id, cash_account_id')
         .eq('company_id', companyId)
         .gte('date', dateFrom)
         .lte('date', dateTo)
@@ -17291,13 +17294,34 @@ export const tools: McpTool[] = [
       // Per-item failure isolation: one bad match doesn't kill the rest.
       const stageFailures: { transaction_id: string; invoice_id: string; error: string }[] = []
       let stagedCount = 0
+      // The payment rows the approval posts, as the single match stages them,
+      // for a proposal dated in a filed momsperiod: the note judges them
+      // (lib/pending-operations/filed-vat-note.ts). Built there only, since
+      // building reads per proposal; the invoices' rows are read once, for
+      // those proposals. A read that fails stages no rows and stops nothing.
+      let paymentRowsFor = new Map<string, unknown[]>()
+      const noPaymentRows = (error: string) =>
+        log.warn('auto-match staged no payment rows: the filed periods or the invoices could not be read', { error })
+      try {
+        const filedDates = await filedVatPeriodsOfDates(supabase, companyId, proposed.map((p) => p.transaction_date))
+        const ids = [...new Set(proposed.filter((p) => filedDates.has(p.transaction_date)).map((p) => p.invoice_id))]
+        if (ids.length > 0) {
+          const read = await readInSlices<{ id: string; items: unknown[] | null }>(ids, (slice) =>
+            supabase.from('invoices').select('id, items:invoice_items(*)').in('id', slice).eq('company_id', companyId),
+          )
+          if (read.error) noPaymentRows(read.error.message)
+          else paymentRowsFor = new Map(read.data.map((invoice) => [invoice.id, invoice.items ?? []]))
+        }
+      } catch (err) {
+        noPaymentRows(err instanceof Error ? err.message : String(err))
+      }
       for (const p of proposed) {
         try {
           // The single-match tool's stage-time overpayment guard (crm#253): a
           // proposal the approval would reject lands in stage_failures with
           // the amounts and the routes that book it, instead of being staged.
           const source = proposalSources.get(p.transaction_id)
-          if (source) await refuseUnpayableMatch(supabase, source.tx, source.invoice, {})
+          const matchPlan = source ? await refuseUnpayableMatch(supabase, source.tx, source.invoice, {}) : null
           // The single-match tool's sale-first plan (defer_invoice_booking):
           // a proposal whose sale the Bokför step would refuse lands in
           // stage_failures with that code instead of being staged.
@@ -17307,6 +17331,18 @@ export const tools: McpTool[] = [
             { settlementDate: p.transaction_date },
           )
           if (!salePlan.ok) throwOutcomeFailure(salePlan)
+          // With the invoice's rows, as the approval books them per rate.
+          const items = paymentRowsFor.get(p.invoice_id)
+          const expected =
+            source && matchPlan && items
+              ? await customerMatchExpectedLines(
+                  { supabase, companyId, log },
+                  source.tx,
+                  { ...source.invoice, items } as Parameters<typeof customerMatchExpectedLines>[2],
+                  matchPlan,
+                  salePlan,
+                )
+              : null
           await stage({
             supabase,
             companyId,
@@ -17323,6 +17359,9 @@ export const tools: McpTool[] = [
               customer_name: p.customer_name,
               auto_match_confidence: p.confidence,
               auto_match_reason: p.match_reason,
+              transaction_date: p.transaction_date,
+              // The payment verifikat's rows, in SEK.
+              ...(expected ?? {}),
               // The sale verifikat approval books first (defer_invoice_booking).
               ...saleFirstPreview(salePlan),
             },
@@ -26186,6 +26225,7 @@ export const tools: McpTool[] = [
         date_source: string
         would_create_reversal_journal_entry: boolean
         would_book_original_first?: boolean
+        original_journal_entry?: unknown
       }
 
       return stage({
@@ -26204,8 +26244,9 @@ export const tools: McpTool[] = [
           credit_date: p.credit_date,
           credit_date_source: p.date_source,
           posts_journal_entry: p.would_create_reversal_journal_entry,
-          // accounted#58: the unbooked original is booked first, on its own date.
-          ...(p.would_book_original_first ? { books_original_first: true } : {}),
+          // accounted#58: the unbooked original is booked first, on its own date,
+          // with the verifikat the Bokför step's dry run builds.
+          ...(p.would_book_original_first ? { books_original_first: true, original_journal_entry: p.original_journal_entry ?? null } : {}),
           ...(parsed.data.inbox_item_id ? { inbox_item_id: parsed.data.inbox_item_id } : {}),
         },
         actor,
