@@ -26,7 +26,7 @@ function createRecordingSupabase(results: Array<{ data: unknown; error: unknown 
         calls.push({ method, args })
         return chain
       }
-    for (const method of ['select', 'eq', 'neq', 'not', 'or', 'order', 'limit']) {
+    for (const method of ['select', 'eq', 'neq', 'not', 'or', 'order', 'limit', 'range']) {
       chain[method] = record(method)
     }
     chain.maybeSingle = vi.fn().mockImplementation(() => {
@@ -105,7 +105,9 @@ describe('fetchMigrationCoverageEnd', () => {
       args: ['entry_date', { ascending: false }],
     })
     expect(calls).toContainEqual({ method: 'limit', args: [1] })
-    expect(calls).toContainEqual({ method: 'limit', args: [IMPORTED_VOUCHER_SCAN] })
+    // Paged in a total order: a voucher sharing a date never falls between pages.
+    expect(calls).toContainEqual({ method: 'order', args: ['id', { ascending: true }] })
+    expect(calls).toContainEqual({ method: 'range', args: [0, IMPORTED_VOUCHER_SCAN - 1] })
   })
 
   it('never reads sie_imports.fiscal_year_end as the cutoff', async () => {
@@ -168,12 +170,39 @@ describe('fetchMigrationCoverageEnd', () => {
     await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-10-01')
   })
 
-  it('has no end when every voucher it scans is dated ahead of its import', async () => {
+  it('reads past a page of planned vouchers to the last real one', async () => {
+    // An accrual for every remaining month of several costs: more vouchers
+    // dated ahead than one page holds. Stopping at the first page would
+    // leave no end, and the guard against booking old money twice with it.
+    const planned = Array.from({ length: IMPORTED_VOUCHER_SCAN + 10 }, (_, i) =>
+      imported(`p-${String(i).padStart(3, '0')}`, `2026-${String(10 + (i % 3)).padStart(2, '0')}-28`, SWITCH, 'Periodisering'))
+    const { supabase: client } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: [...planned, imported('e-1', '2026-09-30', SWITCH, 'Bankavgift')],
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe('2026-09-30')
+  })
+
+  it('has no end when every voucher is dated ahead of its import', async () => {
     const { supabase: client } = createRowsMockSupabase({
       sie_imports: [completed],
       journal_entries: [imported('e-1', '2026-12-31', SWITCH)],
     })
     await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBeNull()
+  })
+
+  it('stops after a full page of planned vouchers when the ledger holds no more', async () => {
+    const planned = Array.from({ length: IMPORTED_VOUCHER_SCAN }, (_, i) =>
+      imported(`p-${String(i).padStart(3, '0')}`, '2026-12-31', SWITCH))
+    const { supabase: client, calls } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: planned,
+    })
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBeNull()
+    expect(calls.filter((c) => c.table === 'journal_entries' && c.method === 'range').map((c) => c.args)).toEqual([
+      [0, IMPORTED_VOUCHER_SCAN - 1],
+      [IMPORTED_VOUCHER_SCAN, 2 * IMPORTED_VOUCHER_SCAN - 1],
+    ])
   })
 })
 

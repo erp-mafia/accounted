@@ -24,8 +24,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 
-export { IMPORTED_VOUCHER_SCAN }
-
 /** Sources that are not the company's own bookkeeping here. */
 const NOT_OWN_SOURCES = ['import', 'opening_balance'] as const
 

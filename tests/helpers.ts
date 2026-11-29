@@ -983,7 +983,7 @@ export function createTableMockSupabase(
 
 /**
  * createTableMockSupabase answering from rows: every read applies the chain's
- * eq/neq/in/lt/lte/gt/gte/is/contains/order/limit to the table's rows, so a door gets what
+ * eq/neq/in/lt/lte/gt/gte/is/contains/order/limit/range to the table's rows, so a door gets what
  * a real query would return whichever way it asks. For a test of a rule across
  * doors, where a queue of answers would pin each door's reads instead of what
  * it concludes. Writes are recorded in `writes` and answer with the row.
@@ -997,6 +997,8 @@ export function createRowsMockSupabase(
     let out = [...rows]
     let one = false
     let head = false
+    // Every .order() so far, first key first, as SQL's ORDER BY a, b reads.
+    const orders: { column: string; direction: number }[] = []
     for (const { method, args } of chain) {
       const [column, value] = args as [string, unknown]
       if (method === 'eq' && column.includes('.')) {
@@ -1022,8 +1024,23 @@ export function createRowsMockSupabase(
         out = out.filter((row) => Array.isArray(row[column]) && wanted.every((v) => (row[column] as unknown[]).includes(v)))
       } else if (method === 'order') {
         const direction = (args[1] as { ascending?: boolean } | undefined)?.ascending === false ? -1 : 1
-        out.sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : 1) * direction)
+        if (orders.length === 0) {
+          out.sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : 1) * direction)
+        } else {
+          // A later key only breaks the ties of the earlier ones.
+          const keys = [...orders, { column, direction }]
+          out.sort((a, b) => {
+            for (const key of keys) {
+              const x = String(a[key.column])
+              const y = String(b[key.column])
+              if (x !== y) return (x < y ? -1 : 1) * key.direction
+            }
+            return 0
+          })
+        }
+        orders.push({ column, direction })
       } else if (method === 'limit') out = out.slice(0, Number(args[0]))
+      else if (method === 'range') out = out.slice(Number(args[0]), Number(args[1]) + 1)
       else if (method === 'single' || method === 'maybeSingle') one = true
       else if (method === 'select' && (args[1] as { head?: boolean } | undefined)?.head) head = true
     }

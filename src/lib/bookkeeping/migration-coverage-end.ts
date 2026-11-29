@@ -13,8 +13,11 @@ import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeep
  * about how far the source ledger reached. So is a voucher the old system
  * dated after the day it was imported (importedVoucherDatedAhead): without
  * that, preliminary depreciation to year end made the whole year read as
- * booked. When none of the newest IMPORTED_VOUCHER_SCAN qualifies there is no
- * end, the earlier reading.
+ * booked. The vouchers are read newest first, a page of
+ * IMPORTED_VOUCHER_SCAN at a time, until one qualifies: a file can carry more
+ * planned vouchers than one page (an accrual for every remaining month of
+ * several costs), and stopping at the first page would leave no end at all.
+ * None qualifying in the whole ledger means no end, the earlier reading.
  */
 export async function fetchMigrationCoverageEnd(
   supabase: SupabaseDataClient,
@@ -30,15 +33,21 @@ export async function fetchMigrationCoverageEnd(
     .maybeSingle()
   if (!completedImport) return null
 
-  const { data } = await supabase
-    .from('journal_entries')
-    .select('entry_date, created_at')
-    .eq('company_id', companyId)
-    .eq('status', 'posted')
-    .eq('source_type', 'import')
-    .not('description', 'like', 'Omföringsverifikation:%')
-    .order('entry_date', { ascending: false })
-    .limit(IMPORTED_VOUCHER_SCAN)
-  const entries = (Array.isArray(data) ? data : []) as Array<{ entry_date: string; created_at: string | null }>
-  return entries.find((entry) => !importedVoucherDatedAhead(entry))?.entry_date ?? null
+  for (let from = 0; ; from += IMPORTED_VOUCHER_SCAN) {
+    const { data } = await supabase
+      .from('journal_entries')
+      .select('entry_date, created_at')
+      .eq('company_id', companyId)
+      .eq('status', 'posted')
+      .eq('source_type', 'import')
+      .not('description', 'like', 'Omföringsverifikation:%')
+      .order('entry_date', { ascending: false })
+      // A total order, so no voucher sharing a date falls between two pages.
+      .order('id', { ascending: true })
+      .range(from, from + IMPORTED_VOUCHER_SCAN - 1)
+    const entries = (Array.isArray(data) ? data : []) as Array<{ entry_date: string; created_at: string | null }>
+    const covered = entries.find((entry) => !importedVoucherDatedAhead(entry))
+    if (covered) return covered.entry_date
+    if (entries.length < IMPORTED_VOUCHER_SCAN) return null
+  }
 }

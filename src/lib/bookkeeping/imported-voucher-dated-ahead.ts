@@ -6,8 +6,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  * vouchers the old system dated ahead (preliminary depreciation for the rest
  * of the year, a planned tax payment, an accrual): such a date says nothing
  * about how far the old books reach, because they cannot hold money that had
- * not moved when the file was imported. Every reader that asks how far the
- * imported books reach passes these over
+ * not moved when the file was imported. The migrated ledger's end
+ * (fetchMigrationCoverageEnd) and the bank feed's books start pass these over
  * (scripts/checks/one-definition/imported-voucher-dated-ahead.mjs).
  *
  * Judged per voucher on its own created_at (the moment the import wrote it),

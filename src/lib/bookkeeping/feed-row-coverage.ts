@@ -95,8 +95,8 @@ export function coveredDayReason(covered: Omit<CoveredFeedRows, 'transaction_ids
     }
   }
   return {
-    sv: `Bokföringen du importerade från ditt förra program når till och med ${day} (dess sista verifikat). Transaktioner som hämtats till konto ${account} räknas som redan bokförda där till och med den dagen.`,
-    en: `The ledger imported from the previous system reaches ${day} (its last imported verifikat, on any account). Feed rows on account ${account} count as already booked there up to and including that day.`,
+    sv: `Bokföringen du importerade från ditt förra program når till och med ${day} (dess sista verifikat). Verifikat som det förra programmet daterade efter importen räknas inte. Transaktioner som hämtats till konto ${account} räknas som redan bokförda där till och med den dagen.`,
+    en: `The ledger imported from the previous system reaches ${day} (its last imported verifikat, on any account). Vouchers the previous system dated after the import do not count. Feed rows on account ${account} count as already booked there up to and including that day.`,
   }
 }
 
