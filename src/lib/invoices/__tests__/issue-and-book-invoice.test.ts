@@ -669,6 +669,82 @@ describe('issueAndBookInvoice: kontantfaktura, paid at issue (crm#1281)', () => 
     )
   })
 
+  it('books it in the series the store of its webshop order names for the payment method', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+    enqueue({ data: { platform: 'woocommerce', store_scope: 'shop.example', payment_method: 'swish', is_paid: true }, error: null }) // the order
+    enqueue({ data: { payment_method_account_map: { swish: { mode: 'book', account: '1930', voucher_series: 'S' } } }, error: null }) // its store
+    mockSettleInvoicePayment.mockResolvedValue({
+      ok: true,
+      newStatus: 'paid',
+      newPaidAmount: 1250,
+      newRemaining: 0,
+      journalEntryId: 'je-cash',
+      paidAt: '2026-10-17T12:00:00.000Z',
+    })
+
+    const result = await issueAndBookInvoice({
+      supabase: mockSupabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      invoice: paidDraft() as never,
+      settings,
+      log,
+      paidAtIssue: { settlementAccountNumber: '1930' },
+    })
+
+    expect(result).toEqual({ ok: true, journalEntryId: 'je-cash', partialFailures: [] })
+    expect(mockSettleInvoicePayment).toHaveBeenCalledWith(
+      mockSupabase,
+      'company-1',
+      'user-1',
+      expect.objectContaining({ settlementAccountNumber: '1930', recognizeSaleAtPayment: true, voucherSeries: 'S' }),
+    )
+  })
+
+  it('takes the company series when the invoice is from no webshop order', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+    enqueue({ data: null, error: null }) // no order names the invoice
+    mockSettleInvoicePayment.mockResolvedValue({
+      ok: true,
+      newStatus: 'paid',
+      newPaidAmount: 1250,
+      newRemaining: 0,
+      journalEntryId: 'je-cash',
+      paidAt: '2026-10-17T12:00:00.000Z',
+    })
+
+    await issueAndBookInvoice({
+      supabase: mockSupabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      invoice: paidDraft() as never,
+      settings,
+      log,
+      paidAtIssue: { settlementAccountNumber: '1930' },
+    })
+
+    const params = mockSettleInvoicePayment.mock.calls[0][3] as Record<string, unknown>
+    expect(params).not.toHaveProperty('voucherSeries')
+  })
+
+  it('books nothing and restores the draft when the order cannot be read', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip to sent
+    enqueue({ data: null, error: { message: 'boom' } }) // the order read fails
+
+    const result = await issueAndBookInvoice({
+      supabase: mockSupabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      invoice: paidDraft() as never,
+      settings,
+      log,
+      paidAtIssue: { settlementAccountNumber: '1930' },
+    })
+
+    expect(result).toEqual(expect.objectContaining({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' }))
+    expect(mockSettleInvoicePayment).not.toHaveBeenCalled()
+  })
+
   it("pays it to an account a store books a payment method to, such as an own 1517 for Klarna", async () => {
     enqueue({
       data: [

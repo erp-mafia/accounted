@@ -157,6 +157,32 @@ describe('settleInvoicePayment: the kontantfaktura (paid at issue, crm#1281)', (
     ])
   })
 
+  it('numbers the cash verifikat in the series it is given, else leaves the series to the company', async () => {
+    const result = await settleInvoicePayment(
+      createQueuedMockSupabaseWithRows().supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      {
+        invoice: issuedUnbooked(),
+        paymentAmountInInvoiceCurrency: 1250,
+        paymentDate: '2026-10-17',
+        accountingMethod: 'accrual',
+        entityType: 'enskild_firma',
+        settlementAccountNumber: '1517',
+        paymentSource: 'manual',
+        recognizeSaleAtPayment: true,
+        voucherSeries: 'T',
+      },
+    )
+
+    expect(result).toMatchObject({ ok: true })
+    expect(postedInput()).toMatchObject({ source_type: 'invoice_cash_payment', voucher_series: 'T' })
+
+    vi.mocked(createJournalEntry).mockClear()
+    await settle('accrual')
+    expect(postedInput()).not.toHaveProperty('voucher_series')
+  })
+
   it('regression: without the flag a faktureringsmetoden payment still clears 1510', async () => {
     const result = await settle('accrual', issuedUnbooked(), false)
 

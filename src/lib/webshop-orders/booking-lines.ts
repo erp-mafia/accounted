@@ -1,4 +1,5 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isVoucherSeriesLetter } from '@/lib/bookkeeping/voucher-series-resolver'
 import { splitGrossVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre as round } from '@/lib/money'
 import type {
@@ -126,19 +127,26 @@ export function defaultEntryDate(order: Pick<WebshopOrder, 'paid_date' | 'order_
  * Resolve the prefilled payment counter-account for an order from the
  * per-store mapping. Returns the account plus whether the store marked this
  * payment method as invoice-flow (the dialog then nudges toward Skapa
- * faktura instead).
+ * faktura instead), and the verifikationsserie the store books this method
+ * in: null when it names none, so the company's series for the source type
+ * applies. Only a single letter A-Z counts as a series.
  */
 export function resolvePaymentAccount(
   order: Pick<WebshopOrder, 'payment_method'>,
   settings: Pick<WebshopStoreSettings, 'payment_method_account_map'> | null | undefined,
-): { account: string; invoiceMode: boolean; mapped: boolean } {
+): { account: string; invoiceMode: boolean; mapped: boolean; voucherSeries: string | null } {
   const method = order.payment_method
   const policy = method ? settings?.payment_method_account_map?.[method] : undefined
-  if (!policy) return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: false, mapped: false }
+  if (!policy) return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: false, mapped: false, voucherSeries: null }
   if (policy.mode === 'invoice') {
-    return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: true, mapped: true }
+    return { account: DEFAULT_PAYMENT_ACCOUNT, invoiceMode: true, mapped: true, voucherSeries: null }
   }
-  return { account: policy.account, invoiceMode: false, mapped: true }
+  return {
+    account: policy.account,
+    invoiceMode: false,
+    mapped: true,
+    voucherSeries: isVoucherSeriesLetter(policy.voucher_series) ? policy.voucher_series : null,
+  }
 }
 
 /**

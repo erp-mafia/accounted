@@ -22,6 +22,11 @@ export type VoucherSeriesMap = Partial<Record<JournalEntrySourceType, string>> &
 
 const SERIES_LETTER_RE = /^[A-Z]$/
 
+/** Whether a stored value is a series a new verifikat can take: one letter A-Z. */
+export function isVoucherSeriesLetter(value: unknown): value is string {
+  return typeof value === 'string' && SERIES_LETTER_RE.test(value)
+}
+
 /**
  * The conventional Swedish verifikationsserier and what each one is for.
  *

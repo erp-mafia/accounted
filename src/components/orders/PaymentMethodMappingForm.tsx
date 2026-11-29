@@ -12,7 +12,9 @@ import {
   SettingsRowNote,
   SettingsInput,
 } from '@/components/settings/SettingsRows'
+import { useCompanySettings } from '@/components/settings/useSettings'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
+import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-resolver'
 import { DEFAULT_PAYMENT_ACCOUNT, paymentMethodsSeen } from '@/lib/webshop-orders/booking-lines'
 import type {
   WebshopOrder,
@@ -31,13 +33,20 @@ interface PaymentMethodMappingFormProps {
   methods?: Array<{ method: string; title: string | null }>
 }
 
-type DraftPolicy = { mode: 'book'; account: string } | { mode: 'invoice' }
+type DraftPolicy =
+  | { mode: 'book'; account: string; voucher_series?: string | null }
+  | { mode: 'invoice' }
+
+/** The series select's value for "no series of its own". */
+const COMPANY_SERIES = '__company__'
 
 /**
  * Per-store payment-method -> account mapping (prefill only; never books).
  * Fönster language: flat hairline rows, save appears only when dirty.
  * "Faktureras" marks a method as invoice-flow: the booking dialog then nudges
- * toward Skapa faktura for those orders.
+ * toward Skapa faktura for those orders. A method booked to an account may
+ * also name its verifikationsserie: Bokför and a kontantfaktura made from
+ * its orders are then numbered there instead of in the company's series.
  */
 export function PaymentMethodMappingForm({
   platform,
@@ -47,6 +56,13 @@ export function PaymentMethodMappingForm({
   const t = useTranslations('webshop_orders')
   const { canWrite, lockedTitle } = useViewerLock()
   const { toast } = useToast()
+  const { settings: companySettings } = useCompanySettings()
+  // The same list as every series picker: presets first, then A-Z, under
+  // the company's own names.
+  const seriesOptions = useMemo(
+    () => buildVoucherSeriesOptions(companySettings?.voucher_series_labels),
+    [companySettings?.voucher_series_labels],
+  )
   const [saved, setSaved] = useState<Record<string, WebshopPaymentMethodPolicy>>({})
   const [draft, setDraft] = useState<Record<string, DraftPolicy>>({})
   const [loading, setLoading] = useState(true)
@@ -116,13 +132,29 @@ export function PaymentMethodMappingForm({
           // Same constant the booking prefill falls back to: a hardcoded
           // number here would silently drift from it (it just did).
           account: current?.mode === 'book' ? current.account : DEFAULT_PAYMENT_ACCOUNT,
+          ...(current?.mode === 'book' && current.voucher_series ? { voucher_series: current.voucher_series } : {}),
         },
       }
     })
   }
 
   const setAccount = (method: string, account: string) => {
-    setDraft((prev) => ({ ...prev, [method]: { mode: 'book', account } }))
+    setDraft((prev) => {
+      const current = prev[method]
+      const series = current?.mode === 'book' ? current.voucher_series : null
+      return { ...prev, [method]: { mode: 'book', account, ...(series ? { voucher_series: series } : {}) } }
+    })
+  }
+
+  const setSeries = (method: string, series: string | null) => {
+    setDraft((prev) => {
+      const current = prev[method]
+      if (current?.mode !== 'book') return prev
+      return {
+        ...prev,
+        [method]: { mode: 'book', account: current.account, ...(series ? { voucher_series: series } : {}) },
+      }
+    })
   }
 
   const invalid = Object.values(draft).some(
@@ -196,6 +228,21 @@ export function PaymentMethodMappingForm({
                   className="w-20 text-right tabular-nums"
                   aria-label={t('mapping_account_aria', { method: title || method })}
                 />
+              )}
+              {policy?.mode === 'book' && (
+                <select
+                  value={policy.voucher_series ?? COMPANY_SERIES}
+                  onChange={(e) => setSeries(method, e.target.value === COMPANY_SERIES ? null : e.target.value)}
+                  className="rounded-md border border-border bg-transparent px-3 py-[5px] text-[13px]"
+                  aria-label={t('mapping_series_aria', { method: title || method })}
+                >
+                  <option value={COMPANY_SERIES}>{t('mapping_series_company')}</option>
+                  {seriesOptions.map((o) => (
+                    <option key={o.letter} value={o.letter}>
+                      {t('mapping_series_option', { letter: o.letter, label: o.label }).trim()}
+                    </option>
+                  ))}
+                </select>
               )}
             </SettingsRowEnd>
           </SettingsRow>

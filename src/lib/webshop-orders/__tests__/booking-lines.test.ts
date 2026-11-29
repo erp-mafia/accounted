@@ -61,7 +61,27 @@ describe('resolvePaymentAccount', () => {
       account: '1930',
       invoiceMode: false,
       mapped: true,
+      voucherSeries: null,
     })
+  })
+
+  it('names the series the store books the method in, one letter A-Z only', () => {
+    const withSeries = (voucher_series: unknown) =>
+      ({
+        payment_method_account_map: { kco: { mode: 'book', account: '1515', voucher_series } },
+      }) as unknown as Pick<WebshopStoreSettings, 'payment_method_account_map'>
+    expect(resolvePaymentAccount(makeOrder({ payment_method: 'kco' }), withSeries('T'))).toEqual({
+      account: '1515',
+      invoiceMode: false,
+      mapped: true,
+      voucherSeries: 'T',
+    })
+    expect(resolvePaymentAccount(makeOrder({ payment_method: 'kco' }), withSeries(null)).voucherSeries).toBeNull()
+    expect(resolvePaymentAccount(makeOrder({ payment_method: 'kco' }), withSeries('AB')).voucherSeries).toBeNull()
+    expect(resolvePaymentAccount(makeOrder({ payment_method: 'kco' }), withSeries('t')).voucherSeries).toBeNull()
+    // Faktureras and unmapped methods have no series of their own.
+    expect(resolvePaymentAccount(makeOrder({ payment_method: 'bacs' }), settings).voucherSeries).toBeNull()
+    expect(resolvePaymentAccount(makeOrder({ payment_method: 'stripe' }), settings).voucherSeries).toBeNull()
   })
 
   it('flags invoice-mode methods', () => {
