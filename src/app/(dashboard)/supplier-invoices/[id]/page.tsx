@@ -1441,7 +1441,10 @@ export default function SupplierInvoiceDetailPage() {
           onOpenChange={(open) => {
             if (!open) setIsChangeSupplierOpen(false)
           }}
-          onChanged={() => void fetchInvoice()}
+          onChanged={() => {
+            // Read again only while the changed invoice is still the one shown.
+            if (shownInvoiceIdRef.current === invoice.id) void fetchInvoice()
+          }}
         />
       )}
       {isOcrDialogOpen && (
