@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ALL_STARTABLE, MAX_DECISION_ACTIONS, UNDO_OF, bookedOnAccount, canUndo, focusDecision, nothingRead, offersRemoval, rowStatus, type DecisionAction, type InkorgStartable } from '../decision'
+import { ALL_STARTABLE, MAX_DECISION_ACTIONS, UNDO_OF, bookedOnAccount, canUndo, focusDecision, nothingRead, offersRemoval, removalPutsBack, rowStatus, type DecisionAction, type InkorgStartable } from '../decision'
 import { makeItem, reading } from './fixtures'
 
 describe('focusDecision', () => {
@@ -527,6 +527,15 @@ describe('focusDecision: the same file is booked on a verifikat already', () => 
   it('asks as before without it, and the list still offers the removal', () => {
     expect(focusDecision(unpaidInvoice, { sameFileOnEntry: null, today: '2026-11-28' }).question).toBe('invoice_paid')
     expect(offersRemoval(unpaidInvoice)).toBe(true)
+  })
+
+  // Putting the copy back refuses it beside its booked twin (lib/operations/inbox-restore.ts), so the
+  // confirm and the toast must not promise Senast borttagna for this removal.
+  it('promises no put-back for the removal it offers, and the usual one for every other question', () => {
+    expect(removalPutsBack(unpaidInvoice, focusDecision(unpaidInvoice, { sameFileOnEntry, today: '2026-11-28' }))).toBe(false)
+    expect(removalPutsBack(unpaidInvoice, focusDecision(unpaidInvoice, { sameFileOnEntry: null, today: '2026-11-28' }))).toBe(true)
+    const noFile = makeItem({ document_id: null })
+    expect(removalPutsBack(noFile, focusDecision(noFile, {}))).toBe(false)
   })
 })
 

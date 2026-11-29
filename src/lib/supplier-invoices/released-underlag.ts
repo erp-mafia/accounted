@@ -134,7 +134,7 @@ async function releasedAmong(supabase: SupabaseClient, companyId: string, invoic
  * verifikat, spent or live, keeps holding its document as it always did.
  * Throws on a failed read.
  */
-async function releasedEntries(
+export async function releasedEntries(
   supabase: SupabaseClient,
   companyId: string,
   entryIds: string[],

@@ -75,7 +75,7 @@ import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { normalizeDate } from '@/lib/documents/extract/fields'
 import { roundOre } from '@/lib/money'
-import { isUnderlagDivergent, itemStage } from '@/lib/documents/inbox-item-state'
+import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
 
@@ -182,6 +182,18 @@ export interface FocusDecision {
 }
 
 export const MAX_DECISION_ACTIONS = 3
+
+/**
+ * Whether taking the item out of the Inkorg from this question can be undone
+ * from Senast borttagna, so the confirm and the toast promise it: as
+ * removalCanBePutBack says, except for the same file booked on a verifikat.
+ * That copy sits beside a booked twin, and putting it back refuses one
+ * (lib/operations/inbox-restore.ts, hasQueuedOrBookedTwin), so its removal
+ * promises nothing.
+ */
+export function removalPutsBack(item: InkorgItem, decision: Pick<FocusDecision, 'evidence'>): boolean {
+  return decision.evidence?.kind !== 'same_file_on' && removalCanBePutBack(item)
+}
 
 /** What the company can start, as far as the Inkorg's answers go. */
 export interface InkorgStartable {

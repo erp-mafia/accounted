@@ -10,8 +10,10 @@
  *
  * The bytes decide, never the reading: two readings of one photo differ, and
  * two documents that read alike may be two purchases. Only a posted entry
- * counts: a draft books nothing yet, and a reversed one no longer books the
- * purchase. The double-booking guard (lib/documents/queued-inbox-item.ts
+ * that still books the purchase counts: a draft books nothing yet, a reversed
+ * one no longer does, and neither does the own verifikat of a supplier invoice
+ * that released its underlag with a credit (lib/supplier-invoices/released-underlag.ts
+ * releasedEntries), whose copy here may be registered again. The double-booking guard (lib/documents/queued-inbox-item.ts
  * hasQueuedOrBookedTwin) counts any verifikat link because it refuses; this
  * names a voucher to a person, so it names only one that books.
  *
@@ -20,6 +22,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 
 export interface SameFileOnEntry {
   journal_entry_id: string
@@ -73,6 +76,8 @@ export async function readSameFileOnEntry(supabase: SupabaseClient, companyId: s
   const posted = ((entries ?? []) as Array<{ id: string; voucher_series: string | null; voucher_number: number | null }>)
     .filter((e) => e.voucher_number != null && e.voucher_number > 0)
     .sort((a, b) => (a.voucher_series ?? '').localeCompare(b.voucher_series ?? '') || (a.voucher_number ?? 0) - (b.voucher_number ?? 0))
-  const first = posted[0]
+  if (posted.length === 0) return null
+  const released = await releasedEntries(supabase, companyId, posted.map((e) => e.id))
+  const first = posted.find((e) => !released.has(e.id))
   return first ? { journal_entry_id: first.id, voucher: formatVoucher(first) } : null
 }
