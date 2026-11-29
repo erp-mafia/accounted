@@ -263,6 +263,14 @@
       "schedule": "15 6 * * *"
     },
     {
+      "path": "/api/reconciliation/typed-voucher-repair/cron",
+      "schedule": "17 5 28 * *"
+    },
+    {
+      "path": "/api/reconciliation/typed-voucher-repair/undo/cron",
+      "schedule": "19 5 28 * *"
+    },
+    {
       "path": "/api/health/cron-runs/cron",
       "schedule": "7-59/10 * * * *"
     }
