@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ membership: vi.fn(), names: vi.fn() }))
 vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a: unknown[]) => mocks.membership(...a) }))
 vi.mock('@/lib/attribution/person-names', () => ({ resolvePersonNames: (...a: unknown[]) => mocks.names(...a) }))
 
-import { loadByraTasksPage, requestedWeekStart } from '../load'
+import { loadByraTasksForAgent, loadByraTasksPage, requestedWeekStart } from '../load'
 
 const session = createTableMockSupabase()
 const service = { from: vi.fn() }
@@ -85,6 +85,11 @@ describe('loadByraTasksPage', () => {
     expect(session.findCall('byra_task_rules', 'is')).toEqual(['ended_on', null])
     expect(session.findCall('byra_task_rules', 'gt')?.[0]).toBe('ended_on')
     expect(session.findCalls('byra_task_completions', 'eq')).toEqual([['team_id', 'team-1']])
+    // Every read after the client list names the clients, so it holds on the service role too.
+    for (const table of ['byra_task_rules', 'byra_task_completions', 'company_members']) {
+      for (const args of session.findCalls(table, 'in')) expect(args, table).toEqual(['company_id', ['c-beta', 'c-alfa']])
+    }
+    expect(session.findCalls('byra_task_rules', 'in')).toHaveLength(2)
   })
 
   it('reads the ticks of the shown week only, and of the late window on the current week', async () => {
@@ -104,6 +109,91 @@ describe('loadByraTasksPage', () => {
   it('throws any other failed read', async () => {
     session.setTable('byra_task_rules', { error: { code: '57014', message: 'statement timeout' } })
     await expect(load()).rejects.toMatchObject({ code: '57014' })
+  })
+})
+
+describe('loadByraTasksForAgent', () => {
+  // The service role: no RLS, so the clients come from byra_task_clients_for and every read names them.
+  const agent = createTableMockSupabase()
+  const inIds = (chain: Array<{ method: string; args: unknown[] }>, column: string) =>
+    (chain.find((c) => c.method === 'in' && c.args[0] === column)?.args[1] ?? []) as string[]
+
+  beforeEach(() => {
+    agent.reset()
+    agent.setTable('rpc:byra_task_clients_for', {
+      data: [
+        { team_id: 'team-1', company_id: 'c-alfa' },
+        { team_id: 'team-1', company_id: 'c-beta' },
+        // A client of another byrå team the user is also in: not this team's list.
+        { team_id: 'team-2', company_id: 'c-gamma' },
+      ],
+    })
+    const companies = [{ id: 'c-alfa', name: 'Alfa' }, { id: 'c-beta', name: 'Beta' }, { id: 'c-gamma', name: 'Gamma' }]
+    agent.setTable('companies', (chain) => ({ data: companies.filter((c) => inIds(chain, 'id').includes(c.id)) }))
+    agent.setTable('company_settings', { data: [] })
+    agent.setTable('team_members', { data: [{ user_id: 'u-johan' }, { user_id: 'u-sara' }] })
+    agent.setTable('company_members', {
+      data: [
+        { company_id: 'c-alfa', user_id: 'u-sara', role: 'admin' },
+        { company_id: 'c-beta', user_id: 'u-sara', role: 'admin' },
+      ],
+    })
+    agent.setTable('byra_task_rules', (chain) =>
+      chain.some((c) => c.method === 'is' && c.args[0] === 'ended_on')
+        ? { data: [RULE, { ...RULE, id: 'r-beta', company_id: 'c-beta' }].filter((r) => inIds(chain, 'company_id').includes(r.company_id)) }
+        : { data: [] },
+    )
+    agent.setTable('byra_task_completions', { data: [] })
+  })
+
+  const loadAgent = (options: { week?: string; restrictTo?: string[] | null } = {}) =>
+    loadByraTasksForAgent(agent.supabase as unknown as SupabaseClient, 'u-sara', options)
+
+  it('is null outside every byrå team, before asking for any client', async () => {
+    mocks.membership.mockResolvedValue(null)
+    expect(await loadAgent()).toBeNull()
+    expect(mocks.membership).toHaveBeenCalledWith(agent.supabase, 'u-sara')
+    expect(agent.calls).toEqual([])
+  })
+
+  it("asks the database which clients the key's user reads, keeps the team's, and reads only those", async () => {
+    const data = (await loadAgent())!
+    expect(agent.findCall('rpc:byra_task_clients_for', 'rpc')).toEqual([{ p_user_id: 'u-sara', p_for_write: false }])
+    // The team's pairs, paged in a stable order: a firm's clients can pass PostgREST's 1000-row cap.
+    expect(agent.findCall('rpc:byra_task_clients_for', 'eq')).toEqual(['team_id', 'team-1'])
+    expect(agent.findCall('rpc:byra_task_clients_for', 'order')?.[0]).toBe('company_id')
+    expect(agent.findCall('rpc:byra_task_clients_for', 'range')).toEqual([0, 999])
+    expect(data.clients.map((c) => c.id)).toEqual(['c-alfa', 'c-beta'])
+    expect(agent.findCall('companies', 'in')).toEqual(['id', ['c-alfa', 'c-beta']])
+    expect(agent.findCall('companies', 'eq')).toEqual(['team_id', 'team-1'])
+    expect(agent.findCall('companies', 'is')).toEqual(['archived_at', null])
+    for (const table of ['byra_task_rules', 'byra_task_completions', 'company_members']) {
+      for (const args of agent.findCalls(table, 'in')) expect(args, table).toEqual(['company_id', ['c-alfa', 'c-beta']])
+    }
+    expect(data.rules.map((r) => r.id)).toEqual(['r1', 'r-beta'])
+    expect(data.available).toBe(true)
+  })
+
+  it("stays within the key's company allowlist, whatever case it spells an id in", async () => {
+    const data = (await loadAgent({ restrictTo: ['C-BETA', 'c-gamma'] }))!
+    expect(data.clients.map((c) => c.id)).toEqual(['c-beta'])
+    expect(agent.findCall('companies', 'in')).toEqual(['id', ['c-beta']])
+    for (const args of agent.findCalls('byra_task_rules', 'in')) expect(args).toEqual(['company_id', ['c-beta']])
+    expect(data.rules.map((r) => r.id)).toEqual(['r-beta'])
+  })
+
+  it('reads no client while the access function is not there yet, and says so', async () => {
+    agent.setTable('rpc:byra_task_clients_for', { error: { code: 'PGRST202', message: 'Could not find the function' } })
+    const data = (await loadAgent())!
+    expect(data.available).toBe(false)
+    expect(data.clients).toEqual([])
+    expect(data.rules).toEqual([])
+    expect(agent.tables()).not.toContain('byra_task_rules')
+  })
+
+  it('throws any other failure of the access function', async () => {
+    agent.setTable('rpc:byra_task_clients_for', { error: { code: '57014', message: 'statement timeout' } })
+    await expect(loadAgent()).rejects.toMatchObject({ code: '57014' })
   })
 })
 

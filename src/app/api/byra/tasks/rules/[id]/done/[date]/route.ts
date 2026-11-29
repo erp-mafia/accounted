@@ -38,7 +38,7 @@ async function pathTask(
 export const PUT = byraTaskRoute<Params>('byra.tasks.done.set', async (_request, ctx, { params }) => {
   const task = await pathTask(params, ctx)
   if (!task.ok) return task.response
-  return taskWriteResponse(await setTaskDone(ctx.supabase, ctx.teamId, task.id, task.date, true), ctx)
+  return taskWriteResponse(await setTaskDone(ctx.supabase, ctx.scope, task.id, task.date, true), ctx)
 })
 
 /**
@@ -48,5 +48,5 @@ export const PUT = byraTaskRoute<Params>('byra.tasks.done.set', async (_request,
 export const DELETE = byraTaskRoute<Params>('byra.tasks.done.clear', async (_request, ctx, { params }) => {
   const task = await pathTask(params, ctx)
   if (!task.ok) return task.response
-  return taskWriteResponse(await setTaskDone(ctx.supabase, ctx.teamId, task.id, task.date, false), ctx)
+  return taskWriteResponse(await setTaskDone(ctx.supabase, ctx.scope, task.id, task.date, false), ctx)
 })

@@ -22,7 +22,7 @@ export const PATCH = byraTaskRoute<Params>('byra.tasks.rules.update', async (req
   if (!z.uuid().safeParse(id).success) return errorResponseFromCode('NOT_FOUND', ctx.log, { requestId: ctx.requestId })
   const validation = await validateBody(request, TaskRuleUpdateSchema)
   if (!validation.success) return validation.response
-  return taskWriteResponse(await updateTaskRule(ctx.supabase, ctx.teamId, id, validation.data), ctx)
+  return taskWriteResponse(await updateTaskRule(ctx.supabase, ctx.scope, id, validation.data), ctx)
 })
 
 /**
@@ -33,5 +33,5 @@ export const PATCH = byraTaskRoute<Params>('byra.tasks.rules.update', async (req
 export const DELETE = byraTaskRoute<Params>('byra.tasks.rules.end', async (_request, ctx, { params }) => {
   const { id } = await params
   if (!z.uuid().safeParse(id).success) return errorResponseFromCode('NOT_FOUND', ctx.log, { requestId: ctx.requestId })
-  return taskWriteResponse(await endTaskRule(ctx.supabase, ctx.teamId, id, todayIsoStockholm()), ctx)
+  return taskWriteResponse(await endTaskRule(ctx.supabase, ctx.scope, id, todayIsoStockholm()), ctx)
 })

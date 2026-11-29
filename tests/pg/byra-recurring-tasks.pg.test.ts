@@ -183,7 +183,7 @@ describe('who reads a byrå task', () => {
     expect(rows[0]).toEqual({ rules: false, ticks: false })
     const fns = await getPool().query<{ reachable: boolean; reschedule: boolean }>(
       `SELECT has_function_privilege('anon', 'public.byra_task_clients(boolean)', 'EXECUTE') AS reachable,
-              has_function_privilege('anon', 'public.reschedule_byra_task_rule(uuid, text, text, uuid, text, smallint, smallint)', 'EXECUTE') AS reschedule`,
+              has_function_privilege('anon', 'public.reschedule_byra_task_rule(uuid, text, text, uuid, text, smallint, smallint, uuid)', 'EXECUTE') AS reschedule`,
     )
     expect(fns.rows[0]).toEqual({ reachable: false, reschedule: false })
   })

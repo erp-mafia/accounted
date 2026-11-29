@@ -94,7 +94,7 @@ describe('PUT /api/byra/tasks/rules/:id/done/:date', () => {
     expect(status).toBe(200)
     expect(body.data.done).toMatchObject({ done_by: OWNER, done_at: '2026-11-26T13:02:00Z' })
     expect(session.payloads('byra_task_completions', 'insert')).toEqual([
-      { rule_id: RULE, team_id: 'team-1', company_id: ALFA, occurrence_date: THURSDAY },
+      { rule_id: RULE, team_id: 'team-1', company_id: ALFA, occurrence_date: THURSDAY, done_by: OWNER },
     ])
   })
 

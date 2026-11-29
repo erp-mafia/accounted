@@ -136,6 +136,8 @@ describe('POST /api/byra/tasks/rules', () => {
         weekday: 4,
         month_day: null,
         assignee_user_id: OWNER,
+        // Who created it: on a session the database records the signed-in user itself.
+        created_by: OWNER,
       })),
     ])
   })

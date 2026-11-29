@@ -146,6 +146,7 @@ describe('path parameter typing', () => {
       'banks/:bic': null,
       'benefits/:benefitId': null,
       'budgets/:id': null,
+      'byra-tasks/:id': null,
       'capital-changes/:id': null,
       'cash-accounts/:id': 'cash_account',
       'companies/:companyId': 'company',

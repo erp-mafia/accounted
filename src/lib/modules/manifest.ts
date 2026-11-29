@@ -692,14 +692,15 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     kind: 'block',
     name: 'Accounting firm',
     nameSv: 'Byrå',
-    summary: 'Tools for accounting firms working across client companies: the client portfolio and cross-company reads.',
+    summary: "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     dependsOn: [],
     layer: 'surface',
     // supplier-invoices: the client list's Väntar på kund and Redo att betala read its attest queues (crm#1569).
     uses: ['bank-feed', 'deadlines', 'supplier-invoices'],
     libFolders: ['byra', 'clients', 'portfolio'],
-    operationPrefixes: [],
-    v1Segments: ['portfolio'],
+    // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
+    operationPrefixes: ['byra-tasks'],
+    v1Segments: ['portfolio', 'byra', 'byra-tasks'],
     jurisdictions: [],
   },
 ]
