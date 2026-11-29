@@ -7,6 +7,8 @@
  * itself refuses, the generic rättelse stays allowed. Every other verifikat
  * passes with no read.
  */
+import { readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import {
@@ -18,7 +20,7 @@ import {
 import { classifyError } from '@/lib/errors/get-structured-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { assertNoOwnCorrectionFlow } from '../own-correction-flow'
+import { assertNoOwnCorrectionFlow, SALARY_RUN_OWN_FLOW_HINT, salaryRunOwnFlowRefusal } from '../own-correction-flow'
 
 const COMPANY = 'company-1'
 const OPEN = { moved: false }
@@ -214,6 +216,37 @@ describe('a booked salary run\'s verifikat', () => {
     await expect(assertNoOwnCorrectionFlow(supabase as never, COMPANY, voucher(), OPEN)).rejects.toBeInstanceOf(
       BookkeepingDatabaseError,
     )
+  })
+})
+
+describe('the inline rättelse refusal of a booked salary run\'s verifikat (correct_entry_lines_inline)', () => {
+  it('is the error correctEntry throws for it, naming the run the DETAIL carries', () => {
+    const refusal = salaryRunOwnFlowRefusal({ hint: SALARY_RUN_OWN_FLOW_HINT, details: 'run-1' })
+    expect(refusal).toBeInstanceOf(SalaryRunCorrectionOwnFlowError)
+    expect(refusal).toMatchObject({ code: 'SALARY_RUN_CORRECTION_OWN_FLOW', salaryRunId: 'run-1' })
+    expect(classifyError(refusal)).toMatchObject({ code: 'SALARY_RUN_CORRECTION_OWN_FLOW', details: { salaryRunId: 'run-1' } })
+  })
+
+  it.each([
+    ['another hint', { hint: 'salary_run_in_bank_payment', details: 'run-1' }],
+    ['no hint', { details: 'run-1' }],
+    ['no run id', { hint: SALARY_RUN_OWN_FLOW_HINT, details: '' }],
+    ['a null hint and detail', { hint: null, details: null }],
+  ])('is null for %s', (_label, error) => {
+    expect(salaryRunOwnFlowRefusal(error)).toBeNull()
+  })
+
+  it('is raised by the newest definition with this HINT and the registry\'s Swedish sentence', () => {
+    const dir = resolve(__dirname, '../../../../../supabase/migrations')
+    const newest = readdirSync(dir)
+      .filter((file) => file.endsWith('.sql'))
+      .sort()
+      .map((file) => readFileSync(resolve(dir, file), 'utf8'))
+      .filter((sql) => sql.includes('CREATE OR REPLACE FUNCTION public.correct_entry_lines_inline('))
+      .pop()
+    expect(newest).toBeDefined()
+    expect(newest).toContain(`HINT = '${SALARY_RUN_OWN_FLOW_HINT}'`)
+    expect(newest).toContain(`RAISE EXCEPTION '${getErrorEntry('SALARY_RUN_CORRECTION_OWN_FLOW')?.message_sv}'`)
   })
 })
 
