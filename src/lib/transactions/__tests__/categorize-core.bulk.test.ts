@@ -1055,6 +1055,27 @@ describe('bulkBookMatchedInboxItems: the filed-momsperiod question', () => {
     expect(filedVat.record).not.toHaveBeenCalled()
   })
 
+  it('asks only, when asked to: the warned underlag comes back held, the rest is not booked either', async () => {
+    const filedVat = {
+      askOnly: true as const,
+      ask: vi.fn<BulkBookInboxFiledVatQuestion['ask']>(async (transactionId) => (transactionId === 'tx-2' ? WARNING : null)),
+    }
+    const second = { data: { ...ITEM.data, id: 'i2', matched_transaction_id: 'tx-2' } }
+
+    const { booked, skipped } = await bulkBookMatchedInboxItems(
+      queuedSupabase([ITEM, second]),
+      'u1',
+      'c1',
+      { ...INPUT, item_ids: ['i1', 'i2'] },
+      { filedVat },
+    )
+
+    expect(booked).toEqual([])
+    expect(skipped).toEqual([{ item_id: 'i2', reason: 'filed_vat_period', detail: WARNING.message_sv, warning: WARNING }])
+    expect(filedVat.ask).toHaveBeenCalledTimes(2)
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
   it('asks about a later underlag with the batch\'s earlier bookings left out of its duplicate guard', async () => {
     const filedVat = {
       confirmed: false,

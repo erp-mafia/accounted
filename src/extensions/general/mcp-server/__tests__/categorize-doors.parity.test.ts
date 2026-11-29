@@ -20,6 +20,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 // record: none here, so every door's stubbed reads stay the booking's own.
 vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
   filedPeriodCategorizeWarning: async () => null,
+  transactionsInFiledVatPeriods: async () => new Set(),
 }))
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { MappingResult, Transaction } from '@/types'

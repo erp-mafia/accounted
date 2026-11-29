@@ -39,7 +39,7 @@ import { previewVoucherVatDeclaration, type VoucherImpactLine } from './voucher-
 type RutaKey = keyof VatDeclarationRutor
 type RutorChange = Partial<Record<RutaKey, number>>
 
-interface FiledPeriodChange extends FiledVatPeriod {
+export interface FiledPeriodChange extends FiledVatPeriod {
   /** Ruta -> signed change as filed, only the rutor that move. */
   rutor_change: RutorChange
 }
