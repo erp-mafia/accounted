@@ -163,6 +163,12 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/clients/:companyId/client-number': gap('P3', "the byrå's own customer number for a client; read on GET /api/v1/portfolio/overview and gnubok_client_overview (client_number), not writable there yet"),
   'POST /api/byra/brand/logo': gap('P3', 'byrå brand logo'),
   'DELETE /api/byra/brand/logo': gap('P3', 'byrå brand logo'),
+  // The byrå's recurring tasks per client (#4152): dashboard first, the MCP tools and v1 routes are #4166.
+  'POST /api/byra/tasks/rules': gap('P2', 'byrå recurring tasks: create a rule for one client or several'),
+  'PATCH /api/byra/tasks/rules/:id': gap('P2', "byrå recurring tasks: change a rule's title, note, owner or schedule"),
+  'DELETE /api/byra/tasks/rules/:id': gap('P2', 'byrå recurring tasks: remove a rule (it ends today)'),
+  'PUT /api/byra/tasks/rules/:id/done/:date': gap('P2', 'byrå recurring tasks: tick a day done'),
+  'DELETE /api/byra/tasks/rules/:id/done/:date': gap('P2', 'byrå recurring tasks: take a tick back'),
 
   // ── Settings ───────────────────────────────────────────────────────
   'PUT /api/settings': covered(
@@ -1198,5 +1204,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * one raise.
  * 162 -> 161 (2026-11-28): removing a deadline (DELETE /api/deadlines/:id),
  * through the staged gnubok_delete_deadline.
+ * 161 -> 166 (2026-11-29, #4152): the byrå's recurring tasks (create, change
+ * and remove a rule, tick and untick a day), new and dashboard first; the MCP
+ * tools and v1 routes are #4166.
  */
-export const GAP_CEILING = 161
+export const GAP_CEILING = 166
