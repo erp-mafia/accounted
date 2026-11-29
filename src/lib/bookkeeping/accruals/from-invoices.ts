@@ -261,7 +261,7 @@ export async function createSchedulesForCustomerInvoice(
  * domestic) and export force the statutory account and are flagged `special`
  * (never deferrable).
  */
-function resolveRevenueTarget(
+export function resolveRevenueTarget(
   item: InvoiceItem,
   invoiceTreatment: Invoice['vat_treatment'],
   entityType: EntityType,

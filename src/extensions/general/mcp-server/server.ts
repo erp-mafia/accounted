@@ -17267,7 +17267,7 @@ export const tools: McpTool[] = [
           // proposal the approval would reject lands in stage_failures with
           // the amounts and the routes that book it, instead of being staged.
           const source = proposalSources.get(p.transaction_id)
-          if (source) await refuseUnpayableMatch(supabase, source.tx, source.invoice, {})
+          const matchPlan = source ? await refuseUnpayableMatch(supabase, source.tx, source.invoice, {}) : null
           // The single-match tool's sale-first plan (defer_invoice_booking):
           // a proposal whose sale the Bokför step would refuse lands in
           // stage_failures with that code instead of being staged.
@@ -17277,6 +17277,18 @@ export const tools: McpTool[] = [
             { settlementDate: p.transaction_date },
           )
           if (!salePlan.ok) throwOutcomeFailure(salePlan)
+          // The rows approval posts, as the single match stages them: the
+          // approver sees them, and a filed momsperiod is told
+          // (lib/pending-operations/filed-vat-note.ts).
+          const expected = source && matchPlan
+            ? await customerMatchExpectedLines(
+                { supabase, companyId, log },
+                source.tx,
+                source.invoice as Parameters<typeof customerMatchExpectedLines>[2],
+                matchPlan,
+                salePlan,
+              )
+            : null
           await stage({
             supabase,
             companyId,
@@ -17293,6 +17305,9 @@ export const tools: McpTool[] = [
               customer_name: p.customer_name,
               auto_match_confidence: p.confidence,
               auto_match_reason: p.match_reason,
+              transaction_date: p.transaction_date,
+              // The payment verifikat's rows, in SEK.
+              ...(expected ?? {}),
               // The sale verifikat approval books first (defer_invoice_booking).
               ...saleFirstPreview(salePlan),
             },
@@ -26156,6 +26171,7 @@ export const tools: McpTool[] = [
         date_source: string
         would_create_reversal_journal_entry: boolean
         would_book_original_first?: boolean
+        original_journal_entry?: unknown
       }
 
       return stage({
@@ -26174,8 +26190,9 @@ export const tools: McpTool[] = [
           credit_date: p.credit_date,
           credit_date_source: p.date_source,
           posts_journal_entry: p.would_create_reversal_journal_entry,
-          // accounted#58: the unbooked original is booked first, on its own date.
-          ...(p.would_book_original_first ? { books_original_first: true } : {}),
+          // accounted#58: the unbooked original is booked first, on its own date,
+          // with the verifikat the Bokför step's dry run builds.
+          ...(p.would_book_original_first ? { books_original_first: true, original_journal_entry: p.original_journal_entry ?? null } : {}),
           ...(parsed.data.inbox_item_id ? { inbox_item_id: parsed.data.inbox_item_id } : {}),
         },
         actor,

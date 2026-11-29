@@ -34,7 +34,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import type { PlausibilityLine, VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { itemHasAccrual, suggestBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
+import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import type { OperationContext } from '@/lib/operations/types'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -45,7 +48,7 @@ import {
   filedPeriodVoucherWarning,
   type FiledPeriodChange,
 } from '@/lib/vat/voucher-filed-period-warning'
-import type { Invoice } from '@/types'
+import type { EntityType, Invoice, InvoiceItem } from '@/types'
 import { verifikatBuiltAtApproval } from './built-at-approval'
 
 /**
@@ -181,20 +184,28 @@ async function supplierInvoiceRegistrationWarnings(
   return warnings.flat()
 }
 
-/**
- * A draft issued (sent or marked sent): the approval posts the invoice's
- * verifikat on its invoice date, built from the invoice as it stands
- * (buildInvoiceJournalEntryInput, what markInvoiceSentAndBook posts).
- *
- * A periodiserad line's months, which the approval books right after (an
- * upplupen intäkt on month-ends before the invoice), are not asked: the
- * declaration reads a periodisering with moms as the sale in the invoice's
- * own period and its months as nothing (migrations 20261122140000 and
- * 20261122200000), so only the invoice's verifikat moves a ruta. A line
- * without Swedish moms keeps the account reading, and its months go
- * unasked.
- */
-async function invoiceIssueWarnings(ctx: FiledVatNoteContext, invoiceId: string): Promise<VoucherWarning[]> {
+/** The verifikat of each posting, judged by the VAT block's one check: only those dated in a filed period. */
+async function judged(
+  ctx: FiledVatNoteContext,
+  postings: readonly VoucherBlockWarningInput[],
+  filed: ReadonlyMap<string, unknown>,
+): Promise<VoucherWarning[]> {
+  const answers = await Promise.all(
+    postings
+      .filter((posting) => filed.has(posting.entry_date) || (!!posting.replaces && filed.has(posting.replaces.entry_date)))
+      .map((posting) => filedPeriodVoucherWarning(ctx.supabase, ctx.companyId, posting)),
+  )
+  return answers.filter((warning): warning is VoucherWarning => warning !== null)
+}
+
+/** The lines of a verifikat, debit and credit swapped: what a credit note books against the original's. */
+function mirrored(lines: readonly PlausibilityLine[]): PlausibilityLine[] {
+  return lines.map((line) => ({ account_number: line.account_number, debit_amount: line.credit_amount, credit_amount: line.debit_amount }))
+}
+
+type InvoiceToBook = Invoice & { customer?: { name?: string | null } | null; items?: InvoiceItem[] | null }
+
+async function readInvoiceToBook(ctx: FiledVatNoteContext, invoiceId: string): Promise<InvoiceToBook | null> {
   const { data, error } = await ctx.supabase
     .from('invoices')
     .select('*, customer:customers(name), items:invoice_items(*)')
@@ -202,16 +213,181 @@ async function invoiceIssueWarnings(ctx: FiledVatNoteContext, invoiceId: string)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
   if (error) throw new Error(error.message)
-  const invoice = data as (Invoice & { customer?: { name?: string | null } | null }) | null
-  if (!invoice || typeof invoice.invoice_date !== 'string') return []
-  if ((await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [invoice.invoice_date])).size === 0) return []
-  const [{ buildInvoiceJournalEntryInput }, entityType] = await Promise.all([
-    import('@/lib/bookkeeping/invoice-entries'),
-    resolveCompanyEntityType(ctx.supabase, ctx.companyId),
-  ])
+  const invoice = data as InvoiceToBook | null
+  return invoice && typeof invoice.invoice_date === 'string' ? invoice : null
+}
+
+/** The invoice's own verifikat on its invoice date, as markInvoiceSentAndBook and the deferred Bokför post it. */
+async function invoiceVerifikat(
+  ctx: FiledVatNoteContext,
+  invoice: InvoiceToBook,
+  entityType: EntityType,
+): Promise<VoucherBlockWarningInput | null> {
+  const { buildInvoiceJournalEntryInput } = await import('@/lib/bookkeeping/invoice-entries')
   const input = await buildInvoiceJournalEntryInput(ctx.supabase, ctx.companyId, invoice, entityType, invoice.customer?.name ?? undefined)
-  if (!input) return []
-  return builtWarning(ctx, { entry_date: input.entry_date, lines: linesOf(input.lines) ?? [] })
+  return input ? { entry_date: input.entry_date, lines: linesOf(input.lines) ?? [] } : null
+}
+
+/**
+ * The months a periodiserad line books right after its invoice
+ * (createSchedulesForCustomerInvoice: every month that has already begun, an
+ * upplupen intäkt's on their own last days before the invoice), for a line
+ * without Swedish moms only: the declaration reads a periodisering with moms
+ * as the sale in the invoice's own period and its months as nothing
+ * (migrations 20261122140000, 20261122200000), while a momsfri line's months
+ * keep the account reading, so each month's credit to its revenue account
+ * (3004 and the like) moves ruta 42 of that month. Lines built as the
+ * schedule is: its revenue account and interim account, its amounts per
+ * month, its due and posting days.
+ */
+async function periodisedMonths(invoice: InvoiceToBook, entityType: EntityType, today: string): Promise<VoucherBlockWarningInput[]> {
+  const momsfri = (invoice.items ?? []).filter(
+    (item) => itemHasAccrual(item) && item.line_type !== 'text' && !item.deduction_type && Number(item.vat_rate ?? 0) === 0,
+  )
+  if (momsfri.length === 0) return []
+  const [{ resolveRevenueTarget }, { computeInstallments }, { installmentDueDate, installmentEntryDate }] = await Promise.all([
+    import('@/lib/bookkeeping/accruals/from-invoices'),
+    import('@/lib/bookkeeping/accruals/compute'),
+    import('@/lib/bookkeeping/accruals/service'),
+  ])
+  const postings: VoucherBlockWarningInput[] = []
+  for (const item of momsfri) {
+    const target = resolveRevenueTarget(item, invoice.vat_treatment, entityType)
+    if (target.special) continue
+    const schedule = {
+      direction: 'revenue' as const,
+      balance_account: item.accrual_balance_account ?? suggestBalanceAccount('revenue', target.account),
+      posting_floor_date: invoice.invoice_date,
+      release_day: null,
+    }
+    const total = roundOre(resolveSekAmount(item.line_total, null, invoice.currency, invoice.exchange_rate))
+    for (const month of computeInstallments(total, item.accrual_period_start as string, item.accrual_period_end as string)) {
+      if (month.amount === 0 || installmentDueDate(schedule, month.period_month) > today) continue
+      postings.push({
+        entry_date: installmentEntryDate(schedule, month.period_month, null),
+        lines: [
+          { account_number: schedule.balance_account, debit_amount: month.amount, credit_amount: 0 },
+          { account_number: target.account, debit_amount: 0, credit_amount: month.amount },
+        ],
+      })
+    }
+  }
+  return postings
+}
+
+/**
+ * Issuing a draft (sent or marked sent) or the deferred Bokför of a sent
+ * invoice: the approval posts the invoice's verifikat on its invoice date,
+ * built from the invoice as it stands (buildInvoiceJournalEntryInput, what
+ * markInvoiceSentAndBook and bookInvoiceDeferred post), and a periodiserad
+ * line's months right after (periodisedMonths).
+ */
+async function invoiceBookingWarnings(ctx: FiledVatNoteContext, invoiceId: string): Promise<VoucherWarning[]> {
+  const invoice = await readInvoiceToBook(ctx, invoiceId)
+  if (!invoice) return []
+  const entityType = await resolveCompanyEntityType(ctx.supabase, ctx.companyId)
+  const months = await periodisedMonths(invoice, entityType, todayIsoStockholm())
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [invoice.invoice_date, ...months.map((month) => month.entry_date)])
+  if (filed.size === 0) return []
+  const own = filed.has(invoice.invoice_date) ? await invoiceVerifikat(ctx, invoice, entityType) : null
+  return judged(ctx, [...(own ? [own] : []), ...months], filed)
+}
+
+/**
+ * A kreditfaktura on a customer invoice (commitCreditInvoice): an unbooked
+ * original of a deferring company is booked first, on its invoice date, as
+ * Bokför books it; the credit note is dated the day it is approved and its
+ * verifikat reverses the original's (createCreditNoteJournalEntry), so it
+ * moves the same rutor the other way. Judged with the day it is staged.
+ */
+async function customerCreditWarnings(ctx: FiledVatNoteContext, invoiceId: string, preview: Bag): Promise<VoucherWarning[]> {
+  const booksFirst = preview.books_original_first === true
+  if (!booksFirst && preview.posts_journal_entry !== true) return []
+  const invoice = await readInvoiceToBook(ctx, invoiceId)
+  if (!invoice) return []
+  const creditDate = todayIsoStockholm()
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, booksFirst ? [creditDate, invoice.invoice_date] : [creditDate])
+  if (filed.size === 0) return []
+  const original = booksFirst
+    ? await invoiceVerifikat(ctx, invoice, await resolveCompanyEntityType(ctx.supabase, ctx.companyId))
+    : invoice.journal_entry_id
+      ? await postedPosting(ctx, invoice.journal_entry_id)
+      : null
+  if (!original) return []
+  return judged(ctx, [...(booksFirst ? [original] : []), { entry_date: creditDate, lines: mirrored(original.lines) }], filed)
+}
+
+/**
+ * A kreditfaktura on a supplier invoice (creditSupplierInvoice): an unbooked
+ * original is booked first on its own date (the staged original_journal_entry,
+ * the Bokför step's dry run), and the credit verifikat reverses the original's
+ * rows on the staged credit_date, a date the inbox reading or the caller may
+ * set in the past.
+ */
+async function supplierCreditWarnings(ctx: FiledVatNoteContext, supplierInvoiceId: string, preview: Bag): Promise<VoucherWarning[]> {
+  const creditDate = preview.credit_date
+  if (typeof creditDate !== 'string' || preview.posts_journal_entry !== true) return []
+  const first = preview.books_original_first === true ? entryPreviewPosting(preview.original_journal_entry) : null
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, first ? [creditDate, first.entry_date] : [creditDate])
+  if (filed.size === 0) return []
+  let original = first
+  if (!original) {
+    const { data, error } = await ctx.supabase
+      .from('supplier_invoices')
+      .select('registration_journal_entry_id, payment_journal_entry_id')
+      .eq('id', supplierInvoiceId)
+      .eq('company_id', ctx.companyId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    const row = data as { registration_journal_entry_id: string | null; payment_journal_entry_id: string | null } | null
+    // Under kontantmetoden a paid original's purchase is its payment verifikat.
+    const entryId = row?.registration_journal_entry_id ?? row?.payment_journal_entry_id
+    original = entryId ? await postedPosting(ctx, entryId) : null
+  }
+  if (!original) return []
+  return judged(ctx, [...(first ? [first] : []), { entry_date: creditDate, lines: mirrored(original.lines) }], filed)
+}
+
+/** A verifikat as posted, as a posting on its own date. */
+async function postedPosting(ctx: FiledVatNoteContext, entryId: string): Promise<VoucherBlockWarningInput | null> {
+  const { data, error } = await ctx.supabase
+    .from('journal_entries')
+    .select('entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+    .eq('id', entryId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  const row = data as { entry_date?: unknown; lines?: unknown } | null
+  const lines = postedLinesOf(row?.lines)
+  return row && typeof row.entry_date === 'string' && lines ? { entry_date: row.entry_date, lines } : null
+}
+
+/**
+ * A kundförlust recovered (recordRecoveredLoss): the payment after the
+ * write-off reports its moms again, on the staged entry_date or the day it is
+ * approved. Its lines are planned at the click, as the recovery plans them.
+ */
+async function customerLossRecoveryWarnings(ctx: FiledVatNoteContext, params: Bag): Promise<VoucherWarning[]> {
+  const invoiceId = idOf(params.invoice_id)
+  const amount = Number(params.amount)
+  if (!invoiceId || !Number.isFinite(amount) || amount <= 0) return []
+  const entryDate = typeof params.entry_date === 'string' ? params.entry_date : todayIsoStockholm()
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [entryDate])
+  if (filed.size === 0) return []
+  const [{ loadCustomerLossState }, { planRecovery }, { recoveryLines }, { resolvePrimaryBankAccount }] = await Promise.all([
+    import('@/lib/customer-loss/state'),
+    import('@/lib/customer-loss/recovered'),
+    import('@/lib/customer-loss/amounts'),
+    import('@/lib/bookkeeping/settlement-account'),
+  ])
+  const loaded = await loadCustomerLossState(ctx.supabase, ctx.companyId, invoiceId)
+  if (!loaded.ok || !loaded.state.confirmed) return []
+  const planned = planRecovery(loaded.state.confirmed, loaded.state, amount)
+  if (!planned.ok) return []
+  const paymentAccount = typeof params.payment_account === 'string' ? params.payment_account : await resolvePrimaryBankAccount(ctx.supabase, ctx.companyId, ctx.log)
+  const { amount: taken, received, shares } = planned.plan
+  const lines = recoveryLines({ amount: taken, received, shares, paymentAccount, tag: '' })
+  return judged(ctx, [{ entry_date: entryDate, lines: linesOf(lines) ?? [] }], filed)
 }
 
 /**
@@ -268,7 +444,26 @@ function invoiceIssue(op: StagedOperation): Plan | BuiltPlan | null {
     return statedEntries('fakturans verifikation', [entryPreviewPosting(preview.journal_entry_preview, preview.voucher_date)])
   }
   const invoiceId = idOf(op.params?.invoice_id)
-  return invoiceId ? { what: 'fakturans verifikation', build: (ctx) => invoiceIssueWarnings(ctx, invoiceId) } : null
+  return invoiceId ? { what: 'fakturans verifikation', build: (ctx) => invoiceBookingWarnings(ctx, invoiceId) } : null
+}
+
+/** The expected_lines a staged match states ({ account_number, debit, credit }), on the date given. */
+function expectedLinesPosting(value: unknown, date: unknown): VoucherBlockWarningInput | null {
+  if (!Array.isArray(value) || typeof date !== 'string') return null
+  const lines = postedLinesOf(value.map((line) => ({ ...bag(line), debit_amount: bag(line)?.debit, credit_amount: bag(line)?.credit })))
+  return lines ? { entry_date: date, lines } : null
+}
+
+/** The lines a customer-loss decision states in its preview (doubtful, confirmed), on its date. */
+function customerLossDecision(op: StagedOperation): Plan | BuiltPlan | null {
+  const kind = op.params?.kind
+  if (kind === 'recovered') {
+    const params = op.params ?? {}
+    return { what: 'den återvunna kundförlusten', build: (ctx) => customerLossRecoveryWarnings(ctx, params) }
+  }
+  if (kind !== 'doubtful' && kind !== 'confirmed') return null
+  const date = typeof op.params?.entry_date === 'string' ? op.params.entry_date : todayIsoStockholm()
+  return statedEntries('kundförlusten', [entryPreviewPosting(bag(op.preview_data?.[kind]), date)])
 }
 
 /** What approving each judged operation type posts, read off the staged row. */
@@ -416,7 +611,13 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
     ]),
   // The deferred Bokför (lib/invoices/book-service.ts, lib/supplier-invoices/
   // book-service.ts): the verifikat the preview states, on the invoice date.
-  book_invoice: (op) => statedEntries('fakturans verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
+  // The deferred Bokför of a sent invoice: its verifikat on the invoice date
+  // (the preview states it) and a periodiserad line's months right after,
+  // built as issuing builds them.
+  book_invoice: (op) => {
+    const invoiceId = idOf(op.params?.invoice_id)
+    return invoiceId ? { what: 'fakturans verifikation', build: (ctx) => invoiceBookingWarnings(ctx, invoiceId) } : null
+  },
   book_supplier_invoice: (op) =>
     statedEntries('leverantörsfakturans verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
   // The bulk Bokför of the invoice list: one verifikat per invoice that would book.
@@ -433,6 +634,31 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
     const params = op.params
     return params ? { what: 'bokningarna', build: (ctx) => inboxBulkBookWarnings(ctx, params) } : null
   },
+  // A bank row matched to a customer invoice (commitMatchTransactionInvoice):
+  // the payment verifikat on the row's date, under kontantmetoden the sale's
+  // revenue and moms, else the bank against 1510 (expected_lines); a deferring
+  // company's unbooked invoice gets its sale verifikat first.
+  match_transaction_invoice: (op) =>
+    statedEntries('bokningen', [
+      op.preview_data?.books_sale_first === true ? entryPreviewPosting(op.preview_data.sale_entry) : null,
+      expectedLinesPosting(op.preview_data?.expected_lines, op.preview_data?.transaction_date),
+    ]),
+  credit_invoice: (op) => {
+    const invoiceId = idOf(op.params?.invoice_id)
+    const preview = op.preview_data ?? {}
+    return invoiceId ? { what: 'kreditfakturan', build: (ctx) => customerCreditWarnings(ctx, invoiceId, preview) } : null
+  },
+  credit_supplier_invoice: (op) => {
+    const supplierInvoiceId = idOf(op.params?.supplier_invoice_id)
+    const preview = op.preview_data ?? {}
+    return supplierInvoiceId ? { what: 'kreditfakturan', build: (ctx) => supplierCreditWarnings(ctx, supplierInvoiceId, preview) } : null
+  },
+  record_customer_loss: customerLossDecision,
+  // A webshop order, a webshop day and a till's day (book-day services):
+  // the verifikat the preview states, on its date.
+  book_webshop_order: (op) => statedEntries('orderns verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
+  book_webshop_day: (op) => statedEntries('dagens verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
+  book_pos_sales_day: (op) => statedEntries('dagskassans verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
 }
 
 async function readPostedEntry(supabase: SupabaseClient, companyId: string, entryId: string): Promise<PostedEntry | null> {
