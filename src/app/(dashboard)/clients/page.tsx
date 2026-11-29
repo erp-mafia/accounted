@@ -8,6 +8,7 @@ import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
 import { getDashboardAuthContext } from '../request-context'
 import ClientsTable from './ClientsTable'
 import NewClientCompanyButton from './NewClientCompanyButton'
+import TakeInCompanyButton from './TakeInCompanyButton'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,6 +48,7 @@ export default async function ClientsPage() {
             <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
               <Link href="/clients/access">{t('access_link')}</Link>
             </Button>
+            {canCreate && <TakeInCompanyButton />}
             {canCreate && <NewClientCompanyButton />}
           </div>
         }

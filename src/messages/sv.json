@@ -3698,7 +3698,18 @@
     "wrapper_saved": "Sparat",
     "wrapper_saving": "Sparar...",
     "wrapper_save_changes": "Spara ändringar",
-    "wrapper_readonly_tooltip": "Du har endast läsbehörighet i detta företag"
+    "wrapper_readonly_tooltip": "Du har endast läsbehörighet i detta företag",
+    "take_in_request_title": "{byra} vill ta in bolaget bland sina klienter",
+    "take_in_request_body": "{person} på {byra} ber att få ta in bolaget bland byråns klienter. Inget försvinner: bokföringen, underlagen och användarna ligger kvar, och byråns medarbetare får tillgång till bolaget. Bolagets abonnemang ändras inte.",
+    "take_in_request_domain": "Efter flytten öppnar du bolaget på {domain}.",
+    "take_in_request_accept": "Godkänn",
+    "take_in_request_decline": "Avböj",
+    "take_in_request_cancel": "Avbryt",
+    "take_in_request_confirm_title": "Flytta bolaget till {byra}?",
+    "take_in_request_confirm_body": "Bolaget hamnar bland klienterna hos {byra} och byråns medarbetare får tillgång till det. Du kan inte flytta tillbaka bolaget själv i appen.",
+    "take_in_request_accepted": "Bolaget ligger nu hos {byra}",
+    "take_in_request_declined": "Du har avböjt byråns fråga",
+    "take_in_request_failed": "Svaret kunde inte sparas"
   },
   "settings_invoicing_preview": {
     "title": "Förhandsvisning",
@@ -10777,7 +10788,18 @@
     "bank_switch_bulk_title": "Påminn {count, plural, =1 {1 kund} other {# kunder}} om bankbytet?",
     "bank_switch_bulk_description": "Varje kund som inte bytt får ett mejl till sina ägare och administratörer med en länk till bytet. Kunder som fått ett mejl de senaste sju dagarna hoppas över.",
     "bank_switch_bulk_confirm": "Skicka påminnelser",
-    "bank_switch_bulk_sent": "{sent, plural, =0 {Inga mejl skickade} =1 {1 mejl skickat} other {# mejl skickade}}{recent, plural, =0 {} other {, # hoppades över (mejlade nyligen)}}"
+    "bank_switch_bulk_sent": "{sent, plural, =0 {Inga mejl skickade} =1 {1 mejl skickat} other {# mejl skickade}}{recent, plural, =0 {} other {, # hoppades över (mejlade nyligen)}}",
+    "take_in_button": "Ta in befintligt bolag",
+    "take_in_title": "Ta in ett befintligt bolag",
+    "take_in_description": "Bolag där kunden redan har bjudit in dig. Ägaren får ett mejl och svarar i bolaget. När ägaren godkänner hamnar bolaget bland klienterna och läggs till i ert avtal.",
+    "take_in_empty": "Inga bolag att ta in. Be kunden bjuda in dig till sitt bolag under Inställningar > Användare, så syns det här.",
+    "take_in_load_failed": "Bolagen kunde inte hämtas. Försök igen.",
+    "take_in_ask": "Fråga ägaren",
+    "take_in_waiting": "Väntar på ägaren",
+    "take_in_asked_mailed": "Ägaren har fått ett mejl med frågan.",
+    "take_in_asked": "Frågan väntar på ägaren under Inställningar > Användare i bolaget.",
+    "take_in_failed": "Frågan kunde inte skickas",
+    "take_in_declined": "Ägaren tackade nej"
   },
   "byra": {
     "home_title": "Hem",
