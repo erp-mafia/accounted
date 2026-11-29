@@ -89,7 +89,12 @@ interface AreaSidebarProps {
   children?: ReactNode
   disabledTitle: string
   userBlock: ReactNode
+  /** Hidden by the person (the rail's button), so the page takes the panel's whole width. */
+  hidden?: boolean
 }
+
+/** The sidebar's id: the rail's show and hide button names it as what it controls. */
+export const AREA_SIDEBAR_ID = 'shell-area-sidebar'
 
 /**
  * The area sidebar (V7 shell), the left column of the page panel: the
@@ -111,6 +116,7 @@ export function AreaSidebar({
   children,
   disabledTitle,
   userBlock,
+  hidden = false,
 }: AreaSidebarProps) {
   const row = (item: AreaRow) => {
     // A row that can be opened carries the star; the star is a button of its
@@ -178,8 +184,10 @@ export function AreaSidebar({
 
   return (
     <aside
+      id={AREA_SIDEBAR_ID}
       data-shell-sidebar=""
-      className="hidden min-h-0 w-[var(--side-w)] flex-shrink-0 flex-col border-r-hairline md:flex"
+      // Hidden, it stays in the page, so the rail's button controls an element that is there.
+      className={cn('hidden min-h-0 w-[var(--side-w)] flex-shrink-0 flex-col border-r-hairline', !hidden && 'md:flex')}
     >
       {brand && <div className="flex h-10 flex-shrink-0 items-center px-4 pt-2.5">{brand}</div>}
       <div className="flex-shrink-0 px-2.5 pt-2.5">{companyRow}</div>

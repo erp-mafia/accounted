@@ -84,6 +84,11 @@ const BodySchema = z
     // sidebar draws one only when it is a row of the menu, so nothing stored
     // here is ever followed as a link.
     nav_favorites: z.array(z.string().max(200).startsWith('/')).max(NAV_FAVORITES_CAP).optional(),
+    // The area sidebar hidden, so the page takes the panel's whole width
+    // (components/dashboard/use-nav-side-hidden.ts). Plain top-level value,
+    // replaced by the spread. A new key, not the retired nav_collapsed: a bag
+    // that still holds that one from the old sidebar must not hide the menu.
+    nav_side_hidden: z.boolean().optional(),
     // Verifikat list row density (components/bookkeeping/JournalEntryList).
     // Plain top-level value, replaced by the spread.
     journal_density: z.enum(['compact', 'comfortable']).optional(),
