@@ -171,6 +171,7 @@ import {
   summarizeServiceAccounts,
 } from '@/lib/service-accounts/service'
 import { isUuid } from '@/lib/invariants/uuid'
+import { isSaneDateString } from '@/lib/invariants/iso-date'
 import {
   buildIssuePreview,
   simplifiedInvoiceNote,
@@ -493,6 +494,8 @@ import { runRequestInTrace } from '@/lib/observability/trace-context-node'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { runAcrossCompanies, summarizeCompanyResult } from '@/lib/portfolio/runner'
 import { fetchPortfolioOverview, portfolioRowToWire, type DeadlineKindFilter } from '@/lib/portfolio/overview'
+import { loadByraTasksForAgent } from '@/lib/byra/tasks/load'
+import { byraTaskWeekWire, ownerFilterOf } from '@/lib/byra/tasks/wire'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { findUnknownArgKeys, listArgKeys, listRequiredArgKeys, shortestExampleFor } from './arg-guard'
 import { parseVatPeriodArgs } from '@/lib/reports/vat-period-args'
@@ -6689,6 +6692,62 @@ export const tools: McpTool[] = [
         companies: overview.companies.map(portfolioRowToWire),
         scope: scopeTail(scope),
       }
+    },
+  },
+
+  // The accounting firm's recurring tasks (#4166): the week across the clients
+  // the key's user reaches in their byrå team. The writes are operations per
+  // client company (lib/operations/byra-tasks.ts).
+  {
+    name: 'gnubok_list_byra_tasks',
+    keywords: ['uppgifter', 'byråuppgifter', 'veckans uppgifter', 'att göra', 'återkommande', 'sena', 'ansvarig', 'trello', 'checklista'],
+    title: 'List Firm Tasks',
+    description:
+      "The accounting firm's recurring tasks of one week across its clients: by day, done or open, late ones from earlier weeks, the rules behind them and the team. owner narrows to one person (user id) or none. Use the rule_id and due_date to tick one.",
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        week: { type: 'string', description: 'Any day of the week, YYYY-MM-DD. Omitted: this week.' },
+        owner: { type: 'string', description: "A team member's user id (people[].user_id), or none for the tasks without an owner." },
+      },
+      required: [],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        team: { type: 'object' },
+        week: { type: 'object' },
+        summary: { type: 'object' },
+        late: { type: 'array', items: { type: 'object' } },
+        days: { type: 'array', items: { type: 'object' } },
+        rules: { type: 'array', items: { type: 'object' } },
+        people: { type: 'array', items: { type: 'object' } },
+      },
+      required: ['team', 'week', 'summary', 'late', 'days', 'rules', 'people'],
+    },
+    annotations: ANNOTATIONS_READ_ONLY,
+    // tools/list is frozen: reachable through gnubok_search_tools and the gnubok_call_tool bridge.
+    catalogVisibility: 'search',
+    async execute(args, _companyId, userId, supabase, actor) {
+      // Left out means this week and everyone; anything else sent must be what the schema says.
+      const rawWeek = args.week ?? undefined
+      if (rawWeek !== undefined && (typeof rawWeek !== 'string' || !isSaneDateString(rawWeek))) {
+        throw badArgument('week', `week must be a date, YYYY-MM-DD (got ${JSON.stringify(rawWeek)}).`, 'week ska vara ett datum, ÅÅÅÅ-MM-DD.')
+      }
+      const rawOwner = args.owner ?? undefined
+      if (rawOwner !== undefined && (typeof rawOwner !== 'string' || (rawOwner !== 'none' && !isUuid(rawOwner)))) {
+        throw badArgument('owner', 'owner must be a user id from people, or none.', 'owner ska vara ett användar-id ur people, eller none.')
+      }
+      const week = rawWeek as string | undefined
+      const owner = rawOwner as string | undefined
+      // A pinned connection lists the pinned client's tasks only; else the key's allowlist bounds the clients.
+      const data = await loadByraTasksForAgent(supabase, userId, { week, restrictTo: effectiveCompanyRestriction(actor) })
+      if (!data) {
+        throw codedRefusal('NOT_FOUND', "The key's user is in no accounting firm's team (byrås team): the tasks are the firm's, per client.")
+      }
+      if (!data.available) throw codedRefusal('TRANSIENT_ERROR', "The firm's tasks are not available yet. Try again in a moment.")
+      return byraTaskWeekWire(data, ownerFilterOf(owner))
     },
   },
 
