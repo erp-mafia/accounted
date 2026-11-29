@@ -56,7 +56,7 @@ export function generateTakeInRequestEmailHtml(data: TakeInRequestEmailData): st
         <strong>${requester}</strong> på ${byra} ber att få ta in ${company} bland byråns klienter i ${escapeHtml(appName)}.
       </p>
       <p style="margin: 0 0 16px 0; font-size: 15px;">
-        Inget försvinner: bokföringen, underlagen och användarna ligger kvar. Byråns medarbetare får tillgång till bolaget. Svara i bolaget under Inställningar &gt; Användare.
+        Inget försvinner: bokföringen, underlagen och användarna ligger kvar. Byråns medarbetare får tillgång till bolaget. Välj ${company} och svara under Inställningar &gt; Användare.
       </p>
       <div style="margin: 28px 0;">
         <a href="${url}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500;">Svara</a>
@@ -78,7 +78,7 @@ export function generateTakeInRequestEmailText(data: TakeInRequestEmailData): st
   return [
     `${data.requester} på ${data.byraName} ber att få ta in ${data.companyName} bland byråns klienter i ${appName}.`,
     '',
-    'Inget försvinner: bokföringen, underlagen och användarna ligger kvar. Byråns medarbetare får tillgång till bolaget. Svara i bolaget under Inställningar > Användare.',
+    `Inget försvinner: bokföringen, underlagen och användarna ligger kvar. Byråns medarbetare får tillgång till bolaget. Välj ${data.companyName} och svara under Inställningar > Användare.`,
     '',
     `Svara: ${data.answerUrl}`,
     '',

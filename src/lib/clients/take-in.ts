@@ -87,10 +87,10 @@ export async function listTakeInCandidates(
       service.from('company_settings').select('company_id, company_name, org_number').in('company_id', slice),
     ),
     // The open asks, anyone's, and this byrå's recent noes.
-    readInSlices<{ company_id: string; team_id: string; status: string; decided_at: string | null }>(ids, (slice) =>
+    readInSlices<{ company_id: string; team_id: string; requested_by: string; status: string; decided_at: string | null }>(ids, (slice) =>
       service
         .from('company_team_transfer_requests')
-        .select('company_id, team_id, status, decided_at')
+        .select('company_id, team_id, requested_by, status, decided_at')
         .or(`status.eq.pending,and(status.eq.declined,team_id.eq.${teamId})`)
         .in('company_id', slice),
     ),
@@ -101,6 +101,14 @@ export async function listTakeInCandidates(
   const settingsByCompany = new Map(settings.data.map((s) => [s.company_id, s]))
   const askByCompany = new Map(asks.data.filter((a) => a.status === 'pending').map((a) => [a.company_id, a.team_id]))
   const pauseStart = declinePauseStart().getTime()
+  // This byrå's open asks made by someone who no longer runs the byrå: the
+  // owner can never accept them (accept_company_team_transfer refuses), so
+  // they count as not asked, and the next ask makes the open one the caller's.
+  const staleHere = await staleAsks(
+    service,
+    teamId,
+    asks.data.filter((a) => a.status === 'pending' && a.team_id === teamId),
+  )
   const declinedHere = new Set(
     asks.data
       .filter((a) => a.status === 'declined' && a.team_id === teamId && a.decided_at !== null && new Date(a.decided_at).getTime() >= pauseStart)
@@ -118,7 +126,7 @@ export async function listTakeInCandidates(
         companyId: c.id,
         name: s?.company_name?.trim() || c.name?.trim() || '',
         orgNumber: effectiveOrgNumber(s?.org_number, c.org_number),
-        pending: askByCompany.get(c.id) === teamId,
+        pending: askByCompany.get(c.id) === teamId && !staleHere.has(c.id),
         declined: !askByCompany.has(c.id) && declinedHere.has(c.id),
       }
     })
@@ -156,12 +164,68 @@ export async function requestTakeIn(
   const { error } = await service
     .from('company_team_transfer_requests')
     .insert({ company_id: companyId, team_id: teamId, requested_by: userId })
+  const asked = { ...candidate, pending: true, declined: false }
   if (error) {
-    // Another ask landed between the read and the insert (the one-pending index).
-    if ((error as { code?: string }).code === '23505') return { ok: false, reason: 'pending_elsewhere' }
+    // The one-pending index: an ask is open on the company.
+    if ((error as { code?: string }).code === '23505') return settleOpenAsk(service, { userId, teamId, companyId, asked })
     throw new Error(`take-in request insert failed: ${error.message}`)
   }
-  return { ok: true, created: true, candidate: { ...candidate, pending: true, declined: false } }
+  return { ok: true, created: true, candidate: asked }
+}
+
+/**
+ * The insert met an open ask. Another byrå's waits on the owner. This byrå's
+ * own is a colleague's that just landed (nothing more to do), or one made by
+ * someone who no longer runs the byrå, which the owner could never accept: it
+ * becomes the caller's, and `created` tells the route to mail the owner again.
+ */
+async function settleOpenAsk(
+  service: SupabaseClient,
+  params: { userId: string; teamId: string; companyId: string; asked: TakeInCandidate },
+): Promise<{ ok: true; created: boolean; candidate: TakeInCandidate } | { ok: false; reason: TakeInRefusal }> {
+  const { userId, teamId, companyId, asked } = params
+  const { data, error } = await service
+    .from('company_team_transfer_requests')
+    .select('id, team_id, requested_by')
+    .eq('company_id', companyId)
+    .eq('status', 'pending')
+    .maybeSingle()
+  if (error) throw new Error(`take-in request read failed: ${error.message}`)
+  const open = data as { id: string; team_id: string; requested_by: string } | null
+  if (!open || open.team_id !== teamId) return { ok: false, reason: 'pending_elsewhere' }
+  const stale = await staleAsks(service, teamId, [{ company_id: companyId, requested_by: open.requested_by }])
+  if (!stale.has(companyId)) return { ok: true, created: false, candidate: asked }
+
+  const { data: taken, error: takeError } = await service
+    .from('company_team_transfer_requests')
+    .update({ requested_by: userId })
+    .eq('id', open.id)
+    .eq('status', 'pending')
+    .eq('requested_by', open.requested_by)
+    .select('id')
+  if (takeError) throw new Error(`take-in request update failed: ${takeError.message}`)
+  return { ok: true, created: (taken ?? []).length > 0, candidate: asked }
+}
+
+/** The companies among `asks` (this byrå's) whose asker is no longer the byrå's owner or admin. */
+async function staleAsks(
+  service: SupabaseClient,
+  teamId: string,
+  asks: Array<{ company_id: string; requested_by: string }>,
+): Promise<Set<string>> {
+  if (asks.length === 0) return new Set()
+  const requesters = [...new Set(asks.map((a) => a.requested_by))]
+  const managers = await readInSlices<{ user_id: string }>(requesters, (slice) =>
+    service
+      .from('team_members')
+      .select('user_id')
+      .eq('team_id', teamId)
+      .in('role', ['owner', 'admin'])
+      .in('user_id', slice),
+  )
+  if (managers.error) throw new Error(`take-in byrå roles read failed: ${managers.error.message}`)
+  const running = new Set(managers.data.map((m) => m.user_id))
+  return new Set(asks.filter((a) => !running.has(a.requested_by)).map((a) => a.company_id))
 }
 
 function declinePauseStart(): Date {

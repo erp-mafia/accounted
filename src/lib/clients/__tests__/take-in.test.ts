@@ -23,6 +23,8 @@ beforeEach(() => {
   mock.setTable('companies', { data: companies, error: null })
   mock.setTable('company_settings', { data: [{ company_id: OWN, company_name: 'Kundbolaget AB', org_number: '556677-8899' }], error: null })
   mock.setTable('company_team_transfer_requests', { data: [{ company_id: ASKED_ELSEWHERE, team_id: 'byra-3', status: 'pending' }], error: null })
+  // The byrå's owners and admins among the people who asked.
+  mock.setTable('team_members', { data: [{ user_id: 'user-1' }, { user_id: 'user-2' }], error: null })
 })
 
 describe('listTakeInCandidates', () => {
@@ -56,10 +58,17 @@ describe('listTakeInCandidates', () => {
   })
 
   it("marks the companies this byrå already asked about", async () => {
-    mock.setTable('company_team_transfer_requests', { data: [{ company_id: OWN, team_id: 'byra-1', status: 'pending' }], error: null })
+    mock.setTable('company_team_transfer_requests', { data: [{ company_id: OWN, team_id: 'byra-1', requested_by: 'user-2', status: 'pending' }], error: null })
     const rows = await listTakeInCandidates(service, { userId: 'user-1', teamId: 'byra-1' })
     expect(rows.find((r) => r.companyId === OWN)?.pending).toBe(true)
     expect(rows.find((r) => r.companyId === ASKED_ELSEWHERE)?.pending).toBe(false)
+    expect(mock.findCall('team_members', 'in')).toEqual(['role', ['owner', 'admin']])
+  })
+
+  it('does not count an ask made by someone who no longer runs the byrå', async () => {
+    mock.setTable('company_team_transfer_requests', { data: [{ company_id: OWN, team_id: 'byra-1', requested_by: 'gone', status: 'pending' }], error: null })
+    const rows = await listTakeInCandidates(service, { userId: 'user-1', teamId: 'byra-1' })
+    expect(rows.find((r) => r.companyId === OWN)).toMatchObject({ pending: false, declined: false })
   })
 })
 
@@ -71,7 +80,7 @@ describe('requestTakeIn', () => {
   })
 
   it('opens nothing twice', async () => {
-    mock.setTable('company_team_transfer_requests', { data: [{ company_id: OWN, team_id: 'byra-1', status: 'pending' }], error: null })
+    mock.setTable('company_team_transfer_requests', { data: [{ company_id: OWN, team_id: 'byra-1', requested_by: 'user-1', status: 'pending' }], error: null })
     const result = await requestTakeIn(service, { userId: 'user-1', teamId: 'byra-1', companyId: OWN })
     expect(result).toMatchObject({ ok: true, created: false })
     expect(mock.payloads('company_team_transfer_requests', 'insert')).toEqual([])
@@ -98,13 +107,39 @@ describe('requestTakeIn', () => {
     expect(result).toEqual({ ok: false, reason: 'pending_elsewhere' })
   })
 
-  it('reads a lost race on the one-pending index as another ask', async () => {
+  it("reads a lost race on the one-pending index as another byrå's ask", async () => {
     mock.setTable('company_team_transfer_requests', [
       { data: [], error: null },
       { data: null, error: { message: 'duplicate key', code: '23505' } as never },
+      { data: { id: 'req-9', team_id: 'byra-3', requested_by: 'someone' }, error: null },
     ])
     const result = await requestTakeIn(service, { userId: 'user-1', teamId: 'byra-1', companyId: OWN })
     expect(result).toEqual({ ok: false, reason: 'pending_elsewhere' })
+  })
+
+  it("reads a lost race with a colleague at the same byrå as already asked, with no second mail", async () => {
+    mock.setTable('company_team_transfer_requests', [
+      { data: [], error: null },
+      { data: null, error: { message: 'duplicate key', code: '23505' } as never },
+      { data: { id: 'req-9', team_id: 'byra-1', requested_by: 'user-2' }, error: null },
+    ])
+    const result = await requestTakeIn(service, { userId: 'user-1', teamId: 'byra-1', companyId: OWN })
+    expect(result).toMatchObject({ ok: true, created: false, candidate: { companyId: OWN, pending: true } })
+    expect(mock.payloads('company_team_transfer_requests', 'update')).toEqual([])
+  })
+
+  it('takes over the open ask of someone who no longer runs the byrå, so the owner is mailed again', async () => {
+    mock.setTable('company_team_transfer_requests', [
+      { data: [{ company_id: OWN, team_id: 'byra-1', requested_by: 'gone', status: 'pending' }], error: null },
+      { data: null, error: { message: 'duplicate key', code: '23505' } as never },
+      { data: { id: 'req-9', team_id: 'byra-1', requested_by: 'gone' }, error: null },
+      { data: [{ id: 'req-9' }], error: null },
+    ])
+    const result = await requestTakeIn(service, { userId: 'user-1', teamId: 'byra-1', companyId: OWN })
+    expect(result).toMatchObject({ ok: true, created: true, candidate: { companyId: OWN, pending: true } })
+    expect(mock.payloads('company_team_transfer_requests', 'update')).toEqual([{ requested_by: 'user-1' }])
+    const filters = mock.findCalls('company_team_transfer_requests', 'eq').map((a) => a.join('='))
+    expect(filters).toEqual(expect.arrayContaining(['id=req-9', 'status=pending', 'requested_by=gone']))
   })
 })
 
