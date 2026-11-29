@@ -31,11 +31,13 @@
  * accounts, such as a Stripe payout booked from its row on 1930, has its lines
  * on the account left out when they move exactly the mirror of those rows:
  * the transfer of that money off the account, one movement like the same
- * payout booked through categorize. A manual voucher that names one row but
- * books a period on the account (the API takes a context on any manual
- * voucher), or a payout on 1930 that also books the period's sales on 1686,
- * still counts. The context stays as posted (guard_bank_booking_context), so
- * a later link does not change what counts.
+ * payout booked through categorize. Either way the lines must move that money
+ * and nothing more: all one way, or for its own rows also row by row. A
+ * manual voucher that names one row but books a period on the account (the
+ * API takes a context on any manual voucher), or a payout on 1930 that also
+ * books the period's sales on 1686, still counts, also when its lines there
+ * go both ways and net to exactly the rows. The context stays as posted
+ * (guard_bank_booking_context), so a later link does not change what counts.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -110,25 +112,39 @@ export async function ledgerCoverage(
         }),
   ])
 
-  // Each voucher's net movement on each settlement account.
+  // Each voucher's movement on each settlement account: its lines' nets
+  // (debit positive) and their sizes (debit plus credit).
   const netKey = (entryId: string, account: string) => `${entryId}\u0000${account}`
-  const lineNets = new Map<string, number[]>()
+  const moves = new Map<string, { nets: number[]; sizes: number[] }>()
   for (const line of handLines) {
     if (!line.journal_entry) continue
     const k = netKey(line.journal_entry.id, line.account_number)
-    lineNets.set(k, [...(lineNets.get(k) ?? []), Number(line.debit_amount) - Number(line.credit_amount)])
+    const debit = Number(line.debit_amount)
+    const credit = Number(line.credit_amount)
+    const move = moves.get(k) ?? { nets: [], sizes: [] }
+    move.nets.push(debit - credit)
+    move.sizes.push(debit + credit)
+    moves.set(k, move)
   }
   // The voucher's lines on the account move exactly the rows it names there,
   // or, when it names rows only on other accounts, exactly their mirror (the
-  // transfer off this account): a feed booking. A row without an amount never
+  // transfer off this account): a feed booking. They move nothing besides:
+  // all one way (the rows netted), or, for rows on this account, as much each
+  // way as the rows (row by row). Lines that go both ways further can hold a
+  // period's sales and still net to the rows. A row without an amount never
   // matches, so it counts.
   const booksOwnRows = (entry: HandEntry, account: string): boolean => {
     const context = entry.bank_booking_context ?? []
     if (context.length === 0) return false
-    const net = sumOre(lineNets.get(netKey(entry.id, account)) ?? [])
+    const move = moves.get(netKey(entry.id, account))
+    const net = sumOre(move?.nets ?? [])
+    const size = sumOre(move?.sizes ?? [])
     const own = context.filter((row) => row.settlement_account === account)
-    if (own.length > 0) return equalOre(sumOre(own.map((row) => Number(row.amount))), net)
-    return equalOre(-sumOre(context.map((row) => Number(row.amount))), net)
+    const amounts = (own.length > 0 ? own : context).map((row) => Number(row.amount))
+    const rowsNet = own.length > 0 ? sumOre(amounts) : -sumOre(amounts)
+    if (!equalOre(rowsNet, net)) return false
+    if (equalOre(size, Math.abs(net))) return true
+    return own.length > 0 && equalOre(size, sumOre(amounts.map(Math.abs)))
   }
 
   let latest: LedgerCoverage | null =

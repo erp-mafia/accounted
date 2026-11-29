@@ -13,9 +13,10 @@
  * reads it through a real supabase-js client signed in as the company's
  * owner, with the PostgREST hop played by the postgrest-over-pg.ts shim. A
  * voucher a person entered by hand still covers its days, and so does a
- * voucher booked from a payout row on 1930 that also books the sales on 1686,
- * and a manual voucher that names one Stripe row but books more on 1686. A
- * payout booked from its 1930 row as the transfer off 1686 does not.
+ * voucher booked from a payout row on 1930 that also books the sales on 1686
+ * (also when its 1686 lines net to exactly the payout), and a manual voucher
+ * that names one Stripe row but books more on 1686. A payout booked from its
+ * 1930 row as the transfer off 1686 does not.
  */
 import { describe, expect, it } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -170,6 +171,36 @@ describe('ledger coverage: the feed\'s own samlingsverifikat', () => {
       line('6570', 3.75, 0),
       line('1930', 121.25, 0),
       line('1686', 0, 125),
+    ])
+
+    const sale = await feedRow(books, 125, '2026-06-05')
+    const covered = await coveredFeedRows(client, books.companyId, [sale], () => '1686')
+    expect(unsupported).toEqual([])
+    expect(covered).toMatchObject([
+      {
+        settlement_account: '1686',
+        covered_through: '2026-06-06',
+        covered_by: 'manual_voucher',
+        covering_voucher: { journal_entry_id: payoutEntry },
+        transaction_ids: [sale.id],
+      },
+    ])
+  })
+
+  it('still counts the 1686 sales of a payout whose 1686 lines net to exactly the payout', async () => {
+    const books = await stripeBooks()
+    const { client, unsupported } = ownerClient(books.userId)
+
+    // The period's sales (125) equal its fees (125), so the 1686 lines net to
+    // the payout's mirror while still booking those sales.
+    const payout = await insertTransaction({ ...books, amount: 800, date: '2026-06-06' })
+    const payoutEntry = await bulkBookNew(client, books.companyId, [payout], [
+      line('1686', 125, 0),
+      line('3001', 0, 100),
+      line('2611', 0, 25),
+      line('6570', 125, 0),
+      line('1930', 800, 0),
+      line('1686', 0, 925),
     ])
 
     const sale = await feedRow(books, 125, '2026-06-05')

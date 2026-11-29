@@ -93,16 +93,29 @@ describe('ledgerCoveredThrough', () => {
     )
   }
 
-  it('leaves out lines that move exactly the voucher\'s own rows on the account (bulk book from Stripe rows)', async () => {
+  it('leaves out lines that move exactly the voucher\'s own rows on the account, row by row', async () => {
     contextVoucher(
       [['1686', 125, 0], ['1686', 0, 5.25]],
-      [{ settlement_account: '1686', amount: 100 }, { settlement_account: '1686', amount: 19.75 }],
+      [{ settlement_account: '1686', amount: 125 }, { settlement_account: '1686', amount: -5.25 }],
+    )
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
+  })
+
+  it('leaves out one line that moves the voucher\'s own rows netted', async () => {
+    contextVoucher(
+      [['1686', 119.75, 0]],
+      [{ settlement_account: '1686', amount: 125 }, { settlement_account: '1686', amount: -5.25 }],
     )
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
   })
 
   it('counts a voucher that names one row but books more on the account (a period entered by hand)', async () => {
     contextVoucher([['1686', 500, 0]], [{ settlement_account: '1686', amount: 125 }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
+  it('counts a voucher whose lines on the account go both ways and net to its one named row', async () => {
+    contextVoucher([['1686', 500, 0], ['1686', 0, 375]], [{ settlement_account: '1686', amount: 125 }])
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
   })
 
@@ -113,6 +126,19 @@ describe('ledgerCoveredThrough', () => {
 
   it('counts the 1686 lines of a payout on 1930 that also books the period\'s sales there', async () => {
     contextVoucher([['1686', 125, 0], ['1686', 0, 125]], [{ settlement_account: '1930', amount: 121.25 }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
+  it('counts the 1686 lines of a payout on 1930 that books sales there and still nets to the payout', async () => {
+    contextVoucher([['1686', 125, 0], ['1686', 0, 925]], [{ settlement_account: '1930', amount: 800 }])
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
+  })
+
+  it('counts 1686 lines that go both ways though they net to the mirror of rows on 1930', async () => {
+    contextVoucher(
+      [['1686', 0, 1000], ['1686', 200, 0]],
+      [{ settlement_account: '1930', amount: 1000 }, { settlement_account: '1930', amount: -200 }],
+    )
     expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBe('2026-10-20')
   })
 
