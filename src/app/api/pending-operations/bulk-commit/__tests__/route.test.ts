@@ -633,4 +633,71 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     })
     expect(mockCommit).toHaveBeenCalledTimes(3)
   })
+
+  it('stops starting commits when its time runs out and hands the rest back as deferred', async () => {
+    // A full chunk of slow approvals (a samlingsverifikat takes seconds each)
+    // ran past the platform's 300 s limit: the request was killed mid-commit,
+    // no answer came back, and one operation was left half way. The route now
+    // starts no commit after its budget, so it always answers, and names what
+    // it did not try so the page can send those again.
+    const ids = Array.from({ length: 50 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    enqueue({
+      data: ids.map((id, i) => makeOp({ id, created_at: `2026-11-01T10:00:${String(i).padStart(2, '0')}.000000+00:00` })),
+    })
+    let clock = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    mockCommit.mockImplementation(async () => {
+      clock += 6_000
+      return { status: 'committed', data: {} }
+    })
+
+    const request = createMockRequest('/api/pending-operations/bulk-commit', {
+      method: 'POST',
+      body: { ids },
+    })
+    const response = await POST(request, emptyParams)
+    const { status, body } = await parseJsonResponse<{
+      data: { results: Array<{ id: string; status: string; error?: string }> }
+    }>(response)
+    vi.mocked(Date.now).mockRestore()
+
+    expect(status).toBe(200)
+    const committed = body.data.results.filter((r) => r.status === 'committed')
+    const deferred = body.data.results.filter((r) => r.status === 'deferred')
+    // Every commit started inside the budget, with room left for the slowest one.
+    expect(committed.length).toBeGreaterThan(0)
+    expect(committed.length * 6_000).toBeLessThanOrEqual(240_000)
+    expect(mockCommit).toHaveBeenCalledTimes(committed.length)
+    // The rest was not tried, is still pending, and comes back in the oldest-first order.
+    expect(committed.length + deferred.length).toBe(50)
+    expect(body.data.results.map((r) => r.id)).toEqual(ids)
+    expect(deferred.every((r) => r.error === undefined)).toBe(true)
+    // A deferred operation leaves no approval record: nothing happened to it.
+    expect(mockRecordAppApproval).toHaveBeenCalledTimes(committed.length)
+  })
+
+  it('always starts the first commit, so a run that is slow from the start still moves', async () => {
+    enqueue({ data: [makeOp({ id: VALID_ID_1 }), makeOp({ id: VALID_ID_2 })] })
+    let clock = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    mockCommit.mockImplementation(async () => {
+      clock += 250_000
+      return { status: 'committed', data: {} }
+    })
+
+    const request = createMockRequest('/api/pending-operations/bulk-commit', {
+      method: 'POST',
+      body: { ids: [VALID_ID_1, VALID_ID_2] },
+    })
+    const response = await POST(request, emptyParams)
+    const { body } = await parseJsonResponse<{
+      data: { results: Array<{ id: string; status: string }> }
+    }>(response)
+    vi.mocked(Date.now).mockRestore()
+
+    expect(body.data.results).toEqual([
+      { id: VALID_ID_1, status: 'committed' },
+      { id: VALID_ID_2, status: 'deferred' },
+    ])
+  })
 })

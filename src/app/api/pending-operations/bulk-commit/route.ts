@@ -8,6 +8,8 @@ import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { runBudget } from '@/lib/api/run-budget'
+import type { BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
 import type { PendingOperation } from '@/types'
 
 // Commits run one after another, and an approved match_batch_allocate of
@@ -15,11 +17,16 @@ import type { PendingOperation } from '@/types'
 // default (lib/reconciliation/limits.ts).
 export const maxDuration = 300
 
-interface BulkCommitItemResult {
-  id: string
-  status: 'committed' | 'failed' | 'skipped' | 'rejected'
-  error?: string
-}
+/**
+ * How long the request keeps starting commits. A chunk of approvals that each
+ * take seconds (a samlingsverifikat) used to run into maxDuration: the
+ * platform killed the request mid-commit, the page got no answer and showed
+ * every row as failed, and the operation in flight was left committing. Past
+ * the budget nothing new starts; the rest is answered as deferred and the page
+ * sends it again. The margin covers the slowest single commit (about 60 s)
+ * started at the last moment, and the attest mails after the loop.
+ */
+const COMMIT_BUDGET_MS = 200_000
 
 // Swedish display labels for already-handled operations; the raw enum values
 // are English and must not reach the user-visible per-item error strings.
@@ -34,6 +41,7 @@ const STATUS_LABELS_SV: Record<string, string> = {
 export const POST = withRouteContext(
   'pending_operation.bulk_commit',
   async (request, { user, supabase, companyId, log }) => {
+    const budget = runBudget(Date.now(), COMMIT_BUDGET_MS)
     const validated = await validateBody(request, PendingOperationsBulkSchema)
     if (!validated.success) return validated.response
     const { ids } = validated.data
@@ -64,8 +72,14 @@ export const POST = withRouteContext(
     // The answers already stored are told even when an approval throws: the
     // flush is in a finally, one mail per company and attester.
     try {
+      // The first commit always starts, so every request moves the run on.
+      let startedOne = false
       // Oldest staged first, not the order the list happened to show (crm#1815).
       for (const id of oldestStagedFirst(ids, opsById)) {
+        if (startedOne && !budget.allows()) {
+          results.push({ id, status: 'deferred' })
+          continue
+        }
         const op = opsById.get(id)
         if (!op) {
           results.push({ id, status: 'failed', error: 'Åtgärden kunde inte hittas.' })
@@ -89,6 +103,7 @@ export const POST = withRouteContext(
           continue
         }
 
+        startedOne = true
         const result = await commitPendingOperation(supabase, user.id, companyId, op, {
           userEmail: user.email,
           commitMethod: 'bulk_accept',

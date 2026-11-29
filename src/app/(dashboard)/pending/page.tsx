@@ -116,6 +116,7 @@ import {
   summarizeSharedAcknowledgment,
   type SharedAcknowledgmentGroup,
 } from '@/lib/pending-operations/shared-acknowledgment'
+import { runBulkCommit, type BulkChunkAnswer, type BulkRunItemResult } from '@/lib/pending-operations/bulk-commit-run'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { closedByRefusalReason, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
 import { fixableRefusalFor } from '@/lib/pending-operations/fixable-refusals'
@@ -281,11 +282,7 @@ const SHARED_ACK_LABEL_KEYS = {
 } as const
 
 /** One operation's outcome in a bulk approval (bulk-commit route). */
-interface BulkItemResult {
-  id: string
-  status: 'committed' | 'failed' | 'skipped' | 'rejected'
-  error?: string
-}
+type BulkItemResult = BulkRunItemResult
 
 const SORT_ORDER_STORAGE_KEY = 'pending.sortOrder'
 const APPROVAL_RESULTS_STORAGE_KEY = 'pending.approvalResults'
@@ -568,6 +565,8 @@ export default function PendingOperationsPage() {
   // in a dialog instead of a count toast.
   const [bulkOutcome, setBulkOutcome] = useState<{
     summary: string
+    /** Some rows got no answer, so this is not only what was left unapproved. */
+    noAnswer: boolean
     items: Array<{ id: string; title: string; reason: string | null }>
     draftsHint: boolean
   } | null>(null)
@@ -1024,17 +1023,16 @@ export default function PendingOperationsPage() {
    * ids per request: "Godkänn alla" over a longer list used to send them all
    * at once, got a 400 back and showed "Något gick fel" with nothing approved
    * (crm#1488). Each chunk commits what it can; what was left undone is
-   * listed per operation with its reason. A chunk the server refuses as a
-   * whole (session, timeout) stops the run: the rest stays pending.
+   * listed per operation with its reason. What a request ran out of time for
+   * is sent again (lib/pending-operations/bulk-commit-run.ts). A chunk the
+   * server refuses as a whole (session) stops the run: the rest stays
+   * pending. A chunk with no answer stops it too, and its rows are told as
+   * unknown, not failed: the server may have approved them.
    */
   async function handleBulkCommit(ids: string[], acknowledgedGroups: SharedAcknowledgmentGroup[]) {
     if (ids.length === 0) return
     setIsBulkCommitting(true)
-    const results: BulkItemResult[] = []
-    const chunks = chunkIds(ids)
-    for (let index = 0; index < chunks.length; index++) {
-      const chunk = chunks[index]
-      let chunkError: string | null = null
+    const sendChunk = async (chunk: string[]): Promise<BulkChunkAnswer> => {
       try {
         const res = await fetch('/api/pending-operations/bulk-commit', {
           method: 'POST',
@@ -1045,27 +1043,30 @@ export default function PendingOperationsPage() {
           }),
         })
         const json = await res.json().catch(() => ({}))
-        if (res.ok) {
-          results.push(...((json.data?.results ?? []) as BulkItemResult[]))
-        } else {
-          chunkError = getErrorMessage(json, { statusCode: res.status })
-        }
+        if (res.ok) return { kind: 'results', results: json.data?.results ?? [] }
+        if (res.status >= 500) return { kind: 'no_answer' }
+        return { kind: 'refused', message: getErrorMessage(json, { statusCode: res.status }) }
       } catch {
-        chunkError = t('bulk_request_failed')
-      }
-      if (chunkError !== null) {
-        for (const id of chunk) results.push({ id, status: 'failed', error: chunkError })
-        for (const id of chunks.slice(index + 1).flat()) {
-          results.push({ id, status: 'skipped', error: t('bulk_not_attempted') })
-        }
-        break
+        // Not lost: a request that threw has no answer, and its rows are told as unknown.
+        return { kind: 'no_answer' }
       }
     }
+    const results = await runBulkCommit(ids, sendChunk, {
+      notAttempted: t('bulk_not_attempted'),
+      noAnswer: t('bulk_no_answer'),
+    })
 
     const count = (status: BulkItemResult['status']) => results.filter((r) => r.status === status).length
-    const summary = { committed: count('committed'), failed: count('failed'), skipped: count('skipped'), rejected: count('rejected') }
+    const summary = {
+      committed: count('committed'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      rejected: count('rejected'),
+      unknown: count('unknown'),
+    }
     const parts: string[] = []
     if (summary.committed > 0) parts.push(`${summary.committed} godkända`)
+    if (summary.unknown > 0) parts.push(t('bulk_summary_no_answer', { count: summary.unknown }))
     if (summary.failed > 0) parts.push(`${summary.failed} misslyckades`)
     if (summary.rejected > 0) parts.push(`${summary.rejected} avvisade`)
     if (summary.skipped > 0) parts.push(`${summary.skipped} hoppades över`)
@@ -1093,6 +1094,7 @@ export default function PendingOperationsPage() {
       const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), op.title].filter(Boolean).join(' · ')]))
       setBulkOutcome({
         summary: parts.join(', '),
+        noAnswer: summary.unknown > 0,
         items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: r.error ?? null })),
         draftsHint: committedInvoiceDrafts && invoiceDraftsCtaUseful,
       })
@@ -2443,7 +2445,7 @@ export default function PendingOperationsPage() {
       <Dialog open={bulkOutcome != null} onOpenChange={(open) => { if (!open) setBulkOutcome(null) }}>
         <DialogContent size="form">
           <DialogHeader>
-            <DialogTitle>{t('bulk_outcome_title')}</DialogTitle>
+            <DialogTitle>{t(bulkOutcome?.noAnswer ? 'bulk_outcome_no_answer_title' : 'bulk_outcome_title')}</DialogTitle>
             <DialogDescription>{bulkOutcome?.summary}</DialogDescription>
           </DialogHeader>
           <ul className="max-h-[50vh] space-y-2 overflow-y-auto text-[13px]">
