@@ -7,6 +7,7 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { IMPORTED_VOUCHER_SCAN } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
+import { MIGRATION_COVERAGE_PAGES } from '@/lib/bookkeeping/migration-coverage-end'
 
 /**
  * Recording chain mock: remembers every chained call so the test can assert
@@ -210,6 +211,26 @@ describe('fetchMigrationCoverageEnd', () => {
     expect(voucherReads.filter((c) => c.method === 'or').map((c) => c.args[0])).toEqual([
       'entry_date.lt.2026-12-31,and(entry_date.eq.2026-12-31,id.gt.p-049)',
     ])
+  })
+
+  it('reads at most MIGRATION_COVERAGE_PAGES pages and then ends at the last voucher read', async () => {
+    // Every booking of a feed row reads the end: a ledger of planned vouchers
+    // cannot make it page without bound. The last voucher read bounds the
+    // real end from above, and is never later than the newest imported date.
+    const count = MIGRATION_COVERAGE_PAGES * IMPORTED_VOUCHER_SCAN
+    const planned = Array.from({ length: count + 5 }, (_, i) => {
+      // Twelve a day from 31 December back, all after the import on 1 October.
+      const day = new Date(Date.UTC(2026, 11, 31) - Math.floor(i / 12) * 86_400_000).toISOString().slice(0, 10)
+      return imported(`p-${String(i).padStart(4, '0')}`, day, SWITCH)
+    })
+    const { supabase: client, calls } = createRowsMockSupabase({
+      sie_imports: [completed],
+      journal_entries: [...planned, imported('e-1', '2026-09-30', SWITCH, 'Bankavgift')],
+    })
+    const lastRead = planned[count - 1].entry_date
+    await expect(fetchMigrationCoverageEnd(client as unknown as SupabaseClient, 'company-1')).resolves.toBe(lastRead)
+    expect(lastRead > '2026-10-01' && lastRead < '2026-12-31').toBe(true)
+    expect(calls.filter((c) => c.table === 'journal_entries' && c.method === 'limit')).toHaveLength(MIGRATION_COVERAGE_PAGES)
   })
 
   it('an undo that reverses vouchers already read between two pages skips no unread voucher', async () => {

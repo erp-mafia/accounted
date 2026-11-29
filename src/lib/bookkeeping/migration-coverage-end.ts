@@ -18,7 +18,14 @@ import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeep
  * planned vouchers than one page (an accrual for every remaining month of
  * several costs), and stopping at the first page would leave no end at all.
  * None qualifying in the whole ledger means no end, the earlier reading.
+ *
+ * At most MIGRATION_COVERAGE_PAGES pages, since every booking of a feed row
+ * reads this: past them the end is the last voucher read. The real end is no
+ * later than that, and that is no later than the newest imported date this
+ * read returned before vouchers dated ahead were passed over.
  */
+export const MIGRATION_COVERAGE_PAGES = 20
+
 export async function fetchMigrationCoverageEnd(
   supabase: SupabaseDataClient,
   companyId: string,
@@ -35,7 +42,7 @@ export async function fetchMigrationCoverageEnd(
 
   type ImportedVoucher = { id: string; entry_date: string; created_at: string | null }
   let after: ImportedVoucher | null = null
-  for (;;) {
+  for (let page = 1; ; page++) {
     let query = supabase
       .from('journal_entries')
       .select('id, entry_date, created_at')
@@ -56,5 +63,6 @@ export async function fetchMigrationCoverageEnd(
     if (covered) return covered.entry_date
     if (entries.length < IMPORTED_VOUCHER_SCAN) return null
     after = entries[entries.length - 1]
+    if (page === MIGRATION_COVERAGE_PAGES) return after.entry_date
   }
 }
