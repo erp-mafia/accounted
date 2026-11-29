@@ -2057,6 +2057,18 @@ export interface BulkBookInboxFiledVatQuestion {
 }
 
 /**
+ * The same question with nothing booked: every item is prepared as it would
+ * be booked and asked, and the ones whose booking would change the underlag
+ * for a filed declaration come back skipped with the warning. What the staged
+ * proposal of the same booking tells its approver
+ * (lib/pending-operations/filed-vat-note.ts).
+ */
+export interface BulkBookInboxFiledVatAskOnly {
+  askOnly: true
+  ask: BulkBookInboxFiledVatQuestion['ask']
+}
+
+/**
  * Book each selected inbox item against its matched bank transaction with one
  * shared category + VAT treatment. Items without a matched transaction, already
  * booked, already linked to a leverantörsfaktura, or still mid AI extraction
@@ -2075,7 +2087,7 @@ export async function bulkBookMatchedInboxItems(
   userId: string,
   companyId: string,
   input: BulkBookInboxInput,
-  options: { filedVat?: BulkBookInboxFiledVatQuestion } = {},
+  options: { filedVat?: BulkBookInboxFiledVatQuestion | BulkBookInboxFiledVatAskOnly } = {},
 ): Promise<BulkBookInboxResult> {
   const { item_ids, category, vat_treatment, vat_amount, notes, allow_duplicate, dimensions } = input
 
@@ -2221,10 +2233,11 @@ export async function bulkBookMatchedInboxItems(
         categorizeInputFromStaged(booking),
         matchedTransactionOptions(booking, exclude),
       )
-      if (filedVat && !options.filedVat.confirmed) {
+      if (filedVat && ('askOnly' in options.filedVat || !options.filedVat.confirmed)) {
         skipped.push({ item_id: itemId, reason: 'filed_vat_period', detail: filedVat.message_sv, warning: filedVat })
         continue
       }
+      if ('askOnly' in options.filedVat) continue
     }
 
     // The model's reading of the underlag, taken before the booking.
@@ -2281,7 +2294,7 @@ export async function bulkBookMatchedInboxItems(
       transaction_id: bookedTxId,
       journal_entry_id: bookedJeId,
     })
-    if (filedVat && bookedJeId) await options.filedVat?.record(bookedJeId, filedVat)
+    if (filedVat && bookedJeId && options.filedVat && 'record' in options.filedVat) await options.filedVat.record(bookedJeId, filedVat)
 
     // The bank line's own row came from categorizeMatchedTransaction; this
     // one records the underlag: booked as read, or with a total that differs.
