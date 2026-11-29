@@ -6967,6 +6967,17 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikationen kommer inte från en SIE-import och kan inte matchas mot filnamn.',
     message_en: 'The journal entry did not come from a SIE import and cannot be matched by filename.',
   },
+  // The file's bytes are already underlag on another verifikat
+  // (underlagHeldElsewhere, lib/documents/underlag-import.ts). The route names
+  // both verifikat (underlagHeldElsewhereMessages); this is its unnamed text.
+  UNDERLAG_ALREADY_ELSEWHERE: {
+    httpStatus: 409,
+    message_sv:
+      'Filen är redan underlag på en annan verifikation och kopplas därför inte till den här verifikationen. Hör filen till båda, öppna verifikationen och lägg till filen med Lägg till underlag.',
+    message_en:
+      'The file is already underlag on another verifikat, so it was not attached to this verifikat. If it belongs to both, open the verifikat and add the file with Add document.',
+    thrown_message_sv: true,
+  },
   // Documents, transaction underlag and the invoice inbox as operations
   // (lib/operations/documents.ts, lib/operations/inbox-items.ts).
   DOC_DELETE_LINKED: {
