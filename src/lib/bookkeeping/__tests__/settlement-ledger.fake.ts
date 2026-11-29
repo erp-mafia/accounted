@@ -20,12 +20,15 @@ export interface FakeVoucher {
   /** Default 'manual'. */
   source_type?: string
   /**
-   * The bank or feed rows the voucher was made to book. Default []: written
-   * by hand. Bulk book and categorize fill it.
+   * The bank or feed rows the voucher was made to book, each with the account
+   * it settles on and its amount. Default []: written by hand. Bulk book and
+   * categorize fill it.
    */
-  bank_booking_context?: Array<{ transaction_id: string; settlement_account: string }>
+  bank_booking_context?: Array<{ transaction_id: string; settlement_account: string; amount?: number }>
   /** The accounts it has lines on. Default ['1686']. */
   accounts?: string[]
+  /** Its line's net on each of those accounts, debit positive. Default 100. */
+  net?: number
 }
 
 type Row = Record<string, unknown>
@@ -66,7 +69,12 @@ export function fakeLedger(vouchers: FakeVoucher[]): typeof fetchEntryLines {
       }
       if (!matches(options.filterEntries, entry)) continue
       for (const account_number of voucher.accounts ?? ['1686']) {
-        const line: Row = { account_number }
+        const net = voucher.net ?? 100
+        const line: Row = {
+          account_number,
+          debit_amount: net > 0 ? net : 0,
+          credit_amount: net < 0 ? -net : 0,
+        }
         if (!matches(options.filterLines, line)) continue
         const key = options.attachEntriesAs === undefined ? 'journal_entries' : options.attachEntriesAs
         if (key !== null) {
@@ -75,6 +83,7 @@ export function fakeLedger(vouchers: FakeVoucher[]): typeof fetchEntryLines {
             entry_date: entry.entry_date,
             voucher_series: entry.voucher_series,
             voucher_number: entry.voucher_number,
+            bank_booking_context: entry.bank_booking_context,
           }
         }
         lines.push(line)

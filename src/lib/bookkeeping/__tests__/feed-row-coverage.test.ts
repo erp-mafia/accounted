@@ -116,7 +116,8 @@ describe('coveredFeedRows after samlingsverifikat made by bulk book', () => {
     id,
     entry_date: day,
     voucher_number: n,
-    bank_booking_context: [{ transaction_id: `${id}-row`, settlement_account: '1686' }],
+    // Its one line on 1686 (the fake's default net 100) books exactly this row.
+    bank_booking_context: [{ transaction_id: `${id}-row`, settlement_account: '1686', amount: 100 }],
   })
 
   beforeEach(async () => {
