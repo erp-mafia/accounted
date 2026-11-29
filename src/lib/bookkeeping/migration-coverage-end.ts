@@ -20,7 +20,8 @@ import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeep
  * None qualifying in the whole ledger means no end, the earlier reading.
  *
  * At most MIGRATION_COVERAGE_PAGES pages, since every booking of a feed row
- * reads this: past them the end is the last voucher read. The real end is no
+ * reads this: past them, or when a later page cannot be read, the end is the
+ * last voucher read. The real end is no
  * later than that, and that is no later than the newest imported date this
  * read returned before vouchers dated ahead were passed over.
  */
@@ -53,11 +54,14 @@ export async function fetchMigrationCoverageEnd(
     // Keyset, not offset: an undo that reverses vouchers already read moves
     // no unread voucher past the next page.
     if (after) query = query.or(`entry_date.lt.${after.entry_date},and(entry_date.eq.${after.entry_date},id.gt.${after.id})`)
-    const { data } = await query
+    const { data, error } = await query
       .order('entry_date', { ascending: false })
       // A total order, so no voucher sharing a date falls between two pages.
       .order('id', { ascending: true })
       .limit(IMPORTED_VOUCHER_SCAN)
+    // A failed first read is no end, as before. A failed later read keeps
+    // what the pages before it proved: the last voucher read bounds the end.
+    if (error) return after ? after.entry_date : null
     const entries = (Array.isArray(data) ? data : []) as ImportedVoucher[]
     const covered = entries.find((entry) => !importedVoucherDatedAhead(entry))
     if (covered) return covered.entry_date
