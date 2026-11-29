@@ -22,6 +22,7 @@ import { hasCustomDeviationWindow, runDeviationWindow } from '@/lib/salary/devia
 import { decryptPersonnummer, maskPersonnummer } from '@/lib/salary/personnummer'
 import { VAXA_STOD_REFUND_STEP_LABEL } from '@/lib/salary/vaxa-stod'
 import { comparePayslipLines, isTextRow } from '@/lib/salary/text-rows'
+import { payslipVacationBalance } from '@/lib/salary/payslips/vacation-balance-lines'
 
 const EMPLOYMENT_LABELS: Record<string, string> = {
   employee: 'Anställd',
@@ -41,6 +42,8 @@ export interface PayslipSectionSnapshot {
 }
 
 export interface PayslipRunSource extends PayslipSectionSnapshot {
+  /** The run's status: a draft or a run in review prints no semestersaldo. */
+  status?: string
   period_year: number
   period_month: number
   payment_date: string
@@ -298,6 +301,8 @@ export function buildPayslipData(params: {
     ytdNet: sre.ytd_net as number | null,
     bankAccount,
     breakdownSteps,
+    // The semestersaldo frozen on the row (vacation-balance-snapshot.ts).
+    vacationBalance: payslipVacationBalance(run.status, sre.vacation_balance),
   }
 }
 
