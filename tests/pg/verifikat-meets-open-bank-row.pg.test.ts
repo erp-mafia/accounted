@@ -11,6 +11,9 @@
  *   - an inline rättelse that moves the date onto the row's
  *     (journal-entries.correct-metadata).
  *
+ * A verifikat somebody once unlinked from a bank row (koppla bort) is left to
+ * a person: a later rättelse does not link it again.
+ *
  * The case behind the rättelse: a card purchase typed on the credit account,
  * then given its payment from 1930 by a line rättelse an hour later. The row
  * stayed under Att bokföra with Bokför beside the verifikat that books it.
@@ -29,6 +32,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { journalEntriesCorrectMetadata, journalEntriesStrikeLines } from '@/lib/operations/journal-entries'
+import { unlinkReconciliation } from '@/lib/reconciliation/bank-reconciliation'
 import type { OperationContext } from '@/lib/operations/types'
 import { POST as createVoucherRoute } from '@/app/api/bookkeeping/journal-entries/route'
 import { POST as strikeLinesRoute } from '@/app/api/bookkeeping/journal-entries/[id]/strike-lines/route'
@@ -330,5 +334,37 @@ describe('a date rättelse onto the row\'s date links the open row the verifikat
     expect(outcome.ok, JSON.stringify(outcome)).toBe(true)
 
     expect(await rowState(row)).toMatchObject({ journal_entry_id: entry, reconciliation_method: 'auto_exact' })
+  })
+})
+
+describe('a verifikat somebody once unlinked from a bank row is left to a person', () => {
+  it('a later line rättelse does not link it again', { timeout: 60_000 }, async () => {
+    const s = await seed()
+    const row = await openRow(s, -500)
+    const entry = await typedVoucher(s, BANK_DATE, [
+      ['5410', 400, 0],
+      ['2640', 100, 0],
+      ['1930', 0, 500],
+    ])
+    // The voucher form's own meeting linked it; the person unlinked it.
+    expect((await rowState(row)).journal_entry_id).toBe(entry)
+    const unlinked = await unlinkReconciliation(s.supabase, s.companyId, row, s.userId)
+    expect(unlinked.success, JSON.stringify(unlinked)).toBe(true)
+
+    // A rättelse of the cost account only.
+    const { rows: costLine } = await getPool().query<{ id: string }>(
+      `SELECT id::text FROM public.journal_entry_lines WHERE journal_entry_id = $1 AND account_number = '5410'`,
+      [entry],
+    )
+    const outcome = await runWithActor({ type: 'user' }, () =>
+      journalEntriesStrikeLines.run(
+        opContext(s),
+        { journal_entry_id: entry, strike_line_ids: [costLine[0]!.id], lines: lines([['5420', 400, 0]]) },
+        { dryRun: false },
+      ),
+    )
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true)
+
+    expect(await rowState(row)).toEqual({ journal_entry_id: null, reconciliation_method: null, potential_journal_entry_id: null })
   })
 })

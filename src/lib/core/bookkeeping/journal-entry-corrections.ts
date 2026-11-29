@@ -265,6 +265,14 @@ export async function correctJournalEntryMetadata(
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 
+/**
+ * Whether a metadata rättelse moved the verifikat's date: the RPC answers
+ * changed with the old and the new values, or changed: false.
+ */
+export function rattelseMovedDate(data: Record<string, unknown>): boolean {
+  return data.changed === true && data.new_entry_date != null && String(data.new_entry_date) !== String(data.old_entry_date)
+}
+
 async function previewMetadataCorrection(
   ctx: OperationContext,
   entryId: string,

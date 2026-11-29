@@ -27,6 +27,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   correctJournalEntryMetadata,
   getJournalEntryRattelseLog,
+  rattelseMovedDate,
   redateJournalEntry,
   strikeJournalEntryLines,
 } from '@/lib/core/bookkeeping/journal-entry-corrections'
@@ -41,6 +42,7 @@ import {
   clearNoDocumentRequired,
   setNoDocumentRequired,
 } from '@/lib/bookkeeping/no-doc-required'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import type { JournalEntry } from '@/types'
 import { defineOperation } from './types'
 
@@ -140,6 +142,11 @@ export const journalEntriesCorrectMetadata = defineOperation({
     const outcome = await correctJournalEntryMetadata(ctx, journal_entry_id, { description, entry_date }, { dryRun })
     if (!outcome.ok || outcome.dryRun) return outcome
     const d = outcome.data
+    // A date moved onto a bank row's: the verifikat meets the open row it now
+    // books (lib/reconciliation/voucher-bank-link.ts).
+    if (rattelseMovedDate(d)) {
+      await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, journal_entry_id, ctx.log)
+    }
     return {
       ...outcome,
       data: {
@@ -257,6 +264,9 @@ export const journalEntriesStrikeLines = defineOperation({
       { dryRun },
     )
     if (!outcome.ok || outcome.dryRun) return outcome
+    // A line added on a bank account: the verifikat meets the open bank row it
+    // now books (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(ctx.supabase, ctx.companyId, ctx.userId, journal_entry_id, ctx.log)
     const d = outcome.data
     return {
       ...outcome,

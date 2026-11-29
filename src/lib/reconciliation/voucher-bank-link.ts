@@ -9,7 +9,12 @@
  * a bank booking reversed and typed again by hand).
  *
  * So every door that posts a typed verifikat runs the same matcher for that
- * verifikat once it is posted. Nothing here decides what a match is:
+ * verifikat once it is posted: the voucher form and its drafts, the v1
+ * commit, the chat's create_voucher, and an inbox underlag booked on the
+ * person's own lines with no bank row named (inbox-book-direct.ts). So does
+ * an inline rättelse that gives a posted verifikat a line on a bank account
+ * or moves its date (linkOpenBankRowsToCorrectedVoucher): the verifikat books
+ * the row only from then on. Nothing here decides what a match is:
  * tryReconcileTransaction does, with the unattended floor and the writes of
  * every other sweep (the link, its behandlingshistorik row, the event). Same
  * amount on the same date on the same account links the row; a date a few
@@ -94,4 +99,80 @@ export async function linkOpenBankRowsToVoucher(
     })
     return { linked: 0, suggested: 0 }
   }
+}
+
+/**
+ * The same meeting for a posted verifikat that an inline rättelse changed
+ * inside itself (correct_entry_lines_inline, correct_entry_metadata): a line
+ * added on a bank account books the row from now on, and so does a date
+ * moved onto the row's date. A card purchase typed on 2330 and given its
+ * payment from 1930 by a rättelse an hour later left the row open beside the
+ * verifikat that books it. The verifikat is read as the rättelse left it,
+ * every line it has now; one that is no longer posted meets nothing, and
+ * neither does one somebody once unlinked from a bank row (koppla bort): that
+ * was a person's answer, and no unattended run gives it again.
+ * Best-effort, as above: the rättelse stands whatever happens here.
+ */
+export async function linkOpenBankRowsToCorrectedVoucher(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  journalEntryId: string,
+  log: Logger,
+): Promise<VoucherBankLinkResult> {
+  let entry: { entry_date: string; status: string; lines: Array<{ account_number: string }> | null } | null
+  try {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('entry_date, status, lines:journal_entry_lines(account_number)')
+      .eq('id', journalEntryId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    entry = data
+    if (entry?.status === 'posted' && (await wasUnlinkedFromBankRow(supabase, companyId, journalEntryId))) {
+      log.info('verifikat corrected; once unlinked from a bank row, so the bank matcher leaves it to a person', {
+        companyId,
+        journalEntryId,
+      })
+      return { linked: 0, suggested: 0 }
+    }
+  } catch (err) {
+    log.error('verifikat corrected but reading it for the bank matcher failed; its bank row stays open', err as Error, {
+      companyId,
+      journalEntryId,
+    })
+    return { linked: 0, suggested: 0 }
+  }
+  if (!entry || entry.status !== 'posted') return { linked: 0, suggested: 0 }
+  return linkOpenBankRowsToVoucher(
+    supabase,
+    companyId,
+    userId,
+    { journalEntryId, entryDate: entry.entry_date, lines: entry.lines ?? [] },
+    log,
+  )
+}
+
+/**
+ * Whether somebody once unlinked this verifikat from a bank row: koppla bort
+ * (unlinkReconciliation) leaves an 'unmatched' row in the behandlingshistorik
+ * that names the verifikat the row was linked to. The matcher only ever makes
+ * a link of one row to one verifikat, so the pointer it names is the one to
+ * read.
+ */
+export async function wasUnlinkedFromBankRow(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('payment_match_log')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('action', 'unmatched')
+    .eq('previous_state->>journal_entry_id', journalEntryId)
+    .limit(1)
+  if (error) throw new Error(error.message)
+  return (data ?? []).length > 0
 }

@@ -17,7 +17,9 @@
  *   - the verifikat posts through the posting port, then the bank row and
  *     the item are claimed for it by compare-and-set (a lost race is
  *     reversed with a storno), the document is linked, the decision logged,
- *     and the receipt the invoice came with follows it onto the booking.
+ *     and the receipt the invoice came with follows it onto the booking;
+ *   - booked with no bank row, the verifikat meets an open row it books, as
+ *     every typed verifikat does (lib/reconciliation/voucher-bank-link.ts).
  *
  * Failures answer the response the door has always answered (their shapes
  * predate the error envelope for some), so both doors return it as is.
@@ -48,6 +50,7 @@ import { INBOX_ITEM_DOCUMENT_HOLD, withDocumentHold, type DocumentHoldRow } from
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { createLogger } from '@/lib/logger'
 import { postingPort } from '@/lib/posting/port'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { passed, type DecisionCheck } from '@/lib/suggestion-log/checks'
 import { recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
 import { bookedTotals } from '@/lib/suggestion-log/inbox-classify'
@@ -434,6 +437,23 @@ export async function bookInboxItemDirectly(
   // inbox to be booked a second time. Best effort and idempotent: the
   // Inkorg's own follow-up call then answers already_done.
   await followPairedReceipt(ctx, id)
+
+  // Booked on the person's own lines with no bank row named or matched: the
+  // verifikat can still book a bank movement whose row is in already (a card
+  // receipt paid from 1930 the bank feed brought in last week). It meets that
+  // row as every typed verifikat does (lib/reconciliation/voucher-bank-link.ts):
+  // an exact, unrivalled pair links, a near date becomes a suggestion. Last,
+  // once the claim above is won: a verifikat reversed for a lost claim never
+  // takes a row. A booking against a row claimed that row above.
+  if (!transaction) {
+    await linkOpenBankRowsToVoucher(
+      ctx.supabase,
+      ctx.companyId,
+      ctx.userId,
+      { journalEntryId: journalEntry.id, entryDate: body.entry_date, lines: body.lines },
+      ctx.log,
+    )
+  }
 
   // The engine already emits journal_entry.committed: no need to
   // re-emit. Transaction categorization is implicit: the entry is

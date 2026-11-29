@@ -76,11 +76,19 @@ const TYPED_VOUCHER = {
  * window (the mock applies no filter, so each case hands it what the database
  * would answer), and a write on a bank row answering with the row.
  */
-function makeDb(state: { cashAccounts?: TableMockResult; glLines?: TableMockResult; openRows?: unknown[]; entry?: TableMockResult }) {
+function makeDb(state: {
+  cashAccounts?: TableMockResult
+  glLines?: TableMockResult
+  openRows?: unknown[]
+  entry?: TableMockResult
+  unlinks?: TableMockResult
+}) {
   const glLines = state.glLines ?? { data: [] }
   return createTableMockSupabase({
-    // The verifikat as a rättelse left it (linkOpenBankRowsToCorrectedVoucher).
+    // The verifikat as a rättelse left it, and whether somebody once unlinked
+    // it from a bank row (linkOpenBankRowsToCorrectedVoucher).
     journal_entries: state.entry ?? { data: null },
+    payment_match_log: state.unlinks ?? { data: [] },
     cash_accounts: state.cashAccounts ?? { data: [CASH_1930] },
     // get_unlinked_gl_lines' answer, read in its two halves: the narrowing
     // names the lines' verifikat, the predicate answers the lines. A failed
@@ -298,6 +306,41 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
     const eqs = db.findCalls('journal_entries', 'eq')
     expect(eqs).toContainEqual(['id', VOUCHER_ID])
     expect(eqs).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it('leaves a verifikat somebody once unlinked from a bank row to a person', async () => {
+    const db = makeDb({
+      entry: corrected(),
+      glLines: { data: [typedLine()] },
+      openRows: [openRow()],
+      unlinks: { data: [{ id: 'unmatched-1' }] },
+    })
+
+    const { result } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(db.tables()).toEqual(['journal_entries', 'payment_match_log'])
+    // Asked about this verifikat's koppla bort in this company.
+    const eqs = db.findCalls('payment_match_log', 'eq')
+    expect(eqs).toContainEqual(['company_id', 'company-1'])
+    expect(eqs).toContainEqual(['action', 'unmatched'])
+    expect(eqs).toContainEqual(['previous_state->>journal_entry_id', VOUCHER_ID])
+    expect(rowWrites(db)).toEqual([])
+  })
+
+  it('links nothing when the koppla-bort history cannot be read, and says so', async () => {
+    const db = makeDb({
+      entry: corrected(),
+      glLines: { data: [typedLine()] },
+      openRows: [openRow()],
+      unlinks: { data: null, error: { message: 'connection reset' } },
+    })
+
+    const { result, log } = await runCorrected(db)
+
+    expect(result).toEqual({ linked: 0, suggested: 0 })
+    expect(log.error).toHaveBeenCalledTimes(1)
+    expect(rowWrites(db)).toEqual([])
   })
 
   it.each(['reversed', 'draft', 'cancelled'])('meets nothing for a verifikat that is %s', async (status) => {
