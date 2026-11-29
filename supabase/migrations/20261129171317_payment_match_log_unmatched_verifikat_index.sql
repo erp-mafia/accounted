@@ -12,11 +12,12 @@
 -- previous_state each rättelse read the whole log twice: an append-only table
 -- with seven years' retention.
 --
--- Two partial indexes over the 'unmatched' rows with no reason, a small part
--- of the log: a btree on the pointer and a jsonb_path_ops GIN for the
--- containment. Both queries name the indexes' predicate, so each is an index
--- read whatever the log's size. The code needs neither: before they exist the
--- same queries read the table.
+-- One partial index over the 'unmatched' rows with no reason, a small part
+-- of the log, keyed by the pointer: the pointer read is an index lookup, and
+-- the split read, whose predicate names the same slice, reads the slice
+-- instead of the log, so neither grows with the log's matches and
+-- suggestions.
+-- The code needs no index: before it exists the same queries read the table.
 --
 -- Built CONCURRENTLY so matching keeps writing to the log during the build;
 -- the CLI that applies migrations runs it outside the migration's
@@ -24,15 +25,10 @@
 -- first (on a normal run the drop finds nothing).
 --
 -- pg-test: tests/pg/payment-match-log-unmatched-index.pg.test.ts (the plans
--- of both reads use the indexes).
+-- of both reads use the index).
 
 DROP INDEX IF EXISTS public.payment_match_log_unmatched_entry_idx;
-DROP INDEX IF EXISTS public.payment_match_log_unmatched_entry_ids_idx;
 
 CREATE INDEX CONCURRENTLY payment_match_log_unmatched_entry_idx
   ON public.payment_match_log ((previous_state->>'journal_entry_id'))
-  WHERE action = 'unmatched' AND (previous_state->>'reason') IS NULL;
-
-CREATE INDEX CONCURRENTLY payment_match_log_unmatched_entry_ids_idx
-  ON public.payment_match_log USING gin (previous_state jsonb_path_ops)
   WHERE action = 'unmatched' AND (previous_state->>'reason') IS NULL;

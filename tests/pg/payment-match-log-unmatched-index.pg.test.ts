@@ -5,19 +5,19 @@
  * (20261129171317_payment_match_log_unmatched_verifikat_index).
  *
  * Both of its queries, as PostgREST runs them: an 'unmatched' row with no
- * reason naming the verifikat as the row's pointer, and one naming it among a
- * split row's journal_entry_ids. With sequential scans priced out, a plan
- * that can use the partial indexes does; the control, the same question
- * without the reason, cannot, so the assertion tells the two apart. And the
- * indexes answer what the table answers.
+ * reason naming the verifikat as the row's pointer (an index lookup), and one
+ * naming it among a split row's journal_entry_ids (a read of the index's
+ * slice). With sequential scans priced out, a plan that can use the partial
+ * index does; the control, the same question without the reason, cannot, so
+ * the assertion tells the two apart. And the index answers what the table
+ * answers.
  */
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { getPool } from './setup'
 import { insertTransaction, seedCompany } from './fixtures'
 
-const POINTER_INDEX = 'payment_match_log_unmatched_entry_idx'
-const SPLIT_INDEX = 'payment_match_log_unmatched_entry_ids_idx'
+const INDEX = 'payment_match_log_unmatched_entry_idx'
 
 /** The pointer read, as PostgREST runs .eq('previous_state->>journal_entry_id', id). */
 const BY_POINTER = `SELECT id FROM public.payment_match_log
@@ -62,7 +62,7 @@ async function indexesUsed(sql: string, params: unknown[]): Promise<string[]> {
 }
 
 describe('the koppla-bort history a rättelse asks', () => {
-  it('is read through the partial indexes, both ways, and answers what the table answers', { timeout: 60_000 }, async () => {
+  it('is read through the partial index, both ways, and answers what the table answers', { timeout: 60_000 }, async () => {
     const { userId, companyId } = await seedCompany()
     const tx = await insertTransaction({ companyId, userId, amount: -500, date: '2026-03-10' })
     const unlinkedByPointer = randomUUID()
@@ -89,15 +89,13 @@ describe('the koppla-bort history a rättelse asks', () => {
     }
     await getPool().query('ANALYZE public.payment_match_log')
 
-    // Both reads use their index.
-    expect(await indexesUsed(BY_POINTER, [unlinkedByPointer])).toContain(POINTER_INDEX)
-    expect(await indexesUsed(BY_SPLIT, [JSON.stringify({ journal_entry_ids: [unlinkedInSplit] })])).toContain(SPLIT_INDEX)
+    // Both reads use the index.
+    expect(await indexesUsed(BY_POINTER, [unlinkedByPointer])).toContain(INDEX)
+    expect(await indexesUsed(BY_SPLIT, [JSON.stringify({ journal_entry_ids: [unlinkedInSplit] })])).toContain(INDEX)
     // The control cannot: the assertion above tells an index read from a table read.
-    const control = await indexesUsed(WITHOUT_REASON, [unlinkedByPointer])
-    expect(control).not.toContain(POINTER_INDEX)
-    expect(control).not.toContain(SPLIT_INDEX)
+    expect(await indexesUsed(WITHOUT_REASON, [unlinkedByPointer])).not.toContain(INDEX)
 
-    // And they answer what the table answers.
+    // And it answers what the table answers.
     const found = async (sql: string, param: unknown) => (await getPool().query(sql, [param])).rows.length > 0
     expect(await found(BY_POINTER, unlinkedByPointer)).toBe(true)
     expect(await found(BY_SPLIT, JSON.stringify({ journal_entry_ids: [unlinkedInSplit] }))).toBe(true)
