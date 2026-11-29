@@ -219,7 +219,7 @@ describe('a booked salary run\'s verifikat', () => {
   })
 })
 
-describe('the inline rättelse refusal of a booked salary run\'s verifikat (correct_entry_lines_inline)', () => {
+describe('the inline rättelse refusal of a booked salary run\'s verifikat (correct_entry_lines_inline, correct_entry_metadata)', () => {
   it('is the error correctEntry throws for it, naming the run the DETAIL carries', () => {
     const refusal = salaryRunOwnFlowRefusal({ hint: SALARY_RUN_OWN_FLOW_HINT, details: 'run-1' })
     expect(refusal).toBeInstanceOf(SalaryRunCorrectionOwnFlowError)
@@ -247,6 +247,25 @@ describe('the inline rättelse refusal of a booked salary run\'s verifikat (corr
     expect(newest).toBeDefined()
     expect(newest).toContain(`HINT = '${SALARY_RUN_OWN_FLOW_HINT}'`)
     expect(newest).toContain(`RAISE EXCEPTION '${getErrorEntry('SALARY_RUN_CORRECTION_OWN_FLOW')?.message_sv}'`)
+  })
+
+  it('is raised by the newest correct_entry_metadata for a date change only, with this HINT and the same sentence', () => {
+    const dir = resolve(__dirname, '../../../../../supabase/migrations')
+    const head = 'CREATE OR REPLACE FUNCTION public.correct_entry_metadata('
+    const sql = readdirSync(dir)
+      .filter((file) => file.endsWith('.sql'))
+      .sort()
+      .map((file) => readFileSync(resolve(dir, file), 'utf8'))
+      .filter((text) => text.includes(head))
+      .pop()
+    expect(sql).toBeDefined()
+    // The function alone: from its CREATE to the end of its body.
+    const start = sql!.indexOf(head)
+    const bodyStart = sql!.indexOf('AS $function$', start) + 'AS $function$'.length
+    const fn = sql!.slice(start, sql!.indexOf('$function$', bodyStart))
+    expect(fn).toContain("IF v_new_date <> v_entry.entry_date AND v_entry.source_type = 'salary_payment' THEN")
+    expect(fn).toContain(`HINT = '${SALARY_RUN_OWN_FLOW_HINT}'`)
+    expect(fn).toContain(`RAISE EXCEPTION '${getErrorEntry('SALARY_RUN_CORRECTION_OWN_FLOW')?.message_sv}'`)
   })
 })
 

@@ -2318,6 +2318,7 @@
     "inbox_address_copied": "Adressen är kopierad",
     "inbox_address_copy_failed": "Adressen kopierades inte. Markera den och kopiera manuellt: {address}",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
+    "tab_outstanding": "Att hantera",
     "tab_all": "Alla",
     "tab_registered": "Registrerade",
     "tab_approved": "Attesterade",
@@ -2327,6 +2328,8 @@
     "empty_title": "Inga fakturor",
     "empty_description_all": "Registrera leverantörsfakturor för att hålla koll på inköp och betalningar.",
     "empty_description_category": "Inga fakturor i denna kategori.",
+    "empty_outstanding_title": "Inga fakturor att hantera.",
+    "empty_outstanding_other_years": "{count, plural, one {# faktura att hantera har fakturadatum utanför det valda räkenskapsåret.} other {# fakturor att hantera har fakturadatum utanför det valda räkenskapsåret.}}",
     "th_supplier": "Leverantör",
     "th_invoice_number": "Fakturanr",
     "number_missing": "Saknas",
@@ -2377,7 +2380,10 @@
     "bank_entered_label": "I banken",
     "bank_entered_aria": "Markera som inlagd i banken",
     "bank_entered_failed_title": "Kunde inte spara markeringen",
-    "no_search_results_description": "Inga leverantörsfakturor matchar \"{term}\"."
+    "no_search_results_description": "Inga leverantörsfakturor matchar \"{term}\".",
+    "search_hidden_hits_settled": "{count, plural, one {# träff bland betalda, krediterade och makulerade.} other {# träffar bland betalda, krediterade och makulerade.}}",
+    "search_hidden_hits": "{count, plural, one {# träff bland övriga fakturor.} other {# träffar bland övriga fakturor.}}",
+    "show_all": "Visa alla"
   },
   "supplier_payment_files": {
     "excluded_reason_payee_unconfirmed": "fakturan anger nya bankuppgifter som ingen har godkänt (granska dem under Att göra)",

@@ -8,7 +8,48 @@ import {
 import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
 import { isBankMovementEntry } from '@/lib/transactions/bank-link'
 import { describeCashAccountSiblings, normalizeIban, shouldRepointToSibling } from '@/lib/cash-accounts/service'
+import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
+import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
+import { fxDeviationTooLarge } from '@/lib/bookkeeping/fx-settlement'
+import { createLogger } from '@/lib/logger'
+import { daysBetweenIso } from '@/lib/dates/iso'
+import type { GLLineForMatching } from '@/lib/reconciliation/bank-reconciliation'
 import type { Transaction } from '@/types'
+
+const log = createLogger('reconciliation.unmatched-entries')
+
+/**
+ * The candidates with their lines' own currency and amount in it, read on the
+ * ledgers the candidates sit on. The candidate RPC projects neither, so on a
+ * foreign account no line could be expressed in the account's currency. A
+ * failed read leaves the lines as they are: they are then listed unscored, as
+ * lines in kronor.
+ */
+async function withLineCurrency(
+  supabase: Parameters<typeof fetchLinesByEntryIds>[0],
+  lines: GLLineForMatching[],
+  ledgers: string[],
+): Promise<GLLineForMatching[]> {
+  let stated: Array<{ id: string; currency: string | null; amount_in_currency: number | string | null }>
+  try {
+    stated = await fetchLinesByEntryIds(
+      supabase,
+      [...new Set(lines.map((line) => line.journal_entry_id))],
+      'id, currency, amount_in_currency',
+      (query) => query.in('account_number', ledgers),
+    )
+  } catch (err) {
+    log.warn('candidate lines listed in kronor: their currency could not be read', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return lines
+  }
+  const byId = new Map(stated.map((line) => [line.id, line]))
+  return lines.map((line) => {
+    const own = byId.get(line.line_id)
+    return own ? { ...line, currency: own.currency, amount_in_currency: own.amount_in_currency } : line
+  })
+}
 
 export const GET = withRouteContext(
   'reconciliation.bank.unmatched_entries',
@@ -65,6 +106,8 @@ export const GET = withRouteContext(
     )
 
     if (transactionId) {
+      // The ledgers the candidates sit on: the account's, and its siblings' below.
+      const ledgers = [accountNumber]
       // The "Matcha mot befintlig verifikation" dialog resolves the account
       // from the TRANSACTION's own cash_accounts row. When that row is an
       // orphan of a broken reconnect (issue #1643 problem 1), the verifikat
@@ -107,13 +150,14 @@ export const GET = withRouteContext(
             }
           }
           lines = merged
+          ledgers.push(...siblingLedgers)
         }
       }
       // company-scoped fetch (defense-in-depth). A malformed/foreign id yields no
       // row → we fall through to the unranked list rather than erroring.
       const { data: tx } = await supabase
         .from('transactions')
-        .select('id, amount, date, currency, reference')
+        .select('id, amount, date, currency, reference, amount_sek, exchange_rate')
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -143,22 +187,28 @@ export const GET = withRouteContext(
         })
       }
 
-      // Withhold any candidate that cannot be expressed in the account's
+      // Rank only a candidate that can be expressed in the account's
       // currency. journal_entry_lines.debit_amount / credit_amount are ALWAYS
       // SEK; `currency` on the line labels the underlying DOCUMENT and
       // amount_in_currency carries the foreign figure (see ledgerLineAmountIn).
-      // On a SEK account this filter is a no-op: ledgerLineAmountIn never
-      // returns null there, so SEK-only companies see exactly the list they
-      // always did. On a foreign account it currently drops EVERY candidate,
-      // because get_account_gl_lines_for_matching projects neither currency nor
-      // amount_in_currency (verified against prod), so no row carries a rate to
-      // convert with. Ranking them anyway would offer a 1 150 SEK ledger leg as
-      // the settlement for a 1 150 EUR bank line. Written per-line rather than
-      // as an `accountCurrency !== 'SEK'` short-circuit so that ranking resumes
-      // by itself the day the RPC projects those two columns.
-      const rankable = lines.filter((line) => ledgerLineAmountIn(line, accountCurrency) !== null)
+      // On a SEK account every line can: ledgerLineAmountIn never returns null
+      // there, so SEK-only companies see exactly the list they always did.
+      // get_account_gl_lines_for_matching projects neither currency nor
+      // amount_in_currency, so on a foreign account the lines' own are read
+      // first. Ranking a line in kronor only would offer a 1 150 SEK ledger
+      // leg as the settlement for a 1 150 EUR bank line, so such a line is
+      // not ranked (see below).
+      if (!isKronorCurrency(accountCurrency)) {
+        lines = await withLineCurrency(supabase, lines, ledgers)
+      }
+      const rankable: GLLineForMatching[] = []
+      const kronorOnly: GLLineForMatching[] = []
+      for (const line of lines) {
+        ;(ledgerLineAmountIn(line, accountCurrency) === null ? kronorOnly : rankable).push(line)
+      }
 
       const txDate = tx.date as string
+      const daysFrom = (date: string) => Math.abs(daysBetweenIso(txDate, date))
       const ranked = rankable
         .map((line) => {
           // Score each line in isolation; confidence 0 means "no auto-match
@@ -167,18 +217,32 @@ export const GET = withRouteContext(
           const match = tryReconcileTransaction(tx as unknown as Transaction, [line], accountCurrency)
           return { ...line, confidence: match?.confidence ?? 0 }
         })
-        .sort((a, b) => {
-          if (b.confidence !== a.confidence) return b.confidence - a.confidence
-          const da = Math.abs(new Date(a.entry_date).getTime() - new Date(txDate).getTime())
-          const db = Math.abs(new Date(b.entry_date).getTime() - new Date(txDate).getTime())
-          return da - db
-        })
+        .sort((a, b) => b.confidence - a.confidence || daysFrom(a.entry_date) - daysFrom(b.entry_date))
 
-      // Say so when candidates were withheld, instead of letting an empty list
-      // read as "this account has no unmatched verifikationer in the period".
-      if (rankable.length !== lines.length) {
+      // A verifikat booked in kronor only on the account (an own transfer
+      // booked from the SEK row) cannot be scored against the row, but it can
+      // be the verifikat the row belongs to, and linking it is how its line
+      // gets the row's amount in the currency. Listed after the scored ones,
+      // with no score, so the dialog never picks it by itself: the ones whose
+      // kronor are the row's at another rate and in its direction first
+      // (fxDeviationTooLarge), then the nearest date. The reason says why
+      // they carry no score.
+      if (kronorOnly.length > 0) {
+        const rowKronor = resolveSekAmountOrNull(
+          Number(tx.amount),
+          tx.amount_sek as number | null,
+          txCurrency,
+          tx.exchange_rate as number | null,
+        )
+        // Signed: a line the other way is too far by the limit's own measure.
+        const near = (line: GLLineForMatching) =>
+          rowKronor !== null && !fxDeviationTooLarge(rowKronor, ledgerLineAmountIn(line, 'SEK') ?? 0)
+        const listed = kronorOnly
+          .map((line) => ({ line, near: near(line), days: daysFrom(line.entry_date) }))
+          .sort((a, b) => Number(b.near) - Number(a.near) || a.days - b.days)
+          .map(({ line }) => line)
         return NextResponse.json({
-          data: ranked,
+          data: [...ranked, ...listed],
           not_rankable_reason: 'gl_lines_missing_currency_amount',
         })
       }

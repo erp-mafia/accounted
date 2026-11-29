@@ -13,6 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
 import { fetchEntryLines, type FetchEntryLinesOptions } from '@/lib/bookkeeping/entry-lines'
 import { ledgerCoverage, ledgerCoveredThrough } from '../ledger-coverage'
+import { fakeLedger, type FakeVoucher } from './settlement-ledger.fake'
 
 const supabase = {} as SupabaseClient
 
@@ -63,6 +64,7 @@ describe('ledgerCoveredThrough', () => {
       ['eq', ['company_id', 'company-1']],
       ['eq', ['status', 'posted']],
       ['eq', ['source_type', 'manual']],
+      ['eq', ['bank_booking_context', '[]']],
       ['gte', ['entry_date', '2026-10-17']],
     ])
     expect(recordFilters(options.filterLines!)).toEqual([['in', ['account_number', ['1686']]]])
@@ -133,5 +135,42 @@ describe('ledgerCoverage', () => {
   it('is null when nothing from the day on is booked outside the feed', async () => {
     vi.mocked(fetchMigrationCoverageEnd).mockResolvedValueOnce('2026-09-04')
     expect(await ledgerCoverage(supabase, 'company-1', ['1686'], '2026-10-17')).toBeNull()
+  })
+})
+
+// A samlingsverifikat bulk book makes over feed rows is source_type 'manual'
+// too, but it books the rows its bank_booking_context names: counted, it
+// refused every feed row of its own day or an earlier day booked after it.
+describe('a samlingsverifikat made by bulk book', () => {
+  const bulkBooked = (id: string, day: string, n: number): FakeVoucher => ({
+    id,
+    entry_date: day,
+    voucher_number: n,
+    bank_booking_context: [{ transaction_id: `${id}-row`, settlement_account: '1686' }],
+  })
+
+  it('is not hand-entered coverage of its day', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(fakeLedger([bulkBooked('je-bulk', '2026-11-16', 41)]))
+    expect(await ledgerCoverage(supabase, 'company-1', ['1686'], '2026-11-01')).toBeNull()
+  })
+
+  it('leaves a hand-entered voucher on the account to set the day', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(
+      fakeLedger([
+        { id: 'je-hand', entry_date: '2026-11-02', voucher_number: 30 },
+        bulkBooked('je-bulk-1', '2026-11-16', 41),
+        bulkBooked('je-bulk-2', '2026-11-28', 53),
+      ]),
+    )
+    expect(await ledgerCoverage(supabase, 'company-1', ['1686'], '2026-11-01')).toEqual({
+      through: '2026-11-02',
+      source: 'manual_voucher',
+      voucher: { journal_entry_id: 'je-hand', voucher_label: 'A30' },
+    })
+  })
+
+  it('does not floor a backfill: its rows came from the feed, which knows them', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(fakeLedger([bulkBooked('je-bulk', '2026-11-16', 41)]))
+    expect(await ledgerCoveredThrough(supabase, 'company-1', ['1686'], '2026-10-01')).toBeNull()
   })
 })
