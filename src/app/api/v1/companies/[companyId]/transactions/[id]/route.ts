@@ -12,7 +12,11 @@ import { v1ErrorResponse, v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { v1OperationHandler } from '@/lib/operations/v1'
 import { transactionsDelete, transactionsUpdate } from '@/lib/operations/transactions'
 import { readTransactionParts } from '@/lib/transactions/parts-read'
-import { TRANSACTION_DETAIL_COLUMNS } from '@/lib/transactions/detail-columns'
+import {
+  TRANSACTION_DETAIL_COLUMNS,
+  TRANSACTION_DETAIL_COLUMNS_BEFORE_MANAGED_PAYMENTS,
+} from '@/lib/transactions/detail-columns'
+import { readWithManagedPayments } from '@/lib/transactions/managed-payments'
 
 const TransactionPartSuggestedInvoice = z.object({
   kind: z.enum(['customer_invoice', 'supplier_invoice']),
@@ -54,6 +58,7 @@ const TransactionDetail = z.object({
   counterparty_org_number: z.string().nullable().optional().describe('The counterparty\'s organisationsnummer, digits only, when the bank\'s enrichment names it.'),
   billing_country: z.string().nullable().optional().describe('A Stripe sale: the country of the buyer\'s billing address (ISO 3166-1 alpha-2), as Stripe states it. Kept apart from card_country: they can differ.'),
   card_country: z.string().nullable().optional().describe('A Stripe sale: the country of the buyer\'s card (ISO 3166-1 alpha-2), as Stripe states it. Kept apart from billing_country: they can differ.'),
+  stripe_managed_payments: z.boolean().optional().describe('A row of a sale Stripe made as the seller to the end customer (Stripe Managed Payments): the sale, Stripe\'s fee, the tax Stripe withheld and pays on itself, or a refund of the sale. Stripe has handled the end customer\'s VAT, so billing_country and card_country do not decide the VAT of such a row.'),
   instructed_amount: z.number().nullable().optional().describe('The amount in the currency the payment was made in, when that differs from the account currency (a card purchase abroad).'),
   instructed_currency: z.string().nullable().optional().describe('The currency of instructed_amount.'),
   balance_after: z.number().nullable().optional().describe('The account balance after this transaction as the bank reports it; null for personal accounts and feeds that send none.'),
@@ -133,12 +138,14 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       })
     }
 
-    const { data, error } = await ctx.supabase
-      .from('transactions')
-      .select(TRANSACTION_DETAIL_COLUMNS)
-      .eq('company_id', ctx.companyId!)
-      .eq('id', idParse.data)
-      .maybeSingle()
+    const { data, error } = await readWithManagedPayments((withManagedPayments) =>
+      ctx.supabase
+        .from('transactions')
+        .select(withManagedPayments ? TRANSACTION_DETAIL_COLUMNS : TRANSACTION_DETAIL_COLUMNS_BEFORE_MANAGED_PAYMENTS)
+        .eq('company_id', ctx.companyId!)
+        .eq('id', idParse.data)
+        .maybeSingle(),
+    )
 
     if (error) return v1ErrorResponse(error, ctx.log, { requestId: ctx.requestId })
     if (!data) {
