@@ -19000,7 +19000,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_supplier_invoice_from_inbox',
     keywords: ['leverantörsfaktura', 'inkorg', 'underlag'],
     title: 'Create Supplier Invoice from Inbox',
-    description: "Stage an OCR'd inbox item as a supplier invoice: resolves supplier, builds lines from extracted_data, applies VAT, FX and dimension tags, attaches the document. Unresolved supplier, an unaccounted line or a credit note → staged:false + next. preview.payment_reference_reused: its OCR is on another invoice of the supplier.",
+    description: "Stage an OCR'd inbox item as a supplier invoice: supplier, lines from extracted_data, VAT, FX, dimensions, document. Unresolved supplier, a line without account or a credit note → staged:false + next. preview.payment_reference_reused: another invoice of the supplier has its OCR.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
