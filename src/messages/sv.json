@@ -221,6 +221,8 @@
     "v3_favorites": "Favoriter",
     "v3_favorite_add": "Lägg till i favoriter",
     "v3_favorite_remove": "Ta bort från favoriter",
+    "v3_menu_hide": "Dölj menyn",
+    "v3_menu_show": "Visa menyn",
     "v3_favorites_full": "Du kan ha högst {max} favoriter",
     "v3_favorites_save_failed": "Kunde inte spara favoriten"
   },
