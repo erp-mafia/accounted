@@ -221,6 +221,8 @@
     "v3_favorites": "Favourites",
     "v3_favorite_add": "Add to favourites",
     "v3_favorite_remove": "Remove from favourites",
+    "v3_menu_hide": "Hide the menu",
+    "v3_menu_show": "Show the menu",
     "v3_favorites_full": "You can have at most {max} favourites",
     "v3_favorites_save_failed": "Could not save the favourite"
   },
