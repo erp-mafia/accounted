@@ -14,5 +14,5 @@ import { createTaskRules } from '@/lib/byra/tasks/write'
 export const POST = byraTaskRoute('byra.tasks.rules.create', async (request, ctx) => {
   const validation = await validateBody(request, TaskRuleCreateSchema)
   if (!validation.success) return validation.response
-  return taskWriteResponse(await createTaskRules(ctx.supabase, ctx.teamId, validation.data), ctx, 201)
+  return taskWriteResponse(await createTaskRules(ctx.supabase, ctx.scope, validation.data), ctx, 201)
 })

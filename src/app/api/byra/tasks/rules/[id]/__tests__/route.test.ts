@@ -148,6 +148,7 @@ describe('PATCH /api/byra/tasks/rules/:id', () => {
         p_cadence: 'weekly',
         p_weekday: 2,
         p_month_day: null,
+        p_created_by: OWNER,
       },
     ])
     expect(session.findCall('byra_task_rules', 'update')).toBeUndefined()

@@ -308,7 +308,7 @@ exports[`GET /api/v1/companies/:companyId/capabilities for each representative c
       "reasons": [],
       "resolution": null,
       "status": "active",
-      "summary": "Tools for accounting firms working across client companies: the client portfolio and cross-company reads.",
+      "summary": "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     },
   ],
 }
@@ -613,7 +613,7 @@ exports[`GET /api/v1/companies/:companyId/capabilities for each representative c
       "reasons": [],
       "resolution": null,
       "status": "active",
-      "summary": "Tools for accounting firms working across client companies: the client portfolio and cross-company reads.",
+      "summary": "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     },
   ],
 }
@@ -918,7 +918,7 @@ exports[`GET /api/v1/companies/:companyId/capabilities for each representative c
       "reasons": [],
       "resolution": null,
       "status": "active",
-      "summary": "Tools for accounting firms working across client companies: the client portfolio and cross-company reads.",
+      "summary": "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     },
   ],
 }
@@ -1225,7 +1225,7 @@ exports[`GET /api/v1/companies/:companyId/capabilities for each representative c
       "reasons": [],
       "resolution": null,
       "status": "active",
-      "summary": "Tools for accounting firms working across client companies: the client portfolio and cross-company reads.",
+      "summary": "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     },
   ],
 }
@@ -1540,7 +1540,7 @@ exports[`GET /api/v1/companies/:companyId/capabilities for each representative c
       "reasons": [],
       "resolution": null,
       "status": "active",
-      "summary": "Tools for accounting firms working across client companies: the client portfolio and cross-company reads.",
+      "summary": "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     },
   ],
 }
@@ -1847,7 +1847,7 @@ exports[`GET /api/v1/companies/:companyId/capabilities for each representative c
       "reasons": [],
       "resolution": null,
       "status": "active",
-      "summary": "Tools for accounting firms working across client companies: the client portfolio and cross-company reads.",
+      "summary": "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     },
   ],
 }

@@ -16,7 +16,7 @@ import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { createLogger, type Logger } from '@/lib/logger'
-import type { TaskWriteResult } from './write'
+import type { TaskWriteResult, TaskWriteScope } from './write'
 
 export interface ByraTaskRouteContext {
   requestId: string
@@ -24,6 +24,8 @@ export interface ByraTaskRouteContext {
   user: User
   supabase: SupabaseClient
   teamId: string
+  /** The scope of the writes: the caller's byrå team, written on their own session. */
+  scope: TaskWriteScope
 }
 
 type Handler<P> = (request: Request, ctx: ByraTaskRouteContext, params: P) => Promise<Response>
@@ -49,7 +51,8 @@ export function byraTaskRoute<P extends { params: Promise<object> } = StaticPara
           messageEn: "Tasks are for an accounting firm's team.",
         })
       }
-      return await handler(request, { requestId, log, user: auth.user, supabase: auth.supabase, teamId: membership.teamId }, params)
+      const scope: TaskWriteScope = { teamId: membership.teamId, userId: auth.user.id }
+      return await handler(request, { requestId, log, user: auth.user, supabase: auth.supabase, teamId: membership.teamId, scope }, params)
     } catch (error) {
       // The code shipped before its migration: the tables are not there yet.
       if (isMissingTableError(error as { code?: string })) {
@@ -67,7 +70,7 @@ export function byraTaskRoute<P extends { params: Promise<object> } = StaticPara
 
 /** A write's answer: its data with `status`, or the refusal in the error envelope. */
 export function taskWriteResponse<T>(result: TaskWriteResult<T>, ctx: ByraTaskRouteContext, status = 200): Response {
-  if (result.ok) return NextResponse.json({ data: result.data }, { status })
+  if (result.ok) return NextResponse.json({ data: result.dryRun ? result.preview : result.data }, { status })
   return errorResponseFromCode(result.code, ctx.log, {
     requestId: ctx.requestId,
     messageSv: result.messageSv,

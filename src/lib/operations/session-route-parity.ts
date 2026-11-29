@@ -163,12 +163,13 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/clients/:companyId/client-number': gap('P3', "the byrå's own customer number for a client; read on GET /api/v1/portfolio/overview and gnubok_client_overview (client_number), not writable there yet"),
   'POST /api/byra/brand/logo': gap('P3', 'byrå brand logo'),
   'DELETE /api/byra/brand/logo': gap('P3', 'byrå brand logo'),
-  // The byrå's recurring tasks per client (#4152): dashboard first, the MCP tools and v1 routes are #4166.
-  'POST /api/byra/tasks/rules': gap('P2', 'byrå recurring tasks: create a rule for one client or several'),
-  'PATCH /api/byra/tasks/rules/:id': gap('P2', "byrå recurring tasks: change a rule's title, note, owner or schedule"),
-  'DELETE /api/byra/tasks/rules/:id': gap('P2', 'byrå recurring tasks: remove a rule (it ends today)'),
-  'PUT /api/byra/tasks/rules/:id/done/:date': gap('P2', 'byrå recurring tasks: tick a day done'),
-  'DELETE /api/byra/tasks/rules/:id/done/:date': gap('P2', 'byrå recurring tasks: take a tick back'),
+  // The byrå's recurring tasks per client (#4152, the machine doors #4166): the writes per client
+  // company; the week across the clients is GET /api/v1/byra/tasks and gnubok_list_byra_tasks.
+  'POST /api/byra/tasks/rules': covered([`POST ${V}/byra-tasks`, 'gnubok_create_byra_task'], 'one client per call; the dashboard takes several at once'),
+  'PATCH /api/byra/tasks/rules/:id': covered([`PATCH ${V}/byra-tasks/:id`, 'gnubok_update_byra_task']),
+  'DELETE /api/byra/tasks/rules/:id': covered([`DELETE ${V}/byra-tasks/:id`, 'gnubok_remove_byra_task']),
+  'PUT /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task']),
+  'DELETE /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task'], 'is_completed false'),
 
   // ── Settings ───────────────────────────────────────────────────────
   'PUT /api/settings': covered(
@@ -1207,5 +1208,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 161 -> 166 (2026-11-29, #4152): the byrå's recurring tasks (create, change
  * and remove a rule, tick and untick a day), new and dashboard first; the MCP
  * tools and v1 routes are #4166.
+ * 166 -> 161 (2026-11-29, #4166): those five, through the direct
+ * gnubok_*_byra_task tools and /api/v1/companies/:companyId/byra-tasks.
  */
-export const GAP_CEILING = 166
+export const GAP_CEILING = 161
