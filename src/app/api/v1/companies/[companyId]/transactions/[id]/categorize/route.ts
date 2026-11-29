@@ -40,6 +40,8 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CategorizeTransactionSchema } from '@/lib/api/schemas'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { categorizeTransaction } from '@/lib/transactions/categorize-core'
+import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
+import { filedVatResponseWarning } from '@/lib/api/v1/response'
 import { stageBlockedCategorization } from '@/lib/booking-review/stage-categorization'
 import { addHandles, STAGED_PENDING_OPERATION_HANDLES } from '@/lib/api/v1/handles'
 import { toPendingOperationView } from '@/lib/pending-operations/view'
@@ -79,6 +81,7 @@ registerEndpoint({
     'vat_treatment reverse_charge without reverse_charge_kind takes the box (20, 21 or 22) from the seller country on the row\'s underlag and the category; when they cannot tell it, 400 TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN (details.reason): send reverse_charge_kind. Never ruta 21 by default.',
     'A template_id or counterparty_template_id books its own reverse-charge box (its basis pair\'s, or the one its cost account reports itself): a reverse_charge_kind it does not book, or one beside a template that books no reverse-charge purchase, is refused with 400 VALIDATION_ERROR (details.field reverse_charge_kind, details.template_boxes). Send its box or none, or book by category.',
     'A booking one of the company\'s blocks (booking review rules, Bokföringsregler > Spärrar in the app) matches is never booked from a key: it is staged for a person and answered 202 with the pending operation (staged_because BOOKING_REVIEW_REQUIRED). Approving it is web-only. With template_id or counterparty_template_id it cannot be staged and is refused with 409 BOOKING_REVIEW_REQUIRED.',
+    'A row dated in a momsperiod whose declaration is already filed is still booked: filing locks nothing. When the booking moves a ruta of that period, the answer (and the dry run) carries meta.warnings VAT_PERIOD_ALREADY_FILED with details.filed_periods (each period, the day it was filed and the rutor that move): tell the user the filed declaration may need a correction. Never a refusal.',
   ],
   example: {
     request: { is_business: true, category: 'expense_office' },
@@ -120,11 +123,23 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     if (!parsed.success) return v1ValidationError(ctx, parsed.error)
 
     const txLog = ctx.log.child({ transactionId: txId })
+    const coreOptions = {
+      onBooked: 'update_flags' as const,
+      forceVia: 'api_force' as const,
+      reverseChargeBoxParam: 'reverse_charge_kind' as const,
+    }
+    // A booking that changes the underlag for a momsdeklaration already filed:
+    // the dashboard asks the person (lib/transactions/filed-vat-categorize.ts);
+    // a key has nobody to ask, so the answer says it in meta.warnings, never
+    // a refusal. Asked before the booking: its dry run reads the row unbooked.
+    // A private marking carries no moms and is never asked.
+    const filedVat = parsed.data.is_business
+      ? await filedPeriodCategorizeWarning(ctx.supabase, ctx.userId, ctx.companyId!, txId, parsed.data, { ...coreOptions, log: txLog })
+      : null
+    const warnings = filedVat ? [filedVatResponseWarning(filedVat)] : undefined
     const outcome = await categorizeTransaction(ctx.supabase, ctx.userId, ctx.companyId!, txId, parsed.data, {
+      ...coreOptions,
       dryRun: ctx.dryRun,
-      onBooked: 'update_flags',
-      forceVia: 'api_force',
-      reverseChargeBoxParam: 'reverse_charge_kind',
       log: ctx.log,
     })
 
@@ -185,7 +200,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           would_create_journal_entry: preview.would_create_journal_entry,
           already_had_journal_entry: preview.already_had_journal_entry,
         },
-        { requestId: ctx.requestId, log: ctx.log },
+        { requestId: ctx.requestId, log: ctx.log, warnings },
       )
     }
 
@@ -199,7 +214,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         category: booked.category,
         ...(booked.already_had_journal_entry ? { already_had_journal_entry: true } : {}),
       },
-      { requestId: ctx.requestId },
+      { requestId: ctx.requestId, ...(warnings && booked.journal_entry_created ? { warnings } : {}) },
     )
   },
   { requireIdempotencyKey: true },

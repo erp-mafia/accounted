@@ -678,6 +678,7 @@ import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
 import { stagedFiledVatNote } from '@/lib/pending-operations/filed-vat-note'
+import { withStagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
@@ -2694,19 +2695,16 @@ async function stagePendingOperation(
   // said to the stager and the approver like any other advisory
   // (lib/pending-operations/filed-vat-note.ts).
   const filedVatNote = await stagedFiledVatNote(
-    supabase,
-    companyId,
+    { supabase, companyId, userId, log },
     { operation_type: operationType, params, preview_data: previewData },
-    log,
   )
-  const complianceNote = [options.complianceNote, filedVatNote].filter((note): note is string => !!note).join(' ')
 
   // Fold the advisory compliance note into the preview so the agent response
   // and the persisted preview_data (rendered by the /pending approval card)
   // carry the same warning.
-  if (complianceNote) {
-    previewData = { ...previewData, compliance_warning: complianceNote }
-  }
+  const advised = withStagedAdvisories(previewData, options.complianceNote, filedVatNote)
+  const complianceNote = advised.complianceNote
+  previewData = advised.preview
 
   // params-aware: create/update_recurring_schedule escalate to 'high' when
   // params.auto_send === true (standing outbound email with no per-send

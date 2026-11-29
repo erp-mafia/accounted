@@ -2047,6 +2047,13 @@ export interface BulkBookInboxResult {
 export interface BulkBookInboxFiledVatQuestion {
   /** The person has read the warning and books anyway. */
   confirmed: boolean
+  /**
+   * Nothing is booked: every item is prepared and asked, and the ones whose
+   * booking would change the underlag for a filed declaration come back
+   * skipped with the warning. What the staged proposal of the same booking
+   * tells its approver (lib/pending-operations/filed-vat-note.ts).
+   */
+  askOnly?: boolean
   ask: (
     transactionId: string,
     booking: CategorizeInput,
@@ -2221,10 +2228,11 @@ export async function bulkBookMatchedInboxItems(
         categorizeInputFromStaged(booking),
         matchedTransactionOptions(booking, exclude),
       )
-      if (filedVat && !options.filedVat.confirmed) {
+      if (filedVat && (!options.filedVat.confirmed || options.filedVat.askOnly)) {
         skipped.push({ item_id: itemId, reason: 'filed_vat_period', detail: filedVat.message_sv, warning: filedVat })
         continue
       }
+      if (options.filedVat.askOnly) continue
     }
 
     // The model's reading of the underlag, taken before the booking.

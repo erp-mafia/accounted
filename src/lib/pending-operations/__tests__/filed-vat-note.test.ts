@@ -21,10 +21,46 @@ vi.mock('@/lib/vat/voucher-filed-period-warning', async (importOriginal) => ({
   describeFiledPeriods: (await importOriginal<typeof import('@/lib/vat/voucher-filed-period-warning')>()).describeFiledPeriods,
   filedPeriodVoucherWarning: leaf.filedPeriodVoucherWarning,
 }))
+// What the approval builds at the click, each with its own tests: the
+// supplier invoice's dry run (approval-verifikat.test.ts), the invoice's
+// verifikat (invoice-entries), the bulk booking's preparation and question
+// (categorize-core.bulk.test.ts, filed-vat-categorize.test.ts).
+const built = vi.hoisted(() => ({
+  approvalVerifikat: vi.fn(),
+  buildInvoiceJournalEntryInput: vi.fn(),
+  bulkBookMatchedInboxItems: vi.fn(),
+  filedPeriodCategorizeWarning: vi.fn(),
+}))
+vi.mock('../approval-verifikat', () => ({ approvalVerifikat: built.approvalVerifikat }))
+vi.mock('@/lib/bookkeeping/invoice-entries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/invoice-entries')>()),
+  buildInvoiceJournalEntryInput: built.buildInvoiceJournalEntryInput,
+}))
+vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/entity-type')>()),
+  resolveCompanyEntityType: async () => 'aktiebolag',
+}))
+vi.mock('@/lib/transactions/categorize-core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/categorize-core')>()),
+  bulkBookMatchedInboxItems: built.bulkBookMatchedInboxItems,
+}))
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({ filedPeriodCategorizeWarning: built.filedPeriodCategorizeWarning }))
 
+import type { Logger } from '@/lib/logger'
+import { createTableMockSupabase } from '@/tests/helpers'
 import { stagedFiledVatNote } from '../filed-vat-note'
 
 const log = { warn: vi.fn() }
+
+/** The staged note's text, as compliance_warning carries it. */
+async function stagedNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  op: Parameters<typeof stagedFiledVatNote>[1],
+  logger: { warn: unknown },
+): Promise<string | null> {
+  return (await stagedFiledVatNote({ supabase, companyId, userId: 'u-1', log: logger as unknown as Logger }, op))?.text ?? null
+}
 const Q2 = { tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-17' }
 const Q3 = { tax_period: '2026-Q3', period_start: '2026-07-01', period_end: '2026-09-30', filed_on: '2026-11-11' }
 const warningFor = (periods: unknown[]) => ({
@@ -68,7 +104,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
   it('a bank row: the lines of the preview on the row\'s own date, with nothing read', async () => {
     const { client, read } = db()
 
-    await stagedFiledVatNote(
+    await stagedNote(
       client,
       'c-1',
       { operation_type: 'categorize_transaction', params: { transaction_id: 't-1' }, preview_data: { date: '2026-09-27', lines: purchase } },
@@ -83,7 +119,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     const { client, read } = db()
     leaf.filedPeriodVoucherWarning.mockResolvedValue(warningFor([{ ...Q3, rutor_change: { ruta48: 100 } }]))
 
-    const note = await stagedFiledVatNote(
+    const note = await stagedNote(
       client,
       'c-1',
       {
@@ -111,7 +147,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
   it('rows linked to a verifikat already posted: nothing is posted, so nothing is asked', async () => {
     const { client } = db()
 
-    const note = await stagedFiledVatNote(
+    const note = await stagedNote(
       client,
       'c-1',
       {
@@ -129,7 +165,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
   it('a makulering: the storno\'s mirrored lines on the storno\'s date, as an ingående balans when the original is one', async () => {
     const { client, read } = db({ source_type: 'opening_balance', lines: purchase })
 
-    await stagedFiledVatNote(
+    await stagedNote(
       client,
       'c-1',
       {
@@ -156,7 +192,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     const { client } = db()
     const corrected = [{ ...purchase[0], account_number: '5410' }, purchase[1], purchase[2]]
 
-    await stagedFiledVatNote(
+    await stagedNote(
       client,
       'c-1',
       {
@@ -190,7 +226,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
       { account_number: '2641', debit_amount: 0, credit_amount: 1600 },
     ]
 
-    await stagedFiledVatNote(
+    await stagedNote(
       client,
       'c-1',
       {
@@ -225,7 +261,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     const added = [{ account_number: '6540', debit_amount: 200, credit_amount: 0 }, { account_number: '6540', debit_amount: 100, credit_amount: 0 }]
     const before = [kept, bank, struck[0]]
 
-    await stagedFiledVatNote(
+    await stagedNote(
       client,
       'c-1',
       {
@@ -255,7 +291,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     const { client } = db()
     filed.dates = new Set(['2026-09-30'])
 
-    await stagedFiledVatNote(
+    await stagedNote(
       client,
       'c-1',
       {
@@ -287,7 +323,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
       preview_data: { journal_entry_id: 'e-1', old_entry_date, new_entry_date },
     })
 
-    await stagedFiledVatNote(client, 'c-1', row('2026-10-05', '2026-09-30'), log)
+    await stagedNote(client, 'c-1', row('2026-10-05', '2026-09-30'), log)
     expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', {
       entry_date: '2026-09-30',
       lines: bare(purchase),
@@ -298,7 +334,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     // Only the text changes: nothing to ask, nothing read.
     read.mockClear()
     leaf.filedPeriodVoucherWarning.mockClear()
-    expect(await stagedFiledVatNote(client, 'c-1', row('2026-09-30', '2026-09-30'), log)).toBeNull()
+    expect(await stagedNote(client, 'c-1', row('2026-09-30', '2026-09-30'), log)).toBeNull()
     expect(read).not.toHaveBeenCalled()
     expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
   })
@@ -308,7 +344,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     filed.dates = new Set()
 
     expect(
-      await stagedFiledVatNote(
+      await stagedNote(
         client,
         'c-1',
         { operation_type: 'reverse_entry', params: { entry_id: 'e-1' }, preview_data: { reversal: { entry_date: '2026-10-20', lines: mirrored } } },
@@ -323,7 +359,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
     const { client } = db()
     for (const operation_type of ['create_voucher', 'create_invoice', 'update_bookkeeping_lock', 'submit_vat_declaration']) {
       expect(
-        await stagedFiledVatNote(client, 'c-1', { operation_type, params: { entry_date: '2026-09-27', lines: purchase }, preview_data: {} }, log),
+        await stagedNote(client, 'c-1', { operation_type, params: { entry_date: '2026-09-27', lines: purchase }, preview_data: {} }, log),
       ).toBeNull()
     }
     expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
@@ -340,7 +376,7 @@ describe('stagedFiledVatNote: what each judged type posts', () => {
       { operation_type: 'correct_entry', params: {}, preview_data: null },
       { operation_type: 'correct_entry_lines_inline', params: {}, preview_data: { entry_date: '2026-09-27', struck_lines: [], added_lines: [], resulting_lines: purchase } },
     ]
-    for (const row of rows) expect(await stagedFiledVatNote(client, 'c-1', row, log)).toBeNull()
+    for (const row of rows) expect(await stagedNote(client, 'c-1', row, log)).toBeNull()
     expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
   })
 })
@@ -351,7 +387,7 @@ describe('stagedFiledVatNote: the note', () => {
   it('names the filed period, its filing date and what approving means, in Swedish like the proposal', async () => {
     leaf.filedPeriodVoucherWarning.mockResolvedValue(warningFor([{ ...Q3, rutor_change: { ruta48: 100 } }]))
 
-    expect(await stagedFiledVatNote(db().client, 'c-1', row, log)).toBe(
+    expect(await stagedNote(db().client, 'c-1', row, log)).toBe(
       'Momsdeklarationen för 2026-Q3 är redan inlämnad (2026-11-11), och bokningen ändrar underlaget för den. ' +
         'Godkänns förslaget kan deklarationen behöva rättas.',
     )
@@ -366,7 +402,7 @@ describe('stagedFiledVatNote: the note', () => {
     )
     filed.dates = new Set(['2026-06-30', '2026-09-27'])
 
-    const note = await stagedFiledVatNote(
+    const note = await stagedNote(
       db().client,
       'c-1',
       {
@@ -384,13 +420,241 @@ describe('stagedFiledVatNote: the note', () => {
   })
 
   it('is no note when the approval changes the underlag for no filed declaration', async () => {
-    expect(await stagedFiledVatNote(db().client, 'c-1', row, log)).toBeNull()
+    expect(await stagedNote(db().client, 'c-1', row, log)).toBeNull()
   })
 
   it('is no note, and never an error, when the check cannot be made', async () => {
     leaf.filedPeriodVoucherWarning.mockRejectedValue(new Error('filing record unreadable'))
 
-    expect(await stagedFiledVatNote(db().client, 'c-1', row, log)).toBeNull()
+    expect(await stagedNote(db().client, 'c-1', row, log)).toBeNull()
     expect(log.warn).toHaveBeenCalledTimes(1)
+  })
+})
+
+/** A database that answers each table's reads with its rows, and records the tables read. */
+function tables(rows: Record<string, unknown>) {
+  const { supabase, tables: read } = createTableMockSupabase(
+    Object.fromEntries(Object.entries(rows).map(([table, data]) => [table, { data }])),
+  )
+  return { client: supabase as unknown as SupabaseClient, reads: read }
+}
+
+const q3Warning = (rutor: Record<string, number> = { ruta48: 100 }) => warningFor([{ ...Q3, rutor_change: rutor }])
+const ONE_Q3 = (what: string) =>
+  `Momsdeklarationen för 2026-Q3 är redan inlämnad (2026-11-11), och ${what} ändrar underlaget för den. ` +
+  'Godkänns förslaget kan deklarationen behöva rättas.'
+
+describe('stagedFiledVatNote: a verifikat the approval builds at the click', () => {
+  const invoiceParams = {
+    inbox_item_id: 'i-1',
+    supplier_id: 's-1',
+    invoice_date: '2026-09-27',
+    total: 500,
+    items: [{ account_number: '6540', line_total: 400, vat_rate: 0.25 }],
+  }
+
+  it('a supplier invoice from the inbox: the registration verifikat its approval would post, asked of the check', async () => {
+    const { client } = tables({})
+    built.approvalVerifikat.mockResolvedValue({
+      posts: 'verifikat',
+      verifikat: [{ entry_date: '2026-09-27', lines: purchase, total_debit: 500, total_credit: 500 }],
+    })
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())
+
+    const note = await stagedFiledVatNote(
+      { supabase: client, companyId: 'c-1', userId: 'u-1', log: log as unknown as Logger },
+      { operation_type: 'create_supplier_invoice_from_inbox', params: invoiceParams, preview_data: {} },
+    )
+
+    expect(built.approvalVerifikat).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'c-1', userId: 'u-1' }), invoiceParams)
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: bare(purchase) })
+    expect(note?.text).toBe(ONE_Q3('leverantörsfakturans verifikation'))
+    // The periods as data, for the rule that would book it without a person.
+    expect(note?.periods).toEqual([{ ...Q3, rutor_change: { ruta48: 100 } }])
+  })
+
+  it('a supplier invoice dated in no filed period: the dry run is never run', async () => {
+    filed.dates = new Set()
+
+    expect(await stagedNote(tables({}).client, 'c-1', { operation_type: 'create_supplier_invoice_from_inbox', params: invoiceParams, preview_data: {} }, log)).toBeNull()
+    expect(built.approvalVerifikat).not.toHaveBeenCalled()
+  })
+
+  it('a supplier invoice that posts nothing now (kontantmetoden, deferred booking) or registers a verifikat already posted: no note', async () => {
+    built.approvalVerifikat.mockResolvedValue({ posts: 'nothing' })
+    expect(await stagedNote(tables({}).client, 'c-1', { operation_type: 'create_supplier_invoice_from_inbox', params: invoiceParams, preview_data: {} }, log)).toBeNull()
+
+    built.approvalVerifikat.mockClear()
+    const registerBooked = { ...invoiceParams, mode: 'register_booked', journal_entry_id: 'e-1' }
+    expect(await stagedNote(tables({}).client, 'c-1', { operation_type: 'create_supplier_invoice_from_inbox', params: registerBooked, preview_data: {} }, log)).toBeNull()
+    expect(built.approvalVerifikat).not.toHaveBeenCalled()
+    expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
+  })
+
+  it('a draft sent or marked sent: the invoice\'s verifikat on its invoice date, built from the invoice as it stands', async () => {
+    const invoice = { id: 'inv-1', invoice_date: '2026-09-27', customer: { name: 'Kund AB' }, items: [] }
+    const sale = [
+      { account_number: '1510', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '2611', debit_amount: 0, credit_amount: 250 },
+    ]
+    built.buildInvoiceJournalEntryInput.mockResolvedValue({ entry_date: '2026-09-27', lines: sale })
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta05: 1000, ruta10: 250 }))
+
+    for (const operation_type of ['send_invoice', 'mark_invoice_sent']) {
+      const { client, reads } = tables({ invoices: invoice })
+      const note = await stagedNote(
+        client,
+        'c-1',
+        { operation_type, params: { invoice_id: 'inv-1' }, preview_data: { will_post_journal_entry: true } },
+        log,
+      )
+      expect(reads()).toEqual(['invoices'])
+      expect(built.buildInvoiceJournalEntryInput).toHaveBeenLastCalledWith(client, 'c-1', invoice, 'aktiebolag', 'Kund AB')
+      expect(leaf.filedPeriodVoucherWarning).toHaveBeenLastCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: sale })
+      expect(note).toBe(ONE_Q3('fakturans verifikation'))
+    }
+  })
+
+  it('a send that posts no verifikat (kontantmetoden, deferred booking, a quote) reads nothing', async () => {
+    const { client, reads } = tables({})
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'send_invoice', params: { invoice_id: 'inv-1' }, preview_data: { will_post_journal_entry: false } }, log)).toBeNull()
+    expect(reads()).toEqual([])
+  })
+
+  it('a draft whose invoice date lies in no filed period builds nothing', async () => {
+    const { client } = tables({ invoices: { id: 'inv-1', invoice_date: '2026-10-05', items: [] } })
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'send_invoice', params: { invoice_id: 'inv-1' }, preview_data: { will_post_journal_entry: true } }, log)).toBeNull()
+    expect(built.buildInvoiceJournalEntryInput).not.toHaveBeenCalled()
+  })
+
+  it('underlag booked in bulk: only the items whose row is dated in a filed period are prepared, asked only, and their warnings make the note', async () => {
+    const { client } = tables({
+      invoice_inbox_items: [
+        { id: 'i-1', matched_transaction_id: 't-1' },
+        { id: 'i-2', matched_transaction_id: 't-2' },
+        { id: 'i-3', matched_transaction_id: null },
+      ],
+      transactions: [
+        { id: 't-1', date: '2026-09-27' },
+        { id: 't-2', date: '2026-10-05' },
+      ],
+    })
+    const warning = q3Warning()
+    built.bulkBookMatchedInboxItems.mockResolvedValue({
+      booked: [],
+      skipped: [{ item_id: 'i-1', reason: 'filed_vat_period', detail: 'sv', warning }],
+    })
+    const params = { item_ids: ['00000000-0000-4000-8000-000000000001'], category: 'expense_software', vat_treatment: 'standard_25' }
+
+    const note = await stagedNote(client, 'c-1', { operation_type: 'bulk_book_inbox_items', params, preview_data: {} }, log)
+
+    expect(note).toBe(ONE_Q3('bokningarna'))
+    const [, userId, companyId, input, options] = built.bulkBookMatchedInboxItems.mock.calls[0]
+    expect([userId, companyId]).toEqual(['u-1', 'c-1'])
+    expect(input).toMatchObject({ category: 'expense_software', vat_treatment: 'standard_25', item_ids: ['i-1'] })
+    expect(options.filedVat).toMatchObject({ confirmed: false, askOnly: true })
+    // The question the dashboard's Bokför valda asks, about a booking.
+    await options.filedVat.ask('t-1', { category: 'expense_software' }, { onBooked: 'refuse' })
+    expect(built.filedPeriodCategorizeWarning).toHaveBeenCalledWith(
+      client, 'u-1', 'c-1', 't-1', { category: 'expense_software' }, expect.objectContaining({ onBooked: 'refuse', subject: 'booking' }),
+    )
+  })
+
+  it('underlag whose rows lie in no filed period: nothing is prepared', async () => {
+    const { client } = tables({
+      invoice_inbox_items: [{ id: 'i-2', matched_transaction_id: 't-2' }],
+      transactions: [{ id: 't-2', date: '2026-10-05' }],
+    })
+    const params = { item_ids: ['00000000-0000-4000-8000-000000000001'], category: 'expense_software' }
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'bulk_book_inbox_items', params, preview_data: {} }, log)).toBeNull()
+    expect(built.bulkBookMatchedInboxItems).not.toHaveBeenCalled()
+  })
+
+  it('a customer invoice created as a draft posts nothing at approval: not judged', async () => {
+    const { client, reads } = tables({})
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'create_invoice', params: { invoice_date: '2026-09-27' }, preview_data: {} }, log)).toBeNull()
+    expect(reads()).toEqual([])
+  })
+})
+
+describe('stagedFiledVatNote: verifikat a customer or supplier invoice proposal states', () => {
+  const sale = [
+    { account_number: '1930', debit_amount: 1250, credit_amount: 0, line_description: 'Betalning' },
+    { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+    { account_number: '2611', debit_amount: 0, credit_amount: 250 },
+  ]
+
+  it('a kontantfaktura: its one cash verifikat on the voucher date, nothing read', async () => {
+    const { client, reads } = tables({})
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta05: 1000 }))
+
+    const note = await stagedNote(
+      client,
+      'c-1',
+      {
+        operation_type: 'mark_invoice_sent',
+        params: { invoice_id: 'inv-1', paid_at_issue: { account_number: '1930' } },
+        preview_data: { will_post_journal_entry: true, voucher_date: '2026-09-27', journal_entry_preview: { lines: sale } },
+      },
+      log,
+    )
+
+    expect(reads()).toEqual([])
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', { entry_date: '2026-09-27', lines: bare(sale) })
+    expect(note).toBe(ONE_Q3('fakturans verifikation'))
+  })
+
+  it('a payment: the sale booked first and the payment, each on its own date, one note for both', async () => {
+    filed.dates = new Set(['2026-09-15', '2026-09-27'])
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta05: 1000 }))
+    const payment = [
+      { account_number: '1930', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 1250 },
+    ]
+
+    const note = await stagedFiledVatNote(
+      { supabase: db().client, companyId: 'c-1', userId: 'u-1', log: log as unknown as Logger },
+      {
+        operation_type: 'mark_invoice_paid',
+        params: { invoice_id: 'inv-1' },
+        preview_data: {
+          payment_date: '2026-09-27',
+          journal_entry_preview: { lines: payment },
+          books_sale_first: true,
+          sale_entry: { entry_date: '2026-09-15', lines: sale },
+        },
+      },
+    )
+
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(expect.anything(), 'c-1', { entry_date: '2026-09-15', lines: bare(sale) })
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(expect.anything(), 'c-1', { entry_date: '2026-09-27', lines: bare(payment) })
+    expect(note?.text).toBe(ONE_Q3('bokningen'))
+    // Two verifikat in one period: one period, what moves in it summed.
+    expect(note?.periods).toEqual([{ ...Q3, rutor_change: { ruta05: 2000 } }])
+  })
+
+  it('the deferred Bokför of a customer or a supplier invoice, and the bulk Bokför: the verifikat each preview states', async () => {
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())
+    const entry = { entry_date: '2026-09-27', lines: sale }
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      ['book_invoice', { journal_entry: entry }, 'fakturans verifikation'],
+      ['book_supplier_invoice', { journal_entry: entry }, 'leverantörsfakturans verifikation'],
+      [
+        'bulk_book_invoices',
+        { results: [{ id: 'inv-1', status: 'would_book', journal_entry: entry }, { id: 'inv-2', status: 'failed' }] },
+        'fakturornas verifikationer',
+      ],
+    ]
+    for (const [operation_type, preview_data, what] of cases) {
+      leaf.filedPeriodVoucherWarning.mockClear()
+      expect(await stagedNote(db().client, 'c-1', { operation_type, params: {}, preview_data }, log)).toBe(ONE_Q3(what))
+      expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledTimes(1)
+      expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(expect.anything(), 'c-1', { entry_date: '2026-09-27', lines: bare(sale) })
+    }
   })
 })
