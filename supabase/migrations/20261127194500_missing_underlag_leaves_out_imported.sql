@@ -12,20 +12,21 @@
 -- false): imported verifikat (source_type 'import') are left out unless
 -- asked for. Mirrors underlagInEarlierSystem (src/lib/worklist/types.ts).
 --
---   1. transactions_without_documents, from 20260920150000;
---   2. verifikat_without_documents, from 20261028103000;
---   3. list_verifikat_missing_underlag, from 20261125143100.
+--   1. transactions_without_documents;
+--   2. verifikat_without_documents;
+--   3. list_verifikat_missing_underlag.
 --
--- Each body is the newest one with only the parameter and its predicate
--- added. The parameter comes last with a default, so a caller that names
--- the others reads the new default. A second signature would leave
--- PostgREST two candidates for a call naming only the old parameters
--- (PGRST203), so each old signature is dropped and its grants restated on
--- the new one.
+-- Each body is the current one, from 20261127160000 (a struck link is not
+-- the verifikat's underlag), with only the parameter and its predicate
+-- added; SECURITY DEFINER and every SET clause are kept. The parameter comes
+-- last with a default, so a caller that names the others reads the new
+-- default. A second signature would leave PostgREST two candidates for a
+-- call naming only the old parameters (PGRST203), so each old signature is
+-- dropped and its grants restated on the new one.
 --
 -- pg-tests: tests/pg/imported-underlag-earlier-system.pg.test.ts, and the
 -- surfaces' own: verifikat-without-documents-rpc, list-verifikat-missing-
--- underlag, document-surfaces-unification.
+-- underlag, document-surfaces-unification, document-link-strike.
 
 -- 1. transactions_without_documents -----------------------------------------
 
@@ -94,9 +95,12 @@ BEGIN
       -- An imported verifikat keeps its underlag where the earlier books
       -- were kept: left out unless asked for (p_include_imported).
       AND (p_include_imported OR je.source_type <> 'import')
+      -- A struck link is not the verifikat's underlag
+      -- (enforce_document_link_strike).
       AND NOT EXISTS (
         SELECT 1 FROM document_attachments d
         WHERE d.journal_entry_id = je.id AND d.is_current_version = true
+          AND d.link_struck_at IS NULL
       )
       AND NOT EXISTS (
         SELECT 1 FROM journal_entry_no_doc_required x
@@ -252,16 +256,19 @@ BEGIN
       AND (p_include_imported OR je.source_type <> 'import')
   ),
   -- The company's current documents on a verifikat. Superseded versions do
-  -- not satisfy BFL underlag. Only the company's own documents count:
-  -- another company's file is not this company's underlag (none is attached
-  -- across companies in production), and reading them once is what lets the
-  -- anti join below hash instead of probing per verifikat.
+  -- not satisfy BFL underlag, and neither does a struck link: the document
+  -- was attached to the wrong verifikat (enforce_document_link_strike). Only
+  -- the company's own documents count: another company's file is not this
+  -- company's underlag (none is attached across companies in production),
+  -- and reading them once is what lets the anti join below hash instead of
+  -- probing per verifikat.
   current_documents AS MATERIALIZED (
     SELECT d.journal_entry_id
     FROM document_attachments d
     WHERE d.company_id = p_company_id
       AND d.journal_entry_id IS NOT NULL
       AND d.is_current_version = true
+      AND d.link_struck_at IS NULL
   ),
   -- The company's supplier invoices whose source document is ANCHORED
   -- (journal_entry_id set): only anchored docs sit behind the WORM deletion
@@ -545,11 +552,13 @@ BEGIN
         -- An imported verifikat keeps its underlag where the earlier books
         -- were kept: left out unless asked for (p_include_imported).
         AND ($11::boolean OR je.source_type <> 'import')
-        -- Superseded document versions do not satisfy BFL underlag.
+        -- Superseded document versions do not satisfy BFL underlag, and
+        -- neither does a struck link (enforce_document_link_strike).
         AND NOT EXISTS (
           SELECT 1 FROM public.document_attachments d
           WHERE d.company_id = $1
             AND d.journal_entry_id = je.id AND d.is_current_version = true
+            AND d.link_struck_at IS NULL
         )
         -- Explicitly waived ("Inget underlag krävs").
         AND NOT EXISTS (
