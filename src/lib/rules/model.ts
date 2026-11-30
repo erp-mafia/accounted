@@ -42,6 +42,8 @@ export interface RuleRow {
   source: CategorizationTemplateSource
   mode: RuleMode
   paused_at: string | null
+  /** Why a person paused the rule; read on the rule's own page only (getRule's route). */
+  paused_reason?: string | null
   /** A person set the rule to ask for a review on every booking (accounted#130). */
   always_review: boolean
   created_at: string
@@ -162,6 +164,9 @@ export function ruleOneClick(
 
 /** Modes a user may set from the UI today. 'auto' waits for the autopilot tier. */
 export const USER_SETTABLE_MODES: readonly RuleMode[] = ['propose', 'paused'] as const
+
+/** The longest reason a pause takes, in characters; the table's CHECK holds the same. */
+export const PAUSED_REASON_MAX = 200
 
 /**
  * Aliases as a safe PostgREST ilike filter list: only letters, digits, space,

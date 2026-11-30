@@ -2806,6 +2806,10 @@ export interface CategorizationTemplate {
   mode: 'proposed' | 'propose' | 'auto' | 'paused'
   corrections: number
   paused_at: string | null
+  // Why a person paused the rule, 1 to 200 characters (migration
+  // 20261130150000); null when not paused or paused without one, cleared by
+  // the trigger when the mode leaves paused. Absent before it ran.
+  paused_reason?: string | null
   // A person set the rule to ask for a review on every booking (migration
   // 20261030131517): the row's one click and the Inkorg's open the review.
   always_review?: boolean

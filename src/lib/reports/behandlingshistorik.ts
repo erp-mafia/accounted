@@ -601,6 +601,8 @@ const CATEGORIZATION_TEMPLATE_FIELDS: Record<string, string> = {
   line_pattern: 'Radmönster',
   default_dimensions: 'Dimensioner',
   is_active: 'Aktiv',
+  // Why a person paused the rule (migration 20261130150000), beside the pause itself.
+  paused_reason: 'Skäl till paus',
   // accounted#130: the rule never books with one click.
   always_review: 'Granskas alltid',
 }

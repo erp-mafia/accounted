@@ -12279,7 +12279,22 @@
         "save": "Add"
       },
       "no_matches": "No rules match your search.",
-      "detail_load_failed": "Could not load the rule"
+      "detail_load_failed": "Could not load the rule",
+      "pause_title": "Pause the rule for {counterparty}?",
+      "pause_description": "A paused rule proposes nothing until you resume it.",
+      "pause_reason_label": "Why",
+      "pause_reason_placeholder": "For example: wrong account since the supplier changed",
+      "pause_consequence": "Nothing booked changes",
+      "pause_confirm": "Pause the rule",
+      "paused_reason_line": "Paused {date}: {reason}",
+      "dry_run_action": "Test on 12 months",
+      "dry_run_none": "Would not have hit any bank row in the last 12 months.",
+      "dry_run_summary": "Would have hit {hits, plural, one {# bank row} other {# bank rows}} in the last 12 months{booked, plural, =0 {.} other {: {same} booked the same way, {different} differently.}}",
+      "dry_run_waiting": "{count, plural, one {# is waiting to be booked.} other {# are waiting to be booked.}}",
+      "dry_run_th_booked": "Booked on",
+      "dry_run_instead_of": "instead of {account}",
+      "dry_run_more": "and {count} more",
+      "dry_run_failed": "The test run could not be done."
   },
   "accounts_v2": {
     "add_bank_desc": "Transactions arrive every night through PSD2. Read only, never moves money.",

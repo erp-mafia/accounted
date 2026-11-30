@@ -27,7 +27,10 @@ import type { RuleTrackRecord } from '@/lib/rules/track-record'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { useFormat } from '@/lib/hooks/use-format'
 import { ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
+import { PauseRuleDialog } from './PauseRuleDialog'
+import { RuleTestRun } from './RuleTestRun'
 import { accountLabel, counterpartyTitle, ruleTitle, vatLabelKey } from './rule-text'
 
 interface Payload {
@@ -51,9 +54,11 @@ function Pill({ children }: { children: React.ReactNode }) {
 
 /**
  * One rule (UI v2 PR 5): Om / Gör as pills, the sentence Accounted reads
- * the rule as, this year's matches, and the side with origin, trust and
- * links. One primary action: pause or resume. The auto step is shown on the
- * ladder and explained; it becomes reachable with the autopilot tier.
+ * the rule as, a test run over the last 12 months on request, this year's
+ * matches, and the side with origin, trust and links. One primary action:
+ * pause, which asks why, or resume; a paused rule says why above the ladder.
+ * The auto step is shown on the ladder and explained; it becomes reachable
+ * with the autopilot tier.
  */
 export default function RuleDetail({ id }: { id: string }) {
   const t = useTranslations('rules')
@@ -62,8 +67,10 @@ export default function RuleDetail({ id }: { id: string }) {
   const { toast } = useToast()
   const { data, isLoading, error, mutate } = useSWR<Payload>(`/api/rules/${id}`, fetchRule)
   const [busy, setBusy] = useState(false)
+  const [pausing, setPausing] = useState(false)
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
+  const { formatDateLong } = useFormat()
 
   async function setMode(mode: RuleMode) {
     setBusy(true)
@@ -162,12 +169,27 @@ export default function RuleDetail({ id }: { id: string }) {
               {t('resume')}
             </Button>
           ) : (
-            <Button size="toolbar" variant="outline" disabled={!canWrite || busy} title={lockedTitle} onClick={() => void setMode('paused')}>
+            <Button size="toolbar" variant="outline" disabled={!canWrite || busy} title={lockedTitle} onClick={() => setPausing(true)}>
               {t('pause')}
             </Button>
           )
         }
       />
+      <PauseRuleDialog
+        open={pausing}
+        onOpenChange={setPausing}
+        rule={rule}
+        onPaused={async () => {
+          toast({ title: t('toast_paused') })
+          await mutate()
+        }}
+      />
+
+      {rule.mode === 'paused' && rule.paused_reason && rule.paused_at && (
+        <p className="mb-3 text-[13px] text-muted-foreground" data-ph-mask>
+          {t('paused_reason_line', { date: formatDateLong(rule.paused_at), reason: rule.paused_reason })}
+        </p>
+      )}
 
       <div className="mb-5 flex overflow-hidden">
         {RULE_LADDER.map((m, i) => (
@@ -223,6 +245,8 @@ export default function RuleDetail({ id }: { id: string }) {
           <p className="my-4 max-w-[64ch] text-[13px] leading-relaxed text-foreground/85">
             <span className="text-muted-foreground">{t('read_lead')}</span> {read}
           </p>
+
+          <RuleTestRun ruleId={rule.id} />
 
           <h2 className="mb-2 mt-6 text-xs font-semibold text-muted-foreground">
             {t('matches_title')}
