@@ -41,7 +41,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const { data: order, error: fetchError } = await supabase
       .from('webshop_orders')
-      .select('id, row_type, status, refunded_total, journal_entry_id, invoice_id, manually_booked_at, manually_voided, legacy_transaction_id')
+      .select('id, row_type, status, refunded_total, journal_entry_id, invoice_id, manually_booked_at, manually_voided, hidden_at, legacy_transaction_id')
       .eq('id', id)
       .eq('company_id', companyId)
       .single()
@@ -60,6 +60,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         requestId,
         details: { invoice_id: order.invoice_id },
       })
+    }
+    // Hidden (Dölj): neither marked nor voided until Visa igen shows it.
+    if (order.hidden_at) {
+      return errorResponseFromCode('WEBSHOP_ORDER_HIDDEN', log, { requestId })
     }
 
     if (voided) {
@@ -152,6 +156,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       .is('journal_entry_id', null)
       .is('invoice_id', null)
       .is('manually_booked_at', null)
+      .is('hidden_at', null)
       .select('id')
 
     if (markError) {
@@ -289,6 +294,7 @@ async function voidOrder(
     .is('journal_entry_id', null)
     .is('invoice_id', null)
     .is('manually_booked_at', null)
+    .is('hidden_at', null)
     .eq('row_type', 'order')
     .eq('status', WEBSHOP_ORDER_CANCELLED_STATUS)
     .eq('refunded_total', 0)

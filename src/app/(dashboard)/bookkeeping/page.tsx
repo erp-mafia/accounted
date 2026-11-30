@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useAssistantAvailable, useAssistantChatEnabled, useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import JournalEntryList from '@/components/bookkeeping/JournalEntryList'
+import { refreshVoucherSeriesLine, useVoucherSeriesLine } from '@/components/bookkeeping/use-voucher-series-line'
 import { StartCard } from '@/components/dashboard/StartCard'
 import { type FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import type { CopyPrefill, SkvLinkPrefill } from '@/components/bookkeeping/NewJournalEntryDialog'
@@ -84,6 +85,10 @@ export default function BookkeepingPage() {
   // verifikat dialog and makes the created entry auto-link back to the row.
   const [skvLink, setSkvLink] = useState<SkvManualPrefill | null>(null)
   const [nextVoucher, setNextVoucher] = useState<NextVoucher | null>(null)
+  // The year the list shows (it reports it, a deep link's own year
+  // included); the series line beside the title is about that year.
+  const [listPeriodId, setListPeriodId] = useState<string | null>(null)
+  const seriesLine = useVoucherSeriesLine(listPeriodId)
   const t = useTranslations('bookkeeping')
   const tStart = useTranslations('start_cards')
   // The top bar says what the menu row says (design.md convention 2).
@@ -284,6 +289,10 @@ export default function BookkeepingPage() {
     <div className="space-y-8">
       <PageHeader
         title={tNav('v3_vouchers')}
+        // One muted line on the series (design.md convention 2): the
+        // numbers it runs through, whether it is unbroken, and the share no
+        // person booked. Voucher numbers are the company's data.
+        meta={seriesLine ? <span data-ph-mask="">{seriesLine}</span> : undefined}
         action={
           <SplitButton
             // Remount once ui_state loads so the primary face re-resolves
@@ -335,6 +344,7 @@ export default function BookkeepingPage() {
           losing expansion/selection/scroll. */}
       <JournalEntryList
         refreshToken={refreshKey}
+        onPeriodChange={setListPeriodId}
         pristineSlot={
           <div className="animate-fade-in space-y-4">
             <StartCard
@@ -383,7 +393,10 @@ export default function BookkeepingPage() {
         <TemplateBookDialog
           open
           onOpenChange={setShowTemplateDialog}
-          onCreated={() => setRefreshKey((k) => k + 1)}
+          onCreated={() => {
+            setRefreshKey((k) => k + 1)
+            refreshVoucherSeriesLine()
+          }}
         />
       )}
 
@@ -399,6 +412,7 @@ export default function BookkeepingPage() {
           }}
           onCreated={() => {
             setRefreshKey((k) => k + 1)
+            refreshVoucherSeriesLine()
             setShowNewEntry(false)
             setCopyPrefill(null)
             // handleSkvEntryCreated runs from the same render's closure, so

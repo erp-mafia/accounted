@@ -49,7 +49,9 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import {
   DEFAULT_PREPAID_EXPENSE_ACCOUNT,
   suggestBalanceAccount,
+  type AccrualPanelValue,
 } from '@/lib/bookkeeping/accruals/account-suggestions'
+import { accrualCopyTargets, supplierLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
 import {
   findReverseChargeAccountWarningRows,
   findUnflaggedForeignZeroVatRows,
@@ -1131,6 +1133,21 @@ export default function NewSupplierInvoiceForm({
     }
   }
 
+  // "Använd på alla rader": the other rows with a positive amount take this
+  // row's period and account. A row with särskild löneskatt is skipped: the
+  // two cannot share a row, and only that row's own toggle trades one for
+  // the other.
+  const acceptsAccrual = (item: SupplierInvoiceLineItem | undefined) =>
+    item != null && !item.apply_slp && supplierLineAccrualRefusals(item).length === 0
+
+  function applyAccrualToAllRows(sourceIndex: number, value: AccrualPanelValue) {
+    for (const index of accrualCopyTargets(getValues('items') ?? [], sourceIndex, acceptsAccrual)) {
+      setValue(`items.${index}.accrual_period_start`, value.start, { shouldDirty: true })
+      setValue(`items.${index}.accrual_period_end`, value.end, { shouldDirty: true })
+      setValue(`items.${index}.accrual_balance_account`, value.balanceAccount, { shouldDirty: true })
+    }
+  }
+
   // --- Särskild löneskatt på pensionskostnader (SLP, 24,26 %) ---
   // A 741x pension-premium row gets an advisory hint (add the 7533/2514
   // pair) or, once opted in, a quiet confirmation line. The pair nets to
@@ -1358,6 +1375,11 @@ export default function NewSupplierInvoiceForm({
           setValue(`items.${index}.accrual_balance_account`, next.balanceAccount, { shouldDirty: true })
         }}
         onRemove={() => toggleAccrual(index)}
+        onApplyToAll={
+          accrualCopyTargets(watchedItems ?? [], index, acceptsAccrual).length > 0
+            ? (value) => applyAccrualToAllRows(index, value)
+            : undefined
+        }
       />
     )
   }

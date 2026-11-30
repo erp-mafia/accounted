@@ -3520,6 +3520,37 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       description: 'Issue a credit note via POST /invoices/{id}:credit and create a fresh invoice with the corrected details.',
     },
   },
+  // A new due date on a sent invoice (lib/invoices/due-date-change.ts).
+  INVOICE_DUE_DATE_NOT_OWED: {
+    httpStatus: 409,
+    message_sv: 'Förfallodatum kan bara ändras på en skickad faktura som inte är betald.',
+    message_en: 'The due date can only be changed on a sent invoice that is not paid.',
+    remediation: {
+      description:
+        'details.currentStatus is the stored status. A draft takes its due date in the editor; a paid, credited, written-off or cancelled invoice, a credit note, a quote, a proforma or a delivery note keeps its date.',
+    },
+  },
+  INVOICE_DUE_DATE_WITH_COLLECTIONS: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ligger hos inkassobolaget, så förfallodatumet kan inte ändras här.',
+    message_en: 'The invoice is with the collection agency, so its due date cannot be changed here.',
+    remediation: {
+      description: 'The invoice has an open collection case. The provider pursues the claim on its own dates; agree a new date with the provider.',
+    },
+  },
+  INVOICE_DUE_DATE_AUTOGIRO_SENT: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är redan skickad för dragning med Autogiro, så förfallodatumet kan inte ändras.',
+    message_en: 'The invoice has already been sent for Autogiro debit, so its due date cannot be changed.',
+    remediation: {
+      description: 'A debit for the invoice is sent or debited. The payment day is in the bank already.',
+    },
+  },
+  INVOICE_DUE_DATE_CONFLICT: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades samtidigt. Ladda om och försök igen.',
+    message_en: 'The invoice changed at the same time. Reload and try again.',
+  },
   INVOICE_CANCEL_RACE: {
     httpStatus: 409,
     message_sv: 'Fakturan ändrades samtidigt och kunde inte makuleras. Ladda om och försök igen.',
@@ -10529,6 +10560,13 @@ const BULK_BOOK: Record<string, StructuredErrorEntry> = {
     message_sv: 'Den valda bokföringsmallen kunde inte hittas.',
     message_en: 'The selected booking template could not be found.',
   },
+  BULK_BOOK_TEMPLATE_PER_LINE: {
+    httpStatus: 400,
+    message_sv:
+      'Mallen fylls i med belopp per rad och kan inte delas upp på flera transaktioner. Bokför med en mall som delar upp totalbeloppet, eller med egna rader.',
+    message_en:
+      'This template takes an amount on each line and cannot be split across several transactions. Book with a template that splits the total, or with your own lines.',
+  },
   BULK_BOOK_VOUCHER_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Verifikationen kunde inte hittas.',
@@ -11907,6 +11945,21 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Ordern ändrades medan den makulerades och makulerades inte. Ladda om sidan.',
     message_en: 'The order changed while it was being voided and was not voided. Reload the page.',
+  },
+  WEBSHOP_ORDER_HIDDEN: {
+    httpStatus: 409,
+    message_sv: 'Ordern är dold. Visa den igen under Dolda först.',
+    message_en: 'The order is hidden. Show it again under Hidden first.',
+  },
+  WEBSHOP_ORDER_NOT_HIDEABLE: {
+    httpStatus: 409,
+    message_sv: 'Ordern är bokförd, fakturerad eller markerad och kan inte döljas.',
+    message_en: 'The order is booked, invoiced or marked, so it cannot be hidden.',
+  },
+  WEBSHOP_ORDER_HIDE_RACED: {
+    httpStatus: 409,
+    message_sv: 'Ordern ändrades medan den doldes och doldes inte. Ladda om sidan.',
+    message_en: 'The order changed while it was being hidden and was not hidden. Reload the page.',
   },
   WEBSHOP_ORDER_CANCELLED_WITH_REFUND: {
     httpStatus: 409,

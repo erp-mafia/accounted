@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useCallback, useRef, type ComponentProps, type ComponentType } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
@@ -136,6 +136,13 @@ import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batch-dialog'
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
+import {
+  readWalkDecisions,
+  serverWalkDecisions,
+  storeWalkDecision,
+  subscribeWalkDecisions,
+} from '@/components/pending-operations/walk-decisions-store'
 import DuplicateBookingDialog from '@/components/transactions/DuplicateBookingDialog'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 
@@ -587,6 +594,9 @@ export default function PendingOperationsPage() {
   // can ask for a category + free-text reason that feeds back to the agent.
   // 'bulk' targets the current checkbox selection instead of a single op.
   const [rejectTarget, setRejectTarget] = useState<PendingOperation | 'bulk' | null>(null)
+  // The reason the dialog opens with: "Fel kategori / konto" from the walk's
+  // e key, none otherwise.
+  const [rejectPreset, setRejectPreset] = useState<PendingOperationRejectionCategory | null>(null)
   // The daily batches (the collections run, the reminders) are reviewed in
   // their own dialog (items to untick, the ones left out, what was sent),
   // never through the generic approval card. Att göra links here with
@@ -667,6 +677,22 @@ export default function PendingOperationsPage() {
   const { settings: companySettings } = useCompanySettings()
   const companyId = useCompanyOptional()?.company?.id ?? null
   const invoiceDraftsCtaUseful = companySettings ? booksInvoicesOnIssue(companySettings) : false
+  // What the person approved and rejected, newest last, for this company:
+  // the walk's streak reads it (lib/pending-operations/walk-streak.ts). In
+  // memory for the tab only (walk-decisions-store.ts), shared by every mount.
+  const walkDecisions = useSyncExternalStore(
+    subscribeWalkDecisions,
+    () => readWalkDecisions(companyId),
+    serverWalkDecisions,
+  )
+  function recordWalkDecision(op: PendingOperation, approved: boolean) {
+    const decision = walkDecisionOf(op, approved)
+    if (!decision || !companyId) return
+    storeWalkDecision(companyId, decision)
+  }
+  // The rule of a counterparty whose run is long enough to name it, by the
+  // run's key (null when none matched), found once per counterparty.
+  const [streakRules, setStreakRules] = useState<Readonly<Record<string, string | null>>>({})
 
   // Read ?conversation= once on mount so deep-links from the agent context
   // strip filter the list automatically.
@@ -966,6 +992,7 @@ export default function PendingOperationsPage() {
       if (signingUrl) setSigningPrompt({ title: op.title, url: signingUrl })
       setApprovalResults((prev) => clearFailure(prev, op.id))
       dropFromList(op.id)
+      recordWalkDecision(op, true)
     } catch (err) {
       // The proposal still waits. What the server answered (or that no
       // answer came) stays on it, and the toast leads to it.
@@ -1201,7 +1228,8 @@ export default function PendingOperationsPage() {
     return true
   }
 
-  function openRejectDialog(target: PendingOperation | 'bulk') {
+  function openRejectDialog(target: PendingOperation | 'bulk', preset: PendingOperationRejectionCategory | null = null) {
+    setRejectPreset(preset)
     setRejectTarget(target)
   }
 
@@ -1254,6 +1282,7 @@ export default function PendingOperationsPage() {
           const json = await res.json().catch(() => ({}))
           throw new Error(getErrorMessage(json, { statusCode: res.status }))
         }
+        recordWalkDecision(rejectTarget, false)
         toast({ title: 'Avvisad', description: rejectTarget.title })
       }
 
@@ -1496,6 +1525,27 @@ export default function PendingOperationsPage() {
   const reviewLocked = reviewPeriod != null && reviewPeriod.status !== 'open'
   const detailLocked = detailPeriodLocked && detailOp?.status === 'pending'
   const reviewConversationId = reviewOp?.agent_metadata?.conversation_id ?? null
+  // The run of approvals the counterparty on screen has, and its rule once
+  // the run is long enough to name it: the matcher the booking flows use
+  // (GET /api/settings/counterparty-templates?counterparty=) finds it.
+  const reviewStreak = reviewOp ? walkStreak(walkDecisions, reviewOp) : null
+  const ruleLookup = reviewStreak?.namesRule && !(reviewStreak.key in streakRules) ? reviewStreak : null
+  const ruleLookupKey = ruleLookup?.key ?? null
+  const ruleLookupName = ruleLookup?.name ?? null
+  useEffect(() => {
+    if (!ruleLookupKey || !ruleLookupName) return
+    const controller = new AbortController()
+    fetch(`/api/settings/counterparty-templates?counterparty=${encodeURIComponent(ruleLookupName)}`, { signal: controller.signal })
+      .then(async (res) => {
+        const ruleId = res.ok ? matchedRuleId(await res.json()) : null
+        setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: ruleId }))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: null }))
+      })
+    return () => controller.abort()
+  }, [ruleLookupKey, ruleLookupName])
+  const reviewStreakRule = reviewStreak?.namesRule ? (streakRules[reviewStreak.key] ?? null) : null
   // The proposal on screen left the queue (approved, rejected, handled
   // elsewhere): on to the next one that is still waiting. A proposal linked
   // to but not loaded yet is looked for in the older pages first.
@@ -1562,10 +1612,20 @@ export default function PendingOperationsPage() {
               blocked={reviewGate.blocked || reviewLocked}
               primary={reviewOp ? reviewPrimaryOf(reviewOp) : null}
               onReject={() => reviewOp && openRejectDialog(reviewOp)}
+              onWrongAccount={() => reviewOp && openRejectDialog(reviewOp, 'wrong_category')}
               rejectDisabled={isRejecting}
               onStep={setReviewId}
               remaining={filteredOperations.length}
               gone={reviewGone}
+              streak={
+                reviewStreak
+                  ? {
+                      name: reviewStreak.name,
+                      count: reviewStreak.count,
+                      ruleHref: reviewStreakRule ? `/rules/${reviewStreakRule}` : null,
+                    }
+                  : null
+              }
             />
           )}
         </>
@@ -2466,6 +2526,7 @@ export default function PendingOperationsPage() {
 
       <RejectDialog
         target={rejectTarget}
+        preset={rejectPreset}
         selectedCount={selectedCount}
         busy={isRejecting}
         onClose={() => setRejectTarget(null)}
@@ -2512,12 +2573,15 @@ type RejectFeedback = { rejection_category: PendingOperationRejectionCategory; r
  */
 function RejectDialog({
   target,
+  preset,
   selectedCount,
   busy,
   onClose,
   onReject,
 }: {
   target: PendingOperation | 'bulk' | null
+  /** The reason it opens with (the walk's e key: the account is wrong); the note then has the focus, for what it should be. */
+  preset: PendingOperationRejectionCategory | null
   selectedCount: number
   busy: boolean
   onClose: () => void
@@ -2528,16 +2592,24 @@ function RejectDialog({
   const [category, setCategory] = useState<PendingOperationRejectionCategory | ''>('')
   const [reason, setReason] = useState('')
   const [shownTarget, setShownTarget] = useState(target)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
   if (target !== shownTarget) {
     setShownTarget(target)
     if (target) {
-      setCategory('')
+      setCategory(preset ?? '')
       setReason('')
     }
   }
   return (
     <Dialog open={target != null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent size="confirm">
+      <DialogContent
+        size="confirm"
+        onOpenAutoFocus={(event) => {
+          if (!preset) return
+          event.preventDefault()
+          reasonRef.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{target === 'bulk' ? t('reject_bulk_title', { count: selectedCount }) : t('reject_title')}</DialogTitle>
           {/* data-ph-mask: the operation title carries counterparty and amount */}
@@ -2564,6 +2636,7 @@ function RejectDialog({
               {t('reject_note_label')}
             </label>
             <Textarea
+              ref={reasonRef}
               id="reject-reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}

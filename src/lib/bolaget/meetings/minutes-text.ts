@@ -26,19 +26,6 @@ export function joinNames(names: readonly string[]): string {
   return `${list.slice(0, -1).join(', ')} och ${list[list.length - 1]}`
 }
 
-/** The procedural items of a meeting (kind ovrigt, payload.topic). */
-export const PROCEDURAL_TOPICS = [
-  'oppnande',
-  'val_ordforande',
-  'rostlangd',
-  'val_justerare',
-  'kallelse',
-  'dagordning',
-  'framlaggande',
-  'avslutande',
-] as const
-export type ProceduralTopic = (typeof PROCEDURAL_TOPICS)[number]
-
 export interface MinutesTextContext {
   kind: MeetingKind
   organ: MeetingOrgan

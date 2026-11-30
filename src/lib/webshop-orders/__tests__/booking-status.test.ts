@@ -3,6 +3,7 @@ import type { WebshopOrder } from '@/types'
 import {
   isCancelledInStore,
   isCancelledWithoutRefund,
+  isHideable,
   isVoidable,
   isVoidOutdated,
   isWebshopBookingReleased,
@@ -21,6 +22,7 @@ function row(overrides: Partial<WebshopOrder> = {}): WebshopOrder {
     legacy_transaction_id: null,
     manually_booked_at: null,
     manually_voided: false,
+    hidden_at: null,
     ...overrides,
   } as WebshopOrder
 }
@@ -76,6 +78,23 @@ describe('isVoidOutdated', () => {
   })
 })
 
+describe('isHideable', () => {
+  it('an open row may be hidden, paid or not, an order or a refund', () => {
+    expect(isHideable(row())).toBe(true)
+    expect(isHideable(row({ is_paid: false, status: 'pending' }))).toBe(true)
+    expect(isHideable(row({ row_type: 'refund', status: 'refund' }))).toBe(true)
+    expect(isHideable(row({ status: 'cancelled' }))).toBe(true)
+  })
+
+  it('a booked, invoiced, marked, voided or already hidden row is not', () => {
+    expect(isHideable(row({ journal_entry_id: 'je-1' }))).toBe(false)
+    expect(isHideable(row({ invoice_id: 'inv-1' }))).toBe(false)
+    expect(isHideable(row({ manually_booked_at: MARKED }))).toBe(false)
+    expect(isHideable(row({ status: 'cancelled', manually_booked_at: MARKED, manually_voided: true }))).toBe(false)
+    expect(isHideable(row({ hidden_at: MARKED }))).toBe(false)
+  })
+})
+
 describe('isWebshopBookingReleased', () => {
   it('releases the order from a verifikat a plain storno reversed', () => {
     expect(isWebshopBookingReleased({ status: 'reversed' }, false)).toBe(true)
@@ -96,6 +115,8 @@ describe('webshopOrderBookingStatus', () => {
     ['marked as booked outside', row({ manually_booked_at: MARKED }), 'marked_booked'],
     ['voided', row({ status: 'cancelled', manually_booked_at: MARKED, manually_voided: true }), 'voided'],
     ['invoiced', row({ invoice_id: 'inv-1', status: 'cancelled' }), 'invoiced'],
+    ['hidden', row({ hidden_at: MARKED }), 'hidden'],
+    ['hidden though unpaid and cancelled in the store', row({ hidden_at: MARKED, status: 'cancelled', is_paid: false }), 'hidden'],
     ['in the legacy feed', row({ legacy_transaction_id: 'txn-1' }), 'in_transactions'],
     ['cancelled in the store and paid', row({ status: 'cancelled' }), 'cancelled'],
     ['cancelled in the store and unpaid', row({ status: 'cancelled', is_paid: false }), 'cancelled'],
@@ -143,6 +164,7 @@ describe('whereWebshopOrderBooked', () => {
     expect(unbooked.calls).toEqual([
       ['is', 'journal_entry_id', null],
       ['is', 'manually_booked_at', null],
+      ['is', 'hidden_at', null],
     ])
     const booked = whereWebshopOrderBooked(query(), 'booked', [])
     expect(booked.calls).toEqual([
@@ -155,6 +177,7 @@ describe('whereWebshopOrderBooked', () => {
     expect(unbooked.calls).toEqual([
       ['or', 'journal_entry_id.is.null,journal_entry_id.in.(je-a,je-b)'],
       ['is', 'manually_booked_at', null],
+      ['is', 'hidden_at', null],
     ])
     const booked = whereWebshopOrderBooked(query(), 'booked', ['je-a', 'je-b'])
     expect(booked.calls).toEqual([

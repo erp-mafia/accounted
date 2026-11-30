@@ -15,6 +15,10 @@ import type { AbsenceDay } from './derive-absence-line-items'
  *     exactly the monthly salary (times the common extent), never 31/365 of
  *     a year's pay.
  *
+ * Under short_leave_rate = annual_hourly the short episodes are priced per
+ * hour instead (shortEpisodeHourlyRate): the absent hours at månadslön × 12 /
+ * (52 × veckoarbetstid); the longer ones stay per calendar day.
+ *
  * Episodes are built from the actual dated rows. Rows outside the period
  * (prior or, depending on leave_context, following month) only decide how
  * long an episode is; the deduction covers the in-period days alone, so a
@@ -34,6 +38,12 @@ export interface CalendarLeaveInput {
   days: AbsenceDay[]
   /** Sick day 15+ (Försäkringskassan period) is always priced per calendar day. */
   calendarFromStart?: boolean
+  /**
+   * short_leave_rate = annual_hourly: an episode of at most five working days
+   * deducts its absent hours (extent × hoursPerDay) at this timlön instead of
+   * the daily rate. Omitted: the daily rate, as always.
+   */
+  shortEpisodeHourlyRate?: number
 }
 
 const DAY_MS = 86_400_000
@@ -118,7 +128,11 @@ export function calendarLeaveDeduction(input: CalendarLeaveInput): number {
     const inPeriod = episode.filter(d => d.date >= periodStart && d.date <= periodEnd)
     const workdaysInEpisode = episode.filter(d => isWorkday(toMs(d.date))).length
     if (!input.calendarFromStart && workdaysInEpisode <= 5) {
-      deduction += roundOre(dailyRate * inPeriod.reduce((sum, d) => sum + d.extent, 0))
+      const extentDays = inPeriod.reduce((sum, d) => sum + d.extent, 0)
+      deduction +=
+        input.shortEpisodeHourlyRate !== undefined
+          ? roundOre(input.shortEpisodeHourlyRate * extentDays * hoursPerDay)
+          : roundOre(dailyRate * extentDays)
     } else {
       const start = Math.max(toMs(episode[0].date), toMs(periodStart))
       const end = Math.min(toMs(episode[episode.length - 1].date), toMs(periodEnd))

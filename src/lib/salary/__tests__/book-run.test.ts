@@ -18,6 +18,9 @@ vi.mock('@/lib/salary/salary-entries', async (importOriginal) => ({
 vi.mock('@/lib/salary/vacation-ledger', () => ({
   syncVacationLedgerForEmployees: vi.fn(),
 }))
+vi.mock('@/lib/salary/payslips/vacation-balance-snapshot', () => ({
+  snapshotRunVacationBalances: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
+}))
 vi.mock('@/lib/salary/ytd', () => ({
   refreshRunYtd: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
 }))
@@ -40,6 +43,7 @@ import { createSalaryRunEntries } from '@/lib/salary/salary-entries'
 import { settleExpenseClaimsForBookedRun } from '@/lib/salary/expense-claim-lines'
 import { syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
 import { refreshRunYtd } from '@/lib/salary/ytd'
+import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { eventBus } from '@/lib/events'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 
@@ -279,6 +283,11 @@ describe('advanceAndBookSalaryRun', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'salary_run.booked' }),
     )
+    // A nollkörning can still deduct leave: its payslips get their semestersaldo too.
+    expect(snapshotRunVacationBalances).toHaveBeenCalledWith(expect.anything(), {
+      companyId: 'company-1',
+      salaryRunId: 'run-1',
+    })
   })
 
   it('announces the approval once the run is booked, before salary_run.booked', async () => {
@@ -531,6 +540,14 @@ describe('bookPaidSalaryRun', () => {
       companyId: 'company-1',
       salaryRunId: 'run-1',
     })
+    // The payslip's semestersaldo is refreshed after the ledger counts the run.
+    expect(snapshotRunVacationBalances).toHaveBeenCalledWith(expect.anything(), {
+      companyId: 'company-1',
+      salaryRunId: 'run-1',
+    })
+    expect(vi.mocked(snapshotRunVacationBalances).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(syncVacationLedgerForEmployees).mock.invocationCallOrder[0],
+    )
     expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
     expect(createSalaryRunEntries).toHaveBeenCalledWith(
       expect.anything(),
@@ -905,6 +922,7 @@ describe('salary run booking claim (#3251)', () => {
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_BOOKING_IN_PROGRESS' })
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
     expect(refreshRunYtd).not.toHaveBeenCalled()
+    expect(snapshotRunVacationBalances).not.toHaveBeenCalled()
     expect(eventBus.emit).not.toHaveBeenCalled()
     // It never held the claim, so it neither flips nor releases the run.
     expect(calls.some((c) => c.table === 'salary_runs' && c.method === 'update')).toBe(false)

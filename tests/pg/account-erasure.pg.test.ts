@@ -207,6 +207,7 @@ const RETAINED = new Set([
   'suppliers.user_id',
   'pos_sales_days.booked_by',
   'spend_items.booked_by',
+  'webshop_orders.hidden_by',
   'webshop_orders.manually_booked_by',
   'webshop_orders.user_id',
   // Payroll, expenses and filings

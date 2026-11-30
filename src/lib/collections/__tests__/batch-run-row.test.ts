@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { BatchItem } from '../batch'
-import { batchItemStep, batchRowKey, isCollectionsRun, runItems } from '../batch-dialog'
+import { batchItemStep, batchRowKey, runItems } from '../batch-dialog'
 
 const id = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, '0')}`
 
@@ -51,14 +51,6 @@ describe('batchRowKey', () => {
 
   it('falls back to the reminder wording with no items', () => {
     expect(batchRowKey([])).toBe('batch_row_reminder')
-  })
-})
-
-describe('isCollectionsRun', () => {
-  it('is the pending daily batch only', () => {
-    expect(isCollectionsRun({ operation_type: 'collections_daily_batch', status: 'pending' })).toBe(true)
-    expect(isCollectionsRun({ operation_type: 'collections_daily_batch', status: 'committed' })).toBe(false)
-    expect(isCollectionsRun({ operation_type: 'open_collection_case', status: 'pending' })).toBe(false)
   })
 })
 

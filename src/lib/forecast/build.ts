@@ -34,7 +34,15 @@ import { loadRecurringSchedules, recurringFlows } from './adapters/recurring'
 import { loadSalaryInputs, salaryFlows } from './adapters/salary'
 import { loadTaxInputs, taxCharges, taxOutflows, type TaxCharge } from './adapters/tax'
 import { projectCashForecast } from './project'
-import type { CashFlow, CashForecast, ForecastCaveat, ForecastWindow, OverduePayable, OverdueReceivable } from './types'
+import type {
+  CashFlow,
+  CashForecast,
+  ForecastCaveat,
+  ForecastOpening,
+  ForecastWindow,
+  OverduePayable,
+  OverdueReceivable,
+} from './types'
 
 const log = createLogger('cash-forecast')
 
@@ -94,6 +102,68 @@ export async function buildCashForecast(
   const weeks = Math.min(Math.max(Math.trunc(options.weeks ?? DEFAULT_FORECAST_WEEKS), 1), MAX_FORECAST_WEEKS)
   const today = options.today ?? todayIsoStockholm()
   const window: ForecastWindow = { today, end: forecastEnd(today, weeks) }
+  const { opening, flows, overdueReceivables, overduePayables, complete, caveats } = await collectForecastFlows(
+    supabase,
+    companyId,
+    window,
+  )
+
+  const projection = projectCashForecast({ window, weeks, opening: opening.amount, flows })
+  return {
+    currency: 'SEK',
+    today,
+    horizon: { start: today, end: window.end, weeks },
+    opening,
+    days: projection.days,
+    weeks: projection.weeks,
+    lowest: projection.lowest,
+    closing: projection.closing,
+    flows: projection.flows,
+    overdue: {
+      receivables: { total: roundOre(overdueReceivables.reduce((s, i) => s + i.amount, 0)), invoices: overdueReceivables },
+      payables: { total: roundOre(overduePayables.reduce((s, i) => s + i.amount, 0)), invoices: overduePayables },
+    },
+    complete,
+    caveats,
+  }
+}
+
+/** What a projection is built from: the opening, every flow inside the window, and what is past due. */
+export interface ForecastFlows {
+  opening: ForecastOpening
+  flows: CashFlow[]
+  overdueReceivables: OverdueReceivable[]
+  overduePayables: OverduePayable[]
+  /** False when a source could not be read; its caveat says which. */
+  complete: boolean
+  caveats: ForecastCaveat[]
+}
+
+export interface CollectForecastFlowsOptions {
+  /**
+   * Read only what the company's known outgoing payments need: customer
+   * invoices, recurring invoices and forecast rows stay unread (money in, or
+   * rows someone wrote), and so does the VAT of the period still running (an
+   * estimate from the books so far). Every other flow counts as in the
+   * forecast; the one difference is a skattekonto saldo that such a period,
+   * due first, would have taken: it goes to the next charge instead.
+   */
+  knownOutflowsOnly?: boolean
+}
+
+/**
+ * Every source's flows for a window, each krona once across them (see the
+ * file comment): the forecast projects them, and Hem's line of what is left
+ * after the known payments (./known-left.ts) reads the known ones.
+ */
+export async function collectForecastFlows(
+  supabase: SupabaseClient,
+  companyId: string,
+  window: ForecastWindow,
+  options: CollectForecastFlowsOptions = {},
+): Promise<ForecastFlows> {
+  const { today } = window
+  const all = options.knownOutflowsOnly !== true
   const caveats: ForecastCaveat[] = []
   let complete = true
 
@@ -115,12 +185,12 @@ export async function buildCashForecast(
 
   const [orders, receivables, payables, salaryInputs, taxInputs, recurring, rows] = await Promise.all([
     read('payment_orders', () => loadPaymentOrders(supabase, companyId, today)),
-    read('receivables', () => loadReceivablesReport(supabase, companyId)),
+    all ? read('receivables', () => loadReceivablesReport(supabase, companyId)) : null,
     read('payables', () => loadPayablesReport(supabase, companyId)),
     read('salary', () => loadSalaryInputs(supabase, companyId, window)),
-    read('tax', () => loadTaxInputs(supabase, companyId, window)),
-    read('recurring_invoices', () => loadRecurringSchedules(supabase, companyId)),
-    read('forecast_rows', () => loadOpenForecastRows(supabase, companyId, window)),
+    read('tax', () => loadTaxInputs(supabase, companyId, window, { endedVatOnly: !all })),
+    all ? read('recurring_invoices', () => loadRecurringSchedules(supabase, companyId)) : null,
+    all ? read('forecast_rows', () => loadOpenForecastRows(supabase, companyId, window)) : null,
   ])
 
   const flows: CashFlow[] = []
@@ -177,22 +247,5 @@ export async function buildCashForecast(
     caveats.push(...f.caveats)
   }
 
-  const projection = projectCashForecast({ window, weeks, opening: opening.opening.amount, flows })
-  return {
-    currency: 'SEK',
-    today,
-    horizon: { start: today, end: window.end, weeks },
-    opening: opening.opening,
-    days: projection.days,
-    weeks: projection.weeks,
-    lowest: projection.lowest,
-    closing: projection.closing,
-    flows: projection.flows,
-    overdue: {
-      receivables: { total: roundOre(overdueReceivables.reduce((s, i) => s + i.amount, 0)), invoices: overdueReceivables },
-      payables: { total: roundOre(overduePayables.reduce((s, i) => s + i.amount, 0)), invoices: overduePayables },
-    },
-    complete,
-    caveats,
-  }
+  return { opening: opening.opening, flows, overdueReceivables, overduePayables, complete, caveats }
 }

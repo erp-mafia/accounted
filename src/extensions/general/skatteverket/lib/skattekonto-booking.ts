@@ -1614,7 +1614,7 @@ export async function bokforSkattekontoTransaction(
   return entry
 }
 
-export type { SkattekontoBatchResult, SkattekontoBatchRowResult }
+export type { SkattekontoBatchResult }
 
 /**
  * The period-lock enforcement trigger (migration 20240101000017) raises
