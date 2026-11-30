@@ -217,4 +217,15 @@ describe('gnubok_create_salary_run', () => {
       ),
     ).rejects.toThrow(/period_month must be 1-12/)
   })
+
+  it('rejects an extra_run that is not a boolean, never staging an ordinary run instead', async () => {
+    const { supabase, findCall } = createQueuedMockSupabase()
+    await expect(
+      createSalaryRun.execute(
+        { period_year: 2026, period_month: 3, payment_date: '2026-03-25', extra_run: 'true' },
+        'company-1', 'user-1', supabase as never, { type: 'api_key' },
+      ),
+    ).rejects.toThrow(/extra_run must be true or false/)
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
 })

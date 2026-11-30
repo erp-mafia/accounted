@@ -236,14 +236,23 @@ export async function loadMonthAvgifterContext(
   )
   if (!combinable) return { ok: true, context: null }
 
-  const { data: rows, error: rowsError } = await supabase
-    .from('salary_run_employees')
-    .select(
-      'avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi, employee:employees(f_skatt_status)',
+  // Every page: a truncated roster would misstate the run's 2731 share.
+  let rows: unknown[]
+  try {
+    rows = await fetchAllRows<unknown>(({ from, to }) =>
+      supabase
+        .from('salary_run_employees')
+        .select(
+          'id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi, employee:employees(f_skatt_status)',
+        )
+        .eq('company_id', companyId)
+        .in('salary_run_id', bookedIds)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>,
     )
-    .eq('company_id', companyId)
-    .in('salary_run_id', bookedIds)
-  if (rowsError) return { ok: false, error: rowsError }
+  } catch (error) {
+    return { ok: false, error }
+  }
 
   // What the other runs actually posted on 2731, not their avgift computed
   // again: after a correction of one run the month's sum must still be the
@@ -266,6 +275,6 @@ export async function loadMonthAvgifterContext(
   }
   return {
     ok: true,
-    context: { otherRows: (rows ?? []) as unknown as DeclaredAvgifterRunRow[], otherPostedLiability },
+    context: { otherRows: rows as DeclaredAvgifterRunRow[], otherPostedLiability },
   }
 }

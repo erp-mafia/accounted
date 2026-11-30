@@ -51,7 +51,7 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
       // The month's declaration, taken over by this run after the month was
       // filed and paid for the other run.
       { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
-      { data: null }, // the declaration left covering no run, before the status moves
+      { data: [{ id: 'agi-1' }] }, // the declaration left covering no run, before the status moves
       { data: { id: 'run-c', status: 'review' } }, // the status flip
     ])
 
@@ -60,6 +60,40 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     expect(result).toMatchObject({ ok: true, data: { deletedAgiDeclarationId: null } })
     expect(findCall('agi_declarations', 'delete')).toBeUndefined()
     expect(findCalls('agi_declarations', 'update')).toEqual([[{ salary_run_ids: [] }]])
+  })
+
+  it("leaves the month's declaration covering no run when the recalled run is a correction", async () => {
+    const { supabase, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { ...APPROVED, is_correction: true } }, // a correction of one of the month's runs
+      // The month's declaration, held by the correction, covering it and the other run.
+      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c2', salary_run_ids: ['run-a', 'run-c2'] }] },
+      { data: [{ id: 'agi-1' }] }, // left covering no run
+      { data: { id: 'run-c2', status: 'review' } }, // the status flip
+    ])
+
+    const result = await unapproveSalaryRun(context(supabase), 'run-c2')
+
+    // Kept for the month's tax payment tracking, and not payable with the
+    // correction's old totals until the month is generated again.
+    expect(result).toMatchObject({ ok: true, data: { deletedAgiDeclarationId: null } })
+    expect(findCall('agi_declarations', 'delete')).toBeUndefined()
+    expect(findCalls('agi_declarations', 'update')).toEqual([[{ salary_run_ids: [] }]])
+  })
+
+  it('does not recall the run when the declaration moved on before the clear', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: APPROVED },
+      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
+      // Signing started after the read: the clear matches no row.
+      { data: [] },
+    ])
+
+    const result = await unapproveSalaryRun(context(supabase), 'run-c')
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_STATUS_CHANGED' })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
   })
 
   it("still deletes a stale declaration of the run's own month alone", async () => {

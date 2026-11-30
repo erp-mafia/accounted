@@ -21781,8 +21781,14 @@ export const tools: McpTool[] = [
         deviation_period_end?: string
       }
       // An extra run beside the period's run: several runs in one month,
-      // for a company in SALARY_EXTRA_RUNS_COMPANY_IDS only.
-      const extraRun = (args as { extra_run?: unknown }).extra_run === true
+      // for a company in SALARY_EXTRA_RUNS_COMPANY_IDS only. typeof: hosts do
+      // not always enforce inputSchema, and a string "true" must not stage an
+      // ordinary run instead.
+      const extraRunArg = (args as { extra_run?: unknown }).extra_run
+      if (extraRunArg !== undefined && typeof extraRunArg !== 'boolean') {
+        throw badArgument('extra_run', 'extra_run must be true or false.')
+      }
+      const extraRun = extraRunArg === true
       if (extraRun && !isSalaryExtraRunsEnabled(companyId)) {
         throw codedRefusal(
           'SALARY_EXTRA_RUN_UNAVAILABLE',
@@ -21834,15 +21840,19 @@ export const tools: McpTool[] = [
       // its period or payout month has (lib/salary/extra-runs.ts).
       let employeeCount = activeCount
       if (extraRun) {
-        const { data: active, error: activeError } = await supabase
-          .from('employees')
-          .select('id')
-          .eq('company_id', companyId)
-          .eq('is_active', true)
-        if (activeError) throw dbError(activeError)
+        // Every page: the count above counts every active employee.
+        const active = await fetchAllRows<{ id: string }>(({ from, to }) =>
+          supabase
+            .from('employees')
+            .select('id')
+            .eq('company_id', companyId)
+            .eq('is_active', true)
+            .order('id', { ascending: true })
+            .range(from, to),
+        )
         const siblings = await readSiblingRuns(supabase, companyId, { period_year, period_month, payment_date })
         if (!siblings.ok) throw dbError(siblings.error)
-        const ids = ((active ?? []) as Array<{ id: string }>).map((employee) => employee.id)
+        const ids = active.map((employee) => employee.id)
         const clashes = await findRosterClashes(supabase, companyId, siblings.runs, ids)
         if (!clashes.ok) throw dbError(clashes.error)
         const taken = new Set(clashes.clashes.map((clash) => clash.employee_id))

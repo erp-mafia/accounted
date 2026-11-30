@@ -185,14 +185,17 @@ export async function unapproveSalaryRun(
   // the run it corrects (generate-declaration.ts): it carries the period's
   // tax payment tracking and stays. Its XML goes stale like any other, but the
   // cleared agi_generated_at makes the panel and the submit regenerate it.
-  const staleAgi = agi && AGI_STALE_STATUSES.includes(agi.status) && !runRow.is_correction ? agi : null
+  const unfiledAgi = agi && AGI_STALE_STATUSES.includes(agi.status) ? agi : null
+  const staleAgi = unfiledAgi && !runRow.is_correction ? unfiledAgi : null
   // The month's declaration of several runs is not deleted with one of them:
   // it carries the month's tax payment tracking. It is left covering no run
   // instead (salary_run_ids empty): its totals still hold the recalled run's
   // pay, so it is neither paid nor answered as filed until the month is
-  // generated again (agi-payable-declaration.ts, decideMonthAgiWrite).
-  const monthCovered = staleAgi
-    ? (staleAgi.salary_run_ids ?? (staleAgi.salary_run_id ? [staleAgi.salary_run_id] : []))
+  // generated again (agi-payable-declaration.ts, decideMonthAgiWrite). A
+  // correction run's month declaration too: kept, as above, and left
+  // covering no run like any other run's.
+  const monthCovered = unfiledAgi
+    ? (unfiledAgi.salary_run_ids ?? (unfiledAgi.salary_run_id ? [unfiledAgi.salary_run_id] : []))
     : []
   const keepMonthDeclaration = severalRuns && monthCovered.some((id) => id !== salaryRunId)
 
@@ -231,17 +234,23 @@ export async function unapproveSalaryRun(
 
   // The month's declaration of several runs is left covering no run before
   // the status moves: the safe direction if the flip then fails (it only
-  // waits to be generated again), and a failed clear stops the recall.
-  if (staleAgi && keepMonthDeclaration) {
-    const { error: uncoverError } = await supabase
+  // waits to be generated again), and a failed clear stops the recall. A
+  // clear that matches no row means the declaration moved on since the read
+  // (to signing, say): the run is not recalled.
+  if (unfiledAgi && keepMonthDeclaration) {
+    const { data: uncovered, error: uncoverError } = await supabase
       .from('agi_declarations')
       .update({ salary_run_ids: [] })
-      .eq('id', staleAgi.id)
+      .eq('id', unfiledAgi.id)
       .eq('company_id', companyId)
       .in('status', AGI_STALE_STATUSES)
+      .select('id')
     if (uncoverError) {
       log.error('month AGI declaration uncover failed', uncoverError as Error)
       return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+    }
+    if (!uncovered || uncovered.length === 0) {
+      return { ok: false, code: 'SALARY_RUN_STATUS_CHANGED', details: { expected_status: 'approved' } }
     }
   }
 
