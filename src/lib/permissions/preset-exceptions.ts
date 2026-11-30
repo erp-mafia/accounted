@@ -98,6 +98,7 @@ export const OWNER_ONLY: readonly string[] = [
   'POST /api/company/:id/delete',
   'POST /api/company/:id/migration-reset',
   'PATCH /api/company/members/:id',
+  'POST /api/company/team-transfer/:id',
 ]
 
 /**

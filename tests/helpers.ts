@@ -986,11 +986,21 @@ export function createTableMockSupabase(
  * eq/neq/in/lt/lte/gt/gte/is/contains/order/limit to the table's rows, so a door gets what
  * a real query would return whichever way it asks. For a test of a rule across
  * doors, where a queue of answers would pin each door's reads instead of what
- * it concludes. Writes are recorded in `writes` and answer with the row.
+ * it concludes. Writes are recorded in `writes` and answer with the row, or
+ * with what `options.answerWrite` returns for them.
  */
 export function createRowsMockSupabase(
   tables: Record<string, Record<string, unknown>[]>,
   writes: { table: string; method: string; row: unknown }[] = [],
+  options: {
+    /**
+     * The answer to one write in place of the row (an error, or the rows an
+     * `.update().select()` returns); undefined keeps the row. Called once the
+     * write is recorded, when its chain is awaited: a row it adds to `tables`
+     * lands between the reads before that write and the reads after it.
+     */
+    answerWrite?: (write: { table: string; method: string; row: unknown }) => TableMockResult | undefined
+  } = {},
 ) {
   type Row = Record<string, unknown>
   const answer = (rows: Row[], chain: { method: string; args: unknown[] }[]) => {
@@ -1036,7 +1046,10 @@ export function createRowsMockSupabase(
       const write = chain.find(({ method }) => ['insert', 'upsert', 'update', 'delete'].includes(method))
       if (!write) return answer(rows, chain)
       const row = write.args[0]
-      writes.push({ table, method: write.method, row })
+      const recorded = { table, method: write.method, row }
+      writes.push(recorded)
+      const answered = options.answerWrite?.(recorded)
+      if (answered) return answered
       if (write.method === 'insert' || write.method === 'upsert') {
         const added = { id: `new-${writes.length}`, ...(row as Row) }
         rows.push(added)

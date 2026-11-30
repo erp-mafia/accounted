@@ -8,8 +8,34 @@
 
 import { canApproveSupplierInvoice } from './lifecycle'
 import { isAttestedAwaitingPayment } from './reported-status'
-import { openPaymentMarker, type OpenPaymentInstruction, type OpenPaymentMarker } from './stages'
+import {
+  openPaymentMarker,
+  SETTLED_SUPPLIER_INVOICE_STATUSES,
+  type OpenPaymentInstruction,
+  type OpenPaymentMarker,
+} from './stages'
 import { waitsToBePaid } from './to-pay'
+
+/** The list's views, as ?tab= names them. */
+export const SUPPLIER_INVOICE_LIST_TABS = ['outstanding', 'all', 'registered', 'approved', 'to_pay', 'in_payment', 'paid'] as const
+export type SupplierInvoiceListTab = (typeof SUPPLIER_INVOICE_LIST_TABS)[number]
+
+/**
+ * The view the list opens on: Att hantera, what is left to handle (crm#2249).
+ * Paid and credited invoices stay one choice away, under Alla.
+ */
+const DEFAULT_SUPPLIER_INVOICE_LIST_TAB: SupplierInvoiceListTab = 'outstanding'
+
+/**
+ * The view a ?tab= value opens: the tab it names, else the default. The links
+ * into the list (Att göra, the byrå client list, the attest mails) name
+ * registered and to_pay; a missing or unknown value opens Att hantera.
+ */
+export function listTabFromParam(param: string | null | undefined): SupplierInvoiceListTab {
+  return (SUPPLIER_INVOICE_LIST_TABS as readonly string[]).includes(param ?? '')
+    ? (param as SupplierInvoiceListTab)
+    : DEFAULT_SUPPLIER_INVOICE_LIST_TAB
+}
 
 export interface ListTabInvoice {
   status: string
@@ -36,6 +62,18 @@ export interface ListTabInvoice {
  * payment is made of such an invoice.
  */
 const AT_THE_BANK: ReadonlySet<OpenPaymentMarker> = new Set(['bank_payment', 'bank_payment_unsigned', 'bank_entered'])
+
+/**
+ * Att hantera: every invoice that is not settled, whatever step it waits at
+ * (SETTLED_SUPPLIER_INVOICE_STATUSES: paid, credited and reversed are
+ * settled). An invoice to attest, to pay, part paid, in dispute or at the
+ * bank is still to handle, and so is a credit note that is not settled yet.
+ * The same invoices GET /api/supplier-invoices?status=unsettled answers, so
+ * the list paints this view from its first read.
+ */
+export function isOutstandingInList(invoice: ListTabInvoice): boolean {
+  return !SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)
+}
 
 /**
  * Registrerade: what can still be attested (canApproveSupplierInvoice: not

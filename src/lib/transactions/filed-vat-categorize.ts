@@ -23,6 +23,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { Logger } from '@/lib/logger'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { filedPeriodVoucherWarning, type FiledPeriodWarningSubject } from '@/lib/vat/voucher-filed-period-warning'
 import { categorizeTransaction, type CategorizeInput, type CategorizeOptions } from './categorize-core'
@@ -86,5 +87,36 @@ export async function filedPeriodCategorizeWarning(
       error: err instanceof Error ? err.message : String(err),
     })
     return null
+  }
+}
+
+/**
+ * The rows of a list that are dated in a filed momsperiod, in one read of
+ * their dates and one of the filing record: a door that books many rows asks
+ * filedPeriodCategorizeWarning of these only, instead of reading each row's
+ * date and the record again per row. A read that fails is logged and names
+ * none: the question never stops a booking.
+ */
+export async function transactionsInFiledVatPeriods(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionIds: readonly string[],
+  log: Pick<Logger, 'warn'>,
+): Promise<Set<string>> {
+  if (transactionIds.length === 0) return new Set()
+  try {
+    const rows = await readInSlices<{ id: string; date: string | null }>(transactionIds, (slice) =>
+      supabase.from('transactions').select('id, date').in('id', slice).eq('company_id', companyId),
+    )
+    if (rows.error) throw new Error(rows.error.message)
+    const dated = rows.data.filter((row): row is { id: string; date: string } => typeof row.date === 'string')
+    const filed = await filedVatPeriodsOfDates(supabase, companyId, dated.map((row) => row.date))
+    return new Set(dated.filter((row) => filed.has(row.date)).map((row) => row.id))
+  } catch (err) {
+    log.warn('filed VAT period check failed before booking rows (continuing)', {
+      count: transactionIds.length,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return new Set()
   }
 }

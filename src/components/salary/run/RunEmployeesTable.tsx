@@ -1,7 +1,8 @@
 'use client'
 
-import { useState } from 'react'
-import { effectiveRow } from '@/lib/salary/effective-figures'
+import { useState, type ReactNode } from 'react'
+import { declaredAvgifterNote, effectiveRow, effectiveRunTotals } from '@/lib/salary/effective-figures'
+import { regionalSupportForRun } from '@/lib/salary/regional-support'
 import { runRowVacation } from '@/lib/salary/run-row-vacation'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -10,6 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DetailSection } from '@/components/ui/detail-section'
+import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import {
   Select,
@@ -143,6 +145,48 @@ export function RunEmployeesTable({
 
   const numericTh = cn(TH_CLASS, 'text-right')
   const numericTd = cn(TD_CLASS, 'text-right tabular-nums')
+  // The Summa row: the list's own cells (so each sum sits exactly under its
+  // column), under the strong rule and in the strong ink.
+  const totalTd = cn(TD_CLASS, 'border-b-0 border-t-total font-medium text-strong tabular-nums')
+  const totalNumericTd = cn(totalTd, 'text-right')
+
+  // The run's totals sit under their columns (no stat strip above the table):
+  // a Summa row once there are two rows to add up; with one, the row is the
+  // total. The same effective figures as the booking and the AGI.
+  const totals = effectiveRunTotals(employees)
+  const showTotals = isCalculated && employees.length > 1
+  const anyVacationPaidOnly = employees.some(sre => {
+    const v = runRowVacation(sre)
+    return v.accrued === 0 && v.paidOut !== 0
+  })
+  // The whole-krona avgift the AGI declares and Skatteverket draws (crm#1149),
+  // and the regionalt stöd the AGI subtracts (PH 208): read off the avgifter
+  // total, or off the one row's avgifter when that row is the total.
+  const declared = isCalculated ? declaredAvgifterNote(employees, run.calculation_params) : null
+  const regional = isCalculated ? regionalSupportForRun(employees, run.calculation_params) : null
+  const avgifterNote: ReactNode =
+    declared || regional ? (
+      <span className="block space-y-1 tabular-nums">
+        {declared && (
+          <span className="block">
+            {t('kpi_avgifter_declared', { amount: formatRunAmount(declared.declared) })}. {t('avgifter_declared_help')}
+          </span>
+        )}
+        {regional && (
+          <span className="block">{t('kpi_avgifter_regional_support', { amount: formatRunAmount(regional.deduction) })}</span>
+        )}
+      </span>
+    ) : null
+  const withAvgifterNote = (amount: number) =>
+    avgifterNote ? (
+      // No icon: it would push the figure out of its column. The dotted
+      // underline and the help cursor mark it.
+      <InfoTooltip content={avgifterNote} align="end" iconClassName="hidden">
+        <span className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]">{formatRunAmount(amount)}</span>
+      </InfoTooltip>
+    ) : (
+      formatRunAmount(amount)
+    )
 
   return (
     <DetailSection
@@ -190,6 +234,7 @@ export function RunEmployeesTable({
                     <th className={numericTh}>{t('th_net')}</th>
                     <th className={numericTh}>{t('th_avgifter')}</th>
                     <th className={numericTh}>{t('th_vacation')}</th>
+                    <th className={numericTh}>{t('th_employer_cost')}</th>
                   </>
                 )}
                 <th className={cn(TH_CLASS, 'pr-0 text-right')}>
@@ -298,7 +343,13 @@ export function RunEmployeesTable({
                       <>
                         <td className={numericTd}>{formatRunAmount(taxValue)}</td>
                         <td className={numericTd}>{formatRunAmount(netValue)}</td>
-                        <td className={numericTd}>{formatRunAmount(avgifterValue)}</td>
+                        <td
+                          className={numericTd}
+                          // A tap that opens the note does not open the employee.
+                          onClick={avgifterNote && !showTotals ? e => e.stopPropagation() : undefined}
+                        >
+                          {showTotals ? formatRunAmount(avgifterValue) : withAvgifterNote(avgifterValue)}
+                        </td>
                         <td className={numericTd}>
                           <span className="inline-flex items-center justify-end gap-2">
                             <span>{formatRunAmount(vacationPaidOnly ? vacation.paidOut : vacation.accrued)}</span>
@@ -311,6 +362,7 @@ export function RunEmployeesTable({
                             )}
                           </span>
                         </td>
+                        <td className={numericTd}>{formatRunAmount(figures.employer_cost)}</td>
                       </>
                     )}
                     <td className={cn(TD_CLASS, 'pr-0 text-right')}>
@@ -342,7 +394,7 @@ export function RunEmployeesTable({
                             follows the payslip section switches in Settings.
                             A preview, so opening it never fixes the run's
                             sections. Employer cost and every calculation step
-                            stay on this page (Beräkningsdetaljer, the KPIs). */}
+                            stay on this page (Beräkningsdetaljer, the Kostnad column). */}
                         <a
                           href={`/api/salary/runs/${runId}/payslips/${sre.employee_id}/pdf?audience=employee&preview=1`}
                           target="_blank"
@@ -376,6 +428,23 @@ export function RunEmployeesTable({
                 )
               })}
             </tbody>
+            {showTotals && (
+              <tfoot>
+                <tr>
+                  <td className={cn(totalTd, 'pl-0')}>{t('th_total')}</td>
+                  {showDiff && <td className={totalTd} />}
+                  <td className={totalNumericTd}>{formatRunAmount(totals.total_gross)}</td>
+                  <td className={totalNumericTd}>{formatRunAmount(totals.total_tax)}</td>
+                  <td className={totalNumericTd}>{formatRunAmount(totals.total_net)}</td>
+                  <td className={totalNumericTd}>{withAvgifterNote(totals.total_avgifter)}</td>
+                  <td className={totalNumericTd}>
+                    {anyVacationPaidOnly ? null : formatRunAmount(totals.total_vacation_accrual)}
+                  </td>
+                  <td className={totalNumericTd}>{formatRunAmount(totals.total_employer_cost)}</td>
+                  <td className={cn(totalTd, 'pr-0')} />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       )}

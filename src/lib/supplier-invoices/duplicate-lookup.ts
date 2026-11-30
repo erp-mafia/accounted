@@ -213,6 +213,8 @@ export async function lookupSupplierInvoiceDuplicates(
     total?: number | null
     /** Of the invoice being registered; SEK when not given. */
     currency?: string | null
+    /** The invoice being registered, when it is asked about after its row exists: never its own duplicate. */
+    excludeInvoiceId?: string
   },
 ): Promise<SupplierInvoiceDuplicateLookup> {
   const number = (input.number ?? '').trim()
@@ -222,26 +224,25 @@ export async function lookupSupplierInvoiceDuplicates(
   const referencePattern = `%${[...referenceDigits].join('%')}%`
   // Under another number: the invoice with this number is the number's hit.
   const sharesTheReference = (row: InvoiceRow) =>
-    normalizeOcrReference(row.payment_reference) === referenceDigits && (!number || row.supplier_invoice_number !== number)
+    row.id !== input.excludeInvoiceId &&
+    normalizeOcrReference(row.payment_reference) === referenceDigits &&
+    (!number || row.supplier_invoice_number !== number)
 
+  // The supplier's live invoices, never the one being registered when it is
+  // asked about after its row exists: left out before any limit cuts the list.
+  const liveInvoices = () => {
+    const query = supabase
+      .from('supplier_invoices')
+      .select(INVOICE_COLUMNS)
+      .eq('company_id', companyId)
+      .eq('supplier_id', input.supplierId)
+      .not('status', 'in', '(credited,reversed)')
+    return input.excludeInvoiceId ? query.neq('id', input.excludeInvoiceId) : query
+  }
   const [numberRes, referenceRes] = await Promise.all([
-    number
-      ? supabase
-          .from('supplier_invoices')
-          .select(INVOICE_COLUMNS)
-          .eq('company_id', companyId)
-          .eq('supplier_id', input.supplierId)
-          .eq('supplier_invoice_number', number)
-          .not('status', 'in', '(credited,reversed)')
-          .limit(1)
-      : Promise.resolve({ data: [], error: null }),
+    number ? liveInvoices().eq('supplier_invoice_number', number).limit(1) : Promise.resolve({ data: [], error: null }),
     referenceDigits
-      ? supabase
-          .from('supplier_invoices')
-          .select(INVOICE_COLUMNS)
-          .eq('company_id', companyId)
-          .eq('supplier_id', input.supplierId)
-          .not('status', 'in', '(credited,reversed)')
+      ? liveInvoices()
           .like('payment_reference', referencePattern)
           .order('invoice_date', { ascending: false })
           .order('arrival_number', { ascending: false })
@@ -264,12 +265,7 @@ export async function lookupSupplierInvoiceDuplicates(
   if (asked && !twinRow && candidates.length >= REFERENCE_CANDIDATE_LIMIT) {
     // The candidates stop at the newest few hundred: a twin older than them
     // is looked for on its own invoice date.
-    const { data, error } = await supabase
-      .from('supplier_invoices')
-      .select(INVOICE_COLUMNS)
-      .eq('company_id', companyId)
-      .eq('supplier_id', input.supplierId)
-      .not('status', 'in', '(credited,reversed)')
+    const { data, error } = await liveInvoices()
       .eq('invoice_date', asked.invoiceDate)
       .like('payment_reference', referencePattern)
       .order('arrival_number', { ascending: false })

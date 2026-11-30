@@ -39,7 +39,7 @@ import { previewVoucherVatDeclaration, type VoucherImpactLine } from './voucher-
 type RutaKey = keyof VatDeclarationRutor
 type RutorChange = Partial<Record<RutaKey, number>>
 
-interface FiledPeriodChange extends FiledVatPeriod {
+export interface FiledPeriodChange extends FiledVatPeriod {
   /** Ruta -> signed change as filed, only the rutor that move. */
   rutor_change: RutorChange
 }
@@ -74,6 +74,7 @@ export async function filedPeriodVoucherWarning(
   companyId: string,
   input: VoucherBlockWarningInput,
   subject: FiledPeriodWarningSubject = 'voucher',
+  options: { filed?: ReadonlyMap<string, FiledVatPeriod> } = {},
 ): Promise<VoucherWarning | null> {
   // What the booking posts: its own lines in, and for a rättelse the
   // original's lines out. A date not known yet (a rättelse sent without its
@@ -85,8 +86,10 @@ export async function filedPeriodVoucherWarning(
   }
   if (postings.length === 0) return null
 
-  // The cheap question first: most bookings are dated in no filed period.
-  const filedByDate = await filedVatPeriodsOfDates(supabase, companyId, postings.map((p) => p.date))
+  // The cheap question first: most bookings are dated in no filed period. A
+  // caller judging several verifikat hands in the filing record it read once
+  // for all their dates (options.filed); a period no posting lies in moves nothing.
+  const filedByDate = options.filed ?? (await filedVatPeriodsOfDates(supabase, companyId, postings.map((p) => p.date)))
   if (filedByDate.size === 0) return null
 
   const net = new Map<string, RutorChange>()

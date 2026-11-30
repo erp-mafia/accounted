@@ -48,6 +48,11 @@ vi.mock('../page-texts', async (original) => ({
   loadMessageTree: vi.fn(async () => sv),
 }))
 
+const loadBankSwitchLines = vi.fn()
+vi.mock('../bank-switch', () => ({
+  loadBankSwitchLines: (...args: unknown[]) => loadBankSwitchLines(...args),
+}))
+
 import { answerSupportQuestion } from '../service'
 import { supportSystemPrompt } from '../prompt'
 import { EmptyModelAnswerError } from '@/lib/agent/ask/errors'
@@ -81,6 +86,7 @@ beforeEach(() => {
   buildLedgerTools.mockResolvedValue([ledgerTool, skillTool('gnubok_list_skills'), skillTool('gnubok_load_skill')])
   loadNavGateContext.mockResolvedValue(gateContext())
   loadPageTextIndex.mockReturnValue(INDEX)
+  loadBankSwitchLines.mockResolvedValue(null)
 })
 
 describe('answerSupportQuestion', () => {
@@ -120,6 +126,23 @@ describe('answerSupportQuestion', () => {
     expect(prompt.endsWith('Fråga: Var skapar jag en faktura?')).toBe(true)
     // Nothing of the company in the part every company shares.
     expect(generateText.mock.calls[0][0].system).not.toContain('Exempelbolaget')
+    // No bank switch block for a company with nothing to switch.
+    expect(prompt).not.toContain('Bankkopplingen:')
+  })
+
+  it("puts the company's bank switch lines in the user turn, after its standing and before its menu", async () => {
+    const block = 'Bankkopplingen:\n- Byts till ny koppling med BankID under Kopplingar: Swedbank.'
+    loadBankSwitchLines.mockResolvedValue(block)
+    await ask()
+    expect(loadBankSwitchLines).toHaveBeenCalledWith(supabase, COMPANY)
+    const req = generateText.mock.calls[0][0]
+    const prompt: string = req.prompt
+    expect(prompt).toContain(block)
+    expect(prompt.indexOf('Moms: kvartal.')).toBeLessThan(prompt.indexOf(block))
+    expect(prompt.indexOf(block)).toBeLessThan(prompt.indexOf('Appens meny för det här bolaget'))
+    // The shared, cached system prompt is the same whether or not the company has a switch to make.
+    expect(req.system).toBe(supportSystemPrompt({ locale: 'sv', hasLedgerTools: true, hasPageTexts: true, hasSkillTools: true }))
+    expect(req.system).not.toContain('Swedbank')
   })
 
   it('runs the read tools as the asking user in the conversation, for the audit trail: the ledger readers plus the skill readers', async () => {

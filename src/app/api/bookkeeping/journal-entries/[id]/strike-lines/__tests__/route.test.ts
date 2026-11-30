@@ -42,6 +42,13 @@ vi.mock('@/lib/auth/require-write', () => ({
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
+// The bank matcher a rättelse runs afterwards (its own tests in
+// lib/reconciliation/__tests__/voucher-bank-link.test.ts).
+const meetBankRowsMock = vi.fn().mockResolvedValue({ linked: 0, suggested: 0 })
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => meetBankRowsMock(...args),
+}))
+
 import { POST } from '../route'
 
 const LINE_ID = '11111111-1111-4111-8111-111111111111'
@@ -78,6 +85,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     ['bad line id', { strike_line_ids: ['not-a-uuid'] }],
     ['bad account number', { lines: [{ account_number: '19', debit_amount: 100 }] }],
     ['negative amount', { lines: [{ account_number: '1930', debit_amount: -5 }] }],
+    ['rate of zero', { lines: [{ account_number: '1940', debit_amount: 100, currency: 'EUR', amount_in_currency: 9, exchange_rate: 0 }] }],
+    ['amount in currency as text', { lines: [{ account_number: '1940', debit_amount: 100, currency: 'EUR', amount_in_currency: '9', exchange_rate: 11 }] }],
   ])('rejects invalid body (%s) with 400', async (_label, body) => {
     const response = await POST(makeRequest(body), params())
     expect(response.status).toBe(400)
@@ -97,6 +106,30 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
     // Failures answer the structured envelope (sessionFailureResponse) since the
     // route moved onto the shared operation service; the message is in error.message.
     expect(body.error.message).toContain('balanserar')
+    // A refused rättelse changed nothing: no bank row is met.
+    expect(meetBankRowsMock).not.toHaveBeenCalled()
+  })
+
+  it('answers a booked salary run\'s verifikat as 409 SALARY_RUN_CORRECTION_OWN_FLOW naming the run', async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'P0001',
+        message: 'Verifikatet hör till en bokförd lönekörning och rättas med Korrigera lönekörning på lönekörningen.',
+        hint: 'salary_run_correction_own_flow',
+        details: 'run-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ strike_line_ids: [LINE_ID] }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { salaryRunId?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_CORRECTION_OWN_FLOW')
+    expect(body.error.details).toEqual({ salaryRunId: 'run-1' })
+    expect(body.error.message).toMatch(/Korrigera lönekörning/)
   })
 
   it('maps the tenant guard (42501) to 403', async () => {
@@ -153,6 +186,42 @@ describe('POST /api/bookkeeping/journal-entries/[id]/strike-lines', () => {
       p_actor_type: 'user',
       p_actor_label: null,
     })
+    // The verifikat as the rättelse left it meets the open bank row it books.
+    expect(meetBankRowsMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'entry-1', expect.anything())
+  })
+
+  it('hands a replacement line\'s currency, amount in currency and rate to the RPC as stated', async () => {
+    rpcMock.mockResolvedValue({
+      data: { log_id: 'log-3', struck_count: 1, added_count: 1, total_debit: 11000, total_credit: 11000 },
+      error: null,
+    })
+
+    const response = await POST(
+      makeRequest({
+        strike_line_ids: [LINE_ID],
+        lines: [{ account_number: '1940', debit_amount: 11000, currency: 'EUR', amount_in_currency: 1000, exchange_rate: 11 }],
+      }),
+      params(),
+    )
+
+    expect(response.status).toBe(200)
+    expect(rpcMock).toHaveBeenCalledWith(
+      'correct_entry_lines_inline',
+      expect.objectContaining({
+        p_new_lines: [
+          {
+            account_number: '1940',
+            debit_amount: 11000,
+            credit_amount: 0,
+            line_description: null,
+            dimensions: {},
+            currency: 'EUR',
+            amount_in_currency: 1000,
+            exchange_rate: 11,
+          },
+        ],
+      }),
+    )
   })
 
   it('accepts a strike-only rättelse without new lines (skips backfill)', async () => {

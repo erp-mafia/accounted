@@ -25,11 +25,12 @@ import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { checkNeverCheckedInboxItems, neverChecked, neverCheckedToCheck, proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import type { InboxPairing } from '@/lib/inkorg/pairs'
 import { nothingRead } from '@/lib/inkorg/decision'
-import { INBOX_ITEM_DOCUMENT_HOLD, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow, type StageFields } from '@/lib/documents/inbox-item-state'
 import { inboxScope, type InkorgItem, type ReadingRetry } from '@/lib/inkorg/items'
 import { readingRetryOf } from './lib/provider-retry'
 import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairings'
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
+import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { readInboxBankMatch, readInboxBankMatches, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
@@ -119,10 +120,12 @@ import {
 import { convertInboxItemToSupplierInvoice } from '@/lib/operations/inbox-convert'
 import { setInboxItemPurchaseCategory, SetInboxPurchaseCategorySchema } from '@/lib/documents/inbox-purchase-category'
 import { resolveInboxPurchaseCategoryChoices } from '@/lib/categories/inbox-purchase-category'
+import { accountsMovedByInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
@@ -879,6 +882,23 @@ export const invoiceInboxExtension: Extension = {
           extensionLog.warn('inbox item bank match read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
         }
 
+        // The same file on a posted verifikat already (lib/inkorg/same-file.ts):
+        // the focus view offers to take this copy out. Only for an item still
+        // waiting for its first decision; a failed read says nothing.
+        let sameFileOnEntry: SameFileOnEntry | null = null
+        const stage = itemStage({
+          ...(data as StageFields),
+          matched_transaction_journal_entry_id: matchedTransactionJournalEntryId,
+          underlag_status: underlagStatus,
+        })
+        if (row.document_id && (stage === 'needs_action' || stage === 'error')) {
+          try {
+            sameFileOnEntry = await readSameFileOnEntry(ctx.supabase, ctx.companyId, row.document_id, releasedEntries)
+          } catch (err) {
+            extensionLog.warn('inbox item same file read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
+          }
+        }
+
         // Same stand-in as the list: the document's reading when the item has none.
         if (row.extracted_data == null && row.document_id) {
           const { data: doc } = await ctx.supabase.from('document_attachments').select('id, extracted_data').eq('id', row.document_id).maybeSingle()
@@ -892,6 +912,12 @@ export const invoiceInboxExtension: Extension = {
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
+        // The accounts the invoice's words move (trängselskatt against
+        // fordonsskatt): the supplier invoice editor fills its rows through it.
+        const accountByWords = accountsMovedByInvoiceWords(
+          readingLinesForWords(row.extracted_data),
+          purchaseCategory.proposal?.code ?? null,
+        )
 
         // As the list: whether the card number read off it is one of the company's own cards (crm#1534).
         let paymentCardKnown: boolean | null = null
@@ -912,7 +938,9 @@ export const invoiceInboxExtension: Extension = {
             underlag_status: underlagStatus,
             purchase_category: purchaseCategory.proposal,
             purchase_category_alternatives: purchaseCategory.alternatives,
+            account_by_words: accountByWords,
             bank_match: bankMatch,
+            same_file_on_entry: sameFileOnEntry,
             ...(documentReading ? { reading: documentReading } : {}),
           },
         })

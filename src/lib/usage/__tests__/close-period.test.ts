@@ -335,6 +335,54 @@ describe('closeUsagePeriod', () => {
     })
   })
 
+  describe('a company covered by an agreement of its own', () => {
+    const cancelled = { company_id: 'c3', status: 'canceled', stripe_customer_id: 'cus_3', stripe_subscription_id: 'sub_3', plan: 'monthly' }
+    const ownTables = (extra: Record<string, Row[]> = {}): Record<string, Row[]> => ({
+      company_subscriptions: [cancelled],
+      capability_grants: [{ company_id: 'c3', team_id: null, source: 'comp', capability_key: 'ai', expires_at: null }],
+      ...extra,
+    })
+    const kivraOpen = { company_id: 'c3', kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-09-12T08:00:00Z', revoked_at: null }
+    const billed = new Set<UsageKind>(['kivra_send'])
+
+    it('writes its open lines as manual, for its own invoice, and makes no Stripe line', async () => {
+      counts({ kivra_send: { c3: 2 } })
+      const { service, upserts } = fakeService(ownTables({ usage_consents: [kivraOpen] }))
+      const s = fakeStripe()
+
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+
+      expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+      expect(upserts).toEqual([
+        expect.objectContaining({ company_id: 'c3', kind: 'kivra_send', billable: 2, amount_ore: 600, status: 'manual', reason: 'own_agreement' }),
+      ])
+      expect(result.manual).toEqual([{ companyId: 'c3', teamId: null, teamName: null, lines: [expect.objectContaining({ kind: 'kivra_send', billable: 2 })] }])
+    })
+
+    it('previews what nobody has opened, and what a trial grant alone covers as nobody paying', async () => {
+      counts({ kivra_send: { c3: 2 } })
+      const unopened = fakeService(ownTables())
+      expect((await closeUsagePeriod(unopened.service, PERIOD, { stripe: fakeStripe().stripe, billed, log })).manual).toEqual([])
+      expect(unopened.upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'no_consent' })])
+
+      const trial = ownTables({ usage_consents: [kivraOpen] })
+      trial.capability_grants = [{ company_id: 'c3', team_id: null, source: 'trial', capability_key: 'ai', expires_at: '2099-01-01T00:00:00Z' }]
+      const trialOnly = fakeService(trial)
+      await closeUsagePeriod(trialOnly.service, PERIOD, { stripe: fakeStripe().stripe, billed, log })
+      expect(trialOnly.upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'not_paying' })])
+    })
+
+    it('bills a company that also has a subscription that pays on the subscription', async () => {
+      counts({ kivra_send: { c3: 2 } })
+      const { service, upserts } = fakeService(ownTables({ company_subscriptions: [{ ...cancelled, status: 'active' }], usage_consents: [kivraOpen] }))
+      const s = fakeStripe()
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+      expect(s.invoiceItemsCreate).toHaveBeenCalledTimes(1)
+      expect(result.manual).toEqual([])
+      expect(upserts.at(-1)).toEqual(expect.objectContaining({ status: 'billed' }))
+    })
+  })
+
   it('refuses the current month', async () => {
     const { service } = fakeService({})
     const now = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 7)
