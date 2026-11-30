@@ -30,10 +30,10 @@ async function timeoutAfterHook(path:string) {
 }
 
 describe('pre-request statement timeout hook',()=>{
-  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry'])('raises %s to 30s',async(path)=>{
+  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry','/rpc/verifikat_without_documents'])('raises %s to 30s',async(path)=>{
     expect(await timeoutAfterHook(path)).toBe('30s')
   })
-  it.each(['/rpc/import_sie_journal_entries','/rpc/replace_sie_import','/rpc/undo_sie_import','/rpc/undo_sie_import_chunk','/journal_entries',''])(
+  it.each(['/rpc/import_sie_journal_entries','/rpc/replace_sie_import','/rpc/undo_sie_import','/rpc/undo_sie_import_chunk','/rpc/transactions_without_documents','/rpc/list_verifikat_missing_underlag','/journal_entries',''])(
     'leaves the role default for %j',async(path)=>{
       expect(await timeoutAfterHook(path)).toBe('8s')
     })
