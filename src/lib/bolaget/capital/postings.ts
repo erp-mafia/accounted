@@ -8,10 +8,13 @@
  *   Utdelning, payout:                 D 2898 / K bank
  *   Aktieägartillskott (K2 15.5):      D bank (or 1685 while promised) / K 2093
  *   Återbetalning villkorat tillskott: D 2093 / K bank
- *   Nyemission, payment:               D bank / K 2082 (kvotvärde) + K 2097 (överkurs)
+ *   Nyemission, payment:               D bank / K 2082 (kvotvärde) + K 2087 (bunden överkurs) + K 2097 (fri överkurs)
  *   Nyemission, registration (13:29):  D 2082 / K 2081
  *   Fondemission, registration (12:10): D the fund (2091, 2097, 2086, 2085) / K 2081
  *   Minskning, registration (20:20):   D 2081 / K 2091 (loss cover, free fund) or 2890 (repayment)
+ *
+ * A capital verifikat is undone the one way the law allows, by storno
+ * (reverseCapitalEntry, the engine's reverseEntry through the port).
  *
  * Accounts are strings; amounts are rounded to the öre and every builder
  * answers balanced lines (capital-postings.test.ts).
@@ -24,7 +27,12 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { CreateJournalEntryLineInput, JournalEntry } from '@/types'
+import { CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
+import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
+import { linkBasisColumns } from '@/lib/links/stamp'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
+  BOUND_SHARE_PREMIUM_ACCOUNT,
   CONTRIBUTION_ACCOUNT,
   DIVIDEND_LIABILITY_ACCOUNT,
   SHARE_CAPITAL_ACCOUNT,
@@ -62,12 +70,16 @@ export function contributionRepaymentLines(bankAccount: string, amount: number):
   ]
 }
 
-export function nyemissionPaymentLines(bankAccount: string, shareCapital: number, premium: number): CapitalLine[] {
+/** The överkurs above the kvotvärde, `boundPremium` of it to the bunden överkursfond (ABL 13:4), the rest to the fri. */
+export function nyemissionPaymentLines(bankAccount: string, shareCapital: number, premium: number, boundPremium = 0): CapitalLine[] {
+  const bound = roundOre(boundPremium)
+  const free = roundOre(premium - bound)
   const lines = [
     debit(bankAccount, roundOre(shareCapital + premium), 'Inbetalning nyemission'),
     credit(UNREGISTERED_SHARE_CAPITAL_ACCOUNT, shareCapital, 'Ej registrerat aktiekapital'),
   ]
-  if (roundOre(premium) > 0) lines.push(credit(SHARE_PREMIUM_ACCOUNT, premium, 'Överkurs vid nyemission'))
+  if (bound > 0) lines.push(credit(BOUND_SHARE_PREMIUM_ACCOUNT, bound, 'Överkurs vid nyemission, bunden överkursfond'))
+  if (free > 0) lines.push(credit(SHARE_PREMIUM_ACCOUNT, free, 'Överkurs vid nyemission'))
   return lines
 }
 
@@ -152,5 +164,26 @@ export async function postCapitalEntry(args: PostCapitalEntryArgs): Promise<Jour
       source_type: 'manual',
       lines: args.lines,
     },
+  })
+}
+
+/** A storno refused because the verifikat is reversed already (by a concurrent call or an earlier attempt). */
+export function isAlreadyReversed(err: unknown): boolean {
+  return err instanceof EntryAlreadyReversedError || (err instanceof CannotReverseNonPostedError && err.currentStatus === 'reversed')
+}
+
+/**
+ * Storno one capital verifikat (BFL 5 kap. 5 §) through the posting port:
+ * the engine's reverseEntry, on the original's date in its own period. A
+ * locked or closed period refuses it with the engine's own error.
+ */
+export async function reverseCapitalEntry(args: { supabase: SupabaseClient; companyId: string; userId: string; entryId: string }): Promise<JournalEntry> {
+  return postingPort.reverseJournalEntry({
+    supabase: args.supabase,
+    companyId: args.companyId,
+    userId: args.userId,
+    entryId: args.entryId,
+    event: () => voucherStornoBusinessEvent({ entryId: args.entryId, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns('user_created') }),
+    role: 'reversal',
   })
 }

@@ -595,6 +595,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_create_dividend: 'companies:write',
   gnubok_book_dividend: 'bookkeeping:write',
   gnubok_pay_dividend: 'bookkeeping:write',
+  gnubok_cancel_dividend: 'bookkeeping:write',
   gnubok_create_shareholder_contribution: 'bookkeeping:write',
   gnubok_create_capital_change: 'companies:write',
   gnubok_book_capital_change: 'bookkeeping:write',

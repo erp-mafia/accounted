@@ -914,7 +914,7 @@ Example response `200`:
 **Whether the company can pay through its bank from Accounted, and from which accounts.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Answers available (a payment provider serves this installation, the company is on a paid plan and it is not a sandbox), why not when it is false (reason: no_provider, not_in_pilot, subscription, sandbox), the provider, and the company's bank accounts with payable true or a reason (account_disabled, not_sek, iban_missing, bank_unknown, bank_not_supported: the payment provider does not pay from this bank, Svea Bank today). signer_known says whether the calling person has a BankID login on file, so signing needs no typed personnummer. IBANs are masked.
+Answers available (a payment provider serves this installation, the company is on a paid plan and it is not a sandbox), why not when it is false (reason: no_provider, not_in_pilot, subscription, sandbox), the provider, and the company's bank accounts with payable true or a reason (account_disabled, not_sek, iban_missing, bank_unknown, bank_not_supported: the payment provider does not pay from this bank, Svea Bank and Ålandsbanken today). signer_known says whether the calling person has a BankID login on file, so signing needs no typed personnummer. IBANs are masked.
 
 **Use when:** Before preparing a bank payment: pick a payable cash_account_id.
 **Do not use for:** Payment files, which need no provider (GET /supplier-payment-batches/preview).

@@ -9,10 +9,13 @@
  * 1685 Kortfristiga fordringar hos delägare.
  *
  * A villkorat tillskott may be repaid out of distributable equity when the
- * stämma decides it (K2 15.6). The repayment (D 2093 / K bank) is booked
- * with a warning when no stämma decision is referenced, and is checked
- * against fritt eget kapital as a warning: the rule is the company's to
- * apply, the register only says what it sees.
+ * stämma decides it (K2 15.6). The repayment is a value transfer (ABL 17:1,
+ * RÅ 2009 ref. 47): it needs a stämma decision and full coverage in fritt
+ * eget kapital on the latest adopted balance sheet as it stood on the
+ * decision day, less the transfers decided since (ABL 17:3, 17:4). Without
+ * either the repayment (D 2093 / K bank) is refused, as a dividend above the
+ * fritt eget kapital is; a booked repayment counts as a later transfer in
+ * every check after it (free-equity.ts).
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre, sumOre } from '@/lib/money'
@@ -114,19 +117,23 @@ export async function createShareholderContribution(
     partyRef = { party_id: original.party_id }
     conditional = true
     const stamma = input.decided_by === 'arsstamma' || input.decided_by === 'extra_stamma'
-    if (!stamma || (!input.decided_on && !input.decision_id)) {
-      warnings.push(warning(
-        'CONTRIBUTION_REPAYMENT_DECISION_MISSING',
-        'Återbetalning av ett villkorat aktieägartillskott ska beslutas av bolagsstämman. Ange stämmans beslut.',
-        'Repaying a conditional shareholder contribution needs a decision of the general meeting. Reference the decision.',
-      ))
-    }
-    const check = await checkFreeEquity(ctx.supabase, ctx.companyId, input.promised_on, amount)
+    if (!stamma || !input.decided_on) return { ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' }
+    if (input.decided_on > input.promised_on) return { ok: false, code: 'BOLAGET_DATES_INVALID', messageSv: 'Återbetalningen kan inte ligga före stämmans beslut.' }
+    const check = await checkFreeEquity(ctx.supabase, ctx.companyId, input.decided_on, amount)
+    if (check.basis === 'unavailable') return { ok: false, code: 'CAPITAL_EQUITY_UNCHECKED', details: { balance_date: check.balance_date } }
     if (check.exceeds) {
+      return {
+        ok: false,
+        code: 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY',
+        details: { amount: check.amount, available: check.available, free_equity: check.free_equity, later_transfers: check.later_transfers, balance_date: check.balance_date },
+        messageSv: `Återbetalningen (${amount} kr) överstiger det fria egna kapitalet som fanns kvar på beslutsdagen (${check.available} kr). En återbetalning får bara ske ur fritt eget kapital (17 kap. 3 § ABL).`,
+      }
+    }
+    if (!check.adopted_on) {
       warnings.push(warning(
-        'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY',
-        `Återbetalningen (${amount} kr) överstiger det fria egna kapitalet som finns kvar (${check.available} kr). En återbetalning får bara ske ur fritt eget kapital.`,
-        `The repayment (${amount} kr) exceeds the free equity left (${check.available} kr). It may only be made out of free equity.`,
+        'CONTRIBUTION_BALANCE_SHEET_NOT_ADOPTED',
+        `Inget datum för årsstämman är registrerat för balansräkningen per ${check.balance_date}. En återbetalning får bara ske på grundval av en fastställd balansräkning (17 kap. 3 § ABL).`,
+        `No årsstämma date is recorded for the balance sheet at ${check.balance_date}. A repayment rests on an adopted balance sheet (ABL 17:3).`,
       ))
     }
   } else {

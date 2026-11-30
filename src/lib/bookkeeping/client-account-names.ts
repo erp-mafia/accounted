@@ -9,7 +9,7 @@ const ACCOUNT_NAMES: Record<string, string> = {
   '1220': 'Inventarier',
   '1510': 'Kundfordringar',
   '1630': 'Skattekonto',
-  '1680': 'Fordringar hos ägare',
+  '1685': 'Fordringar hos ägare',
   '1930': 'Företagskonto',
 
   // Equity & Liabilities (2xxx)

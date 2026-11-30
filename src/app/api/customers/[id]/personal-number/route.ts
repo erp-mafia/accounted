@@ -27,7 +27,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
+import { logCustomerPersonalNumberReveal, revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
 export const GET = withRouteContext(
@@ -74,7 +74,7 @@ export const GET = withRouteContext(
 
     // Attributable without being a leak: who revealed which customer, never
     // the number itself.
-    opLog.info('customer personal number revealed', { userId: user.id })
+    logCustomerPersonalNumberReveal(opLog, { purpose: 'customer_card', customerId: id, userId: user.id })
 
     return NextResponse.json({ data: { personal_number: personalNumber } })
   },
