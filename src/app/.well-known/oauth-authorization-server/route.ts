@@ -28,6 +28,10 @@ export async function GET(request: Request) {
     // of a server that issues secrets. The register endpoint still answers
     // every dynamic registration as a public client ('none').
     token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
+    // RFC 7009 (app/api/mcp-oauth/revoke): the same client authentication
+    // as the token endpoint.
+    revocation_endpoint: `${appUrl}/api/mcp-oauth/revoke`,
+    revocation_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
     // Client ID Metadata Documents (MCP auth spec 2025-11-25) are deliberately
     // NOT advertised yet. Advertising the flag makes Claude.ai, Claude Code
     // and Codex send an HTTPS URL as client_id, and the spec then expects the
