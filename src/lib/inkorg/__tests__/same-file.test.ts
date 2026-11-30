@@ -54,6 +54,27 @@ describe('readSameFileOnEntry', () => {
     expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toEqual({ journal_entry_id: 'je-a', voucher: 'A41' })
   })
 
+  it('reads every copy before judging any: copies on drafts cannot crowd out the one posted verifikat', async () => {
+    // 150 copies of one file; the posted verifikat is the last one read. No cap is
+    // taken before the posted filter, and the entry ids are read in parts.
+    const ids = Array.from({ length: 150 }, (_, i) => `je-${String(i).padStart(3, '0')}`)
+    const { supabase, findCalls } = createTableMockSupabase({
+      document_attachments: [{ data: { sha256_hash: HASH } }, { data: ids.map((id) => ({ journal_entry_id: id })) }],
+      journal_entries: (calls) => {
+        const asked = calls.find((c) => c.method === 'in')?.args[1] as string[]
+        return { data: asked.includes('je-149') ? [{ id: 'je-149', voucher_series: 'A', voucher_number: 158 }] : [] }
+      },
+    })
+    expect(await readSameFileOnEntry(client(supabase), 'company-1', 'doc-inbox', releasedEntries)).toEqual({ journal_entry_id: 'je-149', voucher: 'A158' })
+
+    expect(findCalls('document_attachments', 'limit')).toEqual([])
+    // Paged in a stable order (fetchAllRows), so no copy is skipped on a page boundary.
+    expect(findCalls('document_attachments', 'order')).toEqual([['id', { ascending: true }]])
+    const asked = findCalls('journal_entries', 'in').map(([, part]) => part as string[])
+    expect(asked.map((part) => part.length)).toEqual([100, 50])
+    expect(asked.flat()).toEqual(ids)
+  })
+
   it('passes over a verifikat that released its underlag with a credit: the copy here may be registered again', async () => {
     const twins = { data: [{ journal_entry_id: 'je-a' }, { journal_entry_id: 'je-b' }] }
     const entries = {

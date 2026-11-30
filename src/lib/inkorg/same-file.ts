@@ -25,6 +25,8 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { chunk } from '@/lib/utils'
 
 export interface SameFileOnEntry {
   journal_entry_id: string
@@ -40,8 +42,14 @@ export interface SameFileOnEntry {
  */
 export type ReleasedEntries = (supabase: SupabaseClient, companyId: string, entryIds: string[]) => Promise<Set<string>>
 
-/** The copies of one file a company holds on verifikat: a handful at most. */
-const TWINS_READ = 20
+/**
+ * Entry ids per read of journal_entries, so the id list stays well inside a
+ * request URL. Every copy is read before any is judged: one file can back many
+ * verifikat (a bank statement behind several fees, lib/documents/link-document.ts),
+ * and a cap taken before the posted and released filters could leave out the
+ * one verifikat that books, or the first in voucher order.
+ */
+const ENTRY_IDS_PER_READ = 100
 
 function fail(what: string, error: { message: string }): never {
   throw new Error(`same file read: ${what} failed: ${error.message}`)
@@ -68,26 +76,39 @@ export async function readSameFileOnEntry(
   const hash = (own as { sha256_hash: string | null } | null)?.sha256_hash
   if (!hash) return null
 
-  const { data: twins, error: twinError } = await supabase
-    .from('document_attachments')
-    .select('journal_entry_id')
-    .eq('company_id', companyId)
-    .eq('sha256_hash', hash)
-    .eq('is_current_version', true)
-    .neq('id', documentId)
-    .not('journal_entry_id', 'is', null)
-    .limit(TWINS_READ)
-  if (twinError) fail('twin read', twinError)
-  const entryIds = [...new Set(((twins ?? []) as Array<{ journal_entry_id: string | null }>).map((t) => t.journal_entry_id).filter((id): id is string => !!id))]
+  let twins: Array<{ journal_entry_id: string | null }>
+  try {
+    twins = await fetchAllRows<{ journal_entry_id: string | null }>(({ from, to }) =>
+      supabase
+        .from('document_attachments')
+        .select('id, journal_entry_id')
+        .eq('company_id', companyId)
+        .eq('sha256_hash', hash)
+        .eq('is_current_version', true)
+        .neq('id', documentId)
+        .not('journal_entry_id', 'is', null)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+  } catch (error) {
+    fail('twin read', error as { message: string })
+  }
+  const entryIds = [...new Set(twins.map((t) => t.journal_entry_id).filter((id): id is string => !!id))]
   if (entryIds.length === 0) return null
 
-  const { data: entries, error: entryError } = await supabase
-    .from('journal_entries')
-    .select('id, voucher_series, voucher_number')
-    .eq('company_id', companyId)
-    .eq('status', 'posted')
-    .in('id', entryIds)
+  const reads = await Promise.all(
+    chunk(entryIds, ENTRY_IDS_PER_READ).map((ids) =>
+      supabase
+        .from('journal_entries')
+        .select('id, voucher_series, voucher_number')
+        .eq('company_id', companyId)
+        .eq('status', 'posted')
+        .in('id', ids),
+    ),
+  )
+  const entryError = reads.find((r) => r.error)?.error
   if (entryError) fail('entry read', entryError)
+  const entries = reads.flatMap((r) => r.data ?? [])
   const posted = ((entries ?? []) as Array<{ id: string; voucher_series: string | null; voucher_number: number | null }>)
     .filter((e) => e.voucher_number != null && e.voucher_number > 0)
     .sort((a, b) => (a.voucher_series ?? '').localeCompare(b.voucher_series ?? '') || (a.voucher_number ?? 0) - (b.voucher_number ?? 0))
