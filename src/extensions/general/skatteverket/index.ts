@@ -2,6 +2,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { StoredSkattekontoTransaction } from '@/types/skatteverket'
 import { z } from 'zod'
 import { requestCspNonce } from '@/lib/security/csp'
+import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { parseEntityType } from '@/lib/company/entity-type'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
@@ -767,14 +768,19 @@ export const skatteverketExtension: Extension = {
         // callback into a guaranteed state error.
         const respondWithSuccess = (fallbackPath: string) => {
           const nonce = requestCspNonce(request.headers)
-          const html = `<!DOCTYPE html><html><body><script nonce="${nonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen lyckades',
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: nonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'skatteverket-oauth-success' }, ${jsLiteral(responseOrigin)});
               window.close();
             } else {
               window.location.replace(${jsLiteral(`${responseOrigin}${fallbackPath}`)});
             }
-          </script><p>Anslutningen lyckades. Du kan stänga denna flik.</p></body></html>`
+          `,
+          })
           return new Response(html, {
             status: 200,
             headers: responseHeaders(nonce),
@@ -794,18 +800,20 @@ export const skatteverketExtension: Extension = {
           options: { closeTab?: boolean } = {},
         ) => {
           const nonce = requestCspNonce(request.headers)
-          const escapedReason = reason
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-          const html = `<!DOCTYPE html><html><body><script nonce="${nonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen misslyckades',
+            message: reason,
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: nonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'skatteverket-oauth-error', reason: ${jsLiteral(reason)} }, ${jsLiteral(responseOrigin)});
               ${options.closeTab ? 'window.close();' : ''}
             } else {
               window.location.replace(${jsLiteral(`${responseOrigin}${fallbackPath}`)});
             }
-          </script><p>Anslutningen misslyckades: ${escapedReason}</p><p>Du kan stänga denna flik.</p></body></html>`
+          `,
+          })
           return new Response(html, {
             status: 200,
             headers: responseHeaders(nonce),

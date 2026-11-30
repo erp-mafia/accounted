@@ -1562,7 +1562,7 @@ async function hardDeleteSupplierInvoice(
   log: Logger,
   reason: string,
 ): Promise<void> {
-  await supabase.from('supplier_invoice_items').delete().eq('supplier_invoice_id', invoiceId)
+  // Its rows go with it (ON DELETE CASCADE): a refused delete keeps them.
   const { error } = await supabase
     .from('supplier_invoices')
     .delete()

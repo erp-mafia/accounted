@@ -25,9 +25,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency } from '@/lib/utils'
 import { shortDate } from '@/lib/inkorg/dates'
-import type { DecisionAction, DecisionEvidence, FocusDecision as Decision } from '@/lib/inkorg/decision'
+import { removalPutsBack, type DecisionAction, type DecisionEvidence, type FocusDecision as Decision } from '@/lib/inkorg/decision'
 import { itemHeadline, type InkorgItem } from '@/lib/inkorg/items'
-import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { ownerPaidLines, templateCostAccount, type CounterpartyTemplateMatch } from '@/lib/inkorg/owner-paid'
 import type { PackageId } from '@/lib/modules/packages'
 import type { InvoiceExtractionResult } from '@/types'
@@ -71,9 +70,10 @@ export interface SuggestedBooking {
  * (the next opens by itself). `payInBank`: the invoice was registered to be
  * paid in the bank; the page shows what to type there, over the next item.
  * `dropped`: it left as not an underlag, nothing booked (a receipt that came
- * with it has no booking to follow).
+ * with it has no booking to follow). `putBack`: that removal can be undone
+ * from Senast borttagna (removalPutsBack), so the toast offers Ångra.
  */
-export type DecisionDone = (outcome: { leaves: boolean; payInBank?: PayInBankTarget; dropped?: boolean }) => Promise<void>
+export type DecisionDone = (outcome: { leaves: boolean; payInBank?: PayInBankTarget; dropped?: boolean; putBack?: boolean }) => Promise<void>
 
 /**
  * The cost account the company booked this supplier on before (its
@@ -311,11 +311,12 @@ export function FocusDecision({
   }
 
   async function dropItem() {
+    // Senast borttagna is promised only for an item whose removal keeps a copy that can come back.
+    const putBack = removalPutsBack(item, decision)
     await confirm(
       {
         title: t('drop_confirm_title'),
-        // Senast borttagna is promised only for an item whose removal keeps a copy that can come back.
-        description: removalCanBePutBack(item) ? t('drop_confirm_body_put_back') : t('drop_confirm_body'),
+        description: putBack ? t('drop_confirm_body_put_back') : t('drop_confirm_body'),
         confirmLabel: t('drop_confirm_label'),
         variant: 'destructive',
       },
@@ -325,7 +326,7 @@ export function FocusDecision({
           await failed(t('drop_failed'), res)
           throw new Error('drop failed')
         }
-        await onDone({ leaves: true, dropped: true })
+        await onDone({ leaves: true, dropped: true, putBack })
       },
     )
   }
@@ -492,7 +493,13 @@ export function FocusDecision({
         )
       }
       case 'open_booked_entry': {
-        const entryId = item.pairing?.role === 'booked_companion' ? (item.pairing.journal_entry_id ?? null) : null
+        // The verifikat the other half of the purchase is booked on, or the one the same file sits on.
+        const entryId =
+          decision.evidence?.kind === 'same_file_on'
+            ? decision.evidence.journalEntryId
+            : item.pairing?.role === 'booked_companion'
+              ? (item.pairing.journal_entry_id ?? null)
+              : null
         return entryId ? (
           <Button key={action} asChild variant={variant} className={width}>
             <Link href={`/bookkeeping/${entryId}`}>{t('action_open_entry')}</Link>
@@ -845,6 +852,8 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
         if (!evidence.voucher) return t('ev_booked_with_no_voucher', { doc })
         return evidence.locked ? t('ev_booked_with_locked', { doc, voucher: evidence.voucher }) : t('ev_booked_with', { doc, voucher: evidence.voucher })
       }
+      case 'same_file_on':
+        return t('ev_same_file_on', { voucher: evidence.voucher })
     }
   })()
 

@@ -10,6 +10,7 @@ import { isSkvPopupOrigin, type SkvPopupMessage } from '@/lib/skatteverket/popup
 import { InkText } from '@/components/onboarding/journey/ink'
 import { fmtKr } from '../engines/cash-draw'
 import { SkvHandshake } from '../ui/SkvHandshake'
+import { useCountUp } from '../ui/use-count-up'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 import { openOmbudDeepLink, verifyOmbudGrantWithRetries } from '@/components/skatteverket/ombud-appoint'
@@ -224,12 +225,9 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
 
   return (
     <div className="jny-qstep">
-      {/* The sources arrangement: the mark stands over the title from the start, and the same chip carries the ring and the badge. */}
-      {sourcesFlow ? <SkvHandshake phase={phase} holdText="" mark="tax" idle compact /> : null}
       <h1 className="jny-qtitle">
         <InkText text={phase === 'done' ? t('skv_title_done') : t('skv_title')} />
       </h1>
-      {sourcesFlow && phase === 'away' ? <p className="jny-qsub">{holdText}</p> : null}
       {open ? (
         <div className={`skv-body${bodyCls}`}>
           {/* The sources arrangement says nothing under the title where Accounted is appointed: the button is the step. */}
@@ -259,10 +257,12 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
           )}
         </div>
       ) : null}
-      {!sourcesFlow && (phase === 'away' || phase === 'back' || phase === 'done') ? (
+      {/* No mark while the step waits for its button: the stamp stands only while the user is away and once they are back. */}
+      {phase === 'away' || phase === 'back' || phase === 'done' ? (
         <SkvHandshake
           phase={phase}
           holdText={holdText}
+          mark={sourcesFlow ? 'tax' : 'authority'}
           leftLabel={appName}
           rightLabel={t('station_skv')}
         />
@@ -332,26 +332,4 @@ function SkvSaldo({
       {next ? <p className="skv-next">{t('v_deadline', { type: t(`deadline_${next.type}`), date: formatDateLong(next.dueDate) })}</p> : null}
     </div>
   )
-}
-
-/** 0 to target over `ms` with an ease-out; lands at once under reduced motion. */
-function useCountUp(target: number, ms: number): number {
-  const [value, setValue] = useState(0)
-  useEffect(() => {
-    let raf = 0
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      raf = requestAnimationFrame(() => setValue(target))
-      return () => cancelAnimationFrame(raf)
-    }
-    const t0 = performance.now()
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - t0) / ms)
-      const e = 1 - Math.pow(1 - p, 3)
-      setValue(Math.round(target * e))
-      if (p < 1) raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [target, ms])
-  return value
 }

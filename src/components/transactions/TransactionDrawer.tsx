@@ -328,7 +328,7 @@ export function TransactionDrawer({
 
         {/* Only when there is a fact to show: a heading over nothing reads as
             something missing. */}
-        {(accountLabel || originalName || transaction.original_description || giroCounterparty || counterpartyIban || methodLabel || booked || skvCounterpartDate || isPreMigration || extra || orgNumber || billingCountry || cardCountry || instructed || balanceAfter || (transaction.currency !== 'SEK' && transaction.amount_sek != null)) && (
+        {(accountLabel || originalName || transaction.original_description || giroCounterparty || counterpartyIban || methodLabel || booked || skvCounterpartDate || isPreMigration || extra || orgNumber || billingCountry || cardCountry || transaction.stripe_managed_payments || instructed || balanceAfter || (transaction.currency !== 'SEK' && transaction.amount_sek != null)) && (
         <div className="px-5 py-3">
           <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{t('drawer_details')}</p>
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-xs">
@@ -354,6 +354,7 @@ export function TransactionDrawer({
             {fact(t('drawer_org_number'), orgNumber)}
             {fact(t('drawer_billing_country'), billingCountry)}
             {fact(t('drawer_card_country'), cardCountry)}
+            {fact(t('drawer_sold_through'), transaction.stripe_managed_payments ? t('drawer_sold_through_managed_payments') : null)}
             {instructed
               ? fact(
                   t('drawer_instructed_amount'),

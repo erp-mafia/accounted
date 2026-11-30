@@ -56,7 +56,7 @@ import {
 } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { VOUCHER_WARNING_CODES } from '@/lib/bookkeeping/voucher-plausibility'
-import { isPaidAtIssueAccount } from '@/lib/invoices/paid-at-issue'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import {
   INVOICE_COLOR_PATTERN,
   INVOICE_FOOTER_TEXT_MAX_LENGTH,
@@ -937,8 +937,9 @@ const CreateInvoiceBaseSchema = z.object({
   // ("Granska och skapa"). An unnumbered draft is not yet an issued faktura
   // (ML 17 kap 24§), so it can be hard-deleted with no gap in the number series.
   save_as_draft: z.boolean().optional(),
-  // Per-invoice öresavrundning toggle (display-only). Omitted → stored as null,
-  // which inherits company_settings.ore_rounding when rendering totals.
+  // Per-invoice öresavrundning toggle: the printed Att betala and the issue
+  // verifikat (1510 at it, the öre on 3740). Omitted → stored as null, which
+  // inherits company_settings.ore_rounding.
   ore_rounding: z.boolean().optional(),
   // Dimensions PR7: invoice-level bag applied to every generated journal line;
   // items[].dimensions merge over it per revenue line.
@@ -1442,7 +1443,7 @@ export const MarkInvoicePaidSchema = z.object({
   // accounts (resolveInvoicePaymentAccount). Custom lines carry their own
   // accounts, so the two are not sent together.
   payment_account: accountNumber
-    .refine(isPaidAtIssueAccount, { message: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish)' })
+    .refine(isCashLedger, { message: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish)' })
     .optional()
     .describe(
       'The 19xx account the payment landed on (on a credit note: the account the refund left). One of the company\'s own enabled cash accounts, else 400 INVOICE_PAID_PAYMENT_ACCOUNT_INVALID with the accounts that can be named. Omitted: the account the invoice asked to be paid to, else the company\'s primary bank account. Not combinable with lines.',
@@ -1478,16 +1479,18 @@ export const MarkInvoiceSentSchema = z.object({
 
 // The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): mark-sent
 // only. The invoice is issued already paid, on its fakturadatum, to this
-// 19xx account (kassa, bank, Swish), as one cash verifikat in either
-// accounting method. Deliberately NOT on MarkInvoiceSentSchema: the send
+// account, as one cash verifikat in either accounting method. Which accounts
+// it may be paid to depends on the company's webshop stores (crm#2324), so
+// issueAndBookInvoice decides it (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED),
+// not this schema. Deliberately NOT on MarkInvoiceSentSchema: the send
 // route extends that schema and would silently drop the field, emailing an
 // unpaid invoice while the caller believes it is paid.
 export const MarkInvoiceSentPaidAtIssueSchema = z.object({
   paid_at_issue: z
     .object({
-      account_number: accountNumber.refine(isPaidAtIssueAccount, {
-        message: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish)',
-      }),
+      account_number: accountNumber.describe(
+        'The account the customer paid to: a 19xx cash or bank account, 1686 (a card acquirer or payment provider owes it until the payout), or an account a webshop store books a payment method to. Any other account returns 400 INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED.',
+      ),
     })
     .optional(),
 })
@@ -2629,9 +2632,12 @@ export const CorrectEntryMetadataSchema = z
   })
 
 /**
- * Replacement line for an inline strike. Deliberately narrower than
- * CreateJournalEntryLineSchema: inline additions are SEK-only and carry no
- * tax_code or currency conversion (those corrections use the storno flow).
+ * Replacement line for an inline strike. Narrower than
+ * CreateJournalEntryLineSchema: inline additions carry no tax_code. The
+ * amounts are kronor; a line in a foreign currency states its code, its
+ * amount in the currency and its rate, as a CreateJournalEntryLineSchema line
+ * does (the RPC refuses one without them, and a struck foreign-currency line
+ * unless every added line names its currency).
  */
 export const InlineRattelseLineSchema = z.object({
   account_number: accountNumber,
@@ -2639,6 +2645,10 @@ export const InlineRattelseLineSchema = z.object({
   credit_amount: nonNegativeAmount.default(0),
   line_description: z.string().max(500).optional(),
   dimensions: DimensionsBagSchema.optional(),
+  // Trimmed here, so the dry run and the RPC read the same code.
+  currency: z.string().trim().optional(),
+  amount_in_currency: z.number().optional(),
+  exchange_rate: z.number().positive().optional(),
 }).refine(isSingleSidedLine, SINGLE_SIDED_LINE_ISSUE)
 
 /** POST /api/bookkeeping/journal-entries/[id]/strike-lines */
@@ -3060,6 +3070,12 @@ export const CreateInvoiceFromWebshopOrderSchema = z.object({
    * is given, and an existing customer with the same email wins over it.
    */
   customer: WebshopOrderNewCustomerSchema.optional(),
+  /**
+   * The draft is for a kontantfaktura (crm#2322): the order must be paid, and
+   * the invoice is dated the day it was paid, the day Bokför books it, so the
+   * sale and its VAT land on the day the customer paid.
+   */
+  paid_at_issue: z.boolean().optional(),
 })
 
 /**
