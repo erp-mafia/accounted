@@ -29,6 +29,7 @@ export const K10InputsBody = z
       .max(10_000)
       .nullish()
       .describe('Your holdings of kvalificerade andelar in other fåmansföretag, summed in percent (100 for one other company you own fully). One grundbelopp per person in all, split by the holdings (IL 57:11 a). null: none, the full grundbelopp here.'),
+    qualified: z.boolean().nullish().describe('Whether your shares are kvalificerade andelar (IL 57:4): you or a närstående worked to a significant extent in the company, or one in the same or similar business, in the year or the years before (five through 2026, four from 2027). null clears the answer.'),
     spouse_party_id: UUID.nullish().describe('The other delägare of this company you were married to at the start of the year: the lönebaserat utrymme is then computed for both your shares together (IL 57:16 andra stycket). null clears it.'),
     note: NOTE.nullish(),
   })

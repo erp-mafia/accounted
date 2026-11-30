@@ -13916,6 +13916,24 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
     message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital and dividends.',
     thrown_message_sv: true,
   },
+  K10_NOT_APPLICABLE: {
+    httpStatus: 409,
+    message_sv: 'K10 gäller inte bolagets aktier det året: aktieboken saknas eller bolaget är inte ett fåmansföretag.',
+    message_en: 'K10 does not apply to the company\'s shares that year: the share register is missing or the company is not a close company.',
+    thrown_message_sv: true,
+  },
+  K10_QUALIFIED_UNANSWERED: {
+    httpStatus: 409,
+    message_sv: 'Svara om aktierna är kvalificerade andelar innan K10-underlaget skrivs ut.',
+    message_en: 'Answer whether the shares are qualifying shares before the K10 underlag is printed.',
+    thrown_message_sv: true,
+  },
+  K10_NOT_QUALIFIED: {
+    httpStatus: 409,
+    message_sv: 'Aktierna är inte kvalificerade andelar, så någon K10 lämnas inte för dem.',
+    message_en: 'The shares are not qualifying shares, so no K10 is filed for them.',
+    thrown_message_sv: true,
+  },
   K10_SPOUSE_INVALID: {
     httpStatus: 400,
     message_sv: 'Maken eller makan ska vara en annan delägare i bolaget som ägde aktier vid årets ingång och inte redan är angiven som gift med någon annan.',

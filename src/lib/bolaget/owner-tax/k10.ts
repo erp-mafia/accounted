@@ -20,7 +20,14 @@
  *   - omkostnadsbelopp: the aktiebok prices plus ovillkorade tillskott
  *     (cost-basis.ts), or the owner's own figure;
  *   - fåmansföretag: the answer confirmed for KU31, else what the aktiebok
- *     suggests.
+ *     suggests. An aktiebok with no shares at the start of the year tells
+ *     neither: the K10 says the aktiebok is missing. K10 applies to shares
+ *     in a fåmansföretag only (IL 57:2): for a company that is not one, no
+ *     owner is computed;
+ *   - kvalificerade andelar (IL 57:4): the owner's answer; unanswered, an
+ *     owner who (or whose spouse) had cash pay from the company the year
+ *     before counts as qualified, and otherwise the PDF waits for the
+ *     answer. No K10 for shares that are not qualified.
  *
  * Only natural persons file K10; a company holder is left out. The
  * computation is k10-math.ts. Names and masked identities only.
@@ -55,6 +62,8 @@ export interface K10OwnerInputs {
   uses_basic_amount: boolean
   /** The other delägare the owner was married to at the start of the year (IL 57:16 andra stycket). */
   spouse_party_id: string | null
+  /** Whether the owner's shares are kvalificerade andelar (IL 57:4); null while unanswered. */
+  qualified: boolean | null
   note: string | null
   updated_at: string | null
 }
@@ -67,6 +76,7 @@ export const EMPTY_K10_INPUTS: K10OwnerInputs = {
   other_holdings_pct: null,
   uses_basic_amount: true,
   spouse_party_id: null,
+  qualified: null,
   note: null,
   updated_at: null,
 }
@@ -82,9 +92,16 @@ export interface K10OwnerView {
   inputs_saved: boolean
   /** The spouse the lönebaserat utrymme is computed with, when both held shares at the start of the year. */
   spouse: { party_id: string; name: string } | null
+  /**
+   * Kvalificerade andelar (IL 57:4): the owner's answer (owner), or counted
+   * as qualified because the owner or their spouse had cash pay from the
+   * company the year before (pay); null while unknown.
+   */
+  qualified: { value: boolean | null; source: 'owner' | 'pay' | null }
   cost_basis: Pick<CostBasisResult, 'register_amount' | 'contributions_amount' | 'amount' | 'complete' | 'gaps'> & { gaps_sv: string[] }
   own_pay_employees: Array<{ employee_id: string; name: string; amount: number }>
-  result: K10Result
+  /** Null when the shares are not kvalificerade: no K10 for them. */
+  result: K10Result | null
   warnings: Array<{ code: string; message_sv: string }>
 }
 
@@ -96,7 +113,14 @@ export interface K10YearView {
   unsupported_reason_sv: string | null
   parameters: K10Parameters | null
   start_date: string
-  famansforetag: { value: boolean; confirmed: boolean; top_four_votes_pct: number }
+  /** value null: no answer confirmed and an aktiebok with no shares at the start of the year. */
+  famansforetag: { value: boolean | null; confirmed: boolean; top_four_votes_pct: number }
+  /** Whether K10 applies to the company's shares this year: an aktiebok with shares, and a fåmansföretag. */
+  applies: boolean
+  /** Why it does not: the aktiebok has no shares at the start of the year, or the company is not a fåmansföretag. */
+  not_applicable: 'aktiebok_missing' | 'not_famansforetag' | null
+  /** The same, in Swedish. */
+  not_applicable_reason_sv: string | null
   total_shares_at_start: number
   payroll: { year: number; total: number; runs: number; opening_balance_amount: number; employees: number }
   owners: K10OwnerView[]
@@ -116,6 +140,7 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
     other_holdings_pct: num(row.other_holdings_pct),
     uses_basic_amount: row.uses_basic_amount !== false,
     spouse_party_id: (row.spouse_party_id as string | null) ?? null,
+    qualified: typeof row.qualified === 'boolean' ? row.qualified : null,
     note: (row.note as string | null) ?? null,
     updated_at: (row.updated_at as string | null) ?? null,
   }
@@ -124,7 +149,7 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
 export async function loadK10Inputs(ctx: OperationContext, year: number): Promise<Map<string, K10OwnerInputs>> {
   const { data, error } = await ctx.supabase
     .from('k10_owner_inputs')
-    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, other_holdings_pct, uses_basic_amount, spouse_party_id, note, updated_at')
+    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, other_holdings_pct, uses_basic_amount, spouse_party_id, qualified, note, updated_at')
     .eq('company_id', ctx.companyId)
     .eq('income_year', year)
   if (error) throw new Error(`k10_owner_inputs read failed: ${error.message}`)
@@ -193,6 +218,9 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   const parties = await loadRegisterParties(ctx.companyId, partyIds)
   const derivation = deriveFamansforetag(holders.map((h) => ({ party_id: h.party_id, votes: h.votes })))
   const confirmed = ku31?.famansforetag !== null && ku31?.famansforetag !== undefined
+  // An aktiebok with no shares tells nothing: never read as "not a fåmansföretag".
+  const famansValue: boolean | null = confirmed ? Boolean(ku31!.famansforetag) : derivation.holders > 0 ? derivation.derived : null
+  const notApplicable: K10YearView['not_applicable'] = holders.length === 0 ? 'aktiebok_missing' : famansValue === false ? 'not_famansforetag' : null
 
   const owners: K10OwnerView[] = []
   const companyHolders: K10YearView['company_holders'] = []
@@ -269,7 +297,18 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     if (!holding && dividend > 0) {
       warnings.push({ code: 'K10_NO_SHARES_AT_START', message_sv: `Utdelning utan aktier vid årets ingång: aktierna förvärvades under ${year} och ger inget gränsbelopp för året.` })
     }
-    const result = params
+    // IL 57:4: the owner's answer, else qualified when they or their spouse had cash pay from the company.
+    const ownPayAmount = ownerInputs.own_pay_override ?? own.amount
+    const qualified: K10OwnerView['qualified'] =
+      ownerInputs.qualified !== null
+        ? { value: ownerInputs.qualified, source: 'owner' }
+        : ownPayAmount > 0
+          ? { value: true, source: 'pay' }
+          : { value: null, source: null }
+    if (qualified.value === null && person.shares > 0) {
+      warnings.push({ code: 'K10_QUALIFIED_UNANSWERED', message_sv: `Svara om dina aktier är kvalificerade andelar (57 kap. 4 § IL): K10 gäller bara kvalificerade andelar, och underlaget kan skrivas ut när frågan är besvarad.` })
+    }
+    const computed = params && notApplicable === null
       ? computeK10({
           params,
           shares_at_start: holding?.shares ?? 0,
@@ -294,7 +333,8 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           dividend: figure(dividend, 'ledger', dividend > 0 ? `Bokförd utdelning med betalningsdag ${year}` : `Ingen utdelning med betalningsdag ${year}`),
         })
       : null
-    if (!result) continue
+    if (!computed) continue
+    const result = qualified.value === false ? null : computed
     owners.push({
       party_id: partyId,
       name,
@@ -304,10 +344,12 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       inputs: ownerInputs,
       inputs_saved: inputs.has(partyId),
       spouse: spouse && spouseId ? { party_id: spouseId, name: spouse.name } : null,
+      qualified,
       cost_basis: { register_amount: cost.register_amount, contributions_amount: cost.contributions_amount, amount: cost.amount, complete: cost.complete, gaps: cost.gaps, gaps_sv: cost.gaps.map((g) => COST_BASIS_GAP_TEXT_SV[g]) },
       own_pay_employees: own.employees,
       result,
-      warnings,
+      // Shares that are not qualified get no K10: nothing to check in its figures.
+      warnings: result ? warnings : [],
     })
   }
   owners.sort((a, b) => b.shares_at_start - a.shares_at_start || a.name.localeCompare(b.name, 'sv'))
@@ -319,13 +361,36 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     unsupported_reason_sv: params ? null : unsupportedReason(year),
     parameters: params,
     start_date: startDate,
-    famansforetag: { value: confirmed ? Boolean(ku31!.famansforetag) : derivation.derived, confirmed, top_four_votes_pct: derivation.top_four_votes_pct },
+    famansforetag: { value: famansValue, confirmed, top_four_votes_pct: derivation.top_four_votes_pct },
+    applies: notApplicable === null,
+    not_applicable: notApplicable,
+    not_applicable_reason_sv: k10NotApplicableReason({ income_year: year, not_applicable: notApplicable, famansforetag: { confirmed } }),
     total_shares_at_start: totalShares,
     payroll: { year: payroll.year, total: payroll.total, runs: payroll.runs, opening_balance_amount: payroll.opening_balance_amount, employees: payroll.employees.length },
     owners,
     unlinked_dividend_payouts: unlinkedPayouts,
     company_holders: companyHolders,
   }
+}
+
+/** Why K10 does not apply to the company's shares this year, in Swedish; null when it does. */
+export function k10NotApplicableReason(view: Pick<K10YearView, 'income_year' | 'not_applicable'> & { famansforetag: { confirmed: boolean } }): string | null {
+  if (view.not_applicable === 'aktiebok_missing') {
+    return `Aktieboken saknas: den visar inga aktier vid ingången av ${view.income_year}. K10-underlaget räknas från vem som ägde aktierna då, så lägg in aktieboken under Bolaget, Aktiebok.`
+  }
+  if (view.not_applicable === 'not_famansforetag') {
+    return view.famansforetag.confirmed
+      ? `Bolaget är inte ett fåmansföretag ${view.income_year} (bekräftat under Kapital och utdelning). K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
+      : `Enligt aktieboken är bolaget inte ett fåmansföretag ${view.income_year}: de fyra största ägarna har inte mer än hälften av rösterna. Närstående räknas som en ägare, så bekräfta svaret under Kapital och utdelning, KU31. K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
+  }
+  return null
+}
+
+/** Why one owner's K10 PDF waits, in Swedish; null when it can be printed. */
+export function k10OwnerPdfBlockedReason(owner: Pick<K10OwnerView, 'qualified'>): string | null {
+  if (owner.qualified.value === false) return 'Aktierna är inte kvalificerade andelar enligt ditt svar, så någon K10 lämnas inte för dem.'
+  if (owner.qualified.value === null) return 'Svara om aktierna är kvalificerade andelar (57 kap. 4 § IL) innan K10-underlaget skrivs ut.'
+  return null
 }
 
 /** Why the year's K10 PDF waits, in Swedish; null when it does not. */
@@ -349,6 +414,8 @@ export interface K10InputsInput {
   other_holdings_pct?: number | null
   /** The other delägare the owner was married to at the start of the year; null clears it. */
   spouse_party_id?: string | null
+  /** Whether the owner's shares are kvalificerade andelar (IL 57:4); null clears the answer. */
+  qualified?: boolean | null
   note?: string | null
 }
 
@@ -368,6 +435,8 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
   try {
     if (!k10Parameters(input.income_year)) return { ok: false, code: 'K10_YEAR_UNSUPPORTED', messageSv: unsupportedReason(input.income_year) }
     const view = await loadK10Year(ctx, input.income_year)
+    const notApplicable = k10NotApplicableReason(view)
+    if (notApplicable) return { ok: false, code: 'K10_NOT_APPLICABLE', messageSv: notApplicable }
     const owner = view.owners.find((o) => o.party_id === input.party_id)
     if (!owner) return { ok: false, code: 'K10_OWNER_NOT_FOUND' }
     const current = owner.inputs
@@ -381,6 +450,7 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
       // An answer on the holdings replaces the yes or no saved before it.
       uses_basic_amount: input.other_holdings_pct === undefined ? current.uses_basic_amount : true,
       spouse_party_id: input.spouse_party_id === undefined ? owner.spouse?.party_id ?? current.spouse_party_id : input.spouse_party_id,
+      qualified: input.qualified === undefined ? current.qualified : input.qualified,
       note: input.note === undefined ? current.note : input.note?.trim() || null,
       updated_at: current.updated_at,
     }
@@ -417,6 +487,7 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
         other_holdings_pct: next.other_holdings_pct,
         uses_basic_amount: next.uses_basic_amount,
         spouse_party_id: next.spouse_party_id,
+        qualified: next.qualified,
         note: next.note,
         updated_by: ctx.userId,
       },

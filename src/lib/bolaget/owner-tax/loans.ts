@@ -133,12 +133,16 @@ export async function assessLoans(
   })
 }
 
-/** The fåmansföretag answer of a year: the one confirmed for KU31, else what the aktiebok suggests. */
-export async function famansForYear(ctx: OperationContext, year: number): Promise<{ famansforetag: boolean; confirmed: boolean }> {
+/**
+ * The fåmansföretag answer of a year: the one confirmed for KU31, else what
+ * the aktiebok suggests. Null when nothing is confirmed and the aktiebok
+ * holds no shares: an empty aktiebok tells neither answer.
+ */
+export async function famansForYear(ctx: OperationContext, year: number): Promise<{ famansforetag: boolean | null; confirmed: boolean }> {
   const settings = await loadKu31Settings(ctx, year)
   if (settings?.famansforetag !== null && settings?.famansforetag !== undefined) return { famansforetag: settings.famansforetag, confirmed: true }
   const derived = await famansDerivationFor(ctx, year)
-  return { famansforetag: derived.derived, confirmed: false }
+  return { famansforetag: derived.holders > 0 ? derived.derived : null, confirmed: false }
 }
 
 function warning(code: string, sv: string, en: string): OperationWarning {
@@ -478,7 +482,7 @@ export async function setLoanInterest(ctx: OperationContext, input: LoanInterest
       const party = (await loadRegisterParties(ctx.companyId, [loan.party_id])).get(loan.party_id)
       const famans = await famansForYear(ctx, input.income_year)
       const expected = roundOre(interest * OWNER_INTEREST_WITHHOLDING)
-      if (party?.kind === 'person' && famans.famansforetag && tax !== expected) {
+      if (party?.kind === 'person' && famans.famansforetag !== false && tax !== expected) {
         warnings.push(warning(
           'KU20_WITHHOLDING_EXPECTED',
           `Ett fåmansföretag gör skatteavdrag med 30 % på ränta till en delägare (${expected} kr på ${interest} kr). Kontrollera den avdragna skatten.`,

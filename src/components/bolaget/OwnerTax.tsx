@@ -220,6 +220,7 @@ export function OwnerTax() {
         other_holdings: o.inputs.other_holdings_pct !== null || !o.inputs.uses_basic_amount ? 'yes' : 'no',
         other_holdings_pct: o.inputs.other_holdings_pct === null ? '' : String(o.inputs.other_holdings_pct),
         spouse_party_id: o.spouse?.party_id ?? o.inputs.spouse_party_id ?? '',
+        qualified: o.inputs.qualified === null ? '' : o.inputs.qualified ? 'yes' : 'no',
         note: o.inputs.note ?? '',
       },
     })
@@ -227,7 +228,11 @@ export function OwnerTax() {
 
   function inputsBody(form: FormState): Record<string, unknown> | null {
     const fields = ['cost_basis_override', 'payroll_base_override', 'own_pay_override'] as const
-    const body: Record<string, unknown> = { spouse_party_id: form.spouse_party_id || null, note: form.note.trim() || null }
+    const body: Record<string, unknown> = {
+      spouse_party_id: form.spouse_party_id || null,
+      qualified: form.qualified === 'yes' ? true : form.qualified === 'no' ? false : null,
+      note: form.note.trim() || null,
+    }
     if (form.other_holdings === 'yes') {
       const pct = parseDecimalInput(form.other_holdings_pct)
       if (pct === null || pct <= 0 || pct > 10_000) return null
@@ -430,6 +435,19 @@ export function OwnerTax() {
         <h2 className="text-[15px] font-medium leading-[22px] text-strong">{t('k10_heading', { year: k10.income_year })}</h2>
         {!k10.supported ? (
           <EmptyState title={t('k10_unsupported_title')} description={k10.unsupported_reason_sv ?? ''} />
+        ) : k10.not_applicable === 'aktiebok_missing' ? (
+          <EmptyState
+            title={t('k10_no_register_title')}
+            description={t('k10_no_register_body', { year: k10.income_year })}
+            actionLabel={t('k10_no_register_action')}
+            actionHref="/bolaget/aktiebok"
+          />
+        ) : k10.not_applicable === 'not_famansforetag' ? (
+          <EmptyState
+            title={t('k10_not_famans_title', { year: k10.income_year })}
+            description={k10.famansforetag.confirmed ? t('k10_not_famans_confirmed', { year: k10.income_year }) : t('k10_not_famans_derived', { year: k10.income_year })}
+            {...(k10.famansforetag.confirmed ? {} : { actionLabel: t('k10_not_famans_action'), actionHref: '/bolaget/kapital' })}
+          />
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
@@ -473,9 +491,11 @@ export function OwnerTax() {
                         ) : null}
                       </td>
                       <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{o.shares_at_start.toLocaleString('sv-SE')}</td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result.total_limit)}</td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result.dividend)}</td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result.saved_space_carried_forward)}</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
+                        {o.result ? formatRowAmount(o.result.total_limit) : <span className="text-xs text-muted-foreground">{t('not_qualified_row')}</span>}
+                      </td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result ? o.result.dividend : o.dividend_received)}</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result ? o.result.saved_space_carried_forward : o.inputs.saved_dividend_space)}</td>
                       <td className={ROW_ACTIONS_TD}>
                         <span className="flex justify-end">
                           {canWrite ? (
@@ -483,7 +503,7 @@ export function OwnerTax() {
                               {t('edit_inputs')}
                             </Button>
                           ) : null}
-                          {pdfBlocked ? null : (
+                          {pdfBlocked || o.qualified.value !== true ? null : (
                             <Button variant="row" asChild>
                               <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${o.party_id}/pdf`}>{t('pdf')}</a>
                             </Button>
@@ -676,6 +696,8 @@ export function OwnerTax() {
               {owner.warnings.map((w) => (
                 <AttnLine key={w.code}>{w.message_sv}</AttnLine>
               ))}
+              {owner.qualified.source === 'pay' ? <p className="text-xs text-muted-foreground">{t('qualified_from_pay', { year: k10.income_year - 1 })}</p> : null}
+              {owner.result ? (
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr>
@@ -694,6 +716,9 @@ export function OwnerTax() {
                   ))}
                 </tbody>
               </table>
+              ) : (
+                <p className="text-[13px]">{t('not_qualified_body')}</p>
+              )}
             </div>
           ) : null}
           <DialogFooter>
@@ -702,7 +727,7 @@ export function OwnerTax() {
                 {t('edit_inputs')}
               </Button>
             ) : null}
-            {owner && !pdfBlocked ? (
+            {owner && !pdfBlocked && owner.qualified.value === true ? (
               <Button asChild>
                 <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${owner.party_id}/pdf`}>{t('pdf')}</a>
               </Button>
@@ -728,6 +753,22 @@ export function OwnerTax() {
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">{t('inputs_hint')}</p>
+              <div className="space-y-1">
+                <Label htmlFor="k10-qualified">{t('field_qualified')}</Label>
+                <SettingsSelect
+                  id="k10-qualified"
+                  value={inputs.form.qualified}
+                  onChange={(e) => {
+                    setPreview(null)
+                    setInputs({ ...inputs, form: { ...inputs.form, qualified: e.target.value } })
+                  }}
+                >
+                  <option value="">{inputs.owner.qualified.source === 'pay' ? t('qualified_unanswered_pay') : t('qualified_unanswered')}</option>
+                  <option value="yes">{t('qualified_yes')}</option>
+                  <option value="no">{t('qualified_no')}</option>
+                </SettingsSelect>
+                <p className="text-xs text-muted-foreground">{t('qualified_rule', { year: k10.income_year, years: k10.income_year <= 2026 ? 5 : 4 })}</p>
+              </div>
               <div className="space-y-1">
                 <Label htmlFor="k10-spouse">{t('field_spouse')}</Label>
                 <SettingsSelect

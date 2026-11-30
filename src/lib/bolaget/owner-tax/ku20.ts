@@ -47,7 +47,8 @@ export interface Ku20Status {
   income_year: number
   deadline: string
   file_supported: boolean
-  famansforetag: { value: boolean; confirmed: boolean }
+  /** value null: nothing confirmed and the aktiebok holds no shares, so field 061 cannot be told. */
+  famansforetag: { value: boolean | null; confirmed: boolean }
   recipients: Ku20RecipientView[]
   /** Interest to companies in the year: no KU20. */
   legal_person_interest: number
@@ -88,7 +89,8 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
       legalPersonInterest = roundOre(legalPersonInterest + t.interest)
       continue
     }
-    const delagare = famans.famansforetag && (start.holders.has(partyId) || end.holders.has(partyId) || t.related)
+    const owner = start.holders.has(partyId) || end.holders.has(partyId) || t.related
+    const delagare = famans.famansforetag === true && owner
     recipients.push({
       party_id: partyId,
       name: p?.name ?? '',
@@ -98,7 +100,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
       reported_interest: truncateToWholeKronor(t.interest),
       reported_tax: truncateToWholeKronor(t.tax),
       delagare,
-      expected_tax: delagare ? roundOre(t.interest * OWNER_INTEREST_WITHHOLDING) : null,
+      expected_tax: famans.famansforetag !== false && owner ? roundOre(t.interest * OWNER_INTEREST_WITHHOLDING) : null,
       reason: p?.personnummer_masked ? null : 'personnummer_missing',
     })
   }
@@ -121,7 +123,9 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
       warnings.push({ code: 'KU20_WITHHOLDING_EXPECTED', party_id: r.party_id, message_sv: `${r.name}: ett fåmansföretag gör skatteavdrag med 30 % på ränta till en delägare (${r.expected_tax} kr), registrerat är ${r.tax_withheld} kr.` })
     }
   }
-  if (!famans.confirmed) {
+  if (famans.famansforetag === null && recipients.length > 0) {
+    blockers.push({ code: 'KU20_FAMANS_UNKNOWN', message_sv: `Aktieboken visar inga aktier ${year}, så det går inte att se vilka mottagare som är delägare i ett fåmansföretag (fält 061). Lägg in aktieboken under Bolaget, Aktiebok, eller svara under Kapital och utdelning, KU31.` })
+  } else if (!famans.confirmed) {
     warnings.push({ code: 'KU20_FAMANS_UNCONFIRMED', message_sv: `Om bolaget är ett fåmansföretag ${year} är inte bekräftat; aktieboken tyder på att det ${famans.famansforetag ? 'är' : 'inte är'} det. Svara under Kapital och utdelning, KU31.` })
   }
   if (!settings?.contact_name || !settings.contact_phone || !settings.contact_email) {

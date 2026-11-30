@@ -50,6 +50,7 @@ const K10InputsOut = z.object({
   own_pay_override: z.number().nullable(),
   other_holdings_pct: z.number().nullable().describe('Kvalificerade andelar in other fåmansföretag, holdings summed in percent; null: none.'),
   spouse_party_id: z.string().nullable(),
+  qualified: z.boolean().nullable().describe('Kvalificerade andelar (IL 57:4) as the owner answered; null: unanswered.'),
   note: z.string().nullable(),
   updated_at: z.string().nullable(),
 })
@@ -83,7 +84,12 @@ const K10YearOut = z.object({
   supported_years: z.array(z.number().int()),
   unsupported_reason_sv: z.string().nullable(),
   start_date: z.string().describe('The aktiebok day the holdings are read on: 31 December the year before.'),
-  famansforetag: z.object({ value: z.boolean(), confirmed: z.boolean(), top_four_votes_pct: z.number() }),
+  famansforetag: z
+    .object({ value: z.boolean().nullable(), confirmed: z.boolean(), top_four_votes_pct: z.number() })
+    .describe('value null: nothing confirmed and the aktiebok holds no shares at the start of the year.'),
+  applies: z.boolean().describe('False when K10 does not apply to the company\'s shares this year: owners is then empty.'),
+  not_applicable: z.enum(['aktiebok_missing', 'not_famansforetag']).nullable(),
+  not_applicable_reason_sv: z.string().nullable(),
   total_shares_at_start: z.number().int(),
   payroll: z.object({ year: z.number().int(), total: z.number(), runs: z.number().int(), opening_balance_amount: z.number(), employees: z.number().int() }),
   owners: z.array(
@@ -96,8 +102,11 @@ const K10YearOut = z.object({
       inputs: K10InputsOut,
       inputs_saved: z.boolean(),
       spouse: z.object({ party_id: z.string(), name: z.string() }).nullable().describe('Makar at the start of the year: the lönebaserat utrymme is computed for both their shares together (IL 57:16 andra stycket).'),
+      qualified: z
+        .object({ value: z.boolean().nullable(), source: z.enum(['owner', 'pay']).nullable() })
+        .describe('Kvalificerade andelar (IL 57:4): the owner\'s answer, or counted as qualified from cash pay the year before; value null while unknown.'),
       cost_basis: z.object({ register_amount: z.number(), contributions_amount: z.number(), amount: z.number(), complete: z.boolean(), gaps_sv: z.array(z.string()) }),
-      result: K10ResultOut,
+      result: K10ResultOut.nullable().describe('Null when the shares are not kvalificerade: no K10.'),
       warnings: z.array(WARNING),
     }),
   ),
@@ -116,6 +125,7 @@ function inputsForDoors(i: K10OwnerInputs) {
     own_pay_override: i.own_pay_override,
     other_holdings_pct: i.other_holdings_pct,
     spouse_party_id: i.spouse_party_id,
+    qualified: i.qualified,
     note: i.note,
     updated_at: i.updated_at,
   }
@@ -130,6 +140,9 @@ function k10ForDoors(view: K10YearView) {
     unsupported_reason_sv: view.unsupported_reason_sv,
     start_date: view.start_date,
     famansforetag: view.famansforetag,
+    applies: view.applies,
+    not_applicable: view.not_applicable,
+    not_applicable_reason_sv: view.not_applicable_reason_sv,
     total_shares_at_start: view.total_shares_at_start,
     payroll: view.payroll,
     owners: view.owners.map((o) => ({
@@ -141,6 +154,7 @@ function k10ForDoors(view: K10YearView) {
       inputs: inputsForDoors(o.inputs),
       inputs_saved: o.inputs_saved,
       spouse: o.spouse,
+      qualified: o.qualified,
       cost_basis: { register_amount: o.cost_basis.register_amount, contributions_amount: o.cost_basis.contributions_amount, amount: o.cost_basis.amount, complete: o.cost_basis.complete, gaps_sv: o.cost_basis.gaps_sv },
       result: o.result,
       warnings: o.warnings,
@@ -203,7 +217,9 @@ const Ku20StatusOut = z.object({
   income_year: z.number().int(),
   deadline: z.string(),
   file_supported: z.boolean(),
-  famansforetag: z.object({ value: z.boolean(), confirmed: z.boolean() }).describe('Whether the company is a fåmansföretag in the year: the answer confirmed for KU31, else what the aktiebok suggests.'),
+  famansforetag: z
+    .object({ value: z.boolean().nullable(), confirmed: z.boolean() })
+    .describe('Whether the company is a fåmansföretag in the year: the answer confirmed for KU31, else what the aktiebok suggests; null when nothing is confirmed and the aktiebok holds no shares (KU20_FAMANS_UNKNOWN blocks the file).'),
   recipients: z.array(
     z.object({
       party_id: z.string(),
@@ -243,6 +259,8 @@ export const k10Get = defineOperation({
       'The owner files K10; this is the underlag. Figures the books do not hold (sparat utdelningsutrymme, an omkostnadsbelopp from before the aktiebok) are entered with PUT /k10/{year}/owners/{party_id}.',
       'supported false: the year\'s inkomstbasbelopp or statslåneränta is not in Accounted yet, or the year is before the 2026 rules.',
       'unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered.',
+      'applies false: the aktiebok holds no shares at the start of the year, or the company is not a fåmansföretag (confirmed under KU31, or as the aktiebok suggests): owners is empty.',
+      'result null: the owner answered that the shares are not kvalificerade andelar (IL 57:4).',
     ],
     example: { response: { data: { income_year: 2026, supported: true, owners: [{ party_id: '9c1e…', name: 'Anna Ek', result: { total_limit: 750000, saved_space_carried_forward: 650000 } }] }, meta: META } },
   },
@@ -343,12 +361,12 @@ export const k10InputsSet = defineOperation({
   },
   input: K10InputsBody.extend({ party_id: UUID, income_year: YEAR }).strict(),
   output: z.object({ party_id: z.string(), income_year: z.number().int(), inputs: K10InputsOut, result: K10ResultOut.nullable() }),
-  errorCodes: [...GATE_CODES, 'K10_YEAR_UNSUPPORTED', 'K10_OWNER_NOT_FOUND', 'K10_SPOUSE_INVALID', 'VALIDATION_ERROR'],
+  errorCodes: [...GATE_CODES, 'K10_YEAR_UNSUPPORTED', 'K10_NOT_APPLICABLE', 'K10_OWNER_NOT_FOUND', 'K10_SPOUSE_INVALID', 'VALIDATION_ERROR'],
   http: { method: 'PUT', path: '/api/v1/companies/:companyId/k10/:year/owners/:partyId', pathParams: { year: 'income_year', partyId: 'party_id' } },
   mcp: {
     name: 'gnubok_set_k10_owner_inputs',
     title: 'Set K10 Owner Inputs',
-    description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, holdings in other fåmansföretag (the grundbelopp split), the spouse among the delägare.',
+    description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, holdings in other fåmansföretag (the grundbelopp split), the spouse among the delägare, whether the shares are kvalificerade.',
     visibility: 'search',
     keywords: ['k10', 'sparat utdelningsutrymme', 'omkostnadsbelopp', 'löneunderlag', 'gränsbelopp'],
     stage: { pendingType: 'set_k10_owner_inputs', title: (input) => `K10-underlag ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },
