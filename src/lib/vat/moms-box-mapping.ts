@@ -235,6 +235,17 @@ export function vatBasisAccount(kind: VatBasisKind, rate: number): string | null
   return BASIS_ACCOUNTS.find((b) => b.kind === kind && b.rate === rate)?.account ?? null
 }
 
+/**
+ * The offset leg of a basis pair: a basis booked on a basis account beside
+ * the cost line is offset here on the other side, so the income statement
+ * shows the cost once while the basis account feeds its ruta. BAS 4598, or a
+ * chart's own 4599 kept from another system; no basis account ends in 9x, and
+ * no ruta reads the offset.
+ */
+export function isBasisOffsetAccount(accountNumber: string): boolean {
+  return /^4[45]9\d$/.test(accountNumber)
+}
+
 /** Swedish labels for each momsdeklaration box */
 export const BOX_LABELS: Record<MomsBox, string> = {
   '05': 'Momspliktig försäljning',

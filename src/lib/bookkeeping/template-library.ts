@@ -5,10 +5,11 @@ import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import {
   fiktivOutputVatRate,
   getVatRate,
-  isReverseChargeBasisLeg,
+  isBasisOffsetAccount,
+  isImportBasisAccount,
+  isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
   outputVatTreatmentOfAccount,
-  RC_BASIS_OFFSET_ACCOUNT,
 } from '@/lib/bookkeeping/vat-entries'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
@@ -361,15 +362,18 @@ export interface BookingRowInput {
 }
 
 /**
- * The legs of a reverse-charge basis pair booked beside the user's own cost
- * line (45xx D / 4598 K, as a momskod generates it, crm#1096). The pair nets
- * to zero and is no part of the payment: never the total, the settlement leg
- * or one of the shares the cost is split by. Only beside the 4598 offset:
- * without it a 45xx line is the cost line itself.
+ * The legs of a basis pair booked beside the user's own cost line (45xx D /
+ * 4598 K, as a momskod generates it): the basis on a basis account, reverse
+ * charge (rutor 20-24) or import (4545-4547, ruta 50), and its offset, BAS
+ * 4598 or a chart's own 4599 (isBasisOffsetAccount). The pair nets to zero
+ * and is no part of the payment: never the total, the settlement leg or one
+ * of the shares the cost is split by. Only beside an offset: without one a
+ * basis account's line is the cost line itself.
  */
-export function reverseChargeBasisPairLegs(accounts: readonly string[]): (account: string) => boolean {
-  const hasOffset = accounts.includes(RC_BASIS_OFFSET_ACCOUNT)
-  return (account) => hasOffset && isReverseChargeBasisLeg(account)
+export function basisPairLegs(accounts: readonly string[]): (account: string) => boolean {
+  const hasOffset = accounts.some(isBasisOffsetAccount)
+  return (account) => hasOffset &&
+    (isBasisOffsetAccount(account) || isReverseChargeBasisAccount(account) || isImportBasisAccount(account))
 }
 
 /**
@@ -378,7 +382,7 @@ export function reverseChargeBasisPairLegs(accounts: readonly string[]): (accoun
  * basis pair's legs.
  */
 export function templateShareLines(lines: BookingTemplateLibraryLine[]): BookingTemplateLibraryLine[] {
-  const isBasisPairLeg = reverseChargeBasisPairLegs(lines.map((l) => l.account))
+  const isBasisPairLeg = basisPairLegs(lines.map((l) => l.account))
   return lines.filter((l) => l.type === 'business' && !isBasisPairLeg(l.account))
 }
 
@@ -496,8 +500,9 @@ export function templateAccountNames(
  * A booking stores literal debit/credit amounts; a template stores ratios of a
  * total plus VAT rates. The mapping:
  *   - total = the larger of Σdebit / Σcredit (equal when the entry balances),
- *     excluding fiktiv-moms legs (reverse charge/import) and a 45xx/4598 basis
- *     pair: they net to zero and are no part of the payment, so counting them
+ *     excluding fiktiv-moms legs (reverse charge/import) and a basis pair
+ *     (basisPairLegs: 45xx/4598, an import basis, an offset on a chart's own
+ *     4599): they net to zero and are no part of the payment, so counting them
  *     would inflate the total and shrink every derived business ratio
  *   - a 26xx line → a VAT line. Moms on a base (less than the total) on an
  *     account for one rate (2611 is 25 %, 2621 12 %, 2631 6 %:
@@ -546,7 +551,7 @@ export function deriveTemplateLinesFromBooking(
 
   // A basis pair nets to zero as well: counted, it doubled the total and
   // halved every ratio (crm#1096).
-  const isBasisPairLeg = reverseChargeBasisPairLegs(parsed.map((r) => r.account))
+  const isBasisPairLeg = basisPairLegs(parsed.map((r) => r.account))
   const countsTowardTotal = (r: { account: string }) =>
     !isReverseChargeVatAccount(r.account) && !isBasisPairLeg(r.account)
   const sumDebit = parsed.reduce((s, r) => (r.side === 'debit' && countsTowardTotal(r) ? s + r.amount : s), 0)

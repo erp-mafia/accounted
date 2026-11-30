@@ -187,6 +187,74 @@ describe('applyTemplate', () => {
     ])
   })
 
+  // A basis pair the mall did not know as one counted toward the total: the
+  // total doubled, every share halved and the applied mall did not balance.
+  const asRows = (lines: ReadonlyArray<readonly [string, string, string]>) =>
+    lines.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount }))
+  const roundTrip = (lines: ReadonlyArray<readonly [string, string, string]>, total: number) =>
+    applyTemplate(deriveTemplateLinesFromBooking(asRows(lines)), total)
+      .map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+  const inOre = (lines: ReadonlyArray<readonly [string, string, string]>) =>
+    lines.map(([account, debit, credit]) => [account, debit && `${debit}.00`, credit && `${credit}.00`])
+
+  it('save-as-mall then apply rebuilds a reverse-charge verifikat whose basis pair is offset on a chart\'s own 4599', () => {
+    // As a source system books the pair: 4535 against its own 4599, not BAS 4598.
+    const verifikat = [
+      ['6540', '1000', ''],
+      ['2645', '250', ''],
+      ['2614', '', '250'],
+      ['4535', '1000', ''],
+      ['4599', '', '1000'],
+      ['1930', '', '1000'],
+    ] as const
+    expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
+  })
+
+  it('save-as-mall then apply rebuilds an import whose basis (4545-4547, ruta 50) is booked as a pair', () => {
+    // Import moms on 2615, 2625 or 2635 (rutor 60-62) and its basis on 4545,
+    // 4546 or 4547 (ruta 50), offset on 4598 or a chart's own 4599.
+    const cases = [
+      ['4545', '2615', '250', '4598'], ['4546', '2625', '120', '4598'], ['4547', '2635', '60', '4598'],
+      ['4545', '2615', '250', '4599'],
+    ] as const
+    for (const [basis, output, vat, offset] of cases) {
+      const verifikat = [
+        ['4080', '1000', ''],
+        ['2645', vat, ''],
+        [output, '', vat],
+        [basis, '1000', ''],
+        [offset, '', '1000'],
+        ['2440', '', '1000'],
+      ] as const
+      expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
+    }
+  })
+
+  it('save-as-mall then apply rebuilds an import at 12 % on half of the total, with or without its basis pair', () => {
+    // Import moms has no reverse-charge basis to read a rate from: the pair
+    // reads 6 % off the amounts, which books it back on any total split the
+    // same way. Booked straight on 4546 it reads the same, as on main.
+    const withPair = [
+      ['4080', '500', ''],
+      ['5710', '500', ''],
+      ['2645', '60', ''],
+      ['2625', '', '60'],
+      ['4546', '500', ''],
+      ['4598', '', '500'],
+      ['2440', '', '1000'],
+    ] as const
+    const onTheBasisAccount = [
+      ['4546', '500', ''],
+      ['5710', '500', ''],
+      ['2645', '60', ''],
+      ['2625', '', '60'],
+      ['2440', '', '1000'],
+    ] as const
+    for (const verifikat of [withPair, onTheBasisAccount]) {
+      expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
+    }
+  })
+
   it('keeps a 45xx cost line in the total when no 4598 offset sits beside it', () => {
     const derived = deriveTemplateLinesFromBooking([
       { account_number: '4535', debit_amount: '1000', credit_amount: '' },
@@ -744,6 +812,21 @@ describe('templateShareLines', () => {
     ])
     expect(derived.filter((l) => l.type === 'vat').map((l) => [l.account, l.vat_rate]))
       .toEqual([['2645', 0.25], ['2614', 0.25]])
+  })
+
+  it('leaves an import basis pair and a pair offset on a chart\'s own 4599 out of the shares', () => {
+    const shares = (offset: string, basis: string) => templateShareLines(deriveTemplateLinesFromBooking([
+      { account_number: '6540', debit_amount: '600', credit_amount: '' },
+      { account_number: '6550', debit_amount: '400', credit_amount: '' },
+      { account_number: '2645', debit_amount: '150', credit_amount: '' },
+      { account_number: basis === '4545' ? '2615' : '2614', debit_amount: '', credit_amount: '150' },
+      { account_number: basis, debit_amount: '600', credit_amount: '' },
+      { account_number: offset, debit_amount: '', credit_amount: '600' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000' },
+    ])).map((l) => [l.account, l.ratio])
+    expect(shares('4598', '4545')).toEqual([['6540', 0.6], ['6550', 0.4]])
+    expect(shares('4599', '4535')).toEqual([['6540', 0.6], ['6550', 0.4]])
+    expect(shares('4599', '4545')).toEqual([['6540', 0.6], ['6550', 0.4]])
   })
 
   it('counts a 45xx line without a 4598 offset as the cost line it is', () => {
