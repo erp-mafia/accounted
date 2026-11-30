@@ -452,9 +452,15 @@ export function templateAccountNames(
  *     excluding fiktiv-moms legs (reverse charge/import) and a 45xx/4598 basis
  *     pair: they net to zero and are no part of the payment, so counting them
  *     would inflate the total and shrink every derived business ratio
- *   - a 26xx line → a VAT line, its rate snapped to the nearest standard rate;
- *     a fiktiv-moms leg takes the rate of the basis line it was self-assessed
- *     on when the booking has one (fiktivRateFromBasis), else the total's
+ *   - a 26xx line → a VAT line. On an account for one rate (2611 is 25 %, 2621
+ *     12 %, 2631 6 %: templateLineVatRate) it takes that rate, as the template
+ *     editor saves such a line: read off the amounts, each moms line of a
+ *     verifikat with two rates (a dagskassa at 6 % and 12 %) was measured
+ *     against the whole total and missed. A fiktiv-moms leg takes the rate of
+ *     the basis line it was self-assessed on when the booking has one
+ *     (fiktivRateFromBasis); otherwise, and on an account for no one rate
+ *     (2641), the rate its amount implies against the total, snapped to the
+ *     nearest standard rate
  *   - the non-VAT line closest to the total → the settlement leg (the bank /
  *     counter account), ratio 1; on a tie the bank or cash line (BAS 19xx)
  *   - every other non-VAT line → a business (cost/revenue) line, ratio = amount/total,
@@ -534,7 +540,8 @@ export function deriveTemplateLinesFromBooking(
         label: label(row.account),
         side: row.side,
         type: 'vat',
-        vat_rate: (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) : null)
+        vat_rate: templateLineVatRate({ account: row.account })
+          ?? (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) : null)
           ?? snapVatRate(row.amount, total, isFiktiv),
       }
     }

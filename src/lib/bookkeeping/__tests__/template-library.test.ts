@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyTemplate, convertLibraryToBookingTemplate, deriveTemplateLinesFromBooking, getTemplateScope, LIBRARY_TEMPLATE_PREFIX, libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions, templateAccountNames, templateShareLines } from '../template-library'
+import { applyTemplate, convertLibraryToBookingTemplate, deriveTemplateLinesFromBooking, getTemplateScope, LIBRARY_TEMPLATE_PREFIX, libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions, templateAccountNames, templateLinesToSave, templateLineVatRate, templateShareLines, withTemplateLineAccount } from '../template-library'
 import { BookingTemplateLineSchema } from '../booking-template-schemas'
 import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types'
 
@@ -344,6 +344,80 @@ describe('deriveTemplateLinesFromBooking', () => {
     ])
     expect(lines.find((l) => l.account === '2641')!.vat_rate).toBe(0.12)
     expect(lines.find((l) => l.account === '1930')!.type).toBe('settlement')
+  })
+
+  // A dagskassa books both reduced rates side by side: card, cash and Swish
+  // in, sales at 6 % (3003, moms 2631) and at 12 % (3002, moms 2621) out.
+  // Read against the whole day's total, each moms line came out wrong.
+  const dagskassa = [
+    { account_number: '1686', debit_amount: '2100', credit_amount: '' },
+    { account_number: '1910', debit_amount: '560', credit_amount: '' },
+    { account_number: '1930', debit_amount: '1200', credit_amount: '' },
+    { account_number: '3003', debit_amount: '', credit_amount: '1000' },
+    { account_number: '2631', debit_amount: '', credit_amount: '60' },
+    { account_number: '3002', debit_amount: '', credit_amount: '2500' },
+    { account_number: '2621', debit_amount: '', credit_amount: '300' },
+  ]
+  const vatRates = (lines: BookingTemplateLibraryLine[]) =>
+    lines.filter((l) => l.type === 'vat').map((l) => [l.account, l.vat_rate])
+
+  it('gives each utgående moms line of a two-rate dagskassa its own account\'s rate', () => {
+    expect(vatRates(deriveTemplateLinesFromBooking(dagskassa))).toEqual([['2631', 0.06], ['2621', 0.12]])
+  })
+
+  it('reads the rate off the account, not the amounts, when every line carries the same amount', () => {
+    // A verifikat typed with 1 kr on each line, only to save its accounts.
+    const placeholder = dagskassa.map((row) => ({
+      ...row,
+      debit_amount: row.debit_amount ? '1' : '',
+      credit_amount: row.credit_amount ? '1' : '',
+    }))
+    expect(vatRates(deriveTemplateLinesFromBooking(placeholder))).toEqual([['2631', 0.06], ['2621', 0.12]])
+  })
+
+  it('stores the line as the mall editor saves a moms line left on its account', () => {
+    const vatLines = deriveTemplateLinesFromBooking(dagskassa).filter((l) => l.type === 'vat')
+    // The editor saves a moms line without a chosen rate with its account's
+    // rate (templateLinesToSave)...
+    const leftOnAccount = vatLines.map(({ vat_rate: _rate, ...line }) => line)
+    expect(templateLinesToSave(leftOnAccount, 'ratio')).toEqual(vatLines)
+    // ...and reads that rate as following the account (withTemplateLineAccount):
+    // the 6 % line moved to 2611 is 25 %.
+    const moved = withTemplateLineAccount(vatLines[0], '2611')
+    expect(moved.vat_rate).toBeUndefined()
+    expect(templateLineVatRate(moved)).toBe(0.25)
+  })
+
+  it('keeps a single-rate sale at its rate', () => {
+    // Restaurant food: 1930 gross 1120, 3002 net 1000, 2621 moms 120.
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '1930', debit_amount: '1120', credit_amount: '' },
+      { account_number: '3002', debit_amount: '', credit_amount: '1000' },
+      { account_number: '2621', debit_amount: '', credit_amount: '120' },
+    ])
+    expect(vatRates(lines)).toEqual([['2621', 0.12]])
+  })
+
+  it('still reads ingående moms (2641, for no one rate) off the amounts', () => {
+    // A book at 6 %: 6970 net 500, 2641 moms 30, 1930 gross 530.
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '6970', debit_amount: '500', credit_amount: '' },
+      { account_number: '2641', debit_amount: '30', credit_amount: '' },
+      { account_number: '1930', debit_amount: '', credit_amount: '530' },
+    ])
+    expect(vatRates(lines)).toEqual([['2641', 0.06]])
+  })
+
+  it('leaves a reverse-charge pair to the basis it was self-assessed on', () => {
+    // Non-EU services at 12 % on the basis account 4532: the fiktiv pair
+    // 2645 / 2624 is 12 % of the 1000 basis.
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '4532', debit_amount: '1000', credit_amount: '' },
+      { account_number: '2645', debit_amount: '120', credit_amount: '' },
+      { account_number: '2624', debit_amount: '', credit_amount: '120' },
+      { account_number: '2440', debit_amount: '', credit_amount: '1000' },
+    ])
+    expect(vatRates(lines)).toEqual([['2645', 0.12], ['2624', 0.12]])
   })
 
   // crm#1321: a card or Swish payout, 1930 D / 1580 K at the same amount. The
