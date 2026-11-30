@@ -4,7 +4,8 @@
 // own chunk, loaded only when FocusedReport opens that report; anything two or
 // more views share lives here instead of in a common barrel.
 
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { DocumentTextIcon, ExclamationTriangleIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
@@ -12,7 +13,11 @@ import { Label } from '@/components/ui/label'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AccountNumber } from '@/components/ui/account-number'
-import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
+import {
+  REPORT_FILTER_SLOT_ID,
+  ReportExportMenu,
+  type ReportExportItem,
+} from '@/components/reports/ReportExportMenu'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
 import { cn, formatAmount } from '@/lib/utils'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table'
@@ -63,6 +68,57 @@ export function reportQuery(
     params.set('dim_code', dimensionFilter.code)
   }
   return params.toString()
+}
+
+/**
+ * The end of the focused report page's picker row (REPORT_FILTER_SLOT_ID),
+ * resolved after mount; null where the view renders without that row. A view
+ * calls it before its loading state, so the slot is known by the time its
+ * figures arrive and nothing renders in place first and moves after.
+ */
+export function useReportFilterSlot(): HTMLElement | null {
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    setSlot(document.getElementById(REPORT_FILTER_SLOT_ID))
+  }, [])
+  return slot
+}
+
+/** A fact about the report at the right end of the picker row: one muted 12px line. */
+export const REPORT_FILTER_FACT_CLASS = 'ml-auto text-xs text-muted-foreground tabular-nums'
+
+/**
+ * A fact about the whole report (the latest posted vouchers) and its
+ * Exportera. On the focused report page the fact sits at the right end of the
+ * picker row and Exportera in the top bar, so neither starts a row of its own;
+ * on paper, where the pickers are hidden, the fact prints above the report.
+ * Without the picker row the two share one row above the report.
+ */
+export function ReportFactAndExport({
+  filterSlot,
+  fact,
+  exportItems,
+}: {
+  /** The view's useReportFilterSlot(). */
+  filterSlot: HTMLElement | null
+  fact: string | null
+  exportItems: ReportExportItem[]
+}) {
+  if (!filterSlot) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {fact && <p className="text-sm text-muted-foreground">{fact}</p>}
+        <ReportExportMenu items={exportItems} />
+      </div>
+    )
+  }
+  return (
+    <>
+      {fact && createPortal(<p className={REPORT_FILTER_FACT_CLASS}>{fact}</p>, filterSlot)}
+      {fact && <p className="hidden text-sm text-muted-foreground print:block">{fact}</p>}
+      <ReportExportMenu items={exportItems} />
+    </>
+  )
 }
 
 export function ReportSectionTable({

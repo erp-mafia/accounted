@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getLatestPostedVouchers } from '../latest-vouchers'
 import { formatLatestVouchers, LATEST_VOUCHERS_LABEL } from '../latest-vouchers-format'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import enMessages from '../../../messages/en.json'
 import svMessages from '../../../messages/sv.json'
@@ -121,13 +122,17 @@ describe('getLatestPostedVouchers', () => {
 })
 
 describe('formatLatestVouchers', () => {
-  it('joins series and number with a comma', () => {
+  it('writes each series the way every other voucher reference reads, comma-separated', () => {
+    // "A214" as on the verifikat list and the voucher page, not "A 214".
     expect(
       formatLatestVouchers([
         { series: 'A', last_number: 214 },
         { series: 'B', last_number: 37 },
       ])
-    ).toBe('A 214, B 37')
+    ).toBe('A214, B37')
+    expect(formatLatestVouchers([{ series: 'c', last_number: 5 }])).toBe(
+      formatVoucher({ voucher_series: 'c', voucher_number: 5 })
+    )
   })
 
   it('returns null for an empty list so surfaces drop the line entirely', () => {
