@@ -11,7 +11,7 @@
 --      from the ledger (origin 'ledger', the "who received" step) posted
 --      nothing of its own: its record is cancelled without a storno, and the
 --      verifikat it named can be named again (the unique indexes of
---      20261130133144 leave cancelled dividends out). Every other rule of
+--      20261130161000 leave cancelled dividends out). Every other rule of
 --      20261030020000 stays as it was.
 --   3. pending_operations.operation_type: cancel_dividend, staged by
 --      gnubok_cancel_dividend (operation dividends.cancel).

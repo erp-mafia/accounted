@@ -168,7 +168,7 @@ describe('dividends: frozen once booked', () => {
   })
 })
 
-describe('dividends: one verifikat is one dividend\'s (20261130133144)', () => {
+describe('dividends: one verifikat is one dividend\'s (20261130161000)', () => {
   it('refuses a second dividend naming the same payout or decision verifikat, unless the first is cancelled', async () => {
     const c = await seedCompany()
     const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
@@ -189,7 +189,7 @@ describe('dividends: one verifikat is one dividend\'s (20261130133144)', () => {
   })
 })
 
-describe('dividends: a booked or paid dividend is cancelled by storno (20261130133851)', () => {
+describe('dividends: a booked or paid dividend is cancelled by storno (20261130161100)', () => {
   async function booked(c: Company, paid: boolean) {
     const decision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
     const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 2 })
@@ -274,7 +274,7 @@ describe('tillskott and capital changes: frozen once booked', () => {
   })
 })
 
-describe('capital_changes: the överkurs split (20261130135418)', () => {
+describe('capital_changes: the överkurs split (20261130161200)', () => {
   it('keeps the bunden part within the överkurs, and frozen once the payment is booked', async () => {
     const c = await seedCompany()
     await expect(getPool().query(
@@ -296,7 +296,7 @@ describe('capital_changes: the överkurs split (20261130135418)', () => {
   })
 })
 
-describe('capital_changes: a booking claims its step (20261130135802)', () => {
+describe('capital_changes: a booking claims its step (20261130161300)', () => {
   it('lets one conditional claim win, takes only the two steps, and clears with the verifikat', async () => {
     const c = await seedCompany()
     const res = await getPool().query<{ id: string }>(
@@ -316,7 +316,7 @@ describe('capital_changes: a booking claims its step (20261130135802)', () => {
   })
 })
 
-describe('capital_changes: the stämma\'s approval of a board decision (20261130135859)', () => {
+describe('capital_changes: the stämma\'s approval of a board decision (20261130161400)', () => {
   it('holds an approval day only for a nyemission the board decided', async () => {
     const c = await seedCompany()
     await getPool().query(
