@@ -12330,7 +12330,27 @@
         "save": "Lägg till"
       },
       "no_matches": "Inga regler matchar din sökning.",
-      "detail_load_failed": "Kunde inte hämta regeln"
+      "detail_load_failed": "Kunde inte hämta regeln",
+      "pause_title": "Pausa regeln för {counterparty}?",
+      "pause_description": "En pausad regel föreslår inget förrän du återupptar den.",
+      "pause_reason_label": "Varför",
+      "pause_reason_placeholder": "Till exempel: fel konto efter leverantörsbytet",
+      "pause_consequence": "Inget bokfört ändras",
+      "pause_confirm": "Pausa regeln",
+      "dry_run_action": "Testa på 12 månader",
+      "dry_run_none": "Hade inte träffat någon bankrad de senaste 12 månaderna.",
+      "dry_run_summary": "Hade träffat {hits, plural, one {# bankrad} other {# bankrader}} de senaste 12 månaderna{booked, plural, =0 {.} other {: {same, plural, one {# bokförd} other {# bokförda}} likadant, {different} annorlunda.}}",
+      "dry_run_waiting": "{count, plural, one {# väntar på bokföring.} other {# väntar på bokföring.}}",
+      "dry_run_th_booked": "Bokförd på",
+      "dry_run_instead_of": "i stället för {account}",
+      "dry_run_more": "och {count} till",
+      "dry_run_failed": "Provkörningen kunde inte göras.",
+      "paused_why_label": "Varför",
+      "dry_run_label": "Senaste 12 mån",
+      "dry_run_short": "{same} av {booked} likadant",
+      "dry_run_short_none": "Ingen träff",
+      "dry_run_short_waiting": "{count, plural, one {# väntar på bokföring} other {# väntar på bokföring}}",
+      "dry_run_differences_title": "Bokförda annorlunda"
   },
   "accounts_v2": {
     "add_bank_desc": "Transaktioner hämtas varje natt via PSD2. Läser bara, flyttar aldrig pengar.",

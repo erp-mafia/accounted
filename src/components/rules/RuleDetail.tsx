@@ -28,6 +28,8 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
+import { PauseRuleDialog } from './PauseRuleDialog'
+import { RuleTestRunDifferences, RuleTestRunValue, useRuleTestRun } from './RuleTestRun'
 import { accountLabel, counterpartyTitle, ruleTitle, vatLabelKey } from './rule-text'
 
 interface Payload {
@@ -51,9 +53,11 @@ function Pill({ children }: { children: React.ReactNode }) {
 
 /**
  * One rule (UI v2 PR 5): Om / Gör as pills, the sentence Accounted reads
- * the rule as, this year's matches, and the side with origin, trust and
- * links. One primary action: pause or resume. The auto step is shown on the
- * ladder and explained; it becomes reachable with the autopilot tier.
+ * the rule as, a test run over the last 12 months on request, this year's
+ * matches, and the side with origin, trust and links. One primary action:
+ * pause, which asks why, or resume; a paused rule says why above the ladder.
+ * The auto step is shown on the ladder and explained; it becomes reachable
+ * with the autopilot tier.
  */
 export default function RuleDetail({ id }: { id: string }) {
   const t = useTranslations('rules')
@@ -62,8 +66,10 @@ export default function RuleDetail({ id }: { id: string }) {
   const { toast } = useToast()
   const { data, isLoading, error, mutate } = useSWR<Payload>(`/api/rules/${id}`, fetchRule)
   const [busy, setBusy] = useState(false)
+  const [pausing, setPausing] = useState(false)
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
+  const testRun = useRuleTestRun(id)
 
   async function setMode(mode: RuleMode) {
     setBusy(true)
@@ -162,11 +168,20 @@ export default function RuleDetail({ id }: { id: string }) {
               {t('resume')}
             </Button>
           ) : (
-            <Button size="toolbar" variant="outline" disabled={!canWrite || busy} title={lockedTitle} onClick={() => void setMode('paused')}>
+            <Button size="toolbar" variant="outline" disabled={!canWrite || busy} title={lockedTitle} onClick={() => setPausing(true)}>
               {t('pause')}
             </Button>
           )
         }
+      />
+      <PauseRuleDialog
+        open={pausing}
+        onOpenChange={setPausing}
+        rule={rule}
+        onPaused={async () => {
+          toast({ title: t('toast_paused') })
+          await mutate()
+        }}
       />
 
       <div className="mb-5 flex overflow-hidden">
@@ -267,6 +282,8 @@ export default function RuleDetail({ id }: { id: string }) {
               )}
             </tbody>
           </table>
+
+          <RuleTestRunDifferences state={testRun.state} />
         </div>
 
         <aside className="text-[13px]">
@@ -280,8 +297,12 @@ export default function RuleDetail({ id }: { id: string }) {
           </Section>
           <Section title={t('sect_trust')}>
             <Kv k={t('mode_label')} v={<ModeChip mode={rule.mode} />} />
+            {rule.mode === 'paused' && rule.paused_reason && (
+              <Kv k={t('paused_why_label')} v={<span data-ph-mask>{rule.paused_reason}</span>} />
+            )}
             <Kv k={t('hits_label')} v={t('hits_line', { hits: rule.occurrence_count, corrections: rule.corrections })} />
             {data.track_record && <Kv k={t('track_label')} v={<TrackRecordValue record={data.track_record} />} />}
+            <Kv k={t('dry_run_label')} v={<RuleTestRunValue state={testRun.state} run={testRun.run} />} />
             <Kv
               k={t('th_one_click')}
               v={

@@ -1902,6 +1902,17 @@ describe('auditRowToEvent: behandlingsregler', () => {
     )!
     expect(rule).toMatchObject({ code: 'categorization_template.updated', object: 'Spotify AB' })
     expect(rule.details).toEqual(['Debetkonto: 6540 → 6212'])
+
+    // A pause carries why, beside the pause itself.
+    const paused = auditRowToEvent(
+      auditRow({
+        table_name: 'categorization_templates',
+        action: 'UPDATE',
+        old_state: { counterparty_name: 'Spotify AB', is_active: true, paused_reason: null },
+        new_state: { counterparty_name: 'Spotify AB', is_active: false, paused_reason: 'Fel konto' },
+      }),
+    )!
+    expect(paused.details).toEqual(['Aktiv: Ja → Nej', 'Skäl till paus: (tomt) → Fel konto'])
   })
 
   it('salary_payroll_config: statutory constants are BFN\'s own automatkontering example', () => {
