@@ -50,7 +50,14 @@ import type { DimensionFilterValue } from '@/components/reports/DimensionFilter'
 const STICKY_COLUMN_CLASS = 'sticky left-0 z-10 bg-background'
 
 /** A month column's cells: whole kronor, tight enough for twelve months beside the account. */
-const MONTH_CELL_CLASS = 'whitespace-nowrap pl-2 pr-2 text-right tabular-nums'
+const MONTH_CELL_CLASS = 'whitespace-nowrap pl-2 pr-1.5 text-right tabular-nums'
+/**
+ * The account column has a width of its own, so twelve months that do not fit
+ * scroll under it instead of squeezing it: the number and the name where the
+ * grid has the room, the number alone (its name in the number's tooltip) where
+ * it has not.
+ */
+const ACCOUNT_COL_CLASS = 'w-60 @max-[1120px]:w-24'
 
 /** One huvudbok line as the general ledger lines route returns it. */
 interface LedgerLine {
@@ -200,12 +207,12 @@ export default function ResultatrapportMonthsView({
 
   const accountRow = (row: ResultatrapportMonthsRow) => (
     <tr key={row.account_number}>
-      <td className={cn(VTD_CLASS, STICKY_COLUMN_CLASS, 'w-full max-w-0')}>
-        <div className="flex min-w-32 items-baseline gap-2">
+      <td className={cn(VTD_CLASS, STICKY_COLUMN_CLASS)}>
+        <div className={cn('flex items-baseline gap-2 overflow-hidden', ACCOUNT_COL_CLASS)}>
           <AccountNumber number={row.account_number} name={row.account_name} />
           <span
             data-ph-mask=""
-            className={cn('truncate', selected?.account === row.account_number && 'text-strong')}
+            className={cn('truncate @max-[1120px]:hidden', selected?.account === row.account_number && 'text-strong')}
           >
             {row.account_name}
           </span>
@@ -220,8 +227,10 @@ export default function ResultatrapportMonthsView({
 
   const sumRow = (key: string, label: string, figures: ResultatrapportMonthsFigures) => (
     <tr key={key}>
-      <td className={cn(TOTAL_TD_CLASS, STICKY_COLUMN_CLASS, 'max-w-0')}>
-        <div className="min-w-32 truncate">{label}</div>
+      <td className={cn(TOTAL_TD_CLASS, STICKY_COLUMN_CLASS)}>
+        <div title={label} className={cn('truncate', ACCOUNT_COL_CLASS)}>
+          {label}
+        </div>
       </td>
       {figures.months.map((amount, index) => (
         <td
@@ -263,12 +272,14 @@ export default function ResultatrapportMonthsView({
       <div
         ref={gridRef}
         // Open, the grid keeps to half the screen so the panel under it stays in view.
-        className={cn('overflow-auto', selected && 'max-h-[50vh]')}
+        className={cn('@container overflow-auto', selected && 'max-h-[50vh]')}
       >
-        <table className="w-full border-separate border-spacing-0 text-sm">
+        <table className="w-full min-w-max border-separate border-spacing-0 text-sm">
           <thead>
             <tr>
-              <th className={cn(VTH_CLASS, STICKY_COLUMN_CLASS, 'top-0 z-20')}>{t('months_col_account')}</th>
+              <th className={cn(VTH_CLASS, STICKY_COLUMN_CLASS, 'top-0 z-20')}>
+                <div className={ACCOUNT_COL_CLASS}>{t('months_col_account')}</div>
+              </th>
               {months.map((month, index) => (
                 <th
                   key={month.month}
