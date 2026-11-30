@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { PaymentProviderError } from '@/lib/payments/initiation/provider'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder, ABROAD_QUOTE_SIGN_WITHIN_MINUTES } from '../cross-border'
 import { findOrderForDebit, orderDebitAmount } from '../debit-match'
 import { COMPANY, claimedOrder, fakeProvider, order } from './fixtures'
@@ -103,6 +104,25 @@ describe('quoteAbroadOrder', () => {
     expect(patch).toMatchObject({ fx_quote_id: 'Q-1', fx_rate: 11.0748, fx_fee: 1.5, fx_total_amount: 1441.23 })
     expect(typeof patch.fx_quoted_at).toBe('string')
     expect(target.fx_total_amount).toBe(1441.23)
+  })
+
+  it('answers a currency or country the provider never pays as PAYMENT_ABROAD_CURRENCY_UNSUPPORTED, not as try again', async () => {
+    for (const code of ['FX_PAIR_UNSUPPORTED', 'DESTINATION_COUNTRY_NOT_SUPPORTED']) {
+      const refused = fakeProvider({ createFxQuote: vi.fn().mockRejectedValue(new PaymentProviderError('refused', code, false, 422)) })
+      const db = createTableMockSupabase({ payment_orders: { data: [{ id: 'o1' }] } })
+      expect(await quoteAbroadOrder(db.supabase as never, { companyId: COMPANY, batchId: 'batch-1', log: log as never }, refused, {} as never, claimedOrder('o1', { currency: 'GBP' }), payee)).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_ABROAD_CURRENCY_UNSUPPORTED',
+      })
+      expect(db.findCalls('payment_orders', 'update')).toHaveLength(0)
+    }
+    // A provider that is down or busy stays "try again".
+    const busy = fakeProvider({ createFxQuote: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'CONNECTOR_RATE_LIMITED', true, 429)) })
+    const db = createTableMockSupabase({ payment_orders: { data: [{ id: 'o1' }] } })
+    expect(await quoteAbroadOrder(db.supabase as never, { companyId: COMPANY, batchId: 'batch-1', log: log as never }, busy, {} as never, claimedOrder('o1', { currency: 'EUR' }), payee)).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_ABROAD_QUOTE_FAILED',
+    })
   })
 
   it('answers a refused quote, and a quote it could not keep, as PAYMENT_ABROAD_QUOTE_FAILED', async () => {

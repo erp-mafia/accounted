@@ -19,7 +19,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
-import type { FxQuote, PaymentInitiationProvider, PaymentPartyContext } from '@/lib/payments/initiation/provider'
+import { PaymentProviderError, type FxQuote, type PaymentInitiationProvider, type PaymentPartyContext } from '@/lib/payments/initiation/provider'
 import { resolveForeignPayee, type ForeignPayee } from '@/lib/payments/supplier-payee'
 import type { PaymentOrderRow } from './types'
 
@@ -94,6 +94,19 @@ export async function loadAbroadPayees(
 }
 
 /**
+ * The provider's codes for a quote it will never give: a currency it does not
+ * pay to the payee's country (FX_PAIR_UNSUPPORTED, Connect's name for the
+ * provider's "is not supported"), or a country it does not pay to at all.
+ * Asking again does not help: the person pays in the online bank.
+ */
+const QUOTE_NEVER_GIVEN: ReadonlySet<string> = new Set(['FX_PAIR_UNSUPPORTED', 'DESTINATION_COUNTRY_NOT_SUPPORTED'])
+
+/** Why a quote failed, as the person is told: never possible, or not now. */
+export function quoteFailureCode(error: unknown): 'PAYMENT_ABROAD_CURRENCY_UNSUPPORTED' | 'PAYMENT_ABROAD_QUOTE_FAILED' {
+  return error instanceof PaymentProviderError && QUOTE_NEVER_GIVEN.has(error.code) ? 'PAYMENT_ABROAD_CURRENCY_UNSUPPORTED' : 'PAYMENT_ABROAD_QUOTE_FAILED'
+}
+
+/**
  * Asks the provider for the quote of one payment abroad and keeps it on the
  * order (fx_*), before the payment is created under it. The order is
  * written only while it is still this signing's and being sent; a quote that
@@ -118,8 +131,9 @@ export async function quoteAbroadOrder(
       requestedExecutionDate: order.requested_execution_date,
     })
   } catch (error) {
-    args.log.warn('currency exchange quote for a payment abroad failed', { orderId: order.id })
-    return { ok: false, code: 'PAYMENT_ABROAD_QUOTE_FAILED', error }
+    const code = quoteFailureCode(error)
+    args.log.warn('currency exchange quote for a payment abroad failed', { orderId: order.id, code })
+    return { ok: false, code, error }
   }
   const quotedAt = new Date().toISOString()
   const { data, error } = await writer

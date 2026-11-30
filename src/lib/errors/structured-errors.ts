@@ -13382,6 +13382,13 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Banken kunde inte ge en växelkurs för betalningen just nu. Försök igen om en stund.',
     message_en: 'The bank could not give an exchange rate for the payment right now. Try again in a while.',
   },
+  // The provider does not pay the invoice's currency to the payee's country,
+  // or does not pay to the country at all: asking again never helps.
+  PAYMENT_ABROAD_CURRENCY_UNSUPPORTED: {
+    httpStatus: 409,
+    message_sv: 'Banken kan inte betala i fakturans valuta till leverantörens land via Accounted. Betala fakturan i bankens internetbank.',
+    message_en: 'The bank cannot pay in the invoice\'s currency to the supplier\'s country through Accounted. Pay the invoice in the online bank.',
+  },
   PAYMENT_ABROAD_QUOTE_EXPIRED: {
     httpStatus: 409,
     message_sv: 'Växelkursen för betalningen har gått ut och banken bekräftade inte att den gamla betalningen avbröts. Avbryt den under Betalningar och signera igen.',
