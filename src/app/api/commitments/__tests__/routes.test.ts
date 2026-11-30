@@ -23,6 +23,8 @@ const securitiesService = vi.hoisted(() => ({ listSecurities: vi.fn(), createSec
 vi.mock('@/lib/commitments/securities', () => securitiesService)
 const groupService = vi.hoisted(() => ({ listGroupLinks: vi.fn(), createGroupLink: vi.fn(), updateGroupLink: vi.fn() }))
 vi.mock('@/lib/commitments/group-links', () => groupService)
+const disclosures = vi.hoisted(() => ({ printedNoteTexts: vi.fn() }))
+vi.mock('@/lib/commitments/disclosures', () => disclosures)
 
 import { requireAuth } from '@/lib/auth/require-auth'
 import { requireWritePermission } from '@/lib/auth/require-write'
@@ -97,6 +99,23 @@ describe('GET /api/commitments', () => {
     expect(data.upcoming_payments.map((o: { obligation_id: string }) => o.obligation_id)).toEqual(['o-1', 'o-3'])
     expect(data.group_structure_applies).toBe(true)
     expect(agreementsService.listAgreements).toHaveBeenCalledWith({ supabase, companyId: 'company-1', userId: 'user-1' }, {}, expect.any(String))
+  })
+
+  it('says what the årsredovisning prints in the notes: its own text before the registers\'', async () => {
+    agreementsService.listAgreements.mockResolvedValue({ ok: true, data: { agreements: [] } })
+    agreementsService.listObligations.mockResolvedValue({ ok: true, data: { obligations: [] } })
+    const registers = { securities_pledged: null, contingent_liabilities: null }
+    securitiesService.listSecurities.mockResolvedValue({ ok: true, data: { securities: [], balance_date: '2026-10-29', note_texts: registers } })
+    groupService.listGroupLinks.mockResolvedValue({ ok: true, data: { group_links: [], applies: false } })
+    const printed = {
+      securities_pledged: 'Företagsinteckningar 500 000 kr',
+      contingent_liabilities: null,
+      source: { securities_pledged: 'manual', contingent_liabilities: null },
+    }
+    disclosures.printedNoteTexts.mockResolvedValue(printed)
+    const { data } = await (await overview(createMockRequest('/api/commitments'), noParams)).json()
+    expect(data.note_texts).toEqual(printed)
+    expect(disclosures.printedNoteTexts).toHaveBeenCalledWith(supabase, 'company-1', registers, expect.any(String))
   })
 })
 

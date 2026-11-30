@@ -17,19 +17,39 @@ export type StockCategory = (typeof STOCK_CATEGORIES)[number]
 
 /**
  * BAS 2026 accounts per kind of stock: the balance account the counted value
- * belongs on, the accounts whose balance makes up the ledger value (the
- * stock account and its förändring sub-account in the same group), and the
- * result account of the lagerförändring.
+ * belongs on, the account group whose balance makes up the ledger value
+ * (every account 14x0-14x9 of the kind: the stock account, its förändring
+ * account and any sub-account, e.g. 1465-1467 for VMB goods among the
+ * handelsvaror), and the result account of the lagerförändring.
  */
 export const STOCK_CATEGORY_ACCOUNTS: Record<
   StockCategory,
-  { stock: string; ledger: readonly string[]; change: string; label_sv: string }
+  { stock: string; group: string; change: string; label_sv: string }
 > = {
-  raw_materials: { stock: '1410', ledger: ['1410', '1419'], change: '4910', label_sv: 'Råvaror' },
-  supplies: { stock: '1420', ledger: ['1420', '1429'], change: '4920', label_sv: 'Tillsatsmaterial och förnödenheter' },
-  work_in_progress: { stock: '1440', ledger: ['1440', '1449'], change: '4940', label_sv: 'Produkter i arbete' },
-  finished_goods: { stock: '1450', ledger: ['1450', '1459'], change: '4950', label_sv: 'Färdiga varor' },
-  goods_for_resale: { stock: '1460', ledger: ['1460', '1469'], change: '4960', label_sv: 'Handelsvaror' },
+  raw_materials: { stock: '1410', group: '141', change: '4910', label_sv: 'Råvaror' },
+  supplies: { stock: '1420', group: '142', change: '4920', label_sv: 'Tillsatsmaterial och förnödenheter' },
+  work_in_progress: { stock: '1440', group: '144', change: '4940', label_sv: 'Produkter i arbete' },
+  finished_goods: { stock: '1450', group: '145', change: '4950', label_sv: 'Färdiga varor' },
+  goods_for_resale: { stock: '1460', group: '146', change: '4960', label_sv: 'Handelsvaror' },
+}
+
+/** The kind of stock whose ledger value an account's balance is part of, or null outside the five groups. */
+export function stockCategoryOfAccount(accountNumber: string): StockCategory | null {
+  return STOCK_CATEGORIES.find((c) => accountNumber.startsWith(STOCK_CATEGORY_ACCOUNTS[c].group)) ?? null
+}
+
+/** Accounts 1400-1469 whose balances the count reads: the five kinds and the stock groups it has no kind for. */
+export function isStockLedgerAccount(accountNumber: string): boolean {
+  return /^14[0-6]/.test(accountNumber)
+}
+
+/**
+ * A stock account in 1400-1469 the list has no kind for: the group account
+ * 1400-1409 and halvfabrikat 1430-1439. Stock held there cannot be compared
+ * with the list, so the count refuses to book while one carries a balance.
+ */
+export function isUnmodelledStockAccount(accountNumber: string): boolean {
+  return isStockLedgerAccount(accountNumber) && stockCategoryOfAccount(accountNumber) === null
 }
 
 export interface StockRowInput {
@@ -85,6 +105,8 @@ export interface StockAdjustmentLine {
  * The adjustment per kind of stock. A kind with rows on the list, or with a
  * balance in the ledger, is compared: the list covers every item (LIV 1 §),
  * so a kind the ledger holds and the list does not is counted as nothing.
+ * The ledger value of a kind is the whole of its account group (14x0-14x9),
+ * so stock booked on a sub-account is not booked a second time.
  */
 export function stockAdjustments(
   totals: ReadonlyArray<CategoryTotal>,
@@ -92,7 +114,7 @@ export function stockAdjustments(
 ): StockAdjustment[] {
   return STOCK_CATEGORIES.flatMap((category) => {
     const accounts = STOCK_CATEGORY_ACCOUNTS[category]
-    const ledger = sumOre(accounts.ledger.map((a) => ledgerBalances[a] ?? 0))
+    const ledger = sumOre(Object.entries(ledgerBalances).filter(([a]) => stockCategoryOfAccount(a) === category).map(([, balance]) => balance))
     const counted = totals.find((t) => t.category === category)?.value ?? 0
     if (counted === 0 && ledger === 0 && !totals.some((t) => t.category === category)) return []
     return [{

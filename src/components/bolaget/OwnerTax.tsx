@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -218,7 +217,10 @@ export function OwnerTax() {
         cost_basis_override: n(o.inputs.cost_basis_override),
         payroll_base_override: n(o.inputs.payroll_base_override),
         own_pay_override: n(o.inputs.own_pay_override),
-        uses_basic_amount: o.inputs.uses_basic_amount ? 'true' : '',
+        other_holdings: o.inputs.other_holdings_pct !== null || !o.inputs.uses_basic_amount ? 'yes' : 'no',
+        other_holdings_pct: o.inputs.other_holdings_pct === null ? '' : String(o.inputs.other_holdings_pct),
+        spouse_party_id: o.spouse?.party_id ?? o.inputs.spouse_party_id ?? '',
+        qualified: o.inputs.qualified === null ? '' : o.inputs.qualified ? 'yes' : 'no',
         note: o.inputs.note ?? '',
       },
     })
@@ -226,7 +228,18 @@ export function OwnerTax() {
 
   function inputsBody(form: FormState): Record<string, unknown> | null {
     const fields = ['cost_basis_override', 'payroll_base_override', 'own_pay_override'] as const
-    const body: Record<string, unknown> = { uses_basic_amount: form.uses_basic_amount === 'true', note: form.note.trim() || null }
+    const body: Record<string, unknown> = {
+      spouse_party_id: form.spouse_party_id || null,
+      qualified: form.qualified === 'yes' ? true : form.qualified === 'no' ? false : null,
+      note: form.note.trim() || null,
+    }
+    if (form.other_holdings === 'yes') {
+      const pct = parseDecimalInput(form.other_holdings_pct)
+      if (pct === null || pct <= 0 || pct > 10_000) return null
+      body.other_holdings_pct = pct
+    } else {
+      body.other_holdings_pct = null
+    }
     const saved = amountOrNull(form.saved_dividend_space)
     if (saved === undefined) return null
     body.saved_dividend_space = saved ?? 0
@@ -405,6 +418,8 @@ export function OwnerTax() {
     value: state[key] ?? '',
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => set({ ...state, [key]: e.target.value }),
   })
+  // A dividend booked on 2898 without recipients counts 0 kr: the K10 PDF waits until they are entered.
+  const pdfBlocked = k10.unlinked_dividend_payouts.length > 0
   const dirLabel = (l: OwnerLoanView) => (l.kind === 'security' ? t('kind_security') : l.direction === 'lends' ? t('direction_lends') : t('direction_borrows'))
 
   return (
@@ -420,12 +435,35 @@ export function OwnerTax() {
         <h2 className="text-[15px] font-medium leading-[22px] text-strong">{t('k10_heading', { year: k10.income_year })}</h2>
         {!k10.supported ? (
           <EmptyState title={t('k10_unsupported_title')} description={k10.unsupported_reason_sv ?? ''} />
+        ) : k10.not_applicable === 'aktiebok_missing' ? (
+          <EmptyState
+            title={t('k10_no_register_title')}
+            description={t('k10_no_register_body', { year: k10.income_year })}
+            actionLabel={t('k10_no_register_action')}
+            actionHref="/bolaget/aktiebok"
+          />
+        ) : k10.not_applicable === 'not_famansforetag' ? (
+          <EmptyState
+            title={t('k10_not_famans_title', { year: k10.income_year })}
+            description={k10.famansforetag.confirmed ? t('k10_not_famans_confirmed', { year: k10.income_year }) : t('k10_not_famans_derived', { year: k10.income_year })}
+            {...(k10.famansforetag.confirmed ? {} : { actionLabel: t('k10_not_famans_action'), actionHref: '/bolaget/kapital' })}
+          />
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
               {k10.famansforetag.value ? t('famans_yes') : t('famans_no')} {k10.famansforetag.confirmed ? t('famans_confirmed') : t('famans_derived')}{' '}
               {t('payroll_line', { year: k10.payroll.year, amount: formatCurrency(k10.payroll.total), runs: k10.payroll.runs })}
+              {(k10.payroll_ledger.salary_cost ?? 0) > 0 ? ` ${t('payroll_outside_line', { amount: formatCurrency(k10.payroll_ledger.salary_cost ?? 0) })}` : ''}
+              {(k10.payroll_ledger.group_shares ?? 0) > 0 ? ` ${t('payroll_subsidiaries_line')}` : ''}
             </p>
+            {pdfBlocked ? (
+              <AttnLine action={{ label: t('k10_payouts_action'), href: '/bolaget/kapital' }}>
+                {t('k10_payouts_unlinked', {
+                  year: k10.income_year,
+                  list: k10.unlinked_dividend_payouts.map((p) => `${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`).join(', '),
+                })}
+              </AttnLine>
+            ) : null}
             {k10.owners.length === 0 ? (
               <EmptyState title={t('k10_empty_title')} description={t('k10_empty_body')} />
             ) : (
@@ -455,9 +493,11 @@ export function OwnerTax() {
                         ) : null}
                       </td>
                       <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{o.shares_at_start.toLocaleString('sv-SE')}</td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result.total_limit)}</td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result.dividend)}</td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result.saved_space_carried_forward)}</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
+                        {o.result ? formatRowAmount(o.result.total_limit) : <span className="text-xs text-muted-foreground">{t('not_qualified_row')}</span>}
+                      </td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result ? o.result.dividend : o.dividend_received)}</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(o.result ? o.result.saved_space_carried_forward : o.inputs.saved_dividend_space)}</td>
                       <td className={ROW_ACTIONS_TD}>
                         <span className="flex justify-end">
                           {canWrite ? (
@@ -465,9 +505,11 @@ export function OwnerTax() {
                               {t('edit_inputs')}
                             </Button>
                           ) : null}
-                          <Button variant="row" asChild>
-                            <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${o.party_id}/pdf`}>{t('pdf')}</a>
-                          </Button>
+                          {pdfBlocked || o.qualified.value !== true ? null : (
+                            <Button variant="row" asChild>
+                              <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${o.party_id}/pdf`}>{t('pdf')}</a>
+                            </Button>
+                          )}
                         </span>
                       </td>
                     </tr>
@@ -492,7 +534,11 @@ export function OwnerTax() {
             </Button>
           ) : null}
         </div>
-        {loans.flagged > 0 ? <AttnLine>{t('flagged', { count: loans.flagged })}</AttnLine> : null}
+        {loans.flagged > 0 ? (
+          <AttnLine>{t('flagged', { count: loans.flagged })}</AttnLine>
+        ) : loans.ledger_flagged > 0 ? (
+          <AttnLine>{t('ledger_flagged', { count: loans.ledger_flagged })}</AttnLine>
+        ) : null}
         {loans.loans.length === 0 ? (
           <EmptyState title={t('loans_empty_title')} description={t('loans_empty_body')} />
         ) : (
@@ -564,7 +610,10 @@ export function OwnerTax() {
             <tbody>
               {loans.reconciliation.map((r) => (
                 <tr key={r.account} className="hover:bg-secondary/35">
-                  <td className={cn(TD_CLASS, 'tabular-nums')}>{r.account}</td>
+                  <td className={cn(TD_CLASS, 'tabular-nums')}>
+                    {r.account}
+                    {r.flag ? <span className="ml-2 text-xs text-muted-foreground">{t(`flag_${r.flag}`)}</span> : null}
+                  </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(r.register_amount)}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{r.ledger_amount === null ? t('ledger_unread') : formatRowAmount(r.ledger_amount)}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
@@ -622,7 +671,7 @@ export function OwnerTax() {
                   </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(r.reported_interest)}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
-                    {r.expected_tax !== null && r.expected_tax !== r.tax_withheld ? <Badge variant="warning">{formatRowAmount(r.reported_tax)}</Badge> : formatRowAmount(r.reported_tax)}
+                    {r.expected_tax !== r.tax_withheld ? <Badge variant="warning">{formatRowAmount(r.reported_tax)}</Badge> : formatRowAmount(r.reported_tax)}
                   </td>
                   <td className={cn(TD_CLASS, 'text-muted-foreground')}>{r.delagare ? t('yes') : t('no')}</td>
                 </tr>
@@ -656,6 +705,8 @@ export function OwnerTax() {
               {owner.warnings.map((w) => (
                 <AttnLine key={w.code}>{w.message_sv}</AttnLine>
               ))}
+              {owner.qualified.source === 'pay' ? <p className="text-xs text-muted-foreground">{t('qualified_from_pay', { year: k10.income_year - 1 })}</p> : null}
+              {owner.result ? (
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr>
@@ -674,6 +725,9 @@ export function OwnerTax() {
                   ))}
                 </tbody>
               </table>
+              ) : (
+                <p className="text-[13px]">{t('not_qualified_body')}</p>
+              )}
             </div>
           ) : null}
           <DialogFooter>
@@ -682,7 +736,7 @@ export function OwnerTax() {
                 {t('edit_inputs')}
               </Button>
             ) : null}
-            {owner ? (
+            {owner && !pdfBlocked && owner.qualified.value === true ? (
               <Button asChild>
                 <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${owner.party_id}/pdf`}>{t('pdf')}</a>
               </Button>
@@ -708,19 +762,65 @@ export function OwnerTax() {
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">{t('inputs_hint')}</p>
-              <div className="flex items-start gap-2">
-                <Checkbox
-                  id="k10-basic"
-                  checked={inputs.form.uses_basic_amount === 'true'}
-                  onCheckedChange={(v) => {
+              <div className="space-y-1">
+                <Label htmlFor="k10-qualified">{t('field_qualified')}</Label>
+                <SettingsSelect
+                  id="k10-qualified"
+                  value={inputs.form.qualified}
+                  onChange={(e) => {
                     setPreview(null)
-                    setInputs({ ...inputs, form: { ...inputs.form, uses_basic_amount: v === true ? 'true' : '' } })
+                    setInputs({ ...inputs, form: { ...inputs.form, qualified: e.target.value } })
                   }}
-                />
-                <Label htmlFor="k10-basic" className="text-[13px] font-normal leading-5">
-                  {t('field_uses_basic_amount')}
-                </Label>
+                >
+                  <option value="">{inputs.owner.qualified.source === 'pay' ? t('qualified_unanswered_pay') : t('qualified_unanswered')}</option>
+                  <option value="yes">{t('qualified_yes')}</option>
+                  <option value="no">{t('qualified_no')}</option>
+                </SettingsSelect>
+                <p className="text-xs text-muted-foreground">{t('qualified_rule', { year: k10.income_year, years: k10.income_year <= 2026 ? 5 : 4 })}</p>
               </div>
+              <div className="space-y-1">
+                <Label htmlFor="k10-spouse">{t('field_spouse')}</Label>
+                <SettingsSelect
+                  id="k10-spouse"
+                  value={inputs.form.spouse_party_id}
+                  onChange={(e) => {
+                    setPreview(null)
+                    setInputs({ ...inputs, form: { ...inputs.form, spouse_party_id: e.target.value } })
+                  }}
+                >
+                  <option value="">{t('spouse_none')}</option>
+                  {k10.owners
+                    .filter((o) => o.party_id !== inputs.owner.party_id && o.shares_at_start > 0)
+                    .map((o) => (
+                      <option key={o.party_id} value={o.party_id}>
+                        {o.name}
+                      </option>
+                    ))}
+                </SettingsSelect>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="k10-other">{t('field_other_holdings')}</Label>
+                  <SettingsSelect
+                    id="k10-other"
+                    value={inputs.form.other_holdings}
+                    onChange={(e) => {
+                      setPreview(null)
+                      setInputs({ ...inputs, form: { ...inputs.form, other_holdings: e.target.value } })
+                    }}
+                  >
+                    <option value="no">{t('other_holdings_no')}</option>
+                    <option value="yes">{t('other_holdings_yes')}</option>
+                  </SettingsSelect>
+                </div>
+                {inputs.form.other_holdings === 'yes' ? (
+                  <div className="space-y-1">
+                    <Label htmlFor="k10-other-pct">{t('field_other_holdings_pct')}</Label>
+                    <Input {...field(inputs.form, (form) => { setPreview(null); setInputs({ ...inputs, form }) }, 'other_holdings_pct', 'k10-other-pct')} inputMode="decimal" className="tabular-nums" />
+                  </div>
+                ) : null}
+              </div>
+              <p className="text-xs text-muted-foreground">{t('other_holdings_rule')}</p>
               {preview ? <div className="rounded-lg p-4 text-[13px] text-muted-foreground bg-control shadow-raised">{t('inputs_preview')}</div> : null}
             </div>
           ) : null}

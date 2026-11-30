@@ -2,7 +2,8 @@
  * Meetings, decisions and minutes (ABL 7 kap., 8:24-26): the shared
  * vocabulary. Pure data with no server imports: client components read the
  * enums for their pickers. Every enum mirrors a CHECK in
- * supabase/migrations/20261030010000_corporate_meetings.sql.
+ * supabase/migrations/20261030010000_corporate_meetings.sql (the decision
+ * kinds as widened in 20261130160000_corporate_decisions_board_appointment.sql).
  */
 
 export const MEETING_KINDS = ['arsstamma', 'extra_stamma', 'styrelsemote', 'per_capsulam'] as const
@@ -22,6 +23,7 @@ export const DECISION_KINDS = [
   'ansvarsfrihet',
   'val_styrelse',
   'val_revisor',
+  'val_ordforande_vd',
   'arvoden',
   'andrad_bolagsordning',
   'nyemission',
@@ -43,8 +45,20 @@ export const CAPITAL_DECISION_KINDS: readonly DecisionKind[] = [
   'aterbetalning_villkorat_tillskott',
 ]
 
+/** Adopted decisions a person registers in Bolaget › Kapital, where they are booked and filed. */
+export const KAPITAL_DECISION_KINDS: readonly DecisionKind[] = [
+  'utdelning',
+  'nyemission',
+  'fondemission',
+  'minskning',
+  'aterbetalning_villkorat_tillskott',
+]
+
+/** The Kapital tab, where a capital decision is registered. */
+export const KAPITAL_PATH = '/bolaget/kapital'
+
 /** Decisions that change who holds a role (company_roles). */
-export const ROLE_DECISION_KINDS: readonly DecisionKind[] = ['val_styrelse', 'val_revisor']
+export const ROLE_DECISION_KINDS: readonly DecisionKind[] = ['val_styrelse', 'val_revisor', 'val_ordforande_vd']
 
 export const DECISION_OUTCOMES = ['bifallen', 'avslagen', 'bordlagd'] as const
 export type DecisionOutcome = (typeof DECISION_OUTCOMES)[number]
@@ -67,6 +81,7 @@ export const DECISION_KIND_LABELS_SV: Record<DecisionKind, string> = {
   ansvarsfrihet: 'Ansvarsfrihet',
   val_styrelse: 'Val av styrelse',
   val_revisor: 'Val av revisor',
+  val_ordforande_vd: 'Val av ordförande eller verkställande direktör',
   arvoden: 'Arvoden',
   andrad_bolagsordning: 'Ändring av bolagsordningen',
   nyemission: 'Nyemission',

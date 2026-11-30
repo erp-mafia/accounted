@@ -1056,7 +1056,7 @@ Response `200`:
 ```ts
 {
   data: {
-    agreements: { agreement_id: string, kind: string, origin: "derived" | "manual", title: string, status: "active" | "ended", counterparty_party_id: string | null, counterparty_name: string | null, starts_on: string | null, ends_on: string | null, notice_months: number | null, renewal_terms: string | null, amount: number | null, currency: string, period: "monthly" | "quarterly" | "yearly" | "one_time" | null, first_due_on: string | null, principal: number | null, interest_rate: number | null, document_id: string | null, source_document_id: string | null, notes: string | null, next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in" } | null, notice_deadline: { due_date: string, title: string } | null, end_deadline: { due_date: string, title: string } | null }[]
+    agreements: { agreement_id: string, kind: string, origin: "derived" | "manual", title: string, status: "active" | "ended", counterparty_party_id: string | null, counterparty_name: string | null, starts_on: string | null, ends_on: string | null, notice_months: number | null, renewal_terms: string | null, amount: number | null, currency: string, period: "monthly" | "quarterly" | "yearly" | "one_time" | null, first_due_on: string | null, principal: number | null, interest_rate: number | null, document_id: string | null, source_document_id: string | null, notes: string | null, direction: "out" | "in", amount_is_estimate: boolean, next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in", amount_is_estimate: boolean } | null, notice_deadline: { due_date: string, title: string } | null, end_deadline: { due_date: string, title: string } | null }[]
   },
   meta: {
     request_id: string,
@@ -1096,12 +1096,15 @@ Example response `200`:
         "document_id": null,
         "source_document_id": null,
         "notes": null,
+        "direction": "out",
+        "amount_is_estimate": false,
         "next_payment": {
           "due_on": "2026-11-01",
           "amount": 12500,
           "currency": "SEK",
           "status": "expected",
-          "direction": "out"
+          "direction": "out",
+          "amount_is_estimate": false
         },
         "notice_deadline": {
           "due_date": "2028-03-31",
@@ -1204,7 +1207,9 @@ Response `200`:
     document_id: string | null,
     source_document_id: string | null,
     notes: string | null,
-    next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in" } | null,
+    direction: "out" | "in",
+    amount_is_estimate: boolean,
+    next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in", amount_is_estimate: boolean } | null,
     notice_deadline: { due_date: string, title: string } | null,
     end_deadline: { due_date: string, title: string } | null
   },
@@ -1244,12 +1249,15 @@ Example response `200`:
     "document_id": null,
     "source_document_id": null,
     "notes": null,
+    "direction": "out",
+    "amount_is_estimate": false,
     "next_payment": {
       "due_on": "2026-11-01",
       "amount": 12500,
       "currency": "SEK",
       "status": "expected",
-      "direction": "out"
+      "direction": "out",
+      "amount_is_estimate": false
     },
     "notice_deadline": {
       "due_date": "2028-03-31",
@@ -1344,7 +1352,9 @@ Response `200`:
     document_id: string | null,
     source_document_id: string | null,
     notes: string | null,
-    next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in" } | null,
+    direction: "out" | "in",
+    amount_is_estimate: boolean,
+    next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in", amount_is_estimate: boolean } | null,
     notice_deadline: { due_date: string, title: string } | null,
     end_deadline: { due_date: string, title: string } | null
   },
@@ -1384,12 +1394,15 @@ Example response `200`:
     "document_id": null,
     "source_document_id": null,
     "notes": null,
+    "direction": "out",
+    "amount_is_estimate": false,
     "next_payment": {
       "due_on": "2026-11-01",
       "amount": 12500,
       "currency": "SEK",
       "status": "expected",
-      "direction": "out"
+      "direction": "out",
+      "amount_is_estimate": false
     },
     "notice_deadline": {
       "due_date": "2028-03-31",
@@ -1467,7 +1480,9 @@ Response `200`:
     document_id: string | null,
     source_document_id: string | null,
     notes: string | null,
-    next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in" } | null,
+    direction: "out" | "in",
+    amount_is_estimate: boolean,
+    next_payment: { due_on: string, amount: number, currency: string, status: "expected" | "matched" | "missed" | "waived", direction: "out" | "in", amount_is_estimate: boolean } | null,
     notice_deadline: { due_date: string, title: string } | null,
     end_deadline: { due_date: string, title: string } | null
   },
@@ -1507,12 +1522,15 @@ Example response `200`:
     "document_id": null,
     "source_document_id": null,
     "notes": null,
+    "direction": "out",
+    "amount_is_estimate": false,
     "next_payment": {
       "due_on": "2026-11-01",
       "amount": 12500,
       "currency": "SEK",
       "status": "expected",
-      "direction": "out"
+      "direction": "out",
+      "amount_is_estimate": false
     },
     "notice_deadline": {
       "due_date": "2028-03-31",
