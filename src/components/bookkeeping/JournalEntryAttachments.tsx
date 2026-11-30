@@ -382,7 +382,7 @@ export default function JournalEntryAttachments({
             const kind = documentPreviewKind(doc.mime_type, doc.file_name)
             const previewable = kind === 'pdf' || kind === 'image'
             const isExpanded = expandedDoc === doc.id
-            const preview = isExpanded && previewable ? (
+            const preview = previewable ? (
               <DocumentPreview
                 src={`/api/documents/${doc.id}/inline`}
                 kind={kind}
@@ -483,7 +483,7 @@ export default function JournalEntryAttachments({
                   </Button>
                 </div>
 
-                {preview && (
+                {isExpanded && previewable && (
                   <div className="px-2 py-2">
                     {kind === 'image' ? (
                       // A photo shows as a small preview: a click opens the
