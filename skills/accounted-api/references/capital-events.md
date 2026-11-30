@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **Record a nyemission, fondemission or minskning av aktiekapitalet, with its allotment and its filing deadlines.**
 `scope:companies:write · risk:medium · idempotent · dry-run`
 
-Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission's allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.
+Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission's överkurs goes to the fri överkursfond unless premium_bound_amount puts part of it in the bunden (ABL 13:4). A nyemission's allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.
 
 **Use when:** The stämma (or the board under an authorisation) decided to change the aktiekapital.
 **Do not use for:** A share transfer (POST /share-register/events) or a dividend (POST /dividends).
@@ -39,6 +39,7 @@ Request body:
   share_count: number,
   share_capital_amount?: number | null,
   price_per_share?: number | null,
+  premium_bound_amount?: number | null,
   subscription_start?: string | null,
   subscription_end?: string | null,
   source_account?: "2085" | "2086" | "2091" | "2097" | null,
@@ -74,6 +75,7 @@ Response `200`:
     kind: "nyemission" | "fondemission" | "minskning",
     share_capital_amount: number,
     premium_amount: number,
+    premium_bound_amount: number,
     share_register_event_ids: string[]
   },
   meta: {
@@ -111,10 +113,10 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/capital-changes/{id}/book`
 
-**Book a capital change: a nyemission's payment (D bank / K 2082, 2097), or the registration of any change.**
+**Book a capital change: a nyemission's payment (D bank / K 2082, 2087, 2097), or the registration of any change.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.
+step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 2087 Bunden överkursfond (the part the decision put there) and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.
 
 **Use when:** The subscription money came in, or Bolagsverket registered the change.
 **Do not use for:** Recording the decision (POST /capital-changes).
@@ -206,7 +208,7 @@ Response `200`:
   data: {
     dividends: { dividend_id: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma", origin: "register" | "ledger", status: "decided" | "booked" | "paid" | "cancelled", amount_per_share: number | null, total_amount: number, record_date: string, record_date_basis: "decision_date" | "payment_date" | "other", payment_date: string, paid_on: string | null, source_account: string | null, prudence_confirmed: boolean, decision_id: string | null, decision_entry_id: string | null, payout_entry_id: string | null, note: string | null, holders: { party_id: string, name: string, kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, share_count: number, amount: number }[] }[],
     contributions: { shareholder_contribution_id: string, kind: "contribution" | "repayment", party_id: string, name: string, holder_kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, promised_on: string, amount: number, conditional: boolean, repays_contribution_id: string | null, decided_on: string | null, decided_by: string | null, decision_id: string | null, counter_account: string, journal_entry_id: string | null, status: "registered" | "booked" | "cancelled", note: string | null }[],
-    capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
+    capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, premium_bound_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
   },
   meta: {
     request_id: string,

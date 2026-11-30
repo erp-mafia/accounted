@@ -5,8 +5,10 @@
  *
  *   Nyemission: the allotted shares go into the aktiebok genast (13:18) as
  *   nyemission entries carrying the decision; the payment is booked on
- *   2082 Ej registrerat aktiekapital (kvotvärde) and 2097 Fri överkursfond
- *   (överkurs); full payment comes before registration (13:28); on
+ *   2082 Ej registrerat aktiekapital (kvotvärde) and the överkurs as the
+ *   decision splits it (13:4 third paragraph, SFS 2020:985): 2087 Bunden
+ *   överkursfond and 2097 Fri överkursfond, all fri unless stated; only the
+ *   fri part is fritt eget kapital. Full payment comes before registration (13:28); on
  *   registration the capital moves to 2081 (13:29). The decision is filed
  *   within six months (13:27).
  *   Fondemission: filed genast; on registration the fund (12:1) moves to
@@ -58,6 +60,8 @@ export interface CapitalChangeRow {
   share_capital_amount: number
   price_per_share: number | null
   premium_amount: number
+  /** Of the överkurs, the part to the bunden överkursfond (2087); the rest is fri (2097). */
+  premium_bound_amount: number
   subscription_start: string | null
   subscription_end: string | null
   source_account: FondemissionSourceAccount | null
@@ -81,18 +85,19 @@ function normalise(row: Record<string, unknown>): CapitalChangeRow {
     share_capital_amount: Number(row.share_capital_amount),
     price_per_share: num(row.price_per_share),
     premium_amount: Number(row.premium_amount ?? 0),
+    premium_bound_amount: Number(row.premium_bound_amount ?? 0),
     allotments: Array.isArray(row.allotments) ? (row.allotments as Allotment[]) : [],
   }
 }
 
 export async function loadCapitalChanges(ctx: OperationContext): Promise<CapitalChangeRow[]> {
-  const { data, error } = await ctx.supabase.from('capital_changes').select('id, kind, decided_on, decided_by, decision_id, document_id, share_class_id, share_count, share_capital_amount, price_per_share, premium_amount, subscription_start, subscription_end, source_account, purpose, target_account, allotments, registered_on, payment_entry_id, registration_entry_id, status, note, created_at').eq('company_id', ctx.companyId).order('decided_on', { ascending: false })
+  const { data, error } = await ctx.supabase.from('capital_changes').select('id, kind, decided_on, decided_by, decision_id, document_id, share_class_id, share_count, share_capital_amount, price_per_share, premium_amount, premium_bound_amount, subscription_start, subscription_end, source_account, purpose, target_account, allotments, registered_on, payment_entry_id, registration_entry_id, status, note, created_at').eq('company_id', ctx.companyId).order('decided_on', { ascending: false })
   if (error) throw new Error(`capital_changes read failed: ${error.message}`)
   return ((data ?? []) as Record<string, unknown>[]).map(normalise)
 }
 
 async function loadCapitalChange(ctx: OperationContext, id: string): Promise<CapitalChangeRow | null> {
-  const { data, error } = await ctx.supabase.from('capital_changes').select('id, kind, decided_on, decided_by, decision_id, document_id, share_class_id, share_count, share_capital_amount, price_per_share, premium_amount, subscription_start, subscription_end, source_account, purpose, target_account, allotments, registered_on, payment_entry_id, registration_entry_id, status, note, created_at').eq('company_id', ctx.companyId).eq('id', id).maybeSingle()
+  const { data, error } = await ctx.supabase.from('capital_changes').select('id, kind, decided_on, decided_by, decision_id, document_id, share_class_id, share_count, share_capital_amount, price_per_share, premium_amount, premium_bound_amount, subscription_start, subscription_end, source_account, purpose, target_account, allotments, registered_on, payment_entry_id, registration_entry_id, status, note, created_at').eq('company_id', ctx.companyId).eq('id', id).maybeSingle()
   if (error) throw new Error(`capital_changes read failed: ${error.message}`)
   return data ? normalise(data as Record<string, unknown>) : null
 }
@@ -123,6 +128,8 @@ export interface CapitalChangeInput {
   share_capital_amount?: number | null
   /** Nyemission: the subscription price per share. */
   price_per_share?: number | null
+  /** Nyemission: of the överkurs, the part the decision puts in the bunden överkursfond (ABL 13:4); 0, all fri, when absent. */
+  premium_bound_amount?: number | null
   subscription_start?: string | null
   subscription_end?: string | null
   /** Fondemission: the fund drawn on (ABL 12:1); 2091 when absent. */
@@ -141,6 +148,7 @@ export interface CapitalChangeCreated {
   kind: CapitalChangeKind
   share_capital_amount: number
   premium_amount: number
+  premium_bound_amount: number
   share_register_event_ids: string[]
 }
 
@@ -198,6 +206,7 @@ export async function createCapitalChange(
   }
 
   let premium = 0
+  let premiumBound = 0
   const allotments: Array<PartyRef & { share_count: number }> = input.allotments ?? []
   if (input.kind === 'nyemission') {
     if (input.share_count < 1) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'En nyemission ger ut minst en aktie.' }
@@ -207,6 +216,10 @@ export async function createCapitalChange(
       return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Teckningskursen kan inte vara lägre än kvotvärdet.' }
     }
     premium = roundOre(paid - capital)
+    premiumBound = roundOre(input.premium_bound_amount ?? 0)
+    if (premiumBound < 0 || premiumBound > premium) {
+      return { ok: false, code: 'VALIDATION_ERROR', messageSv: `Den bundna överkursfonden kan få högst hela överkursen (${premium} kr).` }
+    }
     if (allotments.length > 0) {
       const allotted = allotments.reduce((n, a) => n + a.share_count, 0)
       if (allotted !== input.share_count) {
@@ -227,13 +240,16 @@ export async function createCapitalChange(
         'A board decision on a new issue needs the general meeting\'s authorisation or approval (ABL 13:32).',
       ))
     }
-  } else if (input.kind === 'fondemission') {
+  } else if (input.premium_bound_amount) {
+    return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Bara en nyemission har överkurs.' }
+  }
+  if (input.kind === 'fondemission') {
     warnings.push(warning(
       'CAPITAL_REGISTER_AFTER_REGISTRATION',
       'Nya aktier från fondemissionen förs in i aktieboken när Bolagsverket har registrerat beslutet (12 kap. 10 § ABL), under Aktiebok.',
       'New bonus shares are entered in the share register once Bolagsverket has registered the decision (ABL 12:10).',
     ))
-  } else {
+  } else if (input.kind === 'minskning') {
     if (!input.purpose) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Ange ändamålet med minskningen.' }
     warnings.push(warning(
       'CAPITAL_REGISTER_AFTER_REGISTRATION',
@@ -268,6 +284,7 @@ export async function createCapitalChange(
         share_count: input.share_count,
         share_capital_amount: capital,
         premium_amount: premium,
+        premium_bound_amount: premiumBound,
         source_account: source,
         target_account: target,
         allotments: allotments.map((a) => ({ party_id: a.party_id ?? null, name: a.name ?? null, share_count: a.share_count })),
@@ -304,6 +321,7 @@ export async function createCapitalChange(
       share_capital_amount: capital,
       price_per_share: input.kind === 'nyemission' ? input.price_per_share : null,
       premium_amount: premium,
+      premium_bound_amount: premiumBound,
       subscription_start: input.subscription_start ?? null,
       subscription_end: input.subscription_end ?? null,
       source_account: source,
@@ -326,6 +344,7 @@ export async function createCapitalChange(
       kind: input.kind,
       share_capital_amount: capital,
       premium_amount: premium,
+      premium_bound_amount: premiumBound,
       share_register_event_ids: created.map((c) => c.share_register_event_id).filter((x): x is string => Boolean(x)),
     },
     created: true,
@@ -366,7 +385,7 @@ export async function bookCapitalChange(
   if (input.step === 'payment') {
     if (change.kind !== 'nyemission') return { ok: false, code: 'CAPITAL_CHANGE_STATUS_INVALID', messageSv: 'Bara en nyemission betalas in.' }
     if (change.payment_entry_id) return { ok: false, code: 'CAPITAL_CHANGE_STATUS_INVALID', messageSv: 'Inbetalningen är redan bokförd.' }
-    lines = nyemissionPaymentLines(bank, change.share_capital_amount, change.premium_amount)
+    lines = nyemissionPaymentLines(bank, change.share_capital_amount, change.premium_amount, change.premium_bound_amount)
   } else {
     // Full payment comes before registration (ABL 13:28).
     if (change.kind === 'nyemission' && !change.payment_entry_id) return { ok: false, code: 'CAPITAL_CHANGE_NOT_PAID' }

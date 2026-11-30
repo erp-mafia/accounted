@@ -322,6 +322,8 @@ export function CapitalEvents() {
     if (capital !== null) body.share_capital_amount = capital
     if (kind === 'nyemission') {
       body.price_per_share = parseDecimalInput(changeForm.price_per_share)
+      const bound = parseAmountInput(changeForm.premium_bound_amount ?? '')
+      if (bound !== null && bound > 0) body.premium_bound_amount = bound
       const count = intOrNull(changeForm.allot_count)
       if (count) body.allotments = [{ ...partyFields(changeForm, 'allot_'), share_count: count }]
     }
@@ -566,7 +568,7 @@ export function CapitalEvents() {
                   <DropdownMenuItem
                     onSelect={() => {
                       setPreview(null)
-                      setChangeForm({ kind: 'nyemission', decided_on: todayIsoStockholm(), decided_by: 'extra_stamma', share_count: '', share_capital_amount: '', price_per_share: '', source_account: FONDEMISSION_SOURCE_ACCOUNTS[0], purpose: 'forlusttackning', allot_party: '', allot_name: '', allot_count: '' })
+                      setChangeForm({ kind: 'nyemission', decided_on: todayIsoStockholm(), decided_by: 'extra_stamma', share_count: '', share_capital_amount: '', price_per_share: '', premium_bound_amount: '', source_account: FONDEMISSION_SOURCE_ACCOUNTS[0], purpose: 'forlusttackning', allot_party: '', allot_name: '', allot_count: '' })
                     }}
                   >
                     {t('new_change')}
@@ -1149,6 +1151,10 @@ export function CapitalEvents() {
                     <div className="space-y-1">
                       <Label htmlFor="cap-price_per_share">{t('field_price_per_share')}</Label>
                       <Input {...field(changeForm, setChangeForm, 'price_per_share')} inputMode="decimal" className="tabular-nums" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="cap-premium_bound_amount">{t('field_premium_bound_amount')}</Label>
+                      <Input {...field(changeForm, setChangeForm, 'premium_bound_amount')} inputMode="decimal" className="tabular-nums" placeholder="0" />
                     </div>
                     {partyPicker(changeForm, setChangeForm, 'allot_', t('field_subscriber'))}
                     <div className="space-y-1">

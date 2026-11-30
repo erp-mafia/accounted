@@ -8,7 +8,7 @@
  *   Utdelning, payout:                 D 2898 / K bank
  *   Aktieägartillskott (K2 15.5):      D bank (or 1685 while promised) / K 2093
  *   Återbetalning villkorat tillskott: D 2093 / K bank
- *   Nyemission, payment:               D bank / K 2082 (kvotvärde) + K 2097 (överkurs)
+ *   Nyemission, payment:               D bank / K 2082 (kvotvärde) + K 2087 (bunden överkurs) + K 2097 (fri överkurs)
  *   Nyemission, registration (13:29):  D 2082 / K 2081
  *   Fondemission, registration (12:10): D the fund (2091, 2097, 2086, 2085) / K 2081
  *   Minskning, registration (20:20):   D 2081 / K 2091 (loss cover, free fund) or 2890 (repayment)
@@ -32,6 +32,7 @@ import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-ev
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
+  BOUND_SHARE_PREMIUM_ACCOUNT,
   CONTRIBUTION_ACCOUNT,
   DIVIDEND_LIABILITY_ACCOUNT,
   SHARE_CAPITAL_ACCOUNT,
@@ -69,12 +70,16 @@ export function contributionRepaymentLines(bankAccount: string, amount: number):
   ]
 }
 
-export function nyemissionPaymentLines(bankAccount: string, shareCapital: number, premium: number): CapitalLine[] {
+/** The överkurs above the kvotvärde, `boundPremium` of it to the bunden överkursfond (ABL 13:4), the rest to the fri. */
+export function nyemissionPaymentLines(bankAccount: string, shareCapital: number, premium: number, boundPremium = 0): CapitalLine[] {
+  const bound = roundOre(boundPremium)
+  const free = roundOre(premium - bound)
   const lines = [
     debit(bankAccount, roundOre(shareCapital + premium), 'Inbetalning nyemission'),
     credit(UNREGISTERED_SHARE_CAPITAL_ACCOUNT, shareCapital, 'Ej registrerat aktiekapital'),
   ]
-  if (roundOre(premium) > 0) lines.push(credit(SHARE_PREMIUM_ACCOUNT, premium, 'Överkurs vid nyemission'))
+  if (bound > 0) lines.push(credit(BOUND_SHARE_PREMIUM_ACCOUNT, bound, 'Överkurs vid nyemission, bunden överkursfond'))
+  if (free > 0) lines.push(credit(SHARE_PREMIUM_ACCOUNT, free, 'Överkurs vid nyemission'))
   return lines
 }
 

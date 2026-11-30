@@ -21325,6 +21325,7 @@
     "field_share_capital_amount": "Change of share capital (SEK)",
     "share_capital_placeholder": "Quota value times shares",
     "field_price_per_share": "Subscription price per share (SEK)",
+    "field_premium_bound_amount": "Of the premium, to the restricted share premium reserve",
     "field_subscriber": "Subscriber",
     "field_allot_count": "Allotted shares",
     "field_source_account": "Taken from",

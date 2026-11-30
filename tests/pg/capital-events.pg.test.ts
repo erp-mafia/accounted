@@ -274,6 +274,28 @@ describe('tillskott and capital changes: frozen once booked', () => {
   })
 })
 
+describe('capital_changes: the överkurs split (20261130135418)', () => {
+  it('keeps the bunden part within the överkurs, and frozen once the payment is booked', async () => {
+    const c = await seedCompany()
+    await expect(getPool().query(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount, premium_bound_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500, 97500.01)`,
+      [c.companyId],
+    )).rejects.toMatchObject({ code: '23514' })
+    const res = await getPool().query<{ id: string; premium_bound_amount: string }>(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500) RETURNING id, premium_bound_amount`,
+      [c.companyId],
+    )
+    expect(Number(res.rows[0]!.premium_bound_amount)).toBe(0)
+    const id = res.rows[0]!.id
+    await getPool().query(`UPDATE public.capital_changes SET premium_bound_amount = 40000 WHERE id = $1`, [id])
+    const payment = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    await getPool().query(`UPDATE public.capital_changes SET payment_entry_id = $2 WHERE id = $1`, [id, payment])
+    await expect(getPool().query(`UPDATE public.capital_changes SET premium_bound_amount = 0 WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+  })
+})
+
 describe('KU31', () => {
   it('holds one answer per year and one specification number per recipient and year', async () => {
     await expect(getPool().query(`INSERT INTO public.ku31_filings (company_id, income_year) VALUES ($1, 2026)`, [a.companyId])).rejects.toMatchObject({ code: '23505' })

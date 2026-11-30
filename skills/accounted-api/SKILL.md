@@ -547,7 +547,7 @@ Full detail: [references/capital-events.md](references/capital-events.md)
 
 ```text
 POST /companies/{companyId}/capital-changes : Record a nyemission, fondemission or minskning av aktiekapitalet, with its allotment and its filing deadlines [scope:companies:write risk:medium idempotent dry-run]
-POST /companies/{companyId}/capital-changes/{id}/book : Book a capital change: a nyemission's payment (D bank / K 2082, 2097), or the registration of any change [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/capital-changes/{id}/book : Book a capital change: a nyemission's payment (D bank / K 2082, 2087, 2097), or the registration of any change [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/capital-events : Read the capital events: dividends with the split per holder, aktieägartillskott, and nyemission, fondemission and minskning [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/dividends : Record a dividend decided by the bolagsstämma and split it over the holders of the aktiebok [scope:companies:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/dividends/{id}/book : Book a decided dividend: D 2098 (or 2091) / K 2898 on the decision day, and freeze the split per holder [scope:bookkeeping:write risk:high idempotent dry-run]

@@ -119,6 +119,7 @@ const CapitalEventsOut = z.object({
       share_capital_amount: z.number(),
       price_per_share: z.number().nullable(),
       premium_amount: z.number(),
+      premium_bound_amount: z.number().describe('Of the överkurs, the part in the bunden överkursfond (2087); the rest is fri (2097).'),
       source_account: z.string().nullable(),
       purpose: z.string().nullable(),
       target_account: z.string().nullable(),
@@ -504,7 +505,7 @@ export const capitalChangesCreate = defineOperation({
   docs: {
     summary: 'Record a nyemission, fondemission or minskning av aktiekapitalet, with its allotment and its filing deadlines.',
     description:
-      'Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission\'s allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.',
+      'Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission\'s överkurs goes to the fri överkursfond unless premium_bound_amount puts part of it in the bunden (ABL 13:4). A nyemission\'s allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.',
     useWhen: 'The stämma (or the board under an authorisation) decided to change the aktiekapital.',
     doNotUseFor: 'A share transfer (POST /share-register/events) or a dividend (POST /dividends).',
     pitfalls: ['The allotment must add up to share_count.', 'Fondemission and minskning shares are entered in the aktiebok after registration.'],
@@ -521,6 +522,7 @@ export const capitalChangesCreate = defineOperation({
       share_count: z.number().int().min(0).max(1_000_000_000).describe('New shares (emission) or cancelled shares (minskning); 0 when only the kvotvärde changes.'),
       share_capital_amount: AMOUNT.nullish().describe('The change of aktiekapital; kvotvärde x share_count when omitted.'),
       price_per_share: z.number().positive().max(1e9).nullish().describe('Nyemission: the subscription price per share.'),
+      premium_bound_amount: z.number().min(0).max(1e12).nullish().describe('Nyemission: of the överkurs, the part the decision puts in the bunden överkursfond (2087, ABL 13:4); 0 (all to the fri, 2097) when omitted.'),
       subscription_start: saneIsoDateSchema.nullish(),
       subscription_end: saneIsoDateSchema.nullish(),
       source_account: z.enum(FONDEMISSION_SOURCE_ACCOUNTS).nullish().describe('Fondemission: the fund (ABL 12:1); 2091 when omitted.'),
@@ -549,6 +551,7 @@ export const capitalChangesCreate = defineOperation({
     kind: z.enum(CAPITAL_CHANGE_KINDS),
     share_capital_amount: z.number(),
     premium_amount: z.number(),
+    premium_bound_amount: z.number(),
     share_register_event_ids: z.array(z.string()),
   }),
   errorCodes: [...GATE_CODES, 'VALIDATION_ERROR', 'BOLAGET_DATES_INVALID', 'SHARE_REGISTER_RANGE_TAKEN', 'SHARE_CLASS_REQUIRED', 'BOLAGET_PARTY_INVALID'],
@@ -571,9 +574,9 @@ export const capitalChangesBook = defineOperation({
   risk: 'high',
   reversible: false,
   docs: {
-    summary: 'Book a capital change: a nyemission\'s payment (D bank / K 2082, 2097), or the registration of any change.',
+    summary: 'Book a capital change: a nyemission\'s payment (D bank / K 2082, 2087, 2097), or the registration of any change.',
     description:
-      'step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.',
+      'step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 2087 Bunden överkursfond (the part the decision put there) and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.',
     useWhen: 'The subscription money came in, or Bolagsverket registered the change.',
     doNotUseFor: 'Recording the decision (POST /capital-changes).',
     pitfalls: ['CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.'],
@@ -591,7 +594,7 @@ export const capitalChangesBook = defineOperation({
   mcp: {
     name: 'gnubok_book_capital_change',
     title: 'Book Capital Change',
-    description: 'Stage the booking of a capital change: a nyemission payment (D bank / K 2082, 2097) or a registration (2082 to 2081, fund to 2081, or 2081 out).',
+    description: 'Stage the booking of a capital change: a nyemission payment (D bank / K 2082, 2087, 2097) or a registration (2082 to 2081, fund to 2081, or 2081 out).',
     visibility: 'search',
     keywords: ['bokför nyemission', 'registrerad nyemission', 'ej registrerat aktiekapital', 'fondemission bokföring', 'minskning bokföring'],
     stage: {

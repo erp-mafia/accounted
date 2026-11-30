@@ -167,6 +167,16 @@ describe('createCapitalChange', () => {
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('nyemission: the överkurs goes to the fri överkursfond unless the decision puts part of it in the bunden', async () => {
+    const base = { kind: 'nyemission' as const, decided_on: '2026-09-01', decided_by: 'extra_stamma' as const, share_count: 100, price_per_share: 1_000 }
+    expect(await createCapitalChange(ctx, base, { dryRun: true })).toMatchObject({ ok: true, preview: { premium_amount: 97_500, premium_bound_amount: 0 } })
+    await createCapitalChange(ctx, { ...base, premium_bound_amount: 40_000 }, { dryRun: false })
+    expect(mock.payloads('capital_changes', 'insert')[0]).toMatchObject({ premium_amount: 97_500, premium_bound_amount: 40_000 })
+    expect(await createCapitalChange(ctx, { ...base, premium_bound_amount: 97_500.01 }, { dryRun: true })).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    expect(await createCapitalChange(ctx, { kind: 'fondemission', decided_on: '2026-09-01', decided_by: 'arsstamma', share_count: 0, share_capital_amount: 100, premium_bound_amount: 1 }, { dryRun: true }))
+      .toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+  })
+
   it('refuses an allotment that does not add up, and a price below the kvotvärde', async () => {
     expect(await createCapitalChange(ctx, { kind: 'nyemission', decided_on: '2026-09-01', decided_by: 'extra_stamma', share_count: 100, price_per_share: 1_000, allotments: [{ party_id: ANNA, share_count: 99 }] }, { dryRun: true }))
       .toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
@@ -229,6 +239,17 @@ describe('bookCapitalChange', () => {
     ])
     expect(mock.payloads('capital_changes', 'update')[1]).toMatchObject({ registered_on: '2026-10-01', status: 'registered' })
     expect(completeCapitalDeadlines).toHaveBeenCalledWith(ctx, `bolaget:capital:${CHANGE}:registration`)
+  })
+
+  it('books the bunden part of the överkurs on 2087 and the rest on 2097', async () => {
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission({ premium_bound_amount: '40000.00' }) }))
+    await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'payment', date: '2026-09-10', bank_account: '1930' }, { dryRun: false })
+    expect(lines(0)).toEqual([
+      ['1930', 100_000, 0],
+      ['2082', 0, 2_500],
+      ['2087', 0, 40_000],
+      ['2097', 0, 57_500],
+    ])
   })
 
   it('refuses a registration before the payment (ABL 13:28)', async () => {
