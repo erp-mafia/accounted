@@ -16,6 +16,10 @@ vi.mock('../../roles', async (importOriginal) => ({
   endCompanyRole: vi.fn(),
 }))
 vi.mock('../../share-register', () => ({ loadShareRegisterData: vi.fn() }))
+vi.mock('@/lib/auth/require-write', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/require-write')>()),
+  getCompanyRole: vi.fn(),
+}))
 vi.mock('../../people', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../people')>()),
   assertPartiesInCompany: vi.fn(),
@@ -23,11 +27,12 @@ vi.mock('../../people', async (importOriginal) => ({
   loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
 }))
 
+import { getCompanyRole } from '@/lib/auth/require-write'
 import { addCompanyRole, endCompanyRole, loadRoles, type RolesView } from '../../roles'
 import { loadShareRegisterData } from '../../share-register'
 import { ensureRegisterParty } from '../../people'
 import { createMeeting, deleteMeeting, holdMeeting, loadDecision, recordDecision, updateMeeting } from '../store'
-import { applyRegisterEffects } from '../effects'
+import { applyRegisterEffects, registerEffectsRefusal } from '../effects'
 import type { OperationContext } from '@/lib/operations/types'
 import type { ShareRegisterData } from '../../share-register'
 
@@ -99,6 +104,7 @@ beforeEach(() => {
   service.reset()
   vi.mocked(loadShareRegisterData).mockResolvedValue(register)
   vi.mocked(loadRoles).mockResolvedValue(rolesView([annaBoard]))
+  vi.mocked(getCompanyRole).mockResolvedValue({ ok: true, role: 'owner' } as Awaited<ReturnType<typeof getCompanyRole>>)
 })
 
 describe('createMeeting', () => {
@@ -265,6 +271,33 @@ describe('applyRegisterEffects', () => {
       { id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: BO, name: 'Bo Ek', role: 'styrelseledamot' }] } },
     ])
     expect(outcome).toMatchObject({ ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' })
+  })
+
+  it('refuses a member before any write when the minutes change the board', async () => {
+    vi.mocked(getCompanyRole).mockResolvedValue({ ok: true, role: 'member' } as Awaited<ReturnType<typeof getCompanyRole>>)
+    const outcome = await applyRegisterEffects(ctx, { id: MEETING, kind: 'arsstamma', meeting_date: '2027-05-10' }, [
+      { id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: BO, name: 'Bo Ek', role: 'styrelseledamot' }] } },
+    ])
+    expect(outcome).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+    expect(endCompanyRole).not.toHaveBeenCalled()
+    expect(addCompanyRole).not.toHaveBeenCalled()
+  })
+
+  it('lets a member sign minutes that change no role', async () => {
+    vi.mocked(getCompanyRole).mockResolvedValue({ ok: true, role: 'member' } as Awaited<ReturnType<typeof getCompanyRole>>)
+    const outcome = await applyRegisterEffects(ctx, { id: MEETING, kind: 'arsstamma', meeting_date: '2027-05-10' }, [
+      { id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: ANNA, name: 'Anna Ek', role: 'styrelseledamot' }] } },
+    ])
+    expect(outcome).toEqual({ ok: true, added: [], ended: [], warnings: [] })
+  })
+
+  it('refuses a member sending board-changing minutes for BankID, and lets the owner', async () => {
+    const decisions = [{ id: 'd1', kind: 'val_styrelse' as const, outcome: 'bifallen' as const, payload: { members: [{ party_id: BO, name: 'Bo Ek', role: 'styrelseledamot' }] } }]
+    const meeting = { meeting_date: '2027-05-10' }
+    expect(await registerEffectsRefusal(ctx, meeting, decisions)).toBeNull()
+    vi.mocked(getCompanyRole).mockResolvedValue({ ok: true, role: 'member' } as Awaited<ReturnType<typeof getCompanyRole>>)
+    expect(await registerEffectsRefusal(ctx, meeting, decisions)).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+    expect(await registerEffectsRefusal(ctx, meeting, [])).toBeNull()
   })
 
   it('does nothing without an adopted election', async () => {

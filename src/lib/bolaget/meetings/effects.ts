@@ -11,12 +11,23 @@
  * starts on the meeting day and an ended one ends the day before, so the
  * roles' history is the same whenever the justering happens. Applying is
  * idempotent: a re-run finds the new roles in office and plans nothing.
+ *
+ * Who: changing the roles is an owner's or admin's, as the roles' own doors
+ * are (requireAdmin, adminGated in lib/operations/bolaget.ts). Minutes whose
+ * decisions add or end a role are applied only for an owner or admin, in
+ * every door that signs or follows a signing; minutes that change no role
+ * need only the write role.
  */
+import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationWarning } from '@/lib/operations/types'
 import { addCompanyRole, endCompanyRole, loadRoles, type RolesView } from '../roles'
 import { ROLE_LABELS_SV } from '../types'
 import { changingEffects, planRoleEffects, type DecisionShape, type RoleEffect, type RoleShape } from './rules'
-import { MEETING_KIND_LABELS_SV, type MeetingKind } from './types'
+import { MEETING_KIND_LABELS_SV, ROLE_DECISION_KINDS, type MeetingKind } from './types'
+
+/** The refusal when a member signs minutes that change the roles. */
+export const REGISTER_EFFECTS_ADMIN_MESSAGE_SV =
+  'Protokollet ändrar styrelsen, revisorn eller verkställande direktören. Bara företagets ägare eller en administratör kan justera det, som när rollerna ändras direkt.'
 
 export interface AppliedRole {
   company_role_id: string
@@ -65,21 +76,46 @@ export type ApplyOutcome =
   | { ok: true; added: string[]; ended: string[]; warnings: OperationWarning[] }
   | { ok: false; code: string; messageSv?: string; details?: Record<string, unknown> }
 
+/** Whether any adopted decision is one that can change who holds a role. */
+export function hasRoleDecisions(decisions: readonly DecisionShape[]): boolean {
+  return decisions.some((d) => d.outcome === 'bifallen' && ROLE_DECISION_KINDS.includes(d.kind))
+}
+
+/**
+ * Refused unless the caller is an owner or admin, when the decisions would
+ * add or end a role on the meeting day. Null when nothing changes or the
+ * caller may change the roles. Checked before any write, also when the
+ * minutes are sent for BankID signing.
+ */
+export async function registerEffectsRefusal(
+  ctx: OperationContext,
+  meeting: { meeting_date: string },
+  decisions: readonly DecisionShape[],
+): Promise<Extract<ApplyOutcome, { ok: false }> | null> {
+  if (!hasRoleDecisions(decisions)) return null
+  const roles = await loadRoles(ctx, meeting.meeting_date)
+  if (registerEffectsFrom(roles, decisions, meeting.meeting_date).planned.length === 0) return null
+  return requireCompanyAdmin(ctx, REGISTER_EFFECTS_ADMIN_MESSAGE_SV)
+}
+
 /**
  * Apply the adopted elections to the roles. Stops at the first refusal (the
  * caller keeps the minutes unsigned, so a retry picks up where it stopped).
- * A person already holding the role is a warning, not a failure.
+ * A person already holding the role is a warning, not a failure. A plan that
+ * adds or ends a role needs an owner or admin (FORBIDDEN before any write).
  */
 export async function applyRegisterEffects(
   ctx: OperationContext,
   meeting: { id: string; kind: MeetingKind; meeting_date: string },
   decisions: readonly DecisionShape[],
 ): Promise<ApplyOutcome> {
-  if (!decisions.some((d) => d.outcome === 'bifallen' && (d.kind === 'val_styrelse' || d.kind === 'val_revisor'))) {
-    return { ok: true, added: [], ended: [], warnings: [] }
-  }
+  if (!hasRoleDecisions(decisions)) return { ok: true, added: [], ended: [], warnings: [] }
   const roles = await loadRoles(ctx, meeting.meeting_date)
   const plan = registerEffectsFrom(roles, decisions, meeting.meeting_date).planned
+  if (plan.length > 0) {
+    const refused = await requireCompanyAdmin(ctx, REGISTER_EFFECTS_ADMIN_MESSAGE_SV)
+    if (refused) return refused
+  }
   const reason = `${MEETING_KIND_LABELS_SV[meeting.kind]} ${meeting.meeting_date}`
   const added: string[] = []
   const ended: string[] = []
