@@ -4,8 +4,9 @@
  * viewer only reads, the owner loan register's shape constraints hold (the
  * account on the right side, a security only given, a related person named,
  * a repayment dated), a loan is never deleted and who registered it never
- * changes, one set of K10 figures per owner and year from 2026, one
- * interest row per loan and year, field 570 is unique per year, the staged
+ * changes, one set of K10 figures per owner and year from 2026 (a spouse
+ * from the same company, cleared when gone, 20261130162000; the other
+ * holdings in range), one interest row per loan and year, field 570 is unique per year, the staged
  * owner tax types are accepted, and no owner tax table has a column for a
  * personnummer.
  */
@@ -141,6 +142,28 @@ describe('K10 figures, interest and KU20 numbers', () => {
     await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year) VALUES ($1, $2, 2026)`, [b.companyId, anna])).rejects.toMatchObject({ code: '23505' })
     await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year) VALUES ($1, $2, 2025)`, [b.companyId, anna])).rejects.toMatchObject({ code: '23514' })
     await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, saved_dividend_space) VALUES ($1, $2, 2027, -1)`, [b.companyId, anna])).rejects.toMatchObject({ code: '23514' })
+  })
+
+  it('names a spouse from the same company, never the owner, and clears the pair when the spouse is gone', async () => {
+    const anna = await party(b, 'Anna Make')
+    const bo = await party(b, 'Bo Make')
+    const other = await party(a, 'Cecilia Annat Bolag')
+    await getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, spouse_party_id) VALUES ($1, $2, 2026, $3)`, [b.companyId, anna, bo])
+    await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, spouse_party_id) VALUES ($1, $2, 2026, $2)`, [b.companyId, bo])).rejects.toMatchObject({ code: '23514' })
+    await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, spouse_party_id) VALUES ($1, $2, 2027, $3)`, [b.companyId, bo, other])).rejects.toMatchObject({ code: '23503' })
+    await getPool().query(`DELETE FROM public.parties WHERE id = $1`, [bo])
+    const row = await getPool().query<{ party_id: string; spouse_party_id: string | null }>(`SELECT party_id, spouse_party_id FROM public.k10_owner_inputs WHERE party_id = $1`, [anna])
+    expect(row.rows).toEqual([{ party_id: anna, spouse_party_id: null }])
+  })
+
+  it('holds the other holdings between 0 and 10 000 % and the kvalificerade answer as yes, no or unanswered', async () => {
+    const anna = await party(b, 'Anna Grundbelopp')
+    await getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, other_holdings_pct, qualified) VALUES ($1, $2, 2026, 100, true)`, [b.companyId, anna])
+    await getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year) VALUES ($1, $2, 2027)`, [b.companyId, anna])
+    const fresh = await getPool().query<{ other_holdings_pct: string | null; qualified: boolean | null }>(`SELECT other_holdings_pct, qualified FROM public.k10_owner_inputs WHERE party_id = $1 AND income_year = 2027`, [anna])
+    expect(fresh.rows).toEqual([{ other_holdings_pct: null, qualified: null }])
+    await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, other_holdings_pct) VALUES ($1, $2, 2028, -1)`, [b.companyId, anna])).rejects.toMatchObject({ code: '23514' })
+    await expect(getPool().query(`INSERT INTO public.k10_owner_inputs (company_id, party_id, income_year, other_holdings_pct) VALUES ($1, $2, 2028, 10000.01)`, [b.companyId, anna])).rejects.toMatchObject({ code: '23514' })
   })
 
   it('holds one interest row per loan and year, with tax no larger than the interest, on the loan\'s company', async () => {

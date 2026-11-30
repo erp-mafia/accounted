@@ -9,7 +9,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/bolaget/share-register', () => ({ loadShareRegisterData: vi.fn() }))
-vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn(), listLedgerDividendPayouts: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ loadContributions: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({
   loadKu31Settings: vi.fn(),
@@ -29,6 +29,12 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   loadFullPersonnummer: vi.fn(),
 }))
 vi.mock('../payroll', async (importOriginal) => ({ ...(await importOriginal<typeof import('../payroll')>()), loadPayrollCashPay: vi.fn() }))
+vi.mock('../ledger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../ledger')>()),
+  accountRangeMovement: vi.fn(),
+  accountRangeBalance: vi.fn(),
+  loanAccountBalances: vi.fn(),
+}))
 vi.mock('../insiders', async (importOriginal) => ({ ...(await importOriginal<typeof import('../insiders')>()), loadInsiderTimeline: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
@@ -36,13 +42,15 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
-const { loadDividends, loadDistributions } = await import('@/lib/bolaget/capital/dividends')
+const { loadDividends, loadDistributions, listLedgerDividendPayouts } = await import('@/lib/bolaget/capital/dividends')
 const { loadContributions } = await import('@/lib/bolaget/capital/contributions')
 const { loadKu31Settings, famansDerivationFor, companyIdentity } = await import('@/lib/bolaget/capital/ku31')
 const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('../payroll')
 const { loadInsiderTimeline } = await import('../insiders')
-const { loadK10Year, saveK10Inputs } = await import('../k10')
+const { accountRangeMovement, accountRangeBalance, loanAccountBalances } = await import('../ledger')
+const { loadOwnerLoansView, loadBoardLoansNote } = await import('../loans-view')
+const { loadK10Year, saveK10Inputs, k10PdfBlockedReason } = await import('../k10')
 const { createOwnerLoan, updateOwnerLoan, setLoanInterest } = await import('../loans')
 const { loadKu20Status } = await import('../ku20')
 
@@ -111,6 +119,9 @@ beforeEach(() => {
   ] as never)
   vi.mocked(loadDistributions).mockResolvedValue(new Map([['div-1', [{ party_id: ANNA, share_count: 600, amount: 60_000, by_class: [] }, { party_id: HOLDING, share_count: 400, amount: 40_000, by_class: [] }]]]))
   vi.mocked(loadContributions).mockResolvedValue([])
+  vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+  vi.mocked(accountRangeMovement).mockResolvedValue(0)
+  vi.mocked(accountRangeBalance).mockResolvedValue(0)
   vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true } as never)
   vi.mocked(famansDerivationFor).mockResolvedValue({ derived: true, top_four_votes_pct: 100, holders: 2 })
   vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) => new Map(ids.filter((id) => PARTIES.has(id)).map((id) => [id, PARTIES.get(id)!])) as never)
@@ -118,7 +129,7 @@ beforeEach(() => {
     year: 2025,
     total: 1_500_000,
     runs: 12,
-    opening_balance_amount: 0,
+    payments: [], opening_balances: [], opening_balance_amount: 0,
     employees: [
       { employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 },
       { employee_id: 'emp-anna', name: 'Anna  ek', amount: 700_000 },
@@ -153,14 +164,159 @@ describe('loadK10Year', () => {
     expect(anna.result).toMatchObject({ capital_interest: 46_200, wage_space: 0, total_limit: 193_440 + 46_200 + 100_000 })
   })
 
+  it('splits the grundbelopp by the holdings in other fåmansföretag, and asks for them after an old "used elsewhere"', async () => {
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: 90, uses_basic_amount: true, note: null, updated_at: null }] })
+    // 60 % here and 90 % elsewhere: 322 400 x 60 / 150.
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.result!.basic_amount).toBe(128_960)
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: false, note: null, updated_at: null }] })
+    const legacy = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(legacy.result!.basic_amount).toBe(0)
+    expect(legacy.warnings.map((w) => w.code)).toContain('K10_OTHER_HOLDINGS_MISSING')
+  })
+
   it('warns when the owner is not on the payroll by name, and when a gift leaves the cost basis open', async () => {
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, opening_balance_amount: 0, employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
     vi.mocked(loadShareRegisterData).mockResolvedValue({
       ...registerAtStart(),
       events: [EVENTS[0], { ...EVENTS[1], transfer_reason: 'gava', price_total: null, to_party_id: HOLDING }, ev({ event_number: 3, event_date: '2025-02-01', kind: 'overlatelse', from_party_id: ANNA, to_party_id: ANNA, range_start: 1, range_end: 600, transfer_reason: 'arv', price_total: null })],
     } as never)
     const anna = (await loadK10Year(ctx, 2026)).owners[0]!
-    expect(anna.warnings.map((w) => w.code).sort()).toEqual(['K10_COST_BASIS_INCOMPLETE', 'K10_OWN_PAY_UNMATCHED'])
+    expect(anna.warnings.map((w) => w.code).sort()).toEqual(['K10_COST_BASIS_INCOMPLETE', 'K10_OWN_PAY_UNMATCHED', 'K10_QUALIFIED_UNANSWERED'])
+    expect(anna.qualified).toEqual({ value: null, source: null })
+  })
+
+  it('makar named on one row share one lönebaserat utrymme, and their pay counts for each other\'s cap', async () => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      summary: {
+        total_shares: 1_000,
+        total_votes: 1_000,
+        classes: [],
+        holders: [
+          { party_id: ANNA, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: 500 }] },
+          { party_id: BO, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: BO, range_start: 501, range_end: 1_000 }] },
+        ],
+      },
+    } as never)
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_500_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }] })
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: '2026-10-01' }] })
+    const view = await loadK10Year(ctx, 2026)
+    const anna = view.owners.find((o) => o.party_id === ANNA)!
+    const bo = view.owners.find((o) => o.party_id === BO)!
+    expect(anna.spouse).toEqual({ party_id: BO, name: 'Bo Ek' })
+    expect(bo.spouse).toEqual({ party_id: ANNA, name: 'Anna Ek' })
+    // 50 % x (1 500 000 - 644 800) = 427 600, 213 800 each; Bo's cap is 50 x Anna's pay.
+    expect(anna.result!.wage_space).toBe(213_800)
+    expect(bo.result!.wage_space).toBe(213_800)
+    expect(bo.warnings.map((w) => w.code)).not.toContain('K10_OWN_PAY_UNMATCHED')
+  })
+
+  it('counts only the pay paid while a share was held in the year before (57:16 a)', async () => {
+    // Audit case D: every share bought 2025-07-01, payroll 1 200 000 paid evenly.
+    const monthly = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-25`, amount: 100_000 }))
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_200_000, runs: 12, opening_balance_amount: 0, payments: monthly, opening_balances: [], employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_200_000 }] })
+    const holders = (ranges: Array<[number, number]>) => ({
+      total_shares: 1_000,
+      total_votes: 1_000,
+      classes: [],
+      holders: [{ party_id: ANNA, shares: 1_000, votes: 1_000, capital_pct: 100, votes_pct: 100, by_class: [], ranges: ranges.map(([range_start, range_end]) => ({ share_class_id: CLASS_A, party_id: ANNA, range_start, range_end })) }],
+    })
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      events: [ev({ event_number: 1, to_party_id: BO }), ev({ event_number: 2, event_date: '2025-07-01', kind: 'overlatelse', from_party_id: BO, to_party_id: ANNA, transfer_reason: 'kop', price_total: 1_000_000 })],
+      summary: holders([[1, 1_000]]),
+    } as never)
+    const bought = (await loadK10Year(ctx, 2026)).owners[0]!
+    // H2 2025: 600 000, under the 8 IBB deduction of 644 800: nothing (the full year would give 277 600).
+    expect(bought.result!.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(600_000)
+    expect(bought.result!.wage_space).toBe(0)
+
+    // Half held all year, half bought 2025-07-01: (500 x 1 200 000 + 500 x 600 000) / 1 000 = 900 000.
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      events: [
+        ev({ event_number: 1, range_start: 1, range_end: 500 }),
+        ev({ event_number: 2, range_start: 501, range_end: 1_000, to_party_id: BO }),
+        ev({ event_number: 3, event_date: '2025-07-01', kind: 'overlatelse', from_party_id: BO, to_party_id: ANNA, range_start: 501, range_end: 1_000, transfer_reason: 'kop', price_total: 500_000 }),
+      ],
+      summary: holders([[1, 1_000]]),
+    } as never)
+    const half = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(half.result!.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(900_000)
+    expect(half.result!.wage_space).toBe(127_600)
+  })
+
+  it('spreads a löneunderlag entered by hand over the days the shares were held, and says so', async () => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      events: [ev({ event_number: 1, to_party_id: BO }), ev({ event_number: 2, event_date: '2025-07-02', kind: 'overlatelse', from_party_id: BO, to_party_id: ANNA, transfer_reason: 'kop', price_total: 1_000_000 })],
+      summary: { total_shares: 1_000, total_votes: 1_000, classes: [], holders: [{ party_id: ANNA, shares: 1_000, votes: 1_000, capital_pct: 100, votes_pct: 100, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: 1_000 }] }] },
+    } as never)
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: 3_650_000, own_pay_override: 1_000_000, uses_basic_amount: true, note: null, updated_at: null }] })
+    const anna = (await loadK10Year(ctx, 2026)).owners[0]!
+    // 2025-07-02 to 2025-12-31 is 183 of 365 days: 3 650 000 x 183 / 365 = 1 830 000.
+    expect(anna.result!.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(1_830_000)
+    expect(anna.warnings.map((w) => w.code)).toContain('K10_PAYROLL_SPREAD')
+  })
+
+  it('names the year\'s payouts on 2898 without recipients: they count 0 kr and the PDF waits', async () => {
+    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000 }])
+    const view = await loadK10Year(ctx, 2026)
+    expect(vi.mocked(listLedgerDividendPayouts).mock.calls[0]!.slice(1)).toEqual([COMPANY, 2026])
+    expect(view.unlinked_dividend_payouts).toHaveLength(1)
+    expect(k10PdfBlockedReason(view)).toContain('A12 2026-05-20 (100 000 kr)')
+    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+    expect(k10PdfBlockedReason(await loadK10Year(ctx, 2026))).toBeNull()
+  })
+
+  it('an aktiebok with no shares says it is missing, never "not a fåmansföretag", and computes nobody', async () => {
+    vi.mocked(loadKu31Settings).mockResolvedValue(null as never)
+    vi.mocked(loadShareRegisterData).mockResolvedValue({ ...registerAtStart(), events: [], summary: { total_shares: 0, total_votes: 0, classes: [], holders: [] } } as never)
+    const view = await loadK10Year(ctx, 2026)
+    expect(view).toMatchObject({ applies: false, not_applicable: 'aktiebok_missing', famansforetag: { value: null, confirmed: false }, owners: [] })
+    expect(view.not_applicable_reason_sv).toContain('Aktieboken saknas')
+  })
+
+  it('computes no K10 for a company that is not a fåmansföretag, and takes no figures for it', async () => {
+    vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: false } as never)
+    const view = await loadK10Year(ctx, 2026)
+    expect(view).toMatchObject({ applies: false, not_applicable: 'not_famansforetag', famansforetag: { value: false, confirmed: true }, owners: [] })
+    expect(await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, saved_dividend_space: 1 }, { dryRun: false })).toMatchObject({ ok: false, code: 'K10_NOT_APPLICABLE' })
+    expect(mock.payloads('k10_owner_inputs', 'upsert')).toEqual([])
+  })
+
+  it('kvalificerade andelar: counted from pay, the owner\'s answer over it, and no K10 for shares that are not', async () => {
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.qualified).toEqual({ value: true, source: 'pay' })
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 50_000, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, qualified: false, note: null, updated_at: null }] })
+    const no = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(no).toMatchObject({ qualified: { value: false, source: 'owner' }, result: null, warnings: [] })
+    await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, qualified: true }, { dryRun: false })
+    expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ qualified: true, saved_dividend_space: 50_000 })
+  })
+
+  it('asks for the löneunderlag by hand when the ledger has salary costs but no payroll runs, or the company has subsidiaries', async () => {
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 0, runs: 0, opening_balance_amount: 0, payments: [], opening_balances: [], employees: [] })
+    vi.mocked(accountRangeMovement).mockResolvedValue(720_000)
+    vi.mocked(accountRangeBalance).mockResolvedValue(100_000)
+    const view = await loadK10Year(ctx, 2026)
+    expect(vi.mocked(accountRangeMovement).mock.calls[0]!.slice(2)).toEqual([{ first: '7000', last: '7299' }, { from: '2025-01-01', to: '2025-12-31' }])
+    expect(vi.mocked(accountRangeBalance).mock.calls[0]!.slice(2)).toEqual([{ first: '1310', last: '1318' }, '2025-12-31'])
+    expect(view.payroll_ledger).toEqual({ salary_cost: 720_000, group_shares: 100_000 })
+    const codes = view.owners[0]!.warnings.map((w) => w.code)
+    expect(codes).toContain('K10_PAYROLL_OUTSIDE')
+    expect(codes).toContain('K10_PAYROLL_SUBSIDIARIES')
+    expect(view.owners[0]!.warnings.find((w) => w.code === 'K10_PAYROLL_OUTSIDE')!.message_sv).toContain('720 000 kr')
+
+    // Entered by hand: no warning, and the line says where the figure is from.
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: 900_000, own_pay_override: 600_000, uses_basic_amount: true, note: null, updated_at: null }] })
+    const entered = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(entered.warnings.map((w) => w.code)).not.toContain('K10_PAYROLL_OUTSIDE')
+    expect(entered.result!.lines.find((l) => l.key === 'payroll_base')).toMatchObject({ amount: 900_000, source: 'owner', detail_sv: expect.stringContaining('för hand') })
+  })
+
+  it('reads no salary costs when the payroll here has runs', async () => {
+    await loadK10Year(ctx, 2026)
+    expect(accountRangeMovement).not.toHaveBeenCalled()
   })
 
   it('has no underlag before the 2026 rules', async () => {
@@ -179,13 +335,60 @@ describe('saveK10Inputs', () => {
 
   it('previews without writing, then upserts keeping omitted fields', async () => {
     const preview = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000 }, { dryRun: true })
-    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { after: { saved_dividend_space: 120_000, uses_basic_amount: true } } })
+    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { after: { saved_dividend_space: 120_000, other_holdings_pct: null } } })
     expect(mock.payloads('k10_owner_inputs', 'upsert')).toEqual([])
     const saved = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000 }, { dryRun: false })
     expect(saved.ok).toBe(true)
     expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({
-      company_id: COMPANY, party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, updated_by: USER,
+      company_id: COMPANY, party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: true, updated_by: USER,
     })
+  })
+
+  it('an answer on the other holdings replaces an old "used elsewhere"', async () => {
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: false, note: null, updated_at: null }] })
+    await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, other_holdings_pct: 100 }, { dryRun: false })
+    expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ other_holdings_pct: 100, uses_basic_amount: true })
+  })
+})
+
+describe('saveK10Inputs: makar', () => {
+  beforeEach(() => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      summary: {
+        total_shares: 1_000,
+        total_votes: 1_000,
+        classes: [],
+        holders: [
+          { party_id: ANNA, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: 500 }] },
+          { party_id: BO, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: BO, range_start: 501, range_end: 1_000 }] },
+        ],
+      },
+    } as never)
+  })
+
+  it('writes the pair on both rows, the spouse\'s other figures untouched', async () => {
+    const saved = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, spouse_party_id: BO }, { dryRun: false })
+    expect(saved.ok).toBe(true)
+    const upserts = mock.payloads('k10_owner_inputs', 'upsert') as Array<Record<string, unknown>>
+    expect(upserts[0]).toMatchObject({ party_id: ANNA, spouse_party_id: BO })
+    expect(upserts[1]).toEqual({ company_id: COMPANY, party_id: BO, income_year: 2026, spouse_party_id: ANNA, updated_by: USER })
+  })
+
+  it('clears the old spouse\'s side when the pair is removed', async () => {
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: null }] })
+    const saved = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, spouse_party_id: null }, { dryRun: false })
+    expect(saved.ok).toBe(true)
+    expect(mock.payloads('k10_owner_inputs', 'upsert')).toHaveLength(1)
+    expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ party_id: ANNA, spouse_party_id: null })
+    expect(mock.payloads('k10_owner_inputs', 'update')[0]).toMatchObject({ spouse_party_id: null })
+  })
+
+  it('refuses the owner themself, a company and a person who held no shares', async () => {
+    for (const spouse of [ANNA, HOLDING, '00000000-0000-4000-8000-0000000b0009']) {
+      expect(await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, spouse_party_id: spouse }, { dryRun: true })).toMatchObject({ ok: false, code: 'K10_SPOUSE_INVALID' })
+    }
+    expect(mock.payloads('k10_owner_inputs', 'upsert')).toEqual([])
   })
 })
 
@@ -249,11 +452,22 @@ describe('updateOwnerLoan', () => {
 })
 
 describe('setLoanInterest', () => {
-  it('warns when a fåmansföretag withheld less than 30 % on interest to a delägare', async () => {
+  it('warns when less than 30 % was withheld on interest to a natural person', async () => {
     mock.setTable('owner_loans', { data: loanRow() })
     const outcome = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0 }, { dryRun: false })
     expect(outcome.ok && !outcome.dryRun && outcome.warnings?.map((w) => w.code)).toEqual(['KU20_WITHHOLDING_EXPECTED'])
     expect(mock.payloads('owner_loan_interest', 'upsert')[0]).toMatchObject({ company_id: COMPANY, owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0, updated_by: USER })
+  })
+
+  it('expects the withholding from every natural-person lender, owner or not, fåmansföretag or not (SFL 10:15, 17:1-3)', async () => {
+    vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: false } as never)
+    mock.setTable('owner_loans', { data: loanRow({ party_id: BO }) })
+    const person = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0 }, { dryRun: false })
+    expect(person.ok && !person.dryRun && person.warnings?.map((w) => w.code)).toEqual(['KU20_WITHHOLDING_EXPECTED'])
+    expect(person.ok && !person.dryRun && person.warnings?.[0]?.message_sv).toContain('fysisk person (2400 kr på 8000 kr)')
+    mock.setTable('owner_loans', { data: loanRow({ party_id: HOLDING }) })
+    const company = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0 }, { dryRun: false })
+    expect(company.ok && !company.dryRun && company.warnings).toBeUndefined()
   })
 
   it('takes 30 % withheld without a warning, and refuses tax above the interest', async () => {
@@ -261,6 +475,56 @@ describe('setLoanInterest', () => {
     const ok = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 2_400 }, { dryRun: false })
     expect(ok.ok && !ok.dryRun && ok.warnings).toBeUndefined()
     expect(await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 100, tax_withheld: 200 }, { dryRun: false })).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+  })
+})
+
+describe('loadOwnerLoansView: the ledger scan', () => {
+  it('reads the scanned accounts the chart has besides the loans\' own, and flags 2893 in debit without a registered loan', async () => {
+    mock.setTable('owner_loans', { data: [] })
+    mock.setTable('owner_loan_interest', { data: [] })
+    mock.setTable('chart_of_accounts', { data: [{ account_number: '1685' }, { account_number: '2893' }] })
+    vi.mocked(loanAccountBalances).mockResolvedValue(new Map([['1685', 0], ['2893', 20_000]]))
+    const view = await loadOwnerLoansView(ctx, '2026-11-30')
+    expect(vi.mocked(loanAccountBalances).mock.calls[0]!.slice(2)).toEqual([['1685', '2893'], '2026-11-30'])
+    expect(view.reconciliation).toEqual([{ account: '2893', register_amount: 0, ledger_amount: -20_000, difference: -20_000, matches: false, owner_loan_ids: [], flag: 'owed_by_related' }])
+    expect(view.ledger_flagged).toBe(1)
+  })
+})
+
+describe('loadBoardLoansNote (ÅRL 5:18)', () => {
+  it('holds the loans owed at any time in the räkenskapsår, those repaid before the balance day too', async () => {
+    timeline({ board: [BO] })
+    mock.setTable('owner_loans', {
+      data: [
+        loanRow({ id: 'given-repaid', party_id: BO, direction: 'lends', account: '1685', principal: 50_000, outstanding: 0, status: 'repaid', start_date: '2026-02-01', repaid_on: '2026-06-30', interest_rate: 3 }),
+        loanRow({ id: 'old-repaid', party_id: BO, direction: 'lends', account: '1685', principal: 80_000, outstanding: 0, status: 'repaid', start_date: '2024-05-01', repaid_on: '2026-03-15', interest_rate: null }),
+        loanRow({ id: 'repaid-before', party_id: BO, direction: 'lends', account: '1685', principal: 10_000, outstanding: 0, status: 'repaid', start_date: '2024-05-01', repaid_on: '2025-12-01' }),
+        loanRow({ id: 'from-owner', party_id: BO }),
+      ],
+    })
+    const note = await loadBoardLoansNote(ctx, '2026-12-31', '2026-01-01')
+    expect(note.applicable).toBe(true)
+    expect(note.categories).toHaveLength(1)
+    expect(note.categories[0]!.items).toEqual([
+      { kind: 'loan', amount: 0, interest_rate: 3, terms: null, repaid_in_year: 50_000, repaid_on: '2026-06-30' },
+      { kind: 'loan', amount: 0, interest_rate: null, terms: null, repaid_in_year: null, repaid_on: '2026-03-15' },
+    ])
+  })
+})
+
+describe('loadKu20Status: an aktiebok with no shares', () => {
+  it('blocks the file: field 061 cannot be told, and it is never read as "not a fåmansföretag"', async () => {
+    timeline()
+    vi.mocked(companyIdentity).mockResolvedValue({ name: 'Exempel AB', org_number: '5560160680' })
+    vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: null, contact_name: 'Anna Ek', contact_phone: '070', contact_email: 'a@b.se' } as never)
+    vi.mocked(famansDerivationFor).mockResolvedValue({ derived: false, top_four_votes_pct: 0, holders: 0 })
+    mock.setTable('owner_loans', { data: [loanRow()] })
+    mock.setTable('owner_loan_interest', { data: [{ owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0, note: null }] })
+    const status = await loadKu20Status(ctx, 2026)
+    expect(status.famansforetag).toEqual({ value: null, confirmed: false })
+    expect(status.blockers.map((b) => b.code)).toContain('KU20_FAMANS_UNKNOWN')
+    expect(status.warnings.map((w) => w.code)).not.toContain('KU20_FAMANS_UNCONFIRMED')
+    expect(status.ready).toBe(false)
   })
 })
 
@@ -285,5 +549,17 @@ describe('loadKu20Status', () => {
     expect(status.blockers).toEqual([])
     expect(status.warnings.map((w) => w.code)).toEqual(['KU20_WITHHOLDING_EXPECTED'])
     expect(status.ready).toBe(true)
+  })
+
+  it('expects 30 % from a lender who owns no shares, and marks field 061 for delägare only', async () => {
+    timeline({ holders: [[ANNA, 60]] })
+    vi.mocked(companyIdentity).mockResolvedValue({ name: 'Exempel AB', org_number: '5560160680' })
+    vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true, contact_name: 'Anna Ek', contact_phone: '070', contact_email: 'a@b.se' } as never)
+    vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) => new Map(ids.map((id) => [id, { ...PARTIES.get(id === BO ? BO : ANNA)!, party_id: id, personnummer_masked: 'XXXXXXXX-0000' }])) as never)
+    mock.setTable('owner_loans', { data: [loanRow({ party_id: BO })] })
+    mock.setTable('owner_loan_interest', { data: [{ owner_loan_id: LOAN, income_year: 2026, interest_amount: 1_000, tax_withheld: 300, note: null }] })
+    const status = await loadKu20Status(ctx, 2026)
+    expect(status.recipients).toEqual([expect.objectContaining({ party_id: BO, delagare: false, expected_tax: 300 })])
+    expect(status.warnings.map((w) => w.code)).not.toContain('KU20_WITHHOLDING_EXPECTED')
   })
 })
