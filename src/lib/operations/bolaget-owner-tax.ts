@@ -212,9 +212,14 @@ const OwnerLoansOut = z.object({
       difference: z.number().nullable(),
       matches: z.boolean().nullable(),
       owner_loan_ids: z.array(z.string()),
+      flag: z
+        .enum(['owed_by_related', 'unregistered'])
+        .nullable()
+        .describe('owed_by_related: a liability account (2393, 2893) in debit, the närstående owes the company; unregistered: more is owed to the company on 1360-1368, 1680 or 1685 than the register holds. Either can be a loan under the låneförbud.'),
     }),
   ),
   flagged: z.number().int(),
+  ledger_flagged: z.number().int().describe('Reconciliation rows with a flag.'),
 })
 
 const Ku20StatusOut = z.object({
@@ -291,7 +296,7 @@ export const ownerLoansGet = defineOperation({
   docs: {
     summary: 'Read the owner loan register: loans and security between the company and its owners, board, VD and related persons, with the låneförbud check and the ledger reconciliation.',
     description:
-      'Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of. Read-only.',
+      'Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of, with 1360-1368, 1680, 1685, 2393 and 2893 scanned even without a registered loan (a debit on 2893 means a närstående owes the company). Read-only.',
     useWhen: 'Before booking a payment to or from an owner, at year end, or when asked whether a loan to an owner is allowed.',
     doNotUseFor: 'Aktieägartillskott (GET /capital-events) or ordinary supplier debts.',
     pitfalls: ['loan_ban.status prohibited is a warning: the check cannot see every relation; the person decides.', 'A reconciliation difference means the register or the ledger needs an update; nothing is corrected automatically.'],

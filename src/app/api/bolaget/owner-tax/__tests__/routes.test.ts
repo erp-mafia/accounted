@@ -96,7 +96,7 @@ describe('GET /api/bolaget/owner-tax', () => {
 
   it('answers the K10 underlag, the loans, the special list, KU20, the note on the balance day, and whether KU20 may be downloaded', async () => {
     vi.mocked(loadK10Year).mockResolvedValue(K10_VIEW as never)
-    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0 })
+    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0, ledger_flagged: 0 })
     vi.mocked(loadKu20Status).mockResolvedValue({ income_year: 2026, recipients: [], blockers: [], ready: false } as never)
     vi.mocked(loadBoardLoansNote).mockResolvedValue({ balance_date: '2026-12-31', applicable: false } as never)
     const res = await getPage(req('/api/bolaget/owner-tax?year=2026', undefined, 'GET'), noParams)
@@ -112,7 +112,7 @@ describe('GET /api/bolaget/owner-tax', () => {
     vi.setSystemTime(new Date('2027-01-15T10:00:00Z'))
     try {
       vi.mocked(loadK10Year).mockResolvedValue(K10_VIEW as never)
-      vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2027-01-15', loans: [], reconciliation: [], flagged: 0 })
+      vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2027-01-15', loans: [], reconciliation: [], flagged: 0, ledger_flagged: 0 })
       vi.mocked(loadKu20Status).mockResolvedValue({ income_year: 2026, recipients: [], blockers: [], ready: false } as never)
       vi.mocked(loadBoardLoansNote).mockResolvedValue({ balance_date: '2026-12-31', applicable: false } as never)
       const res = await getPage(req('/api/bolaget/owner-tax', undefined, 'GET'), noParams)
@@ -290,7 +290,7 @@ describe('GET /api/bolaget/owner-tax/special-list/{year}', () => {
 
   it('refuses a malformed year and prints the list as a PDF', async () => {
     expect((await getSpecialList(req('/x', undefined, 'GET'), yearParams('26'))).status).toBe(400)
-    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0 })
+    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [], flagged: 0, ledger_flagged: 0 })
     const res = await getSpecialList(req('/x', undefined, 'GET'), yearParams('2026'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('application/pdf')

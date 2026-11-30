@@ -103,7 +103,7 @@ describe('Bolaget owner tax operations', () => {
   })
 
   it('reads the loans and the KU20 status in their output shapes', async () => {
-    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [{ account: '2893', register_amount: 1, ledger_amount: 1, difference: 0, matches: true, owner_loan_ids: [] }], flagged: 0 })
+    vi.mocked(loadOwnerLoansView).mockResolvedValue({ as_of: '2026-10-29', loans: [], reconciliation: [{ account: '2893', register_amount: 1, ledger_amount: 1, difference: 0, matches: true, owner_loan_ids: [], flag: null }], flagged: 0, ledger_flagged: 0 })
     const loans = await ownerLoansGet.run(ctx, {}, { dryRun: false })
     expect(ownerLoansGet.output.safeParse((loans as { data: unknown }).data).success).toBe(true)
     vi.mocked(loadKu20Status).mockResolvedValue({

@@ -14,7 +14,7 @@ import { loanAccountBalances } from './ledger'
 import { LOAN_CIRCLE_LABELS_SV, type LoanBanAssessment } from './loan-ban'
 import { assessLoans, loadLoanInterest, loadOwnerLoans, loanActiveBetween, loanActiveOn, type OwnerLoanRow } from './loans'
 import { reconcileLoanAccounts, type LoanAccountReconciliation } from './reconcile'
-import { LOAN_EXCEPTION_LABELS_SV, LOAN_RELATION_LABELS_SV } from './types'
+import { LEDGER_SCAN_ACCOUNTS, LOAN_EXCEPTION_LABELS_SV, LOAN_RELATION_LABELS_SV } from './types'
 
 export interface OwnerLoanView extends Omit<OwnerLoanRow, 'id' | 'party_id' | 'related_to_party_id' | 'created_at'> {
   owner_loan_id: string
@@ -30,6 +30,15 @@ export interface OwnerLoansView {
   reconciliation: LoanAccountReconciliation[]
   /** Active loans the check flags (no exception clears them). */
   flagged: number
+  /** Reconciliation rows the ledger flags: a närstående owes the company, or a receivable the register does not hold. */
+  ledger_flagged: number
+}
+
+/** The scanned accounts the company's chart has. */
+async function scannedAccounts(ctx: OperationContext): Promise<string[]> {
+  const { data, error } = await ctx.supabase.from('chart_of_accounts').select('account_number').eq('company_id', ctx.companyId).in('account_number', [...LEDGER_SCAN_ACCOUNTS])
+  if (error) throw new Error(`chart_of_accounts read failed: ${error.message}`)
+  return ((data ?? []) as Array<{ account_number: string }>).map((r) => r.account_number)
 }
 
 export async function loadOwnerLoansView(ctx: OperationContext, asOf: string | null = null): Promise<OwnerLoansView> {
@@ -40,7 +49,8 @@ export async function loadOwnerLoansView(ctx: OperationContext, asOf: string | n
     ctx,
     loans.map((l) => ({ ...l, party_kind: parties.get(l.party_id)?.kind ?? 'person' })),
   )
-  const accounts = [...new Set(loans.map((l) => l.account).filter((a): a is string => Boolean(a)))]
+  const scanned = await scannedAccounts(ctx)
+  const accounts = [...new Set([...loans.map((l) => l.account).filter((a): a is string => Boolean(a)), ...scanned])]
   const balances = await loanAccountBalances(ctx.supabase, ctx.companyId, accounts, day)
   const views: OwnerLoanView[] = loans.map((l, i) => {
     const party = parties.get(l.party_id)
@@ -63,11 +73,13 @@ export async function loadOwnerLoansView(ctx: OperationContext, asOf: string | n
         .map((r) => ({ income_year: r.income_year, interest_amount: r.interest_amount, tax_withheld: r.tax_withheld })),
     }
   })
+  const reconciliation = reconcileLoanAccounts(loans, balances, day)
   return {
     as_of: day,
     loans: views,
-    reconciliation: reconcileLoanAccounts(loans, balances, day),
+    reconciliation,
     flagged: views.filter((v) => v.status === 'active' && v.loan_ban.status === 'prohibited').length,
+    ledger_flagged: reconciliation.filter((r) => r.flag !== null).length,
   }
 }
 

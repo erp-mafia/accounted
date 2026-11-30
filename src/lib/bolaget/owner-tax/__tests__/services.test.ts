@@ -33,6 +33,7 @@ vi.mock('../ledger', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ledger')>()),
   accountRangeMovement: vi.fn(),
   accountRangeBalance: vi.fn(),
+  loanAccountBalances: vi.fn(),
 }))
 vi.mock('../insiders', async (importOriginal) => ({ ...(await importOriginal<typeof import('../insiders')>()), loadInsiderTimeline: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
@@ -47,7 +48,8 @@ const { loadKu31Settings, famansDerivationFor, companyIdentity } = await import(
 const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('../payroll')
 const { loadInsiderTimeline } = await import('../insiders')
-const { accountRangeMovement, accountRangeBalance } = await import('../ledger')
+const { accountRangeMovement, accountRangeBalance, loanAccountBalances } = await import('../ledger')
+const { loadOwnerLoansView } = await import('../loans-view')
 const { loadK10Year, saveK10Inputs, k10PdfBlockedReason } = await import('../k10')
 const { createOwnerLoan, updateOwnerLoan, setLoanInterest } = await import('../loans')
 const { loadKu20Status } = await import('../ku20')
@@ -462,6 +464,19 @@ describe('setLoanInterest', () => {
     const ok = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 2_400 }, { dryRun: false })
     expect(ok.ok && !ok.dryRun && ok.warnings).toBeUndefined()
     expect(await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 100, tax_withheld: 200 }, { dryRun: false })).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+  })
+})
+
+describe('loadOwnerLoansView: the ledger scan', () => {
+  it('reads the scanned accounts the chart has besides the loans\' own, and flags 2893 in debit without a registered loan', async () => {
+    mock.setTable('owner_loans', { data: [] })
+    mock.setTable('owner_loan_interest', { data: [] })
+    mock.setTable('chart_of_accounts', { data: [{ account_number: '1685' }, { account_number: '2893' }] })
+    vi.mocked(loanAccountBalances).mockResolvedValue(new Map([['1685', 0], ['2893', 20_000]]))
+    const view = await loadOwnerLoansView(ctx, '2026-11-30')
+    expect(vi.mocked(loanAccountBalances).mock.calls[0]!.slice(2)).toEqual([['1685', '2893'], '2026-11-30'])
+    expect(view.reconciliation).toEqual([{ account: '2893', register_amount: 0, ledger_amount: -20_000, difference: -20_000, matches: false, owner_loan_ids: [], flag: 'owed_by_related' }])
+    expect(view.ledger_flagged).toBe(1)
   })
 })
 

@@ -534,7 +534,11 @@ export function OwnerTax() {
             </Button>
           ) : null}
         </div>
-        {loans.flagged > 0 ? <AttnLine>{t('flagged', { count: loans.flagged })}</AttnLine> : null}
+        {loans.flagged > 0 ? (
+          <AttnLine>{t('flagged', { count: loans.flagged })}</AttnLine>
+        ) : loans.ledger_flagged > 0 ? (
+          <AttnLine>{t('ledger_flagged', { count: loans.ledger_flagged })}</AttnLine>
+        ) : null}
         {loans.loans.length === 0 ? (
           <EmptyState title={t('loans_empty_title')} description={t('loans_empty_body')} />
         ) : (
@@ -606,7 +610,10 @@ export function OwnerTax() {
             <tbody>
               {loans.reconciliation.map((r) => (
                 <tr key={r.account} className="hover:bg-secondary/35">
-                  <td className={cn(TD_CLASS, 'tabular-nums')}>{r.account}</td>
+                  <td className={cn(TD_CLASS, 'tabular-nums')}>
+                    {r.account}
+                    {r.flag ? <span className="ml-2 text-xs text-muted-foreground">{t(`flag_${r.flag}`)}</span> : null}
+                  </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(r.register_amount)}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{r.ledger_amount === null ? t('ledger_unread') : formatRowAmount(r.ledger_amount)}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>

@@ -248,7 +248,7 @@ Example response `200`:
 **Read the owner loan register: loans and security between the company and its owners, board, VD and related persons, with the låneförbud check and the ledger reconciliation.**
 `scope:companies:read · risk:low · idempotent`
 
-Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of. Read-only.
+Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of, with 1360-1368, 1680, 1685, 2393 and 2893 scanned even without a registered loan (a debit on 2893 means a närstående owes the company). Read-only.
 
 **Use when:** Before booking a payment to or from an owner, at year end, or when asked whether a loan to an owner is allowed.
 **Do not use for:** Aktieägartillskott (GET /capital-events) or ordinary supplier debts.
@@ -268,8 +268,9 @@ Response `200`:
   data: {
     as_of: string,
     loans: { owner_loan_id: string, party: { party_id: string, name: string, kind: "person" | "company", identity: string | null }, related_to: { party_id: string, name: string } | null, kind: "loan" | "security", direction: "lends" | "borrows", relation: "none" | "group_insider" | "related_person" | "controlled_entity", relation_detail: string | null, account: string | null, principal: number, outstanding: number, interest_rate: number | null, start_date: string, maturity_date: string | null, terms: string | null, document_id: string | null, exception: "none" | "group_company" | "business_loan" | "dispensation", exception_note: string | null, status: "active" | "repaid" | "cancelled", repaid_on: string | null, note: string | null, loan_ban: { status: "not_applicable" | "outside_circle" | "exception" | "prohibited", circle: ("holder" | "board" | "ceo" | "group_insider" | "related_person" | "controlled_entity")[], exception: "group_company" | "business_loan" | "dispensation" | "small_holding" | null, special_list: boolean, warnings: { code: string, message_sv: string, message_en: string }[] }, interest: { income_year: number, interest_amount: number, tax_withheld: number }[] }[],
-    reconciliation: { account: string, register_amount: number, ledger_amount: number | null, difference: number | null, matches: boolean | null, owner_loan_ids: string[] }[],
-    flagged: number
+    reconciliation: { account: string, register_amount: number, ledger_amount: number | null, difference: number | null, matches: boolean | null, owner_loan_ids: string[], flag: "owed_by_related" | "unregistered" | null }[],
+    flagged: number,
+    ledger_flagged: number
   },
   meta: {
     request_id: string,
