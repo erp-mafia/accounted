@@ -9,18 +9,6 @@ import type { HydrationReport } from '@/lib/providers/provider-data-fetcher'
 import type { ProviderName } from '@/lib/providers/types'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
 
-// Re-export the canonical DTOs used by arcim-client (entity-mapper imports
-// its DTOs straight from '@/lib/providers/dto')
-export type {
-  PaginatedResponse,
-  CompanyInformationDto,
-  CustomerDto,
-  SupplierDto,
-  SalesInvoiceDto,
-  SupplierInvoiceDto,
-} from '@/lib/providers/dto'
-
-
 // ── Supported providers ─────────────────────────────────────────────
 
 // The providers and their catalog (name, auth, sieViaApi) are core's:

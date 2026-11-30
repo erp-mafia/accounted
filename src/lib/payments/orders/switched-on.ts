@@ -30,7 +30,7 @@ import type { OperationContext } from '@/lib/operations/types'
 import { getPaymentInitiationProvider, type PaymentInitiationProvider } from '@/lib/payments/initiation/provider'
 import { paymentsAdmitted } from './pilot'
 
-export { paymentsPilot, type PaymentsEnv, type PaymentsPilot } from './pilot'
+export { paymentsPilot } from './pilot'
 
 /** Why a company cannot pay through the bank right now. */
 export type PaymentsUnavailableReason = 'no_provider' | 'not_in_pilot' | 'subscription' | 'sandbox'

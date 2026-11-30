@@ -8,7 +8,7 @@
  * on them, with one link (attest-batches.ts) to a page where they approve
  * them all or reject one. An invoice nobody can attest under the current
  * rules is told to its registrant instead. The same job first tries again
- * what an earlier run did not get out (retryUnsentAttestMails).
+ * what an earlier run did not get out (retryUnsent).
  *
  * The follow-up job (daily, in the morning): an invoice that was asked for
  * and still waits is reminded 3 days before its due date and the day
@@ -477,10 +477,6 @@ export interface AttestRetryResult {
  * still waiting and this run's lease in one conditional update, then is
  * sent. A row nothing waits for any more is retired.
  */
-export async function retryUnsentAttestMails(service: SupabaseClient, logger: Logger = log, options: AttestMailRunOptions = {}): Promise<AttestRetryResult> {
-  return retryUnsent(service, runClock(options, logger))
-}
-
 async function retryUnsent(service: SupabaseClient, run: RunClock): Promise<AttestRetryResult> {
   const result: AttestRetryResult = { unsent: 0, resent: 0, retired: 0, failed: 0 }
   const nowIso = new Date(run.now).toISOString()

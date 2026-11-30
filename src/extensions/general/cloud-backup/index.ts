@@ -15,7 +15,6 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { stockholmHourToUtcHour } from './lib/schedule'
 import { CLOUD_PROVIDERS, providerFromRequest } from './lib/provider-registry'
 import { googleDriveProvider } from './lib/google-provider'
-import { dropboxProvider } from './lib/dropbox-provider'
 import { CloudScopeMissingError, type CloudStorageProvider } from './lib/cloud-provider'
 import type {
   CloudBackupStatus,
