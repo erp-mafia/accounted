@@ -148,15 +148,21 @@ export default function JournalEntryAttachments({
       mountedRef.current = false
     }
   }, [])
+  // Refreshes overlap (an upload's and a strike's): only the latest one
+  // started may publish, so an older read that saw a link unstruck cannot
+  // land after a newer one that saw it struck.
+  const refreshSeqRef = useRef(0)
 
   const fetchDocuments = useCallback(async () => {
+    const seq = ++refreshSeqRef.current
+    const latest = () => mountedRef.current && seq === refreshSeqRef.current
     try {
       const [documentsRes, referencesRes] = await Promise.all([
         fetch(`/api/documents?journal_entry_id=${journalEntryId}&current_only=true`),
         fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`),
       ])
       if (!documentsRes.ok) {
-        setLoadFailed(true)
+        if (latest()) setLoadFailed(true)
         return
       }
       const { data: directDocuments } = await documentsRes.json()
@@ -209,14 +215,14 @@ export default function JournalEntryAttachments({
           }
         }),
       )
-      if (!mountedRef.current) return
+      if (!latest()) return
       setStrikes(Object.fromEntries(records.filter((record) => record !== null)))
       setDocuments(allDocuments)
       // A struck link is not this verifikat's underlag: it does not count.
       onCountChangeRef.current?.(underlagCount(allDocuments))
       setLoadFailed(false)
     } catch {
-      setLoadFailed(true)
+      if (latest()) setLoadFailed(true)
     } finally {
       setLoading(false)
     }
