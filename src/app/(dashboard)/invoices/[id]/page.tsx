@@ -62,6 +62,7 @@ import {
 } from '@/lib/invoices/draft-download-decision'
 import type { QuoteStatus } from '@/types'
 import {
+  deliveryHistoryEmptyState,
   findArchivedInvoiceDelivery,
   invoiceDocumentCaveat,
   invoiceRerenderUrl,
@@ -3657,13 +3658,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               deliveries={deliveries}
               pdfThroughInvoiceId={isInvoicer ? invoice.id : undefined}
               mailboxDispatches={mailboxView.dispatches}
-              showLegacyEmptyState={[
-                'sent',
-                'paid',
-                'partially_paid',
-                'overdue',
-                'credited',
-              ].includes(invoice.status)}
+              emptyState={deliveryHistoryEmptyState({
+                status: invoice.status,
+                created_at: invoice.created_at,
+                isCreditNote,
+              })}
             />
           )}
         </div>
