@@ -6,8 +6,10 @@
  * matter more than the happy path: the target must belong to the company, and
  * the automatic path must land where the preview said it would.
  */
+import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { parseJsonResponse } from '@/tests/helpers'
 
 const PERIOD_OPEN = '44444444-4444-4444-8444-444444444444'
@@ -41,28 +43,43 @@ const VOUCHER = {
 let targetEntry: Record<string, unknown> | null = null
 /** What the ledger holds for the filename's ref, as the plan would see it. */
 let vouchers: Record<string, unknown>[] = []
+/** Current underlag rows holding the uploaded bytes, as the content check reads them. */
+let heldCopies: Record<string, unknown>[] = []
+let heldCopiesError: { message: string } | null = null
+/** The verifikat those rows sit on. */
+let holderEntries: Record<string, unknown>[] = []
+/** Every `.eq()` the route sent, per table, so a test can read what a lookup keyed on. */
+let eqFilters: { table: string; column: string; value: unknown }[] = []
 
 const supabase = {
   from(table: string) {
-    let filteredByNumber = false
+    const inColumns = new Set<string>()
     let single = false
 
     const result = () => {
       if (table === 'fiscal_periods') return { data: PERIODS, error: null, count: PERIODS.length }
+      if (table === 'document_attachments') {
+        return heldCopiesError ? { data: null, error: heldCopiesError } : { data: heldCopies, error: null }
+      }
       if (single) return { data: targetEntry, error: null }
-      return { data: filteredByNumber ? vouchers : [], error: null, count: vouchers.length }
+      if (inColumns.has('id')) return { data: holderEntries, error: null }
+      return { data: inColumns.size > 0 ? vouchers : [], error: null, count: vouchers.length }
     }
 
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'eq', 'not', 'order', 'limit']) {
+    for (const method of ['select', 'not', 'order', 'limit']) {
       chain[method] = () => chain
+    }
+    chain.eq = (column: string, value: unknown) => {
+      eqFilters.push({ table, column, value })
+      return chain
     }
     chain.maybeSingle = () => {
       single = true
       return chain
     }
-    chain.in = () => {
-      filteredByNumber = true
+    chain.in = (column: string) => {
+      inColumns.add(column)
       return chain
     }
     chain.range = () => Promise.resolve(result())
@@ -167,6 +184,10 @@ describe('POST /api/import/documents/attach', () => {
     vi.clearAllMocks()
     targetEntry = { id: TARGET_ID, fiscal_period_id: PERIOD_OPEN, status: 'posted', source_voucher_series: 'A', source_voucher_number: 31 }
     vouchers = [VOUCHER]
+    heldCopies = []
+    heldCopiesError = null
+    holderEntries = []
+    eqFilters = []
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
     getCompanyRoleMock.mockResolvedValue({ ok: true, role: 'owner', companyId: 'company-1' })
     uploadDocumentMock.mockResolvedValue({ id: 'doc-1', file_name: 'A31_8c2db060.pdf' })
@@ -409,12 +430,182 @@ describe('POST /api/import/documents/attach', () => {
     expect(file).toMatchObject({ name: 'A31_8c2db060.pdf', type: 'application/pdf' })
     expect(metadata).toMatchObject({
       journal_entry_id: TARGET_ID,
-      // Same content on a different verifikat must archive separately, so the
-      // key is the entry, not the bytes.
+      // The same bytes the export lists under another verifikat too archive
+      // separately there, so the key is the entry, not the bytes.
       idempotency_key: TARGET_ID,
       upload_source: 'file_upload',
       // The verifikat is already booked: no per-file model pass (#2188).
       extractionOwner: 'none',
+    })
+  })
+
+  describe('a file whose bytes are already underlag on another verifikat', () => {
+    /** sha256 of the bytes makeRequest uploads. */
+    const UPLOADED_HASH = createHash('sha256').update('%PDF-1.4 underlag').digest('hex')
+
+    /** A31 of the other year: the verifikat the file's own name meant. */
+    const OTHER_YEAR_A31 = {
+      id: OTHER_ID,
+      fiscal_period_id: PERIOD_OTHER,
+      entry_date: '2023-03-14',
+      voucher_series: 'A',
+      voucher_number: 12,
+      source_voucher_series: 'A',
+      source_voucher_number: 31,
+    }
+
+    it('refuses it and names the verifikat that holds it: a folder with files from two fiscal years', async () => {
+      // The reported case. Numbering restarts every year and a filename carries
+      // no year, so A31 from the other year's export resolves to A31 of the
+      // year picked. The provider migration had already carried the file onto
+      // its own verifikat, and the second link would have been permanent.
+      targetEntry = { ...targetEntry!, entry_date: '2024-03-14', voucher_series: 'A', voucher_number: 47 }
+      heldCopies = [
+        { id: 'doc-held', journal_entry_id: OTHER_ID, link_evidence: { source_system: 'fortnox' }, created_at: '2026-11-29T08:00:00Z' },
+      ]
+      holderEntries = [OTHER_YEAR_A31]
+
+      const res = await POST(makeRequest({}), emptyParams)
+      const { status, body } = await parseJsonResponse<{
+        error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+      }>(res)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('UNDERLAG_ALREADY_ELSEWHERE')
+      // Both verifikat, with their dates: the years are what tell them apart.
+      expect(body.error.message).toBe(
+        'Filen är redan underlag på verifikation A12 (2023-03-14) och kopplas därför inte till A47 (2024-03-14). ' +
+          'Hör filen till båda, öppna A47 och lägg till filen med Lägg till underlag.',
+      )
+      // What the wizard shows on the file's row, and an English reader gets the named sentence too.
+      expect(getErrorMessage(body)).toBe(body.error.message)
+      expect(body.error.message_en).toContain('verifikat A12 (2023-03-14), so it was not attached to A47 (2024-03-14)')
+      expect(getErrorMessage(body, { locale: 'en' })).toBe(body.error.message_en)
+      expect(body.error.details).toMatchObject({
+        voucher: 'A12',
+        journal_entry_id: OTHER_ID,
+        entry_date: '2023-03-14',
+        document_id: 'doc-held',
+      })
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+      // The check reads the bytes that arrived, inside the company.
+      const keyedOn = eqFilters.filter((f) => f.table === 'document_attachments')
+      expect(keyedOn).toEqual(
+        expect.arrayContaining([
+          { table: 'document_attachments', column: 'company_id', value: 'company-1' },
+          { table: 'document_attachments', column: 'sha256_hash', value: UPLOADED_HASH },
+          { table: 'document_attachments', column: 'is_current_version', value: true },
+        ]),
+      )
+    })
+
+    it('refuses the same number in another year when this import placed it there too', async () => {
+      heldCopies = [
+        {
+          id: 'doc-held',
+          journal_entry_id: OTHER_ID,
+          link_evidence: { rule_id: 'underlag_filename_reference', reference: 'A31_8c2db060.pdf' },
+          created_at: '2026-11-29T08:00:00Z',
+        },
+      ]
+      holderEntries = [OTHER_YEAR_A31]
+
+      const res = await POST(makeRequest({}), emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('UNDERLAG_ALREADY_ELSEWHERE')
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('refuses a bare supplier invoice number whose bytes this import already put on their verifikat', async () => {
+      // 42_y.pdf names supplier invoice 42, not a verifikat: confirmed against
+      // A42, while the same invoice already sits on D17 from D17_x.pdf.
+      targetEntry = { ...targetEntry!, source_voucher_number: 42 }
+      vouchers = [{ ...VOUCHER, source_voucher_number: 42 }]
+      heldCopies = [
+        {
+          id: 'doc-held',
+          journal_entry_id: OTHER_ID,
+          link_evidence: { rule_id: 'underlag_filename_reference', reference: 'D17_x.pdf' },
+          created_at: '2026-11-29T08:00:00Z',
+        },
+      ]
+      holderEntries = [{ ...OTHER_YEAR_A31, fiscal_period_id: PERIOD_OPEN, source_voucher_series: 'D', source_voucher_number: 17 }]
+
+      const res = await POST(makeRequest({ fileName: '42_y.pdf' }), emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('UNDERLAG_ALREADY_ELSEWHERE')
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('still attaches a file the export lists under two verifikat, such as an invoice and its payment', async () => {
+      // The old system had the file on A57 too and exported it once per
+      // verifikat, each copy named after its own: both are its word.
+      heldCopies = [
+        {
+          id: 'doc-held',
+          journal_entry_id: OTHER_ID,
+          link_evidence: { rule_id: 'underlag_filename_reference', reference: 'A57_8c2db060.pdf' },
+          created_at: '2026-11-29T08:00:00Z',
+        },
+      ]
+      holderEntries = [{ ...OTHER_YEAR_A31, fiscal_period_id: PERIOD_OPEN, entry_date: '2024-04-02', source_voucher_number: 57 }]
+
+      const res = await POST(makeRequest({}), emptyParams)
+
+      expect(res.status).toBe(200)
+      expect(uploadDocumentMock).toHaveBeenCalledOnce()
+    })
+
+    it('goes through as before when the bytes are already on this very verifikat', async () => {
+      // A re-run of the same import: the deterministic id converges on the
+      // row already there.
+      heldCopies = [
+        { id: 'doc-here', journal_entry_id: TARGET_ID, link_evidence: { rule_id: 'underlag_filename_reference' }, created_at: '2026-11-29T07:00:00Z' },
+        { id: 'doc-held', journal_entry_id: OTHER_ID, link_evidence: { source_system: 'fortnox' }, created_at: '2026-11-29T08:00:00Z' },
+      ]
+      holderEntries = [OTHER_YEAR_A31]
+
+      const res = await POST(makeRequest({}), emptyParams)
+
+      expect(res.status).toBe(200)
+      expect(uploadDocumentMock).toHaveBeenCalledOnce()
+    })
+
+    it('refuses a file placed by hand whose bytes the import already put on another verifikat', async () => {
+      // A hand-picked target is the person's word about which verifikat,
+      // made without knowing the file already has one.
+      targetEntry = { id: TARGET_ID, fiscal_period_id: PERIOD_OPEN, status: 'posted', source_voucher_series: null, source_voucher_number: null }
+      heldCopies = [
+        {
+          id: 'doc-held',
+          journal_entry_id: OTHER_ID,
+          link_evidence: { rule_id: 'underlag_filename_reference', reference: 'A57_8c2db060.pdf' },
+          created_at: '2026-11-29T08:00:00Z',
+        },
+      ]
+      holderEntries = [{ ...OTHER_YEAR_A31, fiscal_period_id: PERIOD_OPEN, source_voucher_number: 57 }]
+
+      const res = await POST(makeRequest({ fileName: 'kvitto ica.pdf', override: true }), emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('UNDERLAG_ALREADY_ELSEWHERE')
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
+    })
+
+    it('attaches nothing when the content lookup fails', async () => {
+      heldCopiesError = { message: 'connection reset' }
+
+      const res = await POST(makeRequest({}), emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+      expect(status).toBe(500)
+      expect(body.error.code).toBe('DOC_LINK_FAILED')
+      expect(uploadDocumentMock).not.toHaveBeenCalled()
     })
   })
 

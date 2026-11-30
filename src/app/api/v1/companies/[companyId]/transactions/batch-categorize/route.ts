@@ -25,6 +25,9 @@ import { CategorizeTransactionSchema } from '@/lib/api/schemas'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { categorizeTransaction, type CategorizeOutcome } from '@/lib/transactions/categorize-core'
+import { filedPeriodCategorizeWarning, transactionsInFiledVatPeriods } from '@/lib/transactions/filed-vat-categorize'
+import { filedVatResponseWarning, type ResponseWarning } from '@/lib/api/v1/response'
+import { ResponseWarningSchema } from '@/lib/api/v1/registry'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -44,6 +47,8 @@ const ResultItem = z.object({
   request_index: z.number().int().nonnegative(),
   transaction_id: z.string().uuid(),
   data: z.unknown().optional(),
+  // A booking into a momsperiod whose declaration is filed (VAT_PERIOD_ALREADY_FILED), as on :categorize.
+  warnings: z.array(ResponseWarningSchema).optional(),
   error: z
     .object({
       code: z.string(),
@@ -79,6 +84,7 @@ registerEndpoint({
     'all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist.',
     'Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch.',
     'Per item as on `:categorize`: reverse_charge without reverse_charge_kind takes the box from the seller country on that row\'s underlag, else the item fails with TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN.',
+    'Per item as on `:categorize`: a row dated in a momsperiod whose declaration is already filed is still booked, and the item carries warnings VAT_PERIOD_ALREADY_FILED (details.filed_periods) when its booking moves a ruta of that period: the filed declaration may need a correction.',
   ],
   example: {
     request: {
@@ -108,6 +114,7 @@ interface Item {
   request_index: number
   transaction_id: string
   data?: unknown
+  warnings?: ResponseWarning[]
   error?: { code: string; message: string; details?: unknown }
 }
 
@@ -201,31 +208,49 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const suggestionSnapshot = ctx.dryRun
       ? undefined
       : await snapshotSuggestions(ctx.supabase, ctx.companyId!, body.items.map((item) => item.transaction_id))
+    // The rows dated in a filed momsperiod, read once for the batch: only
+    // their bookings are asked the question below.
+    const inFiledPeriod = await transactionsInFiledVatPeriods(
+      ctx.supabase,
+      ctx.companyId!,
+      body.items.filter((item) => item.categorization.is_business).map((item) => item.transaction_id),
+      ctx.log,
+    )
     for (let i = 0; i < body.items.length; i++) {
       const item = body.items[i]
       let r: Item
       try {
+        const itemLog = ctx.log.child({ request_index: i })
+        const coreOptions = {
+          onBooked: 'update_flags' as const,
+          forceVia: 'api_force' as const,
+          reverseChargeBoxParam: 'reverse_charge_kind' as const,
+          exclude: {
+            excludeTransactionIds: [...bookedTransactionIds],
+            excludeJournalEntryIds: [...bookedJournalEntryIds],
+          },
+          loadChart,
+        }
+        // As on :categorize: a booking that changes a filed momsdeklaration
+        // is booked and says so on its item, asked before it is booked.
+        const filedVat =
+          item.categorization.is_business && inFiledPeriod.has(item.transaction_id)
+            ? await filedPeriodCategorizeWarning(ctx.supabase, ctx.userId, ctx.companyId!, item.transaction_id, item.categorization, {
+                ...coreOptions,
+                log: itemLog,
+              })
+            : null
         const outcome = await categorizeTransaction(
           ctx.supabase,
           ctx.userId,
           ctx.companyId!,
           item.transaction_id,
           item.categorization,
-          {
-            dryRun: ctx.dryRun,
-            onBooked: 'update_flags',
-            forceVia: 'api_force',
-            reverseChargeBoxParam: 'reverse_charge_kind',
-            exclude: {
-              excludeTransactionIds: [...bookedTransactionIds],
-              excludeJournalEntryIds: [...bookedJournalEntryIds],
-            },
-            loadChart,
-            suggestionSnapshot,
-            log: ctx.log.child({ request_index: i }),
-          },
+          { ...coreOptions, dryRun: ctx.dryRun, suggestionSnapshot, log: itemLog },
         )
         r = itemFromOutcome(i, item.transaction_id, outcome)
+        // The question answers only a booking that posts, so a booked item carries it.
+        if (filedVat && outcome.ok) r.warnings = [filedVatResponseWarning(filedVat)]
       } catch (err) {
         // An unexpected failure of one item never fails the batch.
         ctx.log.error('batch-categorize: item failed', err as Error, { request_index: i })

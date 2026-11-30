@@ -7,7 +7,7 @@ import {
   createQueuedMockSupabase,
 } from '@/tests/helpers'
 
-const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCalls, calls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -23,6 +23,16 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 
+// The match-log lookup reads with the service client (most log rows carry no
+// company_id, so RLS hides them from the session): a queue of its own, so a
+// lookup through the session client would miss the row as it would in
+// production.
+const service = createQueuedMockSupabase()
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => service.supabase,
+}))
+
 import { DELETE, GET } from '../route'
 
 describe('DELETE /api/supplier-invoices/[id]', () => {
@@ -31,8 +41,20 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     reset()
+    service.reset()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
   })
+
+  /** Every lookup before the delete finds nothing. */
+  function enqueueNoBlockers() {
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // supplier_payment_batch_items
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: null }) // payment_match_log
+  }
+
+  const UNBOOKED = { status: 'overdue', registration_journal_entry_id: null, is_credit_note: false }
 
   function deleteRequest() {
     return DELETE(
@@ -176,6 +198,52 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     expect(mockSupabase.from).toHaveBeenCalledTimes(3)
   })
 
+  it('refuses an invoice the payment match log names, before anything is deleted', async () => {
+    // The bank matcher once suggested a bank row for it. The log is
+    // append-only and its FK is ON DELETE SET NULL, which the log's trigger
+    // refuses: the delete used to take the rows first and then fail, leaving
+    // the invoice with its total and no rows.
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // supplier_payment_batch_items
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: { id: 'log-1' } }) // payment_match_log
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await deleteRequest())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
+    expect(service.findCalls('payment_match_log', 'eq')).toEqual([['supplier_invoice_id', 'si-1']])
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('fails closed when the match-log lookup errors', async () => {
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // supplier_payment_batch_items
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: null, error: { message: 'timeout' } }) // payment_match_log
+
+    const { status } = await parseJsonResponse(await deleteRequest())
+
+    expect(status).toBe(500)
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('answers a log row written after the check with the same refusal, the invoice whole', async () => {
+    enqueue({ data: UNBOOKED })
+    enqueueNoBlockers()
+    enqueue({ data: null, error: { code: 'P0001', message: 'Audit log entries cannot be modified or deleted' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await deleteRequest())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
+    expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
+  })
+
   it('deletes an unbooked registered invoice', async () => {
     enqueue({
       data: {
@@ -184,9 +252,7 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
         is_credit_note: false,
       },
     })
-    enqueue({ data: null }) // supplier_invoice_payments lookup: none
-    enqueue({ data: null }) // accrual_schedules lookup: none
-    enqueue({ data: null }) // items delete
+    enqueueNoBlockers()
     enqueue({ data: null }) // invoice delete
 
     const response = await deleteRequest()
@@ -194,6 +260,9 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
 
     expect(status).toBe(200)
     expect(body.success).toBe(true)
+    // One statement: the rows go with the invoice (ON DELETE CASCADE).
+    expect(findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
   })
 
   it('deletes an unbooked, unpaid overdue invoice', async () => {
@@ -207,9 +276,7 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
         is_credit_note: false,
       },
     })
-    enqueue({ data: null }) // supplier_invoice_payments lookup: none
-    enqueue({ data: null }) // accrual_schedules lookup: none
-    enqueue({ data: null }) // items delete
+    enqueueNoBlockers()
     enqueue({ data: null }) // invoice delete
 
     const response = await deleteRequest()
@@ -217,6 +284,9 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
 
     expect(status).toBe(200)
     expect(body.success).toBe(true)
+    // One statement: the rows go with the invoice (ON DELETE CASCADE).
+    expect(findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
   })
 })
 
@@ -270,6 +340,37 @@ describe('GET /api/supplier-invoices/[id]', () => {
     const eqCalls = findCalls('supplier_invoices', 'eq')
     expect(eqCalls).toContainEqual(['id', 'si-orig'])
     expect(eqCalls.filter((c) => c[0] === 'company_id')).toHaveLength(2)
+  })
+
+  it('names the inbox item a credited invoice can be registered again from', async () => {
+    enqueue({
+      data: { id: 'si-1', status: 'credited', is_credit_note: false, credited_invoice_id: null, registration_journal_entry_id: null, items: [], payments: [] },
+      error: null,
+    })
+    // Its credit stands: a live credit note, no verifikat needed (the original never reached the books).
+    enqueue({ data: [{ credited_invoice_id: 'si-1', registration_journal_entry_id: null }], error: null })
+    enqueue({ data: { id: 'item-1' }, error: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { register_again_inbox_item_id: string | null } }>(
+      await getRequest('si-1'),
+    )
+    expect(status).toBe(200)
+    expect(body.data.register_again_inbox_item_id).toBe('item-1')
+    expect(findCalls('invoice_inbox_items', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['created_supplier_invoice_id', 'si-1'],
+    ])
+  })
+
+  it('names none for a credit note, which never releases its document', async () => {
+    enqueue({
+      data: { id: 'cn-1', status: 'credited', is_credit_note: true, credited_invoice_id: null, items: [], payments: [] },
+      error: null,
+    })
+
+    const { body } = await parseJsonResponse<{ data: { register_again_inbox_item_id: string | null } }>(await getRequest('cn-1'))
+    expect(body.data.register_again_inbox_item_id).toBeNull()
+    expect(findCalls('invoice_inbox_items', 'eq')).toEqual([])
   })
 
   it('leaves credited_original null on an ordinary invoice without a second query', async () => {

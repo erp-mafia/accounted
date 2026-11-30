@@ -317,7 +317,11 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Customer invoices from draft to paid or credited, quotes and sales orders, the customer and article registers, and Peppol e-invoicing.',
     dependsOn: [],
     layer: 'process',
-    uses: ['payments', 'transactions', 'vat'],
+    // webshop: a kontantfaktura may be paid to an account a webshop store
+    // books a payment method to, and one made from an order defaults to it
+    // (lib/invoices/paid-at-issue.ts, paid-at-issue-accounts.ts). Code only:
+    // a company without webshop stores pays it to 19xx or 1686.
+    uses: ['payments', 'transactions', 'vat', 'webshop'],
     libFolders: ['invoices', 'customers', 'articles', 'sales-orders', 'customer-loss'],
     operationPrefixes: ['invoices', 'peppol', 'customers', 'recurring-invoice-schedules'],
     v1Segments: ['invoices', 'customers', 'articles', 'peppol', 'setoffs', 'recurring-invoice-schedules'],
@@ -676,7 +680,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'The in-product AI assistant: chat, categorization reads, the ledger context it reasons over and its skills.',
     dependsOn: [],
     layer: 'surface',
-    uses: ['deadlines', 'inbox', 'transactions'],
+    uses: ['bank-feed', 'deadlines', 'inbox', 'transactions'],
     libFolders: ['agent', 'agent-context', 'agent-panel', 'agent-skills', 'ai-handoff', 'context-graph'],
     operationPrefixes: [],
     v1Segments: [],
@@ -688,14 +692,15 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     kind: 'block',
     name: 'Accounting firm',
     nameSv: 'Byrå',
-    summary: 'Tools for accounting firms working across client companies: the client portfolio and cross-company reads.',
+    summary: "Tools for accounting firms working across client companies: the client portfolio, cross-company reads and the firm's recurring tasks per client.",
     dependsOn: [],
     layer: 'surface',
     // supplier-invoices: the client list's Väntar på kund and Redo att betala read its attest queues (crm#1569).
     uses: ['bank-feed', 'deadlines', 'supplier-invoices'],
     libFolders: ['byra', 'clients', 'portfolio'],
-    operationPrefixes: [],
-    v1Segments: ['portfolio'],
+    // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
+    operationPrefixes: ['byra-tasks'],
+    v1Segments: ['portfolio', 'byra', 'byra-tasks'],
     jurisdictions: [],
   },
 ]

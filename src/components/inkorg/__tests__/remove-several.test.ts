@@ -170,8 +170,9 @@ describe('Inkorg: remove several, copy and wiring', () => {
 
   it('the bar, the single removal and the workspace all ask removalCanBePutBack before they promise or offer Ångra', () => {
     const page = read('InkorgPage.tsx')
-    // The single removal's toast, with its Ångra, only for an item that can come back.
-    expect(page).toMatch(/if \(outcome\.dropped && removalCanBePutBack\(item\)\) toast\(\{ title: t\('drop_done'\), action: undoRemoval\(\[id\]\) \}\)/)
+    // The single removal's toast, with its Ångra, only for an item that can come back: the focus
+    // view's own answer (removalPutsBack, which asks removalCanBePutBack), passed with the outcome.
+    expect(page).toMatch(/if \(outcome\.dropped && outcome\.putBack\) toast\(\{ title: t\('drop_done'\), action: undoRemoval\(\[id\]\) \}\)/)
     expect(page).toContain('queue.filter(removalCanBePutBack)')
     expect(page).toMatch(/<RemoveSeveralBar[^>]*putBackIds=\{putBackIds\}/)
 
@@ -181,7 +182,11 @@ describe('Inkorg: remove several, copy and wiring', () => {
     expect(bar).toMatch(/action: undoable\.length > 0 \? undoRemoval\(undoable\) : undefined/)
 
     const decision = read('FocusDecision.tsx')
-    expect(decision).toMatch(/description: removalCanBePutBack\(item\) \? t\('drop_confirm_body_put_back'\) : t\('drop_confirm_body'\)/)
+    // One answer for the confirm and the toast: removalPutsBack (lib/inkorg/decision.ts) is
+    // removalCanBePutBack, except beside a booked twin, whose removal cannot come back.
+    expect(decision).toContain('const putBack = removalPutsBack(item, decision)')
+    expect(decision).toMatch(/description: putBack \? t\('drop_confirm_body_put_back'\) : t\('drop_confirm_body'\)/)
+    expect(decision).toContain('await onDone({ leaves: true, dropped: true, putBack })')
 
     const workspace = read('../extensions/general/InvoiceInboxWorkspace.tsx')
     expect(workspace.match(/removalCanBePutBack\(/g)?.length).toBe(2)

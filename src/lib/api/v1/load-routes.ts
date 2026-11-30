@@ -297,6 +297,7 @@ import '@/app/api/v1/companies/[companyId]/imports/deposit-specification/route'
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/uncredit/route'
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/bank-entered/route'
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/items/[itemId]/route'
+import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/change-supplier/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/match-supplier/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/match-transaction/route'
 import '@/app/api/v1/companies/[companyId]/skatteverket/agi/validate-huvuduppgift/route'
@@ -507,6 +508,11 @@ import '@/app/api/v1/companies/[companyId]/skatteverket/vat-declarations/route'
 
 // Portfolio: cross-company overview for multi-company keys.
 import '@/app/api/v1/portfolio/overview/route'
+// The accounting firm's recurring tasks: the week across the clients, and the writes per client (#4166).
+import '@/app/api/v1/byra/tasks/route'
+import '@/app/api/v1/companies/[companyId]/byra-tasks/route'
+import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/route'
+import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/complete/route'
 
 // crm#1367: kvittning, a customer invoice set off against a supplier invoice
 // of the same counterparty, and the counterparty's open items and net.

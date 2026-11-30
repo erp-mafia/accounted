@@ -112,6 +112,7 @@ import {
 import { suppliersArchive, suppliersCreate, suppliersUpdate } from './suppliers'
 import { customersMerge, customersMergeUndo } from './customers'
 import {
+  supplierInvoicesChangeSupplier,
   supplierInvoicesDelete,
   supplierInvoicesMarkBankEntered,
   supplierInvoicesUncredit,
@@ -233,6 +234,7 @@ import { vatCheckReviewsMark } from './vat-check-reviews'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
 import { deadlinesComplete, deadlinesDelete, deadlinesList } from './deadlines'
+import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
 import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
 import {
   arsredovisningAddSignatory,
@@ -409,6 +411,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierInvoicesUncredit,
   supplierInvoicesUpdate,
   supplierInvoicesUpdateItemAccount,
+  supplierInvoicesChangeSupplier,
   supplierInvoicesMarkBankEntered,
   // expense-claims
   expenseClaimsList,
@@ -533,6 +536,11 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   deadlinesComplete,
   // MCP only: the dashboard removes a deadline through the same service.
   deadlinesDelete,
+  // byra-tasks (v1 and MCP, written directly: the dashboard's Uppgifter writes through the same service, #4166)
+  byraTasksCreate,
+  byraTasksUpdate,
+  byraTasksRemove,
+  byraTasksComplete,
   // counterparty-templates (MCP only: Bokföringsregler and the settings panel
   // change a rule through the same service)
   counterpartyTemplatesRename,

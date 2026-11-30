@@ -102,6 +102,7 @@ async function stageCategorize(
     actorType?: string
     actorId?: string | null
     status?: string
+    preview?: Record<string, unknown>
   } = {},
 ): Promise<string> {
   const id = randomUUID()
@@ -124,6 +125,7 @@ async function stageCategorize(
     lines: opts.lines ?? SPOTIFY_LINES,
     vat_lines: [],
     category: 'expense_software',
+    ...(opts.preview ?? {}),
   }
   await getPool().query(
     `INSERT INTO public.pending_operations (id, company_id, user_id, operation_type, title, params, preview_data,
@@ -463,6 +465,20 @@ describe('claim_company_grant: exact match only', () => {
     await expectRefused(await stageCategorize(w, await insertTx(w), { params: { allow_duplicate: true } }), w.apiKeyId, 'allow_duplicate')
     await expectRefused(await stageCategorize(w, await insertTx(w), { params: { vat_amount: 20 } }), w.apiKeyId, 'vat_amount_override')
     await expectRefused(await stageCategorize(w, await insertTx(w), { params: { dimensions: { '6': 'P1' } } }), w.apiKeyId, 'dimensions')
+  })
+
+  it('holds a row whose booking changes a filed momsdeklaration for a person, and books the same row without the note', async () => {
+    const w = await seedWorld()
+    await createGrant(w)
+    // What the staging folds in beside its note (lib/pending-operations/staged-advisories.ts).
+    const filed = {
+      compliance_warning: 'Momsdeklarationen för 2026-Q2 är redan inlämnad (2026-08-12), och bokningen ändrar underlaget för den.',
+      filed_vat_periods: [{ tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-12', rutor_change: { ruta48: 23.8 } }],
+    }
+    await expectRefused(await stageCategorize(w, await insertTx(w), { preview: filed }), w.apiKeyId, 'filed_vat_period')
+    // The other advisories alone do not hold a bank line, as before.
+    const plain = await stageCategorize(w, await insertTx(w), { preview: { compliance_warning: filed.compliance_warning } })
+    expect(await claim(plain, w.apiKeyId)).toMatchObject({ matched: true })
   })
 
   it('never applies to an unknown counterparty, an already booked line, or a staging by anyone but this live key', async () => {

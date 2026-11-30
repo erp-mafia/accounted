@@ -14,6 +14,7 @@ import {
 import { getBranding } from '@/lib/branding/service'
 import { STANDALONE_HEADING_CSS } from '@/lib/branding/standalone-page-css'
 import {
+  builtInCallbackNeedsNavigationPage,
   builtInOnwardOrigins,
   capScopesForRole,
   lookupCompanyRole,
@@ -21,6 +22,7 @@ import {
   resolveRedirectUri,
   type RedirectUriResolution,
 } from '@/lib/auth/oauth-allowlist'
+import { refuseForeignPartnerClientId } from '@/lib/auth/oauth-client-auth'
 import { resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { requestCspNonce } from '@/lib/security/csp'
 import {
@@ -204,7 +206,46 @@ async function errorRedirect(request: Request, redirectUri: string, state: strin
   // can detect mix-up attacks. Must equal the issuer that discovery
   // advertised for the host the client connected through.
   url.searchParams.set('iss', await resolveDiscoveryBaseUrl(request))
-  return NextResponse.redirect(url.toString(), 303)
+  return toCallback(url, redirectUri)
+}
+
+/**
+ * Sends the browser to the client's callback with the authorization response.
+ * 303 See Other: forces the browser to GET the callback URL, even when this
+ * handler was reached via POST. NextResponse.redirect() defaults to 307,
+ * which preserves POST and causes Claude's callback to return 405.
+ *
+ * A callback that forwards to origins the consent page's form-action cannot
+ * name gets a page that navigates there itself (see
+ * builtInCallbackNeedsNavigationPage): no-store, so the code is not cached,
+ * and no referrer, so the consent URL is not passed on.
+ */
+function toCallback(target: URL, redirectUri: string): Response {
+  if (!builtInCallbackNeedsNavigationPage(redirectUri)) {
+    return NextResponse.redirect(target.toString(), 303)
+  }
+  const href = escapeHtml(target.toString())
+  const html = `<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0;url=${href}">
+  <title>Skickar dig vidare</title>
+</head>
+<body>
+  <p>Skickar dig tillbaka till appen. Händer inget? <a href="${href}">Fortsätt</a></p>
+</body>
+</html>`
+  return new Response(html, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    },
+  })
 }
 
 /**
@@ -274,6 +315,13 @@ export async function GET(request: Request) {
       { error: 'invalid_request', error_description: 'redirect_uri is not allowed' },
       { status: 400 }
     )
+  }
+
+  // A partner client that holds a secret is confidential and its client_id
+  // is its slug: consent is never shown for its callback under another one.
+  if (resolution.kind === 'partner') {
+    const refusal = await refuseForeignPartnerClientId(resolution.slug, url.searchParams.get('client_id'))
+    if (refusal) return refusal
   }
 
   // null for an account with no company yet (signed up from the OAuth popup,
@@ -1156,6 +1204,10 @@ export async function POST(request: Request) {
       { status: 400 }
     )
   }
+  if (resolution.kind === 'partner') {
+    const refusal = await refuseForeignPartnerClientId(resolution.slug, url.searchParams.get('client_id'))
+    if (refusal) return refusal
+  }
 
   // Parse form body
   const formData = await request.formData()
@@ -1319,6 +1371,9 @@ export async function POST(request: Request) {
     companyId,
     companyIds,
     readOnlyCompanyIds,
+    // The partner client the code is issued to: /token records the key under
+    // it and, when it holds a secret, demands it before the exchange.
+    ...(resolution.kind === 'partner' ? { partnerClientId: resolution.slug } : {}),
   })
 
   // Redirect to callback with the code
@@ -1329,10 +1384,7 @@ export async function POST(request: Request) {
   // the issuer discovery advertises for the host the client connected through.
   callbackUrl.searchParams.set('iss', await resolveDiscoveryBaseUrl(request))
 
-  // 303 See Other: forces browser to GET the callback URL, even though this
-  // handler was reached via POST. NextResponse.redirect() defaults to 307,
-  // which preserves POST and causes Claude's callback to return 405.
-  return NextResponse.redirect(callbackUrl.toString(), 303)
+  return toCallback(callbackUrl, redirectUri)
 }
 
 /**
