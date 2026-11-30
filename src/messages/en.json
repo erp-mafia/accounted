@@ -16749,7 +16749,7 @@
     "skv_in_books_q": "The skattekonto is your own. Should the firm keep it in the books?",
     "skv_in_books_yes": "Yes, keep it in the books",
     "skv_in_books_no": "No, only the firm's payments",
-    "skv_in_books_failed": "The choice could not be saved. You can change it under Settings, Skatteverket."
+    "skv_in_books_failed": "The choice could not be saved. You can change it under Settings → Connections → Skatteverket."
   },
   "import_notices": {
     "source_chart_empty_file": "The chart of accounts file was empty.",

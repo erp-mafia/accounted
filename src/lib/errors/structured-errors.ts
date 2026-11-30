@@ -10735,9 +10735,9 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   SKATTEKONTO_NOT_IN_BOOKS: {
     httpStatus: 409,
     message_sv:
-      'Skattekontot förs inte i bokföringen för det här företaget, så händelser på det bokförs inte härifrån. Bokför betalningarna till och från Skatteverket från banken. Vill du föra skattekontot i bokföringen ändrar du det under Inställningar, Skatteverket.',
+      'Skattekontot förs inte i bokföringen för det här företaget, så händelser på det bokförs inte härifrån. Bokför betalningarna till och från Skatteverket från banken. Vill du föra skattekontot i bokföringen ändrar du det under Inställningar → Kopplingar → Skatteverket.',
     message_en:
-      'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings, Skatteverket.',
+      'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings → Connections → Skatteverket.',
     retryable: false,
   },
   // A company whose legal form may not keep the skattekonto outside the books

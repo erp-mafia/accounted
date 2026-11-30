@@ -16749,7 +16749,7 @@
     "skv_in_books_q": "Skattekontot är ditt eget. Ska firman föra det i bokföringen?",
     "skv_in_books_yes": "Ja, för det i bokföringen",
     "skv_in_books_no": "Nej, bara firmans betalningar",
-    "skv_in_books_failed": "Valet kunde inte sparas. Du kan ändra det under Inställningar, Skatteverket."
+    "skv_in_books_failed": "Valet kunde inte sparas. Du kan ändra det under Inställningar → Kopplingar → Skatteverket."
   },
   "import_notices": {
     "source_chart_empty_file": "Kontoplansfilen var tom.",
