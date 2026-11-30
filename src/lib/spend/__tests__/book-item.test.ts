@@ -569,6 +569,13 @@ describe('bookSpendItems', () => {
     })
     expect(h.createDraftEntry).toHaveBeenCalledTimes(1)
   })
+
+  it('reads ids and pin keys in any case as the lowercase ids the rows carry', async () => {
+    seedMany()
+    const outcome = await bookSpendItems(ctx(), { item_ids: ['ITEM-1', 'item-2'], expected_raw_sha256: { 'ITEM-1': SHA, 'Item-2': SHA } })
+    expect(outcome).toMatchObject({ ok: true, created: true, data: { booked: [{ item_id: 'item-1' }, { item_id: 'item-2' }], failed: [] } })
+    expect(h.createDraftEntry).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('spendItemBusinessEvent', () => {

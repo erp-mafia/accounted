@@ -351,8 +351,13 @@ export async function bookSpendItems(
   input: { item_ids: string[]; expected_raw_sha256?: Record<string, string> },
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<BookSpendItemsResult>> {
+  // Postgres compares uuids case-blind and answers in lowercase; an object
+  // key does not, so ids and pin keys are read in lowercase: an unchanged
+  // expense named in capitals is no "changed" one.
   const pinned = input.expected_raw_sha256
-  const ids = [...new Set(input.item_ids)].slice(0, SPEND_BOOK_BATCH_MAX)
+    ? Object.fromEntries(Object.entries(input.expected_raw_sha256).map(([id, sha]) => [id.toLowerCase(), sha]))
+    : undefined
+  const ids = [...new Set(input.item_ids.map((id) => id.toLowerCase()))].slice(0, SPEND_BOOK_BATCH_MAX)
   const { data, error } = await ctx.supabase
     .from('spend_items')
     .select('id, status, amount, journal_entry_id')
