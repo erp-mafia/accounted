@@ -90,7 +90,7 @@ import {
   listAttestLine,
   listTabCarriesAttestMark,
   type ListAttest,
-} from '@/lib/supplier-invoices/list-attest'
+} from '@/lib/supplier-invoices/list-attest-line'
 import { shortDate } from '@/lib/inkorg/dates'
 import { ReskontraTieSentence, useReskontraTie } from '@/components/reports/ReskontraTie'
 import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
