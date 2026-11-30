@@ -30,11 +30,15 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import { eventBus } from '@/lib/events/bus'
-import { planInvoicePayment } from '@/lib/invoices/apply-invoice-payment'
+import { planInvoicePayment, ROT_RUT_RECEIVABLE_ACCOUNT } from '@/lib/invoices/apply-invoice-payment'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
-import { roundOre } from '@/lib/money'
+import { equalOre, roundOre, sumOre } from '@/lib/money'
+import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
+import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { storedRemaining, voucherCapacity } from '@/lib/invoices/voucher-matching-shared'
 import { recordInvoicePaymentRow } from '@/lib/invoices/invoice-payment-row'
 import { hasActiveCreditNote } from '@/lib/transactions/invoice-document-refusal'
 import { resolveInvoiceSettlementSide } from '@/lib/invoices/invoice-settlement-side'
@@ -262,8 +266,11 @@ export async function linkTransactionToJournalEntry(
     | 'paid_at'
     | 'invoice_number'
     | 'credited_invoice_id'
+    | 'journal_entry_id'
   > & { customer?: { name?: string } | null }
   let invoice: FetchedInvoice | null = null
+  const saleCtx = { supabase, companyId, userId, log }
+  let salePlan: SaleFirstPlan = SALE_FIRST_NOT_REQUIRED
   let newPaidAmount = 0
   let newRemaining = 0
   let isFullyPaid = false
@@ -276,7 +283,7 @@ export async function linkTransactionToJournalEntry(
     const { data: invoiceRow, error: fetchInvError } = await supabase
       .from('invoices')
       .select(
-        'id, status, total, paid_amount, remaining_amount, currency, exchange_rate, paid_at, invoice_number, credited_invoice_id, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete)'
+        'id, status, total, paid_amount, remaining_amount, currency, exchange_rate, paid_at, invoice_number, credited_invoice_id, journal_entry_id, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete)'
       )
       .eq('id', invoiceId)
       .eq('company_id', companyId)
@@ -337,11 +344,12 @@ export async function linkTransactionToJournalEntry(
     if (voucherLinesError) {
       return { ok: false, code: 'LINK_TX_DB_ERROR', details: { reason: voucherLinesError.message } }
     }
-    const settlesOnSide = ((voucherLines ?? []) as Array<{
+    const sideLines = (voucherLines ?? []) as Array<{
       account_number: string | null
       debit_amount: number | string | null
       credit_amount: number | string | null
-    }>).some(
+    }>
+    const settlesOnSide = sideLines.some(
       (line) =>
         String(line.account_number ?? '').startsWith(side.accountPrefix) &&
         Number((side.entrySide === 'debit' ? line.debit_amount : line.credit_amount) ?? 0) > 0,
@@ -358,20 +366,11 @@ export async function linkTransactionToJournalEntry(
       }
     }
 
-    // The one payment plan, strict: no öre absorption, and a bank row larger
-    // than the invoice's remainder is refused before anything is written.
-    const payment = planInvoicePayment(invoice, transaction.amount)
-    if (!payment.ok) return { ok: false, code: payment.code, details: payment.details }
-    ;({ newPaidAmount, newRemaining, isFullyPaid, newStatus } = payment.plan)
-  }
-
-  // Faktureringsmetoden with defer_invoice_booking: an invoice sent without
-  // its verifikat gets its sale booked first, by the Bokför step on its
-  // invoice date, when the verifikat clears the receivable. Planned here, so
-  // a refusal comes before anything is written.
-  const saleCtx = { supabase, companyId, userId, log }
-  let salePlan: SaleFirstPlan = SALE_FIRST_NOT_REQUIRED
-  if (invoice && invoiceId) {
+    // Faktureringsmetoden with defer_invoice_booking: an invoice sent without
+    // its verifikat gets its sale booked first, by the Bokför step on its
+    // invoice date, when the verifikat clears the receivable. Planned here,
+    // before the payment, so a refusal comes before anything is written and
+    // the payment is judged against what the sale will put on 1510.
     const plan = await planSaleBeforeSettlementById(saleCtx, invoiceId)
     if (!plan.ok) return { ok: false, code: saleFirstRefusalCode(plan), details: plan.details }
     if (plan.required) {
@@ -379,6 +378,29 @@ export async function linkTransactionToJournalEntry(
       if (clears === null) return { ok: false, code: 'LINK_TX_DB_ERROR', details: { reason: 'journal entry lines unreadable' } }
       if (clears) salePlan = plan
     }
+
+    // A SEK invoice whose own verifikat booked the öresavrundning (1510 at the
+    // rounded "Att betala", the öre on 3740) is settled in full when the row
+    // and the verifikat both clear exactly what 151x carries for it: the rule
+    // of the voucher link (validateVoucherForInvoiceLink) and the other
+    // settlement doors (bookedOreRounding over carriedSekOf). A sale booked
+    // first carries what its plan puts on 1510 (receivableSek). Otherwise the
+    // one payment plan, strict: no öre absorption, and a bank row larger than
+    // the invoice's remainder is refused before anything is written.
+    const settlesCarried =
+      side.side === 'ar_credit' &&
+      (await clearsBookedOre(
+        supabase,
+        companyId,
+        invoice,
+        journalEntryId,
+        transaction.amount,
+        sideLines,
+        salePlan.required ? salePlan.receivableSek : undefined,
+      ))
+    const payment = planInvoicePayment(invoice, settlesCarried ? storedRemaining(invoice) : transaction.amount)
+    if (!payment.ok) return { ok: false, code: payment.code, details: payment.details }
+    ;({ newPaidAmount, newRemaining, isFullyPaid, newStatus } = payment.plan)
   }
 
   // Dry run (the v1 ?dry_run=true door): every check above ran on the same
@@ -533,9 +555,10 @@ export async function linkTransactionToJournalEntry(
     // The AR sub-ledger row goes through the single writer
     // (lib/invoices/invoice-payment-row.ts). This path plans strictly (no öre
     // absorption, same currency only), so the applied amount IS the bank line
-    // to the öre: the writer is used for one set of row semantics, not for a
-    // different number. A unique violation (23505) means the row already
-    // exists for this voucher and is not an error here.
+    // to the öre, except on an invoice whose own verifikat booked the öre: the
+    // row that clears what 1510 carries applies the whole remainder. The
+    // writer is used for one set of row semantics. A unique violation (23505)
+    // means the row already exists for this voucher and is not an error here.
     const recorded = await recordInvoicePaymentRow(supabase, {
       userId,
       companyId,
@@ -697,4 +720,79 @@ async function verifikatClearsReceivable(supabase: SupabaseClient, journalEntryI
     return null
   }
   return clearsReceivable((data ?? []) as Array<{ account_number: string; credit_amount: number | null }>)
+}
+
+/**
+ * Whether the bank row and the linked verifikat settle in full a SEK invoice
+ * whose own verifikat booked the öresavrundning: carriedSekOf answers what
+ * 1510 carries for it only then, and both the row and what the verifikat's
+ * 151x credit has left after the rows of other invoices it settles
+ * (voucherCapacity) must be exactly that. A failed read answers false: the row is then planned against
+ * the remainder, as before.
+ *
+ * `saleReceivableSek`: the invoice's sale is booked first (sale-first.ts), so
+ * no verifikat carries it yet; what the sale will put on 1510 (the plan's
+ * receivableSek) is what the link clears, when it differs from the
+ * remainder by öresavrundning.
+ */
+async function clearsBookedOre(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'currency' | 'total' | 'paid_amount' | 'remaining_amount' | 'journal_entry_id'>,
+  journalEntryId: string,
+  rowAmount: number,
+  sideLines: ReadonlyArray<{ account_number: string | null; credit_amount: number | string | null }>,
+  saleReceivableSek?: number,
+): Promise<boolean> {
+  if (!isKronorCurrency(invoice.currency)) return false
+  let carried: number | null
+  if (saleReceivableSek !== undefined) {
+    carried = bookedOreRounding(storedRemaining(invoice), saleReceivableSek) !== 0 ? saleReceivableSek : null
+  } else {
+    try {
+      carried = await carriedSekOf(supabase, companyId, 'customer', invoice)
+    } catch (error) {
+      log.warn('carried SEK read failed; the row is planned against the remainder', {
+        companyId,
+        invoiceId: invoice.id,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    }
+  }
+  if (carried === null || !equalOre(rowAmount, carried)) return false
+
+  const { data: rows, error } = await supabase
+    .from('invoice_payments')
+    .select('invoice_id, amount, currency')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+  if (error) {
+    log.warn('payment rows of the verifikat unreadable; the row is planned against the remainder', {
+      companyId,
+      journalEntryId,
+      message: error.message,
+    })
+    return false
+  }
+  // What the verifikat can still settle for this invoice, as the link RPCs
+  // count it: null when the invoice already has a row on it (carriedSekOf has
+  // then subtracted that row's credit already) or another invoice's row is in
+  // another currency. 1513 is Skatteverket's ROT/RUT share, never what 1510
+  // carries, so it is not counted.
+  const capacity = voucherCapacity(
+    {
+      amount: sumOre(
+        sideLines
+          .filter((line) => line.account_number !== ROT_RUT_RECEIVABLE_ACCOUNT)
+          .map((line) => Number(line.credit_amount ?? 0) || 0),
+      ),
+    },
+    ((rows ?? []) as Array<{ invoice_id: string; amount: number | string | null; currency: string | null }>).map(
+      (row) => ({ invoiceId: row.invoice_id, amount: row.amount, currency: row.currency }),
+    ),
+    invoice.id,
+    'SEK',
+  )
+  return capacity !== null && equalOre(capacity.left, carried)
 }

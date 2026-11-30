@@ -46,7 +46,6 @@ import {
 import { TaxPaymentPanel } from '@/components/salary/TaxPaymentPanel'
 import { RunHeader } from '@/components/salary/run/RunHeader'
 import { RunProgressBar } from '@/components/salary/run/RunProgressBar'
-import { RunKpiCards } from '@/components/salary/run/RunKpiCards'
 import { RunEmployeesTable } from '@/components/salary/run/RunEmployeesTable'
 import { RunCalculationDetails } from '@/components/salary/run/RunCalculationDetails'
 import { RunJournalPreview, type PreviewData } from '@/components/salary/run/RunJournalPreview'
@@ -56,6 +55,9 @@ import { UsageLimitDialog } from '@/components/settings/UsageLimitDialog'
 import { formatRunAmount, periodLabelOf, type RunDetail } from '@/components/salary/run/types'
 import { isPaymentDateAhead, needsFuturePayoutConfirm } from '@/lib/salary/payout-date'
 import { formatDate } from '@/lib/utils'
+import { useCapability } from '@/contexts/CompanyContext'
+import { CAPABILITY } from '@/lib/entitlements/keys'
+import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import {
   agiReportingPeriod,
   formatAgiPeriodCompact,
@@ -125,6 +127,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     tax_paid_at: string | null
     payment_due_date?: string | null
     period_conflict?: { code: string; message: string; message_en?: string } | null
+    bank_payment?: { status: string; amount: number; requested_execution_date: string; signed: boolean; pays_declaration: boolean } | null
   } | null>(null)
   const [taxPaymentLoading, setTaxPaymentLoading] = useState(false)
   // The run's bank payments and whether the company can make them: they pick
@@ -133,6 +136,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status))
   const inBankPayment = bankPayments.live.length > 0
   const [payDialogOpen, setPayDialogOpen] = useState(false)
+  // Skicka lönebesked's channel dialog, opened from the ⋯ menu or the step bar.
+  const [payslipDialogOpen, setPayslipDialogOpen] = useState(false)
+  const hasEmailSend = useCapability(CAPABILITY.email_send)
   // How the payslips can go out: the email link, plus each digital mailbox
   // (Billo, Kivra) the company sends through, read once. A failed read
   // leaves the email link alone, as before the mailboxes.
@@ -1077,6 +1083,47 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const bankPaymentsKnown = bankPayments.available !== null && bankPayments.orders !== null
   const payViaBankFirst = canPayViaBank && bankPaymentsKnown && !inBankPayment
 
+  // Skicka lönebesked: by email at once, or the channel dialog when a mailbox
+  // (Kivra, Billo) can carry them.
+  function startPayslipSend() {
+    if (payslipChannels.length > 1) setPayslipDialogOpen(true)
+    else void handleSendPayslips('email')
+  }
+
+  // While the bank pays out an approved run, the payslips are the one thing
+  // that can be done (they are open from Godkänd on): the step bar offers
+  // them until they have gone out.
+  const sendPayslipsStep =
+    hasEmailSend && (run.payslip_deliveries_summary?.sent ?? 0) === 0
+      ? { key: 'payslips-send', label: t('action_send_payslips'), onClick: startPayslipSend }
+      : null
+
+  // ...and says what follows: the day the bank executes the run's payments,
+  // after which the run is paid by itself, booked and declared; and the day
+  // the period's tax must be on the skattekonto (getAgiPaymentDueDate).
+  const bankPayoutDate =
+    run.status === 'approved' && inBankPayment
+      ? (bankPayments.live
+          .map((order) => order.requested_execution_date)
+          .filter(Boolean)
+          .sort()
+          .at(-1) ?? run.payment_date)
+      : null
+  const dueSettings = companySettings as unknown as { vat_registered?: boolean; vat_taxable_base_over_40m?: boolean } | null
+  const agiPeriod = agiReportingPeriod(run)
+  const taxDueDate =
+    bankPayoutDate && dueSettings
+      ? getAgiPaymentDueDate(agiPeriod.periodYear, agiPeriod.periodMonth, {
+          vat_registered: dueSettings.vat_registered === true,
+          vat_taxable_base_over_40m: dueSettings.vat_taxable_base_over_40m === true,
+        })
+      : null
+  const waitingNote = bankPayoutDate
+    ? taxDueDate
+      ? t('bank_payout_waiting_note_due', { date: formatDate(bankPayoutDate), due: formatDate(taxDueDate) })
+      : t('bank_payout_waiting_note', { date: formatDate(bankPayoutDate) })
+    : null
+
   // The one next step for the current status, mirrored as a prominent header
   // button - the rail alone buried it (nobody found Godkänn).
   const primaryAction = !canWrite
@@ -1105,19 +1152,27 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
               ? { key: 'pay_bank', label: tBank('pay_button'), onClick: () => setPayDialogOpen(true) }
               : // A bank payment is under way: the run moves to paid by itself
                 // once the bank has executed every payment.
-                inBankPayment || !bankPaymentsKnown
-                ? null
-                : { key: 'paid', label: t('action_mark_paid'), onClick: handleMarkPaid }
+                inBankPayment
+                ? sendPayslipsStep
+                : !bankPaymentsKnown
+                  ? null
+                  : { key: 'paid', label: t('action_mark_paid'), onClick: handleMarkPaid }
           : run.status === 'paid'
             ? { key: 'book', label: t('action_book'), onClick: handleBook }
             : run.status === 'booked' && agiState !== 'signed'
               ? { key: 'agi', label: t('action_submit_agi'), onClick: scrollToAgi }
               : null
 
-  // Calculation detail and the journal preview read best side by side on the
-  // wide canvas; they stack on smaller viewports.
+  const previewEntries = preview
+    ? [preview.salaryEntry, preview.avgifterEntry, preview.vacationEntry, preview.pensionEntry].filter((entry) => entry != null)
+    : []
+  const voucherCount = previewEntries.length
+  const previewUnbalanced = previewEntries.some((entry) => entry.balanced === false)
+
+  // The underlag under the employees: the calculation per employee, then the
+  // verifikat at the full width, where each line fits one row.
   const calculationAndVouchers = (
-    <div className="grid gap-x-12 gap-y-8 lg:grid-cols-2 items-start">
+    <div className="space-y-8">
       <RunCalculationDetails
         periodYear={run.period_year}
         employees={employees}
@@ -1211,6 +1266,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             paymentDueDate={taxPayment?.payment_due_date ?? null}
             agiPeriod={taxPayment ? formatAgiPeriodDashed(agiReportingPeriod(run)) : null}
             periodConflict={taxPayment?.period_conflict ?? null}
+            bankPayment={taxPayment?.bank_payment ?? null}
             defaultFormat={preferredPaymentFormat}
             senderBankgiro={senderBankgiro}
             fileAccount={taxFileAccount}
@@ -1241,6 +1297,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onUnapprove={handleUnapprove}
         payslipChannels={payslipChannels}
         onSendPayslips={(channel) => void handleSendPayslips(channel)}
+        onStartPayslipSend={startPayslipSend}
+        payslipDialogOpen={payslipDialogOpen}
+        onPayslipDialogOpenChange={setPayslipDialogOpen}
         onDownloadPayslips={handleBulkPayslipDownload}
         onDownloadAgi={handleDownloadAgi}
         onOpenForaReport={reportsToFora ? () => setForaOpen(true) : null}
@@ -1271,9 +1330,6 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {payIsCurrent && payPanels}
       {filingPanels}
 
-      {/* Totals of a stale calculation are not the run's figures any more. */}
-      {!isStale && <RunKpiCards run={run} employees={employees} />}
-
       <RunEmployeesTable
         run={run}
         runId={id}
@@ -1290,27 +1346,33 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onAddExpenseClaims={handleAddExpenseClaims}
       />
 
-      {/* What is reviewed before approval; reference after it, folded. */}
-      {run.status === 'draft' || run.status === 'review' ? (
-        calculationAndVouchers
-      ) : (
-        <RunFoldSection kicker={t('underlag_fold_title')}>{calculationAndVouchers}</RunFoldSection>
-      )}
+      {/* The underlag is reference in every status: folded, so the employees,
+          their totals and the step fit one screen. A verifikat preview that
+          does not balance is never hidden: it opens the fold. */}
+      <RunFoldSection
+        key={previewUnbalanced ? 'unbalanced' : 'folded'}
+        kicker={voucherCount > 0 ? t('underlag_fold_title_count', { count: voucherCount }) : t('underlag_fold_title')}
+        defaultOpen={previewUnbalanced}
+      >
+        {calculationAndVouchers}
+      </RunFoldSection>
 
       {!payIsCurrent && payPanels}
 
       {/* The step's bar: the one next step for the run's status (Beräkna,
           Till granskning, Godkänn, Betala, Bokför, Lämna in AGI), fixed to
           the bottom. Everything else stays in the top bar's menu. */}
-      {primaryAction && (
-        <StepBar>
-          <Button
-            onClick={primaryAction.onClick}
-            disabled={!!actionLoading}
-            loading={actionLoading === primaryAction.key}
-          >
-            {primaryAction.label}
-          </Button>
+      {(primaryAction || waitingNote) && (
+        <StepBar note={waitingNote}>
+          {primaryAction && (
+            <Button
+              onClick={primaryAction.onClick}
+              disabled={!!actionLoading}
+              loading={actionLoading === primaryAction.key}
+            >
+              {primaryAction.label}
+            </Button>
+          )}
         </StepBar>
       )}
 

@@ -10,6 +10,7 @@ import { isSkvPopupOrigin, type SkvPopupMessage } from '@/lib/skatteverket/popup
 import { InkText } from '@/components/onboarding/journey/ink'
 import { fmtKr } from '../engines/cash-draw'
 import { SkvHandshake } from '../ui/SkvHandshake'
+import { useCountUp } from '../ui/use-count-up'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 import { openOmbudDeepLink, verifyOmbudGrantWithRetries } from '@/components/skatteverket/ombud-appoint'
@@ -219,6 +220,8 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
 
   const open = phase === 'open' || phase === 'leaving'
   const bodyCls = phase === 'leaving' ? ' is-away' : ''
+  const sourcesFlow = flags.sourcesFlow === true
+  const holdText = ombudMode ? t('skv_ombud_hold') : t('skv_hold')
 
   return (
     <div className="jny-qstep">
@@ -227,34 +230,39 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
       </h1>
       {open ? (
         <div className={`skv-body${bodyCls}`}>
-          <p className="jny-qsub">
-            {ombudWaiting
-              ? tOmbud('waiting_hint', { appName })
-              : ombudMode
-                ? t('skv_ombud_sub', { appName })
-                : t('skv_sub')}
-          </p>
+          {/* The sources arrangement says nothing under the title where Accounted is appointed: the button is the step. */}
+          {ombudWaiting ? (
+            <p className="jny-qsub">{tOmbud('waiting_hint', { appName })}</p>
+          ) : ombudMode && sourcesFlow ? null : (
+            <p className="jny-qsub">{ombudMode ? t('skv_ombud_sub', { appName }) : t(sourcesFlow ? 'skv_sub_short' : 'skv_sub')}</p>
+          )}
           {attn ? <p className="jny-attn">{attn}</p> : null}
           {flags.hasSkatteverket ? (
             <button
               type="button"
-              className={`jny-bankid${phase === 'leaving' ? ' is-fold' : ''}`}
+              className={`jny-bankid${flags.sourcesFlow ? ' is-primary' : ''}${phase === 'leaving' ? ' is-fold' : ''}`}
               onClick={ombudMode ? () => void appointOmbud() : connect}
             >
-              <span className="pmark" aria-hidden="true">
-                <BuildingLibraryIcon className="h-4 w-4" />
+              {!flags.sourcesFlow && (
+                <span className="pmark" aria-hidden="true">
+                  <BuildingLibraryIcon className="h-4 w-4" />
+                </span>
+              )}
+              <span className="jny-bankid-txt">
+                {ombudMode ? (sourcesFlow ? t('skv_ombud_connect_short') : t('skv_ombud_connect', { appName })) : t('skv_connect')}
               </span>
-              <span className="jny-bankid-txt">{ombudMode ? t('skv_ombud_connect', { appName }) : t('skv_connect')}</span>
             </button>
           ) : (
             <p className="jny-qsub">{t('skv_unavailable')}</p>
           )}
         </div>
       ) : null}
+      {/* No mark while the step waits for its button: the stamp stands only while the user is away and once they are back. */}
       {phase === 'away' || phase === 'back' || phase === 'done' ? (
         <SkvHandshake
           phase={phase}
-          holdText={ombudMode ? t('skv_ombud_hold') : t('skv_hold')}
+          holdText={holdText}
+          mark={sourcesFlow ? 'tax' : 'authority'}
           leftLabel={appName}
           rightLabel={t('station_skv')}
         />
@@ -274,7 +282,7 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
           </Button>
         ) : open ? (
           <Button variant="ghost" className={`text-muted-foreground${bodyCls}`} onClick={() => dispatch({ type: 'SKV_SKIP' })}>
-            {t('skv_skip')}
+            {t(flags.sourcesFlow ? 'skv_skip_short' : 'skv_skip')}
           </Button>
         ) : null}
       </div>
@@ -324,26 +332,4 @@ function SkvSaldo({
       {next ? <p className="skv-next">{t('v_deadline', { type: t(`deadline_${next.type}`), date: formatDateLong(next.dueDate) })}</p> : null}
     </div>
   )
-}
-
-/** 0 to target over `ms` with an ease-out; lands at once under reduced motion. */
-function useCountUp(target: number, ms: number): number {
-  const [value, setValue] = useState(0)
-  useEffect(() => {
-    let raf = 0
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      raf = requestAnimationFrame(() => setValue(target))
-      return () => cancelAnimationFrame(raf)
-    }
-    const t0 = performance.now()
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - t0) / ms)
-      const e = 1 - Math.pow(1 - p, 3)
-      setValue(Math.round(target * e))
-      if (p < 1) raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [target, ms])
-  return value
 }

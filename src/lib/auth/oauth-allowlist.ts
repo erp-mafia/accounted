@@ -30,14 +30,28 @@ export type BuiltInProvider =
   | 'squidler'
   | 'celemine'
   | 'flytt_extension'
+  | 'native_app'
   | 'local'
+
+/** A native app's private-use scheme callback; the doc comment below says why each part is there. */
+const NATIVE_APP_REDIRECT =
+  /^([a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+):\/\/?[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\/?$/
+
+/**
+ * The private-use scheme of a native app's callback (se.example.dashboard),
+ * or null when the URI is not one. The consent page names the app by it.
+ */
+export function nativeAppScheme(uri: string): string | null {
+  if (typeof uri !== 'string') return null
+  return NATIVE_APP_REDIRECT.exec(uri)?.[1] ?? null
+}
 
 /**
  * Built-in redirect URI patterns. A new partner platform is not added here:
  * it is a row in oauth_partner_clients (src/lib/auth/oauth-partner-clients.ts),
  * which needs no deploy. These bypass the DB lookup entirely so
  * the Claude, ChatGPT, Grok, Gemini, Copilot Studio, Cursor, Squidler and Celemine connectors keep working without seeded rows, and so
- * local development never depends on having a registration.
+ * local development and native apps never depend on having a registration.
  *
  * ChatGPT uses a per-connector-instance callback path
  * (https://chatgpt.com/connector/oauth/{callback_id}) plus the legacy fixed
@@ -120,6 +134,26 @@ export type BuiltInProvider =
  * in through chrome.identity, whose redirect is https://<id>.chromiumapp.org/.
  * Chrome hands that URL only to the extension with that id, so it is matched
  * for the one id, as the exact root path.
+ *
+ * A native app (an iPhone or Android app, a desktop app) signs in the way
+ * RFC 8252 section 7.1 describes: the system browser sheet
+ * (ASWebAuthenticationSession, Custom Tabs) opens /authorize, and the code
+ * comes back on the app's private-use URI scheme, a reverse domain name such
+ * as se.example.dashboard:/oauth/callback. Any app can sign in this way
+ * without a registration, the way any loopback client can: the code is
+ * PKCE-bound to the app that started the flow, exactly as for the loopback
+ * and Cursor's scheme, so another app that claims the same scheme receives a
+ * code it cannot exchange. A scheme proves nothing about who the app is, so
+ * the consent page shows the scheme itself and never marks it verified. A
+ * partner that wants its name shown as verified uses an https callback (an
+ * iOS universal link or an Android app link on its own host) as a partner
+ * row instead. The scheme must hold a dot, which keeps out every scheme a
+ * browser handles itself (http, https, javascript, data, blob, file, intent)
+ * and Cursor's `cursor:`, and be lower case, since a URL parser lower-cases a
+ * scheme and the code must go to exactly the string the token route
+ * compares. One or two slashes may follow (se.example.app:/cb and
+ * se.example.app://cb are both common), then plain path segments: no dot
+ * segment, percent-encoding, query or fragment.
  */
 const BUILT_IN_PATTERNS: readonly { pattern: RegExp; provider: BuiltInProvider }[] = [
   { pattern: /^https:\/\/claude\.ai\/api\//, provider: 'claude' },
@@ -135,6 +169,7 @@ const BUILT_IN_PATTERNS: readonly { pattern: RegExp; provider: BuiltInProvider }
   { pattern: /^https:\/\/dev\.squidler\.io\/api\/oauth\/callback\/accounted$/, provider: 'squidler' },
   { pattern: /^https:\/\/celemine\.com\/upstream(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\/?$/, provider: 'celemine' },
   { pattern: /^https:\/\/ooeaogbjfhciekiidjaehikcbccomkmj\.chromiumapp\.org\/$/, provider: 'flytt_extension' },
+  { pattern: NATIVE_APP_REDIRECT, provider: 'native_app' },
   { pattern: /^http:\/\/localhost(:\d+)?(\/|$)/, provider: 'local' },
   { pattern: /^http:\/\/127\.0\.0\.1(:\d+)?(\/|$)/, provider: 'local' },
 ]
@@ -147,6 +182,44 @@ export function builtInRedirectProvider(uri: string): BuiltInProvider | null {
 
 export function isBuiltInRedirectUri(uri: string): boolean {
   return builtInRedirectProvider(uri) !== null
+}
+
+/**
+ * Gemini's callback and its twins: the same user-bound id on Google's relay
+ * under /r/ and /a/, on the production host and on its -test and -sandbox
+ * hosts. Gemini custom apps register all six in one request (the body
+ * BerriAI/litellm issue 46640 and emergent-company/emergent.memory issue 411
+ * captured, Oct and Nov 2026) and sign in through the production /r/ one,
+ * the only form the built-in pattern admits. The twins are never admitted:
+ * Google documents none of them, so nobody can say who receives a code there.
+ */
+const GEMINI_RELAY_CALLBACK =
+  /^https:\/\/oauth-redirect(?:-test|-sandbox)?\.googleusercontent\.com\/[ar]\/(user_bound_custom-mcp-[A-Za-z0-9_-]+)$/
+
+/** The user-bound id of a Gemini relay callback, or null for any other URI. */
+function geminiRelayId(uri: unknown): string | null {
+  if (typeof uri !== 'string') return null
+  return GEMINI_RELAY_CALLBACK.exec(uri)?.[1] ?? null
+}
+
+/**
+ * The redirect URIs a dynamic registration keeps; /register checks each one.
+ * From a set that holds an admitted Gemini callback, Google's twins of it are
+ * dropped: RFC 7591 section 3.2.1 lets the server replace requested metadata,
+ * and the answer lists only what was kept. Every other URI stays, so an
+ * unknown one still refuses the whole registration, and a set without the
+ * admitted callback is refused by its twins as before.
+ */
+export function registrableRedirectUris(uris: readonly unknown[]): unknown[] {
+  const isGemini = (u: unknown) => typeof u === 'string' && builtInRedirectProvider(u) === 'gemini'
+  // Only a twin of an admitted callback is dropped: a relay callback with
+  // another id stays, so it refuses the registration as any unknown URI does.
+  const admittedIds = new Set(uris.filter(isGemini).map(geminiRelayId).filter((id) => id !== null))
+  if (admittedIds.size === 0) return [...uris]
+  return uris.filter((u) => {
+    const id = geminiRelayId(u)
+    return isGemini(u) || id === null || !admittedIds.has(id)
+  })
 }
 
 /**
@@ -186,6 +259,23 @@ export function builtInOnwardOrigins(uri: string): readonly string[] {
   } catch {
     return []
   }
+}
+
+/**
+ * Built-in callbacks whose onward hops cannot be named, so the consent POST
+ * answers with a page that navigates to the callback instead of a 303.
+ *
+ * Google's relay forwards a Gemini callback to another Google origin before
+ * Gemini reads the code; Google publishes neither the hop nor its origin
+ * (discuss.ai.google.dev topic 177327, and other MCP servers that met it).
+ * Behind a 303 from the consent form, Chromium checks form-action at that hop
+ * and stops there: the code never reaches Gemini and Allow looks dead. A
+ * navigation the page starts itself is not a form submission, so form-action
+ * does not apply to it or to its hops. The code still goes only to the
+ * allowlisted callback.
+ */
+export function builtInCallbackNeedsNavigationPage(uri: string): boolean {
+  return builtInRedirectProvider(uri) === 'gemini'
 }
 
 export type RedirectUriResolution =

@@ -141,6 +141,18 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Ingen aktiv företagskontext. Välj ett företag och försök igen.',
     message_en: 'No active company context resolved for the request.',
   },
+  // A write from a browser tab that shows another company than the one the
+  // account has active now (x-tab-company-id names the tab's company). The
+  // same code the tab's own guard answers with before a request leaves it.
+  ACTIVE_COMPANY_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Aktivt företag har bytts i en annan flik.',
+    message_en: 'The active company was switched in another tab.',
+    remediation: {
+      description:
+        'The request named, in x-tab-company-id, a company other than the active one, so nothing was written. Reload the page to work in the active company, or switch back to the company the page shows.',
+    },
+  },
   IDEMPOTENCY_KEY_REUSE: {
     httpStatus: 409,
     message_sv: 'Idempotensnyckeln har redan använts med en annan begäran.',
@@ -492,12 +504,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   DRAFT_HAS_DOCUMENTS: {
     httpStatus: 409,
     message_sv:
-      'Utkastet har bilagor som inte kan flyttas när utkastet har makulerats. Bokför utkastet, eller kontakta supporten.',
+      'Utkastet har bilagor som inte kan flyttas om utkastet makuleras. Radera utkastet i Accounted i stället (Bokföring › verifikationen › Fler alternativ › Radera utkast): bilagorna finns kvar och kan kopplas till en annan verifikation. Eller bokför utkastet.',
     message_en:
-      'The draft holds documents that can never be moved to another verifikat once the draft is cancelled. Book the draft, or contact support.',
+      'The draft holds documents that could never be moved to another verifikat once the draft is cancelled. Delete the draft in Accounted instead (Bokföring › the verifikat › Fler alternativ › Radera utkast): the documents stay and can be linked to another verifikat. Or book the draft.',
     remediation: {
       description:
-        'Do not cancel this draft. details.documents lists its underlag. Ask the user to book the draft (commit it), or to contact support to move the documents first.',
+        'Do not cancel this draft, and do not retry: no tool deletes a draft. details.documents lists its underlag. Ask the user (a company owner or admin) to delete the draft in Accounted: Bokföring, open the verifikat, Fler alternativ › Radera utkast. Deleting a draft releases its documents: they stay and can then be linked to another verifikat (gnubok_link_document_to_voucher). Or ask the user to book the draft (commit it).',
     },
   },
   JOURNAL_ENTRY_ALREADY_CANCELLED: {
@@ -530,6 +542,90 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_en:
       'The entry cannot be reversed: its source type needs a reversal hook to keep its sub-ledger in step, and none is registered in this installation. Nothing was written. Contact support.',
     retryable: false,
+  },
+  // The refusals of the reversal hooks (lib/composition/reversal-hooks.ts),
+  // raised before anything is written.
+  SI_REGISTRATION_STORNO_HAS_PAYMENTS: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan som verifikationen bokför har betalningar, så verifikationen kan inte återföras ännu. Ångra betalningarna först: återför betalningsverifikationen, ångra bokningen på bankraden eller koppla bort verifikationen på fakturan. Återför sedan verifikationen, så blir fakturan obokförd och kan bokföras igen.',
+    message_en:
+      'The supplier invoice this voucher books has payments, so the voucher cannot be reversed yet. Undo the payments first: reverse the payment voucher, undo the booking on the bank row, or unlink the voucher on the invoice. Then reverse this voucher; the invoice then reads not booked and can be booked again.',
+    remediation: {
+      description:
+        'details.supplierInvoiceId is the invoice the registration voucher books. Undo each of its payments first: reverse the payment voucher (gnubok_reverse_journal_entry), uncategorize the bank row the payment was booked from, unlink a linked voucher, or reverse a set-off voucher. Then reverse the registration voucher again: the invoice reads not booked and is booked again with gnubok_book_supplier_invoice. Nothing was written.',
+    },
+  },
+  INVOICE_STORNO_ISSUED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen bokför en kundfaktura som är skickad eller betald och återförs inte för sig. Kreditera fakturan i stället, så följer fakturan, kundreskontran och periodiseringarna med. En delbetald faktura krediteras när betalningen är ångrad.',
+    message_en:
+      'The voucher books a customer invoice that has been sent or paid and is not reversed on its own. Credit the invoice instead, so the invoice, the receivables ledger and its accruals follow. A partly paid invoice is credited once its payment is undone.',
+    remediation: {
+      description:
+        'details.invoiceId is the invoice the voucher books. Credit it (gnubok_credit_invoice, POST /api/v1/companies/{companyId}/invoices/{id}/credit): the credit note reverses the sale and the invoice reads credited. A part-paid invoice is credited once its payment is undone. Nothing was written.',
+      tool: 'gnubok_credit_invoice',
+    },
+  },
+  SALARY_RUN_STORNO_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen hör till en bokförd lönekörning och återförs inte för sig. Använd Korrigera lönekörning på lönekörningen i stället, så återförs alla dess verifikationer tillsammans och en ny körning för perioden skapas.',
+    message_en:
+      'The voucher belongs to a booked payroll run and is not reversed on its own. Use Correct payroll run (Korrigera lönekörning) on the run instead, so all its vouchers are reversed together and a new run for the period is created.',
+    remediation: {
+      description:
+        'details.salaryRunId is the booked run. Correct it (gnubok_correct_salary_run, POST /api/v1/companies/{companyId}/salary-runs/{id}/correct): every voucher of the run is reversed together and a correction run for the period is created as a draft. Nothing was written.',
+      tool: 'gnubok_correct_salary_run',
+    },
+  },
+  INVOICE_STORNO_WITHDRAWN: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan som verifikationen bokför är redan krediterad eller avskriven som kundförlust, så verifikationen återförs inte igen. En kreditering ångras med Ångra kreditering på fakturan, en kundförlust genom att kundförlustens verifikation återförs.',
+    message_en:
+      'The invoice this voucher books is already credited or written off as a customer loss, so the voucher is not reversed again. A credit is undone with Undo credit (Ångra kreditering) on the invoice, a customer loss by reversing its customer loss voucher.',
+    remediation: {
+      description:
+        'details.invoiceStatus is credited or written_off. A credit is undone by the person on the invoice page (Ångra kreditering); a customer loss by reversing its customer_loss voucher (gnubok_reverse_journal_entry). Nothing was written.',
+    },
+  },
+  SI_REGISTRATION_STORNO_CREDITED: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan som verifikationen bokför är krediterad. Ångra krediteringen på fakturan först (Ångra kreditering), återför sedan verifikationen.',
+    message_en:
+      'The supplier invoice this voucher books is credited. Undo the credit on the invoice first (Ångra kreditering), then reverse the voucher.',
+    remediation: {
+      description:
+        'details.supplierInvoiceId is the credited invoice. Undo its credit (gnubok_uncredit_supplier_invoice), then reverse the registration voucher again. Nothing was written.',
+      tool: 'gnubok_uncredit_supplier_invoice',
+    },
+  },
+  EXPENSE_CLAIM_STORNO_REGISTERED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen bokför ett utlägg och återförs inte för sig. Ta bort utlägget i stället, så återförs verifikationen och utlägget tas bort tillsammans.',
+    message_en:
+      'The voucher books an expense claim and is not reversed on its own. Delete the claim instead (Ta bort), which reverses the voucher and removes the claim together.',
+    remediation: {
+      description:
+        'details.expenseClaimId is the claim. Delete it (gnubok_delete_expense_claim, DELETE /api/v1/companies/{companyId}/expense-claims/{id}): its voucher is reversed with it. Nothing was written.',
+      tool: 'gnubok_delete_expense_claim',
+    },
+  },
+  EXPENSE_CLAIM_STORNO_PAID: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen bokför ett utlägg som är utbetalt eller betalas med lön, och återförs inte för sig. Är konteringen fel, rätta verifikationen (Rätta) i stället, så står utlägget kvar.',
+    message_en:
+      'The voucher books an expense claim that is paid out or repaid with salary, and is not reversed on its own. If the booking is wrong, correct the voucher (Rätta) instead; the claim stays.',
+    remediation: {
+      description:
+        'details.expenseClaimId is the claim, which can no longer be deleted. Correct its voucher instead (gnubok_correct_entry): the claim follows the corrected voucher. Nothing was written.',
+      tool: 'gnubok_correct_entry',
+    },
   },
   CURRENCY_REVALUATION_ALREADY_EXISTS: {
     httpStatus: 409,
@@ -621,6 +717,35 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Fix the invoice if it is wrong, reverse the carry with reversal_date equal to its entry_date, then stage the kontantmetod cut-off again.',
+    },
+  },
+  // A verifikat a register names is corrected through the register's own
+  // flow while that flow can (lib/core/bookkeeping/own-correction-flow.ts).
+  OPENING_BALANCE_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet är årets ingående balans och rättas med Korrigera ingående balanser på verifikatet.',
+    message_en: "This voucher is the year's opening balance and is corrected with Correct opening balances on the voucher.",
+    remediation: {
+      description: 'details.fiscalPeriodId is the year. Correct its opening balance with gnubok_correct_opening_balances. Nothing was written.',
+      tool: 'gnubok_correct_opening_balances',
+    },
+  },
+  SALARY_RUN_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet hör till en bokförd lönekörning och rättas med Korrigera lönekörning på lönekörningen.',
+    message_en: 'This voucher belongs to a booked payroll run and is corrected with Correct payroll run on the run.',
+    remediation: {
+      description: 'details.salaryRunId is the run. Correct it with gnubok_correct_salary_run, which reverses its vouchers together. Nothing was written.',
+      tool: 'gnubok_correct_salary_run',
+    },
+  },
+  DEPRECIATION_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet är en avskrivning från anläggningsregistret. Återför det, rätta tillgången om den är fel och bokför avskrivningen igen under Bokslut.',
+    message_en: 'This voucher is a depreciation from the fixed asset register. Reverse it, correct the asset if it is wrong, and book the depreciation again under Year-end.',
+    remediation: {
+      description: 'details.assetId is the asset. Reverse the voucher (gnubok_reverse_journal_entry), which frees the year in the register, then gnubok_post_annual_depreciation. Nothing was written.',
+      tool: 'gnubok_reverse_journal_entry',
     },
   },
   KONTANTMETOD_CARRY_CANCEL_REFUSED: {
@@ -1104,6 +1229,13 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
       'Underlagets moms kan inte användas för den här bokföringen: den är högre än 25 % moms på beloppet, eller så har bokföringen ingen momsrad med momssats. Bokför med förslagets moms i stället, eller välj Ändra rader och ange momsen själv.',
     message_en:
       "The document's VAT cannot be used for this booking: it is more than 25 % VAT on the amount, or the booking has no rate-based VAT line. Book with the proposal's VAT instead, or choose Edit lines and enter the VAT yourself.",
+  },
+  TX_CATEGORIZE_TEMPLATE_VAT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv:
+      'Mallens moms är okänd: tidigare bokningar hade moms som inte är 25, 12 eller 6 procent av beloppet. Bokför på kontot med momsen som underlaget anger.',
+    message_en:
+      "The learned template's VAT is unknown: earlier bookings carried VAT that is not 25, 12 or 6 % of the amount. Book on its account (account_override with a category) with vat_treatment and the document's vat_amount instead of counterparty_template_id.",
   },
   TRANSACTION_TITLE_LOCKED: {
     httpStatus: 409,
@@ -1899,7 +2031,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'The delivery country does not match the VAT treatment. Export requires the goods to leave the EU; an intra-EU supply requires transport to another EU member state.',
     remediation: {
       description:
-        'Check delivery_country. Goods to another EU member state: vat_treatment reverse_charge (needs the buyer VAT number). Goods leaving the EU: export. Goods staying in Sweden: standard. reverse_charge_domestic (construction services) takes no delivery_country. details.required names what the treatment needs.',
+        'Check delivery_country. Goods to another EU member state: vat_treatment reverse_charge (needs the buyer VAT number). Goods leaving the EU: export. Goods staying in Sweden: standard. reverse_charge_domestic (construction services) and outside_scope (late payment interest) take no delivery_country. details.required names what the treatment needs.',
     },
   },
   INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED: {
@@ -1912,6 +2044,17 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       description:
         'Add the buyer EU VAT number to the customer (it is validated against VIES when saved), or send vat_treatment standard for Swedish VAT (for example a consumer under the distance-sales threshold). details.reason: private_person, missing, not_another_member_state or not_validated.',
       tool: 'gnubok_update_customer',
+    },
+  },
+  INVOICE_VAT_TREATMENT_OUTSIDE_SCOPE_LINE: {
+    httpStatus: 400,
+    message_sv:
+      'Utanför svensk moms gäller bara belopp som inte är försäljning, i dag dröjsmålsränta: varje rad med belopp ska bokföras på ett konto för ränteintäkter, till exempel 8313.',
+    message_en:
+      'Outside the scope of Swedish VAT applies only to amounts that are not a sale, today late payment interest: every priced line must book an interest-income account, for example 8313.',
+    remediation: {
+      description:
+        'Set revenue_account to an interest-income account (825x, 826x, 831x or 836x, e.g. 8313) on the rows in details.rows, or omit vat_treatment for an ordinary sale.',
     },
   },
   INVOICE_VAT_TREATMENT_DOMESTIC_BUYER_REQUIRED: {
@@ -2594,7 +2737,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kopplingen bokför ingenting, och för de här två dokumenten skulle en vanlig kreditering ha bokfört ett verifikat. Bokför krediteringen i bokföringen först.',
     message_en: 'The link books nothing, and for these two documents an ordinary credit would have booked a verifikat. Make the entries in the bookkeeping first.',
     remediation: {
-      description: 'details.reason: accrual_method (faktureringsmetoden: a credit always reverses the invoice in the ledger), original_paid_or_booked (the invoice has a verifikat or a payment), credit_note_booked (the credit note has a verifikat), rot_rut (part of the claim is on Skatteverket) or customer_loss_decision (the invoice has a kundförlust decision whose reserve is released by a verifikat). Nothing is booked for you here.',
+      description: 'details.reason: accrual_method (faktureringsmetoden: a credit always reverses the invoice in the ledger), original_paid_or_booked (the invoice has a verifikat or a payment), credit_note_booked (the credit note has a verifikat), rot_rut (part of the claim is on Skatteverket) or customer_loss_decision (the invoice has a kundförlust decision whose reserve is released by a verifikat). Nothing is booked for you here. original_paid_or_booked under kontantmetoden: when a posted verifikat already refunded the credit and took the sale back, send it as journal_entry_id.',
+    },
+  },
+  INVOICE_CREDIT_LINK_VOUCHER_UNSUITABLE: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet kan inte vara kreditfakturans: det måste vara bokfört i samma räkenskapsår som kreditfakturan, inte höra till något annat dokument, betala tillbaka hela krediten från ett 19-konto och bara ta tillbaka försäljningen. Det gäller bara kontantmetoden och en betald faktura.',
+    message_en: 'The verifikat cannot be this credit note\'s: it must be posted in the credit note\'s räkenskapsår, belong to no other document, pay the whole credit back from a 19xx account and do nothing but take the sale back. Only under kontantmetoden, for a paid invoice.',
+    remediation: {
+      description: 'details.reason: not_found, not_posted (cancelled, reversed, a storno or an ingående balans), future_date, other_fiscal_year (the credit note is dated in another räkenskapsår), accrual_method (only kontantmetoden books a credit at its refund), original_not_paid (nothing was paid: link without journal_entry_id), foreign_currency, in_use (another document\'s payment or verifikat), not_a_refund (what left 19xx is not the whole credit, or it touches 151x) or no_sale_reversal (it does more than take back the sale). Nothing was written.',
     },
   },
   INVOICE_CREDIT_LINK_AMOUNT_MISMATCH: {
@@ -2614,6 +2765,34 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Kreditfakturan har redan utfärdats.',
     message_en: 'The credit note has already been issued.',
+  },
+  // The undone credit note keeps its number KR-<the original's> (ML 17 kap
+  // 24 § p. 2), and a new credit note of the same invoice would take it.
+  INVOICE_CREDIT_UNDONE_BEFORE: {
+    httpStatus: 409,
+    message_sv: 'Fakturans kreditering har ångrats, och kreditfakturans nummer är redan använt. Fakturan kan inte krediteras igen här.',
+    message_en: 'This invoice\'s credit was undone, and the undone credit note keeps its number, so the invoice cannot be credited again here.',
+  },
+  // "Ångra kreditering" (lib/invoices/uncredit-invoice.ts).
+  INVOICE_UNCREDIT_DELIVERED: {
+    httpStatus: 409,
+    message_sv: 'Kreditfakturan har skickats till kunden och kan inte ångras. Skapa en ny faktura som kopia av originalet i stället.',
+    message_en: 'The credit note reached the customer, so the credit cannot be undone. Create a new invoice as a copy of the original instead.',
+  },
+  INVOICE_UNCREDIT_ATTESTATION_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Kreditfakturan är markerad som skickad. Intyga att den inte har lämnats till kunden.',
+    message_en: 'The credit note is marked as sent: confirm that it never reached the customer (attest_not_delivered).',
+  },
+  INVOICE_UNCREDIT_REFUNDED: {
+    httpStatus: 409,
+    message_sv: 'Kreditfakturan har en registrerad återbetalning. Makulera återbetalningens verifikation först.',
+    message_en: 'The credit note has a refund recorded. Reverse the refund\'s verifikat first.',
+  },
+  INVOICE_UNCREDIT_NOT_REVERSIBLE: {
+    httpStatus: 409,
+    message_sv: 'Krediteringen kan inte ångras här. Skapa en ny faktura som kopia av originalet i stället.',
+    message_en: 'The credit cannot be undone here; details.reason says why (accrual_schedules, customer_loss or credit_note_state). Create a new invoice as a copy of the original instead.',
   },
   INVOICE_MARK_SENT_INVALID_STATUS: {
     httpStatus: 400,
@@ -2654,6 +2833,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'Den här fakturan kan inte utfärdas som redan betald (kontantfaktura). Det går bara för en vanlig faktura utan periodiserade rader, daterad senast i dag. Skicka den som vanligt och registrera betalningen efteråt.',
     message_en:
       'This invoice cannot be issued as already paid (cash invoice). Only a plain invoice without periodised lines, dated today at the latest, can. Send it as usual and register the payment afterwards.',
+  },
+  // crm#2324: the account a kontantfaktura is paid to (isPaidAtIssueAccount
+  // in lib/invoices/paid-at-issue.ts). details.provider_accounts lists the
+  // company's store payment-method accounts.
+  INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED: {
+    httpStatus: 400,
+    message_sv:
+      'En kontantfaktura kan bara betalas till ett kassa- eller bankkonto (19xx), till 1686 Fordringar för kontokort och kuponger eller till ett konto som en webbutiks betalsätt bokförs på.',
+    message_en:
+      'A cash invoice can only be paid to a cash or bank account (19xx), to 1686 (claims on card acquirers and payment providers), or to an account a webshop payment method books to.',
+    remediation: {
+      description: 'Name a 19xx account, 1686, or one of details.provider_accounts (the accounts the company\'s webshop stores book a payment method to).',
+    },
   },
   INVOICE_MARK_SENT_REPAIR_REQUIRED: {
     httpStatus: 500,
@@ -2813,10 +3005,10 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_SEND_PAYMENT_ACCOUNT_INVALID: {
     httpStatus: 400,
-    message_sv: 'Bankkontot som fakturan ska betalas till kan inte längre användas: det är avstängt, borttaget från kundfakturor eller saknar uppgifter för fakturans valuta. Välj ett annat konto på fakturan eller uppdatera kontot under Inställningar → Fakturering.',
-    message_en: 'The bank account this invoice is to be paid to can no longer be used: it is disabled, no longer shown on customer invoices, or lacks details for the invoice currency. Pick another account on the invoice or update the account under Inställningar → Fakturering (Settings → Invoicing).',
+    message_sv: 'Bankkontot som fakturan ska betalas till kan inte längre användas: det är avstängt, borttaget från kundfakturor eller saknar uppgifter för fakturans valuta. Välj ett annat konto på fakturan eller uppdatera kontot under Inställningar → Försäljning → Fakturor.',
+    message_en: 'The bank account this invoice is to be paid to can no longer be used: it is disabled, no longer shown on customer invoices, or lacks details for the invoice currency. Pick another account on the invoice or update the account under Inställningar → Försäljning → Fakturor (Settings → Sales → Invoices).',
     remediation: {
-      description: 'Välj ett annat bankkonto på fakturan, eller återaktivera kontot och fyll i dess betaluppgifter under Inställningar → Fakturering.',
+      description: 'Välj ett annat bankkonto på fakturan, eller återaktivera kontot och fyll i dess betaluppgifter under Inställningar → Försäljning → Fakturor.',
     },
   },
   INVOICE_PAYEE_SNAPSHOT_FAILED: {
@@ -2846,9 +3038,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   CASH_ACCOUNT_DISABLED_PAYEE: {
     httpStatus: 409,
     message_sv:
-      'Bankkontot är avstängt och markerat att visas på fakturor. En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) eller dölja det på fakturor under Inställningar → Fakturering innan transaktioner kan läggas på det.',
+      'Bankkontot är avstängt och markerat att visas på fakturor. En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) eller dölja det på fakturor under Inställningar → Försäljning → Fakturor innan transaktioner kan läggas på det.',
     message_en:
-      'This bank account is turned off and marked to be printed on invoices. An owner or admin needs to turn it on under Inställningar → Bokföring (Settings → Bookkeeping; it is then printed on invoices again) or hide it on invoices under Inställningar → Fakturering (Settings → Invoicing) before transactions can be put on it.',
+      'This bank account is turned off and marked to be printed on invoices. An owner or admin needs to turn it on under Inställningar → Bokföring (Settings → Bookkeeping; it is then printed on invoices again) or hide it on invoices under Inställningar → Försäljning → Fakturor (Settings → Sales → Invoices) before transactions can be put on it.',
     remediation: {
       description:
         'Retrying does not help until an owner or admin turns the account on (it is then printed on invoices again) or hides it on invoices: gnubok_update_cash_account stages either (enabled or invoice_payee). Or send the row with the ledger_account of another bank account (gnubok_list_cash_accounts).',
@@ -2982,18 +3174,18 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     // Currency-neutral by necessity (the registry has no details). Surfaces
     // that know the invoice currency say exactly what is missing through
     // describeMissingInvoicePaymentAccount() (lib/cash-accounts/invoice-payment-accounts.ts).
-    message_sv: 'Fakturan saknar betalningsuppgifter för sin valuta: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor. Lägg till dem under Inställningar → Fakturering innan du skapar PDF-filen eller skickar fakturan.',
-    message_en: 'The invoice has no payment details for its currency: bankgiro, plusgiro, Swish or a bank account for SEK, an IBAN for other currencies. Add them under Inställningar → Fakturering (Settings → Invoicing) before generating the PDF or sending the invoice.',
+    message_sv: 'Fakturan saknar betalningsuppgifter för sin valuta: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor. Lägg till dem under Inställningar → Försäljning → Fakturor innan du skapar PDF-filen eller skickar fakturan.',
+    message_en: 'The invoice has no payment details for its currency: bankgiro, plusgiro, Swish or a bank account for SEK, an IBAN for other currencies. Add them under Inställningar → Försäljning → Fakturor (Settings → Sales → Invoices) before generating the PDF or sending the invoice.',
     remediation: {
-      description: 'Lägg till betalningsuppgifter för fakturans valuta under Inställningar → Fakturering: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor.',
+      description: 'Lägg till betalningsuppgifter för fakturans valuta under Inställningar → Försäljning → Fakturor: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor.',
     },
   },
   INVOICE_SEND_VAT_NUMBER_MISSING: {
     httpStatus: 400,
-    message_sv: 'Företaget är momsregistrerat men saknar momsregistreringsnummer, som måste anges på fakturan (ML 17 kap. 24 §). Lägg till det under Inställningar → Skatt innan du skickar fakturan.',
-    message_en: 'The company is VAT-registered but has no VAT number, which is a mandatory invoice element (ML 17 kap. 24 §). Add it under Inställningar → Skatt (Settings → Tax) before issuing the invoice.',
+    message_sv: 'Företaget är momsregistrerat men saknar momsregistreringsnummer, som måste anges på fakturan (ML 17 kap. 24 §). Lägg till det under Inställningar → Bokföring → Moms och skatt innan du skickar fakturan.',
+    message_en: 'The company is VAT-registered but has no VAT number, which is a mandatory invoice element (ML 17 kap. 24 §). Add it under Inställningar → Bokföring → Moms och skatt (Settings → Bookkeeping → VAT and tax) before issuing the invoice.',
     remediation: {
-      description: 'Lägg till företagets momsregistreringsnummer under Inställningar → Skatt.',
+      description: 'Lägg till företagets momsregistreringsnummer under Inställningar → Bokföring → Moms och skatt.',
     },
   },
   // crm#2080: ML 17 kap. 24 § p.5-6 and 26-28 §§, the rule in lib/invoices/invoice-parties.ts.
@@ -3067,9 +3259,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_NOTE_NOT_ISSUABLE: {
     httpStatus: 400,
     message_sv:
-      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Ta bort utkastet och kreditera originalfakturan.',
+      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Finns krediten inte i bokföringen än: ta bort utkastet och kreditera originalfakturan. Finns den redan där krediteras originalet inte igen, för då bokförs krediten två gånger.',
     message_en:
-      'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. Delete the draft and credit the original invoice.',
+      'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. If the credit is not in the books yet, delete the draft and credit the original invoice. If it already is, do not credit the original again: that books the credit twice.',
+    remediation: {
+      description:
+        'Delete and credit only for a credit that is not in the books yet; a credit already in the books is never credited again (that books a second reversal). Under kontantmetoden it is linked instead: POST /invoices/{id}/link-credit-note (gnubok_link_credit_note_to_invoice), with journal_entry_id when a posted verifikat already refunded the credit of a paid invoice. Under faktureringsmetoden the link refuses it (accrual_method) and there is no other door: leave the draft and ask the user to contact support.',
+    },
   },
   INVOICE_SEND_CREDIT_NOTE_DRAFT: {
     httpStatus: 409,
@@ -3223,6 +3419,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikationsraderna är inte balanserade (debet ≠ kredit).',
     message_en: 'Custom journal lines do not balance.',
   },
+  INVOICE_PAID_ORE_LEFT: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturans verifikation bokade öresavrundningen, så 1510 har fakturans avrundade belopp att betala. En betalning av hela fakturan krediterar 1510 med just det beloppet, och skillnaden mot det som kom in på banken bokas på 3740.',
+    message_en:
+      'The invoice\'s verifikat booked its öresavrundning: lines that settle the invoice in full credit 1510 what it carries for it (details.carried), with any difference to the bank on 3740. These would leave details.left on 1510.',
+  },
   INVOICE_PAID_NO_FISCAL_PERIOD: {
     httpStatus: 400,
     message_sv: 'Ingen öppen räkenskapsperiod för betalningsdatumet.',
@@ -3272,6 +3475,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Återbetalningen är större än det kunden har tillgodo på kreditfakturan.',
     message_en: 'The refund is larger than what the customer is owed on the credit note (details.owed).',
+  },
+  CREDIT_NOTE_REFUND_ORE_LEFT: {
+    httpStatus: 400,
+    message_sv:
+      'Kreditfakturans verifikation bokade öresavrundningen, så hela återbetalningen är det belopp 1510 har för den. Registrera det beloppet, eller en del som lämnar något kvar.',
+    message_en:
+      'The credit note\'s verifikat booked its öresavrundning: a refund of the whole credit is what 1510 carries for it (details.owed). Send that amount, or a part refund that leaves something owed.',
   },
   CREDIT_NOTE_REFUND_LINES_INVALID: {
     httpStatus: 400,
@@ -3555,6 +3765,26 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Underlaget har redan en kundorder.',
     message_en: 'The source document already has a sales order.',
   },
+  // POST /api/invoices/late-payment-interest/invoices (Skapa räntefaktura).
+  LATE_INTEREST_NOT_CHARGEABLE: {
+    httpStatus: 409,
+    message_sv:
+      'Räntan på en eller flera av fakturorna kan inte faktureras: de har redan en räntefaktura eller är inte slutbetalda. Ladda om sidan Dröjsmålsränta och försök igen.',
+    message_en:
+      'The interest on one or more of the invoices cannot be charged: they already have an interest invoice or are not paid in full. Reload the Late payment interest page and try again.',
+    remediation: {
+      description:
+        'Read the report again (gnubok_get_late_payment_interest): only paid_late rows with fully_paid true, interest_invoice null and interest above 0 can be charged. details.invoice_ids names the refused ones.',
+      tool: 'gnubok_get_late_payment_interest',
+    },
+  },
+  LATE_INTEREST_FX_RATE_UNAVAILABLE: {
+    httpStatus: 502,
+    message_sv:
+      'Kunde inte hämta växelkursen från Riksbanken för fakturadatumet. Räntefakturan har inte skapats: en gissad kurs får inte bokföras. Försök igen om en stund.',
+    message_en:
+      'Could not fetch the Riksbanken exchange rate for the invoice date. No interest invoice was created: a guessed rate must not be booked. Try again shortly.',
+  },
   SALES_ORDER_INVOICE_FX_RATE_UNAVAILABLE: {
     httpStatus: 502,
     message_sv:
@@ -3591,6 +3821,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 503,
     message_sv: 'Den digitala brevlådan är inte aktiverad i den här miljön.',
     message_en: 'This digital mailbox provider is not configured in this environment.',
+    remediation: {
+      description: 'This installation holds no sending credentials for the provider. Send by email instead: channel email, the default.',
+    },
   },
   DIGITAL_MAILBOX_SANDBOX: {
     httpStatus: 403,
@@ -3680,10 +3913,17 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Inkorgen är inte aktiverad i den här miljön, så brevlådan kan inte läsas in.',
     message_en: 'The inbox is not enabled in this environment, so the mailbox cannot be read.',
   },
+  // The send composes the sentence and next step for where sending stands
+  // (details.state: off, pending, rejected; lib/digital-mailboxes/sending-not-active.ts).
   DIGITAL_MAILBOX_SENDING_NOT_ACTIVE: {
     httpStatus: 409,
-    message_sv: 'Aktivera utskick via den digitala brevlådan först.',
-    message_en: 'Activate sending through this digital mailbox first.',
+    message_sv: 'Utskick via den digitala brevlådan är inte aktivt för företaget.',
+    message_en: 'Sending through this digital mailbox is not active for the company.',
+    remediation: {
+      description:
+        'Sending through this mailbox is not active for the company; details.state says where it stands. off: a company admin switches on "Utskick av fakturor och lönebesked" under Settings, Connections (/settings/connections). pending: the provider has not yet approved Accounted\'s access request; wait, sending starts by itself once it does. rejected: the provider declined; an admin switches sending on again to ask once more, or contacts Accounted. An agent or API key cannot change it. Until then send by email: channel email, the default.',
+    },
+    thrown_message_sv: true,
   },
   DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE: {
     httpStatus: 409,
@@ -3699,11 +3939,21 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 422,
     message_sv: 'Kunden saknar organisationsnummer (företag) eller personnummer (privatperson), så fakturan kan inte adresseras till en digital brevlåda.',
     message_en: 'The customer has no organisation number (business) or personal identity number (private person), so the invoice cannot be addressed to a digital mailbox.',
+    remediation: {
+      description:
+        "A mailbox finds a Swedish business by its organisation number and a private person by the personnummer. Add the one that is missing to the customer with gnubok_update_customer, or send the invoice by email instead (gnubok_send_invoice without channel).",
+      tool: 'gnubok_update_customer',
+    },
   },
   DIGITAL_MAILBOX_RECIPIENT_NOT_REACHABLE: {
     httpStatus: 422,
     message_sv: 'Mottagaren har ingen brevlåda som tar emot från ert företag. Skicka fakturan på annat sätt.',
     message_en: 'The recipient has no mailbox that accepts content from your company. Deliver the invoice another way.',
+    remediation: {
+      description:
+        'The provider found no mailbox for this customer that takes mail from the company, and nothing was issued or sent. Send the invoice by email instead (gnubok_send_invoice without channel); a delivery made outside Accounted is recorded with gnubok_mark_invoice_as_sent.',
+      tool: 'gnubok_send_invoice',
+    },
   },
   DIGITAL_MAILBOX_DOCUMENT_TOO_LARGE: {
     httpStatus: 413,
@@ -3861,6 +4111,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Peppol är redan aktiverat för bolaget.',
     message_en: 'Peppol is already enabled for the company.',
+  },
+  PEPPOL_ACCESS_DISABLED: {
+    httpStatus: 403,
+    message_sv: 'Peppol är avstängt för bolaget. Hör av dig till support om du vill ha det igen.',
+    message_en: 'Peppol is switched off for the company. Contact support if you want it back.',
   },
   PEPPOL_REGISTRATION_CAP_REACHED: {
     httpStatus: 409,
@@ -5778,8 +6033,8 @@ const BANK_SYNC: Record<string, StructuredErrorEntry> = {
   },
   BANK_SYNC_NO_ACCOUNTS: {
     httpStatus: 409,
-    message_sv: 'Inga konton är valda för synkning. Aktivera minst ett konto under Inställningar, Bank.',
-    message_en: 'No accounts are selected for syncing. The user must enable at least one under Settings, Bank.',
+    message_sv: 'Inga konton är valda för synkning. Aktivera minst ett konto under Inställningar → Kopplingar → Bank.',
+    message_en: 'No accounts are selected for syncing. The user must enable at least one under Settings → Connections → Bank.',
   },
   BANK_SYNC_COOLDOWN: {
     httpStatus: 429,
@@ -6429,6 +6684,17 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
     message_en:
       'This provider does not support fetching SIE via API. Upload a SIE file manually instead.',
   },
+  // The nightly top-up from Fortnox (arcim-migration lib/fortnox-topup.ts)
+  // adds vouchers only to a year imported from Fortnox that is neither
+  // closed nor locked: turning it on without one is refused, and a top-up
+  // that has none left stops with the same sentence.
+  PROVIDER_TOPUP_NO_OPEN_YEAR: {
+    httpStatus: 409,
+    message_sv:
+      'Inget räkenskapsår som importerats från Fortnox är öppet. Den nattliga hämtningen lägger bara till verifikationer i importerade år som inte är stängda eller låsta.',
+    message_en:
+      'No fiscal year imported from Fortnox is open. The nightly fetch only adds vouchers to imported years that are neither closed nor locked.',
+  },
   PROVIDER_SIE_IMPORT_REQUIRED: {
     httpStatus: 409,
     message_sv:
@@ -6715,6 +6981,17 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Verifikationen kommer inte från en SIE-import och kan inte matchas mot filnamn.',
     message_en: 'The journal entry did not come from a SIE import and cannot be matched by filename.',
+  },
+  // The file's bytes are already underlag on another verifikat
+  // (underlagHeldElsewhere, lib/documents/underlag-import.ts). The route names
+  // both verifikat (underlagHeldElsewhereMessages); this is its unnamed text.
+  UNDERLAG_ALREADY_ELSEWHERE: {
+    httpStatus: 409,
+    message_sv:
+      'Filen är redan underlag på en annan verifikation och kopplas därför inte till den här verifikationen. Hör filen till båda, öppna verifikationen och lägg till filen med Lägg till underlag.',
+    message_en:
+      'The file is already underlag on another verifikat, so it was not attached to this verifikat. If it belongs to both, open the verifikat and add the file with Add document.',
+    thrown_message_sv: true,
   },
   // Documents, transaction underlag and the invoice inbox as operations
   // (lib/operations/documents.ts, lib/operations/inbox-items.ts).
@@ -7828,6 +8105,13 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_en:
       'The supplier invoice is part of a payment batch and cannot be deleted: the batch rows document the payment instruction, even if the batch was cancelled.',
   },
+  SI_DELETE_HAS_MATCH_HISTORY: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan kan inte tas bort: bankmatchningen har föreslagit eller kopplat en banktransaktion till den, och den historiken sparas och kan inte ändras. Hör av dig till supporten om fakturan är en dubblett eller felregistrerad.',
+    message_en:
+      'The supplier invoice cannot be deleted: bank matching has suggested or linked a bank transaction for it, and that history is kept and cannot be changed. Contact support if the invoice is a duplicate or was registered by mistake.',
+  },
   // ── API parity wave 4: supplier-invoice actions, inbox matches, Skatteverket helpers ──
   SI_DELETE_CREDIT_NOTE: {
     httpStatus: 400,
@@ -7917,6 +8201,82 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_uncredit_supplier_invoice',
     },
   },
+  // Byt leverantör (lib/supplier-invoices/change-supplier.ts): an invoice
+  // registered on the wrong supplier moves to the right one while nothing has
+  // been decided on it. Each refusal names what has, and the way that is left.
+  SI_CHANGE_SUPPLIER_CREDIT_NOTE: {
+    httpStatus: 409,
+    message_sv: 'En kreditfaktura byter inte leverantör: den följer fakturan den krediterar.',
+    message_en: 'A credit note does not change supplier: it follows the invoice it credits.',
+  },
+  SI_CHANGE_SUPPLIER_NOT_UNPAID: {
+    httpStatus: 409,
+    message_sv: 'Bara en obetald faktura kan byta leverantör. En betald, delbetald eller krediterad faktura rättas med kreditfaktura.',
+    message_en:
+      'Only an unpaid supplier invoice can change supplier. A paid, part-paid or credited one is corrected with a credit note (details.reason payments: a payment is recorded on it).',
+  },
+  SI_CHANGE_SUPPLIER_ATTESTED: {
+    httpStatus: 409,
+    message_sv: `Fakturan är attesterad, och attesten gällde den leverantören. Kreditera fakturan och registrera underlaget igen på rätt leverantör.`,
+    message_en: `The invoice is attested, and the attest was given for that supplier (details.reason approval_in_round: an approval of the current round, the attest mark not yet set). Credit the invoice and register its underlag again on the right supplier.`,
+    remediation: {
+      description: 'An attest is never moved to another payee. Credit the invoice (gnubok_credit_supplier_invoice), then register its inbox item again on the right supplier.',
+      tool: 'gnubok_credit_supplier_invoice',
+    },
+  },
+  SI_CHANGE_SUPPLIER_PAYMENT_UNDER_WAY: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är på väg att betalas till den nuvarande leverantören (betalfil, bankbetalning eller inlagd i banken). Ta tillbaka betalningen först.',
+    message_en:
+      'A payment of the invoice to its current supplier is under way (details.reason: payment_file, bank_payment or the "inlagd i banken" mark). Withdraw that payment first.',
+  },
+  SI_CHANGE_SUPPLIER_OTHER_KIND: {
+    httpStatus: 409,
+    message_sv: `Den nya leverantören är av ett annat slag (svensk, EU eller utanför EU), och då bokförs momsen på ett annat sätt. Kreditera fakturan och registrera underlaget igen på rätt leverantör.`,
+    message_en: `The new supplier is of another kind (details.from_kind, details.to_kind): the moms is booked another way, which changes the verifikat's lines. Credit the invoice and register its underlag again on the right supplier.`,
+  },
+  SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER: {
+    httpStatus: 409,
+    message_sv: 'Den nya leverantören har redan en faktura med samma nummer.',
+    message_en: 'The new supplier already holds a live invoice with this number (details.existing).',
+  },
+  SI_CHANGE_SUPPLIER_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: `Verifikationen ligger i en stängd eller låst period, och där rättas den bara med en ny verifikation. Kreditera fakturan och registrera underlaget igen på rätt leverantör.`,
+    message_en: `The registration verifikat lies in a closed or locked period, or behind the lock date: its text can no longer be corrected inside it. Credit the invoice and register its underlag again on the right supplier.`,
+    remediation: {
+      description: 'Past a lock only a new verifikat corrects the books: credit the invoice (gnubok_credit_supplier_invoice), then register its inbox item again on the right supplier.',
+      tool: 'gnubok_credit_supplier_invoice',
+    },
+  },
+  SI_CHANGE_SUPPLIER_CONFLICT: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades medan leverantören byttes. Ladda om fakturan och försök igen.',
+    message_en: 'The invoice changed while the supplier was being changed (a payment, an attest or a booking landed). Read it again and retry.',
+  },
+  // The change was refused after the invoice moved, and moving it back failed.
+  SI_CHANGE_SUPPLIER_PARTIAL: {
+    httpStatus: 500,
+    message_sv:
+      'Fakturan flyttades till en annan leverantör, men bytet kunde varken slutföras eller ångras. Ladda om fakturan och kontakta supporten innan du ändrar något mer på den.',
+    message_en:
+      'The invoice moved to another supplier, but the change could neither be finished nor undone (details: supplier_id where it stands now, previous_supplier_id, refused what stopped the change, journal_entry_id when it is booked). Do not retry, a retry changes nothing. Reload the invoice and resolve what details.refused names, or hand over to the user, before any other change to it.',
+  },
+  // The credit released the invoice's underlag and it was registered again
+  // (lib/supplier-invoices/released-underlag.ts): undone, the credit would
+  // bring the invoice back beside the new one, the purchase booked twice.
+  SI_UNCREDIT_REGISTERED_AGAIN: {
+    httpStatus: 409,
+    message_sv:
+      'Krediteringen går inte att ångra: underlaget har bokförts igen, på en annan leverantörsfaktura eller verifikation. Ta bort den bokföringen först om den ska bort.',
+    message_en:
+      'The credit cannot be undone: its underlag is booked again, as another supplier invoice (details.supplier_invoice_id) or on another verifikat (details.journal_entry_id). Undone, the credit would book the purchase twice. Take that booking out first if it is the one to go.',
+    remediation: {
+      description:
+        'Do not retry. details names what books this underlag now: credit that invoice (gnubok_credit_supplier_invoice) or reverse that verifikat, and only if the person says it is the wrong one.',
+      tool: 'gnubok_credit_supplier_invoice',
+    },
+  },
   SI_ITEM_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Fakturaraden kunde inte hittas.',
@@ -7988,6 +8348,18 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Anställd finns inte i denna lönekörning.',
     message_en: 'Employee is not part of this salary run.',
   },
+  SALARY_RUN_EMPLOYEE_HAS_LATE_DAYS: {
+    httpStatus: 409,
+    message_sv:
+      'Den anställde har sent kända dagar från en tidigare, redan utbetald eller deklarerad period som ska dras i den här lönekörningen. Ta bort de dagarna först, eller låt den anställde vara kvar på körningen.',
+    message_en:
+      'The employee has late days from an earlier, already paid or declared period that are carried to this payroll run. Remove those days first, or keep the employee on the run.',
+    remediation: {
+      description:
+        'Absence or worked days from an earlier, already paid or declared period are carried to this draft run (carried_to_run_id; details.late_dates) and would be settled by no run without the employee on it. Delete those days first (gnubok_delete_absence for absence, gnubok_delete_worked_days for hours), then remove the employee, or keep them on the run.',
+      tool: 'gnubok_delete_absence',
+    },
+  },
   SALARY_LINE_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Lönebeskedsraden kunde inte hittas.',
@@ -8024,6 +8396,27 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Read details.issues (employee, message_en). Either put the amount on the vacation line yourself (gnubok_update_payslip_line with amount, or quantity and unit_price: a line with an amount is paid as entered and never re-derived), change the vacation_category (unpaid or advance) when the days are not paid days, or fix the employee (salary_type, vacation_rule) the message names. Then gnubok_calculate_salary_run. Never estimate a procentregeln base: ask the user for the semesterlön.',
+      tool: 'gnubok_update_payslip_line',
+    },
+    retryable: false,
+    thrown_message_sv: true,
+  },
+  // A payslip row of semesterlön for rörliga lönedelar paid with the salary
+  // under a kollektivavtal (settles_variable_vacation_pay,
+  // lib/salary/variable-vacation-pay.ts) the calculation cannot accept: the
+  // employee is not on sammalöneregeln, the amount is not above 0 kr, or it
+  // is more than the payslip's own variable pay earns. The thrower's
+  // sentences name each employee and the fix; details.issues carries them
+  // per employee in both languages.
+  SALARY_RUN_VARIABLE_VACATION_PAY_WITH_SALARY_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'En rad med semesterlön för rörliga lönedelar kan inte räknas. Ändra eller ta bort raden som meddelandet för den anställda säger, och beräkna om.',
+    message_en:
+      'A line of vacation pay on variable pay cannot be calculated. Change or remove the line as the message for the employee says, then calculate again.',
+    remediation: {
+      description:
+        'Read details.issues (employee, message_en) and do what each message says to the semesterersattning line with settles_variable_vacation_pay. Employee not on sammalöneregeln: delete the line (gnubok_delete_payslip_line). Amount not above 0 kr: change it (gnubok_update_payslip_line) or delete it. More than the payslip\'s own variable pay earns: change the amount to at most what the message names, or delete it and add it on the payslip that pays the variable pay. Then gnubok_calculate_salary_run.',
       tool: 'gnubok_update_payslip_line',
     },
     retryable: false,
@@ -8272,12 +8665,23 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_REGISTER_DATES_LOCKED_BY_RUN: {
     httpStatus: 409,
     message_sv:
-      'Datumen ingår i avvikelseperioden för en lönekörning som redan är beräknad, godkänd eller bokförd. Återställ körningen till utkast, eller gör en rättelsekörning, innan frånvaro eller arbetade timmar ändras.',
+      'Datumen har redan lästs av en lönekörning som är beräknad, godkänd, utbetald eller deklarerad. Är körningen utbetald eller deklarerad registreras en sent känd dag på sitt riktiga datum och dras i nästa lönekörning, som också redovisar frånvaron i sin arbetsgivardeklaration. Annars: återställ körningen till utkast och registrera dagen där.',
     message_en:
-      'The dates fall inside the deviation period of a salary run that is already calculated, approved or booked. Revert that run to draft, or run a correction, before changing absence or worked hours.',
+      'A salary run that is already calculated, approved, paid or declared has read these dates. If it is paid or declared, a day that became known late is registered on its real date and deducted in the next salary run, which also reports the absence in its own AGI. Otherwise revert that run to draft and register the day there.',
     remediation: {
       description:
-        'details.salary_run_id names the run and details.locked_dates the dates it reads. Draft runs never lock; a run in review can be reverted to draft (POST /salary-runs/{id}/revert, gnubok_revert_salary_run).',
+        'details.salary_run_id names the run, details.locked_dates the dates and details.reason why. late_day_needs_later_run: register the days again with carried_to_run_id = details.later_salary_run.salary_run_id (the next ordinary run that is neither paid nor declared; it must be a draft with the employee on it). A new day in the window of a corrected run is a late day too. run_not_settled: revert the run to draft (gnubok_unapprove_salary_run for an approved run, then gnubok_revert_salary_run; POST /salary-runs/{id}/unapprove and /revert). read_by_settled_run: the day is part of what was paid and is not rewritten; settle a difference with a payslip line on the next run. Never correct a paid run for a late day; a correction run stays for other errors in a booked run.',
+    },
+  },
+  SALARY_REGISTER_LATE_DAY_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'De sent kända dagarna kan inte knytas till den lönekörningen. En sen dag dras i nästa lönekörning som varken är utbetald eller deklarerad, och den måste vara ett utkast med den anställde på.',
+    message_en:
+      'The late days cannot be carried to that salary run. A late day is deducted in the next salary run that is neither paid nor declared, and that run must be a draft with the employee on it.',
+    remediation: {
+      description:
+        'details.reason says why: not_found, not_draft (revert the run to draft first), not_later (the run does not come after the days), not_next (carry them to details.later_salary_run instead), employee_not_on_run (add the employee to the run first), calendar_long_leave (the company prices long leave per calendar day; a late parental, unpaid or sick day cannot be priced in a later run: deduct it with a payslip line), hourly_pay (an hourly employee\'s late VAB or parental day reduces no later pay, so its frånvarouppgift has no later period: do not register it as a late day), pay_type_changed (the employee was paid monthly in the period the days belong to and hourly on the named run, or the other way round: settle the difference with a payslip line), not_paid_then (the employee had no payslip on details.period_salary_run, so no paid pay is reduced), correction_period_filed (the named correction run declares a period whose AGI awaits signature, is filed or has its deadline marked done: carry the days to details.later_salary_run), correction_without_hand_deduction (the paid run the correction replaces carried no deduction typed by hand for the employee, or the days are hours: carry them to details.later_salary_run). not_next also answers a named run that is paid, declared or corrected. A correction draft takes late absence only when named, while its period\'s AGI is not at Skatteverket and the paid run carried a deduction typed by hand for the employee: the days replace that line.',
     },
   },
   SALARY_RUN_DEVIATION_PERIOD_INVALID: {
@@ -8609,11 +9013,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv:
       'Verifikationen makulerar en ångrad SIE-import och kan inte raderas: då blir importens verifikationer aktiva igen. Importera filen på nytt under Bokföring > Importera/Exportera, eller börja om med tomma verifikationsserier med Gör om migrering under Inställningar > Företaget > Företagsuppgifter > Riskzon.',
     message_en:
-      'This voucher reverses an undone SIE import and cannot be deleted: the import\'s vouchers would become active again. Import the file again, or start over with empty voucher series via Redo migration under Settings > Company.',
+      'This voucher reverses an undone SIE import and cannot be deleted: the import\'s vouchers would become active again. Import the file again, or start over with empty voucher series via Redo migration under Settings → Company → Company details → Danger zone.',
     retryable: false,
     remediation: {
       description:
-        'The storno belongs to an undone or replaced SIE import (retain_sie_undo_reversal). To bring the vouchers back, import the file again (gnubok_import_sie). To start the books over, the owner uses Redo migration (Gör om migrering) under Settings > Company in the app.',
+        'The storno belongs to an undone or replaced SIE import (retain_sie_undo_reversal). To bring the vouchers back, import the file again (gnubok_import_sie). To start the books over, the owner uses Redo migration (Gör om migrering) under Settings → Company → Company details → Danger zone in the app.',
       tool: 'gnubok_import_sie',
       resource: '/settings/company',
     },
@@ -8628,6 +9032,18 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       description:
         'A generated payment file is kept for seven years, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it unbooked.',
       tool: 'gnubok_update_salary_run',
+    },
+  },
+  SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen kan inte raderas eftersom sent kända dagar från en tidigare, redan utbetald eller deklarerad period ska dras i den. Ta bort de dagarna först, eller låt körningen vara kvar.',
+    message_en:
+      'This payroll run cannot be deleted because late days from an earlier, already paid or declared period are carried to it. Remove those days first, or keep the run.',
+    remediation: {
+      description:
+        'Absence or worked days from an earlier, already paid or declared period are carried to this draft run (carried_to_run_id) and would be deducted by no run without it. Delete those days first (gnubok_delete_absence for absence, gnubok_delete_worked_days for hours; list them with gnubok_list_absence and gnubok_list_worked_days), then delete the run, or keep it.',
+      tool: 'gnubok_delete_absence',
     },
   },
   DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION: {
@@ -9134,7 +9550,7 @@ const PACKAGE: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        'For Lön in an enskild firma: set pays_salaries in the company tax profile (Inställningar, Skatt), then switch the package on.',
+        'For Lön in an enskild firma: set pays_salaries in the company tax profile (Inställningar → Bokföring → Löner), then switch the package on.',
     },
   },
 }
@@ -9275,6 +9691,15 @@ const PROVIDER: Record<string, StructuredErrorEntry> = {
     httpStatus: 502,
     message_sv: 'Leverantörens tjänst är inte tillgänglig just nu. Försök igen om en stund.',
     message_en: 'Provider service is unreachable (network/DNS error).',
+  },
+  // The provider took the request and did not answer before its time limit
+  // (classifyProviderError, #3137). A 502 like the other provider failures:
+  // a 504 is what the hosting platform answers when our own function runs
+  // out of time, and the two must stay apart.
+  PROVIDER_TIMEOUT: {
+    httpStatus: 502,
+    message_sv: 'Leverantören svarade inte i tid. Försök igen om en stund.',
+    message_en: 'The provider did not answer in time. Try again in a moment.',
   },
   PROVIDER_UPSTREAM_ERROR: {
     httpStatus: 502,
@@ -10210,12 +10635,12 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   SKATTEVERKET_NOT_CONNECTED: {
     httpStatus: 401,
     message_sv:
-      'Anslutningen till Skatteverket saknas eller har gått ut. Om företaget varit anslutet tidigare är detta normalt: Skatteverkets personliga inloggning räcker i ungefär tio timmar. Be användaren ansluta (igen) med BankID under Inställningar → Skatteverket.',
+      'Anslutningen till Skatteverket saknas eller har gått ut. Om företaget varit anslutet tidigare är detta normalt: Skatteverkets personliga inloggning räcker i ungefär tio timmar. Be användaren ansluta (igen) med BankID under Inställningar → Kopplingar → Skatteverket.',
     message_en:
-      'The Skatteverket connection is missing or has expired. If the company was connected before this is expected: Skatteverket personal sessions last about ten hours. Tell the user to connect (or reconnect) with BankID under Inställningar → Skatteverket in Accounted. Only a person can do this; do not retry until they confirm they have reconnected.',
+      'The Skatteverket connection is missing or has expired. If the company was connected before this is expected: Skatteverket personal sessions last about ten hours. Tell the user to connect (or reconnect) with BankID under Settings → Connections → Skatteverket in Accounted. Only a person can do this; do not retry until they confirm they have reconnected.',
     remediation: {
       description:
-        'A person must connect (or reconnect) to Skatteverket with BankID: call gnubok_connect_skatteverket for the connect_url and give it to the user, or they open Inställningar → Skatteverket. Personal Skatteverket sessions expire after about ten hours by SKV design, so an expired session is normal, not a fault. Do not retry until the user confirms they have reconnected.',
+        'A person must connect (or reconnect) to Skatteverket with BankID: call gnubok_connect_skatteverket for the connect_url and give it to the user, or they open Settings → Connections → Skatteverket. Personal Skatteverket sessions expire after about ten hours by SKV design, so an expired session is normal, not a fault. Do not retry until the user confirms they have reconnected.',
       tool: 'gnubok_connect_skatteverket',
     },
   },
@@ -10331,9 +10756,9 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   ORG_NUMBER_CONTESTED: {
     httpStatus: 409,
     message_sv:
-      'Organisationsnumret används av fler än ett företag. Anslut det här företaget till Skatteverket med BankID under Inställningar → Skatteverket och försök sedan igen. Den som ansluter måste få företräda företaget hos Skatteverket.',
+      'Organisationsnumret används av fler än ett företag. Anslut det här företaget till Skatteverket med BankID under Inställningar → Kopplingar → Skatteverket och försök sedan igen. Den som ansluter måste få företräda företaget hos Skatteverket.',
     message_en:
-      'The organisation number is used by more than one company. Connect this company to Skatteverket with BankID under Settings → Skatteverket, then try again. The person connecting must be allowed to represent the company at Skatteverket.',
+      'The organisation number is used by more than one company. Connect this company to Skatteverket with BankID under Settings → Connections → Skatteverket, then try again. The person connecting must be allowed to represent the company at Skatteverket.',
   },
   // Two or more claimants are proven: the connection follows neither.
   ORG_NUMBER_PROVEN_TWICE: {
@@ -11130,6 +11555,26 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
     message_sv: 'Import av befintliga dimensionskoder misslyckades.',
     message_en: 'Failed to import existing dimension codes from journal lines.',
   },
+  // Counterparty templates, the rules of Bokföringsregler (lib/rules/service.ts,
+  // operations counterparty-templates.*): the agent's rename and rule change.
+  COUNTERPARTY_TEMPLATE_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Regeln finns inte.',
+    message_en: 'Counterparty template not found in this company.',
+    remediation: {
+      description:
+        'List the templates (gnubok_get_counterparty_templates, include_paused true for paused ones) and use an id from the answer. A rename takes only an active template.',
+    },
+  },
+  COUNTERPARTY_TEMPLATE_NAME_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Det finns redan en mall med det här namnet.',
+    message_en: 'Another active counterparty template already has this name.',
+    remediation: {
+      description:
+        'Pick another name: two active templates cannot share one. gnubok_get_counterparty_templates lists the names in use.',
+    },
+  },
   // Account dimension rules (lib/dimensions/rules-service.ts, operations
   // dimension-rules.*): one set of codes for the dashboard, v1 and MCP.
   DIMENSION_RULE_NOT_FOUND: {
@@ -11279,6 +11724,15 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Ordern är redan bokförd.',
     message_en: 'The order is already booked.',
+  },
+  // placeOrderBooking: an order whose verifikat a storno reversed books again
+  // where the storno is numbered, so the storno can never be deleted beside it.
+  WEBSHOP_ORDER_REBOOK_OTHER_SERIES_OR_YEAR: {
+    httpStatus: 409,
+    message_sv:
+      'Orderns verifikat är makulerat. Ordern bokförs om i samma verifikationsserie och räkenskapsår som det makulerade verifikatet, så att makuleringen inte kan raderas medan den nya bokningen står kvar. Välj ett datum i det räkenskapsåret och samma serie.',
+    message_en:
+      'The order\'s journal entry is reversed. The order is booked again in the same voucher series and fiscal year as the reversed entry, so the reversal cannot be deleted while the new booking stands. Choose a date in that fiscal year and the same series.',
   },
   WEBSHOP_ORDER_ALREADY_INVOICED: {
     httpStatus: 409,
@@ -11442,6 +11896,46 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
       'Ordern är markerad som bokförd utanför integrationen. Ångra markeringen först om du vill bokföra eller fakturera den härifrån.',
     message_en:
       'The order is marked as booked outside the integration. Undo the mark first if you want to book or invoice it from here.',
+  },
+  WEBSHOP_ORDER_VOIDED: {
+    httpStatus: 409,
+    message_sv:
+      'Ordern är makulerad. Ångra makuleringen först för att bokföra eller fakturera den.',
+    message_en:
+      'The order is voided. Undo the void first to book or invoice it.',
+  },
+  WEBSHOP_ORDER_REFUND_PARENT_VOIDED: {
+    httpStatus: 409,
+    message_sv:
+      'Återbetalningens order är makulerad. Ångra makuleringen och bokför ordern och återbetalningen.',
+    message_en:
+      "The refund's order is voided. Undo the void and book the order and its refund.",
+  },
+  WEBSHOP_ORDER_NOT_CANCELLED: {
+    httpStatus: 409,
+    message_sv:
+      'Butiken rapporterar inte ordern som avbruten, så den kan inte makuleras.',
+    message_en:
+      'The store does not report the order as cancelled, so it cannot be voided.',
+  },
+  WEBSHOP_ORDER_VOID_RACED: {
+    httpStatus: 409,
+    message_sv: 'Ordern ändrades medan den makulerades och makulerades inte. Ladda om sidan.',
+    message_en: 'The order changed while it was being voided and was not voided. Reload the page.',
+  },
+  WEBSHOP_ORDER_CANCELLED_WITH_REFUND: {
+    httpStatus: 409,
+    message_sv:
+      'Butiken har betalat tillbaka pengar på ordern, så den bokförs med sin återbetalning i stället för att makuleras.',
+    message_en:
+      'The store has refunded money on the order, so it is booked with its refund instead of voided.',
+  },
+  WEBSHOP_ORDER_CANCELLED_IN_STORE: {
+    httpStatus: 422,
+    message_sv:
+      'Ordern är avbruten i butiken och bokförs inte automatiskt. Makulera den, eller bokför den enskilt om kunden har betalat.',
+    message_en:
+      'The order is cancelled in the store and is not booked automatically. Void it, or book it individually if the customer paid.',
   },
   WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND: {
     httpStatus: 404,
@@ -11609,6 +12103,13 @@ const POS_SALES: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Kassan är redan kopplad till företaget.',
     message_en: 'This point-of-sale venue is already connected to the company.',
+  },
+  // The exchange-rate read (lib/operations/exchange-rates.ts): Riksbanken
+  // limits requests per IP, so a sandbox company never asks it.
+  EXCHANGE_RATE_SANDBOX: {
+    httpStatus: 403,
+    message_sv: 'Valutakursen kan inte hämtas från sandlådan. Skapa ett konto för att använda externa tjänster.',
+    message_en: 'The exchange rate cannot be read from the sandbox. Create an account to use external services.',
   },
   POS_SANDBOX_BLOCKED: {
     httpStatus: 403,
@@ -12746,10 +13247,10 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   USAGE_LIMIT_REACHED: {
     httpStatus: 409,
     message_sv: 'Det som ingår är använt. Fler kostar en avgift per styck. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
-    message_en: 'The included amount is used up. More cost a fee each. Ask for more under Settings, Billing, Usage, and we open it.',
+    message_en: 'The included amount is used up. More cost a fee each. Ask for more under Settings → Company → Subscription → Usage, and we open it.',
     remediation: {
       description:
-        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. A person asks for more under Settings, Billing, Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. An agent cannot open it: tell the person, then retry once it is open.',
+        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. An agent cannot open it: tell the person, then retry once it is open.',
     },
     thrown_message_sv: true,
   },
@@ -12757,10 +13258,21 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   USAGE_SUBSCRIPTION_REQUIRED: {
     httpStatus: 409,
     message_sv: 'Det som ingår är använt. Fler kräver ett abonnemang. Starta det under Inställningar, Abonnemang.',
-    message_en: 'The included amount is used up. More need a subscription. Start one under Settings, Billing.',
+    message_en: 'The included amount is used up. More need a subscription. Start one under Settings → Company → Subscription.',
     remediation: {
       description:
-        'The company has no active subscription of its own and no byrå agreement (a trial or a free period), so nothing above details.included of details.kind can be opened or billed. A person starts a subscription under Settings, Billing; an agent cannot.',
+        'The company has no active subscription of its own and no byrå agreement (a trial or a free period), so nothing above details.included of details.kind can be opened or billed. A person starts a subscription under Settings → Company → Subscription; an agent cannot.',
+    },
+    thrown_message_sv: true,
+  },
+  // Use above the included amount for a company whose subscription, started during the trial, waits for its first charge.
+  USAGE_SUBSCRIPTION_STARTING: {
+    httpStatus: 409,
+    message_sv: 'Det som ingår är använt. Fler går att begära efter abonnemangets första dragning.',
+    message_en: 'The included amount is used up. More can be requested after the first charge of the subscription.',
+    remediation: {
+      description:
+        'The company has a subscription, started during the trial, that has no payer until its first charge at the end of the trial, so nothing above details.included of details.kind can be opened or billed before then. Nothing is to be started: after the first charge a person asks for more under Settings → Company → Subscription → Usage.',
     },
     thrown_message_sv: true,
   },
@@ -13643,8 +14155,8 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
 const COMMITMENTS: Record<string, StructuredErrorEntry> = {
   COMMITMENTS_UNAVAILABLE: {
     httpStatus: 404,
-    message_sv: 'Avtal och åtaganden finns inte här ännu.',
-    message_en: 'Agreements and commitments are not available here yet.',
+    message_sv: 'Avtal och åtaganden slås på bolag för bolag och är inte påslaget för det här bolaget: skriv till support@accounted.se för att få det påslaget.',
+    message_en: 'Agreements and commitments are switched on company by company and are not on for this company: write to support@accounted.se to have them switched on.',
   },
   COMMITMENTS_REFERENCE_NOT_FOUND: {
     httpStatus: 404,

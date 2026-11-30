@@ -21,10 +21,12 @@ import {
   isTaskCapableClient,
   abandonMcpTaskIfStale,
   createMcpTask,
+  createTaskResult,
   resolveMcpTask,
   taskToWire,
   type McpTaskRow,
 } from './tasks'
+import { SKILLS_EXTENSION_ID, buildSkillFiles, skillEntry, slugFromSkillFileUri } from './skills/extension'
 import {
   clientInfoNameFromMeta,
   clientTelemetryFields,
@@ -47,6 +49,7 @@ import {
 import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { getCanonicalBaseUrl, resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { createCompanyCore } from '@/lib/company/create-company'
+import { defaultTeamForNewCompany } from '@/lib/company/default-team'
 import {
   AssetCorrectionBlockedError,
   AssetDeleteBlockedError,
@@ -140,6 +143,7 @@ import {
   type PrintedLineAmount,
 } from '@/lib/bookkeeping/supplier-invoice-line-totals'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
+import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
@@ -167,6 +171,7 @@ import {
   summarizeServiceAccounts,
 } from '@/lib/service-accounts/service'
 import { isUuid } from '@/lib/invariants/uuid'
+import { isSaneDateString } from '@/lib/invariants/iso-date'
 import {
   buildIssuePreview,
   simplifiedInvoiceNote,
@@ -176,6 +181,7 @@ import {
   describeUnnumberedInvoice,
   expectedNumberSuffix,
   refundEntryPreview,
+  sentDocumentKind,
 } from './invoice-stage-preview'
 import {
   describeRefundFailure,
@@ -185,9 +191,12 @@ import {
 } from '@/lib/invoices/refund-credit-note'
 import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
-import { isPaidAtIssueAccount } from '@/lib/invoices/paid-at-issue'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
+import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
 import { supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
-import { contradictsLearnedDirection, findCounterpartyTemplatesBatch, formatCounterpartyName } from '@/lib/bookkeeping/counterparty-templates'
+import { contradictsLearnedDirection, findCounterpartyTemplatesBatch, formatCounterpartyName, readSwitchedOffRulesByName, type SwitchedOffCounterpartyRule } from '@/lib/bookkeeping/counterparty-templates'
+import { counterpartyTemplateKey } from '@/lib/rules/service'
+import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { bankRowRefusalCode, decideBankRowRebooking } from '@/lib/transactions/is-booked'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import { BULK_IGNORE_MAX_ROWS, findBulkIgnoreCandidates } from '@/lib/transactions/bulk-ignore'
@@ -207,7 +216,9 @@ import {
 import { invoiceTotalSek, type AttestInvoiceFacts } from '@/lib/supplier-invoices/attest-policy'
 import { inboxStatedPaymentDetails, planSupplierPaymentBackfill, type SupplierPaymentColumns } from '@/lib/supplier-invoices/payment-details-backfill'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
+import { releasedForRegistration } from '@/lib/supplier-invoices/released-underlag'
 import { readAttestHold, type AttestHold } from '@/lib/supplier-invoices/attest-hold'
+import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isToPayInList, type ListTabInvoice } from '@/lib/supplier-invoices/list-tabs'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
@@ -254,6 +265,9 @@ import { dimensionFilterPartialView } from '@/lib/reports/dimension-filter'
 import { resolveAgentWorklist, verifikatNextStepKinds, type NextStepKind, type VerifikatErrandRow } from '@/lib/receipt-hunt/agent-worklist'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { chunk } from '@/lib/utils'
+import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
+import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { expandParty } from '@/lib/parties/party-api'
 import {
   cashAccountCurrencyMismatch,
@@ -289,6 +303,7 @@ import { uiWidgets, findUiWidget, WIDGET_MIME_TYPE } from './widgets'
 import { dataResources, findCompanyScopedResource, findResource, parseResourceQuery } from './resources'
 import { buildLedgerContext, buildLedgerDigest } from '@/lib/agent-context/ledger-context'
 import { lastSessionSync, loadRememberedFacts } from '@/lib/agent-context/remembered-facts'
+import { MEMORY_PLACE_IN_APP } from '@/lib/agent-context/wiki-views'
 import {
   capabilityDigest,
   capabilitySurface,
@@ -402,6 +417,7 @@ import { registrationVoucherLabel } from '@/lib/invoices/register-booked-rules'
 import { effectiveQuoteStatus, quoteAwaitsSending } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, filterInvoicesByReportedStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
 import { emailRefusal } from '@/lib/invoices/issue-and-book-invoice'
+import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
 import {
@@ -479,6 +495,8 @@ import { runRequestInTrace } from '@/lib/observability/trace-context-node'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { runAcrossCompanies, summarizeCompanyResult } from '@/lib/portfolio/runner'
 import { fetchPortfolioOverview, portfolioRowToWire, type DeadlineKindFilter } from '@/lib/portfolio/overview'
+import { loadByraTasksForAgent } from '@/lib/byra/tasks/load'
+import { byraTaskWeekWire, ownerFilterOf } from '@/lib/byra/tasks/wire'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { findUnknownArgKeys, listArgKeys, listRequiredArgKeys, shortestExampleFor } from './arg-guard'
 import { parseVatPeriodArgs } from '@/lib/reports/vat-period-args'
@@ -521,9 +539,14 @@ import { documentHeldElsewhereReasonEn } from '@/lib/documents/link-holder'
 import { checkDocumentLink } from '@/lib/documents/link-document'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { resolveInboxPurchaseCategories } from '@/lib/categories/inbox-purchase-category'
+import { accountForInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { keepPersonChoices } from '@/lib/documents/person-corrections'
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
-import { resolveSupplierInvoiceReverseCharge, resolveSupplierInvoiceReverseChargeKind } from '@/lib/supplier-invoices/create'
+import {
+  resolveSupplierInvoiceReverseCharge,
+  resolveSupplierInvoiceReverseChargeKind,
+  supplierInvoicePayableTotal,
+} from '@/lib/supplier-invoices/create'
 import { deductStagedLines } from '@/lib/supplier-invoices/limited-deduction'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
@@ -558,13 +581,15 @@ import {
 import { assertNoOpeningBalance } from '@/lib/import/opening-balance/existing'
 import { assertStornoTarget, movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
+import { assertNoOwnCorrectionFlow } from '@/lib/core/bookkeeping/own-correction-flow'
+import { rcBasisTwiceVoucherWarning } from '@/lib/vat/voucher-rc-basis-twice-warning'
 import { assertCorrectedImportVatBase } from '@/lib/bookkeeping/import-vat-base'
 import {
   checkVoucherGapExplanation,
   listVoucherGaps,
   voucherGapExplanationFromParams,
 } from '@/lib/core/bookkeeping/voucher-gaps'
-import { generateGeneralLedger } from '@/lib/reports/general-ledger'
+import { generateGeneralLedger, type GeneralLedgerAccount } from '@/lib/reports/general-ledger'
 // Account-keyed reconciliation (one engine, three doors): the same service
 // the dashboard routes and the v1 API call.
 import { getAccountStatus } from '@/lib/reconciliation/service'
@@ -661,7 +686,8 @@ import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlemen
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
-import { stagedFiledVatNote } from '@/lib/pending-operations/filed-vat-note'
+import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
+import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
@@ -697,14 +723,20 @@ import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions } from '@/lib/transactions/propose'
-import { mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
+import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
 import {
   findSalaryRunPayouts,
   salaryPayoutLinkProposal,
   SALARY_RUN_MISSING_HINT,
   type SalaryRunPayout,
 } from '@/lib/transactions/salary-run-payouts'
-import { isStripeSaleRow, latestStripeSalesVoucher, stripeDailySalesProposal } from './stripe-sales'
+import { isManagedPaymentsRow, readWithManagedPayments } from '@/lib/transactions/managed-payments'
+import {
+  isStripeSaleRow,
+  latestStripeSalesVoucher,
+  stripeDailySalesProposal,
+  stripeManagedPaymentsProposal,
+} from './stripe-sales'
 import { businessAccount, categorizeArgsFor, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
@@ -712,6 +744,7 @@ import {
   agentDuplicateMessage,
   categorizeInputFromStaged,
   categorizeTransaction,
+  currencyCounterLegsNote,
   type CategorizeRefusal,
 } from '@/lib/transactions/categorize-core'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
@@ -873,6 +906,7 @@ import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
 
 // ── Actor context ────────────────────────────────────────────
@@ -2673,23 +2707,17 @@ async function stagePendingOperation(
   assertNoPlaintextPersonnummer(params, 'params')
   assertNoPlaintextPersonnummer(previewData, 'preview_data')
 
-  // An approval that would change the moms of a period already declared is
-  // said to the stager and the approver like any other advisory
-  // (lib/pending-operations/filed-vat-note.ts).
-  const filedVatNote = await stagedFiledVatNote(
-    supabase,
-    companyId,
-    { operation_type: operationType, params, preview_data: previewData },
-    log,
-  )
-  const complianceNote = [options.complianceNote, filedVatNote].filter((note): note is string => !!note).join(' ')
-
   // Fold the advisory compliance note into the preview so the agent response
   // and the persisted preview_data (rendered by the /pending approval card)
-  // carry the same warning.
-  if (complianceNote) {
-    previewData = { ...previewData, compliance_warning: complianceNote }
-  }
+  // carry the same warning: the tool's own, and an approval that would change
+  // the moms of a period already declared (lib/pending-operations/filed-vat-note.ts).
+  const advised = await stagedAdvisories(
+    { supabase, companyId, userId, log },
+    { operation_type: operationType, params, preview_data: previewData },
+    options.complianceNote,
+  )
+  const complianceNote = advised.complianceNote
+  previewData = advised.preview
 
   // params-aware: create/update_recurring_schedule escalate to 'high' when
   // params.auto_send === true (standing outbound email with no per-send
@@ -3576,18 +3604,27 @@ async function documentIdsForInboxItems(
   ids: string[],
 ): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map()
-  const { data, error } = await supabase
-    .from('invoice_inbox_items')
-    .select('id, document_id')
-    .eq('company_id', companyId)
-    .in('id', ids)
-    .not('document_id', 'is', null)
-  if (error) {
-    if (isLookupMiss(error)) return new Map()
-    throw dbError(error)
+  // In slices of ID_READ_CHUNK: the ids travel in the GET query string, which
+  // the gateway refuses past its limit, and gnubok_link_documents_to_vouchers
+  // asks about up to 300. A lookup miss in any slice answers as the one read
+  // did: no inbox item resolves.
+  const held = new Map<string, string>()
+  for (const slice of chunk(ids, ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('invoice_inbox_items')
+      .select('id, document_id')
+      .eq('company_id', companyId)
+      .in('id', slice)
+      .not('document_id', 'is', null)
+    if (error) {
+      if (isLookupMiss(error)) return new Map()
+      throw dbError(error)
+    }
+    for (const r of (data ?? []) as Array<{ id: string; document_id: string }>) {
+      if (r.document_id !== r.id) held.set(r.id, r.document_id)
+    }
   }
-  const rows = (data ?? []) as Array<{ id: string; document_id: string }>
-  return new Map(rows.filter((r) => r.document_id !== r.id).map((r) => [r.id, r.document_id]))
+  return held
 }
 
 /** NOT_FOUND for the operation id sent to approve or reject. */
@@ -4507,34 +4544,6 @@ async function newCompanyReach(
   }
 }
 
-/**
- * The team a company created through the API/MCP path attaches to when the
- * caller does not name one: the user's PERSONAL team only (WL-08: companies
- * created through the normal flow always attach to the personal team; cockpit
- * flows pass the byrå team id explicitly). Picking the first membership
- * regardless of kind attached a consultant's private company to their byrå
- * team, exposing their books to the whole byrå and suppressing the trial.
- * Mirrors ensure_user_team: earliest teams row with kind='personal'. null
- * when the user has no personal team; create_company_for_user then leaves
- * team_id NULL. Explicit team_id args are authorized by the DB gate instead.
- */
-async function defaultTeamForUser(supabase: SupabaseClient, userId: string): Promise<string | null> {
-  const { data, error } = await supabase
-    .from('team_members')
-    .select('team_id, teams!inner(kind, created_at)')
-    .eq('user_id', userId)
-    .eq('teams.kind', 'personal')
-    .order('teams(created_at)', { ascending: true })
-    .order('teams(id)', { ascending: true })
-    .limit(1)
-    .maybeSingle()
-  if (error) {
-    log.warn('default team lookup failed', { error: error.message })
-    return null
-  }
-  return (data?.team_id as string | undefined) ?? null
-}
-
 function paginatedSchema(
   itemsKey: string,
   itemSchema: Record<string, unknown> = { type: 'object' },
@@ -4807,7 +4816,7 @@ const PURCHASE_NOTE_PLACE =
  * undeclared in outputSchema like the other briefing guidance (tools/list budget).
  */
 const WHERE_TO_FIND = [
-  `memory: every fact agents were told about this company, newest first; a later fact settles an earlier one. Save a new one with gnubok_remember_fact; pass replaces with the old fact_id when it updates one. ${PURCHASE_NOTE_PLACE}`,
+  `memory: every fact agents were told about this company, newest first; a later fact settles an earlier one. Save a new one with gnubok_remember_fact; pass replaces with the old fact_id when it updates one. ${PURCHASE_NOTE_PLACE} ${MEMORY_PLACE_IN_APP} arkiv.facts counts Arkiv's own registered facts, a separate list, not these.`,
   'ledger_context (all of it: Accounted://ledger/context): how this company has booked each counterparty and supplier.',
   'Documents: gnubok_search_records and gnubok_read_document (arkiv explains, when present).',
   'Workflows: gnubok_list_skills, then gnubok_load_skill; a curated workflow arrives with the company facts inline.',
@@ -4950,6 +4959,80 @@ async function fetchInvoiceWithCustomer(supabase: SupabaseClient, companyId: str
   return invoice
 }
 
+/**
+ * gnubok_send_invoice with channel kivra or billo: the invoice page's send
+ * to the customer's digital mailbox (lib/invoices/digital-mailbox-send.ts),
+ * staged. Every check that send runs, the usage gate and the provider's
+ * match of the customer's mailbox among them, refuses here first with the
+ * same code, so nothing waits for an approval that cannot go through. The
+ * approval runs the send itself, which checks it all again.
+ */
+async function stageInvoiceMailboxSend(request: {
+  supabase: SupabaseClient
+  companyId: string
+  userId: string
+  actor: ActorContext | undefined
+  invoiceId: string
+  provider: 'kivra' | 'billo'
+}): Promise<unknown> {
+  const { supabase, companyId, userId, actor, invoiceId, provider } = request
+  const invoice = await fetchInvoiceWithCustomer(supabase, companyId, invoiceId)
+  // The customer was deleted while the draft pointed at it (crm#263).
+  if (invoiceLacksCustomer(invoice)) throw registryError('INVOICE_CUSTOMER_MISSING')
+  const customer = invoice.customer as Customer
+
+  const check = await checkInvoiceMailboxSend(
+    { supabase, service: createServiceClientNoCookies(), companyId, log },
+    invoiceId,
+    provider,
+  )
+  if (!check.ok) {
+    throw new OperationError(check.code, {
+      ...(check.details ? { details: check.details } : {}),
+      ...(check.messageSv ? { messageSv: check.messageSv } : {}),
+      ...(check.remediation ? { remediation: check.remediation } : {}),
+    })
+  }
+
+  // A draft is issued on approval: refused now by the verdict its issue gives.
+  const parties = await stagedInvoiceParties(supabase, companyId, invoice)
+  if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
+  if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+  const partiesNote = simplifiedInvoiceNote(parties)
+  const issue = await buildIssuePreview(supabase, companyId, invoice)
+
+  const providerName = provider === 'kivra' ? 'Kivra' : 'Billo'
+  const sendLabel = invoice.invoice_number
+    ? invoice.invoice_number
+    : `${describeUnnumberedInvoice(invoice, customer.name || '')}${expectedNumberSuffix(invoice, issue)}`
+
+  return stage({
+    supabase,
+    companyId,
+    userId,
+    type: 'send_invoice',
+    title: `Skicka till ${providerName}: ${sendLabel}`,
+    params: { invoice_id: invoiceId, channel: provider },
+    preview: {
+      invoice_number: invoice.invoice_number,
+      customer_name: customer.name,
+      channel: provider,
+      recipient_kind: check.data.recipient_kind,
+      total: invoice.total,
+      currency: invoice.currency,
+      document_kind: sentDocumentKind(invoice),
+      ...issue,
+    },
+    actor,
+    ...(partiesNote ? { complianceNote: partiesNote } : {}),
+    next: {
+      description: 'After the customer pays, mark the invoice paid via gnubok_mark_invoice_as_paid (or match it to the inbound bank transaction with gnubok_match_transaction_to_invoice).',
+      tool: 'gnubok_mark_invoice_as_paid',
+      args: { invoice_id: invoiceId },
+    },
+  })
+}
+
 /** Offset-pagination tail shared by the list tools: count/total/has_more/next_offset. */
 function pageTail(rows: unknown[], total: number, offset: number) {
   const hasMore = offset + rows.length < total
@@ -5023,10 +5106,66 @@ function registerAnswer<Row, Out>(
       return { [key]: rows, ...pageTail(rows, rows.length, 0) }
     }
   }
-  const limit = Math.min(Math.max(1, Math.floor(Number(args.limit)) || REGISTER_PAGE_SIZE), REGISTER_PAGE_SIZE)
-  const offset = Math.max(0, Math.floor(Number(args.offset)) || 0)
+  const { limit, offset } = pageWindow(args, REGISTER_PAGE_SIZE)
   const rows = present(sorted.slice(offset, offset + limit))
   return { [key]: rows, ...pageTail(rows, sorted.length, offset) }
+}
+
+/** The page limit and offset ask for: at most `max` rows (the default too), from the start by default. */
+function pageWindow(args: Record<string, unknown>, max: number): { limit: number; offset: number } {
+  return {
+    limit: Math.min(Math.max(1, Math.floor(Number(args.limit)) || max), max),
+    offset: Math.max(0, Math.floor(Number(args.offset)) || 0),
+  }
+}
+
+// A page of 100 ledger lines is about 40 000 characters of text, as a page of
+// the register lists is.
+const LEDGER_PAGE_LINES = 100
+
+/**
+ * The huvudbok tool's answer, cut by line: the ledger's lines in report order
+ * (account by account, each account's lines by date and voucher). With limit
+ * or offset: that page, at most 100 lines. Without either: the whole ledger,
+ * as the tool has always answered, when it fits one answer; a ledger too
+ * large for one answer gets its first page, with has_more, next_offset and
+ * total_count (lines) saying there is more.
+ *
+ * Every account on a page is the account of the whole answer, with its
+ * opening and closing balance and totals for the whole range and each line's
+ * running balance, and only the page's share of its lines; line_count says
+ * how many it has in all. An account with no lines in the range (a balance
+ * carried in) is on the page that holds the line after it, the last page if
+ * no line follows. So the pages together give every account once and every
+ * line once, in the whole answer's order.
+ */
+function ledgerAnswer<Answer extends { accounts: GeneralLedgerAccount[] }>(
+  answer: Answer,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const total = answer.accounts.reduce((sum, account) => sum + account.lines.length, 0)
+  if (args.limit == null && args.offset == null) {
+    const whole = { ...answer, count: total, total_count: total, has_more: false }
+    if (fitsOneAnswer(whole)) return whole
+  }
+  const { limit, offset } = pageWindow(args, LEDGER_PAGE_LINES)
+  const end = offset + limit
+  const accounts: Array<GeneralLedgerAccount & { line_count: number }> = []
+  let start = 0
+  for (const account of answer.accounts) {
+    const lineCount = account.lines.length
+    const anchor = Math.min(start, Math.max(total - 1, 0))
+    const onPage = lineCount > 0 ? start < end && start + lineCount > offset : anchor >= offset && anchor < end
+    if (onPage) {
+      accounts.push({
+        ...account,
+        lines: account.lines.slice(Math.max(0, offset - start), Math.max(0, end - start)),
+        line_count: lineCount,
+      })
+    }
+    start += lineCount
+  }
+  return { ...answer, accounts, ...pageTail(accounts.flatMap((account) => account.lines), total, offset) }
 }
 
 // Shared by the report tools' optional `dimensions` filter arg: parse the raw
@@ -6557,6 +6696,62 @@ export const tools: McpTool[] = [
     },
   },
 
+  // The accounting firm's recurring tasks (#4166): the week across the clients
+  // the key's user reaches in their byrå team. The writes are operations per
+  // client company (lib/operations/byra-tasks.ts).
+  {
+    name: 'gnubok_list_byra_tasks',
+    keywords: ['uppgifter', 'byråuppgifter', 'veckans uppgifter', 'att göra', 'återkommande', 'sena', 'ansvarig', 'trello', 'checklista'],
+    title: 'List Firm Tasks',
+    description:
+      "The accounting firm's recurring tasks of one week across its clients: by day, done or open, late ones from earlier weeks, the rules behind them and the team. owner narrows to one person (user id) or none. Use the rule_id and due_date to tick one.",
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        week: { type: 'string', description: 'Any day of the week, YYYY-MM-DD. Omitted: this week.' },
+        owner: { type: 'string', description: "A team member's user id (people[].user_id), or none for the tasks without an owner." },
+      },
+      required: [],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        team: { type: 'object' },
+        week: { type: 'object' },
+        summary: { type: 'object' },
+        late: { type: 'array', items: { type: 'object' } },
+        days: { type: 'array', items: { type: 'object' } },
+        rules: { type: 'array', items: { type: 'object' } },
+        people: { type: 'array', items: { type: 'object' } },
+      },
+      required: ['team', 'week', 'summary', 'late', 'days', 'rules', 'people'],
+    },
+    annotations: ANNOTATIONS_READ_ONLY,
+    // tools/list is frozen: reachable through gnubok_search_tools and the gnubok_call_tool bridge.
+    catalogVisibility: 'search',
+    async execute(args, _companyId, userId, supabase, actor) {
+      // Left out means this week and everyone; anything else sent must be what the schema says.
+      const rawWeek = args.week ?? undefined
+      if (rawWeek !== undefined && (typeof rawWeek !== 'string' || !isSaneDateString(rawWeek))) {
+        throw badArgument('week', `week must be a date, YYYY-MM-DD (got ${JSON.stringify(rawWeek)}).`, 'week ska vara ett datum, ÅÅÅÅ-MM-DD.')
+      }
+      const rawOwner = args.owner ?? undefined
+      if (rawOwner !== undefined && (typeof rawOwner !== 'string' || (rawOwner !== 'none' && !isUuid(rawOwner)))) {
+        throw badArgument('owner', 'owner must be a user id from people, or none.', 'owner ska vara ett användar-id ur people, eller none.')
+      }
+      const week = rawWeek as string | undefined
+      const owner = rawOwner as string | undefined
+      // A pinned connection lists the pinned client's tasks only; else the key's allowlist bounds the clients.
+      const data = await loadByraTasksForAgent(supabase, userId, { week, restrictTo: effectiveCompanyRestriction(actor) })
+      if (!data) {
+        throw codedRefusal('NOT_FOUND', "The key's user is in no accounting firm's team (byrås team): the tasks are the firm's, per client.")
+      }
+      if (!data.available) throw codedRefusal('TRANSIENT_ERROR', "The firm's tasks are not available yet. Try again in a moment.")
+      return byraTaskWeekWire(data, ownerFilterOf(owner))
+    },
+  },
+
   {
     name: 'gnubok_portfolio_readiness',
     keywords: ['alla klienter', 'momsavstämning alla', 'bokslut alla', 'redo'],
@@ -7223,7 +7418,8 @@ export const tools: McpTool[] = [
         throw codedError('VALIDATION_ERROR', `Invalid fiscal period: ${plan.error}`)
       }
 
-      const teamId = parsed.data.team_id ?? (await defaultTeamForUser(supabase, userId))
+      // A failed lookup throws COMPANY_CREATE_FAILED: no preview, nothing created.
+      const teamId = parsed.data.team_id ?? (await defaultTeamForNewCompany(supabase, userId))
       const preview = {
         name: parsed.data.name,
         entity_type: parsed.data.entity_type,
@@ -7328,7 +7524,7 @@ export const tools: McpTool[] = [
   ...createFormationTools({
     annotations: annotationsForEffect('additive', { idempotentHint: true, openWorldHint: true }),
     appOrigin: connectLinkBaseUrl,
-    defaultTeamForUser,
+    defaultTeamForUser: defaultTeamForNewCompany,
     newCompanyReach,
   }),
 
@@ -7737,7 +7933,7 @@ export const tools: McpTool[] = [
       // state and its records per resource. Undeclared like underlag.
       const job = await migrationJobStatus(supabase, companyId, provider)
       const underlagStep = underlag
-        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' and approves Fortnox file access once' : ''}; files already there are skipped. underlag.status says where that step stands (not_fetched, incomplete, needs_reconnect or complete); call this tool again to check.`
+        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' and approves Fortnox file access once' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, incomplete, needs_reconnect or complete); call this tool again to check.`
         : ` ${info.name} underlag are not fetched: the user uploads them ("Ladda upp underlag").`
       return {
         provider,
@@ -8606,7 +8802,7 @@ export const tools: McpTool[] = [
         skatteverket_connection: {
           type: 'object',
           description:
-            'Connection status and grant detail, if connected. needs_reconsent requires a person using BankID in Settings > Skatteverket; warn before SKV work. filing.ready: can THIS user file.',
+            'Connection status and grant detail, if connected. needs_reconsent requires a person using BankID in Settings → Connections → Skatteverket; warn before SKV work. filing.ready: can THIS user file.',
         },
       },
       required: ['company', 'user_name', 'atoms', 'memory', 'recommended_tools'],
@@ -9410,23 +9606,29 @@ export const tools: McpTool[] = [
       // tools/list catalog sits at its token ceiling
       // (payload-size.bench.test.ts), and output schemas are open. The IBAN
       // is often the only thing a foreign payment names its payee by (PH 196).
-      let listQuery = supabase
-        .from('open_bank_rows')
-        .select(
-          'id, date, description, amount, currency, merchant_name, reference, is_business, category, cash_account_id, ' +
-          'counterparty_org_number, instructed_amount, instructed_currency, balance_after, is_enriched, potential_match_method, ' +
-          'counterparty_account, counterparty_iban, original_description, external_id, provider_transaction_id, ' + SUGGESTION_POINTER_COLUMNS,
-          { count: 'exact' },
-        )
-        .eq('company_id', companyId)
-      if (cashAccountId) listQuery = listQuery.eq('cash_account_id', cashAccountId)
-      if (dateFrom) listQuery = listQuery.gte('date', dateFrom)
-      if (dateTo) listQuery = listQuery.lte('date', dateTo)
-      if (textFilter) listQuery = listQuery.or(textFilter)
-      const { data, error, count } = await listQuery
-        .order('date', { ascending: false })
-        .order('id', { ascending: true })
-        .range(offset, offset + limit - 1)
+      // stripe_managed_payments (migration 20261129163917) is left out of a
+      // second read while the view does not have it (readWithManagedPayments).
+      const readPage = (managedPayments: boolean) => {
+        let listQuery = supabase
+          .from('open_bank_rows')
+          .select(
+            'id, date, description, amount, currency, merchant_name, reference, is_business, category, cash_account_id, ' +
+            'counterparty_org_number, billing_country, card_country, ' + (managedPayments ? 'stripe_managed_payments, ' : '') +
+            'instructed_amount, instructed_currency, balance_after, is_enriched, potential_match_method, ' +
+            'counterparty_account, counterparty_iban, original_description, external_id, provider_transaction_id, ' + SUGGESTION_POINTER_COLUMNS,
+            { count: 'exact' },
+          )
+          .eq('company_id', companyId)
+        if (cashAccountId) listQuery = listQuery.eq('cash_account_id', cashAccountId)
+        if (dateFrom) listQuery = listQuery.gte('date', dateFrom)
+        if (dateTo) listQuery = listQuery.lte('date', dateTo)
+        if (textFilter) listQuery = listQuery.or(textFilter)
+        return listQuery
+          .order('date', { ascending: false })
+          .order('id', { ascending: true })
+          .range(offset, offset + limit - 1)
+      }
+      const { data, error, count } = await readWithManagedPayments(readPage)
       if (error) throw dbError(error)
       const totalCount = count ?? 0
 
@@ -9996,6 +10198,12 @@ export const tools: McpTool[] = [
             ...(foreignSellerVat.could_be_swedish_vat ? [FOREIGN_SELLER_VAT_RATE_WARNING.sv] : []),
           ].join(' ')
         : undefined
+      // An own transfer to or from a cash account kept in another currency
+      // (account_override on its ledger): the line there is booked in kronor
+      // and counts in that currency once the account's own row is linked to
+      // the verifikat, so the approver and the agent are told to link it.
+      const currencyLegsNote = currencyCounterLegsNote(preview.currency_counter_legs ?? [])
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote].filter((note): note is string => !!note).join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
@@ -10070,7 +10278,7 @@ export const tools: McpTool[] = [
           tool: 'gnubok_list_uncategorized_transactions',
         },
         dateForPeriodCheck: tx.date,
-        ...(foreignSellerVatNote ? { complianceNote: foreignSellerVatNote } : {}),
+        ...(complianceNote ? { complianceNote } : {}),
         // Categorize is the tool agents blind-retry after ambiguous
         // client-side failures (approval elicitation drops): the key makes
         // that retry safe instead of double-staging.
@@ -10297,6 +10505,7 @@ export const tools: McpTool[] = [
         language: { type: 'string', enum: ['sv', 'en'] },
         invoice_reference: { type: 'string' },
         invoice_marking: { type: 'string' },
+        invoice_send_way: { type: 'string', enum: [...SEND_ORDER_WAYS], description: "Sent first; omitted: company's order." },
         notes: { type: 'string' },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -10396,6 +10605,7 @@ export const tools: McpTool[] = [
         default_payment_terms: { type: 'integer', minimum: 0, maximum: 365 },
         invoice_reference: { type: 'string' },
         invoice_marking: { type: 'string' },
+        invoice_send_way: { type: ['string', 'null'], enum: [...SEND_ORDER_WAYS, null], description: "Null: company's order." },
         notes: { type: 'string' },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
@@ -11521,6 +11731,7 @@ export const tools: McpTool[] = [
         source_invoice_id: { type: ['string', 'null'], description: 'Proforma or offert the order was converted from, if any' },
         your_reference: { type: ['string', 'null'] },
         our_reference: { type: ['string', 'null'] },
+        invoice_marking: { type: ['string', 'null'], description: "Märkning for the order's invoices; null: each takes the customer card's" },
         notes: { type: ['string', 'null'] },
         default_dimensions: { type: 'object', additionalProperties: { type: 'string' } },
         confirmed_at: { type: ['string', 'null'] },
@@ -11571,6 +11782,7 @@ export const tools: McpTool[] = [
         source_invoice_id: order.source_invoice_id ?? null,
         your_reference: order.your_reference ?? null,
         our_reference: order.our_reference ?? null,
+        invoice_marking: order.invoice_marking ?? null,
         notes: order.notes ?? null,
         default_dimensions: order.default_dimensions ?? {},
         confirmed_at: order.confirmed_at ?? null,
@@ -11612,6 +11824,7 @@ export const tools: McpTool[] = [
         currency: { type: 'string', enum: [...CURRENCIES] },
         our_reference: { type: 'string' },
         your_reference: { type: 'string' },
+        invoice_marking: { type: 'string', description: "Märkning (buyer marking/PO) for the order's invoices; omitted: the customer card's." },
         notes: { type: 'string' },
         ...STAGING_ARGS_PROPERTIES,
       },
@@ -11703,6 +11916,8 @@ export const tools: McpTool[] = [
         currency,
         ...(args.your_reference ? { your_reference: args.your_reference } : {}),
         ...(args.our_reference ? { our_reference: args.our_reference } : {}),
+        // Any value given reaches the schema: a wrong type is refused, not dropped.
+        ...(args.invoice_marking !== undefined ? { invoice_marking: args.invoice_marking } : {}),
         ...(args.notes ? { notes: args.notes } : {}),
         ...(resolvedDefaultDimensions && Object.keys(resolvedDefaultDimensions).length > 0
           ? { default_dimensions: resolvedDefaultDimensions }
@@ -11746,6 +11961,8 @@ export const tools: McpTool[] = [
           currency,
           order_date: params.order_date,
           requested_delivery_date: params.requested_delivery_date ?? null,
+          // Shown on the approval card: the Märkning the order's invoices carry.
+          ...(params.invoice_marking?.trim() ? { invoice_marking: params.invoice_marking.trim() } : {}),
           // Informational: an order is not a verifikat, so no period check.
           writes_verifikat: false,
           ...(dimensionResolutions.length > 0 ? { dimension_resolutions: dimensionResolutions } : {}),
@@ -12462,7 +12679,7 @@ export const tools: McpTool[] = [
       // dashboard and v1 mark-paid field, under the same rule.
       let namedAccount: string | undefined
       if (args.payment_account !== undefined && args.payment_account !== null) {
-        if (typeof args.payment_account !== 'string' || !isPaidAtIssueAccount(args.payment_account)) {
+        if (typeof args.payment_account !== 'string' || !isCashLedger(args.payment_account)) {
           throw badArgument(
             'payment_account',
             'payment_account must be a 19xx account (kassa, bank or Swish), such as 1930.',
@@ -12626,19 +12843,23 @@ export const tools: McpTool[] = [
 
   {
     name: 'gnubok_send_invoice',
-    keywords: ['skicka faktura', 'kundfaktura', 'e-faktura', 'mejla faktura', 'bifoga underlag', 'bilaga'],
-    title: 'Send Invoice by Email',
-    description: 'Send invoice via email with PDF attachment. Stages for approval. Requires customer email + email service configured.',
+    keywords: ['skicka faktura', 'kundfaktura', 'e-faktura', 'mejla faktura', 'bifoga underlag', 'bilaga', 'kivra', 'billo', 'digital brevlåda'],
+    title: 'Send Invoice',
+    // Wire bytes are frozen (payload-size.bench): channel is bare, named in the description.
+    // The last sentence is the isEditableInvoiceDraft rule, said before the
+    // send so the user does not learn it from gnubok_update_invoice's refusal.
+    description: "Stage emailing the invoice PDF (needs customer email) or sending it to the customer's Kivra/Billo mailbox (channel). Tell the user before approval that a sent invoice (not a quote) is final: a change then takes gnubok_credit_invoice and a new invoice.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        invoice_id: { type: 'string', description: 'UUID of the invoice to send' },
+        invoice_id: { type: 'string' },
+        channel: { type: 'string', enum: ['email', 'kivra', 'billo'] },
         attachment_document_ids: {
           type: 'array',
           items: { type: 'string' },
           maxItems: MAX_INVOICE_ATTACHMENTS,
-          description: 'Document ids emailed after the PDF (25 MB total). Fixed once sent.',
+          description: 'Emailed after the PDF (25 MB total). Fixed once sent.',
         },
       },
       required: ['invoice_id'],
@@ -12648,6 +12869,19 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase, actor) {
       const invoiceId = args.invoice_id as string
       if (!invoiceId) throw badArgument('invoice_id', 'invoice_id is required')
+
+      const channel = args.channel ?? 'email'
+      if (channel === 'kivra' || channel === 'billo') {
+        if (Array.isArray(args.attachment_document_ids) && args.attachment_document_ids.length > 0) {
+          throw badArgument(
+            'attachment_document_ids',
+            'attachment_document_ids travel by email only: a Kivra or Billo send carries the invoice PDF alone. Leave them out, or send by email.',
+            'Bilagor skickas bara med e-post: till Kivra och Billo går bara fakturans PDF.',
+          )
+        }
+        return stageInvoiceMailboxSend({ supabase, companyId, userId, actor, invoiceId, provider: channel })
+      }
+      if (channel !== 'email') throw badArgument('channel', 'channel must be email, kivra or billo')
 
       const emailService = await getEmailService()
       if (!emailService.isConfigured()) {
@@ -12710,6 +12944,7 @@ export const tools: McpTool[] = [
           customer_email: customer.email,
           total: invoice.total,
           currency: invoice.currency,
+          document_kind: sentDocumentKind(invoice),
           ...(attachments.value.length > 0
             ? { attachments: attachments.value.map((a) => a.file_name) }
             : {}),
@@ -13036,7 +13271,7 @@ export const tools: McpTool[] = [
         invoice_id: { type: 'string' },
         paid_at_issue_account: {
           type: 'string',
-          description: 'Kontantfaktura: 19xx account paid at issue, no 1510.',
+          description: 'Kontantfaktura: account paid at issue, no 1510. 19xx, 1686 (card/Klarna until payout) or a webshop payment-method account.',
         },
       },
       required: ['invoice_id'],
@@ -13048,7 +13283,8 @@ export const tools: McpTool[] = [
       if (!invoiceId) throw badArgument('invoice_id', 'invoice_id is required')
 
       // The kontantfaktura (crm#1281): the dashboard and v1 mark-sent body,
-      // validated by the same schema (a 19xx account).
+      // validated by the same schema, and its account by the rule the
+      // approval applies (issueAndBookInvoice, crm#2324).
       let paidAtIssue: { account_number: string } | null = null
       if (args.paid_at_issue_account !== undefined && args.paid_at_issue_account !== null) {
         const parsed = MarkInvoiceSentPaidAtIssueSchema.safeParse({
@@ -13057,8 +13293,20 @@ export const tools: McpTool[] = [
         if (!parsed.success || !parsed.data.paid_at_issue) {
           throw badArgument(
             'paid_at_issue_account',
-            'paid_at_issue_account must be a 19xx account (kassa, bank or Swish), such as 1930.',
-            'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish).',
+            'paid_at_issue_account must be a four-digit account number, such as 1930.',
+            'Betalkontot måste vara ett kontonummer med fyra siffror, till exempel 1930.',
+          )
+        }
+        const accountRefusal = await paidAtIssueAccountRefusal(supabase, companyId, parsed.data.paid_at_issue.account_number)
+        if (accountRefusal) {
+          throw codedRefusal(
+            'INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED',
+            `A kontantfaktura cannot be paid to ${accountRefusal.account_number}: only to a 19xx account, 1686, or an account a webshop store books a payment method to${accountRefusal.provider_accounts.length > 0 ? ` (${accountRefusal.provider_accounts.join(', ')})` : ''}.`,
+            {
+              description: 'Name a 19xx account (such as 1930), 1686, or one of the store payment-method accounts.',
+              tool: 'gnubok_mark_invoice_as_sent',
+              args: { invoice_id: invoiceId },
+            },
           )
         }
         paidAtIssue = parsed.data.paid_at_issue
@@ -13889,12 +14137,14 @@ export const tools: McpTool[] = [
     catalogVisibility: 'search',
     keywords: ['motpart', 'konteringsmall', 'mallar'],
     title: 'List Counterparty Templates',
-    description: 'List active counterparty categorization templates: learned patterns from prior categorizations used for auto-matching new transactions.',
+    description: 'List counterparty categorization templates (learned booking rules) used for matching new transactions: active ones, or paused too with include_paused; query narrows by name. Change one with gnubok_update_counterparty_template or gnubok_rename_counterparty_template.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         limit: { type: 'number', description: 'Max results 1-200 (default 100)' },
+        include_paused: { type: 'boolean', description: 'Also list paused templates (mode paused), e.g. to resume one. Default false.' },
+        query: { type: 'string', maxLength: 100, description: 'Case-insensitive substring of the counterparty name, to find one rule beyond the limit.' },
       },
     },
     outputSchema: {
@@ -13909,11 +14159,16 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase) {
       const limit = Math.min(Math.max(1, Number(args.limit) || 100), 200)
 
-      const { data, error } = await supabase
+      let query = supabase
         .from('categorization_templates')
-        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, line_pattern, occurrence_count, confidence, last_seen_date, source')
+        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, line_pattern, occurrence_count, confidence, last_seen_date, source, mode, always_review')
         .eq('company_id', companyId)
-        .eq('is_active', true)
+      if (args.include_paused !== true) query = query.eq('is_active', true)
+      // Ranked by occurrence and capped at 200, a rare rule (often a paused
+      // one) can sit past the limit: the name filter reaches it.
+      const needle = typeof args.query === 'string' ? counterpartyTemplateKey(args.query) : ''
+      if (needle) query = query.ilike('counterparty_name', `%${escapeLikePattern(needle)}%`)
+      const { data, error } = await query
         .order('occurrence_count', { ascending: false })
         .limit(limit)
 
@@ -13987,8 +14242,21 @@ export const tools: McpTool[] = [
         .eq('is_active', true)
         .order('priority', { ascending: false })
 
-      // Without the company's auto-learned rows where they are not read.
-      const readMappingRules = mappingRulesRead(companyId, (mappingRules ?? []) as MappingRule[])
+      // Without the company's auto-learned rows where they are not read, and
+      // beside its switched-off counterparty rules, read when a learned row is
+      // left: a learned row whose rule was paused is no hint. A failed read
+      // leaves the learned rows as stored.
+      const keptMappingRules = mappingRulesRead(companyId, (mappingRules ?? []) as MappingRule[])
+      const switchedOffByName = keptMappingRules.some(isAutoLearnedMappingRule)
+        ? await readSwitchedOffRulesByName(supabase, companyId).catch((err: unknown) => {
+            log.warn('switched-off counterparty rules read failed; learned rows are hints as stored', {
+              companyId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            return new Map<string, SwitchedOffCounterpartyRule[]>()
+          })
+        : new Map<string, SwitchedOffCounterpartyRule[]>()
+      const readMappingRules = mappingRulesBesideSwitchedOff(keptMappingRules, switchedOffByName)
 
       // Build category history from past categorizations
       // Counterparty-keyed history: the engine only surfaces history tied to
@@ -14103,7 +14371,12 @@ export const tools: McpTool[] = [
                 p.booking.kind === 'template'
                   ? templateSkattekontoAccount(businessAccount(p), skattekontoAccount)
                   : businessAccount(p),
-              vat_treatment: p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),
+              // A counterpart whose moms is no one rate says so, never
+              // 'exempt': categorize_args is then null, and the agent books
+              // the underlag's moms itself.
+              vat_treatment: p.vat_unknown
+                ? 'unknown'
+                : p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),
               categorize_args: categorizeArgsFor(p, entityType, skattekontoAccount),
             }
           })
@@ -14132,11 +14405,12 @@ export const tools: McpTool[] = [
         }
       }
 
-      // A Stripe sale carries neither moms nor the buyer's country: it leads
-      // with how Stripe sales are booked, the verifikat that booked the
+      // A Stripe sale carries no moms (the buyer's countries, when Stripe
+      // states them, ride on the row apart): it leads with how Stripe sales
+      // are booked, the verifikat that booked the
       // latest one, and where the moms comes from (./stripe-sales.ts). A
       // failed read of that verifikat is logged and only leaves it out.
-      const stripeSales = (transactions as Transaction[]).filter(isStripeSaleRow)
+      const stripeSales = (transactions as Transaction[]).filter((tx) => isStripeSaleRow(tx) && !isManagedPaymentsRow(tx))
       if (stripeSales.length > 0) {
         const example = await latestStripeSalesVoucher(supabase, companyId).catch((error: unknown) => {
           log.warn('gnubok_suggest_categories latest Stripe sale verifikat read failed', {
@@ -14146,6 +14420,17 @@ export const tools: McpTool[] = [
         })
         const stripeProposal = stripeDailySalesProposal(example)
         for (const tx of stripeSales) proposals[tx.id] = [stripeProposal, ...(proposals[tx.id] ?? [])]
+      }
+
+      // A row of a sale Stripe made as the seller (Managed Payments) has one
+      // proposal only: ask the user. Stripe has handled the end customer's
+      // moms, and no booking of such a row is decided in Accounted, so no
+      // suggestion, counterpart or proposal names an account for it (the
+      // engine makes none either, lib/transactions/managed-payments.ts).
+      for (const tx of (transactions as Transaction[]).filter(isManagedPaymentsRow)) {
+        suggestions[tx.id] = []
+        delete counterpartyResult[tx.id]
+        proposals[tx.id] = [stripeManagedPaymentsProposal()]
       }
 
       // Honest absence beats fabricated confidence: mark transactions where
@@ -15195,7 +15480,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_get_general_ledger',
     keywords: ['huvudbok', 'huvudboken'],
     title: 'General Ledger (Huvudbok)',
-    description: 'General ledger (huvudbok) for a fiscal period: per-account opening, entries, closing balances. Filters: account and date range, dimensions. For ad-hoc cross-account/amount/free-text queries use gnubok_query_journal.',
+    description: 'General ledger (huvudbok) for a fiscal period: per-account opening, entries, closing balances. Filters: account and date range, dimensions; narrow a large ledger with them, or page it (100 lines, next_offset). Ad-hoc cross-account/amount/free-text: gnubok_query_journal.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -15206,11 +15491,19 @@ export const tools: McpTool[] = [
         from_date: { type: 'string' },
         to_date: { type: 'string' },
         dimensions: REPORT_DIMENSIONS_FILTER_SCHEMA,
+        limit: { type: 'integer' },
+        offset: { type: 'integer' },
       },
     },
     outputSchema: {
       type: 'object',
-      properties: { ...DIMENSION_FILTER_OUTPUT_PROPS },
+      properties: {
+        ...DIMENSION_FILTER_OUTPUT_PROPS,
+        count: { type: 'number' },
+        total_count: { type: 'number' },
+        has_more: { type: 'boolean' },
+        next_offset: { type: 'number' },
+      },
     },
     annotations: ANNOTATIONS_READ_ONLY,
     async execute(args, companyId, userId, supabase) {
@@ -15244,12 +15537,15 @@ export const tools: McpTool[] = [
         ),
         buildReportDataStatus(supabase, companyId, { periodId: period.id, ...range }),
       ])
-      return {
-        ...report,
-        ...(dimFilter.filter ? { dimension_filter: dimFilter.filter } : {}),
-        ...(dimFilter.resolutions.length > 0 ? { dimension_resolutions: dimFilter.resolutions } : {}),
-        data_status: dataStatus,
-      }
+      return ledgerAnswer(
+        {
+          ...report,
+          ...(dimFilter.filter ? { dimension_filter: dimFilter.filter } : {}),
+          ...(dimFilter.resolutions.length > 0 ? { dimension_resolutions: dimFilter.resolutions } : {}),
+          data_status: dataStatus,
+        },
+        args,
+      )
     },
   },
 
@@ -16025,9 +16321,11 @@ export const tools: McpTool[] = [
         )
       }
 
+      // With its rows: the preview's payment rows book revenue and moms per
+      // rate under kontantmetoden, as the approval does.
       const { data: invoice, error: invError } = await supabase
         .from('invoices')
-        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete)')
+        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete), items:invoice_items(*)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .single()
@@ -16450,21 +16748,24 @@ export const tools: McpTool[] = [
         throw new Error('Invoice is not in a matchable state (must be sent, overdue, or partially_paid)')
       }
 
+      // A deferring company's unbooked invoice (defer_invoice_booking) gets
+      // its sale booked first on approval, by the Bokför step: its dry run
+      // refuses here what approval would refuse, and the approver sees the
+      // sale verifikat (lib/invoices/sale-first.ts). Planned before the link
+      // is judged: no verifikat carries the sale yet, so the link clears what
+      // the sale will put on 1510, as the approval's own door judges it.
+      const salePlan = await planSaleBeforeSettlement({ supabase, companyId, userId, log }, invoice as SaleFirstInvoice)
+      if (!salePlan.ok) throwOutcomeFailure(salePlan)
+
       const validation = await validateVoucherForInvoiceLink(
         supabase,
         companyId,
         invoice as never,
         journalEntryId,
         amount,
+        salePlan.required ? { saleReceivableSek: salePlan.receivableSek } : {},
       )
       if (!validation.ok) throw voucherLinkRefusal(validation)
-
-      // A deferring company's unbooked invoice (defer_invoice_booking) gets
-      // its sale booked first on approval, by the Bokför step: its dry run
-      // refuses here what approval would refuse, and the approver sees the
-      // sale verifikat (lib/invoices/sale-first.ts).
-      const salePlan = await planSaleBeforeSettlement({ supabase, companyId, userId, log }, invoice as SaleFirstInvoice)
-      if (!salePlan.ok) throwOutcomeFailure(salePlan)
 
       const voucherLabel = validation.voucher.voucher_series && validation.voucher.voucher_number != null
         ? formatVoucher(validation.voucher)
@@ -16960,7 +17261,7 @@ export const tools: McpTool[] = [
       // out of scope for this tool.
       const { data: transactions, error: txError } = await supabase
         .from('open_bank_rows')
-        .select('id, description, merchant_name, amount, currency, amount_sek, exchange_rate, date, reference, journal_entry_id, invoice_id')
+        .select('id, description, merchant_name, amount, currency, amount_sek, exchange_rate, date, reference, journal_entry_id, invoice_id, cash_account_id')
         .eq('company_id', companyId)
         .gte('date', dateFrom)
         .lte('date', dateTo)
@@ -17055,13 +17356,34 @@ export const tools: McpTool[] = [
       // Per-item failure isolation: one bad match doesn't kill the rest.
       const stageFailures: { transaction_id: string; invoice_id: string; error: string }[] = []
       let stagedCount = 0
+      // The payment rows the approval posts, as the single match stages them,
+      // for a proposal dated in a filed momsperiod: the note judges them
+      // (lib/pending-operations/filed-vat-note.ts). Built there only, since
+      // building reads per proposal; the invoices' rows are read once, for
+      // those proposals. A read that fails stages no rows and stops nothing.
+      let paymentRowsFor = new Map<string, unknown[]>()
+      const noPaymentRows = (error: string) =>
+        log.warn('auto-match staged no payment rows: the filed periods or the invoices could not be read', { error })
+      try {
+        const filedDates = await filedVatPeriodsOfDates(supabase, companyId, proposed.map((p) => p.transaction_date))
+        const ids = [...new Set(proposed.filter((p) => filedDates.has(p.transaction_date)).map((p) => p.invoice_id))]
+        if (ids.length > 0) {
+          const read = await readInSlices<{ id: string; items: unknown[] | null }>(ids, (slice) =>
+            supabase.from('invoices').select('id, items:invoice_items(*)').in('id', slice).eq('company_id', companyId),
+          )
+          if (read.error) noPaymentRows(read.error.message)
+          else paymentRowsFor = new Map(read.data.map((invoice) => [invoice.id, invoice.items ?? []]))
+        }
+      } catch (err) {
+        noPaymentRows(err instanceof Error ? err.message : String(err))
+      }
       for (const p of proposed) {
         try {
           // The single-match tool's stage-time overpayment guard (crm#253): a
           // proposal the approval would reject lands in stage_failures with
           // the amounts and the routes that book it, instead of being staged.
           const source = proposalSources.get(p.transaction_id)
-          if (source) await refuseUnpayableMatch(supabase, source.tx, source.invoice, {})
+          const matchPlan = source ? await refuseUnpayableMatch(supabase, source.tx, source.invoice, {}) : null
           // The single-match tool's sale-first plan (defer_invoice_booking):
           // a proposal whose sale the Bokför step would refuse lands in
           // stage_failures with that code instead of being staged.
@@ -17071,6 +17393,18 @@ export const tools: McpTool[] = [
             { settlementDate: p.transaction_date },
           )
           if (!salePlan.ok) throwOutcomeFailure(salePlan)
+          // With the invoice's rows, as the approval books them per rate.
+          const items = paymentRowsFor.get(p.invoice_id)
+          const expected =
+            source && matchPlan && items
+              ? await customerMatchExpectedLines(
+                  { supabase, companyId, log },
+                  source.tx,
+                  { ...source.invoice, items } as Parameters<typeof customerMatchExpectedLines>[2],
+                  matchPlan,
+                  salePlan,
+                )
+              : null
           await stage({
             supabase,
             companyId,
@@ -17087,6 +17421,9 @@ export const tools: McpTool[] = [
               customer_name: p.customer_name,
               auto_match_confidence: p.confidence,
               auto_match_reason: p.match_reason,
+              transaction_date: p.transaction_date,
+              // The payment verifikat's rows, in SEK.
+              ...(expected ?? {}),
               // The sale verifikat approval books first (defer_invoice_booking).
               ...saleFirstPreview(salePlan),
             },
@@ -17603,7 +17940,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_reconcile_signoff',
     keywords: ['avstämning', 'avstämt', 'signera avstämning'],
     title: 'Reconcile: Sign off',
-    description: 'Mark one account (skattekonto, bank:<id> or manual:<BAS>) as reconciled through a date ("avstämt t.o.m."). Refused unless unexplained_difference is 0, or force + note. Manual accounts without a specification take external_balance (underlag, ledger sign). Stages; dry_run previews.',
+    description: 'Mark one account (skattekonto, bank:<id> or manual:<BAS>) as reconciled through a date ("avstämt t.o.m."). Refused unless unexplained_difference is 0, or force + note. Manual (no specification) and unconnected bank accounts take external_balance. Stages; dry_run previews.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -17613,7 +17950,7 @@ export const tools: McpTool[] = [
         through_date: { type: 'string', description: 'Inclusive YYYY-MM-DD the account is reconciled through (not in the future; not past the skattekonto snapshot).' },
         note: { type: 'string', description: 'Free text. Required with force.' },
         force: { type: 'boolean', description: 'Sign despite an unexplained difference or an unknown outside balance. Needs note.' },
-        external_balance: { type: 'number', description: 'Manual accounts without a system specification only: balance per underlag, ledger sign (liabilities negative).' },
+        external_balance: { type: 'number', description: 'Balance per underlag at the end of through_date, ledger sign (liabilities negative), judged against the booked balance. Manual accounts without a system specification, and bank accounts without a bank connection (the statement balance).' },
         ...STAGING_ARGS_PROPERTIES,
       },
       required: ['account_key', 'through_date'],
@@ -18795,7 +19132,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_supplier_invoice_from_inbox',
     keywords: ['leverantörsfaktura', 'inkorg', 'underlag'],
     title: 'Create Supplier Invoice from Inbox',
-    description: "Atomic: turn an OCR'd inbox item into a staged supplier invoice. Resolves supplier, builds lines from extracted_data, applies VAT + FX + dimension tags, attaches the document. Honors dry_run. Unresolved supplier, a line with no account, or a credit note → staged:false + next.",
+    description: "Stage an OCR'd inbox item as a supplier invoice: supplier, lines from extracted_data, VAT, FX, dimensions, document. Unresolved supplier, a line without account or a credit note → staged:false + next. preview.payment_reference_reused: another invoice of the supplier has its OCR.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -18856,7 +19193,7 @@ export const tools: McpTool[] = [
       // Fetch the inbox item with the attached source document
       const { data: inbox, error: inboxErr } = await supabase
         .from('invoice_inbox_items')
-        .select(`id, status, extracted_data, matched_supplier_id, created_supplier_invoice_id, created_journal_entry_id, document_id, kind_hint, ${INBOX_ITEM_DOCUMENT_HOLD}`)
+        .select(`id, status, extracted_data, matched_supplier_id, created_supplier_invoice_id, created_journal_entry_id, document_id, kind_hint, channel_context, ${INBOX_ITEM_DOCUMENT_HOLD}`)
         .eq('id', inboxItemId)
         .eq('company_id', companyId)
         .single()
@@ -18864,10 +19201,18 @@ export const tools: McpTool[] = [
       // The refusals below were plain Errors: UNKNOWN_ERROR, "try again", for
       // calls that fail the same way until something else changes (13 in 30 days).
       if (inboxErr || !inbox) throw inboxItemNotFound(inboxItemId)
-      if (inbox.created_supplier_invoice_id) {
+      // The item as the conversion reads it: an invoice it became that was
+      // credited (or reversed) no longer holds it, so its underlag can be
+      // registered again (lib/supplier-invoices/released-underlag.ts).
+      const { item: registrable, release: underlagRelease } = await releasedForRegistration(
+        supabase,
+        companyId,
+        inbox as unknown as InboxItemBookingRow & { document_id: string | null },
+      )
+      if (registrable.created_supplier_invoice_id) {
         throw codedRefusal(
           'INBOX_ITEM_ALREADY_CONVERTED',
-          `Inbox item already converted to supplier invoice ${inbox.created_supplier_invoice_id}`,
+          `Inbox item already converted to supplier invoice ${registrable.created_supplier_invoice_id}`,
           { description: 'Do not stage it again: that supplier invoice registers this item (gnubok_list_supplier_invoices).' },
         )
       }
@@ -19286,7 +19631,7 @@ export const tools: McpTool[] = [
       // What the approval refuses (convertInboxItemToSupplierInvoice): a
       // verifikat of its own next to the one that books the purchase already.
       if (bookingMoment === 'issue') {
-        const booking = await bookingStateOfItem(supabase, companyId, withDocumentHold(inbox as unknown as InboxItemBookingRow))
+        const booking = await bookingStateOfItem(supabase, companyId, registrable)
         if (booking.state === 'booked') {
           throw codedRefusal(
             'INBOX_ITEM_ALREADY_BOOKED',
@@ -19396,9 +19741,26 @@ export const tools: McpTool[] = [
       // Nothing is guessed: the AI extraction and Peppol never suggest an
       // account, so the old '4000' fallback booked every line of a supplier
       // without a default to Inköp av varor. A line left without an account
-      // stops the staging the way an unresolved supplier does.
+      // stops the staging the way an unresolved supplier does. The
+      // supplier's one account yields, line by line, to a line that names
+      // the item's own category as another kind of the same thing
+      // (trängselskatt against fordonsskatt), as the supplier invoice editor
+      // reads the invoice (accountForInvoiceWords). The category is a hint: a
+      // failed read leaves every line on the supplier's account.
+      const wordsLines = readingLinesForWords(extracted)
+      const itemCategory =
+        supplierDefaultExpenseAccount && lineItemsExt.some((li, idx) => !lineOverrideMap.has(idx + 1) && !li.accountSuggestion)
+          ? await resolveInboxPurchaseCategories(supabase, companyId, [{ ...inbox, id: inboxItemId, extracted_data: extracted, matched_supplier_id: supplierId }])
+              .then((categories) => categories.get(inboxItemId)?.code ?? null)
+              .catch((err: unknown) => {
+                log.warn('inbox item category for the line accounts could not be read', { inboxItemId, err: err instanceof Error ? err.message : String(err) })
+                return null
+              })
+          : null
       const lineAccounts = lineItemsExt.map((li, idx) =>
-        lineOverrideMap.get(idx + 1) ?? (li.accountSuggestion as string | null | undefined) ?? supplierDefaultExpenseAccount,
+        lineOverrideMap.get(idx + 1)
+          ?? (li.accountSuggestion as string | null | undefined)
+          ?? (supplierDefaultExpenseAccount ? accountForInvoiceWords(supplierDefaultExpenseAccount, [wordsLines[idx]], itemCategory) : null),
       )
       const unaccountedLines = lineItemsExt.flatMap((li, idx) => {
         const account = lineAccounts[idx]
@@ -19460,7 +19822,7 @@ export const tools: McpTool[] = [
 
       // Translate extracted line items into the supplier_invoice_items shape.
       // Accounts were resolved above: line_overrides, then accountSuggestion,
-      // then supplier.default_expense_account.
+      // then supplier.default_expense_account as the line's words read it.
       // Each line as the document prints it, for the gross reading below.
       const printedLines: PrintedLineAmount[] = []
       // Foreign VAT carried in the cost of each line (net reading), for the preview.
@@ -19814,10 +20176,42 @@ export const tools: McpTool[] = [
           : {}),
       }
 
+      // The OCR on another invoice of the supplier (crm#2253): in the two
+      // cases the editor asks a person about (one other live invoice, or one
+      // with the same date and amount), the preview names that invoice, the
+      // approver reads the editor's sentence, and a company rule that would
+      // book it without a person holds it (supplier_invoice_operation_unfit:
+      // payment_reference_reused). The amount is the payable the approval
+      // stores; a lookup that fails says nothing, as before.
+      const referenceReuse = await referenceReuseNotice(
+        supabase,
+        companyId,
+        {
+          supplierId,
+          number: supplierInvoiceNumber,
+          reference: paymentReference,
+          invoiceDate,
+          total: supplierInvoicePayableTotal(params.subtotal, params.vat_amount, reverseCharge),
+          currency,
+        },
+        log,
+      )
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
         supplier_resolution: supplierResolution,
+        // Registered again: the invoice it was registered as is credited.
+        ...(underlagRelease.supplier_invoice_id
+          ? {
+              registers_again: {
+                credited_supplier_invoice_id: underlagRelease.supplier_invoice_id,
+                note: underlagRelease.copy_from_document_id
+                  ? 'The invoice this item was registered as is credited. Approving registers the underlag again; the credited verifikat keeps the document and the new registration gets a byte-identical copy of it.'
+                  : 'The invoice this item was registered as is credited. Approving registers the underlag again.',
+              },
+            }
+          : {}),
         extracted_supplier_name: supplierIdentity.name,
         extracted_org_number: supplierIdentity.orgNumber,
         extracted_vat_number: supplierIdentity.vatNumber,
@@ -19848,6 +20242,7 @@ export const tools: McpTool[] = [
           ? { reverse_charge_kind: supplierInvoiceReverseChargeKind(supplierType as ReverseChargeSupplierType, reverseChargeKind.kind) }
           : {}),
         payment_reference: paymentReference,
+        ...(referenceReuse ? { payment_reference_reused: { ...referenceReuse.reused, note: referenceReuse.message_en } } : {}),
         subtotal: params.subtotal,
         vat_amount: params.vat_amount,
         total: params.total,
@@ -19927,11 +20322,16 @@ export const tools: McpTool[] = [
       // What the approval card shows above the preview (preview.compliance_warning).
       const complianceNotes = [
         payeeAssessment.alert ? payeeAlertWarning(payeeAssessment.alert).message_sv : null,
+        referenceReuse?.message_sv ?? null,
         reverseChargeOverridden
           ? `Leverantören är ${supplierType === 'eu_business' ? 'ett företag i ett annat EU-land' : 'ett företag utanför EU'}, så köp från den bokförs normalt med omvänd skattskyldighet (beräknad moms på 2645 och 2614). `
             + `Momsbehandlingen är ändå satt till ${vatTreatment}, vilket bara stämmer när köpet inte omfattas av omvänd skattskyldighet, till exempel en momsfri finansiell tjänst eller försäkring, en persontransport eller en leverantör som tar ut svensk moms.`
           : null,
       ].filter((note): note is string => note !== null)
+
+      // Attest is a step only with the attest policy on
+      // (companyAttestsSupplierInvoices); a failed read keeps the attest hint.
+      const attestPolicyOn = await loadAttestPolicyOn(supabase, companyId).catch(() => true)
 
       return stage({
         supabase,
@@ -19944,11 +20344,14 @@ export const tools: McpTool[] = [
         actor,
         ...(complianceNotes.length > 0 ? { complianceNote: complianceNotes.join(' ') } : {}),
         next: {
-          // Kontantmetoden has no attest step: pointing its agent at the
-          // attest tool sent it after a step the app never shows (crm#1156).
-          description: companyAttestsSupplierInvoices(accountingMethod)
+          // Without an attest step (kontantmetoden, or no attest policy on),
+          // pointing the agent at the attest tool sent it after a step the
+          // app never shows (crm#1156).
+          description: companyAttestsSupplierInvoices(accountingMethod, attestPolicyOn)
             ? 'After approval, attest via gnubok_approve_supplier_invoice and pay via the bank flow.'
-            : 'After approval, pay it via the bank flow: kontantmetoden has no attest step, and the purchase is booked when the outgoing bank transaction is matched to the invoice.',
+            : accountingMethod === 'cash'
+              ? 'After approval, pay it via the bank flow: kontantmetoden has no attest step, and the purchase is booked when the outgoing bank transaction is matched to the invoice.'
+              : 'After approval, pay it via the bank flow: the company has no attest policy on, so the invoice is ready to pay once registered.',
           tool: 'gnubok_get_inbox_item',
           args: { inbox_item_id: inboxItemId },
         },
@@ -20553,16 +20956,22 @@ export const tools: McpTool[] = [
         periodsByYear.set(year, bucket)
       }
 
-      // ── Batch-fetch documents.
+      // ── Batch-fetch documents, in slices of ID_READ_CHUNK: the ids travel
+      //    in the GET query string, which the gateway refuses past its
+      //    limit, and one call names up to 300 documents.
       type LinkDoc = { id: string; file_name: string; mime_type: string; journal_entry_id: string | null }
       const fetchDocs = async (ids: string[]) => {
-        const { data, error } = await supabase
-          .from('document_attachments')
-          .select('id, file_name, mime_type, journal_entry_id')
-          .in('id', ids)
-          .eq('company_id', companyId)
-        if (error) throw dbError(error)
-        return (data ?? []) as LinkDoc[]
+        const docs: LinkDoc[] = []
+        for (const slice of chunk(ids, ID_READ_CHUNK)) {
+          const { data, error } = await supabase
+            .from('document_attachments')
+            .select('id, file_name, mime_type, journal_entry_id')
+            .in('id', slice)
+            .eq('company_id', companyId)
+          if (error) throw dbError(error)
+          docs.push(...((data ?? []) as LinkDoc[]))
+        }
+        return docs
       }
       let documentIds = [...new Set(rawLinks.map((l) => l.document_id))]
       const docsById = new Map((await fetchDocs(documentIds)).map((d) => [d.id, d]))
@@ -20630,17 +21039,19 @@ export const tools: McpTool[] = [
           je,
         ]))
       }
-      // By id: at most 300 per call, under the 1000-row cap.
+      // By id: at most 300 per call, under the 1000-row cap. In slices of
+      // ID_READ_CHUNK: the ids travel in the GET query string, which the
+      // gateway refuses past its limit.
       const entryIds = [...new Set(rawLinks.flatMap((l) => (l.journal_entry_id ? [l.journal_entry_id] : [])))]
-      let jesById = new Map<string, CandidateJe>()
-      if (entryIds.length > 0) {
+      const jesById = new Map<string, CandidateJe>()
+      for (const ids of chunk(entryIds, ID_READ_CHUNK)) {
         const { data: byId, error: byIdError } = await supabase
           .from('journal_entries')
           .select('id, entry_date, description, voucher_series, voucher_number, status, fiscal_period_id')
           .eq('company_id', companyId)
-          .in('id', entryIds)
+          .in('id', ids)
         if (byIdError) throw dbError(byIdError)
-        jesById = new Map(((byId ?? []) as CandidateJe[]).map((je) => [je.id, je]))
+        for (const je of (byId ?? []) as CandidateJe[]) jesById.set(je.id, je)
       }
       const periodsById = new Map((periods ?? []).map((p) => [p.id as string, p as LinkPeriod]))
 
@@ -22660,7 +23071,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_register_absence',
     keywords: ['frånvaro', 'sjukanmälan', 'semester', 'vab'],
     title: 'Register Absence (Frånvaro)',
-    description: 'Stage absence registration (sick, vab, parental, ...) for an employee over a date range, max 92 days, weekends skipped unless included. Commit via gnubok_approve_pending_operation; recalculate any open salary run afterwards.',
+    description: 'Stage absence (sick, vab, parental, ...) for an employee over a date range, max 92 days, weekends skipped unless included. A day a paid or declared run already read goes to the next draft run via carried_to_run_id. Commit via gnubok_approve_pending_operation; recalculate after.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -22676,15 +23087,20 @@ export const tools: McpTool[] = [
         hours_per_day: { type: 'number', description: 'Hours per day. Omitted: one scheduled day of the employee (use e.g. half that for half days)' },
         notes: { type: 'string', description: 'Optional note' },
         include_weekends: { type: 'boolean', description: 'Also register Saturday/Sunday (default false)' },
+        carried_to_run_id: {
+          type: 'string',
+          description:
+            'For days on dates a paid, booked or declared salary run already read, or a monthly-paid employee\'s absence between two runs\' windows behind one (late days): the next ordinary salary run that is neither paid nor declared, a draft with the employee on it (a correction draft only when named and its AGI is not filed). It deducts them, shows the dates on the payslip and reports them in its AGI. A refusal SALARY_REGISTER_DATES_LOCKED_BY_RUN with reason late_day_needs_later_run names it in later_salary_run. Other days ignore it.',
+        },
       },
       required: ['employee_id', 'from', 'to', 'absence_type'],
     },
     outputSchema: STAGED_OPERATION_SCHEMA,
     annotations: ANNOTATIONS_STAGED_WRITE,
     async execute(args, companyId, userId, supabase, actor) {
-      const { employee_id, from, to, absence_type, hours_per_day, notes, include_weekends } = args as {
+      const { employee_id, from, to, absence_type, hours_per_day, notes, include_weekends, carried_to_run_id } = args as {
         employee_id: string; from: string; to: string; absence_type: string
-        hours_per_day?: number; notes?: string; include_weekends?: boolean
+        hours_per_day?: number; notes?: string; include_weekends?: boolean; carried_to_run_id?: string
       }
       if (!employee_id) throw badArgument('employee_id', 'employee_id is required')
       if (!from) throw badArgument('from', 'from is required')
@@ -22705,9 +23121,21 @@ export const tools: McpTool[] = [
         hoursPerDay: hours_per_day,
         notes: notes ?? null,
         includeWeekends: include_weekends,
+        carriedToRunId: carried_to_run_id ?? null,
         dryRun: true,
       })
       if (!preflight.ok) {
+        // A register refusal names the run, the dates and the way out (for a
+        // late day, the run to pass as carried_to_run_id).
+        const refusal = registerRefusalMessageSv(preflight.code, preflight.details, 'api')
+        if (refusal) {
+          throw codedRefusal(
+            preflight.code,
+            [`Cannot register absence: ${preflight.code}.`, getErrorEntry(preflight.code)?.message_en, refusal, JSON.stringify(preflight.details)]
+              .filter(Boolean)
+              .join(' '),
+          )
+        }
         throw serviceRefusal('Cannot register absence', preflight)
       }
 
@@ -22725,7 +23153,16 @@ export const tools: McpTool[] = [
         userId,
         type: 'register_absence',
         title: `Registrera frånvaro: ${employeeName}, ${absence_type} ${from}${to !== from ? ` till ${to}` : ''}`,
-        params: { employee_id, from, to, absence_type, hours_per_day: hours_per_day ?? null, notes: notes ?? null, include_weekends: include_weekends ?? false },
+        params: {
+          employee_id,
+          from,
+          to,
+          absence_type,
+          hours_per_day: hours_per_day ?? null,
+          notes: notes ?? null,
+          include_weekends: include_weekends ?? false,
+          carried_to_run_id: carried_to_run_id ?? null,
+        },
         preview: {
           employee_id,
           employee_name: employeeName,
@@ -22735,6 +23172,11 @@ export const tools: McpTool[] = [
           day_count: preflight.data.count,
           hours_per_day: preflight.data.hours_per_day,
           dates_sample: preflight.data.days.slice(0, 10).map((d) => (d as { absence_date: string }).absence_date),
+          // The late days among them and the run that deducts them.
+          late_days: preflight.data.days
+            .filter((d) => (d as { carried_to_run_id?: string | null }).carried_to_run_id)
+            .map((d) => (d as { absence_date: string }).absence_date),
+          carried_to_run_id: carried_to_run_id ?? null,
         },
         actor,
         next: {
@@ -22796,6 +23238,15 @@ export const tools: McpTool[] = [
         dryRun: true,
       })
       if (!preflight.ok) {
+        const refusal = registerRefusalMessageSv(preflight.code, preflight.details, 'api')
+        if (refusal) {
+          throw codedRefusal(
+            preflight.code,
+            [`Cannot delete absence: ${preflight.code}.`, getErrorEntry(preflight.code)?.message_en, refusal, JSON.stringify(preflight.details)]
+              .filter(Boolean)
+              .join(' '),
+          )
+        }
         throw serviceRefusal('Cannot delete absence', preflight)
       }
       if (preflight.data.deleted_count === 0) {
@@ -25836,6 +26287,7 @@ export const tools: McpTool[] = [
         date_source: string
         would_create_reversal_journal_entry: boolean
         would_book_original_first?: boolean
+        original_journal_entry?: unknown
       }
 
       return stage({
@@ -25854,8 +26306,9 @@ export const tools: McpTool[] = [
           credit_date: p.credit_date,
           credit_date_source: p.date_source,
           posts_journal_entry: p.would_create_reversal_journal_entry,
-          // accounted#58: the unbooked original is booked first, on its own date.
-          ...(p.would_book_original_first ? { books_original_first: true } : {}),
+          // accounted#58: the unbooked original is booked first, on its own date,
+          // with the verifikat the Bokför step's dry run builds.
+          ...(p.would_book_original_first ? { books_original_first: true, original_journal_entry: p.original_journal_entry ?? null } : {}),
           ...(parsed.data.inbox_item_id ? { inbox_item_id: parsed.data.inbox_item_id } : {}),
         },
         actor,
@@ -27183,7 +27636,7 @@ export const tools: McpTool[] = [
         update_account_names: { type: 'boolean', description: 'Use the file\'s #KONTO names for created and existing accounts (default true); false keeps BAS names' },
         only_used_accounts: { type: 'boolean' },
         confirm_org_number_mismatch: { type: 'boolean' },
-        on_existing_year: { enum: ['append', 'append_with_duplicates'], description: 'Imported year: add only new vouchers' },
+        on_existing_year: { type: 'string', enum: ['append', 'append_with_duplicates'], description:'Imported year: add only new vouchers' },
         series_map: { type: 'object', description: 'Append: {"K":"A"} books series K in A' },
       },
       required: ['filename', 'mappings'],
@@ -28061,6 +28514,12 @@ export const tools: McpTool[] = [
       // rule correctEntry runs at commit, refused here before staging.
       await assertCorrectedImportVatBase(supabase, companyId, original.source_type, lines)
 
+      // The year's opening balance, a booked payroll run's verifikat and a
+      // planenlig avskrivning go through their register's own flow while it
+      // can act: the rule correctEntry runs at commit, refused here before
+      // staging (lib/core/bookkeeping/own-correction-flow.ts).
+      await assertNoOwnCorrectionFlow(supabase, companyId, original, stornoTarget)
+
       // Chain-depth guard at staging time so the agent reconsiders NOW, not at
       // approval. The executor (commitCorrectEntry → correctEntry) re-checks.
       if (!allowDeepChain) {
@@ -28085,6 +28544,30 @@ export const tools: McpTool[] = [
       if (!sidesSwapped && negatesOriginal(lines, originalLines)) {
         throw new MeaninglessCorrectionError('negates_original')
       }
+
+      // A basis pair beside an account that reports ruta 20-24 itself counts
+      // the purchase twice in the momsdeklaration: the booking-time warning
+      // every typed door asks (lib/vat/voucher-rc-basis-twice-warning.ts),
+      // advice for the agent and the approver, never a refusal. A failed
+      // read never stops the staging.
+      const basisTwice = await rcBasisTwiceVoucherWarning(supabase, companyId, {
+        lines,
+        replaces: {
+          entry_date: original.entry_date,
+          lines: originalLines.map((l) => ({
+            account_number: l.account_number,
+            debit_amount: Number(l.debit_amount) || 0,
+            credit_amount: Number(l.credit_amount) || 0,
+          })),
+        },
+        ...(original.source_type === 'opening_balance' ? { opening_balance: true } : {}),
+      }).catch((err: unknown) => {
+        log.warn('correct_entry: reverse-charge basis check failed (continuing)', err as Error)
+        return null
+      })
+      const warnings = [ownedBy?.hint_sv, vatWarning?.message_sv, basisTwice?.message_sv].filter(
+        (w): w is string => !!w,
+      )
 
       return stage({
         supabase,
@@ -28146,9 +28629,7 @@ export const tools: McpTool[] = [
           },
           ...(dimensionResolutions.length > 0 ? { dimension_resolutions: dimensionResolutions } : {}),
           ...(ownedBy ? { owned_by: ownedBy } : {}),
-          ...(ownedBy || vatWarning
-            ? { warnings: [ownedBy?.hint_sv, vatWarning?.message_sv].filter((w): w is string => !!w) }
-            : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
           will: stornoTarget.moved
             ? `post a storno that mirrors the original and a new corrected entry, both dated ${stornoTarget.date} in the first open period and naming the original; the original stays as booked in its locked period (BFL 5 kap 5§)`
             : 'post a storno that mirrors the original, then post a new corrected entry, then mark the original as reversed (BFL 5 kap 5§)',
@@ -28161,6 +28642,9 @@ export const tools: McpTool[] = [
           tool: 'gnubok_query_journal',
         },
         dateForPeriodCheck: stornoTarget.date,
+        // The approval card in Att göra shows compliance_warning: the
+        // approver reads the double count there too.
+        ...(basisTwice ? { complianceNote: basisTwice.message_sv } : {}),
       })
     },
   },
@@ -28840,8 +29324,15 @@ export const tools: McpTool[] = [
         proceeds_account: { type: 'string', description: "Account the proceeds landed on (default: the company's primary bank account)" },
         fiscal_period_id: { type: 'string', description: 'Open fiscal period the voucher is posted in' },
         vat_treatment: { type: 'string', enum: [...ASSET_DISPOSAL_VAT_TREATMENTS], description: 'Required for a sale with proceeds; forbidden otherwise' },
-        jamkning_original_input_vat: { type: 'number', description: 'Original input VAT at acquisition (with the deduction percent) enables the jämkning assessment' },
-        jamkning_original_deduction_percent: { type: 'number', description: '0-100' },
+        jamkning_original_input_vat: {
+          type: 'number',
+          description:
+            'The original input VAT in SEK (ML 15 kap. 15 §). For equipment it is the whole VAT on acquiring or importing it, whether deducted or not, including VAT you accounted for yourself on an EU purchase or under reverse charge: no VAT on the invoice does not make it 0. For a building it is the amount ML 15 kap. 15 § names. 0 only when no VAT arose. Required with jamkning_original_deduction_percent when the asset may be an investment good (ML 15 kap.): disposed inside its adjustment period (5 years; 10 for buildings and land) with an acquisition cost of at least 200 000 SEK (400 000 for buildings and land). Without them the call answers ASSET_JAMKNING_DATA_REQUIRED.',
+        },
+        jamkning_original_deduction_percent: {
+          type: 'number',
+          description: '0-100: the share of that VAT deducted at purchase. Required with jamkning_original_input_vat.',
+        },
         business_transfer_confirmed: { type: 'boolean', description: 'Required for business_transfer' },
         adjustment_document_confirmed: { type: 'boolean', description: 'Required when the jämkning obligation transfers (justeringshandling)' },
         ...STAGING_ARGS_PROPERTIES,
@@ -30872,6 +31363,10 @@ const SERVER_CAPABILITIES = {
     'io.modelcontextprotocol/ui': {},
     // MCP Tasks: durable handles for long-running tool calls (see tasks.ts).
     [TASKS_EXTENSION_ID]: {},
+    // MCP Skills: the skill catalog as native skills, skills/list and
+    // skills/get plus skill://<slug>/SKILL.md (see skills/extension.ts).
+    // No directoryRead: every skill is one file, so its entry is its tree.
+    [SKILLS_EXTENSION_ID]: {},
   },
 }
 
@@ -31909,6 +32404,14 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     return decorated
   }
 
+  // The skills served under the skills extension: the company-independent
+  // catalog resources/list lists, each SKILL.md built with this connection's
+  // tool names (skills/extension.ts).
+  const loadServedSkillFiles = async () =>
+    buildSkillFiles(await loadAllSkills(supabase), (text) =>
+      projectToolReferencesInText(text, toolNamespace, getCanonicalToolNames())
+    )
+
   // ── Dispatch ──
   const { method, id, params } = body
 
@@ -32720,8 +33223,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         })
         return NextResponse.json(
           jsonRpc(id ?? null, {
-            resultType: 'task',
-            task: taskToWire(task),
+            ...createTaskResult(task),
             _meta: { [META_SERVER_INFO]: SERVER_INFO_BY_NAMESPACE[toolNamespace] },
           })
         )
@@ -33031,6 +33533,31 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         )
       }
 
+      // skill://<slug>/SKILL.md: a skill under the skills extension, served
+      // byte for byte as its skills/list entry's digest describes.
+      const servedSkillSlug = slugFromSkillFileUri(uri)
+      if (servedSkillSlug) {
+        const file = (await loadServedSkillFiles()).find((f) => f.slug === servedSkillSlug)
+        if (file) {
+          emitResourceReadTelemetry({
+            uri,
+            kind: 'skill',
+            success: true,
+            errorCode: null,
+            actor,
+            latencyMs: Date.now() - readStartedAt,
+            requestId: id ?? null,
+            userId,
+            companyId,
+          })
+          return NextResponse.json(
+            jsonRpc(id ?? null, decorate({
+              contents: [{ uri, mimeType: SKILL_MIME_TYPE, text: file.text }],
+            }, CACHE_SKILLS))
+          )
+        }
+      }
+
       // Skills exposed at Accounted://skill/<slug>: Markdown bodies, forward-compatible
       // with a future native MCP skills/list primitive. Atom slugs (slash-bearing
       // registry ids) are URL-encoded in the URI; skillSlugFromUri decodes.
@@ -33152,6 +33679,29 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       })
       return NextResponse.json(
         jsonRpcError(id ?? null, -32602, `Resource not found: "${uri}"`)
+      )
+    }
+
+    // Skills extension (io.modelcontextprotocol/skills): one page holds the
+    // whole catalog, so no cursor is ever returned.
+    case 'skills/list': {
+      const files = await loadServedSkillFiles()
+      return NextResponse.json(
+        jsonRpc(id ?? null, decorate({ skills: files.map(skillEntry) }, CACHE_SKILLS))
+      )
+    }
+
+    case 'skills/get': {
+      const uri = (params as Record<string, unknown> | undefined)?.uri
+      const slug = slugFromSkillFileUri(uri)
+      const file = slug ? (await loadServedSkillFiles()).find((f) => f.slug === slug) : undefined
+      if (!file) {
+        return NextResponse.json(
+          jsonRpcError(id ?? null, -32602, `No skill is served at ${typeof uri === 'string' ? uri : '(no uri)'}`)
+        )
+      }
+      return NextResponse.json(
+        jsonRpc(id ?? null, decorate({ skill: skillEntry(file) }, CACHE_SKILLS))
       )
     }
 

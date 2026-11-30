@@ -127,7 +127,7 @@ function plannedFormLabel(code: string | null | undefined): string | null {
 }
 import JourneyTrack from './JourneyTrack'
 import Question from './Question'
-import ChipRow from './ChipRow'
+import ChipRow, { type ChipOption } from './ChipRow'
 import YearBand from './YearBand'
 import JourneyDatePicker from './JourneyDatePicker'
 import AddressFields from './AddressFields'
@@ -920,14 +920,6 @@ export default function OnboardingJourney({
                 .
               </p>
             )}
-            {/* Someone who has not formed the company yet: the formation
-                flow prepares it and sets it up here once registered. */}
-            <p className="jny-more">
-              {t('journey_start_ab_pre')}{' '}
-              <Link className="jny-link" href={FORMATION_PATH}>
-                {t('journey_start_ab_link')}
-              </Link>
-            </p>
           </Question>
         )
 
@@ -951,6 +943,16 @@ export default function OnboardingJourney({
               }
               {...flyProps}
             />
+            {/* A company that is not registered yet: the formation flow
+                prepares it and sets it up here once registered. */}
+            {firmByPersonnummer ? null : (
+              <p className="jny-more">
+                {t('journey_start_ab_pre')}{' '}
+                <Link className="jny-link" href={FORMATION_PATH}>
+                  {t('journey_start_ab_link')}
+                </Link>
+              </p>
+            )}
           </Question>
         )
       }
@@ -1126,7 +1128,6 @@ export default function OnboardingJourney({
                 }
                 {...flyProps}
               />
-              <FirstYearLine t={t} onPick={() => dispatch({ type: 'FY_FIRST_SELECTED' })} />
             </Question>
           )
         }
@@ -1140,6 +1141,21 @@ export default function OnboardingJourney({
           : false
         const confirmMode = startMonth !== null
         const title = confirmMode ? t('journey_fy_confirm_title') : t('journey_fy_ask_title')
+        // With the registered year on screen, the answer that agrees with it
+        // is the one chip; the other answers sit on a quiet line under it. A
+        // first year the registration day points at stays a chip.
+        const firstChip: ChipOption<'confirm' | 'other' | 'first'> = {
+          key: 'first',
+          label: t('journey_fy_first'),
+          rec: firstYearSuggested ? t('journey_suggested') : undefined,
+        }
+        const fyChips: ChipOption<'confirm' | 'other' | 'first'>[] = confirmMode
+          ? [{ key: 'confirm', label: t('journey_fy_yes') }, ...(firstYearSuggested ? [firstChip] : [])]
+          : [
+              { key: 'confirm', label: t('journey_fy_calendar') },
+              { key: 'other', label: t('journey_fy_other') },
+              firstChip,
+            ]
         const sub = confirmMode
           ? startMonth === 1
             ? t('journey_fy_confirm_sub_calendar')
@@ -1156,18 +1172,7 @@ export default function OnboardingJourney({
             attn={state.serverError === 'period_invalid' ? t('journey_err_period') : undefined}
           >
             <ChipRow
-              options={[
-                {
-                  key: 'confirm',
-                  label: confirmMode ? t('journey_fy_yes') : t('journey_fy_calendar'),
-                },
-                { key: 'other', label: t('journey_fy_other') },
-                {
-                  key: 'first',
-                  label: t('journey_fy_first'),
-                  rec: firstYearSuggested ? t('journey_suggested') : undefined,
-                },
-              ]}
+              options={fyChips}
               onPick={(k) => {
                 if (k === 'other') dispatch({ type: 'FY_OTHER_SELECTED' })
                 else if (k === 'first') dispatch({ type: 'FY_FIRST_SELECTED' })
@@ -1177,7 +1182,22 @@ export default function OnboardingJourney({
               }}
               {...flyProps}
             />
-            <FirstYearLine t={t} onPick={() => dispatch({ type: 'FY_FIRST_SELECTED' })} />
+            {confirmMode ? (
+              <p className="jny-more">
+                {t('journey_fy_wrong_lead')}{' '}
+                <button type="button" className="jny-link" onClick={() => dispatch({ type: 'FY_OTHER_SELECTED' })}>
+                  {t('journey_fy_other')}
+                </button>
+                {firstYearSuggested ? null : (
+                  <>
+                    {' · '}
+                    <button type="button" className="jny-link" onClick={() => dispatch({ type: 'FY_FIRST_SELECTED' })}>
+                      {t('journey_fy_first')}
+                    </button>
+                  </>
+                )}
+              </p>
+            ) : null}
           </Question>
         )
       }
@@ -1205,7 +1225,13 @@ export default function OnboardingJourney({
               regIso
                 ? t('journey_fystart_reg_sub', { date: formatDayMonthYear(regIso) })
                 : personOwned
-                  ? t('journey_fystart_ef_sub')
+                  // Someone who has not registered yet has no registration
+                  // day to give: a sole trader's bookkeeping duty begins
+                  // with the first business event (BFL 2 kap.), said here
+                  // in plain words.
+                  ? state.settings.f_skatt === false
+                    ? t('journey_fystart_ef_sub_unregistered')
+                    : t('journey_fystart_ef_sub')
                   : t('journey_fystart_ab_sub')
             }
           >

@@ -26,12 +26,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 import { getConnection } from '@/lib/digital-mailboxes/connections'
+import { isActiveSender, sendingNotActiveRefusal } from '@/lib/digital-mailboxes/sending-not-active'
 import { isDigitalMailboxApiError } from '@/lib/digital-mailboxes/http'
 import { personnummer12 } from '@/lib/digital-mailboxes/identifiers'
 import { getDigitalMailboxProviders } from '@/lib/digital-mailboxes/providers'
 import type {
   DigitalMailboxProviderId,
   MailboxRecipient,
+  MailboxSender,
   OutgoingPayment,
 } from '@/lib/digital-mailboxes/types'
 import { isLegalPersonOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org-number'
@@ -40,6 +42,7 @@ import { issueAndBookInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import { invoicePaymentReference, invoicePrintsBankgiro, invoicePrintsPlusgiro } from '@/lib/invoices/ocr-reference'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import type { Logger } from '@/lib/logger'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { usageGateRefusal } from '@/lib/usage/gate'
@@ -78,6 +81,8 @@ export type DigitalMailboxSendOutcome =
       details?: Record<string, unknown>
       messageSv?: string
       messageEn?: string
+      /** Replaces the registry's next step for `code` (DIGITAL_MAILBOX_SENDING_NOT_ACTIVE per state). */
+      remediation?: StructuredErrorRemediation
       bookingError?: unknown
     }
 
@@ -214,26 +219,42 @@ async function recordDispatch(
   return (data as { id: string }).id
 }
 
-export async function sendInvoiceToDigitalMailbox(
-  ctx: DigitalMailboxSendContext,
+export type MailboxSendRefusal = Extract<DigitalMailboxSendOutcome, { ok: false }>
+
+interface MailboxSendReady {
+  ok: true
+  sender: MailboxSender
+  tenantRef: string
+  invoice: LoadedInvoice
+  recipient: MailboxRecipient
+  settings: CompanySettings
+}
+
+/**
+ * Every check of the send that can refuse, in the send's order, changing
+ * nothing: the provider, the demo company, the company's active sending,
+ * the usage gate, the invoice, its recipient and the recipient's mailbox
+ * (the provider's match, a read there), the company settings.
+ */
+async function mailboxSendPreflight(
+  ctx: Pick<DigitalMailboxSendContext, 'supabase' | 'service' | 'companyId' | 'log'>,
   invoiceId: string,
   providerId: DigitalMailboxProviderId,
-): Promise<DigitalMailboxSendOutcome> {
+): Promise<MailboxSendReady | MailboxSendRefusal> {
   const sender = getDigitalMailboxProviders()[providerId]?.sender
   if (!sender) return { ok: false, code: 'DIGITAL_MAILBOX_NOT_CONFIGURED' }
   if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return { ok: false, code: 'DIGITAL_MAILBOX_SANDBOX' }
 
   const connection = await getConnection(ctx.service, ctx.companyId, providerId)
-  if (connection?.send_state !== 'active' || !connection.tenant_ref) {
-    return { ok: false, code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' }
-  }
+  // Off, waiting for the provider's approval, or declined: the refusal says which.
+  if (!isActiveSender(connection)) return { ok: false, ...sendingNotActiveRefusal(providerId, connection) }
   const tenantRef = connection.tenant_ref
   // Every send is a billable unit, a resend too: past what the
   // month includes it waits for a subscription and an admin's acceptance.
   const usageGate = await usageGateRefusal(ctx.service, ctx.companyId, `${providerId}_send`)
   if (usageGate) return usageGate
 
-  let invoice = await loadInvoice(ctx.supabase, ctx.companyId, invoiceId)
+  const invoice = await loadInvoice(ctx.supabase, ctx.companyId, invoiceId)
   if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND' }
   const block = invoiceMailboxBlock(invoice)
   if (block) return { ok: false, code: block, details: { status: invoice.status } }
@@ -251,7 +272,44 @@ export async function sendInvoiceToDigitalMailbox(
 
   const { data: settingsRow } = await ctx.supabase.from('company_settings').select('*').eq('company_id', ctx.companyId).single()
   if (!settingsRow) return { ok: false, code: 'INVOICE_SEND_COMPANY_SETTINGS_MISSING' }
-  const settings = settingsRow as CompanySettings
+  return { ok: true, sender, tenantRef, invoice, recipient, settings: settingsRow as CompanySettings }
+}
+
+export interface InvoiceMailboxSendCheck {
+  provider: DigitalMailboxProviderId
+  recipient_kind: MailboxRecipient['kind']
+  /** True for a draft: the send numbers, issues and books it before it leaves. */
+  will_issue: boolean
+}
+
+/**
+ * Whether sendInvoiceToDigitalMailbox would go ahead, without issuing or
+ * sending anything: the same checks, refused with the same codes. An agent's
+ * staged send (gnubok_send_invoice with channel kivra or billo) runs it, so a
+ * customer the mailbox cannot reach is refused before anyone approves.
+ */
+export async function checkInvoiceMailboxSend(
+  ctx: Pick<DigitalMailboxSendContext, 'supabase' | 'service' | 'companyId' | 'log'>,
+  invoiceId: string,
+  providerId: DigitalMailboxProviderId,
+): Promise<{ ok: true; data: InvoiceMailboxSendCheck } | MailboxSendRefusal> {
+  const ready = await mailboxSendPreflight(ctx, invoiceId, providerId)
+  if (!ready.ok) return ready
+  return {
+    ok: true,
+    data: { provider: providerId, recipient_kind: ready.recipient.kind, will_issue: ready.invoice.status === 'draft' },
+  }
+}
+
+export async function sendInvoiceToDigitalMailbox(
+  ctx: DigitalMailboxSendContext,
+  invoiceId: string,
+  providerId: DigitalMailboxProviderId,
+): Promise<DigitalMailboxSendOutcome> {
+  const ready = await mailboxSendPreflight(ctx, invoiceId, providerId)
+  if (!ready.ok) return ready
+  const { sender, tenantRef, recipient, settings } = ready
+  let invoice = ready.invoice
 
   let issued = false
   let journalEntryId: string | null = null

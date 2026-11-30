@@ -20,6 +20,7 @@ import { InkText } from '@/components/onboarding/journey/ink'
 import type { TheaterApi } from '../engines/theater-engine'
 import { Theater, type TheaterLine, type TheaterModelInput } from '../ui/Theater'
 import { Facts, Wait } from '../ui/Verdicts'
+import { BooksOnward } from '../ui/BooksOnward'
 import { InsightPanel } from '../ui/InsightPanel'
 import { CHANGE_LINK_CLASS, OptRow, OptRows, Sentence, Switch } from '../ui/Sentence'
 import {
@@ -66,8 +67,8 @@ function yearsOf(files: FileEntry[]): string[] {
 }
 
 /**
- * Ladda upp SIE-filen: drop one or more SIE 4 files, the facts ink in, one
- * sentence says what will be read with Ändra behind it, then the theater
+ * Ladda upp SIE-filen: drop one or more SIE 4 files, the file's company inks
+ * in, one sentence says what will be read with Ändra behind it, then the theater
  * runs while the server writes, oldest year first. Unmapped accounts are
  * created from the file, no mapping page, no VAT review gate: momskoder
  * for revenue accounts are set on the genomlysning instead. Only a selected
@@ -95,6 +96,8 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const [prepared, setPrepared] = useState(0)
   const [jobPhase, setJobPhase] = useState<JobPhase | null>(null)
   const [written, setWritten] = useState(0)
+  // How many of the written verifikat are opening balances (one per file that carries one).
+  const [openingWritten, setOpeningWritten] = useState(0)
   const [fileIdx, setFileIdx] = useState(0)
   const [created, setCreated] = useState(0)
   const [importError, setImportError] = useState<string | null>(null)
@@ -199,10 +202,10 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const facts = useMemo(() => {
     if (ready.length === 0) return []
     const list: { text: string; warn?: boolean }[] = []
+    // The sentence under the file says the years and the verifikat once;
+    // here stand whose file it is and what the sentence does not say.
     if (company) list.push({ text: company })
-    list.push({ text: t('fact_years', { count: nYears }) })
-    list.push({ text: t('fact_vouchers', { count: totalVouchers }) })
-    list.push(unmapped.length === 0 ? { text: t('fact_accounts_known', { count: totalAccounts }) } : { text: t('fact_accounts_new', { count: totalAccounts, created: unmapped.length }) })
+    if (unmapped.length > 0) list.push({ text: t('fact_accounts_new', { count: totalAccounts, created: unmapped.length }) })
     if (obsAccounts.length > 0) list.push({ text: t('fact_obs_to_2999', { accounts: obsAccounts.join(', ') }) })
     if (unresolved.length > 0) list.push({ text: t('accounts_outside_bas', { count: unresolved.length, accounts: unresolved.join(', ') }), warn: true })
     const fileOrgs = new Set<string>()
@@ -213,7 +216,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
       list.push({ text: tNotice('sie_org_mismatch', { fileOrg, companyOrg: f.parsed!.preview.companyOrgNumber ?? '?' }), warn: true })
     }
     return list
-  }, [ready.length, company, nYears, totalVouchers, totalAccounts, unmapped.length, obsAccounts, unresolved, orgMismatched, t, tNotice])
+  }, [ready.length, company, totalAccounts, unmapped.length, obsAccounts, unresolved, orgMismatched, t, tNotice])
 
   /* ── import ──────────────────────────────────────────────────────── */
   const lines: TheaterLine[] = [
@@ -250,6 +253,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
     setImportError(null)
     setTick(0)
     setWritten(0)
+    setOpeningWritten(0)
     setPrepared(0)
     setReg(null)
     setJobPhase('preparing')
@@ -322,11 +326,12 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
               setTick(writtenSoFar + written)
               apiRef.current?.setFeedCap(Math.min(totalVouchers, writtenSoFar + written))
             })
-          : (res.ok ? data.result : data?.error?.details?.result)) as { success?: boolean; journalEntriesCreated?: number; errors?: string[] } | undefined
+          : (res.ok ? data.result : data?.error?.details?.result)) as { success?: boolean; journalEntriesCreated?: number; openingBalanceEntryId?: string | null; errors?: string[] } | undefined
         if (!res.ok && !result) throw new Error(getErrorMessage(data))
         if (!result?.success) throw new Error(result?.errors?.length ? result.errors.join(' ') : getErrorMessage(data))
         writtenSoFar += result.journalEntriesCreated ?? 0
         setWritten(writtenSoFar)
+        if (result.openingBalanceEntryId) setOpeningWritten((count) => count + 1)
         setTick(writtenSoFar)
         for (const a of p.accounts) importedAccounts.push(a.number)
         void invalidateReferenceData(['ref:accounts', 'ref:fiscal-periods'])
@@ -463,12 +468,20 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
   const showDrop = phase === 'drop'
   const regBusy = reg === 'running'
   const canContinue = phase === 'imported' && !importError && (reg === 'done' || reg === 'skipped')
+  // The sources arrangement: once the books are in, the step says so and its
+  // one way on stands right under the title, over the theater, in view
+  // without scrolling. The stage gives the height back (books.css, .is-done).
+  const doneView = flags.sourcesFlow === true && canContinue
 
   return (
-    <div className="bks-host">
+    <div className={doneView ? 'bks-host is-done' : 'bks-host'}>
       <div className="jny-qstep" style={{ textAlign: 'center' }}>
-        <h1 className="jny-qtitle"><InkText text={t('sie_title')} /></h1>
-        <p className="jny-qsub">{sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}</p>
+        <h1 className="jny-qtitle"><InkText text={doneView ? t('sie_done_title') : t('sie_title')} /></h1>
+        {doneView ? (
+          <BooksOnward ctx={ctx} bringIntoView />
+        ) : (
+          <p className="jny-qsub">{sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}</p>
+        )}
       </div>
 
       {showDrop ? (
@@ -564,6 +577,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
           progress={regBusy || reg === 'done' ? undefined : {
             phase: importError ? 'failed' : phase === 'imported' ? 'complete' : jobPhase ?? 'checking',
             written: tick,
+            opening: openingWritten,
             total: totalVouchers,
             prepared,
             file: { current: fileIdx + 1, total: ordered.length },
@@ -600,7 +614,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         </div>
       ) : null}
 
-      {phase === 'imported' ? (
+      {phase === 'imported' && !doneView ? (
         <div className="jny-qactions">
           {canContinue ? (
             <Button size="lg" onClick={() => dispatch({ type: 'AFTER_BOOKS', flags })}>

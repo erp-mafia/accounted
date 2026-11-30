@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import type { UserUiState } from '@/types'
 import { SKIPPABLE_SETUP_STEPS } from '@/lib/onboarding/checklist'
 import { NAV_FAVORITES_CAP } from '@/lib/navigation/favorites'
+import { START_PAGE_IDS } from '@/lib/company/start-page'
 
 // Partial update: the client sends only the keys it changed. Strict schemas
 // so typos fail loudly instead of accumulating junk in the jsonb bag.
@@ -55,6 +56,16 @@ const BodySchema = z
     setup_skipped: z
       .record(z.string().uuid(), z.array(z.enum(SKIPPABLE_SETUP_STEPS)).max(SKIPPABLE_SETUP_STEPS.length))
       .optional(),
+    // Hem's first-thing block closed, per company: companyId -> ISO
+    // timestamp of the close. Merged per key like trial_expired_ack.
+    first_thing_closed: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
+    // Hem's question walk gone through, per company: companyId -> ISO
+    // timestamp. Merged per key like first_thing_closed.
+    hem_questions_passed: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
     // One-time Discord invite card: when it was closed or used. Plain
     // top-level value, so the default spread below replaces it.
     discord_invite_dismissed_at: z.string().datetime().optional(),
@@ -73,6 +84,18 @@ const BodySchema = z
     // sidebar draws one only when it is a row of the menu, so nothing stored
     // here is ever followed as a link.
     nav_favorites: z.array(z.string().max(200).startsWith('/')).max(NAV_FAVORITES_CAP).optional(),
+    // The area sidebar hidden, so the page takes the panel's whole width
+    // (components/dashboard/use-nav-side-hidden.ts). Plain top-level value,
+    // replaced by the spread. A new key, not the retired nav_collapsed: a bag
+    // that still holds that one from the old sidebar must not hide the menu.
+    nav_side_hidden: z.boolean().optional(),
+    // Verifikat list row density (components/bookkeeping/JournalEntryList).
+    // Plain top-level value, replaced by the spread.
+    journal_density: z.enum(['compact', 'comfortable']).optional(),
+    // Startsida per company (lib/company/start-page.ts): companyId -> the
+    // page a sign-in or a company switch lands on. Merged per key like
+    // first_thing_closed, so choosing for one company keeps the others.
+    start_page: z.record(z.string().uuid(), z.enum(START_PAGE_IDS)).optional(),
   })
   .strict()
 
@@ -118,8 +141,17 @@ export async function POST(request: Request) {
     ...(patch.trial_expired_ack
       ? { trial_expired_ack: { ...current.trial_expired_ack, ...patch.trial_expired_ack } }
       : {}),
+    ...(patch.first_thing_closed
+      ? { first_thing_closed: { ...current.first_thing_closed, ...patch.first_thing_closed } }
+      : {}),
+    ...(patch.hem_questions_passed
+      ? { hem_questions_passed: { ...current.hem_questions_passed, ...patch.hem_questions_passed } }
+      : {}),
     ...(patch.setup_skipped
       ? { setup_skipped: { ...current.setup_skipped, ...patch.setup_skipped } }
+      : {}),
+    ...(patch.start_page
+      ? { start_page: { ...current.start_page, ...patch.start_page } }
       : {}),
   }
 

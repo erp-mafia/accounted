@@ -245,6 +245,25 @@ describe('getErrorMessage: English locale uses registry English (C9)', () => {
   })
 })
 
+describe('getErrorMessage: a supplier change left half done', () => {
+  it('says in each language that the invoice moved while its verifikat text did not, never the refusal', async () => {
+    // The envelope the change-supplier route answers, as its dialog hands it over.
+    const quiet = { error: () => {}, warn: () => {} }
+    const body = (await errorResponseFromCode('SI_CHANGE_SUPPLIER_PARTIAL', quiet, {
+      details: { supplier_id: 's-new', previous_supplier_id: 's-old', journal_entry_id: 'je-1', refused: 'SI_CHANGE_SUPPLIER_PERIOD_LOCKED' },
+    }).json()) as unknown
+    const sv = getErrorMessage(body, { statusCode: 500, context: 'supplier_invoice' })
+    const en = getErrorMessage(body, { statusCode: 500, context: 'supplier_invoice', locale: 'en' })
+    expect(sv).toBe(getErrorEntry('SI_CHANGE_SUPPLIER_PARTIAL')!.message_sv)
+    expect(sv).toContain('flyttades till en annan leverantör')
+    expect(en).toBe(getErrorEntry('SI_CHANGE_SUPPLIER_PARTIAL')!.message_en)
+    expect(en).toContain('moved to another supplier')
+    // Neutral on the verifikat: an unbooked invoice has none to name.
+    expect(sv).not.toMatch(/verifikation/i)
+    expect(en).not.toMatch(/verifikat text/i)
+  })
+})
+
 describe('getErrorMessage: accumulated validation details', () => {
   it('surfaces the specific per-item reasons instead of the generic 400 message', () => {
     const msg = getErrorMessage(
@@ -330,6 +349,22 @@ describe('getErrorMessage: the paying account of a payment file (crm#1483)', () 
     expect(getErrorMessage(lb, { locale: 'en', statusCode: 422 })).toBe(
       getErrorEntry('SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS')?.message_en,
     )
+  })
+})
+
+describe('getErrorMessage: a mailbox send refused while sending is not active', () => {
+  const body = {
+    error: {
+      code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE',
+      message: 'Kivra nekade att Accounted skickar för företaget, eftersom företaget redan skickar via Kivra genom en annan tjänst.',
+      message_en: 'Kivra declined to let Accounted send for the company, since the company already sends through Kivra via another service.',
+      details: { state: 'rejected' },
+    },
+  }
+
+  it('shows the sentence for where sending stands, in either language', () => {
+    expect(getErrorMessage(body, { locale: 'sv', statusCode: 409 })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en', statusCode: 409 })).toBe(body.error.message_en)
   })
 })
 
@@ -623,7 +658,7 @@ describe('getErrorMessage: INVOICE_SEND_PAYMENT_ACCOUNT_MISSING (#2126)', () => 
   it('SEK invoice: names bankgiro/plusgiro/Swish, not a currency account', () => {
     const msg = getErrorMessage(envelope('SEK'), { statusCode: 400 })
     expect(msg).toContain('bankgiro')
-    expect(msg).toContain('Inställningar → Fakturering')
+    expect(msg).toContain('Inställningar → Försäljning → Fakturor')
     expect(msg).not.toMatch(/valuta/i)
   })
 
@@ -636,7 +671,7 @@ describe('getErrorMessage: INVOICE_SEND_PAYMENT_ACCOUNT_MISSING (#2126)', () => 
   it('English locale gets the currency-specific English text, not the registry fallback', () => {
     const msg = getErrorMessage(envelope('SEK'), { statusCode: 400, locale: 'en' })
     expect(msg).toContain('bankgiro')
-    expect(msg).toContain('Settings → Invoicing')
+    expect(msg).toContain('Settings → Sales → Invoices')
     expect(msg).not.toMatch(/currency/i)
   })
 

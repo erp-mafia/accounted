@@ -1,7 +1,10 @@
 import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
 import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
+import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
+import { readFortnoxTopup } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
+import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
 import { buildTheaterModel } from '@/lib/import/theater-model'
 import { submitSIEJob } from '@/lib/import/sie-jobs'
@@ -183,7 +186,7 @@ async function translateOAuthError(error: string, description: string | null, co
     return (await consentHoldsTokens(consentId)) ? FORTNOX_SCOPE_LICENCE_RECONNECT_MESSAGE : FORTNOX_SCOPE_LICENCE_MESSAGE
   }
   if (licence === 'app' || isMissingLicenseError(`${error} ${description ?? ''}`)) {
-    return 'Du behöver aktivera tilläggstjänsten "Fortnox Integration" (~149 kr/mån) på ditt Fortnox-konto innan du kan ansluta. Aktivera den under Inställningar → Tilläggstjänster i Fortnox och försök igen.'
+    return 'Du behöver aktivera tilläggstjänsten "Fortnox Integration" (~149 kr/mån) på ditt Fortnox-konto innan du kan ansluta. Beställ den i Fortnox (klicka på företagsnamnet högst upp och välj Tilläggsbeställning) och försök igen.'
   }
 
   if (error === 'access_denied') {
@@ -392,6 +395,7 @@ export const arcimMigrationExtension: Extension = {
     ...migrationJobRoutes,
     ...invoiceCompletionRoutes,
     ...deductionBackfillRoutes,
+    ...fortnoxTopupRoutes,
     // ── Check existing connections and import history ──────────────
     {
       method: 'GET',
@@ -491,6 +495,18 @@ export const arcimMigrationExtension: Extension = {
             latestCompletedSieImport && consents.some(c => supportsUnderlagImport(c.provider as string))
               ? await countUnderlagOnReplacedCopies(supabase, companyId)
               : 0
+          // The nightly top-up's switch and its latest run, for the Fortnox
+          // row (lib/fortnox-topup.ts). Display only: a failed read leaves
+          // the line out.
+          const fortnoxTopup = ctx.settings && consents.some(c => c.provider === 'fortnox')
+            ? await readFortnoxTopup(ctx.settings, supabase, companyId).catch((error: unknown) => {
+              moduleLog.warn('fortnox top-up state unavailable', {
+                companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+            : null
 
           return NextResponse.json({
             consents: consents.map(c => ({
@@ -499,7 +515,9 @@ export const arcimMigrationExtension: Extension = {
               status: c.status,
               companyName: c.companyName,
               createdAt: c.createdAt,
-              ...(keyUseFacts && { keyUse: providerKeyUse(c.id, keyUseFacts) }),
+              ...(keyUseFacts && {
+                keyUse: providerKeyUse(c.id, { ...keyUseFacts, topupConsentId: fortnoxTopup?.enabled ? fortnoxTopup.consentId : null }),
+              }),
             })),
             sieImports: sieImports ?? [],
             hasCompletedSieImport: latestCompletedSieImport != null,
@@ -507,6 +525,7 @@ export const arcimMigrationExtension: Extension = {
             unfinishedConnect,
             latestDocumentImport,
             underlagOnReplacedCopies,
+            fortnoxTopup,
             entityCounts: {
               customers: customerCount ?? 0,
               suppliers: supplierCount ?? 0,
@@ -890,11 +909,6 @@ export const arcimMigrationExtension: Extension = {
           if (consentId) fallbackUrl.searchParams.set('consentId', consentId)
           if (cancelled) fallbackUrl.searchParams.set('cancelled', '1')
 
-          const escapedReason = reason
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-
           // The popup deliberately stays open on error: the postMessage is
           // dropped whenever the popup's origin differs from the opener's
           // (browser targetOrigin/origin checks), and closing anyway turns any
@@ -908,13 +922,19 @@ export const arcimMigrationExtension: Extension = {
           // can only fail (a cancel leaves the state unspent, and a reload of
           // it repeats the cancel sentence). no-store keeps it out of the
           // browser cache for the same reason.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen misslyckades',
+            message: reason,
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-error', reason: ${jsLiteral(reason)}, cancelled: ${cancelled} }, ${jsLiteral(responseOrigin)});
             } else {
               window.location.replace(${jsLiteral(fallbackUrl.toString())});
             }
-          </script><p>Anslutningen misslyckades: ${escapedReason}</p><p>Du kan stänga detta fönster.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
@@ -1081,14 +1101,19 @@ export const arcimMigrationExtension: Extension = {
           // consequence of leaving the URL in history: a second delivery 19
           // seconds after a successful connect, answered with a red "ingen
           // giltig migrationssession" about a connection that had just worked.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen lyckades',
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-success', consentId: ${jsLiteral(consentId)} }, ${jsLiteral(responseOrigin)});
               window.close();
             } else {
               window.location.replace(${jsLiteral(successUrl)});
             }
-          </script><p>Anslutningen lyckades. Du kan stänga denna flik.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,

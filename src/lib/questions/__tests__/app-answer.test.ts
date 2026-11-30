@@ -6,6 +6,7 @@ import {
   answerFactContent,
   closeAsPerson,
   countOpenQuestions,
+  hasAnswerSince,
   listAppAnsweredQuestions,
   listAppQuestions,
   listAppSettledQuestions,
@@ -133,6 +134,37 @@ describe('countOpenQuestions', () => {
   it('is none when the read fails', async () => {
     const mock = createTableMockSupabase({ company_questions: { data: null, error: { message: 'boom' } } })
     expect(await countOpenQuestions(mock.supabase as never, COMPANY)).toBe(0)
+  })
+})
+
+describe('hasAnswerSince', () => {
+  const since = new Date('2026-11-28T14:00:00.000Z')
+
+  it('is true when a question of the company was answered at that time or later', async () => {
+    const mock = createTableMockSupabase({ company_questions: { data: null, count: 1 } })
+    expect(await hasAnswerSince(mock.supabase as never, COMPANY, since)).toBe(true)
+    expect(mock.findCalls('company_questions', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['status', 'answered'],
+    ])
+    expect(mock.findCalls('company_questions', 'gte')).toEqual([['answered_at', '2026-11-28T14:00:00.000Z']])
+  })
+
+  it('is false when none was', async () => {
+    const mock = createTableMockSupabase({ company_questions: { data: null, count: 0 } })
+    expect(await hasAnswerSince(mock.supabase as never, COMPANY, since)).toBe(false)
+  })
+
+  it('is false, without a read, where the list is not switched on', async () => {
+    vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '')
+    const mock = createTableMockSupabase({ company_questions: { data: null, count: 1 } })
+    expect(await hasAnswerSince(mock.supabase as never, COMPANY, since)).toBe(false)
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('is false when the read fails', async () => {
+    const mock = createTableMockSupabase({ company_questions: { data: null, error: { message: 'boom' } } })
+    expect(await hasAnswerSince(mock.supabase as never, COMPANY, since)).toBe(false)
   })
 })
 

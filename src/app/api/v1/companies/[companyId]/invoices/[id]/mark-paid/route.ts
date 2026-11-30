@@ -112,10 +112,10 @@ registerEndpoint({
     '`payment_account` is the 19xx account the money landed on, for a company that receives customer payments on another bank account than the invoice names or the primary. It must be the ledger account of one of the company\'s own enabled cash accounts (GET /cash-accounts): anything else returns 400 INVOICE_PAID_PAYMENT_ACCOUNT_INVALID with details.available_payment_accounts and books nothing, under dry-run too. It is not sent together with `lines` (400 VALIDATION_ERROR). The dry run answers the resolved account as payment_account.',
     'Custom `lines` must balance (sum of debits = sum of credits, both > 0). Otherwise returns 400 INVOICE_PAID_LINES_UNBALANCED.',
     'For foreign-currency invoices, supply `exchange_rate_difference` (SEK delta vs the invoice\'s booked rate) to book the FX adjustment correctly: the bank takes that figure plus the delta, 1510 clears what it carries and the gap lands on 3960/7960. Omitting it on a non-SEK invoice books the bank at what 1510 carries, with no FX gain/loss.',
-    'Custom `lines` are journal lines and therefore SEK, while `total` / `paid_amount` / `remaining_amount` are stored in the invoice currency. A line total equal to what 1510 carries pays the whole remainder, any other its share of that (at `invoice.exchange_rate` when the ledger cannot say); a non-SEK invoice with no exchange_rate on file returns 400 MATCH_INVOICE_BOOKING_RATE_MISSING rather than silently treating the SEK amount as invoice currency.',
+    'Custom `lines` are journal lines and therefore SEK, while `total` / `paid_amount` / `remaining_amount` are stored in the invoice currency. A line total equal to what 1510 carries pays the whole remainder, any other its share of that (at `invoice.exchange_rate` when the ledger cannot say); a non-SEK invoice with no exchange_rate on file returns 400 MATCH_INVOICE_BOOKING_RATE_MISSING rather than silently treating the SEK amount as invoice currency. When a SEK invoice\'s own verifikat booked its öresavrundning, lines that settle it in full credit 1510 what it carries for it: lines that would leave öre on 1510 return 400 INVOICE_PAID_ORE_LEFT with details.carried, the figure to credit.',
     'Cash basis (kontantmetoden) recognizes revenue HERE, not at :mark-sent. The dashboard tracks this via company_settings.accounting_method.',
     'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an invoice sent without its verifikat is booked first by the :book step (Debit 1510 / Credit revenue + output VAT, dated on the invoice date), then the payment clears that 1510. sale_journal_entry_id in the response names it, and the dry run returns it as sale_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year INVOICE_BOOK_NO_FISCAL_PERIOD, a partially paid invoice INVOICE_BOOK_INVALID_STATUS), or the payment date is locked (PERIOD_LOCKED with details.payment_date), the payment is refused with that code, details.sale_first is true, and nothing is booked.',
-    'Credit notes: the refund is recorded for an issued SEK credit note with its verifikat and no ROT/RUT, up to what the customer has tillgodo (409 CREDIT_NOTE_REFUND_UNSUPPORTED or CREDIT_NOTE_REFUND_NOTHING_OWED otherwise). Custom `lines` must debit 1510 only. 409 CREDIT_NOTE_REFUND_LIKELY_BOOKED when a manual verifikat already debits 1510 with the amount; `force: true` (fresh Idempotency-Key) books it anyway.',
+    'Credit notes: the refund is recorded for an issued SEK credit note with its verifikat and no ROT/RUT, up to what the customer has tillgodo (409 CREDIT_NOTE_REFUND_UNSUPPORTED or CREDIT_NOTE_REFUND_NOTHING_OWED otherwise). Custom `lines` must debit 1510 only. When the credit note\'s verifikat booked its öresavrundning, the refund that settles it pays back what 1510 carries for it, so refunded_amount can differ from the total by the öre; custom `lines` that would leave öre on 1510 return 400 CREDIT_NOTE_REFUND_ORE_LEFT with details.owed, the figure to send. 409 CREDIT_NOTE_REFUND_LIKELY_BOOKED when a manual verifikat already debits 1510 with the amount; `force: true` (fresh Idempotency-Key) books it anyway.',
     'Duplicate-payment guard: if an unlinked inbound bank transaction looks like this payment, returns 409 INVOICE_PAID_LIKELY_DUPLICATE with candidate transactions. Retry with `force: true` to bypass, but the retry MUST use a fresh Idempotency-Key (the original is body-hash bound; reusing it returns 400 IDEMPOTENCY_KEY_REUSE). The guard is also evaluated under dry-run, so a successful dry-run does not guarantee a successful commit.',
   ],
   example: {
@@ -429,10 +429,31 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     // dashboard mark-paid flow. The default path pays the exact remaining, so
     // absorption is a no-op there.
     // Lines for a SEK invoice whose issue verifikat booked the öresavrundning
-    // carry only the rest of it on 3740 (carriedSekOf).
-    const linesCarriedSek =
-      customLines && invoiceAlreadyBooked && isKronorCurrency(typed.currency)
-        ? await carriedSekOf(ctx.supabase, ctx.companyId!, 'customer', typed)
+    // carry only the rest of it on 3740 (carriedSekOf). So do lines that clear
+    // 1510 of an invoice the commit books first (lib/invoices/sale-first.ts):
+    // they are planned against what that sale leaves there
+    // (salePlan.receivableSek), as settleInvoicePayment plans them, and the
+    // dry run below shows the same plan.
+    const planSale = () =>
+      customLines && !clearsReceivable(customLines)
+        ? Promise.resolve(SALE_FIRST_NOT_REQUIRED)
+        : planSaleBeforeSettlement(
+            { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log },
+            typed,
+            { settlementDate: paymentDate },
+          )
+    const linesSalePlan = customLines && isKronorCurrency(typed.currency) ? await planSale() : null
+    if (linesSalePlan && !linesSalePlan.ok) return v1OutcomeResponse(linesSalePlan, ctx)
+    // A null journal_entry_id goes stale when a concurrent Bokför books the
+    // sale (bookedSince): left unknown, carriedSekOf asks the ledger.
+    const bookedSince = !!linesSalePlan && !linesSalePlan.required && linesSalePlan.bookedSince === true
+    const linesCarriedSek = linesSalePlan?.required
+      ? linesSalePlan.receivableSek
+      : customLines && isKronorCurrency(typed.currency) && (invoiceAlreadyBooked || bookedSince)
+        ? await carriedSekOf(ctx.supabase, ctx.companyId!, 'customer', {
+            ...typed,
+            journal_entry_id: typed.journal_entry_id || undefined,
+          })
         : null
     const payment = planInvoicePaymentForLines(
       typed,
@@ -442,7 +463,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       linesCarriedSek,
     )
     if (!payment.ok) {
-      return v1ErrorResponseFromCode('MATCH_AMOUNT_EXCEEDS_REMAINING', ctx.log, {
+      return v1ErrorResponseFromCode(payment.code, ctx.log, {
         requestId: ctx.requestId,
         details: payment.details,
       })
@@ -531,14 +552,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       // the :book step (lib/invoices/sale-first.ts): its dry run is every check
       // that booking runs, so a preview shows both verifikat and cannot mask a
       // refusal. Custom lines that book the revenue themselves need none.
-      const salePlan =
-        customLines && !clearsReceivable(customLines)
-          ? SALE_FIRST_NOT_REQUIRED
-          : await planSaleBeforeSettlement(
-              { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log },
-              typed,
-              { settlementDate: paymentDate },
-            )
+      const salePlan = linesSalePlan ?? (await planSale())
       if (!salePlan.ok) return v1OutcomeResponse(salePlan, ctx)
       const previewAccount = await settlementAccountOrRefusal()
       if (typeof previewAccount !== 'string') return previewAccount

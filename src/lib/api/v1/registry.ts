@@ -42,7 +42,7 @@ const ResponseAuditSchema = z.object({
  * in `lib/api/v1/response.ts`). The write went through; the warning says what
  * deserves a look, in both languages, with an optional remediation.
  */
-const ResponseWarningSchema = z.object({
+export const ResponseWarningSchema = z.object({
   code: z.string(),
   message_sv: z.string(),
   message_en: z.string(),
@@ -54,6 +54,12 @@ const ResponseWarningSchema = z.object({
       resource: z.string().optional(),
     })
     .optional(),
+  // Set when the warning is about one payment order the bank holds (see
+  // ResponseWarning). Published, so a strict client accepts the answer.
+  payment_order_id: z.string().optional(),
+  supplier_invoice_id: z.string().optional(),
+  // What the warning is about, as data (see ResponseWarning.details).
+  details: z.record(z.string(), z.unknown()).optional(),
 })
 
 /**

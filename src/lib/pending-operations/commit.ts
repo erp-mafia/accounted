@@ -154,13 +154,15 @@ import {
 } from '@/lib/documents/link-holder'
 import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
+import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
+import { sendInvoiceToDigitalMailbox } from '@/lib/invoices/digital-mailbox-send'
 import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
 import { userFacingCode } from '@/lib/errors/user-facing'
@@ -608,7 +610,15 @@ async function commitRegisteredOperation(
     }
   }
   if (outcome.dryRun) return { data: outcome.preview }
-  return { data: outcome.data as Record<string, unknown> }
+  // The warnings the write answers at approval (a payment the bank came to
+  // hold for the invoice since staging, say) are kept beside its data, as the
+  // executors of their own keep theirs. Data that is no object, or that
+  // carries warnings of its own, stays as it is.
+  const data = outcome.data as Record<string, unknown>
+  if (!outcome.warnings?.length || !data || typeof data !== 'object' || Array.isArray(data) || 'warnings' in data) {
+    return { data }
+  }
+  return { data: { ...data, warnings: outcome.warnings } }
 }
 
 /**
@@ -2070,7 +2080,7 @@ function cashAccountDisabledPayeeRefusal(ledgerAccount: string): ExecutorResult 
     error:
       `Bankkontot på ${ledgerAccount} är avstängt och markerat att visas på fakturor, så transaktionen sparades inte. ` +
       'En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) ' +
-      'eller dölja det på fakturor under Inställningar → Fakturering.',
+      'eller dölja det på fakturor under Inställningar → Försäljning → Fakturor.',
     errorCode: code,
     status: getErrorEntry(code)?.httpStatus ?? 409,
     data: { ledger_account: ledgerAccount },
@@ -3019,6 +3029,39 @@ function issueRefusalResult(refusal: IssueRefusal, currency: Invoice['currency']
   return { error: entry?.message_sv ?? refusal.code, errorCode: refusal.code, status: entry?.httpStatus ?? 400 }
 }
 
+/**
+ * send_invoice staged with channel kivra or billo: the invoice page's send to
+ * the customer's digital mailbox (lib/invoices/digital-mailbox-send.ts), every
+ * check, the usage gate and the dispatch log included. A delivery that fails
+ * after a draft was booked on issue leaves the verifikat posted: the op lands
+ * in failed_partial carrying it, and sending again resends the issued invoice.
+ */
+async function commitSendInvoiceToMailbox(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  invoiceId: string,
+  provider: 'kivra' | 'billo',
+): Promise<ExecutorResult> {
+  const outcome = await sendInvoiceToDigitalMailbox(
+    { supabase, service: createServiceClient(), companyId, userId, log },
+    invoiceId,
+    provider,
+  )
+  if (outcome.ok) return { data: { invoice_id: invoiceId, channel: provider, ...outcome.data } }
+  // The engine's own refusal: the dispatcher maps it with its Swedish text.
+  if (isBookkeepingError(outcome.bookingError)) throw outcome.bookingError
+  const entry = getErrorEntry(outcome.code)
+  const journalEntryId = outcome.details?.journal_entry_id
+  return {
+    error: outcome.messageSv ?? entry?.message_sv ?? outcome.code,
+    errorCode: outcome.code,
+    status: entry?.httpStatus ?? 400,
+    ...(outcome.details ? { data: outcome.details } : {}),
+    ...(typeof journalEntryId === 'string' ? { partialPostedIds: { journal_entry_id: journalEntryId } } : {}),
+  }
+}
+
 async function commitSendInvoice(
   supabase: SupabaseClient,
   userId: string,
@@ -3027,6 +3070,13 @@ async function commitSendInvoice(
   userEmail?: string
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
+
+  // Staged by gnubok_send_invoice's channel; a row without one is an email send.
+  const channel = params.channel ?? 'email'
+  if (channel === 'kivra' || channel === 'billo') {
+    return commitSendInvoiceToMailbox(supabase, userId, companyId, invoiceId, channel)
+  }
+  if (channel !== 'email') return { error: 'Invalid channel', errorCode: 'VALIDATION_ERROR', status: 400 }
 
   const emailService = await getEmailService()
   if (!emailService.isConfigured()) {
@@ -3362,9 +3412,10 @@ async function commitMarkInvoiceSent(
   const invoiceId = params.invoice_id as string
   // The kontantfaktura (crm#1281), staged by gnubok_mark_invoice_as_sent with
   // paid_at_issue_account: the dashboard mark-sent body, the same schema.
+  // Which accounts it may be paid to (crm#2324) issueAndBookInvoice decides.
   const paidAtIssueParse = MarkInvoiceSentPaidAtIssueSchema.safeParse({ paid_at_issue: params.paid_at_issue })
   if (!paidAtIssueParse.success) {
-    return { error: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish).', status: 400 }
+    return { error: 'Betalkontot måste vara ett kontonummer med fyra siffror, till exempel 1930.', status: 400 }
   }
   const paidAtIssue = paidAtIssueParse.data.paid_at_issue ?? null
 
@@ -3396,8 +3447,9 @@ async function commitMarkInvoiceSent(
   // archived dimension value or a locked period, leaves the invoice in draft),
   // then the PDF archived as underlag, the manual delivery recorded and
   // invoice.sent emitted. A kontantfaktura is refused there for anything but
-  // a plain faktura (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED), and otherwise booked
-  // as one cash verifikat with the invoice ending paid.
+  // a plain faktura (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED) or an account outside
+  // 19xx, 1686 and the store accounts (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED),
+  // and otherwise booked as one cash verifikat with the invoice ending paid.
   const issued = await issueAndBookInvoice({
     supabase,
     companyId,
@@ -5385,6 +5437,9 @@ async function commitCorrectEntry(
         },
       },
     })
+    // The corrected verifikat meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, userId, result.corrected.id, log)
     // The original's date took no write (its period was locked, perhaps
     // after the proposal was staged): the pair landed in the first open
     // period, and the answer says so instead of implying the original's date.
@@ -5948,17 +6003,13 @@ async function commitUpdateEmployee(
 }
 
 /**
- * The run a register lock names, as a sentence to append to the registry
- * message: the MCP caller only sees `error`, and needs the run id to revert
- * it to draft or make a correction run. Undefined for every other code.
+ * The error a register refusal commits with: the sentence naming the run (its
+ * id included), the dates and the way out, since the MCP caller only sees
+ * `error` and needs the run id to revert it to draft or to carry a late day
+ * to it. The registry message, then the fallback, for every other code.
  */
-function registerLockDetail(result: { code: string; details?: Record<string, unknown> }): string | undefined {
-  if (result.code !== 'SALARY_REGISTER_DATES_LOCKED_BY_RUN' || !result.details) return undefined
-  const d = result.details
-  const period = `${d.period_year}-${String(d.period_month).padStart(2, '0')}`
-  const dates = Array.isArray(d.locked_dates) ? (d.locked_dates as string[]) : []
-  const span = dates.length > 1 ? `${dates[0]} till ${dates[dates.length - 1]}` : (dates[0] ?? '')
-  return `Lönekörning ${d.salary_run_id} (${period}, ${d.status}) läser ${dates.length} av datumen: ${span}.`
+function registerCommitError(result: { code: string; details?: Record<string, unknown> }, fallback: string): string {
+  return registerRefusalMessageSv(result.code, result.details, 'api') ?? getErrorEntry(result.code)?.message_sv ?? fallback
 }
 
 async function commitRegisterAbsence(
@@ -5985,6 +6036,7 @@ async function commitRegisterAbsence(
       hoursPerDay: (params.hours_per_day as number | null | undefined) ?? undefined,
       notes: (params.notes as string | null | undefined) ?? null,
       includeWeekends: (params.include_weekends as boolean | undefined) ?? false,
+      carriedToRunId: (params.carried_to_run_id as string | null | undefined) ?? null,
     })
     if (!result.ok) {
       // The user-facing message is generic Swedish; without this log the
@@ -6002,9 +6054,7 @@ async function commitRegisterAbsence(
       })
       const entry = getErrorEntry(result.code)
       return {
-        error: [entry?.message_sv ?? `Kunde inte registrera frånvaron: ${result.code}`, registerLockDetail(result)]
-          .filter(Boolean)
-          .join(' '),
+        error: registerCommitError(result, `Kunde inte registrera frånvaron: ${result.code}`),
         errorCode: result.code,
         status: entry?.httpStatus ?? 500,
       }
@@ -6126,9 +6176,7 @@ async function commitDeleteAbsence(
       })
       const entry = getErrorEntry(result.code)
       return {
-        error: [entry?.message_sv ?? `Kunde inte ta bort frånvaron: ${result.code}`, registerLockDetail(result)]
-          .filter(Boolean)
-          .join(' '),
+        error: registerCommitError(result, `Kunde inte ta bort frånvaron: ${result.code}`),
         errorCode: result.code,
         status: entry?.httpStatus ?? 500,
       }

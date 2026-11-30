@@ -2,6 +2,7 @@
 
 import { Fragment, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import {
   DataList,
@@ -78,6 +79,10 @@ import JournalEntryAttachments from '@/components/bookkeeping/JournalEntryAttach
 import JournalEntryTransactionLinks from '@/components/bookkeeping/JournalEntryTransactionLinks'
 import NoDocRequiredToggle from '@/components/bookkeeping/NoDocRequiredToggle'
 import CorrectionEntryDialog from '@/components/bookkeeping/CorrectionEntryDialog'
+import StrikeLinesDialog from '@/components/bookkeeping/StrikeLinesDialog'
+import CorrectMetadataDialog from '@/components/bookkeeping/CorrectMetadataDialog'
+import { useEntryPeriodStatus } from '@/components/bookkeeping/use-entry-period-status'
+import { correctionPaths, leadingCorrectionPath } from '@/lib/core/bookkeeping/correction-paths'
 import VoucherGapNotice from '@/components/bookkeeping/VoucherGapNotice'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { OwnedVoucherActionDialog } from '@/components/bookkeeping/OwnedVoucherActionDialog'
@@ -91,11 +96,18 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
+import { useUiState } from '@/lib/hooks/use-ui-state'
+import { saveUiState } from '@/lib/ui-state/client'
+import { createOrderedSave } from '@/lib/ui-state/ordered-save'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/types'
 import { collectPages } from '@/lib/lists/collect-pages'
-import type { JournalEntry, JournalEntryLine } from '@/types'
+import type { JournalEntry, JournalEntryLine, UserUiState } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+
+// The underlag picker: mounted when "Koppla underlag" is first used, so its
+// code loads then and not with the list.
+const InboxDocumentPicker = dynamic(() => import('@/components/bookkeeping/InboxDocumentPicker'))
 
 // Shared source of truth (lib/worklist/types.ts) so the per-row chip and
 // waiver UI can never drift from the worklist count and the SQL predicate
@@ -176,11 +188,6 @@ function sortHeadOf(stack: SortKey[], column: SortColumn): { direction: 'asc' | 
   return { direction: stack[index].direction, rank: stack.length > 1 ? index + 1 : undefined }
 }
 
-// Compact row density (support feedback: "kompakt visning av verifikat",
-// asked again in crm#1323). Persisted per company, mirroring the sort key
-// convention.
-const DENSITY_STORAGE_KEY_PREFIX = 'Accounted:journal-density:'
-
 // Page-size selector. Persisted per company, mirroring the sort key convention.
 // 'all' collects everything in the current scope in chunks of the most rows
 // one response may carry (collectPages); the numeric options paginate normally.
@@ -234,6 +241,7 @@ export default function JournalEntryList({
   const company = useCompanyOptional()?.company ?? null
   const t = useTranslations('journal_list')
   const tCommon = useTranslations('common')
+  const tDetail = useTranslations('journal_detail')
   // Loads the BAS chart chunk after mount and re-renders once names and
   // descriptions for non-hardcoded accounts are available.
   useBasReference()
@@ -288,11 +296,28 @@ export default function JournalEntryList({
   const shiftHeld = useRef(false)
   const [batchReason, setBatchReason] = useState('')
   const [batchSubmitting, setBatchSubmitting] = useState(false)
+  // "Koppla underlag" in the bulk bar: one underlag onto every selected
+  // verifikat (a monthly invoice behind several fees), fixed at the moment
+  // the picker opened so a refetch cannot change what is linked.
+  const [sweepIds, setSweepIds] = useState<string[]>([])
+  const [sweepOpen, setSweepOpen] = useState(false)
+  // Bumped after a sweep: an expanded row's underlag list reads itself again.
+  const [sweepRound, setSweepRound] = useState(0)
   const [bulkOpen, setBulkOpen] = useState(false)
   const [bulkCount, setBulkCount] = useState<number | null>(null)
   const [bulkReason, setBulkReason] = useState('')
   const [bulkSubmitting, setBulkSubmitting] = useState(false)
   const [correctionEntry, setCorrectionEntry] = useState<JournalEntry | null>(null)
+  // Inline rättelse from the row (correctionPaths leads with it in an open
+  // period): the verifikat page's own dialogs.
+  const [strikeEntry, setStrikeEntry] = useState<JournalEntry | null>(null)
+  const [metadataEntry, setMetadataEntry] = useState<JournalEntry | null>(null)
+  // The period verdict for the open row's date: its correction links wait
+  // for it, so a row never offers a path its period refuses.
+  const expandedEntry = expandedId ? (entries.find((e) => e.id === expandedId) ?? null) : null
+  const expandedPeriod = useEntryPeriodStatus(
+    canWrite && expandedEntry?.status === 'posted' ? expandedEntry.entry_date?.slice(0, 10) : null,
+  )
   const [reverseEntryTarget, setReverseEntryTarget] = useState<JournalEntry | null>(null)
   // Vänd or Rätta on a verifikat an object owns: its own action first
   // (OwnedVoucherActionDialog), as on the verifikat page.
@@ -356,7 +381,18 @@ export default function JournalEntryList({
   const [ledgerHasAnyEntry, setLedgerHasAnyEntry] = useState<boolean | null>(null)
   const [pageSizeChoice, setPageSizeChoice] = useState<PageSizeChoice>('20')
   const [pageSizeHydrated, setPageSizeHydrated] = useState(false)
-  const [compact, setCompact] = useState(false)
+  // Compact row density (support feedback: "kompakt visning av verifikat").
+  // The person's choice for every company and device, kept in ui_state: a
+  // key in localStorage was emptied by every sign-out. This tab's own press
+  // shows at once, before the save lands.
+  const { uiState, loaded: uiStateLoaded, mutate: mutateUiState } = useUiState()
+  const [densityPressed, setDensityPressed] = useState<boolean | null>(null)
+  const compact = densityPressed ?? uiState?.journal_density === 'compact'
+  // One save at a time, in press order (lib/ui-state/ordered-save.ts): two
+  // in flight could land in either order and leave the older choice stored.
+  const [saveDensity] = useState(() =>
+    createOrderedSave<NonNullable<UserUiState['journal_density']>>((journal_density) => saveUiState({ journal_density })),
+  )
   const showingAll = pageSizeChoice === 'all'
   const pageSize = showingAll ? Number.POSITIVE_INFINITY : Number(pageSizeChoice)
 
@@ -490,14 +526,6 @@ export default function JournalEntryList({
       if (stored && PAGE_SIZE_VALUES.has(stored as PageSizeChoice)) setPageSizeChoice(stored as PageSizeChoice)
     }
     setPageSizeHydrated(true)
-  }, [company?.id])
-
-  // Restore the persisted row density (per company). Purely visual, so it
-  // doesn't gate the first fetch; the effect-read avoids an SSR mismatch.
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setCompact(window.localStorage.getItem(DENSITY_STORAGE_KEY_PREFIX + (company?.id ?? 'default')) === 'compact')
-    }
   }, [company?.id])
 
   // Belopp shows the money that moved when a verifikat records one payment
@@ -924,6 +952,23 @@ export default function JournalEntryList({
     }
   }
 
+  // The verifikat that got the swept underlag now hold one: they leave the
+  // missing set (and the selection, which only keeps eligible rows), and with
+  // the saknade-underlag filter on they leave the list too.
+  const handleSweepLinked = (linkedIds: string[]) => {
+    // At once on screen: each of them had no underlag and now holds one. The
+    // refetch below then reads the counts from the server, and its generation
+    // guard drops any count read that started before the sweep.
+    setAttachmentCounts((prev) => {
+      const next = { ...prev }
+      for (const id of linkedIds) next[id] = Math.max(next[id] ?? 0, 1)
+      return next
+    })
+    selection.deselect(linkedIds)
+    setSweepRound((round) => round + 1)
+    void fetchEntries({ preserveSelection: true })
+  }
+
   // Filter-scoped bulk mark: mark EVERY missing-doc verifikat matching the active
   // filters (period/series/date/search), across all pages: the scalable remedy
   // for a post-import flood. A dry_run first surfaces the exact count to confirm.
@@ -1055,12 +1100,25 @@ export default function JournalEntryList({
     }
   }
 
+  // The shared ui_state cache takes this tab's press, so coming back to the
+  // list within the dedupe window shows it. Only once the first read has
+  // landed: written before, it would hold the density alone and drop the
+  // read, so the page's other ui_state keys (the create button's saved mode,
+  // the hidden bank columns) would read as unset until the next refresh. A
+  // press made before the read is put in when it lands, so a read that
+  // left before the save cannot put the older choice back.
+  useEffect(() => {
+    if (!uiStateLoaded || densityPressed === null) return
+    const journal_density = densityPressed ? 'compact' : 'comfortable'
+    void mutateUiState((current) => (current ? { ...current, journal_density } : current), { revalidate: false })
+  }, [uiStateLoaded, densityPressed, mutateUiState])
+
   const toggleDensity = () => {
     const next = !compact
-    setCompact(next)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(DENSITY_STORAGE_KEY_PREFIX + (company?.id ?? 'default'), next ? 'compact' : 'comfortable')
-    }
+    setDensityPressed(next)
+    // A refused save is not put back: the choice is cosmetic, and the next
+    // press stores it again.
+    void saveDensity(next ? 'compact' : 'comfortable', () => {})
   }
 
   // Apply a sort stack, whether it came from a column header or the dialog
@@ -1418,7 +1476,7 @@ export default function JournalEntryList({
             </button>
           )}
         </div>
-        {/* Row density: comfortable vs compact, persisted per company. A toggle
+        {/* Row density: comfortable vs compact, kept per person. A toggle
             (aria-pressed) rather than a mode buried in the filter dialog. It
             carries its name like the Filter button beside it: as a bare icon
             the only way to learn what it did was to press it, and people
@@ -1563,6 +1621,19 @@ export default function JournalEntryList({
           clearLabel={t('batch_clear_selection')}
           busy={batchSubmitting}
         >
+          {/* One underlag for every selected verifikat (a monthly invoice or a
+              bank statement behind several fees), in list order: the first
+              takes the document, the rest a byte-identical copy each. */}
+          <Button
+            variant="outline"
+            onClick={() => {
+              setSweepIds(filteredEntries.filter((e) => selectedIds.has(e.id)).map((e) => e.id))
+              setSweepOpen(true)
+            }}
+            disabled={batchSubmitting}
+          >
+            {t('batch_link_document')}
+          </Button>
           <Input
             value={batchReason}
             onChange={(e) => setBatchReason(e.target.value)}
@@ -1668,7 +1739,7 @@ export default function JournalEntryList({
                 // The money line when the verifikat records one payment, else
                 // the omslutning (sum of the debit side); see
                 // lib/bookkeeping/voucher-display-amount.ts. The amount sort
-                // orders by its SQL mirror (the display_amount column).
+                // orders by its SQL mirror (verifikat_display_amounts).
                 const displayAmount = voucherDisplayAmount(entry, extraMoneyAccounts)
                 const selectable = canWrite && isEligibleForExempt(entry)
                 // A makulerad verifikat should read as struck out, the way
@@ -1925,6 +1996,7 @@ export default function JournalEntryList({
                               <JournalEntryTransactionLinks journalEntryId={entry.id} />
 
                               <JournalEntryAttachments
+                                key={`${entry.id}:${sweepRound}`}
                                 journalEntryId={entry.id}
                                 onCountChange={(c) => handleAttachmentCountChange(entry.id, c)}
                               />
@@ -1977,16 +2049,43 @@ export default function JournalEntryList({
                                 >
                                   {t('show_details')}
                                 </IntentLink>
-                                {canWrite && entry.status === 'posted' && entry.source_type !== 'storno' && entry.source_type !== 'correction' && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => void startVoucherAction(entry, 'correct')}>
-                                    {t('create_correction')}
-                                  </button>
-                                )}
-                                {canWrite && entry.status === 'posted' && entry.source_type !== 'storno' && entry.source_type !== 'correction' && (
-                                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => void startVoucherAction(entry, 'reverse')}>
-                                    {t('reverse_action')}
-                                  </button>
-                                )}
+                                {/* The correction that applies (correctionPaths): in an
+                                    open period the rättelse inside the verifikat, with
+                                    Återför beside it; past a lock the ändringsverifikat
+                                    only. The verifikat page lists every path. */}
+                                {canWrite && entry.status === 'posted' && expandedPeriod && (() => {
+                                  const paths = correctionPaths({
+                                    status: entry.status,
+                                    source_type: entry.source_type,
+                                    stornoed: false,
+                                    periodStatus: expandedPeriod.status,
+                                  })
+                                  const lead = leadingCorrectionPath(paths)
+                                  return (
+                                    <>
+                                      {lead === 'strike_lines' && (
+                                        <button type="button" className={QUIET_LINK_CLASS} onClick={() => setStrikeEntry(entry)}>
+                                          {tDetail('strike_lines')}
+                                        </button>
+                                      )}
+                                      {lead === 'correct_metadata' && (
+                                        <button type="button" className={QUIET_LINK_CLASS} onClick={() => setMetadataEntry(entry)}>
+                                          {tDetail('correct_metadata')}
+                                        </button>
+                                      )}
+                                      {lead === 'correct_lines' && (
+                                        <button type="button" className={QUIET_LINK_CLASS} onClick={() => void startVoucherAction(entry, 'correct')}>
+                                          {t('create_correction')}
+                                        </button>
+                                      )}
+                                      {paths.storno.includes('reverse') && (
+                                        <button type="button" className={QUIET_LINK_CLASS} onClick={() => void startVoucherAction(entry, 'reverse')}>
+                                          {t('reverse_action')}
+                                        </button>
+                                      )}
+                                    </>
+                                  )
+                                })()}
                                 {canWrite && (
                                   <button type="button" className={QUIET_LINK_CLASS} onClick={() => router.push(`/bookkeeping?copy_from=${entry.id}`)}>
                                     {t('copy')}
@@ -2005,6 +2104,15 @@ export default function JournalEntryList({
           </table>
         </div>
       </div>
+      )}
+
+      {sweepIds.length > 0 && (
+        <InboxDocumentPicker
+          open={sweepOpen}
+          onClose={() => setSweepOpen(false)}
+          journalEntryIds={sweepIds}
+          onLinked={handleSweepLinked}
+        />
       )}
 
       {/* Filter-scoped bulk "Inget underlag krävs" confirmation */}
@@ -2067,6 +2175,26 @@ export default function JournalEntryList({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Inline rättelse from a row, as on the verifikat page */}
+      {strikeEntry && (
+        <StrikeLinesDialog
+          entry={strikeEntry}
+          open
+          onOpenChange={(open) => { if (!open) setStrikeEntry(null) }}
+          filedVat={expandedPeriod?.filedVat ?? null}
+          onCorrected={() => { setStrikeEntry(null); fetchEntries() }}
+        />
+      )}
+      {metadataEntry && (
+        <CorrectMetadataDialog
+          entry={metadataEntry}
+          open
+          onOpenChange={(open) => { if (!open) setMetadataEntry(null) }}
+          filedVat={expandedPeriod?.filedVat ?? null}
+          onCorrected={() => { setMetadataEntry(null); fetchEntries() }}
+        />
+      )}
 
       {/* Correction dialog */}
       {correctionEntry && (

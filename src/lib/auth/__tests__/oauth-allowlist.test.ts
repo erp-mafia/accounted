@@ -5,6 +5,7 @@ import {
   isAllowedRedirectUri,
   isBuiltInRedirectUri,
   lookupCompanyRole,
+  nativeAppScheme,
   resolveRedirectUri,
 } from '../oauth-allowlist'
 import { ALL_SCOPES, type ApiKeyScope } from '../scope-catalog'
@@ -36,6 +37,11 @@ describe('isBuiltInRedirectUri', () => {
     ['https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1-x?next=x', false],
     ['https://oauth-redirect.googleusercontent.com/user_bound_custom-mcp-1-x', false],
     ['https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-1-x', false],
+    // Google's newer opaque id is admitted; the twins Gemini registers beside
+    // it (/a/, the -test host) never are, so /authorize refuses them.
+    ['https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-4815162342c0ffee15deadbe', true],
+    ['https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-4815162342c0ffee15deadbe', false],
+    ['https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-4815162342c0ffee15deadbe', false],
     ['https://oauth-redirect.googleusercontent.com.evil.com/r/user_bound_custom-mcp-1-x', false],
     ['https://evil.googleusercontent.com/r/user_bound_custom-mcp-1-x', false],
     ['http://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1-x', false],
@@ -127,6 +133,8 @@ describe('isBuiltInRedirectUri', () => {
     ['https://evil.com/cb', false],
     ['https://example.com/api/foo', false],
     ['ftp://localhost/cb', false],
+    ['se.example.dashboard:/oauth/callback', true],
+    ['se.example.dashboard://oauth/callback', true],
     ['', false],
   ])('classifies %s as %s', (uri, expected) => {
     expect(isBuiltInRedirectUri(uri)).toBe(expected)
@@ -157,10 +165,58 @@ describe('builtInRedirectProvider', () => {
     ['http://localhost:8787/callback', 'local'],
     ['http://localhost:3000/cb', 'local'],
     ['http://127.0.0.1:8080/cb', 'local'],
+    ['se.example.dashboard:/oauth/callback', 'native_app'],
     ['https://claude-login.example/cb', null],
     ['', null],
   ])('maps %s to %s', (uri, expected) => {
     expect(builtInRedirectProvider(uri)).toBe(expected)
+  })
+})
+
+describe('native app callbacks (RFC 8252 private-use schemes)', () => {
+  it.each([
+    ['se.example.dashboard:/oauth/callback', 'se.example.dashboard'],
+    ['se.example.dashboard://oauth/callback', 'se.example.dashboard'],
+    ['se.example.dashboard://callback', 'se.example.dashboard'],
+    ['se.example.dashboard:/oauth/callback/', 'se.example.dashboard'],
+    ['com.googleusercontent.apps.123-abc:/oauth2redirect', 'com.googleusercontent.apps.123-abc'],
+  ])('accepts %s as the app %s', (uri, scheme) => {
+    expect(builtInRedirectProvider(uri)).toBe('native_app')
+    expect(nativeAppScheme(uri)).toBe(scheme)
+  })
+
+  it.each([
+    // A scheme without a dot: every scheme a browser handles itself has none.
+    ['myapp://callback'],
+    ['javascript:alert(1)'],
+    ['data:text/html,x'],
+    ['intent://callback'],
+    // Upper case: a URL parser lower-cases the scheme, so the code would go
+    // to another string than the one the token route compares.
+    ['Se.Example.Dashboard:/oauth/callback'],
+    // No path, no slash, or a third slash.
+    ['se.example.dashboard:/'],
+    ['se.example.dashboard:callback'],
+    ['se.example.dashboard:///callback'],
+    // Dot segment, percent-encoding, query, fragment, whitespace.
+    ['se.example.dashboard:/../callback'],
+    ['se.example.dashboard:/%2e%2e/callback'],
+    ['se.example.dashboard:/callback?next=x'],
+    ['se.example.dashboard:/callback#x'],
+    ['se.example.dashboard:/call back'],
+    // Empty or malformed labels.
+    ['se..dashboard:/callback'],
+    ['se.-dashboard:/callback'],
+    ['.example.dashboard:/callback'],
+  ])('refuses %s', (uri) => {
+    expect(builtInRedirectProvider(uri)).toBeNull()
+    expect(nativeAppScheme(uri)).toBeNull()
+  })
+
+  it('leaves an https or loopback callback to its own rule', () => {
+    expect(nativeAppScheme('https://claude.ai/api/mcp/auth_callback')).toBeNull()
+    expect(nativeAppScheme('http://127.0.0.1:8080/cb')).toBeNull()
+    expect(builtInRedirectProvider('cursor://anysphere.cursor-mcp/oauth/callback')).toBe('cursor_deeplink')
   })
 })
 
@@ -489,6 +545,19 @@ describe('lookupCompanyRole', () => {
     const result = await lookupCompanyRole(fakeClient(DB, 'company_members'), 'user-1', 'company-1')
     expect(result.role).toBeNull()
     expect(result.error).toBe('db down')
+  })
+})
+
+describe('builtInCallbackNeedsNavigationPage', () => {
+  it("holds for Gemini's admitted callback only, not for its twins or another client", async () => {
+    const { builtInCallbackNeedsNavigationPage } = await import('../oauth-allowlist')
+    const id = 'user_bound_custom-mcp-1234567890-app_accounted_se'
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect.googleusercontent.com/r/${id}`)).toBe(true)
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect.googleusercontent.com/a/${id}`)).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect-test.googleusercontent.com/r/${id}`)).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://oauth-redirect.googleusercontent.com/r/some-project')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://claude.ai/api/mcp/auth_callback')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://www.cursor.com/agents/mcp/oauth/callback')).toBe(false)
   })
 })
 

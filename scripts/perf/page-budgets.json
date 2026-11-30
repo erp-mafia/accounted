@@ -8,44 +8,44 @@
   ],
   "pages": {
     "/": {
-      "jsBrotliKb": 620,
-      "measuredKb": 599
+      "jsBrotliKb": 640,
+      "measuredKb": 621
     },
     "/transactions": {
-      "jsBrotliKb": 710,
-      "measuredKb": 687
+      "jsBrotliKb": 735,
+      "measuredKb": 711
     },
     "/bookkeeping": {
-      "jsBrotliKb": 640,
-      "measuredKb": 618
+      "jsBrotliKb": 665,
+      "measuredKb": 641
     },
     "/pending": {
-      "jsBrotliKb": 645,
-      "measuredKb": 625
+      "jsBrotliKb": 665,
+      "measuredKb": 645
     },
     "/inkorg": {
-      "jsBrotliKb": 790,
-      "measuredKb": 763
+      "jsBrotliKb": 815,
+      "measuredKb": 791
     },
     "/import": {
-      "jsBrotliKb": 590,
-      "measuredKb": 571
+      "jsBrotliKb": 610,
+      "measuredKb": 591
     },
     "/reports/[slug]": {
       "jsBrotliKb": 595,
       "measuredKb": 575
     },
     "/invoices": {
-      "jsBrotliKb": 620,
-      "measuredKb": 599
+      "jsBrotliKb": 640,
+      "measuredKb": 621
     },
     "/invoices/[id]": {
       "jsBrotliKb": 720,
       "measuredKb": 696
     },
     "/supplier-invoices": {
-      "jsBrotliKb": 570,
-      "measuredKb": 550
+      "jsBrotliKb": 590,
+      "measuredKb": 571
     },
     "/login": {
       "jsBrotliKb": 445,
