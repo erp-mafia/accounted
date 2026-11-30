@@ -22043,6 +22043,7 @@
     "note_securities": "Pledged securities in the annual report today: {text}",
     "note_contingencies": "Contingent liabilities in the annual report today: {text}",
     "note_none": "None.",
+    "note_source_manual": "(the annual report's own text, which comes before the register)",
     "group_heading": "Group",
     "group_empty": "No parent company, subsidiary or associate registered.",
     "group_add": "New group company",

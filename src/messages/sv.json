@@ -22043,6 +22043,7 @@
     "note_securities": "Ställda säkerheter i årsredovisningen idag: {text}",
     "note_contingencies": "Eventualförpliktelser i årsredovisningen idag: {text}",
     "note_none": "Inga.",
+    "note_source_manual": "(egen text i årsredovisningen, går före registret)",
     "group_heading": "Koncern",
     "group_empty": "Inget moderföretag, dotterföretag eller intresseföretag registrerat.",
     "group_add": "Nytt koncernföretag",

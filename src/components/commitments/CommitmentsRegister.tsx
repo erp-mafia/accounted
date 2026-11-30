@@ -27,7 +27,12 @@ interface Overview {
   agreements: AgreementView[]
   upcoming_payments: ObligationView[]
   securities: SecurityView[]
-  note_texts: { securities_pledged: string | null; contingent_liabilities: string | null }
+  /** What the årsredovisning prints today: its own text first, else the registers'. */
+  note_texts: {
+    securities_pledged: string | null
+    contingent_liabilities: string | null
+    source: { securities_pledged: 'manual' | 'register' | null; contingent_liabilities: 'manual' | 'register' | null }
+  }
   group_links: GroupLinkView[]
   group_structure_applies: boolean
   /** A derived agreement opens its record in the archive (/arkiv/avtal/[id]). */
@@ -457,8 +462,14 @@ export function CommitmentsRegister() {
               </div>
             )}
             <div className="max-w-[760px] space-y-1 text-xs text-muted-foreground">
-              <p>{t('note_securities', { text: overview.note_texts.securities_pledged ?? t('note_none') })}</p>
-              <p>{t('note_contingencies', { text: overview.note_texts.contingent_liabilities ?? t('note_none') })}</p>
+              <p>
+                {t('note_securities', { text: overview.note_texts.securities_pledged ?? t('note_none') })}
+                {overview.note_texts.source?.securities_pledged === 'manual' && <> {t('note_source_manual')}</>}
+              </p>
+              <p>
+                {t('note_contingencies', { text: overview.note_texts.contingent_liabilities ?? t('note_none') })}
+                {overview.note_texts.source?.contingent_liabilities === 'manual' && <> {t('note_source_manual')}</>}
+              </p>
             </div>
           </section>
 
