@@ -72,6 +72,9 @@ const OpenPayment = z.object({
       id: z.string().uuid(),
       status: z.enum(PAYMENT_ORDER_STATUSES),
       created_at: z.string(),
+      // The day the bank is asked to pay, YYYY-MM-DD. Set when the order was
+      // made: a later change of due_date does not move it.
+      requested_execution_date: z.string(),
       // What the bank last answered (RCVD: at the bank, not signed).
       provider_status: z.string().nullable(),
       // The code of a failure that holds the order (an unknown outcome).
