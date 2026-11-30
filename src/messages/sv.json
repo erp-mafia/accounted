@@ -2367,6 +2367,15 @@
     "th_status": "Status",
     "status_registered": "Registrerad",
     "status_registered_to_pay": "Att betala",
+    "attest_waiting_on": "Väntar på {name}",
+    "attest_waiting_on_more": "Väntar på {name} +{more}",
+    "attest_waiting": "Väntar på attest",
+    "attest_rejected_by": "Nekad av {name}",
+    "attest_rejected": "Nekad",
+    "attest_blocked": "Ingen kan attestera",
+    "attest_below_threshold": "Under gränsen",
+    "attest_attested_by": "{name} {date}",
+    "attest_attested_at": "{date}",
     "status_approved": "Attesterad",
     "status_paid": "Betald",
     "status_partially_paid": "Delbetald",
@@ -12666,6 +12675,11 @@
     "form_failed": "Kunde inte spara prognosraden",
     "form_added": "Prognosraden är tillagd",
     "form_amount_invalid": "Ange ett belopp över noll."
+  },
+  "reskontra_tie": {
+    "open": "{count, plural, =0 {Inga obetalda} one {# obetald, {amount}} other {# obetalda, {amount}}}",
+    "ties": "{open}, stämmer med {account}",
+    "account_shows": "{account} visar {amount}"
   },
   "reports": {
     "not_applicable_title": "Den här deklarationen gäller inte för ert företag",
