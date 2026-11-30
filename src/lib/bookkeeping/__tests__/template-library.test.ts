@@ -256,6 +256,40 @@ describe('applyTemplate', () => {
     expect(roundTrip(pairOnly, 1000)).toEqual(inOre(pairOnly))
   })
 
+  it('save-as-mall then apply rebuilds a verifikat whose 4590-4599 line balances no basis', () => {
+    // A chart's own 4590 holds costs to re-invoice. It is an offset only
+    // where it balances a basis on the other side.
+    const reInvoiced = [
+      ['4590', '600', ''],
+      ['6540', '400', ''],
+      ['1930', '', '1000'],
+    ] as const
+    const besideACostOnABasisAccount = [
+      ['4535', '1000', ''],
+      ['2645', '250', ''],
+      ['2614', '', '250'],
+      ['4590', '', '100'],
+      ['1930', '', '900'],
+    ] as const
+    for (const verifikat of [reInvoiced, besideACostOnABasisAccount]) {
+      expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
+    }
+  })
+
+  it('save-as-mall then apply rebuilds a basis split by rate under one offset, beside a cost on a basis account', () => {
+    const verifikat = [
+      ['4531', '600', ''],
+      ['6540', '400', ''],
+      ['4535', '250', ''],
+      ['4536', '150', ''],
+      ['4598', '', '400'],
+      ['1930', '', '1000'],
+    ] as const
+    expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
+    expect(templateShareLines(deriveTemplateLinesFromBooking(asRows(verifikat))).map((l) => [l.account, l.ratio]))
+      .toEqual([['4531', 0.6], ['6540', 0.4]])
+  })
+
   it('save-as-mall then apply rebuilds an import at 12 % on half of the total, with or without its basis pair', () => {
     // Import moms has no reverse-charge basis to read a rate from: the pair
     // reads 6 % off the amounts, which books it back on any total split the
@@ -853,6 +887,32 @@ describe('templateShareLines', () => {
     expect(shares('4598', '4545')).toEqual([['6540', 0.6], ['6550', 0.4]])
     expect(shares('4599', '4535')).toEqual([['6540', 0.6], ['6550', 0.4]])
     expect(shares('4599', '4545')).toEqual([['6540', 0.6], ['6550', 0.4]])
+  })
+
+  it('keeps a line that balances no basis a share: a chart\'s own 4590, a cost on a basis account', () => {
+    const shares = (rows: Array<[string, string, string]>) => templateShareLines(deriveTemplateLinesFromBooking(
+      rows.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount })),
+    )).map((l) => [l.account, l.ratio])
+    // Costs to re-invoice on 4590, with and without a pair beside them.
+    expect(shares([['4590', '600', ''], ['6540', '400', ''], ['1930', '', '1000']]))
+      .toEqual([['4590', 0.6], ['6540', 0.4]])
+    expect(shares([
+      ['4590', '600', ''], ['6540', '400', ''], ['2645', '100', ''], ['2614', '', '100'],
+      ['4535', '400', ''], ['4598', '', '400'], ['1930', '', '1000'],
+    ])).toEqual([['4590', 0.6], ['6540', 0.4]])
+    // An import cost booked straight on 4545 beside another purchase's pair.
+    expect(shares([
+      ['4545', '600', ''], ['6540', '300', ''], ['6550', '100', ''], ['2645', '75', ''], ['2614', '', '75'],
+      ['4535', '300', ''], ['4598', '', '300'], ['1930', '', '1000'],
+    ])).toEqual([['4545', 0.6], ['6540', 0.3], ['6550', 0.1]])
+    // A mall typed by hand: the pair's legs carry the same share.
+    expect(templateShareLines([
+      { account: '4590', label: '', side: 'debit', type: 'business', ratio: 0.6 },
+      { account: '6540', label: '', side: 'debit', type: 'business', ratio: 0.4 },
+      { account: '4535', label: '', side: 'debit', type: 'business', ratio: 0.4 },
+      { account: '4599', label: '', side: 'credit', type: 'business', ratio: 0.4 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]).map((l) => l.account)).toEqual(['4590', '6540'])
   })
 
   it('counts a 45xx line without a 4598 offset as the cost line it is', () => {
