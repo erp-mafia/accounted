@@ -21073,7 +21073,7 @@
   "bolaget_owner_tax": {
     "title": "Ägarskatt och närstående",
     "subtitle": "K10, lån med ägare och närstående, KU20",
-    "help": "Underlag för K10 per delägare och inkomstår enligt 3:12-reglerna från 2026, lån mellan bolaget och ägare, styrelse, VD och närstående med kontroll mot låneförbudet i 21 kap. aktiebolagslagen, den särskilda förteckningen, noten om lån till styrelse och VD, och kontrolluppgift KU20 för ränta till ägare. Inget här bokförs.",
+    "help": "Underlag för K10 per delägare och inkomstår enligt 3:12-reglerna från 2026, lån mellan bolaget och ägare, styrelse, VD och närstående med kontroll mot låneförbudet i 21 kap. aktiebolagslagen, den särskilda förteckningen, noten om lån till styrelse och VD, och kontrolluppgift KU20 för ränta till ägare och andra fysiska personer som lånat ut till bolaget. Inget här bokförs.",
     "load_failed": "Kunde inte hämta ägarskatt och närstående",
     "save_failed": "Kunde inte spara",
     "year": "Inkomstår",

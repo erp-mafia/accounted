@@ -180,7 +180,7 @@ Example response `200`:
 **Read the KU20 status of an inkomstår: interest the company paid to natural persons on their loans, the tax withheld, and what blocks the file.**
 `scope:companies:read · risk:low · idempotent`
 
-Per recipient the year's interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked, the 30 % a fåmansföretag withholds on interest to a delägare, and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.
+Per recipient the year's interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked (a delägare in a fåmansföretag), the 30 % withheld on interest to every natural person (SFL 10:15), and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.
 
 **Use when:** Before 31 January, to see whether KU20 for last year can be filed.
 **Do not use for:** Getting the file: there is no machine door for it. KU31 (GET /ku31/{year}) for dividends.
@@ -201,7 +201,7 @@ Response `200`:
     deadline: string,
     file_supported: boolean,
     famansforetag: { value: boolean | null, confirmed: boolean },
-    recipients: { party_id: string, name: string, identity: string | null, interest: number, tax_withheld: number, reported_interest: number, reported_tax: number, delagare: boolean, expected_tax: number | null, reason: "personnummer_missing" | null }[],
+    recipients: { party_id: string, name: string, identity: string | null, interest: number, tax_withheld: number, reported_interest: number, reported_tax: number, delagare: boolean, expected_tax: number, reason: "personnummer_missing" | null }[],
     legal_person_interest: number,
     contact: { name: string | null, phone: string | null, email: string | null },
     blockers: { code: string, message_sv: string, party_id?: string }[],
@@ -522,7 +522,7 @@ Example response `200`:
 **Record the interest on an owner loan for an inkomstår and the tax withheld: the figures KU20 reports.**
 `scope:companies:write · risk:low · idempotent · dry-run · reversible`
 
-Upserts the year's interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when a fåmansföretag did not withhold 30 % on interest to a delägare (SFL 10:15). Nothing is booked. Dry-runnable.
+Upserts the year's interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when 30 % was not withheld on interest the company pays to a natural person (SFL 10:15, 11:25), owner or not. Nothing is booked. Dry-runnable.
 
 **Use when:** At year end, before KU20, or when the interest was paid.
 **Do not use for:** Booking the interest (a verifikat on 8400-8499 or 8300-8399).

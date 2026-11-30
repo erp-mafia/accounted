@@ -21073,7 +21073,7 @@
   "bolaget_owner_tax": {
     "title": "Owner tax and related parties",
     "subtitle": "K10, loans with owners and related parties, KU20",
-    "help": "The K10 underlag per owner and income year under the 3:12 rules from 2026, loans between the company and its owners, board, CEO and related persons checked against the loan prohibition in chapter 21 of the Companies Act, the special list, the note on loans to the board and CEO, and the KU20 statement for interest paid to owners. Nothing here is booked.",
+    "help": "The K10 underlag per owner and income year under the 3:12 rules from 2026, loans between the company and its owners, board, CEO and related persons checked against the loan prohibition in chapter 21 of the Companies Act, the special list, the note on loans to the board and CEO, and the KU20 statement for interest paid to owners and other individuals who lent to the company. Nothing here is booked.",
     "load_failed": "Could not load owner tax and related parties",
     "save_failed": "Could not save",
     "year": "Income year",

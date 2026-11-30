@@ -452,11 +452,22 @@ describe('updateOwnerLoan', () => {
 })
 
 describe('setLoanInterest', () => {
-  it('warns when a fåmansföretag withheld less than 30 % on interest to a delägare', async () => {
+  it('warns when less than 30 % was withheld on interest to a natural person', async () => {
     mock.setTable('owner_loans', { data: loanRow() })
     const outcome = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0 }, { dryRun: false })
     expect(outcome.ok && !outcome.dryRun && outcome.warnings?.map((w) => w.code)).toEqual(['KU20_WITHHOLDING_EXPECTED'])
     expect(mock.payloads('owner_loan_interest', 'upsert')[0]).toMatchObject({ company_id: COMPANY, owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0, updated_by: USER })
+  })
+
+  it('expects the withholding from every natural-person lender, owner or not, fåmansföretag or not (SFL 10:15, 17:1-3)', async () => {
+    vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: false } as never)
+    mock.setTable('owner_loans', { data: loanRow({ party_id: BO }) })
+    const person = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0 }, { dryRun: false })
+    expect(person.ok && !person.dryRun && person.warnings?.map((w) => w.code)).toEqual(['KU20_WITHHOLDING_EXPECTED'])
+    expect(person.ok && !person.dryRun && person.warnings?.[0]?.message_sv).toContain('fysisk person (2400 kr på 8000 kr)')
+    mock.setTable('owner_loans', { data: loanRow({ party_id: HOLDING }) })
+    const company = await setLoanInterest(ctx, { owner_loan_id: LOAN, income_year: 2026, interest_amount: 8_000, tax_withheld: 0 }, { dryRun: false })
+    expect(company.ok && !company.dryRun && company.warnings).toBeUndefined()
   })
 
   it('takes 30 % withheld without a warning, and refuses tax above the interest', async () => {
@@ -517,5 +528,17 @@ describe('loadKu20Status', () => {
     expect(status.blockers).toEqual([])
     expect(status.warnings.map((w) => w.code)).toEqual(['KU20_WITHHOLDING_EXPECTED'])
     expect(status.ready).toBe(true)
+  })
+
+  it('expects 30 % from a lender who owns no shares, and marks field 061 for delägare only', async () => {
+    timeline({ holders: [[ANNA, 60]] })
+    vi.mocked(companyIdentity).mockResolvedValue({ name: 'Exempel AB', org_number: '5560160680' })
+    vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true, contact_name: 'Anna Ek', contact_phone: '070', contact_email: 'a@b.se' } as never)
+    vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) => new Map(ids.map((id) => [id, { ...PARTIES.get(id === BO ? BO : ANNA)!, party_id: id, personnummer_masked: 'XXXXXXXX-0000' }])) as never)
+    mock.setTable('owner_loans', { data: [loanRow({ party_id: BO })] })
+    mock.setTable('owner_loan_interest', { data: [{ owner_loan_id: LOAN, income_year: 2026, interest_amount: 1_000, tax_withheld: 300, note: null }] })
+    const status = await loadKu20Status(ctx, 2026)
+    expect(status.recipients).toEqual([expect.objectContaining({ party_id: BO, delagare: false, expected_tax: 300 })])
+    expect(status.warnings.map((w) => w.code)).not.toContain('KU20_WITHHOLDING_EXPECTED')
   })
 })

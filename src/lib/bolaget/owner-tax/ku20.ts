@@ -1,10 +1,12 @@
 /**
  * KU20 per inkomstår from the owner loan register: the interest the
- * company paid to natural persons on loans they gave it (SFL 17:1-3;
- * Skatteverket's KU20 guidance: interest on a delägare's loan is reported
- * in field 503, field 061 marked; a fåmansföretag withholds 30 % tax, field
- * 001, SFL 10:15). One kontrolluppgift per recipient, the year's interest
- * on all their loans summed first.
+ * company paid to natural persons on loans they gave it (SFL 17:1-3: a
+ * kontrolluppgift for every natural person a juridisk person pays interest
+ * to; field 503). Interest that needs a kontrolluppgift has 30 % tax
+ * withheld (SFL 10:15, 11:25; field 001), for every such lender. Field 061
+ * marks a delägare in a fåmansföretag or a närstående (Skatteverket's KU20
+ * guidance). One kontrolluppgift per recipient, the year's interest on all
+ * their loans summed first.
  *
  * Interest to a legal person gets no KU20. The file is the Kontrolluppgifter
  * schema 12.0 (inkomstår 2026), downloaded by an owner or administrator
@@ -32,8 +34,8 @@ export interface Ku20RecipientView {
   reported_tax: number
   /** Field 061: a delägare in a fåmansföretag, or a närstående. */
   delagare: boolean
-  /** 30 % of the interest when the company is a fåmansföretag and the recipient a delägare; null otherwise. */
-  expected_tax: number | null
+  /** 30 % of the interest (SFL 10:15, 11:25), for every natural-person recipient. */
+  expected_tax: number
   reason: 'personnummer_missing' | null
 }
 
@@ -100,7 +102,7 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
       reported_interest: truncateToWholeKronor(t.interest),
       reported_tax: truncateToWholeKronor(t.tax),
       delagare,
-      expected_tax: famans.famansforetag !== false && owner ? roundOre(t.interest * OWNER_INTEREST_WITHHOLDING) : null,
+      expected_tax: roundOre(t.interest * OWNER_INTEREST_WITHHOLDING),
       reason: p?.personnummer_masked ? null : 'personnummer_missing',
     })
   }
@@ -119,8 +121,8 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
     if (r.reason === 'personnummer_missing') {
       blockers.push({ code: 'KU20_PERSONNUMMER_MISSING', party_id: r.party_id, message_sv: `${r.name || 'En mottagare'} saknar personnummer. Lägg till det under Bolaget, Aktiebok (personens uppgifter).` })
     }
-    if (r.expected_tax !== null && r.tax_withheld !== r.expected_tax) {
-      warnings.push({ code: 'KU20_WITHHOLDING_EXPECTED', party_id: r.party_id, message_sv: `${r.name}: ett fåmansföretag gör skatteavdrag med 30 % på ränta till en delägare (${r.expected_tax} kr), registrerat är ${r.tax_withheld} kr.` })
+    if (r.tax_withheld !== r.expected_tax) {
+      warnings.push({ code: 'KU20_WITHHOLDING_EXPECTED', party_id: r.party_id, message_sv: `${r.name}: bolaget gör skatteavdrag med 30 % på ränta till en fysisk person (${r.expected_tax} kr, 10 kap. 15 § SFL), registrerat är ${r.tax_withheld} kr. Inget avdrag görs för den som är begränsat skattskyldig.` })
     }
   }
   if (famans.famansforetag === null && recipients.length > 0) {

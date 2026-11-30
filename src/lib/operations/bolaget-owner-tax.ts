@@ -238,8 +238,8 @@ const Ku20StatusOut = z.object({
       tax_withheld: z.number(),
       reported_interest: z.number().int().describe('Field 503: whole kronor.'),
       reported_tax: z.number().int().describe('Field 001: whole kronor.'),
-      delagare: z.boolean().describe('Field 061.'),
-      expected_tax: z.number().nullable(),
+      delagare: z.boolean().describe('Field 061: a delägare in a fåmansföretag or a närstående.'),
+      expected_tax: z.number().describe('30 % of the interest (SFL 10:15, 11:25), for every natural-person lender.'),
       reason: z.enum(['personnummer_missing']).nullable(),
     }),
   ),
@@ -325,7 +325,7 @@ export const ku20StatusGet = defineOperation({
   docs: {
     summary: 'Read the KU20 status of an inkomstår: interest the company paid to natural persons on their loans, the tax withheld, and what blocks the file.',
     description:
-      'Per recipient the year\'s interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked, the 30 % a fåmansföretag withholds on interest to a delägare, and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.',
+      'Per recipient the year\'s interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked (a delägare in a fåmansföretag), the 30 % withheld on interest to every natural person (SFL 10:15), and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.',
     useWhen: 'Before 31 January, to see whether KU20 for last year can be filed.',
     doNotUseFor: 'Getting the file: there is no machine door for it. KU31 (GET /ku31/{year}) for dividends.',
     pitfalls: ['KU20_NO_RECIPIENTS: enter the year\'s interest per loan first (POST /owner-loans/{id}/interest).'],
@@ -483,7 +483,7 @@ export const ownerLoansSetInterest = defineOperation({
   docs: {
     summary: 'Record the interest on an owner loan for an inkomstår and the tax withheld: the figures KU20 reports.',
     description:
-      'Upserts the year\'s interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when a fåmansföretag did not withhold 30 % on interest to a delägare (SFL 10:15). Nothing is booked. Dry-runnable.',
+      'Upserts the year\'s interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when 30 % was not withheld on interest the company pays to a natural person (SFL 10:15, 11:25), owner or not. Nothing is booked. Dry-runnable.',
     useWhen: 'At year end, before KU20, or when the interest was paid.',
     doNotUseFor: 'Booking the interest (a verifikat on 8400-8499 or 8300-8399).',
     pitfalls: ['The tax withheld cannot exceed the interest.'],
@@ -496,7 +496,7 @@ export const ownerLoansSetInterest = defineOperation({
   mcp: {
     name: 'gnubok_set_owner_loan_interest',
     title: 'Set Owner Loan Interest',
-    description: 'Stage the interest on an owner loan for an inkomstår and the tax withheld (KU20 fields 503 and 001). Warns when a fåmansföretag withheld less than 30 %. Books nothing.',
+    description: 'Stage the interest on an owner loan for an inkomstår and the tax withheld (KU20 fields 503 and 001). Warns when less than 30 % was withheld on interest to a natural person. Books nothing.',
     visibility: 'search',
     keywords: ['ränta aktieägarlån', 'ku20', 'ränta ägare', 'skatteavdrag ränta', 'ränteinkomst'],
     stage: { pendingType: 'set_owner_loan_interest', title: (input) => `Ränta på ägarlån ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },
