@@ -13792,6 +13792,11 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utdelningen överstiger det fria egna kapitalet i den senaste balansräkningen med avdrag för senare värdeöverföringar och kan inte bokföras (17 kap. 3 § ABL).',
     message_en: 'The dividend exceeds the free equity on the last balance sheet less later value transfers and cannot be booked (ABL 17:3).',
   },
+  CAPITAL_EQUITY_UNCHECKED: {
+    httpStatus: 409,
+    message_sv: 'Det fria egna kapitalet kan inte kontrolleras: det finns ingen balansräkning före beslutet i bokföringen, varken ett tidigare räkenskapsår med bokföring eller ingående balanser. Lägg in den senast fastställda balansräkningen först (17 kap. 3 § ABL).',
+    message_en: 'Free equity cannot be checked: no balance sheet before the decision is in the books, neither an earlier fiscal year with bookkeeping nor opening balances. Enter the last adopted balance sheet first (ABL 17:3).',
+  },
   DIVIDEND_PAYOUT_ENTRY_INVALID: {
     httpStatus: 409,
     message_sv: 'Verifikatet är inte bokfört eller debiterar inte 2898 Outtagen vinstutdelning.',

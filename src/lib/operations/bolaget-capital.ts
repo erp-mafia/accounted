@@ -306,10 +306,14 @@ export const dividendsBook = defineOperation({
   docs: {
     summary: 'Book a decided dividend: D 2098 (or 2091) / K 2898 on the decision day, and freeze the split per holder.',
     description:
-      'Posts the decision through the bookkeeping engine on the decision day: debit 2098 Vinst eller förlust från föregående år while it holds the amount, else 2091 Balanserat resultat, credit 2898 Outtagen vinstutdelning. The split is refreshed from the aktiebok once more and then frozen. Refused above the fritt eget kapital (ABL 17:3) and in a locked period. Dry-runnable.',
+      'Posts the decision through the bookkeeping engine on the decision day: debit 2098 Vinst eller förlust från föregående år while it holds the amount, else 2091 Balanserat resultat, credit 2898 Outtagen vinstutdelning. The split is refreshed from the aktiebok once more and then frozen. Refused above the fritt eget kapital on the latest adopted balance sheet (ABL 17:3), with no balance sheet before the decision in the books, and in a locked period. Dry-runnable.',
     useWhen: 'A dividend is recorded with status decided.',
     doNotUseFor: 'The payout (POST /dividends/{id}/pay).',
-    pitfalls: ['DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.', 'A locked or closed period refuses the posting; the decision day decides the period.'],
+    pitfalls: [
+      'DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.',
+      'CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.',
+      'A locked or closed period refuses the posting; the decision day decides the period.',
+    ],
     example: { request: { dividend_id: '4d1e…' }, response: { data: { dividend_id: '4d1e…', status: 'booked', decision_entry_id: '7a2b…', source_account: DIVIDEND_SOURCE_ACCOUNTS[0], total_amount: 100000 }, meta: META } },
   },
   input: DividendBookBody.extend({ dividend_id: UUID }).strict(),
@@ -320,7 +324,7 @@ export const dividendsBook = defineOperation({
     source_account: z.enum(DIVIDEND_SOURCE_ACCOUNTS),
     total_amount: z.number(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/book', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_book_dividend',

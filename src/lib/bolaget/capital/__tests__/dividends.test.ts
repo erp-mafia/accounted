@@ -244,6 +244,13 @@ describe('bookDividend', () => {
     expect(mock.payloads('dividends', 'update')).toEqual([])
   })
 
+  it('refuses to book with no balance sheet before the decision instead of booking on a warning', async () => {
+    vi.mocked(checkFreeEquity).mockResolvedValue({ ...EQUITY_OK, basis: 'unavailable', free_equity: null, available: null, exceeds: false } as never)
+    const outcome = await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'CAPITAL_EQUITY_UNCHECKED' })
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('lets the engine refuse a locked period: the refusal surfaces and the claim is released', async () => {
     const locked = Object.assign(new Error('Perioden är låst'), { code: 'PERIOD_LOCKED' })
     vi.mocked(postingPort.postJournalEntry).mockRejectedValue(locked)

@@ -7,7 +7,8 @@
  *                    fritt eget kapital (17:3) and warns.
  *   bookDividend     books the decision (D 2098 or 2091 / K 2898) on the
  *                    decision day and freezes the split; refuses a dividend
- *                    above the fritt eget kapital.
+ *                    above the fritt eget kapital, or with no balance sheet
+ *                    before the decision to check it against.
  *   payDividend      books the payout (D 2898 / K bank), or links the payout
  *                    verifikat already booked from the bank.
  *   cancelDividend   a decided dividend not yet booked.
@@ -184,11 +185,17 @@ function equityWarnings(check: FreeEquityCheck, prudenceConfirmed: boolean, bloc
   if (check.basis === 'unavailable') {
     out.push(warning(
       'DIVIDEND_EQUITY_UNCHECKED',
-      'Det fria egna kapitalet kunde inte kontrolleras: det finns inget tidigare räkenskapsår med bokföring här. Kontrollera beloppsspärren mot den senast fastställda balansräkningen (17 kap. 3 § ABL).',
-      'Free equity could not be checked: no earlier fiscal year with bookkeeping is in the books. Check the limit against the last adopted balance sheet (ABL 17:3).',
+      'Det fria egna kapitalet kunde inte kontrolleras: det finns ingen balansräkning före beslutet här, varken ett tidigare räkenskapsår med bokföring eller ingående balanser. Utdelningen kan inte bokföras förrän den finns (17 kap. 3 § ABL).',
+      'Free equity could not be checked: no balance sheet before the decision is in the books, neither an earlier fiscal year with bookkeeping nor opening balances. The dividend cannot be booked until there is one (ABL 17:3).',
     ))
   } else {
-    if (!check.adopted_on) {
+    if (!check.adopted_on && !check.fiscal_period_id) {
+      out.push(warning(
+        'DIVIDEND_BALANCE_SHEET_NOT_ADOPTED',
+        `Beloppsspärren bygger på de ingående balanserna, balansräkningen per ${check.balance_date}. Utdelning får bara ske på grundval av en fastställd balansräkning: kontrollera att den är fastställd (17 kap. 3 § ABL).`,
+        `The limit rests on the opening balances, the balance sheet at ${check.balance_date}. A dividend rests on an adopted balance sheet: check that it was adopted (ABL 17:3).`,
+      ))
+    } else if (!check.adopted_on) {
       out.push(warning(
         'DIVIDEND_BALANCE_SHEET_NOT_ADOPTED',
         `Inget datum för årsstämman är registrerat för räkenskapsåret som slutade ${check.balance_date}. Utdelning får bara ske på grundval av en fastställd balansräkning (17 kap. 3 § ABL).`,
@@ -487,6 +494,7 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   }
 
   const check = await checkFreeEquity(ctx.supabase, ctx.companyId, dividend.decided_on, total, dividend.id)
+  if (check.basis === 'unavailable') return { ok: false, code: 'CAPITAL_EQUITY_UNCHECKED', details: { balance_date: check.balance_date } }
   if (check.exceeds) {
     return {
       ok: false,

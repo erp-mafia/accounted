@@ -353,13 +353,14 @@ Example response `200`:
 **Book a decided dividend: D 2098 (or 2091) / K 2898 on the decision day, and freeze the split per holder.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Posts the decision through the bookkeeping engine on the decision day: debit 2098 Vinst eller förlust från föregående år while it holds the amount, else 2091 Balanserat resultat, credit 2898 Outtagen vinstutdelning. The split is refreshed from the aktiebok once more and then frozen. Refused above the fritt eget kapital (ABL 17:3) and in a locked period. Dry-runnable.
+Posts the decision through the bookkeeping engine on the decision day: debit 2098 Vinst eller förlust från föregående år while it holds the amount, else 2091 Balanserat resultat, credit 2898 Outtagen vinstutdelning. The split is refreshed from the aktiebok once more and then frozen. Refused above the fritt eget kapital on the latest adopted balance sheet (ABL 17:3), with no balance sheet before the decision in the books, and in a locked period. Dry-runnable.
 
 **Use when:** A dividend is recorded with status decided.
 **Do not use for:** The payout (POST /dividends/{id}/pay).
 
 **Pitfalls:**
 - DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.
+- CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.
 - A locked or closed period refuses the posting; the decision day decides the period.
 
 | Parameter | In | Type | Required | Notes |
