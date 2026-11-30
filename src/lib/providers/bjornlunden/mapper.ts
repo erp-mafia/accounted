@@ -188,7 +188,10 @@ function bookedSales(
     }));
   const rowsVat = rate === undefined ? null
     : sumOre(lines.map((line) => lineVatFromPercent(line.lineExtensionAmount.value, rate) ?? 0));
-  const rowsHoldTheVat = rowsVat !== null && Math.abs(rowsVat - vat) <= ONE_ORE * lines.length + ORE_TOLERANCE;
+  // Within the öre per row, and never a krona or more (oreSettlementResidual):
+  // the import and the completion pass refuse rows further off their header.
+  const rowsHoldTheVat = rowsVat !== null && Math.abs(rowsVat - vat) <= ONE_ORE * lines.length + ORE_TOLERANCE
+    && (equalOre(rowsVat, vat) || oreSettlementResidual(rowsVat, vat) !== 0);
   // The 3740 legs are the gap between the total and its rows plus VAT: an
   // öresavrundning only when under a krona (oreSettlementResidual).
   const rounding = sumOf('rounding');

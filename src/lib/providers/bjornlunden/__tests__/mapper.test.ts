@@ -226,6 +226,15 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
     ))
     expect(bigRounding.lines).toEqual([])
     expect(bigRounding.taxTotal?.taxAmount.value).toBe(250)
+
+    // An öre per row adds up past a krona over enough rows: still no rows.
+    const manyRows = Array.from({ length: 101 }, (_, i) => leg(String(3000 + i), -4))
+    const offByAKrona = mapBLToSalesInvoice(detail(
+      [leg('1510', 503.99), ...manyRows, leg('2610', -99.99)],
+      { amountInLocalCurrency: 503.99 },
+    ))
+    expect(offByAKrona.lines).toEqual([])
+    expect(offByAKrona.taxTotal?.taxAmount.value).toBe(99.99)
   })
 
   it('takes nothing from entries that are not the invoice\'s whole voucher', () => {
