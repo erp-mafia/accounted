@@ -378,7 +378,7 @@ export function OwnerTax() {
       <BolagetHeader
         title={tNav('v3_owner_tax')}
         help={t('help')}
-        toolbar={
+        toolbarEnd={
           <ContextPicker
             ariaLabel={t('year')}
             triggerLabel={`${t('year')} ${year}`}
