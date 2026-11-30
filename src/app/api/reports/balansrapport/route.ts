@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { generateBalansrapport } from '@/lib/reports/balansrapport'
+import { compareComputedResult, resultatrapportResultForBalance } from '@/lib/reports/computed-result-check'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -34,8 +35,18 @@ export const GET = withRouteContext('report.balansrapport', async (request, { su
   }
 
   try {
-    const result = await generateBalansrapport(supabase, companyId, periodId, parsed.range)
-    return NextResponse.json({ data: result })
+    // Beräknat resultat checked against the resultatrapport for the same
+    // period. Best-effort: the check never holds back the report.
+    const [result, resultatrapportResult] = await Promise.all([
+      generateBalansrapport(supabase, companyId, periodId, parsed.range),
+      resultatrapportResultForBalance(supabase, companyId, periodId, parsed.range.toDate).catch((err) => {
+        log.warn('balansrapport result check failed', { periodId, error: String(err) })
+        return null
+      }),
+    ])
+    return NextResponse.json({
+      data: { ...result, result_check: compareComputedResult(result.beraknat_resultat, resultatrapportResult) },
+    })
   } catch (err) {
     log.error('balansrapport generation failed', err as Error, { periodId })
     return NextResponse.json(
