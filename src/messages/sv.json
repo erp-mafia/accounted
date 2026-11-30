@@ -9213,7 +9213,7 @@
     "load_failed": "Kunde inte hämta konversationen. Försök igen om en stund.",
     "unread_aria": "{count} olästa svar",
     "attach_label": "Bifoga filer",
-    "attach_hint": "JPG, PNG, WEBP eller PDF. Max {count} filer, {limit} MB totalt.",
+    "attach_hint": "JPG, PNG, WEBP eller PDF. Max {count} filer, {limit} MB totalt. Du kan också klistra in en skärmbild.",
     "attach_too_many": "Du kan bifoga max {count} filer",
     "attach_too_large": "Bilagorna får väga max {limit} MB tillsammans",
     "attach_unsupported": "Bara bilder (JPG, PNG, WEBP) och PDF kan bifogas",
