@@ -43,6 +43,7 @@ import { DAILY_BATCH_TYPES_FILTER } from '@/lib/pending-operations/daily-batches
 import { readPendingReminderBatch } from '@/lib/reminders/pending-batch'
 import { resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { listPeppolFailedInvoiceIds } from '@/lib/invoices/peppol-failed-invoices'
@@ -241,8 +242,10 @@ export async function countFoundPairs(supabase: SupabaseClient, companyId: strin
  * Unbooked skattekonto rows: the open rows of lib/skatteverket/skattekonto-open-rows.ts,
  * the same reading the Transaktioner inbox lists. A row dated before the
  * ingående balans on the skattekonto account is carried by it and never
- * counted (crm#2010). Most companies have no open row at all, so the IB is
- * read only when there is a row to date. When it cannot be read every open
+ * counted (crm#2010). A company that keeps its skattekonto outside the books
+ * (lib/company/skattekonto-in-books.ts) has none. Most companies have
+ * no open row at all, so the IB and the choice are read only when there is a
+ * row to count. When it cannot be read every open
  * row counts: work is never hidden on a failed read.
  */
 export async function countUnbookedSkattekontoRows(
@@ -260,6 +263,15 @@ export async function countUnbookedSkattekontoRows(
   const undated = await countOpen(null)
   if (undated.error) return logAndZero('book_skattekonto', companyId, undated.error)
   if (!undated.count) return 0
+  // A skattekonto kept outside the books has no row to book. A failed read
+  // counts as before: work is never hidden on a failed read.
+  const inBooks = await readSkattekontoInBooksOrDefault(supabase, companyId, (err) =>
+    log.warn('book_skattekonto: in-books read failed; counting the rows', {
+      companyId,
+      error: toError(err).message,
+    }),
+  )
+  if (!inBooks) return 0
 
   let openingDate: string | null = null
   try {
@@ -1502,7 +1514,9 @@ export async function countReconciliationDue(
     .select('id', { count: 'exact', head: true })
     .eq('company_id', companyId)
   if (skvError) return logAndZero('reconciliation_due', companyId, skvError)
-  if ((skvCount ?? 0) > 0) keys.push('skattekonto')
+  // A skattekonto kept outside the books has no reconciliation to sign
+  // (lib/company/skattekonto-in-books.ts).
+  if ((skvCount ?? 0) > 0 && (await readSkattekontoInBooksOrDefault(supabase, companyId))) keys.push('skattekonto')
 
   return keys.filter((k) => !coveredKeys.has(k)).length
 }

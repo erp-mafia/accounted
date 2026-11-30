@@ -17,6 +17,10 @@ export const SE_ENSKILD_FIRMA: LegalFormProfile = {
     // (BAS K1 chart, Fortnox, Björn Lundén): the firm shares its skattekonto
     // with the owner (PH 175).
     skattekontoAccounts: ['1630', '2012'],
+    // The firm shares the owner's skattekonto, which also carries the owner's
+    // private taxes: a firm may keep it outside the books and book only its
+    // own payments to and from Skatteverket.
+    skattekontoMayStayOutsideBooks: true,
   },
   equity: {
     closing: '2010',

@@ -12,7 +12,18 @@ const CLEARING_GROUPS = [
 
 /** An account in the receivables or the payables group. */
 export function isClearingAccount(account: string): boolean {
-  return account.length === 4 && CLEARING_GROUPS.some((group) => account.startsWith(group))
+  return clearingLedger(account) !== null
+}
+
+/**
+ * Which ledger an account clears: the receivables group (an invoice we
+ * issue), the payables group (one we receive), or neither. A customer
+ * invoice's own verifikat clears the one, a supplier invoice's the other.
+ */
+export function clearingLedger(account: string): 'receivables' | 'payables' | null {
+  if (account.length !== 4) return null
+  const [receivables, payables] = CLEARING_GROUPS
+  return account.startsWith(receivables) ? 'receivables' : account.startsWith(payables) ? 'payables' : null
 }
 
 /**

@@ -354,6 +354,7 @@ export function makeSupplier(overrides: Partial<Supplier> = {}): Supplier {
     bank_account: null,
     iban: null,
     bic: null,
+    bank_name: null,
     clearing_number: null,
     account_number: null,
     default_expense_account: '6200',

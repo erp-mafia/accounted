@@ -1,6 +1,7 @@
 import type { MappingResult, VatJournalLine } from '@/types'
 import {
   generateReverseChargePurchaseLines,
+  isBasisOffsetAccount,
   isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
   reverseChargeKindForBasisAccount,
@@ -38,9 +39,6 @@ import type { ChartVatTreatmentsLoader } from './chart-vat-treatments'
  * second time changes nothing.
  */
 
-/** The offset leg: 4598, or a company's own 4599 that a learned pattern replays. */
-const RC_BASIS_OFFSET = /^4[45]9\d$/
-
 interface RcSet {
   /** The fiktiv pair and the basis pair, as the result carries them. */
   lines: VatJournalLine[]
@@ -74,12 +72,12 @@ function sideOf(line: VatJournalLine): 'debit' | 'credit' {
 function rcSetOf(mappingResult: MappingResult): RcSet | null {
   const generated = mappingResult.vat_lines.filter((line) => !line.business_line)
   const legs = generated.filter((line) =>
-    isReverseChargeBasisAccount(line.account_number) || RC_BASIS_OFFSET.test(line.account_number),
+    isReverseChargeBasisAccount(line.account_number) || isBasisOffsetAccount(line.account_number),
   )
   if (legs.length !== 2) return null
   const basis = legs.find((line) => isReverseChargeBasisAccount(line.account_number))
   const offset = legs.find((line) => line !== basis)
-  if (!basis || !offset || !RC_BASIS_OFFSET.test(offset.account_number)) return null
+  if (!basis || !offset || !isBasisOffsetAccount(offset.account_number)) return null
   const kindAndRate = reverseChargeKindForBasisAccount(basis.account_number)
   if (!kindAndRate) return null
   const side = sideOf(basis)

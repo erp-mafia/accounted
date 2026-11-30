@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 import { eventBus } from '@/lib/events'
-import { CreateSupplierSchema } from '@/lib/api/schemas'
+import { CreateSupplierSchema, UpdateSupplierSchema } from '@/lib/api/schemas'
 import { generateReverseChargePurchaseLines, reverseChargeKindForSupplierType } from '@/lib/bookkeeping/vat-entries'
 import { createSupplier } from '../create-supplier'
 
@@ -53,6 +53,21 @@ describe('CreateSupplierSchema: the register rules every door applies', () => {
 
   it('needs no supplier type: the service defaults it', () => {
     expect(parse({}).supplier_type).toBeUndefined()
+  })
+
+  it('trims a bank name, reads a blank or null one as not set, and refuses one over 140 characters', () => {
+    expect(parse({ bank_name: '  Deutsche Bank AG  ' }).bank_name).toBe('Deutsche Bank AG')
+    expect(parse({ bank_name: '   ' }).bank_name).toBeUndefined()
+    expect(parse({ bank_name: null }).bank_name).toBeNull()
+    expect(parse({ bank_name: 'B'.repeat(140) }).bank_name).toHaveLength(140)
+    expect(() => parse({ bank_name: 'B'.repeat(141) })).toThrow()
+  })
+
+  it('clears a bank name on update with an empty string, and holds the same limit', () => {
+    expect(UpdateSupplierSchema.parse({ bank_name: '' }).bank_name).toBeNull()
+    expect(UpdateSupplierSchema.parse({ bank_name: ' Nordea Bank Abp ' }).bank_name).toBe('Nordea Bank Abp')
+    expect(UpdateSupplierSchema.parse({}).bank_name).toBeUndefined()
+    expect(() => UpdateSupplierSchema.parse({ bank_name: 'B'.repeat(141) })).toThrow()
   })
 })
 
@@ -99,6 +114,20 @@ describe('createSupplier', () => {
     expect(created).toHaveBeenCalledWith(
       expect.objectContaining({ supplier: expect.objectContaining({ id: 'sup-1', company_id: 'company-1' }) }),
     )
+  })
+
+  it('stores the bank name trimmed beside the IBAN and BIC, and null when none is given', async () => {
+    enqueue({ data: { id: 'sup-1' } })
+    await createSupplier(
+      ctx,
+      parse({ supplier_type: 'eu_business', country: 'DE', iban: 'DE89370400440532013000', bic: 'COBADEFFXXX', bank_name: ' Commerzbank AG ' }),
+    )
+    expect(findCall('suppliers', 'insert')?.[0]).toMatchObject({ iban: 'DE89370400440532013000', bic: 'COBADEFFXXX', bank_name: 'Commerzbank AG' })
+
+    reset()
+    enqueue({ data: { id: 'sup-2' } })
+    await createSupplier(ctx, parse({ bank_name: '' }))
+    expect(findCall('suppliers', 'insert')?.[0]).toMatchObject({ bank_name: null })
   })
 
   it('answers a duplicate org number with its code and does not echo the number', async () => {

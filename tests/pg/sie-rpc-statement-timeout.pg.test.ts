@@ -14,12 +14,12 @@ describe('bounded SIE writer timeouts',()=>{
 
 // PostgREST runs pgrst.db_pre_request on every request, as the request's role,
 // inside the request transaction before the main statement (20260826130000).
-async function timeoutAfterHook(path:string) {
+async function timeoutAfterHook(path:string,role:'authenticated'|'service_role'='authenticated') {
   const client=await getClient()
   try {
     await client.query('BEGIN')
     await client.query(`SET LOCAL statement_timeout='8s'`)
-    await client.query('SET LOCAL ROLE authenticated')
+    await client.query(`SET LOCAL ROLE ${role}`)
     await client.query(`SELECT set_config('request.path',$1,true)`,[path])
     await client.query('SELECT public.pre_request_statement_timeout()')
     return (await client.query<{timeout:string}>(`SELECT current_setting('statement_timeout') timeout`)).rows[0]!.timeout
@@ -30,10 +30,14 @@ async function timeoutAfterHook(path:string) {
 }
 
 describe('pre-request statement timeout hook',()=>{
-  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry'])('raises %s to 30s',async(path)=>{
+  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry','/rpc/verifikat_without_documents'])('raises %s to 30s',async(path)=>{
     expect(await timeoutAfterHook(path)).toBe('30s')
   })
-  it.each(['/rpc/import_sie_journal_entries','/rpc/replace_sie_import','/rpc/undo_sie_import','/rpc/undo_sie_import_chunk','/journal_entries',''])(
+  // The MCP server calls the missing-underlag RPC with the service role.
+  it('raises /rpc/verifikat_without_documents to 30s for the service role',async()=>{
+    expect(await timeoutAfterHook('/rpc/verifikat_without_documents','service_role')).toBe('30s')
+  })
+  it.each(['/rpc/import_sie_journal_entries','/rpc/replace_sie_import','/rpc/undo_sie_import','/rpc/undo_sie_import_chunk','/rpc/transactions_without_documents','/rpc/list_verifikat_missing_underlag','/journal_entries',''])(
     'leaves the role default for %j',async(path)=>{
       expect(await timeoutAfterHook(path)).toBe('8s')
     })

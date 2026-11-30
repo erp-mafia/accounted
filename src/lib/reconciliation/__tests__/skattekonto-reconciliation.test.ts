@@ -2,6 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { roundOre } from '@/lib/money'
 
+// Whether the company runs its skattekonto in the books: yes unless a test
+// says otherwise (lib/company/skattekonto-in-books.ts, tested there).
+const inBooks = vi.hoisted(() => ({ value: true }))
+vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
+  readSkattekontoInBooksOrDefault: async () => inBooks.value,
+}))
+
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
 // 1630 here, what every company resolved to before the setting existed.
 vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
@@ -214,6 +222,15 @@ describe('getSkattekontoReconciliationStatus', () => {
     findOpeningBalanceFloorMock.mockResolvedValue(null)
     loadImportedStornoPairsMock.mockReset()
     loadImportedStornoPairsMock.mockResolvedValue([])
+    inBooks.value = true
+  })
+
+  it('returns null when the company keeps its skattekonto outside the books: nothing to reconcile', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueBase(enqueue, { saldo: 53395, rows: [row('r-salary-tax', '2026-08-01', 41250), row('r-moms', '2026-07-12', -35571)] })
+    ledger([], { cutoff: 0, before: 0 })
+    inBooks.value = false
+    expect(await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })).toBeNull()
   })
 
   it('returns null when the company has neither a snapshot nor rows', async () => {

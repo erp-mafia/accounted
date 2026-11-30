@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import { createTranslator } from 'next-intl'
+import sv from '@/messages/sv.json'
+import en from '@/messages/en.json'
+import { filingGapList, filingGaps, KU20_GAP_KEYS, KU31_GAP_KEYS, type FilingIssue } from '../filing-gaps'
+
+const issue = (code: string, message_sv = `${code} text.`, party_id?: string): FilingIssue => ({ code, message_sv, ...(party_id ? { party_id } : {}) })
+
+function sentence(locale: 'sv' | 'en', namespace: 'bolaget_capital' | 'bolaget_owner_tax', lead: string, issues: FilingIssue[], keys: Record<string, string>, counts?: Record<string, number>) {
+  // Keys are read at runtime here, so the translator is called with plain strings.
+  const t = createTranslator({ locale, messages: locale === 'sv' ? sv : en, namespace }) as unknown as (key: string, values?: Record<string, string | number>) => string
+  return t(lead, { list: filingGapList(filingGaps(issues, keys, 2026, counts), (key, values) => t(key, values), locale) })
+}
+
+describe('filingGaps', () => {
+  it('groups rows of one code into one item with their count, in the order the server gives them', () => {
+    const gaps = filingGaps(
+      [issue('KU31_PERSONNUMMER_MISSING', 'A.', 'p1'), issue('KU31_FAMANS_UNANSWERED'), issue('KU31_PERSONNUMMER_MISSING', 'B.', 'p2'), issue('KU31_CONTACT_MISSING')],
+      KU31_GAP_KEYS,
+      2026,
+    )
+    expect(gaps.map((g) => [g.key, g.values.count])).toEqual([
+      ['blocker_personnummer_missing', 2],
+      ['blocker_famans_unanswered', 1],
+      ['blocker_contact_missing', 1],
+    ])
+  })
+
+  it('takes a count the server gives in one row', () => {
+    const [gap] = filingGaps([issue('KU31_UNBOOKED_DIVIDEND')], KU31_GAP_KEYS, 2026, { KU31_UNBOOKED_DIVIDEND: 3 })
+    expect(gap.values).toEqual({ year: 2026, count: 3 })
+  })
+
+  it("keeps the server's sentence, without its full stop, for a code without a key", () => {
+    expect(filingGaps([issue('KU31_NEW_CHECK', 'Något nytt saknas.'), issue('KU31_NEW_CHECK', 'Något nytt saknas.')], KU31_GAP_KEYS, 2026)).toEqual([
+      { key: null, values: { year: 2026, count: 1 }, text: 'Något nytt saknas' },
+    ])
+  })
+})
+
+describe('the KU31 and KU20 attention sentence', () => {
+  it('is one sentence listing what is missing', () => {
+    const issues = [issue('KU31_PERSONNUMMER_MISSING', 'A.', 'p1'), issue('KU31_PERSONNUMMER_MISSING', 'B.', 'p2'), issue('KU31_FAMANS_UNANSWERED'), issue('KU31_CONTACT_MISSING')]
+    expect(sentence('sv', 'bolaget_capital', 'ku31_blocked', issues, KU31_GAP_KEYS)).toBe(
+      'KU31 kan inte skapas än: 2 ägare saknar personnummer, frågan om fåmansföretag är obesvarad och kontaktperson saknas.',
+    )
+    expect(sentence('en', 'bolaget_capital', 'ku31_blocked', issues, KU31_GAP_KEYS)).toBe(
+      'KU31 cannot be made yet: 2 owners have no personnummer, the close company question is unanswered, and the contact person is missing.',
+    )
+  })
+
+  it('says one item without a list', () => {
+    expect(sentence('sv', 'bolaget_owner_tax', 'ku20_blocked', [issue('KU20_CONTACT_MISSING')], KU20_GAP_KEYS)).toBe('KU20 kan inte skapas än: kontaktperson saknas.')
+  })
+
+  it.each([
+    ['sv', 'bolaget_capital', KU31_GAP_KEYS],
+    ['en', 'bolaget_capital', KU31_GAP_KEYS],
+    ['sv', 'bolaget_owner_tax', KU20_GAP_KEYS],
+    ['en', 'bolaget_owner_tax', KU20_GAP_KEYS],
+  ] as const)('has a list item for every code in %s %s', (locale, namespace, keys) => {
+    const messages = (locale === 'sv' ? sv : en) as unknown as Record<string, Record<string, unknown>>
+    for (const key of Object.values(keys)) {
+      expect(typeof messages[namespace][key], key).toBe('string')
+      expect(messages[namespace][key] as string, key).not.toMatch(/\.$/)
+    }
+    for (const lead of namespace === 'bolaget_capital' ? ['ku31_blocked'] : ['ku20_blocked', 'ku20_check']) {
+      expect(messages[namespace][lead], lead).toMatch(/\{list\}\.$/)
+    }
+  })
+})

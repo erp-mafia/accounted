@@ -42,6 +42,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { SalaryCalculationPolicySchema } from './calculation-policy'
 import { runDeviationWindow, type DateWindow } from './deviation-period'
 import {
@@ -360,6 +361,26 @@ function refOf(run: CompanyRun): RegisterRunRef {
   }
 }
 
+/**
+ * The runs with the employee on them, for a company with several runs in one
+ * month (SALARY_EXTRA_RUNS_COMPANY_IDS): undefined for every other company,
+ * whose windows each have one live run.
+ */
+async function loadEmployeeRuns(
+  supabase: SupabaseClient,
+  companyId: string,
+  employeeId: string,
+): Promise<{ runs: ReadonlySet<string> | undefined } | { error: string }> {
+  if (!isSalaryExtraRunsEnabled(companyId)) return { runs: undefined }
+  const { data, error } = await supabase
+    .from('salary_run_employees')
+    .select('salary_run_id')
+    .eq('company_id', companyId)
+    .eq('employee_id', employeeId)
+  if (error) return { error: error.message }
+  return { runs: new Set(((data ?? []) as Array<{ salary_run_id: string }>).map((row) => row.salary_run_id)) }
+}
+
 /** Every run of the company, one query, literal select. */
 async function loadCompanyRuns(
   supabase: SupabaseClient,
@@ -375,8 +396,30 @@ async function loadCompanyRuns(
   return { runs: ((Array.isArray(data) ? data : []) as CompanyRun[]).slice().sort(byPeriod) }
 }
 
-/** The earliest run in a locking status whose window holds the date: the run that read it. */
-function windowLockingRun(runs: CompanyRun[], date: string): CompanyRun | null {
+/**
+ * The earliest run in a locking status whose window holds the date: the run
+ * that read it. `employeeRuns` (several runs in one month, extra-runs.ts):
+ * the runs with the employee on them. Runs of one period share a window but
+ * never a person, so the live run that has the employee is the one that
+ * reads the day; without one, the earliest locking run decides, as before.
+ */
+function windowLockingRun(runs: CompanyRun[], date: string, employeeRuns?: ReadonlySet<string>): CompanyRun | null {
+  if (employeeRuns) {
+    const own = runs.find((run) => {
+      if (run.status === 'corrected' || !employeeRuns.has(run.id)) return false
+      const window = windowOf(run)
+      return date >= window.start && date <= window.end
+    })
+    if (own) return LOCKING.includes(own.status) ? own : null
+    // Paid only by a corrected version of the window's run: the correction
+    // rules decide (newDayWindowRun), never another group's run.
+    const paidByCorrectedVersion = runs.some((run) => {
+      if (run.status !== 'corrected' || !employeeRuns.has(run.id)) return false
+      const window = windowOf(run)
+      return date >= window.start && date <= window.end
+    })
+    if (paidByCorrectedVersion) return null
+  }
   for (const run of runs) {
     if (!LOCKING.includes(run.status)) continue
     const window = windowOf(run)
@@ -437,6 +480,19 @@ function correctedWindowRuns(runs: CompanyRun[], date: string): CompanyRun[] {
   })
 }
 
+/** The first version of a run's correction chain: the run every correction in it goes back to. */
+function chainRootId(runs: CompanyRun[], run: CompanyRun): string {
+  const seen = new Set<string>([run.id])
+  let rootId = run.id
+  let parentId = run.corrects_run_id
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId)
+    rootId = parentId
+    parentId = runs.find((r) => r.id === parentId)?.corrects_run_id ?? null
+  }
+  return rootId
+}
+
 /** How many runs a run corrects, through its chain: the later version is the deeper one. */
 function chainDepth(runs: CompanyRun[], run: CompanyRun): number {
   const seen = new Set<string>([run.id])
@@ -458,8 +514,13 @@ function chainDepth(runs: CompanyRun[], run: CompanyRun): number {
  * run, as it would be under that run itself. An employee no version paid
  * (added to the correction) has the day read by the correction, as before.
  */
-function newDayWindowRun(runs: CompanyRun[], date: string, paidByCorrected: ReadonlySet<string>): CompanyRun | null {
-  const live = windowLockingRun(runs, date)
+function newDayWindowRun(
+  runs: CompanyRun[],
+  date: string,
+  paidByCorrected: ReadonlySet<string>,
+  employeeRuns?: ReadonlySet<string>,
+): CompanyRun | null {
+  const live = windowLockingRun(runs, date, employeeRuns)
   // An ordinary run that reads the window decides it; only a correction
   // defers to the version it replaces.
   if (live && (runIsSettled(live) || !live.corrects_run_id)) return live
@@ -486,15 +547,40 @@ function newDayWindowRun(runs: CompanyRun[], date: string, paidByCorrected: Read
  * own window does not end before the day (history from before a company's
  * first window). `versions`: every settled run of the pay month, the run
  * included, whose payslips say what the employee was paid.
+ *
+ * `employeeRuns` (several runs in one month, extra-runs.ts): the runs with the
+ * employee on them. The runs of one pay month pay separate groups, so the
+ * employee's own run decides, with the versions of its correction chain: its
+ * last version, also when that correction left the employee off. When the
+ * month's other run paid the employee after such a correction, that run's
+ * chain is theirs. Without a run of the month that has the employee, every
+ * run of the month, as before.
  */
-function gapPeriodRun(runs: CompanyRun[], date: string): { run: CompanyRun; versions: CompanyRun[] } | null {
+function gapPeriodRun(
+  runs: CompanyRun[],
+  date: string,
+  employeeRuns?: ReadonlySet<string>,
+): { run: CompanyRun; versions: CompanyRun[] } | null {
   const settled = runs.filter((run) => runIsSettled(run))
   if (!settled.some((run) => !run.corrects_run_id && windowOf(run).start > date)) return null
   const year = Number(date.slice(0, 4))
   const month = Number(date.slice(5, 7))
-  const paid = settled.filter((run) => run.period_year === year && run.period_month === month)
-  if (paid.length === 0) return null
-  const periodRun = paid.reduce((latest, run) => (chainDepth(runs, run) > chainDepth(runs, latest) ? run : latest))
+  const monthRuns = settled.filter((run) => run.period_year === year && run.period_month === month)
+  if (monthRuns.length === 0) return null
+  const latestVersion = (versions: CompanyRun[]) =>
+    versions.reduce((latest, run) => (chainDepth(runs, run) > chainDepth(runs, latest) ? run : latest))
+  const employeeChains = new Set(
+    monthRuns.filter((run) => employeeRuns?.has(run.id)).map((run) => chainRootId(runs, run)),
+  )
+  // On two chains of the month (a correction left the employee off one run,
+  // and the month's other run paid them since): the chain whose last version
+  // still has the employee is theirs.
+  const stillPaying = [...employeeChains].filter((root) =>
+    employeeRuns?.has(latestVersion(monthRuns.filter((run) => chainRootId(runs, run) === root)).id),
+  )
+  const ownChains = employeeChains.size > 1 && stillPaying.length > 0 ? new Set(stillPaying) : employeeChains
+  const paid = ownChains.size > 0 ? monthRuns.filter((run) => ownChains.has(chainRootId(runs, run))) : monthRuns
+  const periodRun = latestVersion(paid)
   if (windowOf(periodRun).end >= date) return null
   const holds = (run: CompanyRun) => {
     const window = windowOf(run)
@@ -544,8 +630,10 @@ function lockFailure(refusals: Refusal[], runs: CompanyRun[], onRoster: Readonly
 }
 
 /** The lock a registered row is under: its carry's live reader, or its window's run. */
-function rowRefusal(runs: CompanyRun[], row: RegisterRow): Refusal | null {
-  const run = row.carried_to_run_id ? liveCarriedReader(runs, row.carried_to_run_id) : windowLockingRun(runs, row.date)
+function rowRefusal(runs: CompanyRun[], row: RegisterRow, employeeRuns?: ReadonlySet<string>): Refusal | null {
+  const run = row.carried_to_run_id
+    ? liveCarriedReader(runs, row.carried_to_run_id)
+    : windowLockingRun(runs, row.date, employeeRuns)
   if (!run || !LOCKING.includes(run.status)) return null
   return { run, date: row.date, reason: runIsSettled(run) ? 'read_by_settled_run' : 'run_not_settled' }
 }
@@ -799,6 +887,9 @@ export async function planRegisterUpsert(
   const loaded = await loadCompanyRuns(supabase, companyId)
   if ('error' in loaded) return internal(loaded.error)
   const { runs } = loaded
+  const employeeRunsLoad = await loadEmployeeRuns(supabase, companyId, args.employeeId)
+  if ('error' in employeeRunsLoad) return internal(employeeRunsLoad.error)
+  const employeeRuns = employeeRunsLoad.runs
 
   const existing = await loadExistingRows(supabase, companyId, {
     kind: args.kind,
@@ -840,14 +931,15 @@ export async function planRegisterUpsert(
   for (const date of dates) {
     const row = existingByDate.get(date)
     if (row) {
-      const refusal = rowRefusal(runs, row)
+      const refusal = rowRefusal(runs, row, employeeRuns)
       if (refusal) {
         refusals.push(refusal)
         continue
       }
       // A day registered between the windows before the run after them
       // settled is read by no run: naming a later run carries it there.
-      const gap = !row.carried_to_run_id && args.kind === 'absence' && args.carriedToRunId ? gapPeriodRun(runs, date) : null
+      const gap =
+        !row.carried_to_run_id && args.kind === 'absence' && args.carriedToRunId ? gapPeriodRun(runs, date, employeeRuns) : null
       if (gap) {
         gapDays.set(date, { ...gap, existing: true })
         continue
@@ -857,9 +949,9 @@ export async function planRegisterUpsert(
       if (reader) readers.add(reader.id)
       continue
     }
-    const run = newDayWindowRun(runs, date, paidByCorrected)
+    const run = newDayWindowRun(runs, date, paidByCorrected, employeeRuns)
     if (!run) {
-      const gap = args.kind === 'absence' ? gapPeriodRun(runs, date) : null
+      const gap = args.kind === 'absence' ? gapPeriodRun(runs, date, employeeRuns) : null
       if (gap) gapDays.set(date, { ...gap, existing: false })
       else plan.carriedTo.set(date, null)
       continue
@@ -955,11 +1047,13 @@ export async function checkRegisterRangeDelete(
   const loaded = await loadCompanyRuns(supabase, companyId)
   if ('error' in loaded) return internal(loaded.error)
   const { runs } = loaded
+  const employeeRunsLoad = await loadEmployeeRuns(supabase, companyId, args.employeeId)
+  if ('error' in employeeRunsLoad) return internal(employeeRunsLoad.error)
 
   const refusals: Refusal[] = []
   const readers = new Set<string>()
   for (const row of loadedRows.rows) {
-    const refusal = rowRefusal(runs, row)
+    const refusal = rowRefusal(runs, row, employeeRunsLoad.runs)
     if (refusal) {
       refusals.push(refusal)
       continue

@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import useSWR from 'swr'
 import { itemHeadline, queueFor, type InkorgItem } from '@/lib/inkorg/items'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
-import { isOpenSkattekontoRow } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import {
   isSkattekontoLedgerAccount,
   SKATTEKONTO_ACCOUNT_DEFAULT,
@@ -195,18 +195,24 @@ const NO_SKATTEKONTO: ToBookSkattekonto = { rows: [], account: SKATTEKONTO_ACCOU
 /**
  * The open skattekonto events: the read Bankrader's skattekonto rows make,
  * narrowed to open work (isOpenSkattekontoRow, with the opening balance the
- * read answers). A company without the Skatteverket connection has none.
+ * read answers). A company without the Skatteverket connection has none, nor
+ * one that keeps its skattekonto outside the books (skattekontoRowsInBooks).
  */
 async function readSkattekonto(): Promise<ToBookSkattekonto> {
   const res = await fetch('/api/extensions/ext/skatteverket/skattekonto/transaktioner')
   if (res.status === 402 || res.status === 403 || res.status === 404) return NO_SKATTEKONTO
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const json = (await res.json()) as {
-    data?: { booked?: SkattekontoTransactionWithSuggestion[]; skattekonto_account?: unknown; opening_balance_date?: unknown }
+    data?: {
+      booked?: SkattekontoTransactionWithSuggestion[]
+      skattekonto_account?: unknown
+      opening_balance_date?: unknown
+      in_books?: unknown
+    }
   }
   const openingDate = typeof json.data?.opening_balance_date === 'string' ? json.data.opening_balance_date : null
   return {
-    rows: (json.data?.booked ?? []).filter((r) => isOpenSkattekontoRow(r, openingDate)),
+    rows: skattekontoRowsInBooks(json.data).filter((r) => isOpenSkattekontoRow(r, openingDate)),
     account: isSkattekontoLedgerAccount(json.data?.skattekonto_account) ? json.data.skattekonto_account : SKATTEKONTO_ACCOUNT_DEFAULT,
   }
 }
