@@ -45,6 +45,18 @@ export const CAPITAL_DECISION_KINDS: readonly DecisionKind[] = [
   'aterbetalning_villkorat_tillskott',
 ]
 
+/** Adopted decisions a person registers in Bolaget › Kapital, where they are booked and filed. */
+export const KAPITAL_DECISION_KINDS: readonly DecisionKind[] = [
+  'utdelning',
+  'nyemission',
+  'fondemission',
+  'minskning',
+  'aterbetalning_villkorat_tillskott',
+]
+
+/** The Kapital tab, where a capital decision is registered. */
+export const KAPITAL_PATH = '/bolaget/kapital'
+
 /** Decisions that change who holds a role (company_roles). */
 export const ROLE_DECISION_KINDS: readonly DecisionKind[] = ['val_styrelse', 'val_revisor', 'val_ordforande_vd']
 

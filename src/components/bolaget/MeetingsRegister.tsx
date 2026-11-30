@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -27,7 +28,7 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { cn, formatDate } from '@/lib/utils'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { ATTENDEE_CAPACITIES, DECISION_KINDS, DECISION_OUTCOMES, MEETING_KINDS, type DecisionKind } from '@/lib/bolaget/meetings/types'
+import { ATTENDEE_CAPACITIES, DECISION_KINDS, DECISION_OUTCOMES, KAPITAL_DECISION_KINDS, KAPITAL_PATH, MEETING_KINDS, type DecisionKind } from '@/lib/bolaget/meetings/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ArrowDownTrayIcon, PlusIcon, TrashIcon } from '@/components/icons'
 
@@ -785,6 +786,12 @@ export function MeetingsRegister() {
                           </Badge>
                         ) : null}
                       </div>
+                      {/* A held meeting's adopted capital decision is registered in Kapital, where it is booked and filed. */}
+                      {m.status !== 'draft' && d.outcome === 'bifallen' && KAPITAL_DECISION_KINDS.includes(d.kind) && (
+                        <Link href={KAPITAL_PATH} className={cn(QUIET_LINK_CLASS, 'shrink-0')}>
+                          {t('register_in_kapital')}
+                        </Link>
+                      )}
                       {editable && (
                         <div className="flex shrink-0">
                           <Button variant="row" onClick={() => openDecision(d)}>

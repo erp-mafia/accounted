@@ -328,6 +328,49 @@ describe('deadlines', () => {
     expect(drafts).toEqual([expect.objectContaining({ key: 'bolagsverket', dueOn: '2027-05-12', priority: 'critical' })])
     expect(drafts[0]!.notes).toContain('verksamt.se')
   })
+
+  describe('a held meeting\'s capital decisions are registered in Kapital', () => {
+    const decide = (id: string, kind: DecisionShape['kind'], payload: Record<string, unknown> = {}, outcome: DecisionShape['outcome'] = 'bifallen'): DecisionShape => ({ id, kind, outcome, payload })
+    const kapital = (drafts: ReturnType<typeof meetingDeadlines>) => drafts.filter((d) => d.key.startsWith('kapital:')).map((d) => [d.key, d.dueOn, d.priority])
+
+    it('raises one per adopted decision, with the statutory limit where the law sets one', () => {
+      const held = stamma({ kind: 'extra_stamma', status: 'held', held_at: '2027-05-10T10:00:00Z' })
+      const drafts = meetingDeadlines(held, [
+        decide('n', 'nyemission', { share_count: 100, price_per_share: 10 }),
+        decide('f', 'fondemission', { amount: 25_000 }),
+        decide('m', 'minskning', { amount: 10_000 }),
+        decide('u', 'utdelning', { amount_per_share: 10, share_count: 1000, total_amount: 10_000, payment_date: '2027-06-01' }),
+        decide('t', 'aterbetalning_villkorat_tillskott', { total_amount: 50_000, payment_date: '2027-06-15' }),
+        decide('x', 'nyemission', { share_count: 1, price_per_share: 1 }, 'avslagen'),
+        decide('o', 'optioner', { option_count: 10, strike_price: 5 }),
+      ], '2027-05-10', { roles: false })
+      expect(kapital(drafts)).toEqual([
+        // 13:27: within six months of the decision.
+        ['kapital:n', '2027-11-10', 'critical'],
+        // 12:10: genast.
+        ['kapital:f', '2027-05-10', 'critical'],
+        // 20:19: within four months.
+        ['kapital:m', '2027-09-10', 'critical'],
+        // 18:10: a dividend decided at an extra stämma is filed genast.
+        ['kapital:u', '2027-05-10', 'critical'],
+        ['kapital:t', '2027-06-15', 'important'],
+      ])
+      expect(drafts.find((d) => d.key === 'kapital:n')!.notes).toContain('Bolaget › Kapital')
+      expect(drafts.find((d) => d.key === 'kapital:n')!.title).toBe('Registrera nyemissionen i Kapital')
+    })
+
+    it('an årsstämma dividend falls due on its betalningsdag, and on the meeting day without one', () => {
+      const held = stamma({ status: 'signed', held_at: '2027-05-10T10:00:00Z' })
+      expect(kapital(meetingDeadlines(held, [decide('u', 'utdelning', { amount_per_share: 10, share_count: 1000, total_amount: 10_000, payment_date: '2027-06-01' })], '2027-05-11', { roles: false })))
+        .toEqual([['kapital:u', '2027-06-01', 'important']])
+      expect(kapital(meetingDeadlines(held, [decide('u', 'utdelning', { amount_per_share: 10, share_count: 1000, total_amount: 10_000 })], '2027-05-11', { roles: false })))
+        .toEqual([['kapital:u', '2027-05-10', 'important']])
+    })
+
+    it('raises none before the meeting is held', () => {
+      expect(kapital(meetingDeadlines(stamma(), [decide('n', 'nyemission', { share_count: 100, price_per_share: 10 })], '2027-03-01', { roles: false }))).toEqual([])
+    })
+  })
 })
 
 describe('warnings', () => {

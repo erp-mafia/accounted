@@ -27,11 +27,12 @@
  *
  * Where the law is uncertain the rule warns rather than blocks.
  */
-import { addDaysIso } from '@/lib/dates/iso'
+import { addDaysIso, addMonthsIso } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { BOARD_MEMBER_ROLES, ROLE_LABELS_SV, type CompanyRoleKind } from '../types'
 import { AUDITOR_ELECTION_ROLES, BOARD_ELECTION_ROLES, parseDecisionPayload } from './payloads'
 import {
+  KAPITAL_DECISION_KINDS,
   MEETING_KIND_LABELS_SV,
   type Attendee,
   type DecisionKind,
@@ -320,7 +321,8 @@ export function changingEffects(effects: readonly RoleEffect[]): RoleEffect[] {
 // ── Deadlines ────────────────────────────────────────────────────────
 
 export interface MeetingDeadlineDraft {
-  key: 'kallelse' | 'handlingar' | 'protokoll' | 'bolagsverket'
+  /** kapital:<decision id>: one per adopted capital decision. */
+  key: 'kallelse' | 'handlingar' | 'protokoll' | 'bolagsverket' | `kapital:${string}`
   title: string
   dueOn: string
   priority: 'critical' | 'important' | 'normal'
@@ -333,6 +335,79 @@ export function kallelseWindow(kind: MeetingKind, meetingDate: string, amendsBol
   return { earliest: addDaysIso(meetingDate, -42), latest: addDaysIso(meetingDate, -weeks * 7), weeks }
 }
 
+const DECISION_KIND_LABELS_LOWER: Partial<Record<DecisionKind, string>> = {
+  utdelning: 'utdelning',
+  nyemission: 'nyemission',
+  fondemission: 'fondemission',
+  minskning: 'minskning av aktiekapitalet',
+  aterbetalning_villkorat_tillskott: 'återbetalning av villkorat aktieägartillskott',
+}
+
+const KAPITAL_TITLES: Partial<Record<DecisionKind, string>> = {
+  utdelning: 'Registrera utdelningen i Kapital',
+  nyemission: 'Registrera nyemissionen i Kapital',
+  fondemission: 'Registrera fondemissionen i Kapital',
+  minskning: 'Registrera minskningen av aktiekapitalet i Kapital',
+  aterbetalning_villkorat_tillskott: 'Registrera återbetalningen av tillskottet i Kapital',
+}
+
+/**
+ * The reminder an adopted capital decision raises once the meeting is held:
+ * the decision is registered in Bolaget › Kapital, where it is booked and
+ * the filing with Bolagsverket follows. Due by the statutory limit where the
+ * law sets one (ABL, read 2026-11-30 as of SFS 2026:783):
+ *   - nyemission: anmäld för registrering inom sex månader från beslutet
+ *     (13:27), or the decision lapses (13:30, 13:17);
+ *   - fondemission: anmäld genast (12:10);
+ *   - minskning: anmäld inom fyra månader från beslutet (20:19);
+ *   - utdelning beslutad av en annan stämma än årsstämman: anmäld genast
+ *     (18:10); at the årsstämma no filing, due by the betalningsdag;
+ *   - återbetalning av villkorat tillskott: no filing, due by the payment.
+ * "Genast" and a decision without a date fall due on the day it was held.
+ */
+function kapitalDeadline(meeting: MeetingShape, decision: DecisionShape, heldOn: string): MeetingDeadlineDraft | null {
+  const title = KAPITAL_TITLES[decision.kind]
+  if (!title) return null
+  const meetingLabel = `${MEETING_KIND_LABELS_SV[meeting.kind]} ${meeting.meeting_date}`
+  const register = 'Registrera beslutet under Bolaget › Kapital, där det bokförs och anmälan följer. Markera påminnelsen som klar när det är gjort.'
+  const draft = (dueOn: string, priority: MeetingDeadlineDraft['priority'], law: string): MeetingDeadlineDraft => ({
+    key: `kapital:${decision.id}`,
+    title,
+    dueOn,
+    priority,
+    notes: `${meetingLabel} beslutade om ${DECISION_KIND_LABELS_LOWER[decision.kind]}. ${law}${register}`,
+  })
+  switch (decision.kind) {
+    case 'nyemission':
+      return draft(
+        addMonthsIso(meeting.meeting_date, 6),
+        'critical',
+        'Styrelsen anmäler beslutet för registrering hos Bolagsverket inom sex månader från beslutet, annars upphör det att gälla (13 kap. 27 och 30 §§ aktiebolagslagen). ',
+      )
+    case 'fondemission':
+      return draft(heldOn, 'critical', 'Beslutet anmäls genast för registrering hos Bolagsverket (12 kap. 10 § aktiebolagslagen). ')
+    case 'minskning':
+      return draft(
+        addMonthsIso(meeting.meeting_date, 4),
+        'critical',
+        'Styrelsen anmäler beslutet för registrering hos Bolagsverket inom fyra månader från beslutet (20 kap. 19 § aktiebolagslagen). ',
+      )
+    case 'utdelning': {
+      if (meeting.organ === 'bolagsstamma' && meeting.kind !== 'arsstamma') {
+        return draft(heldOn, 'critical', 'Ett utdelningsbeslut av en annan bolagsstämma än årsstämman anmäls genast för registrering hos Bolagsverket (18 kap. 10 § aktiebolagslagen). ')
+      }
+      const parsed = parseDecisionPayload('utdelning', decision.payload)
+      return draft(parsed.ok && parsed.payload.payment_date ? parsed.payload.payment_date : heldOn, 'important', '')
+    }
+    case 'aterbetalning_villkorat_tillskott': {
+      const parsed = parseDecisionPayload('aterbetalning_villkorat_tillskott', decision.payload)
+      return draft(parsed.ok && parsed.payload.payment_date ? parsed.payload.payment_date : heldOn, 'important', '')
+    }
+    default:
+      return null
+  }
+}
+
 /**
  * The deadlines a meeting raises, keyed so a later sync updates or removes
  * them (deadlines.source_key bolaget:meeting:<id>:<key>):
@@ -341,7 +416,9 @@ export function kallelseWindow(kind: MeetingKind, meetingDate: string, amendsBol
  *     weeks before an årsstämma (7:25, 18:7);
  *   - protokoll: the minutes of a stämma available within two weeks (7:49);
  *   - bolagsverket: a held meeting that changed the board, the revisor or
- *     the bolagsordning, reported at once (8:44, 3:4-5), at verksamt.se.
+ *     the bolagsordning, reported at once (8:44, 3:4-5), at verksamt.se;
+ *   - kapital:<decision id>: a held meeting's adopted capital decision,
+ *     registered in Bolaget › Kapital (kapitalDeadline).
  */
 export function meetingDeadlines(
   meeting: MeetingShape,
@@ -409,6 +486,15 @@ export function meetingDeadlines(
         '(8 kap. 43-44 §§ aktiebolagslagen; en ändrad bolagsordning 3 kap. 4-5 §§). En ändring i styrelsen gäller först när anmälan ' +
         `har kommit in till Bolagsverket (8 kap. 13 §). Anmälan görs i Bolagsverkets e-tjänst, som nås via ${VERKSAMT_URL}.`,
     })
+  }
+
+  if (held) {
+    const heldOn = meeting.held_at ? meeting.held_at.slice(0, 10) : meeting.meeting_date
+    for (const d of adopted) {
+      if (!KAPITAL_DECISION_KINDS.includes(d.kind)) continue
+      const draft = kapitalDeadline(meeting, d, heldOn > meeting.meeting_date ? heldOn : meeting.meeting_date)
+      if (draft) out.push(draft)
+    }
   }
   return out
 }
