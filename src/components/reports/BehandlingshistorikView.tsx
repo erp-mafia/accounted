@@ -1,6 +1,7 @@
 'use client'
 
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { ArrowUpTrayIcon, ClockIcon, Cog6ToothIcon, SparklesIcon, UserIcon, type Icon } from '@/components/icons'
 import { Card, CardContent } from '@/components/ui/card'
@@ -10,7 +11,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
-import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
+import { REPORT_FILTER_SLOT_ID, ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { formatDateTime } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
@@ -85,6 +86,12 @@ export function BehandlingshistorikView({
   const deferredSearch = useDeferredValue(search)
   // Bumped by "Försök igen" to ask again for the same query.
   const [attempt, setAttempt] = useState(0)
+  // The end of the page's picker row: "Utförd av" and the search share the
+  // row with the period instead of starting a row of their own.
+  const [filterSlot, setFilterSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    setFilterSlot(document.getElementById(REPORT_FILTER_SLOT_ID))
+  }, [])
 
   const query = buildQuery(periodId, dateRange)
 
@@ -167,53 +174,61 @@ export function BehandlingshistorikView({
     setKind('all')
   }
 
+  // Who did it (only when the window holds more than one kind) and the search.
+  const quickFilters = (
+    <>
+      {kinds.length > 1 && (
+        <ContextPicker
+          ariaLabel={t('bh_actor_filter_aria')}
+          value={actorKind}
+          onChange={(id) => {
+            const next = kindChoices.find((k) => k === id)
+            if (next) setKind(next)
+          }}
+          triggerLabel={actorKind === 'all' ? t('bh_col_actor') : t(`bh_actor_${actorKind}`)}
+          items={kindChoices.map((k) => ({
+            id: k,
+            label: k === 'all' ? t('bh_filter_all') : t(`bh_actor_${k}`),
+            annotation: countNote(filtered.kindCounts[k]),
+          }))}
+        />
+      )}
+      <ToolbarSearch
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder={t('bh_search_placeholder')}
+        aria-label={t('bh_search_placeholder')}
+        containerClassName={TOOLBAR_SEARCH_END_CLASS}
+      />
+    </>
+  )
+  const narrowed = filtered.rows.length !== rows.length
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="max-w-full overflow-x-auto rounded-lg">
-          <SegmentedControl
-            className="whitespace-nowrap"
-            value={category}
-            onChange={setFilter}
-            options={filterOptions}
-            aria-label={t('bh_filter_aria')}
-          />
-        </div>
-        {/* Who did it: only when the window holds more than one kind. */}
-        {kinds.length > 1 && (
-          <ContextPicker
-            ariaLabel={t('bh_actor_filter_aria')}
-            value={actorKind}
-            onChange={(id) => {
-              const next = kindChoices.find((k) => k === id)
-              if (next) setKind(next)
-            }}
-            triggerLabel={actorKind === 'all' ? t('bh_col_actor') : t(`bh_actor_${actorKind}`)}
-            items={kindChoices.map((k) => ({
-              id: k,
-              label: k === 'all' ? t('bh_filter_all') : t(`bh_actor_${k}`),
-              annotation: countNote(filtered.kindCounts[k]),
-            }))}
-          />
-        )}
-        <ToolbarSearch
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t('bh_search_placeholder')}
-          aria-label={t('bh_search_placeholder')}
-          containerClassName={TOOLBAR_SEARCH_END_CLASS}
-        />
-        <ReportExportMenu
-          items={[
-            { format: 'pdf', href: `/api/reports/behandlingshistorik?${query}&format=pdf` },
-            { format: 'xlsx', href: `/api/reports/behandlingshistorik?${query}&format=xlsx` },
-            { format: 'csv', href: `/api/reports/behandlingshistorik?${query}&format=csv` },
-          ]}
+      {filterSlot ? createPortal(quickFilters, filterSlot) : <div className="flex flex-wrap items-center gap-2">{quickFilters}</div>}
+      <div className="max-w-full overflow-x-auto rounded-lg">
+        <SegmentedControl
+          className="whitespace-nowrap"
+          value={category}
+          onChange={setFilter}
+          options={filterOptions}
+          aria-label={t('bh_filter_aria')}
         />
       </div>
+      <ReportExportMenu
+        items={[
+          { format: 'pdf', href: `/api/reports/behandlingshistorik?${query}&format=pdf` },
+          { format: 'xlsx', href: `/api/reports/behandlingshistorik?${query}&format=xlsx` },
+          { format: 'csv', href: `/api/reports/behandlingshistorik?${query}&format=csv` },
+        ]}
+      />
 
       <p className="text-sm text-muted-foreground tabular-nums">
-        {t('bh_summary', { count: data.total_events })} · {data.range.from} {t('bh_range_to')} {data.range.to}
+        {narrowed
+          ? t('bh_summary_filtered', { shown: filtered.rows.length, count: data.total_events })
+          : t('bh_summary', { count: data.total_events })}{' '}
+        · {data.range.from} {t('bh_range_to')} {data.range.to}
         {data.app_version ? ` · ${t('bh_version')}: ${data.app_version}` : ''}
       </p>
 
@@ -230,7 +245,7 @@ export function BehandlingshistorikView({
           <CardContent>
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[760px]">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
                   <tr className="border-b text-left">
                     <th className="px-4 py-2 w-40">{t('bh_col_time')}</th>
                     <th className="px-4 py-2">{t('bh_col_event')}</th>

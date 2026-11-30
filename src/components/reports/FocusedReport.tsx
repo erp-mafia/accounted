@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { EmptyNoFiscalYear, EmptyState } from '@/components/ui/empty-state'
 import { ReportBodyLoading, ReportPageLoading } from '@/components/reports/ReportLoading'
-import { REPORT_TOOLBAR_SLOT_ID } from '@/components/reports/ReportExportMenu'
+import { REPORT_FILTER_SLOT_ID, REPORT_TOOLBAR_SLOT_ID } from '@/components/reports/ReportExportMenu'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ReportDateRange, type DateRangeValue } from '@/components/common/ReportDateRange'
@@ -299,6 +299,8 @@ function FocusedReportInner({
           )}
           {showDim && <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} />}
           {showBudget && <BudgetPicker periodId={selectedPeriod} value={budgetId} onChange={setBudgetId} />}
+          {/* A report's own quick filters and search portal in here (REPORT_FILTER_SLOT_ID). */}
+          <div id={REPORT_FILTER_SLOT_ID} className="flex min-w-0 flex-1 items-center gap-2 print:hidden" />
         </div>
       )}
 

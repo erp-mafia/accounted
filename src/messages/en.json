@@ -12861,6 +12861,7 @@
     "name_forenklat_arsbokslut": "Simplified annual accounts",
     "desc_forenklat_arsbokslut": "Income statement and balance sheet for a non-profit association under BFNAR 2010:1, with the board's signatures",
     "bh_summary": "{count, plural, =1 {1 event} other {# events}}",
+    "bh_summary_filtered": "{shown, number} of {count, plural, =1 {1 event} other {# events}}",
     "bh_range_to": "to",
     "bh_version": "Software version",
     "bh_col_time": "Time",
