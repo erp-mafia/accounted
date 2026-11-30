@@ -386,10 +386,15 @@ export const shareholderContributionsCreate = defineOperation({
   docs: {
     summary: 'Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one.',
     description:
-      'A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) books D 2093 / K bank and warns without a stämma decision or above fritt eget kapital. Name the shareholder by party_id or by name. Dry-runnable.',
+      'A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). Name the shareholder by party_id or by name. Dry-runnable.',
     useWhen: 'A shareholder put money into the company without shares or a loan, or a villkorat tillskott is repaid.',
     doNotUseFor: 'A loan from the owner (a liability on 2393/2893) or a nyemission (POST /capital-changes).',
-    pitfalls: ['CONTRIBUTION_NOT_CONDITIONAL: only a villkorat tillskott is repaid.', 'CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.'],
+    pitfalls: [
+      'CONTRIBUTION_NOT_CONDITIONAL: only a villkorat tillskott is repaid.',
+      'CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.',
+      'CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.',
+      'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.',
+    ],
     example: { request: { party_id: '9c1e…', promised_on: '2026-03-01', amount: 50000, conditional: true }, response: { data: { shareholder_contribution_id: '2f4a…', kind: 'contribution', party_id: '9c1e…', amount: 50000, journal_entry_id: '7a2b…' }, meta: META } },
   },
   input: z
@@ -403,8 +408,8 @@ export const shareholderContributionsCreate = defineOperation({
       amount: AMOUNT,
       conditional: z.boolean().nullish().describe('Villkorat: may be repaid out of distributable equity.'),
       repays_contribution_id: UUID.nullish().describe('Repayment: the villkorat tillskott repaid.'),
-      decided_on: saneIsoDateSchema.nullish(),
-      decided_by: z.enum(CAPITAL_DECIDED_BY).nullish(),
+      decided_on: saneIsoDateSchema.nullish().describe('Repayment: the day the stämma decided it (required); the fritt eget kapital is checked on it.'),
+      decided_by: z.enum(CAPITAL_DECIDED_BY).nullish().describe('Repayment: arsstamma or extra_stamma (required).'),
       decision_id: UUID.nullish(),
       document_id: UUID.nullish().describe('The tillskott agreement in the archive.'),
       counter_account: ContributionCounterAccount.nullish(),
@@ -418,12 +423,12 @@ export const shareholderContributionsCreate = defineOperation({
     amount: z.number(),
     journal_entry_id: z.string(),
   }),
-  errorCodes: [...GATE_CODES, 'CONTRIBUTION_NOT_FOUND', 'CONTRIBUTION_NOT_CONDITIONAL', 'CONTRIBUTION_REPAYMENT_EXCEEDS', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_PERSONNUMMER_IN_APP_ONLY', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'CONTRIBUTION_NOT_FOUND', 'CONTRIBUTION_NOT_CONDITIONAL', 'CONTRIBUTION_REPAYMENT_EXCEEDS', 'CONTRIBUTION_REPAYMENT_DECISION_MISSING', 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'BOLAGET_DATES_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_PERSONNUMMER_IN_APP_ONLY', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/shareholder-contributions' },
   mcp: {
     name: 'gnubok_create_shareholder_contribution',
     title: 'Create Shareholder Contribution',
-    description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank.',
+    description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank, on a stämma decision within fritt eget kapital.',
     visibility: 'search',
     keywords: ['aktieägartillskott', 'villkorat aktieägartillskott', 'ovillkorat aktieägartillskott', 'kapitaltillskott', 'återbetalning tillskott'],
     stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? 'Återbetalning av aktieägartillskott' : 'Aktieägartillskott') },

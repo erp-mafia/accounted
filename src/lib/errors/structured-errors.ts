@@ -13851,6 +13851,17 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The repayment is larger than what is left of the contribution.',
     thrown_message_sv: true,
   },
+  CONTRIBUTION_REPAYMENT_DECISION_MISSING: {
+    httpStatus: 409,
+    message_sv: 'Återbetalning av ett villkorat aktieägartillskott är en värdeöverföring som bolagsstämman beslutar om. Ange stämman och beslutsdagen.',
+    message_en: 'Repaying a conditional shareholder contribution is a value transfer the general meeting decides. Give the meeting and the decision day.',
+  },
+  CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: {
+    httpStatus: 409,
+    message_sv: 'Återbetalningen överstiger det fria egna kapitalet i den senast fastställda balansräkningen med avdrag för senare värdeöverföringar och kan inte bokföras (17 kap. 3 § ABL).',
+    message_en: 'The repayment exceeds the free equity on the last adopted balance sheet less later value transfers and cannot be booked (ABL 17:3).',
+    thrown_message_sv: true,
+  },
   CONTRIBUTION_RECORD_FAILED: {
     httpStatus: 500,
     message_sv: 'Verifikatet bokfördes men tillskottet kunde inte registreras. Kontakta supporten med verifikatets nummer.',

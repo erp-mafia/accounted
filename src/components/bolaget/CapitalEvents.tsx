@@ -950,6 +950,13 @@ export function CapitalEvents() {
                       </SettingsSelect>
                     </div>
                     <div className="space-y-1">
+                      <Label htmlFor="cap-repayment-decided_by">{t('field_decided_by')}</Label>
+                      <SettingsSelect id="cap-repayment-decided_by" value={contributionForm.decided_by || 'arsstamma'} onChange={(e) => setContributionForm({ ...contributionForm, decided_by: e.target.value })}>
+                        <option value="arsstamma">{t('decided_by_arsstamma')}</option>
+                        <option value="extra_stamma">{t('decided_by_extra_stamma')}</option>
+                      </SettingsSelect>
+                    </div>
+                    <div className="space-y-1">
                       <Label htmlFor="cap-decided_on">{t('field_repayment_decided_on')}</Label>
                       <Input {...field(contributionForm, setContributionForm, 'decided_on')} type="date" className="tabular-nums" />
                     </div>

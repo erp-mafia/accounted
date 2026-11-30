@@ -140,4 +140,18 @@ describe('checkFreeEquity: the balance sheet the decision rests on (ABL 17:3)', 
     const check = await checkFreeEquity(mock.supabase as never, 'co', '2026-05-01', 400_000, 'this')
     expect(check).toMatchObject({ free_equity: 500_000, later_transfers: 150_000, available: 350_000, exceeds: true })
   })
+
+  it('counts a booked tillskott repayment decided after the balance date, so it reduces the room for a dividend', async () => {
+    // Audit case: 100 000 fritt, an 80 000 repayment decided 2026-06-01, then a 90 000 dividend.
+    const sheet = [row('1930', 125_000, 0), row('2081', 0, 25_000, true), row('2091', 0, 100_000, true)]
+    const mock = mockBooks([FY2026, FY2025], [{ fiscal_period_id: 'fp-2025', agm_date: '2026-05-01' }], (id) => (id === 'fp-2025' ? sheet : []))
+    mock.setTable('shareholder_contributions', {
+      data: [
+        { id: 'r1', amount: '80000.00', status: 'booked', decided_on: '2026-06-01', promised_on: '2026-06-10' },
+        { id: 'r0', amount: '5000.00', status: 'booked', decided_on: '2025-06-01', promised_on: '2025-06-10' },
+      ],
+    })
+    const check = await checkFreeEquity(mock.supabase as never, 'co', '2026-09-01', 90_000)
+    expect(check).toMatchObject({ free_equity: 100_000, later_transfers: 80_000, available: 20_000, exceeds: true })
+  })
 })

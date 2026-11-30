@@ -573,7 +573,7 @@ Example response `200`:
 **Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) books D 2093 / K bank and warns without a stämma decision or above fritt eget kapital. Name the shareholder by party_id or by name. Dry-runnable.
+A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). Name the shareholder by party_id or by name. Dry-runnable.
 
 **Use when:** A shareholder put money into the company without shares or a loan, or a villkorat tillskott is repaid.
 **Do not use for:** A loan from the owner (a liability on 2393/2893) or a nyemission (POST /capital-changes).
@@ -581,6 +581,8 @@ A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or
 **Pitfalls:**
 - CONTRIBUTION_NOT_CONDITIONAL: only a villkorat tillskott is repaid.
 - CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.
+- CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.
+- CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

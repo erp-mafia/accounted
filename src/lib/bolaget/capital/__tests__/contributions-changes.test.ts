@@ -85,20 +85,48 @@ describe('createShareholderContribution', () => {
     expect(lines()[0]).toEqual(['1931', 50_000, 0])
   })
 
-  it('repays a villkorat tillskott D 2093 / K bank, warning without a stämma decision', async () => {
-    mock.setTable('shareholder_contributions', (chain) =>
-      chain.some((c) => c.method === 'insert')
-        ? { data: { id: 'sc-2' } }
-        : { data: [{ id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 50_000, conditional: true, status: 'booked', repays_contribution_id: null }] },
-    )
-    const outcome = await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 20_000 }, { dryRun: false })
-    expect(outcome.ok).toBe(true)
-    if (!outcome.ok || outcome.dryRun) return
-    expect(outcome.warnings?.map((w) => w.code)).toEqual(['CONTRIBUTION_REPAYMENT_DECISION_MISSING'])
-    expect(lines()).toEqual([
-      ['2093', 20_000, 0],
-      ['1930', 0, 20_000],
-    ])
+  describe('repayment of a villkorat tillskott (a value transfer: ABL 17:1, 17:3)', () => {
+    const tillskott = { id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 200_000, conditional: true, status: 'booked', repays_contribution_id: null, promised_on: '2025-03-01' }
+    beforeEach(() => {
+      mock.setTable('shareholder_contributions', (chain) => (chain.some((c) => c.method === 'insert') ? { data: { id: 'sc-2' } } : { data: [tillskott] }))
+      vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'balance_sheet', adopted_on: '2026-05-01', exceeds: false, available: 1_000_000 } as never)
+    })
+
+    it('books D 2093 / K bank on the stämma decision, checked on the decision day', async () => {
+      const outcome = await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 20_000, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: false })
+      expect(outcome).toMatchObject({ ok: true, data: { kind: 'repayment', amount: 20_000 } })
+      expect(vi.mocked(checkFreeEquity).mock.calls[0]!.slice(2)).toEqual(['2026-05-01', 20_000])
+      expect(lines()).toEqual([
+        ['2093', 20_000, 0],
+        ['1930', 0, 20_000],
+      ])
+      expect(mock.payloads('shareholder_contributions', 'insert')[0]).toMatchObject({ kind: 'repayment', decided_on: '2026-05-01', decided_by: 'arsstamma' })
+    })
+
+    it('refuses a repayment with no stämma decision and books nothing', async () => {
+      expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-06-01', amount: 50_000 }, { dryRun: false }))
+        .toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' })
+      expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-06-01', amount: 50_000, decided_by: 'styrelse', decided_on: '2026-05-01' }, { dryRun: false }))
+        .toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' })
+      expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+      expect(checkFreeEquity).not.toHaveBeenCalled()
+    })
+
+    it('refuses a repayment above the fritt eget kapital left on the decision day, as a dividend is refused', async () => {
+      vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'balance_sheet', adopted_on: '2026-05-01', amount: 150_000, available: 20_000, exceeds: true } as never)
+      const outcome = await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-06-01', amount: 150_000, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: false })
+      expect(outcome).toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY', details: { available: 20_000 } })
+      expect(vi.mocked(checkFreeEquity).mock.calls[0]![2]).toBe('2026-05-01')
+      expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('refuses with no balance sheet to check against, and a payment before the decision', async () => {
+      vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'unavailable', exceeds: false, available: null } as never)
+      expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-06-01', amount: 1, decided_by: 'extra_stamma', decided_on: '2026-05-01' }, { dryRun: true }))
+        .toMatchObject({ ok: false, code: 'CAPITAL_EQUITY_UNCHECKED' })
+      expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-04-01', amount: 1, decided_by: 'extra_stamma', decided_on: '2026-05-01' }, { dryRun: true }))
+        .toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
+    })
   })
 
   it('refuses to repay more than is left, or an ovillkorat tillskott', async () => {
@@ -111,7 +139,7 @@ describe('createShareholderContribution', () => {
     expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 20_000, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: true }))
       .toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_EXCEEDS', details: { left: 10_000 } })
     mock.setTable('shareholder_contributions', { data: [{ id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 50_000, conditional: false, status: 'booked', repays_contribution_id: null }] })
-    expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 1 }, { dryRun: true })).toMatchObject({ ok: false, code: 'CONTRIBUTION_NOT_CONDITIONAL' })
+    expect(await createShareholderContribution(ctx, { kind: 'repayment', repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 1, decided_by: 'arsstamma', decided_on: '2026-05-01' }, { dryRun: true })).toMatchObject({ ok: false, code: 'CONTRIBUTION_NOT_CONDITIONAL' })
   })
 
   it('lets a locked period refuse the posting; nothing is recorded', async () => {

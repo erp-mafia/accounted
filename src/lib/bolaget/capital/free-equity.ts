@@ -2,8 +2,9 @@
  * The beloppsspärr for a dividend (ABL 17:3 first paragraph, 17:4): the
  * fritt eget kapital on the latest adopted balance sheet before the
  * decision, less the value transfers decided since that balance date (other
- * dividends, and fondemissions taken from fritt eget kapital), compared with
- * the dividend through the same function the årsredovisning's
+ * dividends, fondemissions taken from fritt eget kapital and booked
+ * repayments of villkorade aktieägartillskott), compared with the dividend
+ * or repayment through the same function the årsredovisning's
  * AR-DIVIDEND-EXCEEDS-EQUITY check uses
  * (lib/bokslut/arsredovisning/dividend-equity.ts).
  *
@@ -47,7 +48,7 @@ export interface FreeEquityCheck {
   adopted_on: string | null
   /** Fritt eget kapital on the balance sheet. */
   free_equity: number | null
-  /** Dividends and fondemissions from fritt eget kapital decided after the balance date. */
+  /** Dividends, fondemissions from fritt eget kapital and tillskott repayments decided after the balance date. */
   later_transfers: number
   /** What is left for this dividend. */
   available: number | null
@@ -156,9 +157,14 @@ export async function balanceSheetBasis(supabase: SupabaseClient, companyId: str
   return { period: null, balance_date: first ? addDaysIso(first.period_start, -1) : null, adopted_on: null, opening_period: first }
 }
 
-/** Dividends (not cancelled, not this one) and fondemissions from fritt eget kapital decided after the balance date. */
+/**
+ * Value transfers decided after the balance date: dividends (not cancelled,
+ * not this one), fondemissions from fritt eget kapital, and booked repayments
+ * of villkorade tillskott (by the stämma's decision day, the payment day for
+ * one recorded without it).
+ */
 async function laterTransfers(supabase: SupabaseClient, companyId: string, balanceDate: string, excludeDividendId: string | null): Promise<number> {
-  const [dividends, changes] = await Promise.all([
+  const [dividends, changes, repayments] = await Promise.all([
     supabase.from('dividends').select('id, total_amount, status').eq('company_id', companyId).gt('decided_on', balanceDate),
     supabase
       .from('capital_changes')
@@ -166,9 +172,16 @@ async function laterTransfers(supabase: SupabaseClient, companyId: string, balan
       .eq('company_id', companyId)
       .eq('kind', 'fondemission')
       .gt('decided_on', balanceDate),
+    supabase
+      .from('shareholder_contributions')
+      .select('id, amount, status, decided_on, promised_on')
+      .eq('company_id', companyId)
+      .eq('kind', 'repayment')
+      .eq('status', 'booked'),
   ])
   if (dividends.error) throw new Error(`dividends read failed: ${dividends.error.message}`)
   if (changes.error) throw new Error(`capital_changes read failed: ${changes.error.message}`)
+  if (repayments.error) throw new Error(`shareholder_contributions read failed: ${repayments.error.message}`)
   const amounts = [
     ...((dividends.data ?? []) as Array<{ id: string; total_amount: number | string; status: string }>)
       .filter((d) => d.status !== 'cancelled' && d.id !== excludeDividendId)
@@ -176,6 +189,9 @@ async function laterTransfers(supabase: SupabaseClient, companyId: string, balan
     ...((changes.data ?? []) as Array<{ share_capital_amount: number | string; status: string; source_account: string | null }>)
       .filter((c) => c.status !== 'cancelled' && (c.source_account === '2091' || c.source_account === '2097'))
       .map((c) => Number(c.share_capital_amount)),
+    ...((repayments.data ?? []) as Array<{ amount: number | string; status: string; decided_on: string | null; promised_on: string }>)
+      .filter((r) => r.status === 'booked' && (r.decided_on ?? r.promised_on) > balanceDate)
+      .map((r) => Number(r.amount)),
   ]
   return sumOre(amounts)
 }
