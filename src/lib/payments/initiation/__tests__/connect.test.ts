@@ -568,6 +568,16 @@ describe('toPaymentProviderError', () => {
     expect(providerWriteOutcome(toPaymentProviderError(call('CONNECTOR_PAYMENTS_REFUSED', { status: 422 }), 'createPayment'))).toBe('refused')
   })
 
+  it('carries a quote the provider never gives as its own code, never as try again', () => {
+    for (const providerCode of ['FX_PAIR_UNSUPPORTED', 'DESTINATION_COUNTRY_NOT_SUPPORTED']) {
+      expect(toPaymentProviderError(call('CONNECTOR_PAYMENTS_REFUSED', { status: 422, providerCode }), 'fxQuote')).toMatchObject({
+        code: providerCode,
+        retryable: false,
+        outcomeUnknown: false,
+      })
+    }
+  })
+
   it("names a refused create by the bank's own reason behind a FORMAT_ERROR", () => {
     // The detail as Connect relayed it for Swedbank on 2026-10-26.
     const detail = "FORMAT_ERROR: Invalid ocrRef; OCR_REF_INVALID: The provided OCR reference is invalid based on the creditor's OCR control requirements"
