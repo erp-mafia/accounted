@@ -49,9 +49,12 @@ $$;
 COMMENT ON COLUMN public.categorization_templates.paused_reason IS
   'Why a person paused the rule, 1 to 200 characters (PATCH /api/rules/[id]). NULL when the rule is not paused or was paused without one; cleared by categorization_templates_sync_mode() when the mode leaves paused.';
 
+-- Re-created with the search_path 20261130122726 pinned on it: CREATE OR
+-- REPLACE drops a function's SET clauses, so leaving it out would undo that pin.
 CREATE OR REPLACE FUNCTION public.categorization_templates_sync_mode()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
