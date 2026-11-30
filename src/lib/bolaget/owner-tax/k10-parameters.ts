@@ -5,17 +5,22 @@
  * and the Bolaget research brief (2026-10-28):
  *
  *   - grundbelopp 4 inkomstbasbelopp for the year before the inkomstår,
- *     split per share (4 x 80 600 = 322 400 kr for 2026), and one per owner
- *     in all: split by the holdings across companies (57:11 a);
+ *     split per share (4 x 80 600 = 322 400 kr for 2026, 4 x 83 400 =
+ *     333 600 kr for 2027), and one per owner in all: split by the holdings
+ *     across companies (57:11 a);
  *   - lönebaserat utrymme 50 % of the owner's share of the löneunderlag
  *     above 8 inkomstbasbelopp (the same IBB), capped at 50 times the
  *     owner's own cash pay;
  *   - interest on the omkostnadsbelopp above 100 000 kr at the
  *     statslåneränta of 30 November the year before plus 9 percentage
- *     points (2.55 + 9 = 11.55 % for 2026);
+ *     points (2.55 + 9 = 11.55 % for 2026, 2.88 + 9 = 11.88 % for 2027);
  *   - sparat utdelningsutrymme carried forward without uplift;
  *   - takbelopp for dividend taxed as tjänst: 90 inkomstbasbelopp of the
- *     inkomstår (7 506 000 kr for 2026).
+ *     inkomstår (7 506 000 kr for 2026, 7 794 000 kr for 2027).
+ *
+ * 2027: inkomstbasbelopp 83 400 for 2026 (SFS 2025:1002) and 86 600 for 2027
+ * (SFS 2026:1870), statslåneräntan 2,88 % per 30 November 2026 (Riksgälden,
+ * 2026-11-26).
  *
  * Only years whose figures are published are here: a year missing from the
  * table has no K10 underlag until its statslåneränta is known. The pre-2026
@@ -53,6 +58,7 @@ export const SERVICE_CEILING_IBB = 90
 
 const PARAMETERS: Record<number, K10Parameters> = {
   2026: { income_year: 2026, ibb_prior_year: 80_600, ibb_income_year: 83_400, slr_percent: 2.55 },
+  2027: { income_year: 2027, ibb_prior_year: 83_400, ibb_income_year: 86_600, slr_percent: 2.88 },
 }
 
 export function k10Parameters(year: number): K10Parameters | null {

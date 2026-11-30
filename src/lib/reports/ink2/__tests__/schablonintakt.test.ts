@@ -23,10 +23,15 @@ const calendar = (year: number) => [`${year}-01-01`, `${year}-12-31`] as const
 
 describe('computePeriodiseringsfondSchablonintakt (INK2S 4.6a)', () => {
   it('is statslåneräntan 30 November the year before, on the fonder at the start of the year', () => {
-    for (const [year, expected] of [[2024, 2_620], [2025, 1_960], [2026, 2_550]] as const) {
+    for (const [year, expected] of [[2024, 2_620], [2025, 1_960], [2026, 2_550], [2027, 2_880]] as const) {
       const result = computePeriodiseringsfondSchablonintakt([fond('2120', 100_000)], ...calendar(year))
       expect(result).toEqual({ amount: expected, openingFonder: 100_000, warnings: [] })
     }
+  })
+
+  it('takes 2,88 % for a brutet year closing 2027: statslåneräntan 30 November 2026', () => {
+    const result = computePeriodiseringsfondSchablonintakt([fond('2120', 400_000)], '2026-05-01', '2027-04-30')
+    expect(result).toEqual({ amount: 11_520, openingFonder: 400_000, warnings: [] })
   })
 
   // The six check values of the rule: 400 000 kr of fonder at the start of the
@@ -116,13 +121,13 @@ describe('computePeriodiseringsfondSchablonintakt (INK2S 4.6a)', () => {
   })
 
   it('computes nothing when statslåneräntan for the closing year is not in the table, and names it', () => {
-    // A brutet year closing 2027 needs the rate of 30 November 2026.
-    const result = computePeriodiseringsfondSchablonintakt([fond('2120', 100_000)], '2026-05-01', '2027-04-30')
+    // A brutet year closing 2028 needs the rate of 30 November 2027.
+    const result = computePeriodiseringsfondSchablonintakt([fond('2120', 100_000)], '2027-05-01', '2028-04-30')
     expect(result.amount).toBe(0)
     expect(result.openingFonder).toBe(100_000)
     expect(result.warnings).toHaveLength(1)
-    expect(result.warnings[0]).toMatch(/100000 kr vid beskattningsårets ingång, men statslåneräntan den 30 november 2026/)
-    expect(result.warnings[0]).toMatch(/slutar 2027, är inte inlagd/)
+    expect(result.warnings[0]).toMatch(/100000 kr vid beskattningsårets ingång, men statslåneräntan den 30 november 2027/)
+    expect(result.warnings[0]).toMatch(/slutar 2028, är inte inlagd/)
     expect(result.warnings[0]).toMatch(/punkt 4\.6a i Skatteverkets e-tjänst/)
   })
 

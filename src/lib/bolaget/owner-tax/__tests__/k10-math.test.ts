@@ -34,11 +34,14 @@ function line(result: ReturnType<typeof computeK10>, key: string): number {
 }
 
 describe('k10 parameters', () => {
-  it('holds the published 2026 figures and nothing before the reform', () => {
+  it('holds the published figures from 2026 and nothing before the reform', () => {
     expect(P2026).toEqual({ income_year: 2026, ibb_prior_year: 80_600, ibb_income_year: 83_400, slr_percent: 2.55 })
+    // IBB 2026 83 400 (SFS 2025:1002), IBB 2027 86 600 (SFS 2026:1870),
+    // statslåneräntan 30 November 2026 2,88 % (Riksgälden, 2026-11-26).
+    expect(k10Parameters(2027)).toEqual({ income_year: 2027, ibb_prior_year: 83_400, ibb_income_year: 86_600, slr_percent: 2.88 })
     expect(k10Parameters(2025)).toBeNull()
-    expect(k10Parameters(2027)).toBeNull()
-    expect(supportedK10Years()).toEqual([2026])
+    expect(k10Parameters(2028)).toBeNull()
+    expect(supportedK10Years()).toEqual([2026, 2027])
   })
 })
 
@@ -213,5 +216,30 @@ describe('computeK10: hand-worked 2026 cases', () => {
     expect(computeK10(input({ payroll: 5_000_000, ownPay: 0 })).wage_space).toBe(0)
     // 50 % x (5 000 000 - 644 800) = 2 177 600, capped at 50 x 10 000.
     expect(computeK10(input({ payroll: 5_000_000, ownPay: 10_000 })).wage_space).toBe(500_000)
+  })
+})
+
+/**
+ * Inkomstår 2027 under the same paragraphs: the inkomstbasbelopp of the year
+ * before (57:9), 83 400 for 2026, gives the grundbelopp and the 8 IBB
+ * deduction; the takbelopp is 90 inkomstbasbelopp of the year itself (57:20 a),
+ * 86 600 for 2027; the interest is statslåneräntan 30 November 2026, 2,88 %,
+ * plus 9 percentage points (57:8, 57:11).
+ */
+describe('computeK10: inkomstår 2027', () => {
+  it('grundbelopp 4 x 83 400, 8 x 83 400 off the löneunderlag, interest at 11,88 %, takbelopp 90 x 86 600', () => {
+    const r = computeK10(input({ params: k10Parameters(2027)!, payroll: 1_500_000, ownPay: 600_000, cost: 200_000, div: 10_000_000 }))
+    expect(r.basic_amount).toBe(333_600)
+    expect(line(r, 'payroll_deduction')).toBe(667_200)
+    // 50 % x (1 500 000 - 667 200) = 416 400.
+    expect(r.wage_space).toBe(416_400)
+    expect(line(r, 'interest_rate')).toBe(11.88)
+    // (200 000 - 100 000) x 11,88 % = 11 880.
+    expect(r.capital_interest).toBe(11_880)
+    expect(r.annual_limit).toBe(761_880)
+    expect(r.dividend_within_limit).toBe(761_880)
+    // 10 000 000 - 761 880 = 9 238 120 above the gränsbelopp, at most 7 794 000 of it as tjänst.
+    expect(r.dividend_service).toBe(7_794_000)
+    expect(r.dividend_above_ceiling).toBe(1_444_120)
   })
 })
