@@ -316,6 +316,22 @@ describe('capital_changes: a booking claims its step (20261130135802)', () => {
   })
 })
 
+describe('capital_changes: the stämma\'s approval of a board decision (20261130135859)', () => {
+  it('holds an approval day only for a nyemission the board decided', async () => {
+    const c = await seedCompany()
+    await getPool().query(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount, stamma_approved_on)
+       VALUES ($1, 'nyemission', '2026-09-01', 'styrelse', 100, 2500, 1000, 97500, '2026-09-20')`,
+      [c.companyId],
+    )
+    await expect(getPool().query(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount, stamma_approved_on)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500, '2026-09-20')`,
+      [c.companyId],
+    )).rejects.toMatchObject({ code: '23514' })
+  })
+})
+
 describe('KU31', () => {
   it('holds one answer per year and one specification number per recipient and year', async () => {
     await expect(getPool().query(`INSERT INTO public.ku31_filings (company_id, income_year) VALUES ($1, 2026)`, [a.companyId])).rejects.toMatchObject({ code: '23505' })

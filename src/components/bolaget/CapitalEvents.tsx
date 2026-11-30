@@ -326,6 +326,7 @@ export function CapitalEvents() {
       if (bound !== null && bound > 0) body.premium_bound_amount = bound
       const count = intOrNull(changeForm.allot_count)
       if (count) body.allotments = [{ ...partyFields(changeForm, 'allot_'), share_count: count }]
+      if (changeForm.decided_by === 'styrelse' && changeForm.stamma_approved_on) body.stamma_approved_on = changeForm.stamma_approved_on
     }
     if (kind === 'fondemission') body.source_account = changeForm.source_account
     if (kind === 'minskning') body.purpose = changeForm.purpose
@@ -568,7 +569,7 @@ export function CapitalEvents() {
                   <DropdownMenuItem
                     onSelect={() => {
                       setPreview(null)
-                      setChangeForm({ kind: 'nyemission', decided_on: todayIsoStockholm(), decided_by: 'extra_stamma', share_count: '', share_capital_amount: '', price_per_share: '', premium_bound_amount: '', source_account: FONDEMISSION_SOURCE_ACCOUNTS[0], purpose: 'forlusttackning', allot_party: '', allot_name: '', allot_count: '' })
+                      setChangeForm({ kind: 'nyemission', decided_on: todayIsoStockholm(), decided_by: 'extra_stamma', share_count: '', share_capital_amount: '', price_per_share: '', premium_bound_amount: '', stamma_approved_on: '', source_account: FONDEMISSION_SOURCE_ACCOUNTS[0], purpose: 'forlusttackning', allot_party: '', allot_name: '', allot_count: '' })
                     }}
                   >
                     {t('new_change')}
@@ -1156,6 +1157,12 @@ export function CapitalEvents() {
                       <Label htmlFor="cap-premium_bound_amount">{t('field_premium_bound_amount')}</Label>
                       <Input {...field(changeForm, setChangeForm, 'premium_bound_amount')} inputMode="decimal" className="tabular-nums" placeholder="0" />
                     </div>
+                    {changeForm.decided_by === 'styrelse' && (
+                      <div className="space-y-1">
+                        <Label htmlFor="cap-stamma_approved_on">{t('field_stamma_approved_on')}</Label>
+                        <Input {...field(changeForm, setChangeForm, 'stamma_approved_on')} type="date" className="tabular-nums" />
+                      </div>
+                    )}
                     {partyPicker(changeForm, setChangeForm, 'allot_', t('field_subscriber'))}
                     <div className="space-y-1">
                       <Label htmlFor="cap-allot_count">{t('field_allot_count')}</Label>

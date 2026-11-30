@@ -177,6 +177,39 @@ describe('createCapitalChange', () => {
       .toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
   })
 
+  describe('a nyemission the board decided (ABL 13:31-32, 13:35)', () => {
+    const board = { kind: 'nyemission' as const, decided_on: '2026-09-01', decided_by: 'styrelse' as const, share_count: 100, price_per_share: 1_000, allotments: [{ party_id: ANNA, share_count: 100 }] }
+
+    it('enters nothing in the aktiebok before the stämma approved it', async () => {
+      expect(await createCapitalChange(ctx, board, { dryRun: false })).toMatchObject({ ok: false, code: 'CAPITAL_BOARD_APPROVAL_MISSING' })
+      expect(registerShareEvent).not.toHaveBeenCalled()
+      expect(mock.payloads('capital_changes', 'insert')).toEqual([])
+    })
+
+    it('records it without the allotment, with a warning, until the approval', async () => {
+      const { allotments: _none, ...withoutAllotment } = board
+      const outcome = await createCapitalChange(ctx, withoutAllotment, { dryRun: false })
+      expect(outcome.ok && !outcome.dryRun && outcome.warnings?.map((w) => w.code)).toContain('CAPITAL_BOARD_DECISION')
+      expect(mock.payloads('capital_changes', 'insert')[0]).toMatchObject({ decided_by: 'styrelse', stamma_approved_on: null, allotments: [] })
+    })
+
+    it('enters the allotment once approved, dated the approval when it came after the decision, never before it', async () => {
+      vi.mocked(registerShareEvent).mockImplementation(async (_c, _input, { dryRun }) =>
+        dryRun ? { ok: true, dryRun: true, preview: {} } : { ok: true, data: { share_register_event_id: 'ev-1', event_number: 2, kind: 'nyemission', event_date: '2026-09-20', range_start: 1001, range_end: 1100, share_class_id: 'A', from_party_id: null, to_party_id: ANNA } },
+      )
+      await createCapitalChange(ctx, { ...board, stamma_approved_on: '2026-09-20' }, { dryRun: false })
+      expect(vi.mocked(registerShareEvent).mock.calls.at(-1)![1]).toMatchObject({ kind: 'nyemission', event_date: '2026-09-20' })
+      expect(mock.payloads('capital_changes', 'insert')[0]).toMatchObject({ stamma_approved_on: '2026-09-20' })
+      expect(await createCapitalChange(ctx, { ...board, stamma_approved_on: '2026-09-20', allotted_on: '2026-09-05' }, { dryRun: true }))
+        .toMatchObject({ ok: false, code: 'CAPITAL_BOARD_APPROVAL_MISSING' })
+    })
+
+    it('under an authorisation given before the decision, enters the allotment on the decision day', async () => {
+      await createCapitalChange(ctx, { ...board, stamma_approved_on: '2026-05-01' }, { dryRun: true })
+      expect(vi.mocked(registerShareEvent).mock.calls.at(-1)![1]).toMatchObject({ event_date: '2026-09-01' })
+    })
+  })
+
   it('refuses an allotment that does not add up, and a price below the kvotvärde', async () => {
     expect(await createCapitalChange(ctx, { kind: 'nyemission', decided_on: '2026-09-01', decided_by: 'extra_stamma', share_count: 100, price_per_share: 1_000, allotments: [{ party_id: ANNA, share_count: 99 }] }, { dryRun: true }))
       .toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })

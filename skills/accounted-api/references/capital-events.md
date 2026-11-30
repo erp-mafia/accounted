@@ -20,6 +20,7 @@ Records the decision and the change of aktiekapital (kvotvärde x shares when om
 **Pitfalls:**
 - The allotment must add up to share_count.
 - Fondemission and minskning shares are entered in the aktiebok after registration.
+- CAPITAL_BOARD_APPROVAL_MISSING: a nyemission the board decided enters the aktiebok only with stamma_approved_on (ABL 13:32); record it without allotments until then.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -46,6 +47,7 @@ Request body:
   purpose?: "forlusttackning" | "aterbetalning" | "fri_fond" | null,
   allotments?: { party_id?: string | null, name?: string | null, kind?: "person" | "company" | null, org_number?: string | null, share_count: number }[] | null,
   allotted_on?: string | null,
+  stamma_approved_on?: string | null,
   note?: string | null
 }
 ```
@@ -208,7 +210,7 @@ Response `200`:
   data: {
     dividends: { dividend_id: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma", origin: "register" | "ledger", status: "decided" | "booked" | "paid" | "cancelled", amount_per_share: number | null, total_amount: number, record_date: string, record_date_basis: "decision_date" | "payment_date" | "other", payment_date: string, paid_on: string | null, source_account: string | null, prudence_confirmed: boolean, decision_id: string | null, decision_entry_id: string | null, payout_entry_id: string | null, note: string | null, holders: { party_id: string, name: string, kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, share_count: number, amount: number }[] }[],
     contributions: { shareholder_contribution_id: string, kind: "contribution" | "repayment", party_id: string, name: string, holder_kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, promised_on: string, amount: number, conditional: boolean, repays_contribution_id: string | null, decided_on: string | null, decided_by: string | null, decision_id: string | null, counter_account: string, journal_entry_id: string | null, status: "registered" | "booked" | "cancelled", note: string | null }[],
-    capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, premium_bound_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
+    capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, premium_bound_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, stamma_approved_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
   },
   meta: {
     request_id: string,

@@ -89,6 +89,7 @@ export async function loadCapitalView(ctx: OperationContext) {
       purpose: c.purpose,
       target_account: c.target_account,
       registered_on: c.registered_on,
+      stamma_approved_on: c.stamma_approved_on,
       payment_entry_id: c.payment_entry_id,
       registration_entry_id: c.registration_entry_id,
       status: c.status,

@@ -21326,6 +21326,7 @@
     "share_capital_placeholder": "Kvotvärde gånger antal",
     "field_price_per_share": "Teckningskurs per aktie (kr)",
     "field_premium_bound_amount": "Varav överkurs till bunden överkursfond",
+    "field_stamma_approved_on": "Stämmans godkännande eller bemyndigande",
     "field_subscriber": "Tecknare",
     "field_allot_count": "Tilldelade aktier",
     "field_source_account": "Tas från",

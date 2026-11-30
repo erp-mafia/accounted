@@ -124,6 +124,7 @@ const CapitalEventsOut = z.object({
       purpose: z.string().nullable(),
       target_account: z.string().nullable(),
       registered_on: z.string().nullable(),
+      stamma_approved_on: z.string().nullable().describe('A nyemission the board decided: the day the stämma approved or authorised it.'),
       payment_entry_id: z.string().nullable(),
       registration_entry_id: z.string().nullable(),
       status: z.enum(['decided', 'registered', 'cancelled']),
@@ -508,7 +509,11 @@ export const capitalChangesCreate = defineOperation({
       'Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission\'s överkurs goes to the fri överkursfond unless premium_bound_amount puts part of it in the bunden (ABL 13:4). A nyemission\'s allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.',
     useWhen: 'The stämma (or the board under an authorisation) decided to change the aktiekapital.',
     doNotUseFor: 'A share transfer (POST /share-register/events) or a dividend (POST /dividends).',
-    pitfalls: ['The allotment must add up to share_count.', 'Fondemission and minskning shares are entered in the aktiebok after registration.'],
+    pitfalls: [
+      'The allotment must add up to share_count.',
+      'Fondemission and minskning shares are entered in the aktiebok after registration.',
+      'CAPITAL_BOARD_APPROVAL_MISSING: a nyemission the board decided enters the aktiebok only with stamma_approved_on (ABL 13:32); record it without allotments until then.',
+    ],
     example: { request: { kind: 'nyemission', decided_on: '2026-09-01', decided_by: 'extra_stamma', share_count: 100, price_per_share: 1000, allotments: [{ party_id: '9c1e…', share_count: 100 }] }, response: { data: { capital_change_id: '5e6f…', kind: 'nyemission', share_capital_amount: 2500, premium_amount: 97500, share_register_event_ids: ['7a2b…'] }, meta: META } },
   },
   input: z
@@ -542,7 +547,10 @@ export const capitalChangesCreate = defineOperation({
         .max(200)
         .nullish()
         .describe('Nyemission: who was allotted how many shares.'),
-      allotted_on: saneIsoDateSchema.nullish().describe('The allotment day; the decision day when omitted.'),
+      allotted_on: saneIsoDateSchema.nullish().describe('The allotment day; the decision day (or stamma_approved_on when later) when omitted.'),
+      stamma_approved_on: saneIsoDateSchema
+        .nullish()
+        .describe('decided_by styrelse: the day the bolagsstämma approved (ABL 13:31) or authorised (13:35) the nyemission. Required for the allotment to enter the aktiebok (13:32).'),
       note: NOTE.nullish(),
     })
     .strict(),
@@ -554,7 +562,7 @@ export const capitalChangesCreate = defineOperation({
     premium_bound_amount: z.number(),
     share_register_event_ids: z.array(z.string()),
   }),
-  errorCodes: [...GATE_CODES, 'VALIDATION_ERROR', 'BOLAGET_DATES_INVALID', 'SHARE_REGISTER_RANGE_TAKEN', 'SHARE_CLASS_REQUIRED', 'BOLAGET_PARTY_INVALID'],
+  errorCodes: [...GATE_CODES, 'VALIDATION_ERROR', 'BOLAGET_DATES_INVALID', 'CAPITAL_BOARD_APPROVAL_MISSING', 'SHARE_REGISTER_RANGE_TAKEN', 'SHARE_CLASS_REQUIRED', 'BOLAGET_PARTY_INVALID'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/capital-changes' },
   mcp: {
     name: 'gnubok_create_capital_change',

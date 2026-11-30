@@ -13918,6 +13918,12 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The capital change has the wrong status for this step.',
     thrown_message_sv: true,
   },
+  CAPITAL_BOARD_APPROVAL_MISSING: {
+    httpStatus: 409,
+    message_sv: 'En nyemission som styrelsen beslutat under förutsättning av bolagsstämmans godkännande förs inte in i aktieboken förrän stämman har godkänt den (13 kap. 32 § ABL). Ange dagen för stämmans godkännande eller bemyndigande, eller registrera emissionen utan tilldelning och för in aktierna under Aktiebok efter godkännandet.',
+    message_en: 'A new issue the board decided subject to the general meeting\'s approval is not entered in the share register until the meeting approved it (ABL 13:32). Give the day of the meeting\'s approval or authorisation, or record the issue without allotment and enter the shares under Aktiebok after the approval.',
+    thrown_message_sv: true,
+  },
   CAPITAL_CHANGE_NOT_PAID: {
     httpStatus: 409,
     message_sv: 'Bokför inbetalningen av nyemissionen innan registreringen: aktierna ska vara fullt betalda (13 kap. 28 § ABL).',
