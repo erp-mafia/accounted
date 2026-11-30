@@ -499,6 +499,8 @@ export function CapitalEvents() {
         return t('blocker_schema_year', { year: ku31Year })
       case 'KU31_NO_RECIPIENTS':
         return t('blocker_no_recipients', { year: ku31Year })
+      case 'KU31_UNBOOKED_DIVIDEND':
+        return t('blocker_unbooked_dividend', { count: ku31?.unbooked_dividends ?? 1, year: ku31Year })
       case 'KU31_PERSONNUMMER_MISSING':
         return t('blocker_personnummer_missing', { name: ku31?.recipients.find((r) => r.party_id === b.party_id)?.name ?? '' })
       case 'KU31_FAMANS_UNANSWERED':
@@ -709,7 +711,6 @@ export function CapitalEvents() {
 </div>
             )}
             {ku31.blockers.length > 0 && <AttnLine>{ku31.blockers.map((b) => blockerText(b)).join(' ')}</AttnLine>}
-            {ku31.unbooked_dividends > 0 && <p className="text-xs text-muted-foreground">{t('ku31_unbooked', { count: ku31.unbooked_dividends })}</p>}
             <div className="grid max-w-[760px] gap-4 sm:grid-cols-2">
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="cap-famans">{t('ku31_famans_question')}</Label>

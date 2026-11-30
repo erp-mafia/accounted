@@ -579,6 +579,7 @@ The dividends with a betalningsdag in the year (booked or paid), each recipient 
 **Pitfalls:**
 - KU31_PERSONNUMMER_MISSING: the person's personnummer is added in Accounted (Aktiebok), never through the API.
 - A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.
+- KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

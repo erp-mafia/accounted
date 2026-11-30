@@ -154,11 +154,19 @@ describe('loadKu31Status', () => {
     ])
   })
 
-  it('blocks until the fåmansföretag question and the contact are answered, and counts dividends only decided', async () => {
-    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' })], null)
+  it('blocks until the fåmansföretag question and the contact are answered', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1')], null)
     const status = await loadKu31Status(ctx, 2026)
     expect(status.blockers.map((b) => b.code)).toEqual(['KU31_FAMANS_UNANSWERED', 'KU31_CONTACT_MISSING'])
+  })
+
+  it('blocks the file while a dividend with a betalningsdag in the year is decided but not booked', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' }), dividendRow('d4', { status: 'decided', payment_date: '2027-05-15' })])
+    const status = await loadKu31Status(ctx, 2026)
     expect(status.unbooked_dividends).toBe(1)
+    expect(status.blockers).toEqual([expect.objectContaining({ code: 'KU31_UNBOOKED_DIVIDEND', message_sv: expect.stringContaining('Bokför eller avbryt den') })])
+    expect(status.ready).toBe(false)
+    expect(await generateKu31File(ctx, 2026)).toMatchObject({ ok: false, code: 'KU31_NOT_READY' })
   })
 
   it('a holder resident abroad is left out as kupongskatt and does not block the file for the Swedish ones', async () => {

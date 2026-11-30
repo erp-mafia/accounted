@@ -14,7 +14,8 @@
  * outside Euroclear the dividend is at the holder's disposal on the stämma
  * day unless a later betalningsdag was decided, and is taxed when it is at
  * their disposal (Skatteverket, KU31 guidance). Only booked and paid
- * dividends count; one still only decided is reported as a warning.
+ * dividends count; one still only decided blocks the file until it is
+ * booked or cancelled, since the file would leave its recipients out.
  *
  * Amounts: field 574 is whole kronor with the öre dropped
  * (truncateToWholeKronor, SFF 2011:1261 22:1, as every Skatteverket-bound
@@ -77,7 +78,7 @@ export interface Ku31Status {
   schema_version: string
   file_supported: boolean
   dividends: Array<{ dividend_id: string; decided_on: string; payment_date: string; status: string; total_amount: number; origin: string }>
-  /** Dividends with a betalningsdag in the year that are still only decided (not booked): not in the file. */
+  /** Dividends with a betalningsdag in the year that are still only decided (not booked): they block the file (KU31_UNBOOKED_DIVIDEND). */
   unbooked_dividends: number
   recipients: Ku31RecipientView[]
   famansforetag: boolean | null
@@ -165,6 +166,12 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     blockers.push({
       code: 'KU31_SCHEMA_YEAR',
       message_sv: `Filen kan skapas för inkomstår ${KU31_INCOME_YEAR} (Skatteverkets schema ${KU31_SCHEMA_VERSION}). Lämna kontrolluppgifter för ${year} i Skatteverkets e-tjänst.`,
+    })
+  }
+  if (unbooked > 0) {
+    blockers.push({
+      code: 'KU31_UNBOOKED_DIVIDEND',
+      message_sv: `${unbooked === 1 ? 'En utdelning' : `${unbooked} utdelningar`} med betalningsdag ${year} är ${unbooked === 1 ? 'beslutad men inte bokförd' : 'beslutade men inte bokförda'}. Bokför eller avbryt ${unbooked === 1 ? 'den' : 'dem'} innan filen skapas.`,
     })
   }
   if (!recipients.some((r) => r.reported)) {
