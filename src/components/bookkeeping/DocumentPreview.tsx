@@ -62,9 +62,10 @@ export function DocumentPreview({ src, kind, label, fallback, className, imageCl
  * The stored PDF drawn by the page, every page as wide as the frame and
  * scrolling down, from bytes read the way the <object> would load them. A
  * file that cannot be read or drawn shows the surface's fallback (its link to
- * open the file), never an empty frame.
+ * open the file), never an empty frame. Exported for a surface that always
+ * draws (the hover preview of an underlag: white pages, no viewer chrome).
  */
-function DrawnPdf({ src, label, fallback, className }: Pick<DocumentPreviewProps, 'src' | 'label' | 'fallback' | 'className'>) {
+export function DrawnPdf({ src, label, fallback, className }: Pick<DocumentPreviewProps, 'src' | 'label' | 'fallback' | 'className'>) {
   // A page jump (#page=2) changes src, not the file: it is read once.
   const url = pdfBytesUrl(src)
   const [read, setRead] = useState<{ url: string; file: Blob | null } | null>(null)

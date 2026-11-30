@@ -135,6 +135,7 @@ import {
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
+import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
 
 export const SIECreateAccountsSchema = z.object({
   accounts: z.array(z.object({ number: accountNumberSchema, name: z.string().max(500) })).min(1).max(10_000),
@@ -4949,6 +4950,20 @@ export const VacationLiabilityMethodSchema = z
 export const VoucherGapQuerySchema = z.object({
   fiscal_period_id: uuid,
   voucher_series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z').optional(),
+})
+
+/**
+ * GET /api/bookkeeping/journal-entries: the parameters read with a schema
+ * (the older ones are clamped by hand in the route). `who` is the list's
+ * "who booked" quick filter (lib/bookkeeping/voucher-actor.ts).
+ */
+export const JournalEntryListQuerySchema = z.object({
+  who: VoucherWhoFilterSchema.optional(),
+})
+
+/** GET /api/bookkeeping/voucher-series-summary: the series line of one räkenskapsår. */
+export const VoucherSeriesSummaryQuerySchema = z.object({
+  fiscal_period_id: uuid,
 })
 
 export const SaveGapExplanationSchema = z.object({
