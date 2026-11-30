@@ -1462,8 +1462,16 @@ export const skatteverketExtension: Extension = {
 
         // Marks the local row revoked (kept for history). Withdrawing the
         // actual behorighet happens at skatteverket.se; this only stops us
-        // from using system credentials for the company.
-        await markConnectionRevoked(ctx.companyId, currentSkvEnvironment())
+        // from using system credentials for the company. It is also what
+        // clears the migration reset's integrations blocker, so a failed
+        // write is never reported as done.
+        const revoked = await markConnectionRevoked(ctx.companyId, currentSkvEnvironment())
+        if (!revoked) {
+          return NextResponse.json(
+            { error: 'Ombudet kunde inte kopplas från. Försök igen.' },
+            { status: 500 }
+          )
+        }
         return NextResponse.json({ success: true })
       },
     },

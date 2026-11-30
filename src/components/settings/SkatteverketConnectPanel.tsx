@@ -64,6 +64,8 @@ interface SystemConnectionState {
   cert?: { notAfter: string; daysUntilExpiry: number; expiresSoon: boolean } | null
   /** Where the appointment stands (lib/skatteverket/ombud-appointment.ts). */
   appointment?: OmbudAppointment
+  /** The company's connection row, null before any opt-in. */
+  connection?: { status: string } | null
 }
 
 /** Live warning inside a settings group: one warning-tone line, no banner. */
@@ -191,6 +193,35 @@ function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: ()
   const { appoint, linking, checking } = useOmbudAppointWithToasts(() => {
     void reload()
   })
+  const { toast } = useToast()
+  const [disconnecting, setDisconnecting] = useState(false)
+  // Every row but a revoked one keeps the ombud in use (waiting, partial or
+  // appointed) and blocks the migration reset as an active integration, so the
+  // company can end it here.
+  // Skatteverket keeps the appointment until it is withdrawn there.
+  const canDisconnect = state.connection != null && state.connection.status !== 'revoked'
+
+  async function disconnect() {
+    setDisconnecting(true)
+    try {
+      const res = await fetch('/api/extensions/ext/skatteverket/system-connection', { method: 'DELETE' })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: unknown }
+        toast({
+          title: t('ombud_disconnect_failed'),
+          description: body.error ? getUserErrorMessage(body) : undefined,
+          variant: 'destructive',
+        })
+        return
+      }
+      toast({ title: t('ombud_disconnected'), description: t('ombud_disconnected_hint', { appName }) })
+      await reload()
+    } catch {
+      toast({ title: t('ombud_disconnect_failed'), variant: 'destructive' })
+    } finally {
+      setDisconnecting(false)
+    }
+  }
 
   const appointment = state.appointment ?? NOT_APPOINTED
   const roles = 'roles' in appointment ? appointment.roles : null
@@ -261,26 +292,59 @@ function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: ()
     </div>
   )
 
-  const busy = linking || checking
+  const busy = linking || checking || disconnecting
 
   return (
     <SettingsGroup label={t('system_title')}>
       <SettingsRow label={t('system_status_label')} help={help}>
         {status}
-        {!done && (
+        {(!done || canDisconnect) && (
           <SettingsRowEnd>
             {/* Waiting: the signature may be unfinished, so the same button
                 opens the link again, quieter, as on Hem and Kom igång. */}
-            <Button
-              variant={appointment.state === 'waiting' ? 'outline' : 'default'}
-              onClick={() => void appoint()}
-              loading={busy}
-              disabled={!canWrite}
-              title={lockedTitle ?? t('system_deeplink_hint', { appName })}
-            >
-              {!busy && <ArrowTopRightOnSquareIcon className="h-4 w-4" />}
-              {appointment.state === 'waiting' ? tOmbud('reopen') : t('system_deeplink', { appName })}
-            </Button>
+            {!done && (
+              <Button
+                variant={appointment.state === 'waiting' ? 'outline' : 'default'}
+                onClick={() => void appoint()}
+                loading={linking || checking}
+                disabled={!canWrite || disconnecting}
+                title={lockedTitle ?? t('system_deeplink_hint', { appName })}
+              >
+                {!(linking || checking) && <ArrowTopRightOnSquareIcon className="h-4 w-4" />}
+                {appointment.state === 'waiting' ? tOmbud('reopen') : t('system_deeplink', { appName })}
+              </Button>
+            )}
+            {/* One button per row, as for BankID below: beside the appoint
+                button, Koppla från waits behind "...". */}
+            {canDisconnect && !done && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label={t('more_actions')}
+                    disabled={!canWrite || busy}
+                    title={lockedTitle ?? undefined}
+                  >
+                    <EllipsisHorizontalIcon className="h-[15px] w-[15px]" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => void disconnect()}>{t('disconnect')}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {canDisconnect && done && (
+              <Button
+                variant="outline"
+                onClick={() => void disconnect()}
+                loading={disconnecting}
+                disabled={!canWrite}
+                title={lockedTitle ?? undefined}
+              >
+                {t('disconnect')}
+              </Button>
+            )}
           </SettingsRowEnd>
         )}
       </SettingsRow>

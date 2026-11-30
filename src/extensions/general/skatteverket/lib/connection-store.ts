@@ -259,11 +259,15 @@ export async function recordProbeResult(
   return data as unknown as SkvCompanyConnection
 }
 
-/** Set the whole connection revoked (explicit user disconnect). */
+/**
+ * Set the whole connection revoked (explicit user disconnect). False when the
+ * write failed: the row then still counts as live, for the crons and for the
+ * migration reset's blocker, so the caller must not report success.
+ */
 export async function markConnectionRevoked(
   companyId: string,
   environment: SkvEnvironment
-): Promise<void> {
+): Promise<boolean> {
   const { error } = await getServiceClient()
     .from('skatteverket_company_connections')
     .update({
@@ -275,7 +279,9 @@ export async function markConnectionRevoked(
     .eq('environment', environment)
   if (error) {
     log.warn('markConnectionRevoked failed', { companyId, error: error.message })
+    return false
   }
+  return true
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   getOmbudClaimStandings,
   keepRowsOnCurrentOrgNumber,
   listVerifiedCompanies,
+  markConnectionRevoked,
   ombudClaimStanding,
   recordProbeResult,
 } from '../lib/connection-store'
@@ -211,6 +212,23 @@ describe('recordProbeResult: a withdrawn grant is marked, a grant not registered
     await record({ lasombud: gone, momsOmbud: gone })
 
     expect(detail()).toEqual({ lasombud: gone, moms_ombud: gone })
+  })
+})
+
+describe('markConnectionRevoked', () => {
+  it('true when the row is revoked, with both grants back to unknown', async () => {
+    queued.enqueue({ data: null, error: null })
+    expect(await markConnectionRevoked('company-1', 'production')).toBe(true)
+    expect(queued.findCall('skatteverket_company_connections', 'update')?.[0]).toEqual({
+      status: 'revoked',
+      lasombud_status: 'unknown',
+      moms_ombud_status: 'unknown',
+    })
+  })
+
+  it('false when the write fails, so the caller cannot report a disconnect that did not happen', async () => {
+    queued.enqueue({ data: null, error: { message: 'boom' } })
+    expect(await markConnectionRevoked('company-1', 'production')).toBe(false)
   })
 })
 
