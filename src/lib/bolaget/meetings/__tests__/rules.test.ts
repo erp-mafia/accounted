@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseDecisionPayload } from '../payloads'
 import {
+  arsstammaLastDay,
   boardAfterElection,
   dividendPerShare,
   justerareState,
@@ -311,6 +312,14 @@ describe('deadlines', () => {
       ['handlingar', '2027-04-26'],
       ['protokoll', '2027-05-24'],
     ])
+  })
+
+  it('holds the årsstämma within six months of the year end, to the month end (ABL 7:10)', () => {
+    expect(arsstammaLastDay('2026-06-30')).toBe('2026-12-31')
+    expect(arsstammaLastDay('2026-12-31')).toBe('2027-06-30')
+    expect(arsstammaLastDay('2026-04-30')).toBe('2026-10-31')
+    expect(arsstammaLastDay('2026-02-28')).toBe('2026-08-31')
+    expect(arsstammaLastDay('2027-08-31')).toBe('2028-02-29')
   })
 
   it('gives an extra stämma two weeks for kallelse, four when it amends the bolagsordning (ABL 7:18-20)', () => {

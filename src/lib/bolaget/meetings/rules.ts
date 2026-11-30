@@ -329,6 +329,16 @@ export interface MeetingDeadlineDraft {
   notes: string
 }
 
+/**
+ * The last day for the årsstämma: within six months from the end of the
+ * räkenskapsår (ABL 7:10), counted from the day after its last day, so a
+ * year ending 30 June runs to 31 December. The same limit the deadline
+ * calendar draws (deadlineAfterYearEnd, lib/tax/annual-report-deadlines.ts).
+ */
+export function arsstammaLastDay(periodEnd: string): string {
+  return addDaysIso(addMonthsIso(addDaysIso(periodEnd, 1), 6), -1)
+}
+
 /** The kallelse window: earliest and latest day to send it (ABL 7:18-20). */
 export function kallelseWindow(kind: MeetingKind, meetingDate: string, amendsBolagsordning: boolean): { earliest: string; latest: string; weeks: number } {
   const weeks = kind === 'arsstamma' || amendsBolagsordning ? 4 : 2
