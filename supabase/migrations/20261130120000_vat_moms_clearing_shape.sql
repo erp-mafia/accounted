@@ -46,7 +46,7 @@
 -- (ledger_account_days, a superset of the days of such lines); until then
 -- every verifikat of the period with a self-assessed output line. A storno
 -- books the other way round on days every reverse-charge purchase shares, so
--- the period's stornos are found through their reversed originals on such
+-- the period's stornos are found through their originals on such
 -- days, at any date: a storno can be dated before its original, anywhere in
 -- the original's räkenskapsår, so the original can lie after the period.
 -- Until the company is built, every storno of the period is read.
@@ -120,7 +120,7 @@ BEGIN
   -- account in credit on its day. The sums read coalesce(amount, 0), as
   -- shape_flags does. A storno of one books the other way round, on days
   -- shared with every reverse-charge purchase, so a storno is found through
-  -- its reversed original on such a day, at any date: a storno dated before
+  -- its original on such a day, at any date: a storno dated before
   -- its original can have the original after p_end, and the unbuilt path
   -- reads it too.
   IF public.ledger_account_days_ready(p_company_id) THEN
@@ -296,15 +296,16 @@ BEGIN
         AND x.entry_date <= p_end
       UNION
       -- The period's stornos of a verifikat on such a day, found through the
-      -- reversed original (a storno's own day is shared with every
-      -- reverse-charge purchase); until the company is built, every storno
-      -- of the period.
+      -- original (a storno's own day is shared with every reverse-charge
+      -- purchase). A storno moved past a close or lock leaves its original
+      -- 'posted', so the original is taken in either status. Until the
+      -- company is built, every storno of the period.
       SELECT x.id, x.status, x.source_type, x.reverses_id
       FROM public.journal_entries o
       JOIN public.journal_entries x ON x.reverses_id = o.id
       WHERE v_reversal_days IS NOT NULL
         AND o.company_id = p_company_id
-        AND o.status = 'reversed'
+        AND o.status IN ('posted', 'reversed')
         AND o.entry_date = ANY (v_reversal_days)
         AND x.company_id = p_company_id
         AND x.status IN ('posted', 'reversed')

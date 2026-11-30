@@ -20,7 +20,7 @@
 import { describe, expect, it } from 'vitest'
 import { insertPostedJournalEntry, seedCompany } from './fixtures'
 import { getPool } from './setup'
-import { nextSeq, stornoEntry, type CashCompany } from './kontantmetod-carry-fixtures'
+import { nextSeq, postStorno, stornoEntry, type CashCompany } from './kontantmetod-carry-fixtures'
 import { VAT_ACCOUNTS, VAT_SETTLEMENT_NET_ACCOUNTS } from '@/lib/reports/vat-declaration'
 import { momsredovisningShapeOfLines } from '@/lib/vat/voucher-vat-impact'
 
@@ -159,6 +159,30 @@ describe('vat_declaration_special_entries: a momsredovisning that nets to zero s
     )
     const shaped = new Set((rows[0].payload.settlement_shaped_entries as Array<{ id: string }>).map((e) => e.id))
     expect(shaped.has(storno)).toBe(true)
+  })
+
+  it.each([true, false])('keeps a moved storno out, whose original stays posted (ledger days built: %s)', async (ready) => {
+    // A rättelse of a verifikat in a closed or locked year puts the storno in
+    // the first open period and leaves the original 'posted'
+    // (storno-service.ts): the built path must still find it.
+    const { company, companyId, post } = await seed()
+    await setLedgerDaysReady(companyId, ready)
+    const id = await post(ZERO_NET_SETTLEMENT)
+    const storno = await postStorno(company, id, { date: '2026-05-12' })
+    const { rows } = await getPool().query(
+      'SELECT public.get_vat_declaration_totals($1,$2,$3,$4,$5,$6) AS payload',
+      [companyId, '2026-05-01', '2026-05-31', ALL_ACCOUNTS, VAT_ACCOUNTS, VAT_SETTLEMENT_NET_ACCOUNTS],
+    )
+    const payload = rows[0].payload as {
+      totals: Array<{ account_number: string; debit: number; credit: number }>
+      settlement_shaped_entries: Array<{ id: string }>
+    }
+    expect(payload.settlement_shaped_entries.map((e) => e.id)).toContain(storno)
+    for (const account of ['2614', '2645']) {
+      const total = payload.totals.find((t) => t.account_number === account)
+      expect(Number(total?.debit ?? 0)).toBe(0)
+      expect(Number(total?.credit ?? 0)).toBe(0)
+    }
   })
 
   it.each([true, false])('keeps a storno dated before its original, in an earlier period, out (ledger days built: %s)', async (ready) => {
