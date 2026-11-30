@@ -235,6 +235,13 @@ const WHO_ICONS: Record<VoucherActorKind, typeof UserIcon> = {
   import: Cog6ToothIcon,
 }
 
+// Rättad and the no-underlag mark show on row hover, like who booked: on
+// every row at rest they were noise. HOVER_REVEAL_CLASS keeps them visible on
+// touch, and screen readers read them at any opacity. Its focus variants need
+// focus on or inside the mark itself, which never takes focus, so the row's
+// own keyboard focus shows them too.
+const ROW_MARKER_REVEAL_CLASS = `${HOVER_REVEAL_CLASS} group-focus-visible:opacity-100`
+
 // The who filter reads the direct ledger query, which has no amount order:
 // under it the list orders by its other keys (the date when none is left),
 // and the Belopp choice comes back with Alla.
@@ -2004,7 +2011,7 @@ export default function JournalEntryList({
                           {rattelseFlags.has(entry.id) && (
                             <Badge
                               variant="outline"
-                              className="text-xs font-normal shrink-0"
+                              className={cn('text-xs font-normal shrink-0', ROW_MARKER_REVEAL_CLASS)}
                               title={t('rattelse_badge_tooltip')}
                             >
                               {t('rattelse_badge')}
@@ -2070,7 +2077,12 @@ export default function JournalEntryList({
                           ) : (
                             attachmentCountsLoaded && NEEDS_ATTACHMENT.has(entry.source_type) && entry.status === 'posted' && !invoiceReferenced.has(entry.id) && (
                               noDocRequired.has(entry.id) ? (
-                                <span title={t('no_doc_required_indicator_tooltip')}>
+                                <span
+                                  role="img"
+                                  aria-label={t('no_doc_required_indicator_tooltip')}
+                                  title={t('no_doc_required_indicator_tooltip')}
+                                  className={ROW_MARKER_REVEAL_CLASS}
+                                >
                                   <NoSymbolIcon className="h-3.5 w-3.5 text-muted-foreground" />
                                 </span>
                               ) : (
