@@ -55,6 +55,7 @@ import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { createLogger } from '@/lib/logger'
 import { readSecondLegs } from '@/lib/reconciliation/second-leg'
 import { feedBookingOnAccount, type BookedFromRow } from '@/lib/bookkeeping/feed-booking-on-account'
+import type { TransactionMethod } from '@/types'
 
 const log = createLogger('transactions/booking-duplicate-detection')
 
@@ -1172,6 +1173,37 @@ async function transferOtherEnds(
 }
 
 /**
+ * What a provider feed marks its rows with besides its payouts
+ * (TransactionMethod, set by the Stripe sync's methodForBalanceTxn and the
+ * 20260808090100 backfill): a fee, a sale or refund on the card rail, an
+ * adjustment such as a dispute. Off a bank account none of them is ever
+ * part of a payout. On a bank account 'card' can be an acquirer's payout,
+ * so the rule is never read there.
+ */
+const NEVER_PART_OF_A_PAYOUT: ReadonlySet<TransactionMethod> = new Set<TransactionMethod>(['fee', 'card', 'adjustment'])
+
+/**
+ * Whether the row on a provider's account is marked as a movement that is
+ * never part of a payout (NEVER_PART_OF_A_PAYOUT). Such a row is held by a
+ * transfer booked from rows on other accounts only when it is the
+ * transfer's whole other end. Any other row may be one of several payouts
+ * that one bank row carried, so it is held by room as any verifikat holds
+ * it. Unmarked, missing or unreadable is false: the guard holds the row as
+ * it did before rather than miss a double booking.
+ */
+async function neverPartOfAPayout(supabase: SupabaseClient, companyId: string, transactionId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('transaction_method')
+    .eq('company_id', companyId)
+    .eq('id', transactionId)
+    .limit(1)
+  if (error) return false
+  const method = (data as Array<{ transaction_method: TransactionMethod | null }> | null)?.[0]?.transaction_method
+  return method != null && NEVER_PART_OF_A_PAYOUT.has(method)
+}
+
+/**
  * Third half of the booking-time guard (issue #101, crm#1386): a bank or feed
  * row whose day a samlingsverifikat entered outside the feed already holds.
  *
@@ -1194,11 +1226,14 @@ async function transferOtherEnds(
  * double booking). Nor does a transfer booked from its row on another
  * account, such as a Stripe payout booked from its 1930 row while its 1686
  * row is not linked yet (feedBookingOnAccount 'mirror'): its part here is
- * that one movement, so it holds only a row of the mirror amount, the
- * transfer's other end (transferOtherEnds), and never a fee or a sale of
- * the period. The candidate is a warning like the other halves: the user
- * links the row to it, ignores the row, or books anyway with force bound to
- * it.
+ * that one movement, so a row the provider's feed marks as a fee, a sale or
+ * an adjustment (neverPartOfAPayout) is held only when it is the transfer's
+ * other end (transferOtherEnds), never as part of a period. Any other row,
+ * and every row on a bank account, may be a part of the transfer, such as
+ * one of several payouts the one bank row carried, and is held by room as
+ * before. The
+ * candidate is a warning like the other halves: the user links the row to
+ * it, ignores the row, or books anyway with force bound to it.
  *
  * Silent (null) for a row without a settlement account, a non-SEK row (the
  * held amounts are compared in kronor), a zero row, and on any read error: a
@@ -1269,9 +1304,19 @@ export async function detectCoveringVoucher(
     }
     const roomy = entryIds.filter((id) => pickCoveringVoucher({ amountSek }, linesByEntry.get(id) ?? [], heldByEntry) !== null)
     if (roomy.length === 0) return null
-    const otherEnds = await transferOtherEnds(supabase, companyId, roomy, linesByEntry, account)
+    // Only a row on a provider's account that is never part of a payout is
+    // held by a transfer as its other end alone; any other row by room.
+    let ends: Map<string, number[]> | undefined
+    if (!isBankRangeAccount(account) && (await neverPartOfAPayout(supabase, companyId, target.id))) {
+      try {
+        ends = await transferOtherEnds(supabase, companyId, roomy, linesByEntry, account)
+      } catch (err) {
+        // Unreadable: every verifikat holds the row by room, as before.
+        log.warn('booked-from rows unreadable: covering check holds by room', err)
+      }
+    }
 
-    const pick = pickCoveringVoucher({ amountSek }, lines, heldByEntry, otherEnds)
+    const pick = pickCoveringVoucher({ amountSek }, lines, heldByEntry, ends)
     if (!pick) return null
     const { entry, facts } = pick
     return {
