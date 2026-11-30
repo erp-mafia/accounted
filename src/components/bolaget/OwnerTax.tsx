@@ -28,6 +28,7 @@ import type { Ku20Status } from '@/lib/bolaget/owner-tax/ku20'
 import type { BoardLoansNote } from '@/lib/bolaget/owner-tax/arl-note'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ownerTaxOpeningYear } from '@/lib/bolaget/capital/filing-year'
+import { filingGapList, filingGaps, KU20_ANSWERED_UNDER_KAPITAL, KU20_GAP_KEYS } from './filing-gaps'
 
 type FormState = Record<string, string>
 type Preview = Record<string, unknown>
@@ -363,6 +364,13 @@ export function OwnerTax() {
     void load()
   }
 
+  /** What keeps the KU20 file from being made, or what to check before it is filed, as one sentence (convention 6). */
+  function ku20Attention(status: Ku20Status): string {
+    const blocking = filingGaps(status.blockers, KU20_GAP_KEYS, status.income_year)
+    const gaps = [...blocking, ...filingGaps(status.warnings, KU20_GAP_KEYS, status.income_year)]
+    return t(blocking.length > 0 ? 'ku20_blocked' : 'ku20_check', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
+  }
+
   // ── Render ─────────────────────────────────────────────────────────
 
   const header = (
@@ -681,11 +689,11 @@ export function OwnerTax() {
 </div>
         )}
         {ku20.blockers.length > 0 || ku20.warnings.length > 0 ? (
-          <ul className="max-w-[760px] space-y-1 text-[13px] text-muted-foreground">
-            {[...ku20.blockers, ...ku20.warnings].map((b) => (
-              <li key={`${b.code}-${b.party_id ?? ''}`}>{b.message_sv}</li>
-            ))}
-          </ul>
+          <AttnLine
+            action={[...ku20.blockers, ...ku20.warnings].some((b) => KU20_ANSWERED_UNDER_KAPITAL.has(b.code)) ? { label: tNav('v3_capital'), href: '/bolaget/kapital' } : undefined}
+          >
+            {ku20Attention(ku20)}
+          </AttnLine>
         ) : null}
         {data.can_download_ku20 && ku20.ready ? (
           <Button variant="outline" asChild>

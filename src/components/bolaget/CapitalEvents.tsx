@@ -29,6 +29,7 @@ import type { Ku31Status } from '@/lib/bolaget/capital/ku31'
 import type { LedgerPayout } from '@/lib/bolaget/capital/dividends'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { incomeYearToFile } from '@/lib/bolaget/capital/filing-year'
+import { filingGapList, filingGaps, KU31_GAP_KEYS } from './filing-gaps'
 import { ArrowDownTrayIcon, PlusIcon } from '@/components/icons'
 
 type FormState = Record<string, string>
@@ -504,26 +505,10 @@ export function CapitalEvents() {
 
   const statusLabel = (status: string) => t(`status_${status}`)
 
-  /** A KU31 blocker in the reader's language; the server's Swedish sentence for a code without a key. */
-  function blockerText(b: Ku31Status['blockers'][number]): string {
-    switch (b.code) {
-      case 'KU31_SCHEMA_YEAR':
-        return t('blocker_schema_year', { year: ku31Year })
-      case 'KU31_NO_RECIPIENTS':
-        return t('blocker_no_recipients', { year: ku31Year })
-      case 'KU31_UNBOOKED_DIVIDEND':
-        return t('blocker_unbooked_dividend', { count: ku31?.unbooked_dividends ?? 1, year: ku31Year })
-      case 'KU31_PERSONNUMMER_MISSING':
-        return t('blocker_personnummer_missing', { name: ku31?.recipients.find((r) => r.party_id === b.party_id)?.name ?? '' })
-      case 'KU31_FAMANS_UNANSWERED':
-        return t('blocker_famans_unanswered')
-      case 'KU31_CONTACT_MISSING':
-        return t('blocker_contact_missing')
-      case 'KU31_PAYER_ORG_NUMBER':
-        return t('blocker_payer_org_number')
-      default:
-        return b.message_sv
-    }
+  /** What keeps the KU31 file from being made, as one sentence (convention 6); the rows keep their own chips. */
+  function ku31Attention(status: Ku31Status): string {
+    const gaps = filingGaps(status.blockers, KU31_GAP_KEYS, status.income_year, { KU31_UNBOOKED_DIVIDEND: status.unbooked_dividends })
+    return t('ku31_blocked', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
   }
 
   if (loading && !data) {
@@ -721,7 +706,13 @@ export function CapitalEvents() {
               </table>
 </div>
             )}
-            {ku31.blockers.length > 0 && <AttnLine>{ku31.blockers.map((b) => blockerText(b)).join(' ')}</AttnLine>}
+            {ku31.blockers.length > 0 && (
+              <AttnLine
+                action={ku31.blockers.some((b) => b.code === 'KU31_PERSONNUMMER_MISSING') ? { label: tNav('v3_share_register'), href: '/bolaget/aktiebok' } : undefined}
+              >
+                {ku31Attention(ku31)}
+              </AttnLine>
+            )}
             <div className="grid max-w-[760px] gap-4 sm:grid-cols-2">
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="cap-famans">{t('ku31_famans_question')}</Label>
