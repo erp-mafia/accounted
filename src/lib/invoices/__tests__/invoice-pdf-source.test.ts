@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  deliveryHistoryEmptyState,
   findArchivedInvoiceDelivery,
   invoiceArchivedPdfUrl,
   invoiceDocumentCaveat,
@@ -377,5 +378,46 @@ describe('latestSentDeliveryDocumentId', () => {
         emailDelivery({ status: 'marked_sent', document_attachment_id: null }),
       ]),
     ).toBeNull()
+  })
+})
+
+describe('deliveryHistoryEmptyState', () => {
+  it('says a credit note issued after the history began was never emailed', () => {
+    // A kreditfaktura issued through a door that sends nothing (the MCP and
+    // v1 credit doors): status sent, no delivery row, created in November.
+    expect(
+      deliveryHistoryEmptyState({ status: 'sent', created_at: '2026-11-29T14:56:47.733Z', isCreditNote: true }),
+    ).toBe('credit_note_not_emailed')
+  })
+
+  it('says an invoice issued after the history began was never emailed', () => {
+    expect(
+      deliveryHistoryEmptyState({ status: 'paid', created_at: '2026-09-01T08:00:00.000Z', isCreditNote: false }),
+    ).toBe('not_emailed')
+  })
+
+  it('keeps the hedged text for a document created before the history began', () => {
+    expect(
+      deliveryHistoryEmptyState({ status: 'sent', created_at: '2026-07-20T10:00:00.000Z', isCreditNote: false }),
+    ).toBe('predates_history')
+    // The rollout days count as before: a send then may have left no row.
+    expect(
+      deliveryHistoryEmptyState({ status: 'credited', created_at: '2026-07-23T21:59:59.000Z', isCreditNote: false }),
+    ).toBe('predates_history')
+    expect(
+      deliveryHistoryEmptyState({ status: 'sent', created_at: '2026-07-23T22:00:00.000Z', isCreditNote: false }),
+    ).toBe('not_emailed')
+  })
+
+  it('keeps the hedged text when the creation time cannot be read', () => {
+    expect(deliveryHistoryEmptyState({ status: 'sent', created_at: '', isCreditNote: true })).toBe('predates_history')
+  })
+
+  it('shows nothing for a document that was never issued', () => {
+    for (const status of ['draft', 'cancelled']) {
+      expect(
+        deliveryHistoryEmptyState({ status, created_at: '2026-11-29T14:56:47.733Z', isCreditNote: false }),
+      ).toBeNull()
+    }
   })
 })
