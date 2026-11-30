@@ -654,6 +654,7 @@ export function BankIdSigningFlow({
         {second && <p className="text-[13px] leading-relaxed">{t('second_signature_intro', { bank: bankLabel })}</p>}
         <p className="text-[13px] text-muted-foreground">
           {t('sign_summary', { count: orders.length, total: formatCurrency(total, currency) })}
+          {currency !== 'SEK' && <> {t('sign_abroad_note')}</>}
         </p>
         {needsPersonalNumber && (
           <label className="block space-y-2 text-[13px]">

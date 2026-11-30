@@ -119,16 +119,17 @@ const PayViaBankDialog = dynamic(
 )
 
 // Rough client-side gate for the payment-file bulk selection: the statuses
-// mark-paid accepts, SEK only, something left to pay, not a credit note, not
-// debited by the supplier itself (crm#1463). The preview re-evaluates
-// server-side (payee, OCR, active batches), so this only decides which rows
-// get a checkbox.
-function isBatchSelectable(inv: SupplierInvoice): boolean {
+// mark-paid accepts, SEK only (another currency too where payments abroad
+// are open: Betala via banken pays it, the file skips it), something left to
+// pay, not a credit note, not debited by the supplier itself (crm#1463). The
+// preview re-evaluates server-side (payee, OCR, active batches), so this only
+// decides which rows get a checkbox.
+function isBatchSelectable(inv: SupplierInvoice, abroad = false): boolean {
   return (
     ['registered', 'approved', 'partially_paid', 'overdue'].includes(inv.status) &&
     !inv.is_credit_note &&
     !inv.auto_debit &&
-    inv.currency === 'SEK' &&
+    (inv.currency === 'SEK' || abroad) &&
     inv.remaining_amount > 0.005
   )
 }
@@ -313,6 +314,8 @@ export default function SupplierInvoicesPage() {
   // false (the default) hides every bank-payment control, so companies outside
   // the pilot see the list exactly as before.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
+  // Payments abroad open for the company (availability cross_border): an invoice in another currency gets a checkbox.
+  const [abroadPaymentsAvailable, setAbroadPaymentsAvailable] = useState(false)
   // The company's verification, when it stands between the company and a
   // bank payment (readiness verification_needed or _pending): one line in
   // the bulk bar beside the payment buttons, with the step that starts it.
@@ -552,7 +555,7 @@ export default function SupplierInvoicesPage() {
 
   // An invoice with an open bank payment takes no new payment: no checkbox
   // (the server refuses it in both channels anyway).
-  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
+  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv, abroadPaymentsAvailable) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
   const selectableInvoices = filteredInvoices.filter(isRowSelectable)
   // The selection is the payable invoices of the current tab, filter and
   // search: a row they hide leaves it (useBulkSelection). Ranges walk the
@@ -586,6 +589,7 @@ export default function SupplierInvoicesPage() {
       .then((data) => {
         if (cancelled) return
         setBankPaymentsAvailable(data.available)
+        setAbroadPaymentsAvailable(data.available && data.cross_border === true)
         const inTheWay = data.readiness === 'verification_needed' || data.readiness === 'verification_pending'
         setVerificationInTheWay(inTheWay && data.verification ? data.verification : null)
       })
