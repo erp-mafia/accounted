@@ -15,7 +15,7 @@ import { sourceVoucherFromParts } from '../source-voucher';
 import { equalOre, isZeroOre, ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money';
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding';
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils';
-import { isClearingAccount } from '@/lib/bookkeeping/invoice-clearing';
+import { clearingLedger } from '@/lib/bookkeeping/invoice-clearing';
 import { isResultatkonto, isRevenueAccount } from '@/lib/bookkeeping/bas-data/result-accounts';
 import { LEGAL_VAT_RATES } from '@/lib/vat/supplier-invoice-line-checks';
 import { allocateDocumentVat } from '@/lib/vat/document-vat';
@@ -127,28 +127,34 @@ interface VoucherLeg {
  *
  * Read only in kronor (the entries' `amount` is the ledger's, so a foreign
  * invoice gets nothing) and only when every entry has an account and an
- * amount and is the invoice's total (isClearingAccount: a kundfordran or a
- * leverantörsskuld), the öresavrundning, or what `kindOf` says is its VAT or
- * one of its rows; the entries balance; and the clearing legs come to the
- * invoice's total, `side` being the sign the total carries on them. Anything
- * else (the payment, a periodisering, part of a voucher) means the ledger
- * holds more than the invoice, and nothing is read.
+ * amount and is the invoice's total (clearingLedger: the kundfordran of a
+ * customer invoice, the leverantörsskuld of a supplier invoice, never the
+ * other ledger), the öresavrundning, or what `kindOf` says is its VAT or one
+ * of its rows; the entries balance; and the clearing legs come to the
+ * invoice's total. Anything else (the payment, a kvittning against the other
+ * ledger, a periodisering, part of a voucher) means the ledger holds more
+ * than the invoice, and nothing is read.
  */
 function plainVoucherLegs(
   raw: Record<string, unknown>,
   total: number,
   currency: string,
-  side: 1 | -1,
+  ledger: 'receivables' | 'payables',
   kindOf: (account: string) => 'vat' | 'row' | null,
 ): VoucherLeg[] | null {
   if (!isLedgerCurrency(String(currency).toUpperCase())) return null;
+  // The sign the invoice's total carries on its clearing legs: a kundfordran
+  // is debited, a leverantörsskuld credited.
+  const side = ledger === 'receivables' ? 1 : -1;
   const entries: unknown[] = Array.isArray(raw['ledgerEntries']) ? raw['ledgerEntries'] : [];
   const legs = entries.map((entry) => {
     const leg = (entry ?? {}) as Record<string, unknown>;
     const account = String(leg['accountId'] ?? '').trim();
+    const clears = clearingLedger(account);
     return {
       account,
-      kind: isClearingAccount(account) ? 'clearing' as const
+      kind: clears === ledger ? 'clearing' as const
+        : clears !== null ? null
         : account === ORE_ROUNDING_ACCOUNT ? 'rounding' as const
         : kindOf(account),
       amount: typeof leg['amount'] === 'number' && Number.isFinite(leg['amount']) ? leg['amount'] : null,
@@ -220,7 +226,7 @@ function bookedSales(
   total: number,
   currency: string,
 ): { lines: SalesInvoiceLineDto[]; vat: number } | null {
-  const legs = plainVoucherLegs(raw, total, currency, 1, (account) =>
+  const legs = plainVoucherLegs(raw, total, currency, 'receivables', (account) =>
     SALE_VAT_RATE[bookingVatRole(account)] !== undefined ? 'vat' : isRevenueAccount(account) ? 'row' : null);
   if (!legs) return null;
   const vatLegs = legs.filter((leg) => leg.kind === 'vat');
@@ -310,7 +316,7 @@ function bookedPurchase(
   total: number,
   currency: string,
 ): { lines: SupplierInvoiceLineDto[]; vat: number } | null {
-  const legs = plainVoucherLegs(raw, total, currency, -1, (account) =>
+  const legs = plainVoucherLegs(raw, total, currency, 'payables', (account) =>
     isDeductedInputVat(account) ? 'vat' : isPurchaseAccount(account) ? 'row' : null);
   if (!legs) return null;
   const vat = sumLegs(legs, 'vat');

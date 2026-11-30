@@ -184,6 +184,8 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
     expect(nothing([leg('1510', 1250), leg('3010', -1000), leg('2610', -250), leg('4990', 600), leg('1460', -600)])).toEqual(none)
     // Punktskatt is not VAT.
     expect(nothing([leg('1510', 1350), leg('3010', -1000), leg('2610', -250), leg('2660', -100)], 1350)).toEqual(none)
+    // A kvittning against a leverantörsskuld: the kundfordran is not the invoice's total.
+    expect(nothing([leg('1510', 1450), leg('2440', -200), leg('3010', -1000), leg('2610', -250)])).toEqual(none)
   })
 
   it('reads a payload that states its VAT as before, without the voucher', () => {
@@ -333,6 +335,8 @@ describe('mapBLToSupplierInvoice: the rows of the invoice\'s own voucher (ledger
     expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('5420', 1250), leg('2645', 312.5), leg('2614', -312.5)])))).toEqual(none)
     // Vilande moms waits for a later event: the booking is not done.
     expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2648', 250), leg('6530', 1000)])))).toEqual(none)
+    // A kvittning against a kundfordran: the leverantörsskuld is not the invoice's total.
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1450), leg('1510', 200), leg('6530', 1000), leg('2641', 250)])))).toEqual(none)
     // The payment on the same ledger.
     expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000), leg('2440', 1250), leg('1930', -1250)])))).toEqual(none)
   })
