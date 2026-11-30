@@ -101,6 +101,14 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         details: { manually_booked_at: order.manually_booked_at },
       })
     }
+    // Hidden (Dölj): a person said the order is never booked. Visa igen
+    // undoes it.
+    if (order.hidden_at) {
+      return errorResponseFromCode('WEBSHOP_ORDER_HIDDEN', log, {
+        requestId,
+        details: { hidden_at: order.hidden_at },
+      })
+    }
     // Refund rows never convert (kreditfaktura is created from the invoice).
     if (order.row_type === 'refund') {
       return errorResponseFromCode('WEBSHOP_ORDER_REFUND_NOT_CONVERTIBLE', log, { requestId })
@@ -365,6 +373,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       .is('invoice_id', null)
       .is('journal_entry_id', null)
       .is('manually_booked_at', null)
+      .is('hidden_at', null)
       .select('id')
     if (linkError || !linked || linked.length === 0) {
       await supabase.from('invoice_items').delete().eq('invoice_id', invoice.id)

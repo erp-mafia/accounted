@@ -26,7 +26,6 @@ import { useKeyboardFit } from './visual-viewport'
 function SlideOver(props: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root modal={false} {...props} />
 }
-const SlideOverTrigger = DialogPrimitive.Trigger
 const SlideOverClose = DialogPrimitive.Close
 
 /** Holds #dash-shell inert while the panel is mounted (see useDashShellInert). */
@@ -199,7 +198,6 @@ function SlideOverFooter({
 
 export {
   SlideOver,
-  SlideOverTrigger,
   SlideOverClose,
   SlideOverContent,
   SlideOverHeader,

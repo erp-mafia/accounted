@@ -35,10 +35,10 @@ export interface KonteringEditorLabels {
 
 export type KonteringAmountField = 'debit_amount' | 'credit_amount'
 
-/** What a caller may add to an amount input: its keyboard and fill-in flow. */
+/** What a caller may add to an amount input: its keyboard and fill-in flow, and its placeholder. */
 export type KonteringAmountInputExtras = Pick<
   ComponentProps<typeof Input>,
-  'onKeyDown' | 'onFocus' | 'onDoubleClick' | 'title'
+  'onKeyDown' | 'onFocus' | 'onDoubleClick' | 'title' | 'placeholder'
 >
 
 /** A row a line generates (e.g. its momskod's moms rows): shown, never edited. */
@@ -294,6 +294,9 @@ export function KonteringLinesEditor({
       {lines.map((line, index) => (
         <div
           key={index}
+          // The row's account names the figure it books, for an underlag shown
+          // beside the editor (components/bookkeeping/BookingFigures.tsx).
+          data-kontering-account={line.account_number || undefined}
           className={cn(
             'grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-b pb-3 last:border-0 sm:items-start sm:border-0 sm:pb-0',
             columns,
@@ -353,6 +356,7 @@ export function KonteringLinesEditor({
 
       {totals && (
         <div
+          data-booking-figure="total"
           className={cn(
             'grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-1 pt-2 text-sm font-semibold tabular-nums sm:gap-2',
             columns,

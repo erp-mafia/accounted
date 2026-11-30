@@ -12,12 +12,21 @@ export function businessAccountOfLines(
   lines: ReadonlyArray<{ account: string; debit: number; credit: number }>,
   settlementLedgers: readonly string[] = [],
 ): string | null {
+  const accounts = businessAccountsOfLines(lines, settlementLedgers)
+  return accounts.length === 1 ? accounts[0] : null
+}
+
+/** Every business account of posted lines by the rule above, each once, sorted. */
+export function businessAccountsOfLines(
+  lines: ReadonlyArray<{ account: string }>,
+  settlementLedgers: readonly string[] = [],
+): string[] {
   const accounts = new Set(
     lines
       .map((l) => l.account)
       .filter((a) => !a.startsWith('19') && !isMomsAccount(a) && !settlementLedgers.includes(a)),
   )
-  return accounts.size === 1 ? [...accounts][0] : null
+  return [...accounts].sort()
 }
 
 /** Whether the lines carry a moms line at all, by the account rule above. */

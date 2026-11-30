@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getSuggestedTemplates, buildCounterpartySuggestion, matchedRuleProposals, rowProposal } from './category-suggestions'
+import { getSuggestedTemplates, buildCounterpartySuggestion, matchedRuleProposals } from './category-suggestions'
 import {
   bindTemplateToSettlementAccount,
   contradictsLearnedDirection,
@@ -464,9 +464,6 @@ export function contestCounterpart(
     return sawIt && read.account !== account ? { ...p, contested: true } : p
   })
 }
-
-/** The proposal a row wears and books from: the first that matched the row itself. */
-export { rowProposal }
 
 /**
  * The stored read as a check on the reverse-charge box (accounted#37). When

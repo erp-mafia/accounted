@@ -11,19 +11,10 @@
  * (a correction's two verifikat).
  */
 
-export const RECORDED_SUPABASE = '<supabase>'
-
 export interface RecordedEventLink {
   id: string
   role: string
   onFailure: string
-}
-
-/** One engine call as an engine-input fixture records it. */
-export function recordEngineCall(args: unknown[]): unknown[] {
-  const recorded = args.map((a, i) => (i === 0 ? RECORDED_SUPABASE : a === undefined ? '<undefined>' : a))
-  while (recorded.length > 0 && recorded[recorded.length - 1] === '<undefined>') recorded.pop()
-  return [recorded.length, ...recorded]
 }
 
 function linkOptions(call: unknown[]): Record<string, unknown> | null {

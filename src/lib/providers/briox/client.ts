@@ -4,7 +4,6 @@ import { withRetry } from '../retry';
 import { BRIOX_BASE_URL, BRIOX_RATE_LIMIT } from './config';
 import { isTimeoutError } from '@/lib/http/fetch-with-timeout';
 import { cleanProviderPayload } from '../provider-text';
-import { todayIsoStockholm } from '@/lib/dates/iso';
 
 // Per attempt, sized for one record. The migration worker passes its own for
 // whole register pages (MIGRATION_LIST_TIMEOUT_MS in provider-data-fetcher.ts).
@@ -209,15 +208,5 @@ export class BrioxClient {
     }>(accessToken, '/financialyear');
 
     return response.data?.financialyears ?? [];
-  }
-
-  async getCurrentFinancialYear(accessToken: string): Promise<string> {
-    const years = await this.listFinancialYears(accessToken);
-    if (years.length === 0) {
-      throw new BrioxApiError('No financial years found in Briox', 404);
-    }
-    const now = todayIsoStockholm();
-    const completed = years.filter((y) => y.todate < now);
-    return completed.length > 0 ? completed[completed.length - 1]!.id : years[0]!.id;
   }
 }

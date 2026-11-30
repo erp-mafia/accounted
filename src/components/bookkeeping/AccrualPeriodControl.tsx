@@ -79,6 +79,7 @@ export default function AccrualPeriodControl({
   onChange,
   targetAccount = null,
   onRemove,
+  onApplyToAll,
   idPrefix,
   entityType,
   invoiceDate,
@@ -102,6 +103,13 @@ export default function AccrualPeriodControl({
   /** The cost account a supplier invoice line books to: picks its 17xx suggestion. */
   targetAccount?: string | null
   onRemove: () => void
+  /**
+   * "Använd på alla rader": called with the value this panel shows, for the
+   * parent to copy to the invoice's other lines that can carry a
+   * periodisering (accrualCopyTargets). Missing hides the button, as when no
+   * other line can take it.
+   */
+  onApplyToAll?: (value: AccrualPanelValue) => void
   idPrefix: string
   /**
    * Picks the regelverk the materiality hint cites: K1 (BFNAR 2006:1) for
@@ -203,21 +211,37 @@ export default function AccrualPeriodControl({
   const edit = (patch: Partial<AccrualPanelValue>) =>
     onChange(accrualValueAfterEdit({ direction, targetAccount, invoiceDate }, value, patch))
 
+  // Only a complete period the panel does not flag is copied to other lines.
+  const canApplyToAll =
+    Boolean(value.start && value.end) && !previewInvalid && !accruedReachesInvoiceMonth
+
   return (
     <div className="rounded-lg p-3 space-y-3 bg-control shadow-raised">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted-foreground">
           {t('panel_title')}
         </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onRemove}
-          aria-label={t('remove_aria')}
-        >
-          <XMarkIcon className="h-3.5 w-3.5 text-muted-foreground" />
-        </Button>
+        <div className="flex items-center gap-1">
+          {onApplyToAll && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => onApplyToAll(value)}
+              disabled={!canApplyToAll}
+            >
+              {t('apply_to_all')}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onRemove}
+            aria-label={t('remove_aria')}
+          >
+            <XMarkIcon className="h-3.5 w-3.5 text-muted-foreground" />
+          </Button>
+        </div>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="space-y-1.5">

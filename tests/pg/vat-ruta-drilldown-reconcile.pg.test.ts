@@ -19,7 +19,6 @@
  * and not the other fails here rather than silently misreporting.
  */
 import { describe, it, expect, beforeAll } from 'vitest'
-import { randomUUID } from 'node:crypto'
 import { getPool } from './setup'
 import {
   insertAuthUser,

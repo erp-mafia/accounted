@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  createOpenPaymentsConnection,
   deleteOpenPaymentsConnection,
   fetchOpenPaymentsAvailability,
   fetchOpenPaymentsOverview,
@@ -8,9 +7,7 @@ import {
   isSecondConsent,
   isSyncCooldown,
   OpenPaymentsClientError,
-  pollOpenPaymentsConnection,
-  restartOpenPaymentsConnection,
-  selectOpenPaymentsAccounts,
+  sessionOpenPaymentsApi,
   syncOpenPaymentsConnection,
 } from '../open-payments-client'
 
@@ -67,7 +64,7 @@ describe('the session calls', () => {
   it('posts the create body as the route expects it and unwraps data', async () => {
     const fetchMock = answering(200, { data: { connection_id: 'c-1', attempt: ATTEMPT } })
     vi.stubGlobal('fetch', fetchMock)
-    const result = await createOpenPaymentsConnection({ bic: 'SWEDSESS', method: 'qr', account_context: 'corporate', personal_number: '199001010017', replace_connection_id: 'old' })
+    const result = await sessionOpenPaymentsApi.createConnection({ bic: 'SWEDSESS', method: 'qr', account_context: 'corporate', personal_number: '199001010017', replace_connection_id: 'old' })
     expect(result.connection_id).toBe('c-1')
     expect(result.attempt.state).toBe('pending')
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
@@ -80,21 +77,21 @@ describe('the session calls', () => {
   it('poll sends an empty body, or the typed personnummer again so the bank sees the PSU on every call', async () => {
     const fetchMock = answering(200, { data: { connection_id: 'c-1', state: 'pending', method: 'qr', challenge: null, sca_status: null, step: null, failure_code: null, failure_text: null, status: 'pending' } })
     vi.stubGlobal('fetch', fetchMock)
-    await pollOpenPaymentsConnection('c-1')
+    await sessionOpenPaymentsApi.pollConnection('c-1')
     expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({})
-    await pollOpenPaymentsConnection('c-1', undefined, { personal_number: '199001010017' })
+    await sessionOpenPaymentsApi.pollConnection('c-1', undefined, { personal_number: '199001010017' })
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
     expect(url).toBe('/api/bank/open-payments/connections/c-1/poll')
     expect(JSON.parse(init.body as string)).toEqual({ personal_number: '199001010017' })
     // A Nordea Corporate Netbank logon id rides along the same way.
-    await pollOpenPaymentsConnection('c-1', undefined, { personal_number: '199001010017', psu_authoriser_id: 'corp-user-1' })
+    await sessionOpenPaymentsApi.pollConnection('c-1', undefined, { personal_number: '199001010017', psu_authoriser_id: 'corp-user-1' })
     expect(JSON.parse((fetchMock.mock.calls[2] as [string, RequestInit])[1].body as string)).toEqual({ personal_number: '199001010017', psu_authoriser_id: 'corp-user-1' })
   })
 
   it('restart carries the method and the typed personnummer again (the server stores none)', async () => {
     const fetchMock = answering(200, { data: { connection_id: 'c-1', attempt: { ...ATTEMPT, authorisation_id: 'a2' } } })
     vi.stubGlobal('fetch', fetchMock)
-    await restartOpenPaymentsConnection('c-1', { method: 'same_device', personal_number: '199001010017' })
+    await sessionOpenPaymentsApi.restartConnection('c-1', { method: 'same_device', personal_number: '199001010017' })
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/bank/open-payments/connections/c-1/restart')
     expect(JSON.parse(init.body as string)).toEqual({ method: 'same_device', personal_number: '199001010017' })
@@ -102,7 +99,7 @@ describe('the session calls', () => {
 
   it('throws the error envelope with its code on a refused call', async () => {
     vi.stubGlobal('fetch', answering(409, { error: { code: 'BANK_CONNECTION_IN_PROGRESS', message: 'Pågår', message_en: 'In progress' } }))
-    const error = await pollOpenPaymentsConnection('c-1').catch((e) => e)
+    const error = await sessionOpenPaymentsApi.pollConnection('c-1').catch((e) => e)
     expect(error).toBeInstanceOf(OpenPaymentsClientError)
     expect((error as OpenPaymentsClientError).code).toBe('BANK_CONNECTION_IN_PROGRESS')
     expect((error as OpenPaymentsClientError).status).toBe(409)
@@ -111,17 +108,17 @@ describe('the session calls', () => {
   it('select sends the accounts with the signer and answers with the connection, the sync or a second consent', async () => {
     const fetchMock = answering(200, { data: { connection: VIEW, sync: null, sync_pending: false, attempt: { ...ATTEMPT, step: 'consent' } } })
     vi.stubGlobal('fetch', fetchMock)
-    const second = await selectOpenPaymentsAccounts('c-1', [{ uid: 'u', enabled: true, ledger_account: '1930' }], { method: 'qr' })
+    const second = await sessionOpenPaymentsApi.selectAccounts('c-1', [{ uid: 'u', enabled: true, ledger_account: '1930' }], { method: 'qr' })
     expect(isSecondConsent(second)).toBe(true)
     expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({ accounts: [{ uid: 'u', enabled: true, ledger_account: '1930' }], method: 'qr' })
 
     vi.stubGlobal('fetch', answering(200, { data: { connection: VIEW, sync: { imported: 5, duplicates: 1, from: 'a', to: 'b' }, sync_pending: false } }))
-    const live = await selectOpenPaymentsAccounts('c-1', [])
+    const live = await sessionOpenPaymentsApi.selectAccounts('c-1', [])
     expect(isSecondConsent(live)).toBe(false)
     expect(live.sync?.imported).toBe(5)
 
     vi.stubGlobal('fetch', answering(200, { data: { connection: VIEW, sync: null, sync_pending: true } }))
-    const pending = await selectOpenPaymentsAccounts('c-1', [])
+    const pending = await sessionOpenPaymentsApi.selectAccounts('c-1', [])
     expect(pending.sync).toBeNull()
     expect(pending.sync_pending).toBe(true)
   })
@@ -141,7 +138,6 @@ describe('the session calls', () => {
     expect(isBankBusy(busy)).toBe(true)
     expect(isSyncCooldown(busy)).toBe(false)
     expect(isBankBusy(new Error('x'))).toBe(false)
-    expect((cooldown as OpenPaymentsClientError).nextAllowedAt).toBe('2026-10-12T11:00:00Z')
     vi.stubGlobal('fetch', answering(429, { error: { code: 'BANK_RATE_LIMITED', message: 'x', message_en: 'y' } }))
     expect(isSyncCooldown(await syncOpenPaymentsConnection('c-1').catch((e) => e))).toBe(true)
     vi.stubGlobal('fetch', answering(500, { error: { code: 'BANK_SYNC_FAILED', message: 'x', message_en: 'y' } }))

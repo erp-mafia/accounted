@@ -98,7 +98,6 @@ export const DEDUCTION_TYPES = ['rot', 'rut', 'gron_teknik'] as const satisfies 
  * GRON_TEKNIK), so every HUS-file surface takes this narrower type.
  */
 export type HusDeductionType = Exclude<DeductionType, 'gron_teknik'>
-export const HUS_DEDUCTION_TYPES = ['rot', 'rut'] as const satisfies readonly HusDeductionType[]
 
 export function isDeductionType(value: unknown): value is DeductionType {
   return typeof value === 'string' && (DEDUCTION_TYPES as readonly string[]).includes(value)

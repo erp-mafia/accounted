@@ -4,8 +4,10 @@ import { manualVoucherBusinessEvent } from '@/lib/bookkeeping/ledger-business-ev
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { validateBody } from '@/lib/api/validate'
-import { CreateDashboardJournalEntrySchema } from '@/lib/api/schemas'
+import { validateBody, validateQuery } from '@/lib/api/validate'
+import { CreateDashboardJournalEntrySchema, JournalEntryListQuerySchema } from '@/lib/api/schemas'
+import { applyVoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
+import { readReversingVouchers } from '@/lib/bookkeeping/reversed-by'
 import {
   applyVerifikatSearch,
   readVerifikatQuerySearch,
@@ -31,8 +33,9 @@ import { setNoDocumentRequired } from '@/lib/bookkeeping/no-doc-required'
 import type { OperationContext } from '@/lib/operations/types'
 
 // Query params are hand-parsed with per-param clamping/regex validation (see
-// each param's comment) rather than a Zod schema; response shapes are legacy
-// `{ data, count }` / `{ error: string }` for the verifikat list UI.
+// each param's comment), except `who`, read with JournalEntryListQuerySchema;
+// response shapes are legacy `{ data, count }` / `{ error: string }` for the
+// verifikat list UI.
 export const GET = withRouteContext('bookkeeping.journal_entries.list', async (request, ctx) => {
   const { supabase, companyId, log } = ctx
 
@@ -107,6 +110,22 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // dialog's "Visa saknade underlag" toggle). Committed view only: the
   // predicate is posted-only, so it is meaningless for the drafts view.
   const missingUnderlag = searchParams.get('missing_underlag') === 'true' && status !== 'draft'
+  // The list's "who booked" quick filter (lib/bookkeeping/voucher-actor.ts):
+  // column filters on the direct query below. The two RPC views (the
+  // saknade-underlag set and the Belopp sort) take no such filter, so the
+  // combination is refused rather than answered unfiltered; the list
+  // never sends it (its latest choice wins).
+  const listQuery = validateQuery(request, JournalEntryListQuerySchema, { log, operation: 'bookkeeping.journal_entries.list' })
+  if (!listQuery.success) return listQuery.response
+  const who = listQuery.data.who ?? null
+  if (who && (missingUnderlag || sortKeys.some((k) => k.column === 'total'))) {
+    return errorResponseFromCode('VALIDATION_ERROR', log, {
+      requestId: ctx.requestId,
+      details: { field: 'who', conflicts_with: missingUnderlag ? 'missing_underlag' : 'sort_by' },
+      messageSv: 'Filtret på vem som bokförde går inte att kombinera med saknade underlag eller sortering på belopp.',
+      messageEn: 'The filter on who posted cannot be combined with missing documents or the amount sort.',
+    })
+  }
   // What the needle is besides text (lib/bookkeeping/verifikat-search.ts): a
   // voucher label, an account number (crm#1847), an amount or a
   // bokföringsdatum. The account and the amount look at the lines, through a
@@ -132,16 +151,39 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // /api/documents/counts per page. Best effort: when the count reads fail
   // the counts are left out and the list asks the counts route as before.
   const includeCounts = searchParams.get('include_counts') === 'true'
-  const listResponse = async (data: unknown[] | null, count: number | null) => {
-    if (!includeCounts || !data || data.length === 0) return NextResponse.json({ data, count })
+  // A reversed row names the verifikat that reversed it ("Omförd av A414"):
+  // `reversed_by`, keyed by the reversed row's id, read for the page's
+  // reversed rows only (none read when the page has none). Best effort: when
+  // the read fails the rows keep their plain marker.
+  const reversedByOf = async (rows: unknown[]) => {
     try {
-      const ids = (data as { id: string }[]).map((entry) => entry.id)
-      const { counts, invoice_references, no_doc_required } = await countUnderlagForJournalEntries(supabase, companyId, ids)
-      return NextResponse.json({ data, count, attachment_counts: counts, invoice_references, no_doc_required })
+      const reversedBy = await readReversingVouchers(
+        supabase,
+        companyId,
+        rows as { id: string; status?: string | null; reversed_by_id?: string | null }[],
+      )
+      return Object.keys(reversedBy).length > 0 ? { reversed_by: reversedBy } : {}
+    } catch (err) {
+      log.warn('reversing verifikat for the verifikat list failed', err)
+      return {}
+    }
+  }
+  const countsOf = async (rows: unknown[]) => {
+    if (!includeCounts) return {}
+    try {
+      const ids = (rows as { id: string }[]).map((entry) => entry.id)
+      const { counts, invoice_references, no_doc_required, first_document } = await countUnderlagForJournalEntries(supabase, companyId, ids)
+      // first_document: what each row's paperclip previews on hover.
+      return { attachment_counts: counts, invoice_references, no_doc_required, first_document }
     } catch (err) {
       log.warn('underlag counts for the verifikat list failed', err)
-      return NextResponse.json({ data, count })
+      return {}
     }
+  }
+  const listResponse = async (data: unknown[] | null, count: number | null) => {
+    if (!data || data.length === 0) return NextResponse.json({ data, count })
+    const [reversedBy, counts] = await Promise.all([reversedByOf(data), countsOf(data)])
+    return NextResponse.json({ data, count, ...reversedBy, ...counts })
   }
   // The rows of a page an RPC resolved to ids, read under the caller's RLS
   // and put back in the page's order (the .in() read has none). In id chunks:
@@ -220,7 +262,8 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // period; the strict count is the BFL-compliant view of that year.
   // hide_reversed takes the direct path too: the RPC has no such filter, and,
   // as with search, the hidden-pairs view stays strict to the selected year.
-  if (periodId && includeRelated && (sortKeys.length === 0 || soloDateKey) && !search && !hideReversed) {
+  // The who filter takes the direct path as well, strict to the year like a search.
+  if (periodId && includeRelated && (sortKeys.length === 0 || soloDateKey) && !search && !hideReversed && !who) {
     const { data, error } = await supabase.rpc('list_fiscal_period_entries_with_related', {
       p_company_id: companyId,
       p_period_id: periodId,
@@ -365,6 +408,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
 
   if (search && needle) {
     query = applyVerifikatSearch(query, search, needle)
+  }
+
+  if (who) {
+    query = applyVoucherWhoFilter(query, who)
   }
 
   // Collapse correction groups (voucher-sort / search path): fold the reversed

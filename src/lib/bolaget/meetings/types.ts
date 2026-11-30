@@ -174,9 +174,3 @@ export interface DecisionRecord {
   created_at: string
   updated_at: string
 }
-
-export const MEETING_COLUMNS =
-  'id, kind, organ, sequence_number, meeting_date, meeting_time, place, is_digital, chair_party_id, secretary_party_id, adjuster_party_ids, kallelse_date, kallelse_method, fiscal_period_id, voting_list, attendees, notes, status, held_at, signed_at, signature_names, minutes_document_id, signed_document_id, signing_request_id, created_at, updated_at'
-
-export const DECISION_COLUMNS =
-  'id, meeting_id, item_number, kind, title, text, payload, outcome, votes_for, votes_against, votes_abstained, reservations, created_at, updated_at'

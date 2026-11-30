@@ -56,13 +56,6 @@ export function isMaskedPersonalNumber(value: unknown): boolean {
 export const PERSONAL_NUMBER_INPUT_RE = /^(?:(?:\d{6}|\d{8})[-+]?\d{4}|\*{8}-(?:\d{4}|\?{4}))$/
 
 /**
- * The plaintext half alone: the four accepted written forms of a personnummer
- * (YYMMDD-XXXX, YYMMDD+XXXX, YYYYMMDD-XXXX, or the 10/12 digits). What a create
- * path accepts.
- */
-export const PERSONAL_NUMBER_PLAINTEXT_RE = /^(?:\d{6}|\d{8})[-+]?\d{4}$/
-
-/**
  * Display a personal identity number without exposing birth date or full ID.
  *
  * Already-masked input is returned unchanged: the API masks on read, so a

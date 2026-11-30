@@ -38,9 +38,6 @@ import { maskPayeeAccount } from '@/lib/payments/bank-account'
 import { maskIban } from './supplier-payment-batches'
 import { defineOperation, type OperationContext } from './types'
 
-/** The Betalningar page: where a person approves and signs with BankID. */
-export { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
-
 const ORDER_ID = z
   .string()
   .uuid()
