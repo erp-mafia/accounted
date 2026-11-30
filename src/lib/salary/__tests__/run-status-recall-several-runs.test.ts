@@ -81,6 +81,38 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     expect(findCalls('agi_declarations', 'update')).toEqual([[{ salary_run_ids: [] }]])
   })
 
+  it("keeps the month's declaration when the run holding it is recalled after the month's other run", async () => {
+    const { supabase, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: APPROVED }, // the run holding the declaration
+      // Left covering no run by the other run's recall, or by this run's own
+      // recall that cleared it and then stopped before the status moved.
+      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: [] }] },
+      { data: [{ id: 'agi-1' }] }, // still covering no run
+      { data: { id: 'run-c', status: 'review' } }, // the status flip
+    ])
+
+    const result = await unapproveSalaryRun(context(supabase), 'run-c')
+
+    // Its tax payment tracking stays with the month.
+    expect(result).toMatchObject({ ok: true, data: { deletedAgiDeclarationId: null } })
+    expect(findCall('agi_declarations', 'delete')).toBeUndefined()
+    expect(findCalls('agi_declarations', 'update')).toEqual([[{ salary_run_ids: [] }]])
+  })
+
+  it('previews that recall without deleting the declaration', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: APPROVED },
+      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: [] }] },
+      { count: 0 }, // payslips already sent
+    ])
+
+    const result = await unapproveSalaryRun(context(supabase), 'run-c', { dryRun: true })
+
+    expect(result).toMatchObject({ ok: true, dryRun: true, preview: { would_delete_agi_declaration_id: null } })
+  })
+
   it('does not recall the run when the declaration moved on before the clear', async () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([

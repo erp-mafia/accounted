@@ -193,11 +193,15 @@ export async function unapproveSalaryRun(
   // pay, so it is neither paid nor answered as filed until the month is
   // generated again (agi-payable-declaration.ts, decideMonthAgiWrite). A
   // correction run's month declaration too: kept, as above, and left
-  // covering no run like any other run's.
+  // covering no run like any other run's. One already left covering no run
+  // stays too: the month's other run was recalled first, or this run's own
+  // recall cleared it and then stopped before the status moved.
   const monthCovered = unfiledAgi
     ? (unfiledAgi.salary_run_ids ?? (unfiledAgi.salary_run_id ? [unfiledAgi.salary_run_id] : []))
     : []
-  const keepMonthDeclaration = severalRuns && monthCovered.some((id) => id !== salaryRunId)
+  const listedRuns = unfiledAgi?.salary_run_ids
+  const coversNoRun = Array.isArray(listedRuns) && listedRuns.length === 0
+  const keepMonthDeclaration = severalRuns && (coversNoRun || monthCovered.some((id) => id !== salaryRunId))
 
   if (options.dryRun) {
     // Payslips already emailed are not recalled by this; the approver should

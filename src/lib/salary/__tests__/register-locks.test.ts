@@ -1328,5 +1328,20 @@ describe('planRegisterUpsert: several runs in one month', () => {
         details: { reason: 'not_paid_then', period_salary_run: { salary_run_id: 'run-oct-monthly-c1' } },
       })
     })
+
+    it("is a late day of the month's other run when that run paid the employee after a correction left them off", async () => {
+      // The correction took the employee off the monthly run, and October's
+      // other run paid their monthly salary instead.
+      const CORRECTED_MONTHLY = { ...OCTOBER_MONTHLY, status: 'corrected' }
+      const MONTHLY_CORRECTION = { ...OCTOBER_MONTHLY, id: 'run-oct-monthly-c1', corrects_run_id: 'run-oct-monthly' }
+      mock.enqueue({ data: [OCTOBER_HOURLY, CORRECTED_MONTHLY, MONTHLY_CORRECTION, BOOKED_NOVEMBER, DRAFT_DECEMBER] })
+      mock.enqueue({
+        data: [{ salary_run_id: 'run-oct-monthly' }, { salary_run_id: 'run-oct-hourly' }, { salary_run_id: 'run-dec' }],
+      })
+      mock.enqueue({ data: [] })
+      mock.enqueue(payslips(['run-dec'], ['run-oct-hourly']))
+      const carried = await upsert(['2026-10-19'], { absenceType: 'vab', carriedToRunId: 'run-dec' })
+      expect(carriedTo(carried)).toEqual({ '2026-10-19': 'run-dec' })
+    })
   })
 })

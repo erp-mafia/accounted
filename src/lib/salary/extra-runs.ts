@@ -21,6 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addMonthsIso, previousMonthEndIso } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { readOtherRunsPaidInPeriod } from '@/lib/deadlines/agi-period-runs'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { agiReportingPeriod, formatAgiPeriodDashed } from './agi/reporting-period'
@@ -101,29 +102,30 @@ export async function findRosterClashes(
   employeeIds: readonly string[],
 ): Promise<{ ok: true; clashes: RosterClash[] } | { ok: false; error: unknown }> {
   if (siblings.length === 0 || employeeIds.length === 0) return { ok: true, clashes: [] }
-  // Every page: a truncated answer would read as no clash.
-  let data: Array<{ employee_id: string; salary_run_id: string }>
-  try {
-    data = await fetchAllRows<{ employee_id: string; salary_run_id: string }>(({ from, to }) =>
+  // The employees in slices (readInSlices): a whole roster in one .in() list
+  // passes a gateway's URL limit. Every page of each slice: a truncated
+  // answer would read as no clash, and a failed slice is an error.
+  const read = await readInSlices<{ employee_id: string; salary_run_id: string }>(employeeIds, async (slice) => ({
+    data: await fetchAllRows<{ employee_id: string; salary_run_id: string }>(({ from, to }) =>
       supabase
         .from('salary_run_employees')
         .select('employee_id, salary_run_id')
         .eq('company_id', companyId)
         .in('salary_run_id', siblings.map((run) => run.id))
-        .in('employee_id', [...employeeIds])
+        .in('employee_id', slice)
         .order('employee_id', { ascending: true })
         .order('salary_run_id', { ascending: true })
         .range(from, to) as unknown as PromiseLike<{
         data: Array<{ employee_id: string; salary_run_id: string }> | null
         error: { message: string } | null
       }>,
-    )
-  } catch (error) {
-    return { ok: false, error }
-  }
+    ),
+    error: null,
+  }))
+  if (read.error) return { ok: false, error: read.error }
   const byId = new Map(siblings.map((run) => [run.id, run]))
   const clashes: RosterClash[] = []
-  for (const row of data) {
+  for (const row of read.data) {
     const run = byId.get(row.salary_run_id)
     if (run) clashes.push({ employee_id: row.employee_id, run })
   }

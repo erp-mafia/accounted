@@ -551,8 +551,10 @@ function newDayWindowRun(
  * `employeeRuns` (several runs in one month, extra-runs.ts): the runs with the
  * employee on them. The runs of one pay month pay separate groups, so the
  * employee's own run decides, with the versions of its correction chain: its
- * last version, also when that correction left the employee off. Without a
- * run of the month that has the employee, every run of the month, as before.
+ * last version, also when that correction left the employee off. When the
+ * month's other run paid the employee after such a correction, that run's
+ * chain is theirs. Without a run of the month that has the employee, every
+ * run of the month, as before.
  */
 function gapPeriodRun(
   runs: CompanyRun[],
@@ -565,11 +567,20 @@ function gapPeriodRun(
   const month = Number(date.slice(5, 7))
   const monthRuns = settled.filter((run) => run.period_year === year && run.period_month === month)
   if (monthRuns.length === 0) return null
-  const ownChains = new Set(
+  const latestVersion = (versions: CompanyRun[]) =>
+    versions.reduce((latest, run) => (chainDepth(runs, run) > chainDepth(runs, latest) ? run : latest))
+  const employeeChains = new Set(
     monthRuns.filter((run) => employeeRuns?.has(run.id)).map((run) => chainRootId(runs, run)),
   )
+  // On two chains of the month (a correction left the employee off one run,
+  // and the month's other run paid them since): the chain whose last version
+  // still has the employee is theirs.
+  const stillPaying = [...employeeChains].filter((root) =>
+    employeeRuns?.has(latestVersion(monthRuns.filter((run) => chainRootId(runs, run) === root)).id),
+  )
+  const ownChains = employeeChains.size > 1 && stillPaying.length > 0 ? new Set(stillPaying) : employeeChains
   const paid = ownChains.size > 0 ? monthRuns.filter((run) => ownChains.has(chainRootId(runs, run))) : monthRuns
-  const periodRun = paid.reduce((latest, run) => (chainDepth(runs, run) > chainDepth(runs, latest) ? run : latest))
+  const periodRun = latestVersion(paid)
   if (windowOf(periodRun).end >= date) return null
   const holds = (run: CompanyRun) => {
     const window = windowOf(run)
