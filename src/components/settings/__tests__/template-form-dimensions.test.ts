@@ -13,6 +13,8 @@ const company = vi.hoisted(() => ({ settings: { dimensions_enabled: true } }))
 
 vi.mock('@/lib/reference-data/hooks', () => ({
   useCompanySettings: () => company,
+  // The chart names a line without text by its account (templateLineLabel).
+  useAccounts: () => ({ accounts: [] }),
   // An empty registry: the pickers fall back to the seeded pair, 1 and 6.
   useDimensions: () => ({ dimensions: [] }),
 }))

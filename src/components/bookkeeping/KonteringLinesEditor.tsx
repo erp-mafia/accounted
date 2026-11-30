@@ -35,10 +35,10 @@ export interface KonteringEditorLabels {
 
 export type KonteringAmountField = 'debit_amount' | 'credit_amount'
 
-/** What a caller may add to an amount input: its keyboard and fill-in flow. */
+/** What a caller may add to an amount input: its keyboard and fill-in flow, and its placeholder. */
 export type KonteringAmountInputExtras = Pick<
   ComponentProps<typeof Input>,
-  'onKeyDown' | 'onFocus' | 'onDoubleClick' | 'title'
+  'onKeyDown' | 'onFocus' | 'onDoubleClick' | 'title' | 'placeholder'
 >
 
 /** A row a line generates (e.g. its momskod's moms rows): shown, never edited. */

@@ -10529,6 +10529,13 @@ const BULK_BOOK: Record<string, StructuredErrorEntry> = {
     message_sv: 'Den valda bokföringsmallen kunde inte hittas.',
     message_en: 'The selected booking template could not be found.',
   },
+  BULK_BOOK_TEMPLATE_PER_LINE: {
+    httpStatus: 400,
+    message_sv:
+      'Mallen fylls i med belopp per rad och kan inte delas upp på flera transaktioner. Bokför med en mall som delar upp totalbeloppet, eller med egna rader.',
+    message_en:
+      'This template takes an amount on each line and cannot be split across several transactions. Book with a template that splits the total, or with your own lines.',
+  },
   BULK_BOOK_VOUCHER_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Verifikationen kunde inte hittas.',

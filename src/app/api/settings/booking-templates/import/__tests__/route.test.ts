@@ -91,6 +91,31 @@ describe('POST /api/settings/booking-templates/import', () => {
     expect(inserted[0][0]).toMatchObject({ company_id: 'company-1', team_id: null, name: 'Hyra', lines, is_system: false })
   })
 
+  it('imports a file from before templates had a mode as ratio templates, and keeps a per-line one', async () => {
+    const { supabase, inserted } = createInsertingSupabase()
+    auth(supabase)
+    const perLine = [
+      { account: '1910', side: 'debit', type: 'settlement' },
+      { account: '3001', label: '', side: 'credit', type: 'business' },
+    ]
+    const { status } = await parseJsonResponse(
+      await POST(
+        importRequest({
+          version: 1,
+          templates: [
+            { name: 'Hyra', lines },
+            { name: 'Dagskassa', amount_mode: 'per_line', lines: perLine },
+          ],
+        }),
+        emptyParams,
+      ),
+    )
+    expect(status).toBe(201)
+    expect(inserted[0][0]).toMatchObject({ name: 'Hyra', amount_mode: 'ratio' })
+    expect(inserted[0][1]).toMatchObject({ name: 'Dagskassa', amount_mode: 'per_line' })
+    expect((inserted[0][1].lines as Array<{ label: string }>).map((l) => l.label)).toEqual(['', ''])
+  })
+
   it("leaves the exporting company's dimension codes out of the imported lines", async () => {
     const { supabase, inserted } = createInsertingSupabase()
     auth(supabase)

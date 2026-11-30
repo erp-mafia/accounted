@@ -4963,7 +4963,7 @@
     "toast_import_done": "Import klar",
     "toast_import_count": "{count} mall(ar) importerade.",
     "toast_invalid_file": "Ogiltig fil",
-    "toast_fill_all_fields": "Fyll i alla fält",
+    "toast_fill_all_fields": "Ange ett namn och ett konto på varje rad",
     "toast_create_failed": "Kunde inte skapa mall",
     "toast_created": "Mall skapad",
     "export": "Exportera",
@@ -5001,7 +5001,7 @@
     "lines_label": "Rader",
     "line_types_help": "Radtypen styr hur beloppet fördelas, inte vilket konto som bokförs. Betalning är raden där pengarna faktiskt rör sig (t.ex. 1930 Företagskonto) och får hela beloppet. Kostnad/Intäkt är det som köpet eller försäljningen avser (t.ex. 5410 eller 3011). Moms räknas ut automatiskt ur totalbeloppet. För att mallen ska kunna väljas direkt på en banktransaktion krävs exakt en kostnads-/intäktsrad och en betalningsrad på motsatt sida.",
     "account_placeholder": "Konto",
-    "description_short_placeholder": "Beskrivning",
+    "description_short_placeholder": "Text (valfritt)",
     "debit_label": "Debet",
     "credit_label": "Kredit",
     "add_line": "Lägg till rad",
@@ -5025,7 +5025,10 @@
     "copy_name_suffix": "{name} (anpassad)",
     "save_button": "Spara",
     "toast_updated": "Mallen sparades",
-    "duplicate_name_warning": "Det finns redan en mall med det här namnet."
+    "duplicate_name_warning": "Det finns redan en mall med det här namnet.",
+    "per_line_label": "Fyll i belopp per rad",
+    "per_line_help": "Varje rad får ett eget belopp när mallen används, i stället för ett totalbelopp som delas upp. Rader utan belopp bokförs inte. Passar till exempel dagskassan från kassaregistret.",
+    "per_line_meta": "Belopp per rad"
   },
   "settings_counterparty_templates": {
     "title": "Bokföringsmallar",
@@ -11259,6 +11262,7 @@
     "tpl_not_balancing_diff": "Balanserar inte, differens {amount}",
     "tpl_line_incomplete": "En rad saknar konto eller har ett ogiltigt belopp",
     "tpl_lines_hint": "Ändra konton och belopp innan du bokför, mallen ändras inte. Dubbelklicka på ett belopp så fylls skillnaden i.",
+    "tpl_lines_hint_per_line": "Fyll i beloppen rad för rad. Rader utan belopp bokförs inte, och verifikatet kan bokföras när debet och kredit är lika.",
     "tpl_fill_balance_tooltip": "Dubbelklicka för att fylla i beloppet som får verifikatet att balansera",
     "tpl_reset_lines": "Återställ mallens rader",
     "tpl_book": "Bokför",

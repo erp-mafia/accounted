@@ -2828,9 +2828,18 @@ export type BookingTemplateCategory =
   | 'financial'
   | 'other'
 
+/**
+ * How a booking template's amounts are given when it is used: 'ratio' splits
+ * one total by the lines' shares (every template made before migration
+ * 20261130037000), 'per_line' takes an amount typed on each line and has no
+ * total.
+ */
+export type BookingTemplateAmountMode = 'ratio' | 'per_line'
+
 // Booking template library line
 export interface BookingTemplateLibraryLine {
   account: string
+  /** The line's text; empty books and shows the account's name (templateLineLabel). */
   label: string
   side: 'debit' | 'credit'
   type: 'business' | 'vat' | 'settlement'
@@ -2851,6 +2860,8 @@ export interface BookingTemplateLibrary {
   category: BookingTemplateCategory
   entity_type: 'all' | EntityType
   lines: BookingTemplateLibraryLine[]
+  /** Absent on a row read before the column existed, which is 'ratio'. */
+  amount_mode?: BookingTemplateAmountMode
   is_system: boolean
   is_active: boolean
   created_at: string
