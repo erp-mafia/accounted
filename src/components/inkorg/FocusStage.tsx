@@ -19,6 +19,7 @@ import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { shortDate, shortDateTime } from '@/lib/inkorg/dates'
 import { bookedOnAccount, focusDecision, type DecisionQuestion, type InkorgStartable } from '@/lib/inkorg/decision'
 import { doorOf, itemHeadline, mailSenderOf, type InkorgItem } from '@/lib/inkorg/items'
+import type { SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -46,6 +47,8 @@ interface ItemDetail {
   bank_match?: BankMatch | null
   /** The supplier card the reading matched, whose accounts the document's are checked against. */
   matched_supplier_id?: string | null
+  /** The posted verifikat the same file sits on already, or null. */
+  same_file_on_entry?: SameFileOnEntry | null
 }
 
 type DetailState = { key: string; detail: ItemDetail | null; readingFailed: boolean }
@@ -184,7 +187,14 @@ export function FocusStage({
   // A document nobody read gets "Läs igen" only where the server would read it (retry-extraction needs ai).
   const canRead = useCapability(CAPABILITY.ai)
   // Until the detail lands, the match the list read carried: the question does not change under the person.
-  const decision = focusDecision(item, { bankMatch: detail ? (detail.bank_match ?? null) : (item.bank_match ?? null), startable, companion, canRead })
+  // The same file on a verifikat is known from the detail only: until it lands the item asks as the list read it.
+  const decision = focusDecision(item, {
+    bankMatch: detail ? (detail.bank_match ?? null) : (item.bank_match ?? null),
+    startable,
+    companion,
+    canRead,
+    sameFileOnEntry: detail?.same_file_on_entry ?? null,
+  })
   const suggestion = useSuggestion(item.id, item.matched_transaction_id, decision.question === 'book_purchase')
   // What one click books, read after the detail (whose read checks the bank first), and again for each answer.
   const [answers, setAnswers] = useState<{ itemId: string; category: number; seller: SellerRegion | null }>({ itemId: item.id, category: 0, seller: null })

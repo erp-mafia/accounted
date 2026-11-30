@@ -616,6 +616,25 @@ describe('guardCounterLegs', () => {
     const result = await guardCounterLegs(supabase as never, 'company-1', mapping('1937', '1935'), '1935', 'ca-sek')
     expect(result.refusedLedger).toBeNull()
     expect(result.mappingResult.debit_account).toBe('1937')
+    // The GBP pocket's line is booked in kronor: the door says so.
+    expect(result.currencyLegs).toEqual([{ account_number: '1937', currency: 'GBP' }])
+  })
+
+  it('names no currency leg for a transfer between two SEK accounts, or with no 19xx counter leg', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        row({ id: 'ca-1930', ledger_account: '1930', iban: 'SE1112223334445556667778' }),
+        row({ id: 'ca-savings', ledger_account: '1931', iban: 'SE9998887776665554443332' }),
+      ],
+    })
+    enqueue({ data: [{ id: 'conn-live', status: 'active' }] })
+    const transfer = await guardCounterLegs(supabase as never, 'company-1', mapping('1931', '1930'), '1930', 'ca-1930')
+    expect(transfer.refusedLedger).toBeNull()
+    expect(transfer.currencyLegs).toEqual([])
+
+    const plain = await guardCounterLegs(createQueuedMockSupabase().supabase as never, 'company-1', mapping('5010', '1930'), '1930', 'ca-1930')
+    expect(plain.currencyLegs).toEqual([])
   })
 
   it('refuses a revoked-held twin of a live row', async () => {

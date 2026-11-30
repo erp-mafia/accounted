@@ -210,6 +210,9 @@ export const SCOPE_DOORS: Readonly<Record<ApiKeyScope, DoorSpec | null>> = Objec
   // The liquidity forecast's rows: planning data no verifikat reads, written
   // directly over v1 and MCP, never staged (decision 2026-10-28).
   'forecast:write': BOOK_HOUSE,
+  // The accounting firm's recurring tasks for a client: its planning, never
+  // bookkeeping, written directly over v1 and MCP (#4166).
+  'tasks:write': BOOK_HOUSE,
 })
 
 export function isApiKeyScope(value: string | null | undefined): value is ApiKeyScope {
@@ -263,6 +266,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'dimension-rules.create': BOOK_RECORD,
   'dimension-rules.update': BOOK_RECORD,
   'dimension-rules.delete': BOOK_RECORD,
+  // A learned booking rule, as the session routes /api/rules and
+  // /api/settings/counterparty-templates classify it.
+  'counterparty-templates.rename': BOOK_RECORD,
+  'counterparty-templates.update': BOOK_RECORD,
   // Budgets (accounted#134): planning data beside the books, never a
   // verifikat, so a register write; staged at low risk over MCP. Their reads
   // (budgets.list, budgets.get, reports.budget-vs-actual) keep the
@@ -301,8 +308,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'employees.worked-days.delete': PAYROLL_RECORD,
   // Filings and moms.
   'agi-filings.mark': TAX,
-  // A tick on a reminder changes no books, like the dashboard's /api/deadlines.
+  // A tick on a reminder, or its removal, changes no books, like the
+  // dashboard's /api/deadlines.
   'deadlines.complete': BOOK_HOUSE,
+  'deadlines.delete': BOOK_HOUSE,
   'vat-filings.mark': TAX,
   'vat-filings.unmark': TAX,
   'vat-check-reviews.mark': TAX_RECORD,
@@ -633,6 +642,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // The 18.7 model choice (K3 18.3A): requireAdmin today.
     'PATCH /api/company/accounting-policies': SETTINGS,
     '/api/company/members': MEMBERS,
+    // The owner answers a byrå's ask to take the company in; the handler checks the owner.
+    '/api/company/team-transfer': MEMBERS,
     'PATCH /api/onboarding/state': SETTINGS,
     'PUT /api/settings': SETTINGS,
     '/api/settings/registered-office': SETTINGS,

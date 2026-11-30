@@ -11,6 +11,7 @@ import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
 import type { CustomIssuanceLine } from '@/lib/invoices/issuance-custom-lines'
 import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
+import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
@@ -93,14 +94,16 @@ export function emailRefusal(invoice: Pick<Invoice, 'document_type'>): IssueRefu
 }
 
 /**
- * A draft with no moms_ruta that is not a momsfri sale: an imported draft, as
- * every write path stamps one. A momsfri sale is the one sale with no ruta to
- * state, a seller outside the VAT register and no VAT on the row:
+ * A draft with no moms_ruta that is not a sale with no ruta to state: an
+ * imported draft, as every write path stamps one. Two sales have none. A
+ * momsfri sale: a seller outside the VAT register and no VAT on the row;
  * deriveInvoiceVatHeader writes null for it, and recreating it writes null
- * again. The treatment alone does not say that: `exempt` also comes from an
- * imported 0 % line, which the mapper cannot tell from reverse charge or
- * export, and from a seller leaving the register with a VAT-bearing draft
- * open. PATCH with items re-derives the header, so those have a way out.
+ * again. And an outside_scope row without VAT (a räntefaktura): not a supply
+ * made in Sweden, so no ruta whoever sells. The treatment alone does not say
+ * the first: `exempt` also comes from an imported 0 % line, which the mapper
+ * cannot tell from reverse charge or export, and from a seller leaving the
+ * register with a VAT-bearing draft open. PATCH with items re-derives the
+ * header, so those have a way out.
  *
  * v1 mark-sent and v1 send refuse it. No other door reads the column (nor do
  * the books or the declaration, which follow the accounts), so it is not part
@@ -111,10 +114,10 @@ export function lacksMomsRuta(
   settings: Pick<CompanySettings, 'vat_registered'>,
 ): boolean {
   if (invoice.moms_ruta) return false
-  const momsfriSale = settings.vat_registered === false
-    && invoice.vat_treatment === 'exempt'
-    && Number(invoice.vat_amount) === 0
-  return !momsfriSale
+  const noVat = Number(invoice.vat_amount) === 0
+  const momsfriSale = settings.vat_registered === false && invoice.vat_treatment === 'exempt' && noVat
+  const outsideScope = invoice.vat_treatment === 'outside_scope' && noVat
+  return !momsfriSale && !outsideScope
 }
 
 export type IssueAndBookResult =
@@ -158,13 +161,15 @@ export interface IssueAndBookOptions {
   customLines?: CustomIssuanceLine[] | null
   /**
    * The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): the invoice
-   * is paid when it is issued, to this 19xx account on the fakturadatum.
+   * is paid when it is issued, to this account on the fakturadatum.
    * The issue books no registration verifikat; the payment books the one
    * cash verifikat, in either accounting method. issueAndBookInvoice refuses
-   * it (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED, paidAtIssueBlockReason) before
-   * anything changes; the account is a 19xx one (MarkInvoiceSentPaidAtIssueSchema,
-   * checked where the request is parsed). The dashboard and v1 mark-sent and
-   * the MCP mark_invoice_sent approval all pass it here.
+   * it before anything changes: a document that cannot be issued paid
+   * (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED, paidAtIssueBlockReason) and an
+   * account outside 19xx, 1686 and the company's store payment-method
+   * accounts (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED,
+   * paidAtIssueAccountRefusal). The dashboard and v1 mark-sent and the MCP
+   * mark_invoice_sent approval all pass it here.
    */
   paidAtIssue?: { settlementAccountNumber: string } | null
 }
@@ -528,7 +533,10 @@ async function settleAtIssue(
           bookingError: settled.error,
         }
       case 'UPDATE_FAILED':
+      // Refusals of caller-supplied rows: the kontantfaktura passes none, so
+      // these are not reached; fail closed if they ever are.
       case 'INVOICE_PAID_LINES_UNBALANCED':
+      case 'INVOICE_PAID_ORE_LEFT':
         log.error('kontantfaktura: settlement at issue failed', settled.code === 'UPDATE_FAILED' ? settled.error as Error : undefined)
         return { ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' }
       case 'SALE_FIRST_REFUSED':
@@ -612,6 +620,12 @@ export async function issueAndBookInvoice(
     const reason = paidAtIssueBlockReason(invoice, { customLines: opts.customLines })
     if (reason) {
       return { ok: false, errorCode: 'INVOICE_PAID_AT_ISSUE_NOT_ALLOWED', details: { reason } }
+    }
+    // The account it is paid to (crm#2324): 19xx, 1686 or a store's
+    // payment-method account, never anything else.
+    const accountRefusal = await paidAtIssueAccountRefusal(supabase, companyId, opts.paidAtIssue.settlementAccountNumber)
+    if (accountRefusal) {
+      return { ok: false, errorCode: 'INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED', details: accountRefusal }
     }
   }
 

@@ -90,6 +90,28 @@ interface AttachOutcome {
   file_name: string
   ok: boolean
   message?: string
+  /** Refused on purpose: the file is already underlag on another verifikat, and the message names it. */
+  elsewhere?: boolean
+}
+
+/** The attach route's refusal of a file whose bytes are already underlag on another verifikat. */
+export function isHeldElsewhereRefusal(body: unknown): boolean {
+  return (body as { error?: { code?: unknown } } | null)?.error?.code === 'UNDERLAG_ALREADY_ELSEWHERE'
+}
+
+/**
+ * The result counts. A file already underlag elsewhere is not a failure: it
+ * stays where it is, by design, so it is counted apart and the run does not
+ * read as broken.
+ */
+export function attachSummary(outcomes: readonly Pick<AttachOutcome, 'ok' | 'elsewhere'>[]): {
+  linked: number
+  elsewhere: number
+  failed: number
+} {
+  const linked = outcomes.filter((o) => o.ok).length
+  const elsewhere = outcomes.filter((o) => !o.ok && o.elsewhere).length
+  return { linked, elsewhere, failed: outcomes.length - linked - elsewhere }
 }
 
 /** Statuses whose single resolved target is safe to pre-select. */
@@ -191,6 +213,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     () => rows.filter((row) => row.selected && row.targetId),
     [rows],
   )
+  const summary = useMemo(() => attachSummary(outcomes), [outcomes])
 
   /**
    * Resolve filenames server-side. Only names travel: the bytes stay here.
@@ -393,6 +416,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               file_name: row.file_name,
               ok: false,
               message: getErrorMessage(data, { statusCode: res.status }),
+              elsewhere: isHeldElsewhereRefusal(data),
             }
           } else {
             outcome = { file_name: row.file_name, ok: true }
@@ -413,13 +437,13 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     setOutcomes(results)
     setStep('result')
 
-    const failed = results.filter((r) => !r.ok).length
+    const { linked, elsewhere, failed } = attachSummary(results)
     toast({
       title: t('underlag_done_title'),
-      description: t('underlag_done_body', {
-        linked: results.length - failed,
-        failed,
-      }),
+      description: [
+        t('underlag_done_body', { linked, failed }),
+        ...(elsewhere > 0 ? [t('underlag_done_elsewhere', { count: elsewhere })] : []),
+      ].join(' '),
       variant: failed > 0 ? 'destructive' : 'default',
     })
   }, [confirm, plan, planPeriod, selectedRows, t, toast])
@@ -647,11 +671,13 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         <Card>
           <CardContent className="space-y-6">
             <p className="text-sm">
-              {t('underlag_done_body', {
-                linked: outcomes.filter((o) => o.ok).length,
-                failed: outcomes.filter((o) => !o.ok).length,
-              })}
+              {t('underlag_done_body', { linked: summary.linked, failed: summary.failed })}
             </p>
+            {summary.elsewhere > 0 && (
+              <p className="text-sm text-muted-foreground">
+                {t('underlag_done_elsewhere', { count: summary.elsewhere })}
+              </p>
+            )}
 
             {outcomes.some((o) => !o.ok) ? (
               <div className="-mx-2 overflow-x-auto">

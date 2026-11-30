@@ -59,6 +59,13 @@ export interface OperationContext {
    * undefined on every other door.
    */
   door?: 'mcp'
+  /**
+   * The API key a v1 request came with (ApiV1Context.apiKeyId), set by the v1
+   * door only: for an operation that charges a per-key budget the MCP door
+   * charges by the same key (the register lookup's daily cap), so one key
+   * has one cap whichever door it calls.
+   */
+  apiKeyId?: string
 }
 
 /** A non-blocking note about a write that went through, in both languages. */
@@ -160,7 +167,8 @@ export interface OperationMcpBinding {
    * endpoint, instead of staging: the tool replays `idempotency_key`
    * (withRetryKey) and answers the operation's output. Only for a scope in
    * DIRECT_WRITE_SCOPES (lib/auth/scope-catalog.ts), today forecast:write
-   * (the liquidity forecast's rows, decision 2026-10-28); exclusive with
+   * (the liquidity forecast's rows, decision 2026-10-28) and tasks:write (the
+   * accounting firm's recurring tasks, #4166); exclusive with
    * `stage`. operation-contract.test.ts holds both.
    */
   direct?: true

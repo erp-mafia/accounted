@@ -32,7 +32,12 @@
  *     already (./pairs.ts pairWithBookedHalves) is added to that booking's
  *     verifikat as one more underlag (POST /api/inkorg/items/:id/companion),
  *     never booked or paid again; open_booked_entry links to that verifikat
- *     when its period is locked and nothing can be added.
+ *     when its period is locked and nothing can be added;
+ *   - the same file is the underlag of a posted verifikat already (./same-file.ts,
+ *     read with the item's detail): uploaded once to the Inkorg and once onto
+ *     the verifikat, the purchase is booked. Taking the copy out of the Inkorg
+ *     is the first answer and open_booked_entry the second; nothing is removed
+ *     by itself, and the verifikat editor stays reachable under them.
  *
  * What the company has switched off decides too (lib/modules/package-doors.ts:
  * an off or winding-down package refuses its start doors), so no answer is
@@ -70,8 +75,9 @@ import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { normalizeDate } from '@/lib/documents/extract/fields'
 import { roundOre } from '@/lib/money'
-import { isUnderlagDivergent, itemStage } from '@/lib/documents/inbox-item-state'
+import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
+import type { SameFileOnEntry } from './same-file'
 
 export type DecisionAction =
   | 'accept_bank_match'
@@ -111,6 +117,7 @@ export type DecisionQuestion =
   | 'booked'
   | 'supplier_invoice_done'
   | 'already_booked_with'
+  | 'same_file_booked'
 
 export type DecisionEvidence =
   | { kind: 'reading' }
@@ -144,6 +151,12 @@ export type DecisionEvidence =
       locked: boolean
     }
   | {
+      /** The same file (its exact bytes) is the underlag of this posted verifikat. */
+      kind: 'same_file_on'
+      voucher: string
+      journalEntryId: string
+    }
+  | {
       kind: 'bank_match'
       transactionId: string
       date: string
@@ -169,6 +182,18 @@ export interface FocusDecision {
 }
 
 export const MAX_DECISION_ACTIONS = 3
+
+/**
+ * Whether taking the item out of the Inkorg from this question can be undone
+ * from Senast borttagna, so the confirm and the toast promise it: as
+ * removalCanBePutBack says, except for the same file booked on a verifikat.
+ * That copy sits beside a booked twin, and putting it back refuses one
+ * (lib/operations/inbox-restore.ts, hasQueuedOrBookedTwin), so its removal
+ * promises nothing.
+ */
+export function removalPutsBack(item: InkorgItem, decision: Pick<FocusDecision, 'evidence'>): boolean {
+  return decision.evidence?.kind !== 'same_file_on' && removalCanBePutBack(item)
+}
 
 /** What the company can start, as far as the Inkorg's answers go. */
 export interface InkorgStartable {
@@ -272,6 +297,8 @@ export function focusDecision(
     canRead?: boolean
     /** The Stockholm calendar day (yyyy-MM-dd) a due date is judged against; today when left out. */
     today?: string
+    /** The posted verifikat the same file sits on already (./same-file.ts), from the item's detail read. */
+    sameFileOnEntry?: SameFileOnEntry | null
   } = {},
 ): FocusDecision {
   const stage = itemStage(item)
@@ -310,6 +337,22 @@ export function focusDecision(
   // another way, or drops the row.
   if (stage === 'error' && !item.document_id) {
     return { question: 'no_file', evidence: { kind: 'no_file' }, actions: ['not_underlag'], quietActions: [], editorEscape: false }
+  }
+
+  // The same file is booked already: uploaded once here and once straight onto
+  // the verifikat. Whatever it reads as, the purchase is on that verifikat, so
+  // the copy here goes (the archive keeps it) or the person looks at the
+  // verifikat; the editor stays one link away. A row matched to a bank
+  // transaction answers as linked: unmatching it comes first.
+  if (context.sameFileOnEntry && item.document_id && stage !== 'linked') {
+    const { voucher, journal_entry_id: journalEntryId } = context.sameFileOnEntry
+    return {
+      question: 'same_file_booked',
+      evidence: { kind: 'same_file_on', voucher, journalEntryId },
+      actions: ['not_underlag', 'open_booked_entry'],
+      quietActions: [],
+      editorEscape: true,
+    }
   }
 
   if (stage === 'error') {

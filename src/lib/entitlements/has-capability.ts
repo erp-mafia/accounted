@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { CAPABILITY, PAID_CAPABILITIES, isConnectorCapability, type CapabilityKey } from './keys'
+import { grantCoverage, isLiveGrant } from './grant-coverage'
 import { hasOwnCredentialsFor } from './own-credentials'
 import {
   computeMultiUserState,
@@ -757,17 +758,17 @@ export async function getCompanyEntitlements(
     ) {
       latestTrialExpiry = row.expires_at
     }
-    const active = row.expires_at === null || new Date(row.expires_at).getTime() > now
-    if (!active) continue
+    if (!isLiveGrant(row, now)) continue
     entitled.add(row.capability_key)
     if (row.source === 'connector') hasActiveConnectorGrant = true
     // A multi_user grant alone is a seat, not the paid product: it entitles
     // the capability above but never marks the company as paid or covered.
-    if (row.source === 'trial' || row.capability_key === CAPABILITY.multi_user) continue
+    const covers = grantCoverage(row)
+    if (covers === 'trial' || covers === 'seat') continue
     hasActiveNonTrialGrant = true
-    if (row.source === 'stripe') {
+    if (covers === 'subscription') {
       hasActiveStripeGrant = true
-    } else if (row.team_id) {
+    } else if (covers === 'team') {
       hasActiveTeamGrant = true
     } else {
       hasActiveAgreementGrant = true

@@ -24,6 +24,8 @@ interface ConfirmationDialogProps {
   /** The one attention sentence above the buttons; a node when it carries a link. */
   warningText?: ReactNode
   confirmLabel?: string
+  /** The confirm button's label while submitting, e.g. a progress count. */
+  submittingLabel?: string
   extraActions?: ReactNode
   children: ReactNode
   // When true, initial focus lands on the confirm button so Enter fires the
@@ -47,6 +49,7 @@ export function ConfirmationDialog({
   // Callers that commit a voucher directly pass their own warningText.
   warningText,
   confirmLabel = 'Bekräfta & skapa',
+  submittingLabel,
   extraActions,
   children,
   autoFocusConfirm,
@@ -105,7 +108,7 @@ export function ConfirmationDialog({
               disabled={confirmDisabled}
               loading={isSubmitting}
             >
-              {isSubmitting ? 'Skapar...' : confirmLabel}
+              {isSubmitting ? (submittingLabel ?? 'Skapar...') : confirmLabel}
             </Button>
           </div>
         </div>

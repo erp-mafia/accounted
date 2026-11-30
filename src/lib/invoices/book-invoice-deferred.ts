@@ -6,6 +6,7 @@ import {
   createSchedulesForCustomerInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
+import { deliveredInvoiceDocument } from '@/lib/core/documents/delivered-invoice-document'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import type { Logger } from '@/lib/logger'
 import type { Customer, EntityType, Invoice, InvoiceItem } from '@/types'
@@ -129,20 +130,23 @@ export async function bookInvoiceDeferred(opts: {
 
   // The send flow archived the exact delivered PDF before this deferred
   // journal entry existed. Attach the newest successful delivery snapshot now.
-  const { data: deliveryDocumentId, error: deliveryDocumentError } = await supabase.rpc(
-    'latest_sent_invoice_delivery_document',
-    { p_company_id: companyId, p_invoice_id: id },
-  )
+  const delivered = await deliveredInvoiceDocument(supabase, companyId, id, userId)
+  const deliveryDocumentId = delivered.ok ? delivered.documentId : null
 
-  if (deliveryDocumentError) {
-    log.error('failed to find delivered invoice PDF for deferred booking', deliveryDocumentError, {
+  if (!delivered.ok) {
+    // The last reader's refusal; when the service reader was asked, the
+    // session's (expected on the service role) rides along.
+    log.error('failed to find delivered invoice PDF for deferred booking', delivered.error, {
       invoiceId: id,
+      ...(delivered.sessionError
+        ? { sessionReadCode: delivered.sessionError.code, sessionReadError: delivered.sessionError.message }
+        : {}),
     })
     warnings.push({
       code: 'PDF_LINK_FAILED',
       message: 'Fakturan bokfördes, men den arkiverade PDF-filen kunde inte kopplas till verifikationen.',
     })
-  } else if (typeof deliveryDocumentId === 'string') {
+  } else if (deliveryDocumentId) {
     try {
       await linkToJournalEntry(
         supabase,

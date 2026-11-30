@@ -140,9 +140,10 @@ function readNavWidth(): number {
 }
 
 /**
- * Reactive nav column width: a change to #dash-shell's inline widths fires
- * no resize event, so observe the style attribute instead of forcing a
- * computed-style read on every render.
+ * Reactive nav column width: a change to the inline widths on #dash-shell,
+ * or on the document (a hidden sidebar sets --side-w to 0 there,
+ * use-nav-side-hidden.ts), fires no resize event, so observe both style
+ * attributes instead of forcing a computed-style read on every render.
  */
 function useNavWidth(): number {
   const [w, setW] = useState(readNavWidth)
@@ -153,6 +154,7 @@ function useNavWidth(): number {
     update()
     const mo = new MutationObserver(update)
     mo.observe(shell, { attributes: true, attributeFilter: ['style'] })
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     // The sidebar is wider from a 1440px window up (globals.css), so a resize can move it too.
     window.addEventListener('resize', update)
     return () => {

@@ -56,6 +56,22 @@ vi.mock('@/lib/invoices/customer-match-expected-lines', () => ({
   customerMatchExpectedLines: vi.fn(async () => null),
 }))
 
+// The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts, tested
+// there) reads the filing record at staging: stubbed, so the queued reads stay
+// the tool's own. So is the auto-match's own question (no date in a filed
+// period), which stages payment rows only for a proposal dated in one.
+vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
+const filedDates = vi.hoisted(() => ({ dates: new Set<string>() }))
+vi.mock('@/lib/vat/filed-period-for-date', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/vat/filed-period-for-date')>()),
+  filedVatPeriodsOfDates: async (_s: unknown, _c: unknown, dates: readonly string[]) =>
+    new Map(
+      dates
+        .filter((date) => filedDates.dates.has(date))
+        .map((date) => [date, { tax_period: '2026-Q3', period_start: '2026-07-01', period_end: '2026-09-30', filed_on: '2026-11-11' }]),
+    ),
+}))
+
 import { tools } from '../server'
 
 const match = tools.find((t) => t.name === 'gnubok_match_transaction_to_invoice')!
@@ -126,6 +142,7 @@ function tablesTouched(supabase: { from: unknown }) {
 beforeEach(() => {
   vi.clearAllMocks()
   mockDetectCandidate.mockResolvedValue(null)
+  filedDates.dates = new Set()
 })
 
 describe('gnubok_match_transaction_to_invoice: overpayment guard at stage time', () => {
@@ -383,5 +400,68 @@ describe('gnubok_auto_match_period: the same guard when staging proposals', () =
       transaction_id: 't-exact',
       invoice_id: 'i-exact',
     })
+  })
+
+  const found = (invoice: unknown) => ({
+    matches: [{ invoice, confidence: 0.95, matchReason: 'OCR' }],
+    unconvertedFxCount: 0,
+    unconvertedFxInvoices: [],
+  })
+  const run = (supabase: unknown) =>
+    autoMatch.execute(
+      { date_from: '2026-09-01', date_to: '2026-10-31', dry_run: false },
+      'company-1',
+      'user-1',
+      supabase as never,
+      { type: 'api_key' } as never,
+    ) as Promise<{ staged_count: number; stage_failures: unknown[] }>
+  const previewOf = (insert: unknown[]) => (insert[0] as { preview_data: Record<string, unknown> }).preview_data
+
+  it('stages the payment rows only for a proposal dated in a filed momsperiod, its invoice\'s rows read once', async () => {
+    const { customerMatchExpectedLines } = await import('@/lib/invoices/customer-match-expected-lines')
+    const rows = [{ account_number: '1930', description: 'Bank', debit: 812.4, credit: 0 }]
+    vi.mocked(customerMatchExpectedLines).mockResolvedValue({ expected_lines: rows, expected_lines_balanced: true })
+    filedDates.dates = new Set(['2026-09-27'])
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        { ...txRow(812.40), id: 't-filed', date: '2026-09-27', reference: null, journal_entry_id: null },
+        { ...txRow(812.40), id: 't-open', date: '2026-10-02', reference: null, journal_entry_id: null },
+      ],
+      error: null,
+    })
+    enqueue({ data: [{ id: 'i-filed', items: [{ id: 'it-1', vat_rate: 0.25 }] }], error: null }) // the filed proposal's invoice rows
+    enqueue({ data: { id: 'op-auto-1' }, error: null }) // pending_operations insert for t-filed
+    enqueue({ data: { id: 'op-auto-2' }, error: null }) // pending_operations insert for t-open
+    mockMatchInvoiceCandidates
+      .mockReturnValueOnce(found({ ...invoiceRow(), id: 'i-filed' }))
+      .mockReturnValueOnce(found({ ...invoiceRow(), id: 'i-open' }))
+
+    const result = await run(supabase)
+
+    expect(result.staged_count).toBe(2)
+    expect(findCalls('invoices', 'in')).toEqual([['id', ['i-filed']]])
+    expect(customerMatchExpectedLines).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(customerMatchExpectedLines).mock.calls[0][2]).toMatchObject({ id: 'i-filed', items: [{ id: 'it-1', vat_rate: 0.25 }] })
+    const inserts = findCalls('pending_operations', 'insert')
+    expect(previewOf(inserts[0])).toMatchObject({ transaction_date: '2026-09-27', expected_lines: rows })
+    expect(previewOf(inserts[1])).toMatchObject({ transaction_date: '2026-10-02' })
+    expect(previewOf(inserts[1])).not.toHaveProperty('expected_lines')
+  })
+
+  it('a failed read of the invoices\' rows stages no payment rows and stops no proposal', async () => {
+    const { customerMatchExpectedLines } = await import('@/lib/invoices/customer-match-expected-lines')
+    filedDates.dates = new Set(['2026-09-27'])
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...txRow(812.40), id: 't-filed', date: '2026-09-27', reference: null, journal_entry_id: null }], error: null })
+    enqueue({ data: null, error: { message: 'connection reset' } }) // the invoice rows
+    enqueue({ data: { id: 'op-auto-1' }, error: null }) // pending_operations insert
+    mockMatchInvoiceCandidates.mockReturnValueOnce(found({ ...invoiceRow(), id: 'i-filed' }))
+
+    const result = await run(supabase)
+
+    expect(result.staged_count).toBe(1)
+    expect(customerMatchExpectedLines).not.toHaveBeenCalled()
+    expect(previewOf(findCalls('pending_operations', 'insert')[0])).not.toHaveProperty('expected_lines')
   })
 })

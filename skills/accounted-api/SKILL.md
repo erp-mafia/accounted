@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 477 endpoints.
+  pagination, scopes), and all 486 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,10 +225,10 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 477 operations. Paths are shown without
+API version `2026-05-12`, 486 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
-### Core (24)
+### Core (25)
 
 Full detail: [references/core.md](references/core.md)
 
@@ -237,10 +237,11 @@ GET /api-key : Show what the calling API key may do: mode, scopes and company ac
 GET /companies : List companies the API key can access [scope:companies:read risk:low idempotent]
 POST /companies : Create a company and set it up for bookkeeping [scope:companies:write risk:medium dry-run]
 GET /companies/{companyId}/capabilities : Which building blocks this company can use, and why not [scope:companies:read risk:low idempotent]
+POST /companies/{companyId}/company-lookup : Look up a Swedish company in the public register by organisationsnummer [scope:companies:read risk:low idempotent]
 GET /companies/{companyId}/packages : List the company packages with their status and what keeps a switched-off one winding down [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/packages/{packageId}/disable : Stage switching a package off, for an owner or admin to approve [scope:companies:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/packages/{packageId}/enable : Stage switching a package on, for an owner or admin to approve [scope:companies:write risk:low idempotent dry-run reversible]
-POST /companies/{companyId}/peppol/access-request : Ask the operators to switch on Peppol for the company (sending, optionally receiving) [scope:companies:write risk:medium idempotent dry-run]
+POST /companies/{companyId}/peppol/access-request : Switch on Peppol for the company (sending, and receiving when chosen); needs a paid plan [scope:companies:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/peppol/registration : Read the company's Peppol receiving status: access grant, eligibility and registration [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/peppol/registration : Register the company as a Peppol participant so it can receive e-invoices [scope:companies:write risk:high idempotent dry-run]
 GET /companies/{companyId}/service-accounts : List the company's service accounts [scope:service_accounts:manage risk:low idempotent]
@@ -424,7 +425,7 @@ POST /companies/{companyId}/customers/merge : Merge duplicate customers into one
 POST /companies/{companyId}/customers/merges/{mergeId}/undo : Undo a customer merge [scope:customers:write risk:medium idempotent dry-run reversible]
 ```
 
-### Suppliers (AP) (50)
+### Suppliers (AP) (51)
 
 Full detail: [references/suppliers.md](references/suppliers.md)
 
@@ -457,6 +458,7 @@ POST /companies/{companyId}/supplier-invoices/{id}/approve : Approve a registere
 GET /companies/{companyId}/supplier-invoices/{id}/attestations : Where the attest of one supplier invoice stands: who attested, who is left, every decision [scope:suppliers:read risk:low idempotent]
 POST /companies/{companyId}/supplier-invoices/{id}/bank-entered : Mark a supplier invoice as entered in the internet bank ("inlagd i banken"), or clear the mark [scope:suppliers:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/{id}/book : Book a registered supplier invoice that was registered without a verifikat (the deferred Bokför step) [scope:suppliers:write risk:high idempotent dry-run]
+POST /companies/{companyId}/supplier-invoices/{id}/change-supplier : Move an unpaid, unattested supplier invoice to another supplier, correcting the registration verifikat's text inline [scope:suppliers:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/{id}/credit : Issue a credit note for a supplier invoice [scope:suppliers:write risk:high idempotent dry-run]
 PATCH /companies/{companyId}/supplier-invoices/{id}/items/{itemId} : Move one supplier-invoice line to another account, correcting the registration verifikat inline [scope:suppliers:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/{id}/mark-paid : Record a payment against a supplier invoice [scope:suppliers:write risk:medium idempotent dry-run]
@@ -481,7 +483,7 @@ DELETE /companies/{companyId}/suppliers/{id} : Archive a supplier (soft-delete) 
 POST /companies/{companyId}/suppliers/bulk-create : Create up to 50 suppliers in one call (partial-success) [scope:suppliers:write risk:low idempotent dry-run reversible]
 ```
 
-### Documents (24)
+### Documents (26)
 
 Full detail: [references/documents.md](references/documents.md)
 
@@ -492,6 +494,8 @@ GET /companies/{companyId}/documents/{id} : Read one document's metadata and wha
 DELETE /companies/{companyId}/documents/{id} : Delete a document that no verifikat or registered record holds [scope:documents:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/documents/{id}/download : Get a time-limited signed download URL for a document [scope:documents:read risk:low idempotent]
 POST /companies/{companyId}/documents/{id}/link : Link a document to a journal entry [scope:documents:write risk:medium idempotent dry-run]
+PUT /companies/{companyId}/documents/{id}/type : Set what an archived document is (its type in Dokument) [scope:documents:write risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/documents/search : Search the archive: document text and file names, and where the company brain runs, agreements and facts [scope:documents:read risk:low idempotent]
 GET /companies/{companyId}/inbox-items : List invoice-inbox items (Underlag) with a summary of what was read from each [scope:documents:read risk:low idempotent]
 POST /companies/{companyId}/inbox-items : Deliver a supplier invoice or receipt into the Inkorg for a person to book [scope:documents:write risk:low idempotent]
 GET /companies/{companyId}/inbox-items/{id} : Read one inbox item with its full reading and e-mail text [scope:documents:read risk:low idempotent]
@@ -707,7 +711,7 @@ POST /companies/{companyId}/salary-runs/{id}/payment-file : Generate the bank pa
 GET /companies/{companyId}/salary-runs/{id}/payment-files : List the archived bank payment files of a salary run [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary-runs/{id}/payslips/{employeeId}/pdf : Download one employee's payslip as PDF [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary-runs/{id}/revert : Send a salary run in review back to draft so it can be edited [scope:payroll:write risk:low idempotent dry-run reversible]
-POST /companies/{companyId}/salary-runs/{id}/send-payslips : Email the employees on an approved salary run a secure link to their payslip [scope:payroll:write risk:medium idempotent dry-run]
+POST /companies/{companyId}/salary-runs/{id}/send-payslips : Send the employees on an approved salary run their payslip: a secure email link, or the PDF to their Kivra or Billo mailbox [scope:payroll:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/salary-runs/{id}/unapprove : Recall the approval of a salary run (approved back to review) [scope:payroll:write risk:medium idempotent dry-run reversible]
 ```
 
@@ -829,6 +833,18 @@ Full detail: [references/portfolio.md](references/portfolio.md)
 
 ```text
 GET /portfolio/overview : Cross-company overview: unbooked, inbox and next deadline per company the key can reach [scope:companies:read risk:low idempotent]
+```
+
+### Firm tasks (5)
+
+Full detail: [references/byra-tasks.md](references/byra-tasks.md)
+
+```text
+GET /byra/tasks : The accounting firm's recurring tasks of one week, across the clients the key reaches [scope:companies:read risk:low idempotent]
+POST /companies/{companyId}/byra-tasks : Create a recurring task of the accounting firm for this client company [scope:tasks:write risk:low idempotent dry-run reversible]
+PATCH /companies/{companyId}/byra-tasks/{id} : Change a recurring task's title, note, owner or schedule [scope:tasks:write risk:low idempotent dry-run reversible]
+DELETE /companies/{companyId}/byra-tasks/{id} : Remove a recurring task: it no longer falls due from today [scope:tasks:write risk:low idempotent dry-run]
+POST /companies/{companyId}/byra-tasks/{id}/complete : Tick the task of one day done, or take the tick back [scope:tasks:write risk:low idempotent dry-run reversible]
 ```
 
 ## Gotchas (Swedish accounting domain)

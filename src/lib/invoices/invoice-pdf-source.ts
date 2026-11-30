@@ -172,6 +172,13 @@ export function findArchivedInvoiceDelivery<T extends InvoicePdfDelivery>(
 }
 
 /**
+ * The archived file a verifikat takes (the deferred Bokför step, a linked
+ * payment): the newest one emailed, which a later manual mark does not hide.
+ * Its home is the kernel, beside the reader that applies it.
+ */
+export { latestSentDeliveryDocumentId } from '@/lib/core/documents/delivered-invoice-document'
+
+/**
  * Decide which file the download button may fetch.
  *
  * `deliveries` is the list as returned by `/api/invoices/[id]/deliveries`,

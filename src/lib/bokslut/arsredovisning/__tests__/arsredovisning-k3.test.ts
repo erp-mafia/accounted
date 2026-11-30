@@ -9,6 +9,7 @@
  * Mocks the three report generators (income statement, balance sheet, trial
  * balance, kassaflöde) so the test can plant deterministic inputs.
  */
+import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@/lib/reports/income-statement', () => ({
@@ -58,6 +59,7 @@ import multiYearSnapshot from './arsredovisning-k3-multiyear-snapshot.json'
 interface ChainableMock {
   from: ReturnType<typeof vi.fn>
   rpc: ReturnType<typeof vi.fn>
+  storage: { from: () => { download: (path: string) => Promise<unknown> } }
 }
 
 function makeSupabase(opts: {
@@ -84,8 +86,28 @@ function makeSupabase(opts: {
   equityEntries?: unknown[]
   /** The year's own row in fiscal_period_frameworks; absent means none (company default). */
   yearFramework?: { framework: 'k2' | 'k3'; source?: string; change_reason?: string | null }
+  /** sie_imports rows in place for the years asked about (balance-file-year.ts); none unless planted. */
+  sieImports?: unknown[]
+  /** The archived SIE files by storage path. */
+  sieFiles?: Record<string, string>
 }): ChainableMock {
   const from = vi.fn((table: string) => {
+    if (table === 'sie_imports') {
+      // whereSieImportInPlace(select().eq(company_id)).in(fiscal_period_id)
+      const query = {
+        select: () => query,
+        eq: () => query,
+        or: () => query,
+        in: (_column: string, ids: string[]) =>
+          Promise.resolve({
+            data: ((opts.sieImports ?? []) as Array<{ fiscal_period_id: string }>).filter((row) =>
+              ids.includes(row.fiscal_period_id),
+            ),
+            error: null,
+          }),
+      }
+      return query
+    }
     if (table === 'fiscal_period_frameworks' && opts.yearFramework) {
       return {
         select: () => ({
@@ -255,7 +277,15 @@ function makeSupabase(opts: {
         }
       : { data: null, error: { message: `unexpected rpc ${name}` } },
   )
-  return { from, rpc }
+  const storage = {
+    from: () => ({
+      download: async (path: string) =>
+        opts.sieFiles?.[path] !== undefined
+          ? { data: new Blob([opts.sieFiles[path]]), error: null }
+          : { data: null, error: { message: 'not found' } },
+    }),
+  }
+  return { from, rpc, storage }
 }
 
 const mockedIncomeStatement = vi.mocked(generateIncomeStatement)
@@ -581,7 +611,7 @@ describe('buildArsredovisningData: K3', () => {
     expect(uppskjuten!.body).toMatch(/Ingående saldo \(1370\): 10\s000 kr/)
     expect(uppskjuten!.body).toMatch(/Årets förändring: 30\s900 kr/)
     expect(uppskjuten!.body).toMatch(/Utgående saldo \(1370\): 40\s900 kr/)
-    expect(uppskjuten!.body).toMatch(/\(8940\): -30\s900 kr/)
+    expect(uppskjuten!.body).toMatch(/\(8940\): \u221230\s900 kr/)
     expect(uppskjuten!.body).not.toContain('2240')
     const principles = data.noter.find((n) => n.title.startsWith('Redovisnings'))!
     expect(principles.body).toContain('Uppskjuten skattefordran redovisas på konto 1370.')
@@ -932,10 +962,10 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
       // names (k2-fixed-asset-note.ts); K3 per register category.
       const k2 = framework === 'k2'
       expect(note?.body).toContain(k2 ? 'Byggnader och mark' : 'Mark')
-      expect(note?.body).toMatch(k2 ? /Ingående nedskrivningar: -100\s000 kr/ : /Ingående ackumulerade nedskrivningar: -100\s000 kr/)
-      expect(note?.body).toMatch(/Årets nedskrivningar: -50\s000 kr/)
+      expect(note?.body).toMatch(k2 ? /Ingående nedskrivningar: \u2212100\s000 kr/ : /Ingående ackumulerade nedskrivningar: \u2212100\s000 kr/)
+      expect(note?.body).toMatch(/Årets nedskrivningar: \u221250\s000 kr/)
       expect(note?.body).toMatch(k2 ? /Återförda nedskrivningar: 20\s000 kr/ : /Årets återförda nedskrivningar: 20\s000 kr/)
-      expect(note?.body).toMatch(k2 ? /Utgående nedskrivningar: -130\s000 kr/ : /Utgående ackumulerade nedskrivningar: -130\s000 kr/)
+      expect(note?.body).toMatch(k2 ? /Utgående nedskrivningar: \u2212130\s000 kr/ : /Utgående ackumulerade nedskrivningar: \u2212130\s000 kr/)
       expect(note?.body).toMatch(k2 ? /Redovisat värde: 770\s000 kr/ : /Utgående redovisat värde: 770\s000 kr/)
       expect(data.errors).toBeUndefined()
       expect(data.warnings.find((w) => w.startsWith('Anläggningsnoten'))).toBeUndefined()
@@ -1077,7 +1107,7 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
     const unbooked = await buildWith([ledgerRow('1130', 900_000)])
     expect(unbooked.errors).toEqual([
       expect.stringMatching(/^Anläggningsnoten för Byggnader och mark: omräkningsdifferensen i anskaffningsvärdena är angiven till 20\s000 kr, men postens anskaffningskonton har under året ändrats med 0 kr/),
-      expect.stringMatching(/^Anläggningsnoten för Byggnader och mark: omräkningsdifferensen i avskrivningarna är angiven till -20\s000 kr/),
+      expect.stringMatching(/^Anläggningsnoten för Byggnader och mark: omräkningsdifferensen i avskrivningarna är angiven till \u221220\s000 kr/),
     ])
     // Booked on the anskaffningskonto and on an account of accumulated avskrivningar, the same rows stand.
     const booked = await buildWith([
@@ -1088,7 +1118,7 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
     expect(booked.warnings.find((w) => w.startsWith('Anläggningsnoten'))).toBeUndefined()
     const body = booked.noter.find((n) => n.title === 'Anläggningstillgångar')?.body ?? ''
     expect(body).toMatch(/Utgående anskaffningsvärden: 920\s000 kr/)
-    expect(body).toMatch(/Utgående avskrivningar: -20\s000 kr/)
+    expect(body).toMatch(/Utgående avskrivningar: \u221220\s000 kr/)
     expect(body).toMatch(/Redovisat värde: 900\s000 kr/)
   })
 
@@ -1265,6 +1295,118 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
   })
 })
 
+// An opening amount dated inside the year (in-year-opening.ts): the part the
+// books took in during the year is årets avskrivningar (ÅRL 5 kap. 8 §
+// första stycket 4), and the note opens with what the books closed the year
+// before with (2 kap. 4 § första stycket 7).
+describe('buildArsredovisningData: an opening amount dated inside the year', () => {
+  const PERIODS = [{ id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }]
+  // 60 000 kr over 60 months from 2023-01-01, taken over with 30 000 kr
+  // depreciated per 2025-06-30: the books opened 2025 with 24 000 on 1229 and
+  // the previous system booked 6 000 more before July.
+  const machine = {
+    id: 'a1',
+    name: 'Maskin',
+    category: 'equipment',
+    acquisition_date: '2023-01-01',
+    acquisition_cost: 60_000,
+    salvage_value: 0,
+    useful_life_months: 60,
+    depreciation_method: 'linear',
+    bas_asset_account: '1220',
+    bas_accumulated_account: '1229',
+    bas_expense_account: '7832',
+    disposed_at: null,
+    k3_components: null,
+    components: [],
+    value_adjustments: [],
+    opening_accumulated_depreciation: 30_000,
+    opening_depreciation_date: '2025-06-30',
+  }
+  const ledgerRow = (account: string, opening: number, debit = 0, credit = 0) => {
+    const closing = opening + debit - credit
+    return {
+      account_number: account,
+      account_name: account,
+      account_class: 1,
+      opening_debit: Math.max(opening, 0),
+      opening_credit: Math.max(-opening, 0),
+      period_debit: debit,
+      period_credit: credit,
+      closing_debit: Math.max(closing, 0),
+      closing_credit: Math.max(-closing, 0),
+    }
+  }
+  /** 1229 credited `booked` in the year: 12 049 is the previous system's 6 000 and the plan's 6 049 from July. */
+  function plant(booked: number) {
+    mockFetchAllRows.mockResolvedValue(PERIODS)
+    mockedListAssets.mockResolvedValue([machine] as never)
+    mockedTrialBalance.mockResolvedValue({
+      rows: [ledgerRow('1220', 60_000), ledgerRow('1229', -24_000, 0, booked)],
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    } as never)
+  }
+  const noteWarnings = (warnings: string[]) => warnings.filter((warning) => warning.startsWith('Anläggningsnot'))
+
+  for (const framework of ['k2', 'k3'] as const) {
+    const opening = framework === 'k2' ? 'Ingående avskrivningar' : 'Ingående ackumulerade avskrivningar'
+
+    it(`${framework.toUpperCase()}: opens at the books and shows the whole year's avskrivningar`, async () => {
+      plant(12_049)
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(makeSupabase({ accountingFramework: framework }), 'co1', 'fp1')
+      const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+      expect(note?.body).toMatch(new RegExp(`${opening}: \\u221224\\s000 kr`))
+      expect(note?.body).toMatch(/Årets avskrivningar: −12\s049 kr/)
+      expect(noteWarnings(data.warnings)).toEqual([])
+    })
+
+    it(`${framework.toUpperCase()}: keeps the register's figures, with a warning, when the year's end does not agree with the books`, async () => {
+      // The year is not booked to its end: 1229 holds only the first half.
+      plant(6_000)
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(makeSupabase({ accountingFramework: framework }), 'co1', 'fp1')
+      const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+      expect(note?.body).toMatch(new RegExp(`${opening}: \\u221230\\s000 kr`))
+      expect(note?.body).toMatch(/Årets avskrivningar: −6\s049 kr/)
+      const warnings = noteWarnings(data.warnings)
+      expect(warnings).toContainEqual(expect.stringMatching(/^Anläggningsnotens utgående redovisade värde/))
+      // K3 ties only the note's total: the post is named on its own.
+      if (framework === 'k3') {
+        expect(warnings).toContainEqual(
+          expect.stringMatching(/^Anläggningsnoten för Inventarier, verktyg och installationer: ackumulerade avskrivningar vid årets ingång \(30\s000 kr\) stämmer inte med postens bokförda \(24\s000 kr\)/),
+        )
+      } else {
+        expect(warnings).toHaveLength(1)
+      }
+    })
+
+    it(`${framework.toUpperCase()}: warns when the post's anskaffningsvärden differ from the books while the move is made`, async () => {
+      // The books also held a machine of 10 000 with 4 000 depreciated that
+      // the register lacks, sold in the year: the year's rows net it.
+      mockFetchAllRows.mockResolvedValue(PERIODS)
+      mockedListAssets.mockResolvedValue([machine] as never)
+      mockedTrialBalance.mockResolvedValue({
+        rows: [ledgerRow('1220', 70_000, 0, 10_000), ledgerRow('1229', -28_000, 4_000, 12_049)],
+        totalDebit: 0,
+        totalCredit: 0,
+        isBalanced: true,
+      } as never)
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(makeSupabase({ accountingFramework: framework }), 'co1', 'fp1')
+      const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+      expect(note?.body).toMatch(new RegExp(`${opening}: \\u221228\\s000 kr`))
+      expect(noteWarnings(data.warnings)).toEqual([
+        framework === 'k3'
+          ? expect.stringMatching(/^Anläggningsnoten för Inventarier, verktyg och installationer: ingående anskaffningsvärden \(60\s000 kr\) stämmer inte med postens bokförda \(70\s000 kr\)/)
+          : expect.stringMatching(/^Anläggningsnoten för Inventarier, verktyg och installationer: ingående redovisat värde \(32\s000 kr\) stämmer inte med postens bokförda värde vid årets ingång \(42\s000 kr\)/),
+      ])
+    })
+  }
+})
+
 // The merge of Phases 1 and 2: each nedskrivning has one source. Posted
 // through the register, it is in the roll-forward; the ledger's write-down
 // accounts beyond that (booked by hand, or before Accounted) are in the
@@ -1354,7 +1496,7 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     it(`${framework.toUpperCase()}: a write-down posted through the register is shown once, in the roll-forward`, async () => {
       plant(REGISTER, { opening: 100_000, written: 50_000, released: 20_000 })
       const { data, rollforward, ledger } = await build(framework)
-      expect(rollforward).toMatch(/Årets nedskrivningar: -50\s000 kr/)
+      expect(rollforward).toMatch(/Årets nedskrivningar: \u221250\s000 kr/)
       expect(rollforward).toMatch(framework === 'k2' ? /Redovisat värde: 770\s000 kr/ : /Utgående redovisat värde: 770\s000 kr/)
       expect(ledger).toBeUndefined()
       tiesOut(data)
@@ -1366,13 +1508,13 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
       plant([], { opening: 0, written: 40_000, released: 0 })
       const { data, rollforward, ledger } = await build(framework)
       if (framework === 'k2') {
-        expect(rollforward).toMatch(/Årets nedskrivningar: -40\s000 kr/)
+        expect(rollforward).toMatch(/Årets nedskrivningar: \u221240\s000 kr/)
         expect(rollforward).toMatch(/Redovisat värde: 860\s000 kr/)
         expect(ledger).toBeUndefined()
       } else {
         expect(rollforward).not.toContain('nedskrivningar')
         expect(ledger).toContain(IMPAIRMENT_ACCOUNT)
-        expect(ledger).toMatch(/Årets nedskrivningar: -40\s000 kr/)
+        expect(ledger).toMatch(/Årets nedskrivningar: \u221240\s000 kr/)
         expect(ledger).not.toContain('utanför anläggningsregistret')
       }
       tiesOut(data)
@@ -1383,16 +1525,16 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
       plant(REGISTER, { opening: 100_000, written: 80_000, released: 20_000 })
       const { data, rollforward, ledger } = await build(framework)
       if (framework === 'k2') {
-        expect(rollforward).toMatch(/Årets nedskrivningar: -80\s000 kr/)
-        expect(rollforward).toMatch(/Utgående nedskrivningar: -160\s000 kr/)
+        expect(rollforward).toMatch(/Årets nedskrivningar: \u221280\s000 kr/)
+        expect(rollforward).toMatch(/Utgående nedskrivningar: \u2212160\s000 kr/)
         expect(ledger).toBeUndefined()
       } else {
-        expect(rollforward).toMatch(/Årets nedskrivningar: -50\s000 kr/)
-        expect(rollforward).toMatch(/Utgående ackumulerade nedskrivningar: -130\s000 kr/)
+        expect(rollforward).toMatch(/Årets nedskrivningar: \u221250\s000 kr/)
+        expect(rollforward).toMatch(/Utgående ackumulerade nedskrivningar: \u2212130\s000 kr/)
         expect(ledger).toContain('utanför anläggningsregistret')
         expect(ledger).toMatch(/Ingående nedskrivningar: 0 kr/)
-        expect(ledger).toMatch(/Årets nedskrivningar: -30\s000 kr/)
-        expect(ledger).toMatch(/Utgående nedskrivningar: -30\s000 kr/)
+        expect(ledger).toMatch(/Årets nedskrivningar: \u221230\s000 kr/)
+        expect(ledger).toMatch(/Utgående nedskrivningar: \u221230\s000 kr/)
       }
       tiesOut(data)
     })
@@ -1416,8 +1558,8 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     // The register's 50 000 and 11 000 from the fusion were booked on 1118 in 2025.
     plant(REGISTER, { opening: 100_000, written: 61_000, released: 20_000 })
     const { data, rollforward, ledger } = await buildStated({ 'impairment.fusion': 11_000 })
-    expect(rollforward).toMatch(/Fusion: -11\s000 kr/)
-    expect(rollforward).toMatch(/Utgående nedskrivningar: -141\s000 kr/)
+    expect(rollforward).toMatch(/Fusion: \u221211\s000 kr/)
+    expect(rollforward).toMatch(/Utgående nedskrivningar: \u2212141\s000 kr/)
     expect(rollforward).toMatch(/Redovisat värde: 759\s000 kr/)
     expect(ledger).toBeUndefined()
     tiesOut(data)
@@ -1427,9 +1569,9 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     // 11 000 from the fusion and 30 000 more by hand, beside the register's 50 000.
     plant(REGISTER, { opening: 100_000, written: 91_000, released: 20_000 })
     const { data, rollforward, ledger } = await buildStated({ 'impairment.fusion': 11_000 })
-    expect(rollforward).toMatch(/Fusion: -11\s000 kr/)
-    expect(rollforward).toMatch(/Årets nedskrivningar: -80\s000 kr/)
-    expect(rollforward).toMatch(/Utgående nedskrivningar: -171\s000 kr/)
+    expect(rollforward).toMatch(/Fusion: \u221211\s000 kr/)
+    expect(rollforward).toMatch(/Årets nedskrivningar: \u221280\s000 kr/)
+    expect(rollforward).toMatch(/Utgående nedskrivningar: \u2212171\s000 kr/)
     expect(ledger).toBeUndefined()
     tiesOut(data)
   })
@@ -1438,8 +1580,8 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     // Last year's fusion nedskrivning is on 1118 beyond the register's 130 000.
     plant(REGISTER_BEFORE_2025, { opening: 141_000, written: 0, released: 0 })
     const { data, rollforward, ledger } = await build('k2')
-    expect(rollforward).toMatch(/Ingående nedskrivningar: -141\s000 kr/)
-    expect(rollforward).toMatch(/Utgående nedskrivningar: -141\s000 kr/)
+    expect(rollforward).toMatch(/Ingående nedskrivningar: \u2212141\s000 kr/)
+    expect(rollforward).toMatch(/Utgående nedskrivningar: \u2212141\s000 kr/)
     expect(ledger).toBeUndefined()
     tiesOut(data)
   })
@@ -1448,7 +1590,7 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     // 11 000 booked by hand before the year; debited in the year by the omklassificering.
     plant([], { opening: 11_000, written: 0, released: 11_000 })
     const { data, rollforward, ledger } = await buildStated({ 'impairment.omklassificeringar': 11_000 })
-    expect(rollforward).toMatch(/Ingående nedskrivningar: -11\s000 kr/)
+    expect(rollforward).toMatch(/Ingående nedskrivningar: \u221211\s000 kr/)
     expect(rollforward).toMatch(/Omklassificeringar: 11\s000 kr/)
     expect(rollforward).toMatch(/Utgående nedskrivningar: 0 kr/)
     expect(rollforward).toMatch(/Redovisat värde: 900\s000 kr/)
@@ -1479,7 +1621,7 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     // fusion of 20 000 and a försäljning of 10 000 close at the same 60 000.
     plant([], { opening: 50_000, written: 10_000, released: 0 })
     const { data, rollforward } = await buildStated({ 'impairment.fusion': 20_000, 'impairment.forsaljningar': 10_000 })
-    expect(rollforward).toMatch(/Utgående nedskrivningar: -60\s000 kr/)
+    expect(rollforward).toMatch(/Utgående nedskrivningar: \u221260\s000 kr/)
     expect(data.errors).toEqual([
       expect.stringMatching(/ökar nedskrivningarna med 20\s000 kr, men postens nedskrivningskonton har krediterats 10\s000 kr/),
       expect.stringMatching(/minskar nedskrivningarna med 10\s000 kr, men postens nedskrivningskonton har debiterats 0 kr/),
@@ -1569,8 +1711,8 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
     ])('is shown once, in the table, and ties (%s)', async (_name, rows) => {
       plantMoved(rows)
       const { data, rollforward, ledger } = await build('k2')
-      expect(rollforward).toMatch(/Ingående nedskrivningar: -130\s000 kr/)
-      expect(rollforward).toMatch(/Utgående nedskrivningar: -130\s000 kr/)
+      expect(rollforward).toMatch(/Ingående nedskrivningar: \u2212130\s000 kr/)
+      expect(rollforward).toMatch(/Utgående nedskrivningar: \u2212130\s000 kr/)
       expect(rollforward).toMatch(/Redovisat värde: 770\s000 kr/)
       expect(ledger).toBeUndefined()
       tiesOut(data)
@@ -1631,10 +1773,10 @@ describe('buildArsredovisningData: one source per nedskrivning', () => {
       expect.objectContaining({ p_accounts: expect.arrayContaining(['1118', '1158']) }),
     )
     const body = data.noter.find((n) => n.title === 'Anläggningstillgångar')?.body ?? ''
-    expect(body).toMatch(/Ingående nedskrivningar: -30\s000 kr/)
+    expect(body).toMatch(/Ingående nedskrivningar: \u221230\s000 kr/)
     expect(body).not.toMatch(/Årets nedskrivningar/)
     expect(body).not.toMatch(/Återförda nedskrivningar/)
-    expect(body).toMatch(/Utgående nedskrivningar: -30\s000 kr/)
+    expect(body).toMatch(/Utgående nedskrivningar: \u221230\s000 kr/)
     expect(body).toMatch(/Redovisat värde: 870\s000 kr/)
     expect(data.errors).toBeUndefined()
     expect(data.warnings.find((w) => w.startsWith('Anläggningsnoten'))).toBeUndefined()
@@ -2096,6 +2238,146 @@ describe('buildArsredovisningData: comparison year never closed in the books (cr
     expect(spec.previous?.derived).toBe(true)
     expect(spec.previous?.totals.movements).toEqual({ arets_resultat: 40_000 })
     expect(spec.integrity_issues).toEqual([])
+  })
+})
+
+describe('buildArsredovisningData: comparison year from an SIE balance file', () => {
+  // 2024 came in as a Fortnox saldofil: #IB, #UB and #RES, no #VER. The books
+  // hold its ingående balans and nothing else, so read from the books the
+  // comparison column would end where 2024 began. Its figures come from the
+  // file instead, the same as PREVIOUS (the year as booked elsewhere).
+  const TWO_YEARS = [
+    { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+  ]
+  const FILE = [
+    '#FLAGGA 0', '#PROGRAM "Fortnox" 3.0', '#SIETYP 4', '#FNAMN "Testbolaget AB"', '#RAR 0 20240101 20241231',
+    '#KONTO 1220 "Inventarier"', '#KONTO 1229 "Ack avskrivningar"', '#KONTO 1910 "Bank"',
+    '#KONTO 2081 "Aktiekapital"', '#KONTO 2091 "Balanserad vinst"', '#KONTO 2110 "Periodiseringsfond"',
+    '#KONTO 2440 "Leverantörsskulder"', '#KONTO 2510 "Skatteskulder"', '#KONTO 2610 "Utgående moms"',
+    '#KONTO 2941 "Upplupna sociala avgifter"', '#KONTO 3010 "Försäljning"', '#KONTO 4310 "Inköp"',
+    '#KONTO 5010 "Lokalhyra"', '#KONTO 7010 "Löner"', '#KONTO 7832 "Avskrivningar"',
+    '#KONTO 8410 "Räntekostnader"', '#KONTO 8910 "Skatt"',
+    '#IB 0 1910 85000.00', '#IB 0 2081 -25000.00', '#IB 0 2091 -60000.00',
+    '#UB 0 1220 80000.00', '#UB 0 1229 -12000.00', '#UB 0 1910 185000.00', '#UB 0 2081 -25000.00',
+    '#UB 0 2091 -60000.00', '#UB 0 2110 -30000.00', '#UB 0 2440 -25000.00', '#UB 0 2510 -15000.00',
+    '#UB 0 2610 -8000.00', '#UB 0 2941 -50000.00',
+    '#RES 0 3010 -500000.00', '#RES 0 4310 200000.00', '#RES 0 5010 80000.00', '#RES 0 7010 150000.00',
+    '#RES 0 7832 8000.00', '#RES 0 8410 2000.00', '#RES 0 8910 20000.00',
+  ].join('\n')
+  const HASH = createHash('sha256').update(FILE).digest('hex')
+  const PATH = `co1/sie-jobs/${HASH}.se`
+  const SOURCE_ACCOUNTS = ['1220', '1229', '1910', '2081', '2091', '2110', '2440', '2510', '2610', '2941',
+    '3010', '4310', '5010', '7010', '7832', '8410', '8910']
+  const IMPORT = {
+    id: 'imp0',
+    company_id: 'co1',
+    fiscal_period_id: 'fp0',
+    filename: 'saldo-2024.se',
+    job_state: 'completed',
+    // The import's own ingående balans verifikat.
+    transactions_count: 1,
+    file_storage_path: PATH,
+    file_hash: HASH,
+    manifest: {
+      input: {
+        sourceHash: HASH,
+        mappings: SOURCE_ACCOUNTS.map((account) => ({
+          sourceAccount: account, sourceName: account, targetAccount: account === '1910' ? '1930' : account,
+          targetName: account, confidence: 1, matchType: 'exact', isOverride: false,
+        })),
+      },
+    },
+  }
+  // The year's books: the import's ingående balans, no activity.
+  const IB_ONLY: TrialBalanceRow[] = [
+    ['1930', 'Bank', 85_000, 0],
+    ['2081', 'Aktiekapital', 0, 25_000],
+    ['2091', 'Balanserad vinst', 0, 60_000],
+  ].map(([account_number, account_name, debit, credit]) => ({
+    account_number: account_number as string,
+    account_name: account_name as string,
+    account_class: 1,
+    opening_debit: debit as number,
+    opening_credit: credit as number,
+    period_debit: 0,
+    period_credit: 0,
+    closing_debit: debit as number,
+    closing_credit: credit as number,
+  }))
+
+  beforeEach(() => {
+    mockFetchAllRows.mockResolvedValue(TWO_YEARS)
+    mockedTrialBalance.mockImplementation(async (_client, _companyId, periodId, opts) => ({
+      rows:
+        periodId === 'fp0'
+          ? IB_ONLY
+          : (opts.closingEntry === 'include' ? CURRENT.full : CURRENT.preClosing).map((r) => ({
+              ...r,
+              account_class: Number(r.account_number[0]),
+              opening_debit: 0,
+              opening_credit: 0,
+              period_debit: 0,
+              period_credit: 0,
+            })),
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    }))
+  })
+
+  it("reads the comparison column from the file's closing balances and result, and says so", async () => {
+    const supabase = makeSupabase({
+      accountingFramework: 'k2', previousPeriodId: 'fp0', sieImports: [IMPORT], sieFiles: { [PATH]: FILE },
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+
+    expect(data.balansrakning.total_assets_previous).toBe(253_000)
+    expect(data.balansrakning.total_equity_liabilities_previous).toBe(253_000)
+    const equityRow = (key: string) =>
+      data.balansrakning.equity_liabilities.find((r) => r.semantic_key === key)
+    expect(equityRow('balance_sheet_current_year_result')).toMatchObject({ previous: 40_000 })
+    expect(equityRow('balance_sheet_equity_total')).toMatchObject({ previous: 125_000 })
+    expect(
+      data.resultatrakning.find((r) => r.semantic_key === 'income_statement_result'),
+    ).toMatchObject({ current: 120_000, previous: 40_000 })
+    expect(data.warnings).toContain(
+      "Räkenskapsåret 2024 har bara ingående balanser i Accounted, så dess belopp är hämtade ur den importerade SIE-filens utgående balanser och resultat (saldo-2024.se). Stäm av jämförelsesiffrorna mot föregående års fastställda årsredovisning.",
+    )
+  })
+
+  it('keeps the books when the year has no balance-file import in place', async () => {
+    const supabase = makeSupabase({ accountingFramework: 'k2', previousPeriodId: 'fp0' })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+
+    expect(data.balansrakning.total_assets_previous).toBe(85_000)
+    expect(data.warnings.some((w) => w.includes('SIE-filen'))).toBe(false)
+  })
+
+  it('blocks the report when the archived file cannot be read', async () => {
+    const supabase = makeSupabase({ accountingFramework: 'k2', previousPeriodId: 'fp0', sieImports: [IMPORT] })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+
+    expect(data.errors).toContain(
+      'Den importerade SIE-filen för räkenskapsåret 2024 (saldo-2024.se) kunde inte läsas, så årets jämförelsesiffror kan inte tas fram. Försök igen, och kontakta supporten om felet kvarstår.',
+    )
+  })
+
+  it("says why when the year's import cannot give its figures", async () => {
+    const supabase = makeSupabase({
+      accountingFramework: 'k2', previousPeriodId: 'fp0', sieImports: [IMPORT, { ...IMPORT, id: 'imp1' }],
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+
+    expect(data.balansrakning.total_assets_previous).toBe(85_000)
+    expect(data.errors).toBeUndefined()
+    expect(data.warnings).toContain(
+      'Räkenskapsåret 2024 har bara ingående balanser i Accounted, så dess belopp visar årets ingående balanser och ett resultat på 0 kr. Den importerade SIE-filen (saldo-2024.se, saldo-2024.se) kan inte användas i stället: flera importer ligger kvar för året. Bokför året eller importera det med verifikationer innan årsredovisningen lämnas in.',
+    )
   })
 })
 

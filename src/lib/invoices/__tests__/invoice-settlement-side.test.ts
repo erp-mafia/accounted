@@ -6,6 +6,7 @@ import {
   resolveInvoiceSettlementSide,
   settlesOnAccount,
   voucherBooksSale,
+  voucherReversesSale,
   vouchersBookingSale,
 } from '../invoice-settlement-side'
 import { createQueuedMockSupabase } from '@/tests/helpers'
@@ -75,6 +76,25 @@ describe('voucherBooksSale (the TypeScript twin of invoice_voucher_books_sale)',
     expect(voucherBooksSale([{ account_number: null, debit_amount: 0, credit_amount: 100 }], [])).toBe(false)
     expect(voucherBooksSale([{ account_number: '1930', debit_amount: 0, credit_amount: '100' }], [])).toBe(false)
     expect(voucherBooksSale([{ account_number: '1519', debit_amount: 0, credit_amount: '100' }], [])).toBe(true)
+  })
+})
+
+describe('voucherReversesSale (a kreditfaktura refunded under kontantmetoden)', () => {
+  it.each([
+    ['the credit booked at refund', [['1930', 0, 1250], ['3001', 1000, 0], ['2611', 250, 0]], [], true],
+    ['a moms-free credit on 3044', [['1930', 0, 500], ['3044', 500, 0]], [], true],
+    ['an outlay the original posts to 1680', [['1930', 0, 1000], ['1680', 1000, 0]], ['1680'], true],
+    ['the same outlay when no line posts to 1680', [['1930', 0, 1000], ['1680', 1000, 0]], [], false],
+    ['the refund of a credit booked on 1510 elsewhere', [['1930', 0, 1250], ['1510', 1250, 0]], [], false],
+    ['a sale booked (the payment, not its refund)', [['1930', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]], [], false],
+    ['an owner withdrawal', [['1930', 0, 1250], ['2013', 1250, 0]], [], false],
+    ['an öresavrundning credited beside the credit', [['1930', 0, 999], ['3001', 799.5, 0], ['2611', 199.75, 0], ['3740', 0, 0.25]], [], true],
+    ['the öresavrundning alone', [['1930', 0, 1], ['3740', 1, 0]], [], false],
+    ['a cost that debits the öresavrundning', [['1930', 0, 1000], ['3740', 0.25, 0], ['6110', 999.75, 0]], [], false],
+    ['a sale taken back beside a credited cost', [['1930', 0, 800], ['3001', 800, 0], ['2611', 200, 0], ['6570', 0, 200]], [], false],
+    ['ingående moms on the debit side', [['1930', 0, 1250], ['3001', 1000, 0], ['2641', 250, 0]], [], false],
+  ] as const)('%s', (_label, rows, lineAccounts, expected) => {
+    expect(voucherReversesSale(lines(rows as unknown as Line[]), lineAccounts)).toBe(expected)
   })
 })
 

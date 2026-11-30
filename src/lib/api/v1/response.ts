@@ -14,6 +14,7 @@
 
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { API_V1_VERSION, API_V1_VERSION_HEADER } from './version'
 
 /**
@@ -53,6 +54,33 @@ export interface ResponseWarning {
     tool?: string
     args?: Record<string, unknown>
     resource?: string
+  }
+  /**
+   * Set when the warning is about one payment order the bank holds: the order
+   * a client can cancel (POST /payment-orders/{id}/cancel) and its invoice.
+   */
+  payment_order_id?: string
+  supplier_invoice_id?: string
+  /**
+   * What the warning is about, as data: the filed periods a booking changes
+   * (VAT_PERIOD_ALREADY_FILED), the invoice that already carries a payment
+   * reference (SUPPLIER_INVOICE_REFERENCE_REUSED).
+   */
+  details?: Record<string, unknown>
+}
+
+/**
+ * The VAT block's warning about a booking that changes the underlag for a
+ * momsdeklaration already filed (lib/vat/voucher-filed-period-warning.ts),
+ * as a v1 answer carries it: a key has nobody to ask, so the booking goes
+ * through and says so.
+ */
+export function filedVatResponseWarning(warning: VoucherWarning): ResponseWarning {
+  return {
+    code: warning.code,
+    message_sv: warning.message_sv,
+    message_en: warning.message_en,
+    details: { filed_periods: warning.details.filed_periods },
   }
 }
 

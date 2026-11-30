@@ -13,6 +13,7 @@ const detectMocks = vi.hoisted(() => ({
   other: vi.fn(),
   bankSwitch: vi.fn(),
   pos: vi.fn(),
+  kivra: vi.fn(),
 }))
 
 // The Skatteverket predicate reads a column end-user roles cannot, so the
@@ -32,6 +33,7 @@ vi.mock('../categories', () => ({
   detectOtherAccountHint: detectMocks.other,
   detectBankSwitchNotices: detectMocks.bankSwitch,
   detectPosConnectionAction: detectMocks.pos,
+  detectKivraActivationWaiting: detectMocks.kivra,
 }))
 
 import { getCompanyNotices } from '../aggregate'
@@ -59,6 +61,7 @@ beforeEach(() => {
   detectMocks.other.mockResolvedValue(null)
   detectMocks.bankSwitch.mockResolvedValue([])
   detectMocks.pos.mockResolvedValue(null)
+  detectMocks.kivra.mockResolvedValue(null)
   mockResult({ data: [] }) // notice_dismissals: none
 })
 
@@ -77,6 +80,7 @@ describe('getCompanyNotices', () => {
     detectMocks.backup.mockResolvedValue(notice('backup_failing', 'backup:1'))
     detectMocks.skv.mockResolvedValue(notice('skv_disconnected', 'skv:1'))
     detectMocks.pos.mockResolvedValue(notice('pos_connection_action', 'pos_connection_action:p1'))
+    detectMocks.kivra.mockResolvedValue(notice('kivra_activation_waiting', 'kivra_activation_waiting:k1'))
     detectMocks.noFiscalYear.mockResolvedValue(notice('no_fiscal_year', 'no_fiscal_year:0'))
 
     const notices = await getCompanyNotices(supabase, 'company-1', { userId: 'user-1' })
@@ -90,6 +94,8 @@ describe('getCompanyNotices', () => {
       'skv_disconnected',
       // Sales that stop arriving outrank a failing copy.
       'pos_connection_action',
+      // Kivra invoices that never arrive: with the sales, above the copy.
+      'kivra_activation_waiting',
       'backup_failing',
       'bank_connection_expiring',
       'other_account_hint',

@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // posting off that row, so the fields it reads are pinned below.
 const filedVatAsked = vi.hoisted(() => [] as unknown[])
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
-  stagedFiledVatNote: async (_supabase: unknown, _companyId: unknown, op: unknown) => {
+  stagedFiledVatNote: async (_ctx: unknown, op: unknown) => {
     filedVatAsked.push(op)
     return null
   },
@@ -1344,6 +1344,48 @@ describe('gnubok_correct_entry: the corrected entry\'s text', () => {
   })
 })
 
+// The year's opening balance is corrected with Korrigera ingående balanser
+// while that flow can act (lib/core/bookkeeping/own-correction-flow.ts):
+// refused at staging, the rule correctEntry runs again at approval.
+describe('gnubok_correct_entry: the year\'s opening balance in an open year', () => {
+  const blank = { line_description: null, currency: null, amount_in_currency: null, exchange_rate: null, tax_code: null, dimensions: null, cost_center: null, project: null }
+  const original = {
+    id: '55555555-5555-4555-8555-555555555555',
+    status: 'posted',
+    entry_date: '2026-01-01',
+    description: 'Ingående balans 2026',
+    voucher_number: 1,
+    voucher_series: 'A',
+    fiscal_period_id: 'fp-1',
+    correction_of_id: null,
+    reverses_id: null,
+    source_type: 'opening_balance',
+    source_id: null,
+    lines: [
+      { account_number: '1930', debit_amount: 5000, credit_amount: 0, ...blank },
+      { account_number: '2081', debit_amount: 0, credit_amount: 5000, ...blank },
+    ],
+  }
+  const lines = [
+    { account_number: '1930', debit_amount: 6000, credit_amount: 0 },
+    { account_number: '2081', debit_amount: 0, credit_amount: 6000 },
+  ]
+
+  it('refuses it with OPENING_BALANCE_CORRECTION_OWN_FLOW, naming the year, and stages nothing', async () => {
+    const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueue({ data: original, error: null })
+    enqueueMany(OPEN_STORNO_TARGET)
+    // The year that names it as its opening balance, then its bokslut (none).
+    enqueue({ data: { id: 'fp-1', period_start: '2026-01-01', opening_balances_set: true }, error: null })
+    enqueue({ data: null, error: null, count: 0 })
+
+    await expect(
+      correctEntry.execute({ entry_id: original.id, lines }, 'company-1', 'user-1', supabase as never),
+    ).rejects.toMatchObject({ code: 'OPENING_BALANCE_CORRECTION_OWN_FLOW', fiscalPeriodId: 'fp-1' })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
+
 // Importmoms keeps its ruta 50 base through a rättelse (#94): refused at
 // staging, the rule correctEntry runs again at approval.
 describe('gnubok_correct_entry: importmoms without its ruta 50 base', () => {
@@ -1391,6 +1433,102 @@ describe('gnubok_correct_entry: importmoms without its ruta 50 base', () => {
       ),
     ).rejects.toMatchObject({ code: 'IMPORT_VAT_WITHOUT_BASE', importVatAccounts: ['2615'] })
     expect(mock.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
+
+// A basis pair beside an account that reports ruta 20-24 itself counts the
+// purchase twice: the staged preview says so, the approval card too
+// (compliance_warning), and the rättelse still stages.
+describe('gnubok_correct_entry: a reverse-charge purchase counted twice', () => {
+  const blank = { line_description: null, currency: null, amount_in_currency: null, exchange_rate: null, tax_code: null, dimensions: null, cost_center: null, project: null }
+  const original = {
+    id: '11111111-1111-4111-8111-111111111111',
+    status: 'posted',
+    entry_date: '2026-05-12',
+    description: 'Molntjänst EU',
+    voucher_number: 12,
+    voucher_series: 'A',
+    fiscal_period_id: 'fp-1',
+    correction_of_id: null,
+    reverses_id: null,
+    source_type: 'manual',
+    fiscal_periods: { name: '2026', is_closed: false, locked_at: null },
+    lines: [
+      { ...blank, account_number: '6541', debit_amount: 1000, credit_amount: 0 },
+      { ...blank, account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+    ],
+  }
+  // The company's kontoplan: 6541 reports ruta 21 itself (EU services, 25 %).
+  const chart = {
+    data: [
+      { account_number: '6541', account_name: 'Molntjänster EU', account_class: 6, default_vat_treatment: 'reverse_charge_eu_services', default_vat_rate: 0.25, vat_box: null },
+    ],
+    error: null,
+  }
+  const staging = () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: original, error: null })
+    mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueue(chart)
+    mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+    mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
+    mock.enqueue({ data: { id: 'op-correct-basis' }, error: null })
+    return mock
+  }
+
+  it('stages the rättelse and warns in the preview and on the approval card that the purchase counts twice', async () => {
+    const mock = staging()
+    const result = (await correctEntry.execute(
+      {
+        entry_id: original.id,
+        lines: [
+          { account_number: '6541', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+          { account_number: '4535', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '4598', debit_amount: 0, credit_amount: 1000 },
+          { account_number: '2645', debit_amount: 250, credit_amount: 0 },
+          { account_number: '2614', debit_amount: 0, credit_amount: 250 },
+        ],
+      },
+      'company-1',
+      'user-1',
+      mock.supabase as never,
+    )) as { staged: boolean; message: string; preview: { warnings?: string[]; compliance_warning?: string } }
+
+    expect(result.staged).toBe(true)
+    expect(mock.findCall('pending_operations', 'insert')).toBeDefined()
+    const warning = expect.stringMatching(/^Rättelsen skulle räkna samma inköp två gånger i momsdeklarationen: konto 6541 redovisar själv underlaget i ruta 20-24/)
+    expect(result.preview.warnings).toEqual([warning])
+    expect(result.preview.compliance_warning).toEqual(warning)
+    expect(result.message).toContain('WARNING: Rättelsen skulle räkna samma inköp två gånger')
+  })
+
+  it('reads no kontoplan and warns of nothing for corrected lines without a basis pair', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: original, error: null })
+    mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+    mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
+    mock.enqueue({ data: { id: 'op-correct-basis' }, error: null })
+    const result = (await correctEntry.execute(
+      {
+        entry_id: original.id,
+        lines: [
+          { account_number: '6541', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+          { account_number: '2645', debit_amount: 250, credit_amount: 0 },
+          { account_number: '2614', debit_amount: 0, credit_amount: 250 },
+        ],
+      },
+      'company-1',
+      'user-1',
+      mock.supabase as never,
+    )) as { staged: boolean; preview: { warnings?: string[]; compliance_warning?: string } }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.warnings).toBeUndefined()
+    expect(result.preview.compliance_warning).toBeUndefined()
+    expect(mock.findCall('chart_of_accounts', 'select')).toBeUndefined()
   })
 })
 

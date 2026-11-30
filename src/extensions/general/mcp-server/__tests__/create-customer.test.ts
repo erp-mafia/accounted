@@ -11,7 +11,7 @@ import { findUnknownArgKeys } from '../arg-guard'
 // does (none) until a test gives it a note.
 const filedVat = vi.hoisted(() => ({ note: null as string | null }))
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
-  stagedFiledVatNote: async () => filedVat.note,
+  stagedFiledVatNote: async () => (filedVat.note ? { text: filedVat.note, periods: [] } : null),
 }))
 
 const tool = () => tools.find((candidate) => candidate.name === 'gnubok_create_customer')!

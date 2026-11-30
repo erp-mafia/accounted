@@ -84,15 +84,28 @@ describe('usageGateRefusal', () => {
 describe('usageGateRefusal without a subscription of its own', () => {
   it('stops a trial at what is included, accepted or not, and says a subscription is needed', async () => {
     signings(2, 1)
-    const trial = { ...ACTIVE, status: 'trialing' }
     const accepted = [{ company_id: COMPANY, kind: 'signing', unit_price_ore: 1000, included: 3, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
-    const refusal = await usageGateRefusal(db(accepted, trial), COMPANY, 'signing', { env: { USAGE_BILLING_KINDS: 'signing' }, period: '2026-11' })
+    const refusal = await usageGateRefusal(db(accepted, null), COMPANY, 'signing', { env: { USAGE_BILLING_KINDS: 'signing' }, period: '2026-11' })
     expect(refusal).toEqual({
       ok: false,
       code: 'USAGE_SUBSCRIPTION_REQUIRED',
       details: { kind: 'signing', period: '2026-11', used: 3, included: 3, requested: 1, unit_price_ore: 1000 },
       messageSv:
         'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st och kräver ett abonnemang. Starta det under Inställningar, Abonnemang.',
+    })
+  })
+
+  it('stops a subscription that waits for its first charge at what is included, and does not ask for one to be started', async () => {
+    signings(2, 1)
+    // Started during the product trial: Stripe holds it trialing until the deferred first charge.
+    const starting = { ...ACTIVE, status: 'trialing' }
+    const accepted = [{ company_id: COMPANY, kind: 'signing', unit_price_ore: 1000, included: 3, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
+    const refusal = await usageGateRefusal(db(accepted, starting), COMPANY, 'signing', { env: { USAGE_BILLING_KINDS: 'signing' }, period: '2026-11' })
+    expect(refusal).toEqual({
+      ok: false,
+      code: 'USAGE_SUBSCRIPTION_STARTING',
+      details: { kind: 'signing', period: '2026-11', used: 3, included: 3, requested: 1, unit_price_ore: 1000 },
+      messageSv: 'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st och går att begära efter abonnemangets första dragning.',
     })
   })
 
@@ -142,6 +155,31 @@ describe('usageGateRefusal for Kivra', () => {
     const env = { USAGE_BILLING_KINDS: 'kivra_send' }
     expect(await usageGateRefusal(db(accepted), COMPANY, 'kivra_send', { env, requested: 6 })).toBeNull()
     expect(await usageGateRefusal(db(), COMPANY, 'kivra_send', { env, requested: 6 })).toMatchObject({ details: { requested: 6, used: 4 } })
+  })
+
+  // The billing page shows a company whose paid keys are granted by hand as
+  // covered and offers no subscription to start, so the stop must not send it there.
+  it('lets a company covered by an agreement of its own ask for Kivra, and send once it is opened', async () => {
+    countMock.mockResolvedValue(0)
+    const env = { USAGE_BILLING_KINDS: 'kivra_send' }
+    const cancelled = { ...ACTIVE, status: 'canceled' }
+    const comp = { capability_grants: { data: [{ capability_key: 'ai', source: 'comp', team_id: null, expires_at: null }] } }
+    expect(await usageGateRefusal(db([], cancelled, comp), COMPANY, 'kivra_send', { env, period: '2026-11' })).toEqual({
+      ok: false,
+      code: 'USAGE_LIMIT_REACHED',
+      details: { kind: 'kivra_send', period: '2026-11', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. Begär det under Inställningar, Abonnemang, Användning, så öppnar vi.',
+    })
+    const open = [{ company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-11-28T08:00:00Z' }]
+    expect(await usageGateRefusal(db(open, cancelled, comp), COMPANY, 'kivra_send', { env })).toBeNull()
+  })
+
+  it('still sends a company whose only grants are its trial to the subscription', async () => {
+    countMock.mockResolvedValue(0)
+    const trial = { capability_grants: { data: [{ capability_key: 'ai', source: 'trial', team_id: null, expires_at: '2099-01-01T00:00:00Z' }] } }
+    expect(await usageGateRefusal(db([], null, trial), COMPANY, 'kivra_send', { env: { USAGE_BILLING_KINDS: 'kivra_send' } })).toMatchObject({
+      code: 'USAGE_SUBSCRIPTION_REQUIRED',
+    })
   })
 })
 

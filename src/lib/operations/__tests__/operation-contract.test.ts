@@ -90,7 +90,15 @@ describe('operation registry contract', () => {
     for (const op of OPERATIONS.filter((o) => DIRECT_WRITE_SCOPES.includes(o.scope))) {
       expect(op.mcp?.stage, op.id).toBeUndefined()
     }
-    expect(direct.map((o) => o.id).sort()).toEqual(['cash-forecast-rows.cancel', 'cash-forecast-rows.upsert-batch'])
+    // The liquidity forecast's rows (decision 2026-10-28) and the accounting firm's recurring tasks (#4166).
+    expect(direct.map((o) => o.id).sort()).toEqual([
+      'byra-tasks.complete',
+      'byra-tasks.create',
+      'byra-tasks.remove',
+      'byra-tasks.update',
+      'cash-forecast-rows.cancel',
+      'cash-forecast-rows.upsert-batch',
+    ])
   })
 
   it('labels every pending operation type in both languages, so none shows its raw name', () => {

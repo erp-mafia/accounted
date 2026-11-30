@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   getBranding: vi.fn(),
   createAuthCode: vi.fn<(...args: unknown[]) => string>(() => 'test-auth-code'),
   resolveBrandResultByHost: vi.fn(),
+  // Default: no partner client holds a secret, so no request is refused for
+  // its client_id; the confidential-client tests override it.
+  refuseForeignPartnerClientId: vi.fn(async (..._args: unknown[]): Promise<Response | null> => null),
   // Default: a single-company user, so the consent page renders no picker and
   // every pre-existing test keeps its shape. Multi-company tests override
   // with mockResolvedValue; clearAllMocks keeps this implementation.
@@ -60,6 +63,11 @@ vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: (...args: unknown[]) => mocks.getActiveCompanyId(...args),
 }))
 
+vi.mock('@/lib/auth/oauth-client-auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/oauth-client-auth')>()),
+  refuseForeignPartnerClientId: (...args: unknown[]) => mocks.refuseForeignPartnerClientId(...args),
+}))
+
 vi.mock('@/lib/branding/service', () => ({
   getBranding: () => mocks.getBranding(),
 }))
@@ -81,6 +89,7 @@ const PARTNER: RedirectUriResolution = { allowed: true, kind: 'partner', partner
 const FLYTT_EXTENSION: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'flytt_extension' }
 const CURSOR: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'cursor' }
 const CURSOR_DEEPLINK: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'cursor_deeplink' }
+const NATIVE_APP: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'native_app' }
 const GEMINI: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'gemini' }
 const COPILOT: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'copilot' }
 const REGISTERED: RedirectUriResolution = {
@@ -230,7 +239,9 @@ function runConsentScript(html: string) {
     getElementById: (id: string) => {
       if (id === 'consent-form') return form
       if (id === 'sod-note') return sodNote
-      if (id === 'select-read' || id === 'select-all' || id === 'select-none') return button(id)
+      if (id === 'select-read' || id === 'select-all' || id === 'select-none') {
+        return html.includes(`id="${id}"`) ? button(id) : null
+      }
       return null
     },
   }
@@ -741,6 +752,74 @@ describe('client identity on the consent page', () => {
   })
 })
 
+describe('a partner client that holds a secret (confidential client)', () => {
+  const params = {
+    response_type: 'code',
+    redirect_uri: 'https://gateway.example.com/oauth/callback',
+    client_id: 'acme',
+    code_challenge: 'abc',
+    code_challenge_method: 'S256',
+    state: 'xyz',
+  }
+  const refusal = () =>
+    Response.json(
+      { error: 'invalid_request', error_description: 'client_id is not the client this redirect_uri belongs to' },
+      { status: 400 },
+    )
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key'
+    mocks.createClient.mockResolvedValue(buildSupabase({ id: 'user-1' }))
+    mocks.resolveRedirectUri.mockResolvedValue(PARTNER)
+    mocks.refuseForeignPartnerClientId.mockResolvedValue(null)
+    mocks.getActiveCompanyId.mockResolvedValue('company-1')
+    mocks.getBranding.mockReturnValue({ appName: 'Accounted' })
+  })
+
+  it('shows no consent for its callback under another client_id, and never redirects (RFC 6749 section 4.1.2.1)', async () => {
+    mocks.refuseForeignPartnerClientId.mockResolvedValueOnce(refusal())
+    const res = await GET(new Request(buildAuthorizeUrl({ ...params, client_id: 'b9f6a1e2-1111-4222-8333-944455556666' })))
+
+    expect(res.status).toBe(400)
+    expect(res.headers.get('location')).toBeNull()
+    expect((await res.json()).error).toBe('invalid_request')
+    expect(mocks.refuseForeignPartnerClientId).toHaveBeenCalledWith('acme', 'b9f6a1e2-1111-4222-8333-944455556666')
+  })
+
+  it('mints no code on a POST under another client_id', async () => {
+    mocks.refuseForeignPartnerClientId.mockResolvedValueOnce(refusal())
+    const res = await POST(
+      new Request(buildAuthorizeUrl({ ...params, client_id: 'other' }), { method: 'POST', body: consentForm('') }),
+    )
+
+    expect(res.status).toBe(400)
+    expect(mocks.createAuthCode).not.toHaveBeenCalled()
+  })
+
+  it('binds the code it issues to the partner client', async () => {
+    const res = await POST(new Request(buildAuthorizeUrl(params), { method: 'POST', body: consentForm('') }))
+
+    expect(res.status).toBe(303)
+    expect(mocks.refuseForeignPartnerClientId).toHaveBeenCalledWith('acme', 'acme')
+    expect(lastMintedPayload().partnerClientId).toBe('acme')
+  })
+
+  it('binds no partner and asks nothing for a built-in client', async () => {
+    mocks.resolveRedirectUri.mockResolvedValue(CLAUDE)
+    const res = await POST(
+      new Request(buildAuthorizeUrl({ ...params, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' }), {
+        method: 'POST',
+        body: consentForm(''),
+      }),
+    )
+
+    expect(res.status).toBe(303)
+    expect(mocks.refuseForeignPartnerClientId).not.toHaveBeenCalled()
+    expect(lastMintedPayload()).not.toHaveProperty('partnerClientId')
+  })
+})
+
 describe('scope defaults for DB-registered clients', () => {
   const params = {
     response_type: 'code',
@@ -980,12 +1059,16 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
       const html = await (await GET(new Request(buildAuthorizeUrl({ ...params, scope })))).text()
       expect(checkboxFor(html, 'pending_operations:approve')).not.toContain('checked')
       expect(checkedScopes(html)).toEqual([])
-      // Says nothing is pre-selected instead of claiming read is, and opens
-      // the fold so the one box to tick is in view.
+      // Says nothing is pre-selected instead of claiming read is. The one box
+      // to tick is outside the fold, and a fold with nothing left in it is
+      // not rendered at all.
       expect(html).toContain('Inget är förvalt: välj själv nedan vad')
-      expect(html).toContain('Inget förvalt &middot; välj nedan')
       expect(html).not.toContain('Endast läsbehörigheter är förvalda')
-      expect(html).toContain('<details class="scopes-details" open>')
+      expect(html).not.toContain('<details')
+      expect(html).toMatch(/<li class="warn-choice">\s*<input[^>]*value="pending_operations:approve"/)
+      // The inline script runs without the fold's shortcut buttons.
+      const page = runConsentScript(html)
+      page.set('pending_operations:approve', true)
     }
 
     // Allow with nothing ticked: no read default to fall back on, and the
@@ -1016,14 +1099,37 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     expect(html).toContain('<details class="scopes-details">')
   })
 
-  it('labels the approve row Agentförslag with a godkänn tag', async () => {
+  it('shows the approve box unfolded, in the line that explains it, with the other permissions folded', async () => {
     const html = await (await GET(new Request(buildAuthorizeUrl(params)))).text()
-    const approveRow = html.match(
-      /<div class="scope-row write">\s*<input[^>]*value="pending_operations:approve"[^>]*>[\s\S]*?<\/div>/,
-    )?.[0]
-    expect(approveRow).toBeDefined()
-    expect(approveRow).toContain('<span class="scope-name">Agentförslag</span>')
-    expect(approveRow).toContain('<span class="scope-tag">godkänn</span>')
+    const fold = html.match(/<details class="scopes-details"[^>]*>[\s\S]*?<\/details>/)?.[0]
+    expect(fold).toBeDefined()
+    expect(fold).toContain('value="transactions:write"')
+    expect(fold).toContain('value="pending_operations:read"')
+    expect(fold).not.toContain('value="pending_operations:approve"')
+
+    const approveLine = html.match(/<li class="warn-choice">[\s\S]*?<\/li>/)?.[0]
+    expect(approveLine).toBeDefined()
+    const box = checkboxFor(approveLine!, 'pending_operations:approve')
+    expect(box).toBeDefined()
+    expect(box).toContain('name="scopes"')
+    expect(box).not.toContain('checked')
+    const id = box!.match(/id="([^"]*)"/)![1]
+    expect(approveLine).toContain(
+      `<label for="${id}"><strong>Godkänn:</strong> Claude får godkänna sina egna förslag och då bokförs det utan din granskning.</label>`,
+    )
+    // One approve box on the page, so the form can never post it twice.
+    expect(html.match(/value="pending_operations:approve"/g)).toHaveLength(1)
+  })
+
+  it('lets the folded row be selected and copied', async () => {
+    const html = await (await GET(new Request(buildAuthorizeUrl(params)))).text()
+    const summaryCss = html.match(/\.scopes-details summary \{[^}]*\}/)?.[0]
+    expect(summaryCss).toBeDefined()
+    expect(summaryCss).not.toContain('user-select')
+  })
+
+  it('keeps Agentförslag as the name of the fold group, without staging jargon', async () => {
+    const html = await (await GET(new Request(buildAuthorizeUrl(params)))).text()
     expect(html).toContain('<div class="scope-group-title">Agentförslag</div>')
     expect(html).not.toMatch(/stagade operationer/i)
   })
@@ -1183,6 +1289,55 @@ describe('Copilot Studio connectors', () => {
   })
 })
 
+describe('native apps on their own URI scheme (RFC 8252)', () => {
+  const params = {
+    response_type: 'code',
+    redirect_uri: 'se.example.dashboard:/oauth/callback',
+    code_challenge: 'abc',
+    code_challenge_method: 'S256',
+    state: 'xyz',
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key'
+    mocks.createClient.mockResolvedValue(buildSupabase({ id: 'user-1' }))
+    mocks.resolveRedirectUri.mockResolvedValue(NATIVE_APP)
+    mocks.getActiveCompanyId.mockResolvedValue('company-1')
+    mocks.getBranding.mockReturnValue({ appName: 'Accounted' })
+  })
+
+  it('names the app by kind and its scheme as where the code goes, never as verified', async () => {
+    const html = await (await GET(new Request(buildAuthorizeUrl(params)))).text()
+
+    expect(html).toContain('Mobil- eller datorapp')
+    expect(html).toContain('Din egen enhet')
+    expect(html).toContain('se.example.dashboard')
+    expect(html).not.toContain('Verifierad')
+  })
+
+  it("lets the post-consent redirect through CSP with the app's scheme-source", async () => {
+    const response = await GET(new Request(buildAuthorizeUrl(params)))
+    expect(response.status).toBe(200)
+    const csp = response.headers.get('Content-Security-Policy')
+    expect(csp).toMatch(/form-action 'self' se\.example\.dashboard:(;|$)/)
+    expect(csp).not.toContain('null')
+  })
+
+  it('sends the code and state to the exact scheme URI after consent', async () => {
+    const response = await POST(
+      new Request(buildAuthorizeUrl(params), { method: 'POST', body: consentForm('', ['transactions:read']) }),
+    )
+    expect(response.status).toBe(303)
+    const location = response.headers.get('location')!
+    expect(location.startsWith('se.example.dashboard:/oauth/callback?')).toBe(true)
+    const query = new URLSearchParams(location.slice(location.indexOf('?') + 1))
+    expect(query.get('code')).toBe('test-auth-code')
+    expect(query.get('state')).toBe('xyz')
+    expect(lastMintedPayload().redirectUri).toBe('se.example.dashboard:/oauth/callback')
+  })
+})
+
 describe('Gemini custom apps', () => {
   const params = {
     response_type: 'code',
@@ -1234,6 +1389,13 @@ describe('Gemini custom apps', () => {
     expect((await response.json()).error).toBe('invalid_scope')
   })
 
+  /** The URL a navigation page sends the browser to, read from its meta refresh. */
+  function refreshTarget(html: string): URL {
+    const content = html.match(/<meta http-equiv="refresh" content="0;url=([^"]+)">/)?.[1]
+    expect(content).toBeDefined()
+    return new URL(content!.replace(/&amp;/g, '&'))
+  }
+
   it('POST keeps the write scopes the user left ticked', async () => {
     const response = await POST(
       new Request(buildAuthorizeUrl(params), {
@@ -1241,11 +1403,46 @@ describe('Gemini custom apps', () => {
         body: consentForm('mcp offline_access', ['transactions:read', 'transactions:write']),
       }),
     )
-    expect(response.status).toBe(303)
-    const location = new URL(response.headers.get('location')!)
-    expect(location.origin).toBe('https://oauth-redirect.googleusercontent.com')
-    expect(location.searchParams.get('code')).toBe('test-auth-code')
+    const target = refreshTarget(await response.text())
+    expect(target.origin).toBe('https://oauth-redirect.googleusercontent.com')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
     expect(lastMintedPayload().scopes).toEqual(['transactions:read', 'transactions:write'])
+  })
+
+  // Google's relay forwards the callback to another Google origin before
+  // Gemini reads the code. Chromium checks a form post's CSP form-action on
+  // every redirect hop, so a 303 from the consent POST stops at that hop and
+  // the Allow button looks dead. A page that navigates on its own is not a
+  // form submission, so the hops after it are not checked.
+  it('POST answers with a page that navigates to the callback, not a redirect form-action would stop', async () => {
+    const response = await POST(
+      new Request(buildAuthorizeUrl(params), { method: 'POST', body: consentForm('mcp offline_access') }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('content-type')).toContain('text/html')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    const html = await response.text()
+    const target = refreshTarget(html)
+    expect(target.pathname).toBe('/r/user_bound_custom-mcp-1234567890-app_accounted_se')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
+    expect(target.searchParams.get('state')).toBe('xyz')
+    expect(target.searchParams.get('iss')).toBeTruthy()
+    // A link for a browser that does not follow the refresh.
+    expect(html).toContain(`href="${target.toString().replace(/&/g, '&amp;')}"`)
+  })
+
+  it('POST sends a denial to the callback through the same page', async () => {
+    const formData = consentForm('mcp offline_access')
+    formData.set('consent', 'deny')
+    const response = await POST(new Request(buildAuthorizeUrl(params), { method: 'POST', body: formData }))
+
+    expect(response.status).toBe(200)
+    const target = refreshTarget(await response.text())
+    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(target.searchParams.get('state')).toBe('xyz')
   })
 })
 

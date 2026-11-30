@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isAwaitingAttestInList, isToPayInList } from '../list-tabs'
+import type { SupplierInvoiceStatus } from '@/types'
+import { isAwaitingAttestInList, isOutstandingInList, isToPayInList, listTabFromParam } from '../list-tabs'
 
 const openOrder = { id: 'po-1', status: 'awaiting_signature', created_at: '2026-10-31T10:00:00Z', provider_status: null, provider_error_code: null }
 
@@ -86,5 +87,54 @@ describe('Att betala and a ticked "Inlagd i banken" (crm#1824)', () => {
     const open_payment = { batch: { id: 'b-1', created_at: '2026-11-01T10:00:00Z' }, payment_order: null }
     expect(isToPayInList({ ...ticked, open_payment })).toBe(false)
     expect(isToPayInList({ ...ticked, due_date: '2026-11-01', open_payment })).toBe(true)
+  })
+})
+
+describe('Att hantera: what is left to handle (crm#2249)', () => {
+  // Every status the type knows, so a new one has to be placed here.
+  const outstanding = {
+    registered: true,
+    approved: true,
+    overdue: true,
+    partially_paid: true,
+    disputed: true,
+    paid: false,
+    credited: false,
+    reversed: false,
+  } satisfies Record<SupplierInvoiceStatus, boolean>
+
+  it('lists every invoice that is not settled, and leaves out paid, credited and reversed ones', () => {
+    for (const [status, expected] of Object.entries(outstanding)) {
+      expect(isOutstandingInList({ status }), status).toBe(expected)
+    }
+  })
+
+  it('lists a credit note that is not settled, and leaves it out once it is', () => {
+    expect(isOutstandingInList({ status: 'registered', is_credit_note: true })).toBe(true)
+    expect(isOutstandingInList({ status: 'credited', is_credit_note: true })).toBe(false)
+  })
+
+  it('keeps an invoice whose payment is at the bank: nothing is settled until the payment is matched', () => {
+    const open_payment = { batch: null, payment_order: openOrder }
+    expect(isOutstandingInList({ status: 'approved', open_payment })).toBe(true)
+    expect(isToPayInList({ status: 'approved', open_payment })).toBe(false)
+  })
+})
+
+describe('listTabFromParam: the view a link opens', () => {
+  it('opens Att hantera with no ?tab= or an unknown one', () => {
+    expect(listTabFromParam(null)).toBe('outstanding')
+    expect(listTabFromParam(undefined)).toBe('outstanding')
+    expect(listTabFromParam('')).toBe('outstanding')
+    expect(listTabFromParam('unpaid')).toBe('outstanding')
+    expect(listTabFromParam('ALL')).toBe('outstanding')
+  })
+
+  it('opens the tab the link names: Att göra and the attest mails link to registered and to_pay', () => {
+    expect(listTabFromParam('registered')).toBe('registered')
+    expect(listTabFromParam('to_pay')).toBe('to_pay')
+    expect(listTabFromParam('all')).toBe('all')
+    expect(listTabFromParam('paid')).toBe('paid')
+    expect(listTabFromParam('outstanding')).toBe('outstanding')
   })
 })

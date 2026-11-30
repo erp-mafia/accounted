@@ -12,7 +12,12 @@
  *   - the item and the supplier must belong to the company; an item already
  *     converted is refused, and so is one a live verifikat books already,
  *     when the conversion would post a verifikat of its own: the second
- *     booking of the purchase (lib/documents/inbox-item-claim.ts). A
+ *     booking of the purchase (lib/documents/inbox-item-claim.ts). An item
+ *     whose invoice was credited, or whose verifikat books nothing any more,
+ *     is released: it is registered again, the new invoice takes its
+ *     pointer, and a document the old verifikat keeps goes onto the new
+ *     registration as a byte-identical copy
+ *     (lib/supplier-invoices/released-underlag.ts). A
  *     conversion that posts nothing passes: a company fills its reskontra that
  *     way and settles the invoice against the verifikat. The next step reads
  *     no hold, so a deferring company's Bokför, or a bank match the duplicate
@@ -43,7 +48,8 @@
  *   - a duplicate supplier invoice number answers the existing invoice.
  *
  * A dry run resolves the item, the supplier, the rules and the rate, and
- * computes the invoice; it allocates no ankomstnummer and writes no invoice,
+ * computes the invoice (withVerifikat: and the registration verifikat the
+ * commit would post); it allocates no ankomstnummer and writes no invoice,
  * verifikat or supplier payment details. A refusal writes none of them either.
  */
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -77,11 +83,13 @@ import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accru
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
 import { rejectSupersededInboxConversions } from '@/lib/pending-operations/supersede'
 import {
+  previewRegistrationVerifikat,
   resolveSupplierInvoiceReverseCharge,
   resolveSupplierInvoiceReverseChargeKind,
   reverseChargeAccountRefusal,
@@ -98,7 +106,12 @@ import { refuseWhenPairBooked } from './inbox-pair-guard'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { bookingStateOfItem } from '@/lib/documents/inbox-item-claim'
-import { INBOX_ITEM_DOCUMENT_HOLD, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import { INBOX_ITEM_DOCUMENT_HOLD, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import {
+  RELEASED_UNDERLAG_COPY_FAILED_WARNING,
+  copyReleasedUnderlag,
+  releasedForRegistration,
+} from '@/lib/supplier-invoices/released-underlag'
 import {
   exceedsSupplierInvoiceTotalsTolerance,
   supplierInvoiceLinesInclVat,
@@ -247,6 +260,12 @@ export async function convertInboxItemToSupplierInvoice(
      * not add up to what was approved.
      */
     approvedTotal?: number
+    /**
+     * With dryRun: the dry run also answers the registration verifikat the
+     * commit would post (preview.verifikat, null when it posts none now), or
+     * the commit's refusal of it, such as no open fiscal year.
+     */
+    withVerifikat?: boolean
   } = {},
 ): Promise<OperationOutcome<ConvertInboxItemResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -265,7 +284,13 @@ export async function convertInboxItemToSupplierInvoice(
     .eq('company_id', companyId)
     .single()
   if (fetchError || !stored) return { ok: false, code: 'INBOX_ITEM_NOT_FOUND' }
-  const item = withDocumentHold(stored as unknown as InvoiceInboxItem & DocumentHoldRow)
+  // A credited (or reversed) invoice no longer holds the item, nor does the
+  // verifikat its document sits on once that books nothing: the underlag can
+  // be registered again (released-underlag.ts). Fails closed on a read error.
+  const released = await releasedForRegistration(supabase, companyId, stored as unknown as InvoiceInboxItem & DocumentHoldRow)
+    .catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))))
+  if (released instanceof Error) return failed(released)
+  const { item, release } = released
   if (item.created_supplier_invoice_id) {
     return { ok: false, code: 'INBOX_ITEM_ALREADY_CONVERTED', details: { supplier_invoice_id: item.created_supplier_invoice_id } }
   }
@@ -512,7 +537,60 @@ export async function convertInboxItemToSupplierInvoice(
     }
   }
 
+  // The invoice as the commit below inserts it, less what only the commit
+  // draws (the ankomstnummer) or reads (the payee the document states): the
+  // dry run builds its verifikat over this same row.
+  const invoiceRow = {
+    supplier_id: body.supplier_id,
+    supplier_invoice_number: body.supplier_invoice_number,
+    invoice_date: body.invoice_date,
+    due_date: dueDate,
+    delivery_date: body.delivery_date || null,
+    status: 'registered' as const,
+    currency: fx.rate.currency,
+    exchange_rate: fx.rate.exchangeRate,
+    // Which day's kurs the SEK amounts were translated at (BFL 5 kap).
+    exchange_rate_date: fx.rate.exchangeRateDate,
+    vat_treatment: vatTreatment,
+    reverse_charge: reverseCharge,
+    reverse_charge_kind: reverseChargeKind.kind,
+    payment_reference: body.payment_reference || null,
+    subtotal: roundOre(subtotal),
+    subtotal_sek: subtotalSek,
+    vat_amount: roundOre(totalVat),
+    vat_amount_sek: vatAmountSek,
+    total,
+    total_sek: totalSek,
+    remaining_amount: total,
+    document_id: item.document_id || null,
+    notes,
+    // Invoice-level bag; the registration, periodisering and payment
+    // generators apply it to every line they book.
+    default_dimensions: defaultDimensions,
+  }
+
   if (options.dryRun) {
+    // The registration verifikat as the commit posts it: the same builder
+    // over the same row and lines, its accounts judged as the engine judges
+    // them. The ankomstnummer, drawn at the commit, only names its text.
+    const registration = options.withVerifikat
+      ? await previewRegistrationVerifikat(ctx, {
+          header: { ...invoiceRow, id: '', arrival_number: null, is_self_billed: false } as unknown as SupplierInvoice,
+          items,
+          supplierType: supplier.supplier_type as string,
+          supplierName: supplier.name as string,
+          entityType: null,
+          body,
+          booksOnRegistration,
+          paidPrivately: false,
+          total,
+          vatAmount: totalVat,
+          exchangeRate: fx.rate.exchangeRate,
+          documentId: invoiceRow.document_id,
+          inboxItemId,
+        })
+      : null
+    if (registration && !registration.ok) return registration
     return {
       ok: true,
       dryRun: true,
@@ -548,6 +626,17 @@ export async function convertInboxItemToSupplierInvoice(
             }
           : {}),
         would_create_registration_journal_entry: booksOnRegistration,
+        ...(registration ? { verifikat: registration.verifikat } : {}),
+        // Registered again after a credit: the invoice that held the item,
+        // and whether the new registration gets its own copy of the document.
+        ...(release.supplier_invoice_id || release.copy_from_document_id
+          ? {
+              registers_again: {
+                released_supplier_invoice_id: release.supplier_invoice_id,
+                copies_document: release.copy_from_document_id !== null,
+              },
+            }
+          : {}),
       },
     }
   }
@@ -577,39 +666,14 @@ export async function convertInboxItemToSupplierInvoice(
     .insert({
       user_id: userId,
       company_id: companyId,
-      supplier_id: body.supplier_id,
       arrival_number: arrivalNum,
-      supplier_invoice_number: body.supplier_invoice_number,
-      invoice_date: body.invoice_date,
-      due_date: dueDate,
-      delivery_date: body.delivery_date || null,
-      status: 'registered',
-      currency: fx.rate.currency,
-      exchange_rate: fx.rate.exchangeRate,
-      // Which day's kurs the SEK amounts were translated at (BFL 5 kap).
-      exchange_rate_date: fx.rate.exchangeRateDate,
-      vat_treatment: vatTreatment,
-      reverse_charge: reverseCharge,
-      reverse_charge_kind: reverseChargeKind.kind,
-      payment_reference: body.payment_reference || null,
+      ...invoiceRow,
       // What the document itself says to pay to, validated: a payment
       // compares it with the supplier card instead of trusting either.
       payee_bankgiro: payeeAssessment.stated.payee_bankgiro,
       payee_plusgiro: payeeAssessment.stated.payee_plusgiro,
       payee_iban: payeeAssessment.stated.payee_iban,
       payee_bic: payeeAssessment.stated.payee_bic,
-      subtotal: roundOre(subtotal),
-      subtotal_sek: subtotalSek,
-      vat_amount: roundOre(totalVat),
-      vat_amount_sek: vatAmountSek,
-      total,
-      total_sek: totalSek,
-      remaining_amount: total,
-      document_id: item.document_id || null,
-      notes,
-      // Invoice-level bag; the registration, periodisering and payment
-      // generators apply it to every line they book.
-      default_dimensions: defaultDimensions,
     })
     .select()
     .single()
@@ -624,37 +688,11 @@ export async function convertInboxItemToSupplierInvoice(
     const isDuplicateNumber =
       pgErr?.code === '23505' && (pgErr.message || '').includes('idx_supplier_invoices_company_supplier_number')
     if (isDuplicateNumber) {
-      const { data: existing } = await supabase
-        .from('supplier_invoices')
-        .select('id, supplier_invoice_number, status')
-        .eq('company_id', companyId)
-        .eq('supplier_id', body.supplier_id)
-        .eq('supplier_invoice_number', body.supplier_invoice_number)
-        .maybeSingle()
-
-      let creditNoteId: string | null = null
-      if (existing?.status === 'credited') {
-        const { data: creditNote } = await supabase
-          .from('supplier_invoices')
-          .select('id')
-          .eq('company_id', companyId)
-          .eq('credited_invoice_id', existing.id)
-          .eq('is_credit_note', true)
-          .maybeSingle()
-        creditNoteId = creditNote?.id ?? null
-      }
       return {
         ok: false,
         code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER',
         details: {
-          existing: existing
-            ? {
-                id: existing.id,
-                supplier_invoice_number: existing.supplier_invoice_number,
-                status: existing.status,
-                credit_note_id: creditNoteId,
-              }
-            : null,
+          existing: await readDuplicateNumberHolder(supabase, companyId, body.supplier_id, body.supplier_invoice_number),
         },
       }
     }
@@ -681,6 +719,9 @@ export async function convertInboxItemToSupplierInvoice(
   let registrationJournalEntryId: string | null = null
   // A periodisering month that could not be posted after the registration.
   let releaseFailed = false
+  // The released underlag got no copy: the invoice keeps the original, and
+  // the person is told (the verifikat is posted and stands).
+  let copyFailed = false
 
   // #967: deferred companies register WITHOUT booking; ekonomi books later.
   // Kontantmetoden books at payment, except an EU goods acquisition (ML
@@ -709,11 +750,23 @@ export async function convertInboxItemToSupplierInvoice(
 
         // The verifikat has its underlag (BFL 5 kap 6 §). It was booked from
         // this document. A failed link fails nothing: the verifikat is posted
-        // and immutable, and the invoice stays usable.
+        // and immutable, and the invoice stays usable. A document that stays
+        // on the verifikat of a credited registration goes on as a copy.
         if (item.document_id) {
           try {
-            await linkToJournalEntry(supabase, companyId, item.document_id, journalEntry.id, linkBasisColumns('user_created'))
+            if (release.copy_from_document_id) {
+              await copyReleasedUnderlag(supabase, companyId, userId, {
+                sourceDocumentId: release.copy_from_document_id,
+                supplierInvoiceId: invoice.id as string,
+                journalEntryId: journalEntry.id,
+              })
+            } else {
+              await linkToJournalEntry(supabase, companyId, item.document_id, journalEntry.id, linkBasisColumns('user_created'))
+            }
           } catch (linkError) {
+            // Told to the person only for the copy: a plain link that fails
+            // has always been logged and anchored later by the nightly sweep.
+            if (release.copy_from_document_id) copyFailed = true
             log.warn('inbox convert: document not linked to the registration verifikat', {
               documentId: item.document_id,
               journalEntryId: journalEntry.id,
@@ -768,8 +821,27 @@ export async function convertInboxItemToSupplierInvoice(
         details: { reason: err instanceof Error ? err.message : 'unknown', step: 'registration_journal_entry' },
       }
     }
+  } else if (release.copy_from_document_id) {
+    // Registered again with no verifikat now: the invoice gets its own copy
+    // of the underlag, which its booking anchors later.
+    try {
+      await copyReleasedUnderlag(supabase, companyId, userId, {
+        sourceDocumentId: release.copy_from_document_id,
+        supplierInvoiceId: invoice.id as string,
+        journalEntryId: null,
+      })
+    } catch (copyError) {
+      copyFailed = true
+      log.warn('inbox convert: no copy of the released underlag for the invoice', {
+        documentId: release.copy_from_document_id,
+        supplierInvoiceId: invoice.id,
+        error: copyError instanceof Error ? copyError.message : String(copyError),
+      })
+    }
   }
 
+  // The item names its invoice. Registered again after a credit, the new
+  // invoice takes the pointer over from the credited one.
   const { error: stampError } = await supabase
     .from('invoice_inbox_items')
     .update({ created_supplier_invoice_id: invoice.id })
@@ -843,11 +915,12 @@ export async function convertInboxItemToSupplierInvoice(
       registration_journal_entry_id: registrationJournalEntryId,
       inbox_item_id: inboxItemId,
     },
-    ...(payeeAssessment.alert || releaseFailed
+    ...(payeeAssessment.alert || releaseFailed || copyFailed
       ? {
           warnings: [
             ...(payeeAssessment.alert ? [payeeAlertWarning(payeeAssessment.alert)] : []),
             ...(releaseFailed ? [{ ...ACCRUAL_RELEASE_FAILED_WARNING }] : []),
+            ...(copyFailed ? [{ ...RELEASED_UNDERLAG_COPY_FAILED_WARNING }] : []),
           ],
         }
       : {}),

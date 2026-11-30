@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CashAccount, CashAccountSource, MappingResult } from '@/types'
 import { createLogger } from '@/lib/logger'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { ledgersWithPostedLines, pickKeeper, type TwinCandidate } from '@/lib/cash-accounts/twins'
@@ -414,10 +415,26 @@ export function findOrphanedCounterLedger(
   return null
 }
 
+/** A counter leg on the ledger of a cash account kept in another currency. */
+export interface CurrencyCounterLeg {
+  account_number: string
+  /** The currency the cash account is kept in. */
+  currency: string
+}
+
 export interface CounterLegGuardResult {
   mappingResult: MappingResult
   /** The 19xx ledger the result must not book its counter leg on, or null. */
   refusedLedger: string | null
+  /**
+   * The counter legs on a cash account kept in another currency (an own
+   * transfer to or from it). Their lines are booked in kronor only: the
+   * engine stamps the currency figure on the line of the row being booked
+   * (withBankLegCurrency), and that account's own row is another row. The
+   * line counts in the currency once that row is linked to the verifikat
+   * (account_line_amounts_from_bank_rows), so a door can say so.
+   */
+  currencyLegs: CurrencyCounterLeg[]
 }
 
 /**
@@ -452,10 +469,10 @@ export async function guardCounterLegs(
     mappingResult.credit_account,
     ...mappingResult.vat_lines.map((l) => l.account_number),
   ].filter(isCounterCashLeg)
-  if (legs.length === 0) return { mappingResult, refusedLedger: null }
+  if (legs.length === 0) return { mappingResult, refusedLedger: null, currencyLegs: [] }
 
   const topology = await loadCashAccountTopology(supabase, companyId)
-  if (!topology) return { mappingResult, refusedLedger: null }
+  if (!topology) return { mappingResult, refusedLedger: null, currencyLegs: [] }
 
   const own = settlementCashAccountId
     ? (topology.rows.find((row) => row.id === settlementCashAccountId) ?? null)
@@ -476,7 +493,7 @@ export async function guardCounterLegs(
       })),
     }
     if (result.debit_account === settlementAccount && result.credit_account === settlementAccount) {
-      return { mappingResult, refusedLedger: rewrittenTwin }
+      return { mappingResult, refusedLedger: rewrittenTwin, currencyLegs: [] }
     }
   }
 
@@ -486,7 +503,14 @@ export async function guardCounterLegs(
     ...result.vat_lines.map((l) => l.account_number),
   ].filter(isCounterCashLeg)
   const orphaned = findOrphanedCounterLedger(remaining, settlementAccount, topology.orphaned)
-  return { mappingResult: result, refusedLedger: orphaned }
+  const currencyLegs = [...new Set(remaining)].flatMap((account): CurrencyCounterLeg[] => {
+    const currencies = new Set(
+      topology.rows.filter((row) => row.ledger_account === account).map((row) => (row.currency ?? 'SEK').toUpperCase()),
+    )
+    const [currency] = currencies
+    return currencies.size === 1 && !isKronorCurrency(currency) ? [{ account_number: account, currency }] : []
+  })
+  return { mappingResult: result, refusedLedger: orphaned, currencyLegs }
 }
 
 export interface CounterLegContext {

@@ -89,6 +89,7 @@ import { getActor } from '@/lib/bookkeeping/actor-context'
 import { isBankMovementEntry } from '@/lib/transactions/bank-link'
 import { readNamedBankRows } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
 import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import {
   detectBookingDuplicate,
@@ -698,6 +699,27 @@ export async function bulkBookTransactions(
       { transactionId: body.tx_ids[0], journalEntryId: result.journal_entry_id },
       'explicit',
     )
+  }
+
+  // A new verifikat's line on another bank-fed account (a payout booked
+  // against the payment provider's balance) meets that account's open row; it
+  // is dated on its rows' one day. Linking rows to a verifikat posted earlier
+  // books nothing new. Best-effort: the rows' own ledgers are read only when
+  // unread, and a failed read skips the step.
+  if (newEntryPayload) {
+    try {
+      const ownLedgers = [...(await rowLedgers()).values()]
+      await linkOtherAccountRows(
+        supabase,
+        companyId,
+        userId,
+        { journalEntryId: result.journal_entry_id, entryDate: txTyped[0]!.date, lines: newEntryPayload.lines },
+        ownLedgers,
+        opLog,
+      )
+    } catch (err) {
+      opLog.warn('bulk booked, its rows\' ledgers unreadable: rows on the other accounts stay open', { err })
+    }
   }
 
   return {

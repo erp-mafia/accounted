@@ -26,6 +26,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { parseVoucherRefFromFileName } from '@/lib/documents/filename-voucher-ref'
 import {
   buildVoucherIndex,
@@ -34,11 +35,16 @@ import {
   fetchFiscalPeriods,
   fetchVouchersForNumbers,
   hasSourceRefVouchers,
+  sourceRefKey,
   sourceVoucherLabel,
   voucherLabel,
   type FiscalPeriodRow,
   type VoucherRow,
 } from '@/lib/documents/voucher-ref-resolver'
+import { dbError } from '@/lib/errors/db-error'
+import { readLinkBasis } from '@/lib/links/link-basis'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 export type UnderlagPlanStatus =
   /** Exactly one open verifikat: safe to pre-select. */
@@ -290,4 +296,182 @@ export async function planPermitsAttach(
     return true
   }
   return override && row.candidates.length === 0
+}
+
+/** The rule every link this import makes by a filename records (link_evidence.rule_id). */
+export const UNDERLAG_FILENAME_RULE_ID = 'underlag_filename_reference'
+
+/** The verifikat a file is about to be attached to, as the attach route read it. */
+export interface UnderlagAttachTarget {
+  id: string
+  fiscal_period_id: string | null
+  source_voucher_series: string | null
+  source_voucher_number: number | null
+}
+
+/**
+ * The verifikat that already holds the file's bytes, named the way the receipt
+ * hunt names one (UnderlagElsewhere, lib/receipt-hunt/underlag-elsewhere.ts).
+ */
+export interface UnderlagHeldElsewhere {
+  /** Accounted's own label for it ("A12"), '-' when it cannot be read. */
+  voucher: string
+  journal_entry_id: string
+  entry_date: string | null
+  /** The current document on it that has these bytes. */
+  document_id: string
+}
+
+interface HeldCopy {
+  id: string
+  journal_entry_id: string
+  link_evidence: unknown
+}
+
+interface HolderEntry {
+  id: string
+  fiscal_period_id: string | null
+  entry_date: string
+  voucher_series: string | null
+  voucher_number: number | null
+  source_voucher_series: string | null
+  source_voucher_number: number | null
+}
+
+function sourceRefOf(entry: Pick<HolderEntry, 'source_voucher_series' | 'source_voucher_number'>): string | null {
+  return entry.source_voucher_series && entry.source_voucher_number != null
+    ? sourceRefKey(entry.source_voucher_series, entry.source_voucher_number)
+    : null
+}
+
+/**
+ * Whether the copy on `holder` and the one about to go on `target` are both
+ * the old system's own word. An export lists a file once per verifikat that
+ * had it (an invoice and its payment, a statement covering several fees),
+ * each copy named after its own verifikat with its series, so two copies this
+ * import placed by two such names are both the source's. A bare number is
+ * not such a name: it can be a supplier invoice number (`42_...`), and one
+ * bare name confirmed against two series is one name read twice. The same
+ * source verifikat in another year is not the export's word either: the
+ * numbering restarts every year and the filename carries no year, so that is
+ * one file from one year's export resolved again in another year. The same
+ * source verifikat in the same year is the copy a year imported again carries
+ * (isLiveCopy, voucher-ref-resolver.ts).
+ */
+function isTheExportsOwnCopy(
+  copy: HeldCopy,
+  holder: HolderEntry | undefined,
+  target: UnderlagAttachTarget,
+  filename: string | null,
+): boolean {
+  if (!filename || !holder) return false
+  if (parseVoucherRefFromFileName(filename)?.series == null) return false
+  if (readLinkBasis({ link_evidence: copy.link_evidence }).evidence?.rule_id !== UNDERLAG_FILENAME_RULE_ID) return false
+  const held = sourceRefOf(holder)
+  const wanted = sourceRefOf(target)
+  if (!held || !wanted) return false
+  if (held !== wanted) return true
+  return holder.fiscal_period_id === target.fiscal_period_id
+}
+
+/**
+ * The verifikat that keeps a file off `target`, or null when it may be
+ * attached: one that already holds the same bytes (SHA-256) as current
+ * underlag in the company.
+ *
+ * The plan sees only filenames, and a filename is weak evidence: its number
+ * may be another year's verifikat or a supplier invoice number. A link to a
+ * posted verifikat can never be moved (enforce_document_journal_entry_immutability),
+ * so where the bytes already sit is the stronger word. It wins over the
+ * filename unless both copies are the export's own (isTheExportsOwnCopy): a
+ * copy the provider migration carried over, one a person placed, one from the
+ * inbox, one from before links recorded their basis, or one this import made
+ * from the same number in another year keeps the file where it is.
+ *
+ * `filename` is the name the target was resolved from, or null for a target
+ * the person picked by hand (override): their word on which verifikat, given
+ * without knowing the file already has one, is never the export's.
+ *
+ * Bytes already on `target` itself answer null: a re-run converges on the
+ * row already there, as before.
+ *
+ * Reads only. A copy placed between this read and the attach is not seen, as
+ * with every SELECT-then-insert dedupe (dedupeByContent in document-service.ts).
+ * Throws when a read fails, so a failure never reads as "nowhere else".
+ */
+export async function underlagHeldElsewhere(
+  supabase: SupabaseClient,
+  companyId: string,
+  sha256Hash: string,
+  target: UnderlagAttachTarget,
+  options: { filename: string | null },
+): Promise<UnderlagHeldElsewhere | null> {
+  const copies = await fetchAllRows<HeldCopy>(({ from, to }) =>
+    supabase
+      .from('document_attachments')
+      .select('id, journal_entry_id, link_evidence, created_at')
+      .eq('company_id', companyId)
+      .eq('sha256_hash', sha256Hash)
+      .eq('is_current_version', true)
+      .not('journal_entry_id', 'is', null)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  if (copies.length === 0 || copies.some((copy) => copy.journal_entry_id === target.id)) return null
+
+  const { data: holderRows, error: holderError } = await readInSlices<HolderEntry>(
+    [...new Set(copies.map((copy) => copy.journal_entry_id))],
+    (ids) =>
+      supabase
+        .from('journal_entries')
+        .select('id, fiscal_period_id, entry_date, voucher_series, voucher_number, source_voucher_series, source_voucher_number')
+        .eq('company_id', companyId)
+        .in('id', ids),
+  )
+  if (holderError) throw dbError(holderError, 'underlag attach: holder lookup failed')
+  const holders = new Map(holderRows.map((row) => [row.id, row]))
+
+  for (const copy of copies) {
+    const holder = holders.get(copy.journal_entry_id)
+    if (isTheExportsOwnCopy(copy, holder, target, options.filename)) continue
+    return {
+      voucher: holder ? formatVoucher(holder) : '-',
+      journal_entry_id: copy.journal_entry_id,
+      entry_date: holder?.entry_date ?? null,
+      document_id: copy.id,
+    }
+  }
+  return null
+}
+
+/** "A12 (2023-03-14)", or null when the verifikat has no number to show. */
+function namedVoucher(voucher: string, entryDate: string | null): string | null {
+  if (voucher === '-') return null
+  return entryDate ? `${voucher} (${entryDate})` : voucher
+}
+
+/**
+ * The refusal, naming where the file already is and where the import would
+ * have put it: the result list shows only the file, and the two dates are
+ * what tell a file from another year's export. Unnamed, it is the
+ * registry's UNDERLAG_ALREADY_ELSEWHERE text word for word.
+ */
+export function underlagHeldElsewhereMessages(
+  held: Pick<UnderlagHeldElsewhere, 'voucher' | 'entry_date'>,
+  target: { voucher_series?: string | null; voucher_number?: number | null; entry_date?: string | null },
+): { message_sv: string; message_en: string } {
+  const holder = namedVoucher(held.voucher, held.entry_date)
+  const targetLabel = formatVoucher(target)
+  const here = namedVoucher(targetLabel, target.entry_date ?? null)
+  return {
+    message_sv:
+      `Filen är redan underlag på ${holder ? `verifikation ${holder}` : 'en annan verifikation'} ` +
+      `och kopplas därför inte till ${here ?? 'den här verifikationen'}. ` +
+      `Hör filen till båda, öppna ${here ? targetLabel : 'verifikationen'} och lägg till filen med Lägg till underlag.`,
+    message_en:
+      `The file is already underlag on ${holder ? `verifikat ${holder}` : 'another verifikat'}, ` +
+      `so it was not attached to ${here ?? 'this verifikat'}. ` +
+      `If it belongs to both, open ${here ? targetLabel : 'the verifikat'} and add the file with Add document.`,
+  }
 }

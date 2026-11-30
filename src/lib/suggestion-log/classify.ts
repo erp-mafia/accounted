@@ -61,6 +61,8 @@ export interface LoggedSuggestion {
 export interface SuggestionEvidence {
   seen_count?: number
   rule_mode?: string
+  /** The version of the counterpart rule that offered it (categorization_templates.version). */
+  template_version?: number
   rule_own?: boolean
   rule_requires_review?: boolean
   /** Set only when true: a person set the rule to always ask. */
@@ -73,6 +75,8 @@ export interface SuggestionEvidence {
   reverse_charge_box_unconfirmed?: true
   /** Set only when true: a read on a row where an auto-learned mapping row no longer read would have proposed. */
   replaces_learned_rule?: true
+  /** Set only when true: a learned counterpart whose moms is no one Swedish rate, booked only after a review. */
+  vat_unknown?: true
 }
 
 /** The stored read as the log keeps it: the reasoning only as a hash. */
@@ -140,6 +144,7 @@ function evidenceOf(p: BookingProposal): SuggestionEvidence | undefined {
   const evidence: SuggestionEvidence = {
     ...(p.seen_count !== undefined ? { seen_count: p.seen_count } : {}),
     ...(p.rule_mode !== undefined ? { rule_mode: p.rule_mode } : {}),
+    ...(p.template_version !== undefined ? { template_version: p.template_version } : {}),
     ...(p.rule_own !== undefined ? { rule_own: p.rule_own } : {}),
     ...(p.rule_requires_review !== undefined ? { rule_requires_review: p.rule_requires_review } : {}),
     ...(p.rule_always_review ? { rule_always_review: true as const } : {}),
@@ -148,6 +153,7 @@ function evidenceOf(p: BookingProposal): SuggestionEvidence | undefined {
     ...(p.read_reverse_charge_kind ? { read_reverse_charge_kind: p.read_reverse_charge_kind } : {}),
     ...(p.reverse_charge_box_unconfirmed ? { reverse_charge_box_unconfirmed: true as const } : {}),
     ...(p.replaces_learned_rule ? { replaces_learned_rule: true as const } : {}),
+    ...(p.vat_unknown ? { vat_unknown: true as const } : {}),
   }
   return Object.keys(evidence).length > 0 ? evidence : undefined
 }

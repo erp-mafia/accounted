@@ -650,6 +650,91 @@ describe('pollBankFeedConsent', () => {
     expect(connect.revokeConsent).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['leaves out the account not chosen', 'ACC003'],
+    ['lists the chosen account under an id of its own', 'ACC903'],
+  ])('saves Svea\'s earlier selection when the second consent %s', async (_case, secondUid) => {
+    mocks.connect.mockReturnValue(fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-03-29' }) }))
+    // Svea lists the företagskonto and its card account (no IBAN); the picker sends both, the card account unticked.
+    // The second consent names the chosen account by IBAN, so the card account cannot be one of its accounts.
+    const listed = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }, { uid: 'ACC001', currency: 'SEK', enabled: false, name: 'SVEA_MQ_Debit_B2B' }]
+    const chosen = [{ uid: 'ACC003', enabled: true, ledger_account: '1930' }, { uid: 'ACC001', enabled: false, ledger_account: null }]
+    const second = row({ bic: 'SVEASESS', session_id: 'consent-2', accounts_data: listed, consent_attempt: { method: 'qr', state: 'pending', listing_only: false, listing_consent_id: 'consent-1', selection: { listing_only: false, accounts: chosen, replace_connection_id: null, extended_history_days: 365 } } })
+    const stored = [{ uid: secondUid, currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }]
+    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
+    mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'pending_selection', session_id: 'consent-2', bank_name: 'Svea Bank', accounts_data: stored, aggregator: 'open_payments' } })
+    mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: stored })
+    const { supabase } = stub({
+      bank_connections: [{ data: second, error: null }, { data: { ...second, status: 'pending_selection', accounts_data: stored }, error: null }, { data: { ...second, status: 'active', accounts_data: stored }, error: null }],
+      cash_accounts: [{ data: [], error: null }],
+      ...orgAnswers(),
+    })
+    expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true, data: { state: 'valid', status: 'active' } })
+    expect(mocks.saveSelection).toHaveBeenCalledWith(supabase, 'co-1', 'user-1', CONNECTION, 'tok', [
+      { uid: secondUid, enabled: true, currency: 'SEK', ledger_account: '1930', reuse_cash_account_id: null },
+    ])
+  })
+
+  it('shows Svea\'s picker again, saving nothing, when the second consent leaves out a chosen account', async () => {
+    const connect = fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-03-29' }) })
+    mocks.connect.mockReturnValue(connect)
+    const listed = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }, { uid: 'ACC001', currency: 'SEK', enabled: true, iban: 'SE7750000000056990607246' }]
+    const chosen = [{ uid: 'ACC003', enabled: true, ledger_account: '1930' }, { uid: 'ACC001', enabled: true, ledger_account: '1931' }]
+    const second = row({ bic: 'SVEASESS', session_id: 'consent-2', accounts_data: listed, consent_attempt: { method: 'qr', state: 'pending', listing_only: false, listing_consent_id: 'consent-1', selection: { listing_only: false, accounts: chosen, replace_connection_id: null, extended_history_days: 365 } } })
+    const stored = [{ uid: 'ACC903', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }]
+    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
+    mocks.resolveLedger.mockResolvedValue({ ledgerAccount: '1930', reuseCashAccountId: null, source: 'allocated' })
+    const { supabase } = stub({ bank_connections: [{ data: second, error: null }, { data: { ...second, status: 'pending_selection', accounts_data: stored }, error: null }], ...orgAnswers() })
+    expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({
+      ok: true, data: { state: 'valid', status: 'pending_selection', needs_second_consent: false, accounts: [{ uid: 'ACC903', suggested_ledger_account: '1930' }] },
+    })
+    expect(mocks.saveSelection).not.toHaveBeenCalled()
+    expect(connect.revokeConsent).not.toHaveBeenCalled()
+  })
+
+  it('leaves Svea\'s unticked card account off when the second consent gives its id to another account', async () => {
+    mocks.connect.mockReturnValue(fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-03-29' }) }))
+    // The chosen account (no ledger picked) is renumbered and the card account, unticked, now carries the chosen account's old id.
+    const listed = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }, { uid: 'ACC001', currency: 'SEK', enabled: false, name: 'SVEA_MQ_Debit_B2B' }]
+    const chosen = [{ uid: 'ACC003', enabled: true, ledger_account: null }, { uid: 'ACC001', enabled: false, ledger_account: null }]
+    const second = row({ bic: 'SVEASESS', session_id: 'consent-2', accounts_data: listed, consent_attempt: { method: 'qr', state: 'pending', listing_only: false, listing_consent_id: 'consent-1', selection: { listing_only: false, accounts: chosen, replace_connection_id: null, extended_history_days: 365 } } })
+    const stored = [{ uid: 'ACC903', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }, { uid: 'ACC003', currency: 'SEK', enabled: true, name: 'SVEA_MQ_Debit_B2B' }]
+    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
+    mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'pending_selection', session_id: 'consent-2', bank_name: 'Svea Bank', accounts_data: stored, aggregator: 'open_payments' } })
+    mocks.resolveLedger.mockResolvedValueOnce({ ledgerAccount: '1930', reuseCashAccountId: null, source: 'allocated' }).mockResolvedValueOnce({ ledgerAccount: '1931', reuseCashAccountId: null, source: 'allocated' })
+    mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: stored })
+    const { supabase } = stub({
+      bank_connections: [{ data: second, error: null }, { data: { ...second, status: 'pending_selection', accounts_data: stored }, error: null }, { data: { ...second, status: 'active', accounts_data: stored }, error: null }],
+      cash_accounts: [{ data: [], error: null }],
+      ...orgAnswers(),
+    })
+    expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true, data: { state: 'valid', status: 'active' } })
+    const saved = mocks.saveSelection.mock.calls[0][5] as Array<{ uid: string; enabled: boolean }>
+    expect(saved.filter((a) => a.enabled).map((a) => a.uid)).toEqual(['ACC903'])
+  })
+
+  it('keeps each currency\'s choice when Svea\'s second consent lists one IBAN in two currencies', async () => {
+    mocks.connect.mockReturnValue(fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-03-29' }) }))
+    const iban = 'SE8050000000052131234567'
+    const listed = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban }, { uid: 'ACC004', currency: 'EUR', enabled: true, iban }]
+    const chosen = [{ uid: 'ACC003', enabled: true, ledger_account: '1930' }, { uid: 'ACC004', enabled: true, ledger_account: '1931' }]
+    const second = row({ bic: 'SVEASESS', session_id: 'consent-2', accounts_data: listed, consent_attempt: { method: 'qr', state: 'pending', listing_only: false, listing_consent_id: 'consent-1', selection: { listing_only: false, accounts: chosen, replace_connection_id: null, extended_history_days: 365 } } })
+    const stored = [{ uid: 'ACC903', currency: 'SEK', enabled: true, iban }, { uid: 'ACC904', currency: 'EUR', enabled: true, iban }]
+    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
+    mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'pending_selection', session_id: 'consent-2', bank_name: 'Svea Bank', accounts_data: stored, aggregator: 'open_payments' } })
+    mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: stored })
+    const { supabase } = stub({
+      bank_connections: [{ data: second, error: null }, { data: { ...second, status: 'pending_selection', accounts_data: stored }, error: null }, { data: { ...second, status: 'active', accounts_data: stored }, error: null }],
+      cash_accounts: [{ data: [], error: null }],
+      ...orgAnswers(),
+    })
+    expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true, data: { state: 'valid', status: 'active' } })
+    expect(mocks.saveSelection).toHaveBeenCalledWith(supabase, 'co-1', 'user-1', CONNECTION, 'tok', [
+      { uid: 'ACC903', enabled: true, currency: 'SEK', ledger_account: '1930', reuse_cash_account_id: null },
+      { uid: 'ACC904', enabled: true, currency: 'EUR', ledger_account: '1931', reuse_cash_account_id: null },
+    ])
+  })
+
   it('hands over the Enable Banking row reading Svea\'s chosen account when the second consent is valid, even with the switch\'s row lost on the way', async () => {
     mocks.connect.mockReturnValue(fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-03-29' }) }))
     const chosen = [{ uid: 'ACC003', enabled: true, ledger_account: '1930' }]

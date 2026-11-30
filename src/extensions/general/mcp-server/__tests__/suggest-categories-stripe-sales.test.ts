@@ -1,7 +1,8 @@
 /**
  * gnubok_suggest_categories: a Stripe sale (a card payment from the Stripe
- * feed, money in) carries no moms and no buyer country, so nothing matched
- * it and it was listed in no_signal_transaction_ids with nothing to go on.
+ * feed, money in) carries no moms (only the buyer's countries when Stripe
+ * states them), so nothing matched it and it was listed in
+ * no_signal_transaction_ids with nothing to go on.
  * It now leads with how Stripe sales are booked (one samlingsverifikat per
  * day), the verifikat that booked the latest one, and where its moms comes
  * from: never an account or a rate. A row nothing matched that is not a
@@ -25,7 +26,13 @@ vi.mock('@/lib/transactions/salary-run-payouts', async (importActual) => ({
 }))
 
 import { tools } from '../server'
-import { STRIPE_DAILY_SALES_PROPOSAL_ID, STRIPE_SALE_VAT_HINT, isStripeSaleRow } from '../stripe-sales'
+import {
+  STRIPE_DAILY_SALES_PROPOSAL_ID,
+  STRIPE_MANAGED_PAYMENTS_HINT,
+  STRIPE_MANAGED_PAYMENTS_PROPOSAL_ID,
+  STRIPE_SALE_VAT_HINT,
+  isStripeSaleRow,
+} from '../stripe-sales'
 
 const suggest = tools.find((t) => t.name === 'gnubok_suggest_categories')!
 
@@ -141,5 +148,51 @@ describe('isStripeSaleRow', () => {
     expect(isStripeSaleRow(stripeFee)).toBe(false)
     expect(isStripeSaleRow({ ...stripeSale, transaction_method: 'transfer' })).toBe(false) // a payout
     expect(isStripeSaleRow({ ...stripeSale, import_source: null })).toBe(false) // a bank row
+  })
+})
+
+describe('gnubok_suggest_categories: a Stripe Managed Payments sale', () => {
+  const managedSale = { ...stripeSale, id: 'tx-mp-sale', stripe_managed_payments: true, billing_country: 'SE', card_country: 'SE' }
+  const managedFee = { ...stripeFee, id: 'tx-mp-fee', stripe_managed_payments: true }
+  const managedTax = { ...stripeFee, id: 'tx-mp-tax', amount: -250, description: 'Moms som Stripe redovisar (Zqxw Vrpt)', stripe_managed_payments: true }
+  const cardFee: BookingProposal = {
+    template_id: 'bank_fee', source: 'catalog', name_sv: 'Bankkostnad', confidence: 0.9,
+    debit_account: '6570', credit_account: '1686', booking: { kind: 'template' },
+  } as unknown as BookingProposal
+
+  it('carries one proposal on every row of the sale: ask the user, never an account, a rate or the daily-sales hint', async () => {
+    const { out, mock } = run([managedSale, managedFee, managedTax], undefined, { 'tx-mp-fee': [cardFee] })
+    const result = await out
+    for (const id of ['tx-mp-sale', 'tx-mp-fee', 'tx-mp-tax']) {
+      expect(result.proposals[id]).toHaveLength(1)
+      const [only] = result.proposals[id]
+      expect(only.id).toBe(STRIPE_MANAGED_PAYMENTS_PROPOSAL_ID)
+      expect(only.hint).toBe(STRIPE_MANAGED_PAYMENTS_HINT)
+      expect(only.books_without_review).toBe(false)
+      expect(only).not.toHaveProperty('categorize_args')
+      expect(only).not.toHaveProperty('account')
+      expect(only).not.toHaveProperty('vat_treatment')
+    }
+    expect(result.no_signal_transaction_ids).toEqual([])
+    // Nor does a keyword suggestion or a learned counterpart name an account.
+    const answer = result as unknown as { suggestions: Record<string, unknown[]>; counterparty_matches: Record<string, unknown> }
+    for (const id of ['tx-mp-sale', 'tx-mp-fee', 'tx-mp-tax']) {
+      expect(answer.suggestions[id]).toEqual([])
+      expect(answer.counterparty_matches).not.toHaveProperty(id)
+    }
+    // The daily-sales example is not read for a sale Stripe made.
+    expect(mock.findCalls('transactions', 'eq')).not.toContainEqual(['import_source', 'stripe'])
+  })
+
+  it('tells the agent the buyer countries do not decide the moms, and that the booking is the user\'s to decide', () => {
+    expect(STRIPE_MANAGED_PAYMENTS_HINT).toContain('välj aldrig moms utifrån dem')
+    expect(STRIPE_MANAGED_PAYMENTS_HINT).toContain('fråga användaren')
+    expect(STRIPE_MANAGED_PAYMENTS_HINT).not.toMatch(/\b[1-8]\d{3}\b/) // names no account
+  })
+
+  it('leaves an ordinary Stripe sale on the daily-sales proposal', async () => {
+    const result = await run([stripeSale, managedSale], { data: [] }).out
+    expect(result.proposals['tx-stripe-sale'][0].id).toBe(STRIPE_DAILY_SALES_PROPOSAL_ID)
+    expect(result.proposals['tx-mp-sale'][0].id).toBe(STRIPE_MANAGED_PAYMENTS_PROPOSAL_ID)
   })
 })

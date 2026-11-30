@@ -126,12 +126,16 @@
     "event-log",
     "webhooks"
   ],
+  "invoice.uncredited": [
+    "event-log"
+  ],
   "journal_entry.committed": [
     "event-log",
     "webhooks"
   ],
   "journal_entry.corrected": [
     "unlearn-on-reversal",
+    "tax-account-row-follows-correction",
     "event-log",
     "webhooks"
   ],
