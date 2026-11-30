@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isOwnPersonalNumber, ownPersonalNumberHash } from '@/lib/company-lookup/own-firm'
-import { bankIdSignatoryProof } from '@/lib/company-lookup/signatory'
+import { bankIdSignatoryOrgNumbers } from '@/lib/company-lookup/signatory'
 
 /**
  * Ids per existence probe. They travel in the PostgREST query string as
@@ -51,9 +51,9 @@ async function hasAnyJournalEntry(
  * (lib/company-lookup/signatory.ts). An org number in Accounted is typed, not
  * proven, so only these may be looked up in other accounts.
  *
- * Whether the login has register roles to read does not depend on the
- * number, so once it has none the remaining numbers are only checked against
- * the personnummer. A failed read throws: not knowing is not a proof.
+ * Three reads whatever the number of companies: the person's BankID link,
+ * and their identity and register roles once for all the numbers. A failed
+ * read throws: not knowing is not a proof.
  */
 async function provenOrgNumbers(
   supabase: SupabaseClient,
@@ -62,19 +62,9 @@ async function provenOrgNumbers(
   orgNumbers: string[],
 ): Promise<string[]> {
   const ownHash = await ownPersonalNumberHash(supabase, userId)
-  const proven: string[] = []
-  let rolesReadable = true
-  for (const orgNumber of orgNumbers) {
-    if (isOwnPersonalNumber(orgNumber, ownHash)) {
-      proven.push(orgNumber)
-      continue
-    }
-    if (!rolesReadable) continue
-    const proof = await bankIdSignatoryProof(service, [userId], orgNumber)
-    if (proof === 'proven') proven.push(orgNumber)
-    else if (proof === 'no_bankid') rolesReadable = false
-  }
-  return proven
+  const ownFirms = orgNumbers.filter((orgNumber) => isOwnPersonalNumber(orgNumber, ownHash))
+  const others = orgNumbers.filter((orgNumber) => !ownFirms.includes(orgNumber))
+  return [...ownFirms, ...(await bankIdSignatoryOrgNumbers(service, [userId], others))]
 }
 
 /**

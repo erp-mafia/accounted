@@ -276,6 +276,8 @@ describe('shouldShowOtherAccountHint', () => {
     expect(service.calls.filter((c) => c.table === 'companies' && c.method === 'in').map((c) => c.args)).toEqual([
       ['org_number', [OWN_COMPANY.org_number]],
     ])
+    // The person's BankID identity and roles are read once for every number.
+    expect(service.from.mock.calls.filter(([table]) => String(table).startsWith('bankid_')).length).toBe(2)
   })
 
   it('is false when the user has no companies', async () => {
