@@ -11459,6 +11459,13 @@ const STOCK_COUNT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Den signerade kopian kunde inte sparas: kontrollera filtypen och storleken.',
     message_en: 'The signed copy could not be saved: check the file type and size.',
   },
+  STOCK_COUNT_UNMODELLED_ACCOUNTS: {
+    httpStatus: 409,
+    message_sv:
+      'Lagret har ett saldo på ett konto som inventeringslistan inte jämförs med (1400-1409 eller halvfabrikat 1430-1439). Flytta saldot till kontot för rätt slag av lager (till exempel 1410 råvaror eller 1450 färdiga varor) innan lagerförändringen bokförs.',
+    message_en:
+      'Stock carries a balance on an account the stock count is not compared with (1400-1409 or semi-finished goods 1430-1439). Move the balance to the account of the right kind of stock (such as 1410 raw materials or 1450 finished goods) before the change in stock is booked.',
+  },
 }
 
 // Dimensions registry (kostnadsställe/projekt)
