@@ -408,6 +408,27 @@ describe('deriveTemplateLinesFromBooking', () => {
     expect(vatRates(lines)).toEqual([['2641', 0.06]])
   })
 
+  it('keeps a moms line that carries the whole total booking the whole amount', () => {
+    // No moms on a base: a moms balance moved, vilande to ordinary moms or
+    // onto the skattekonto. Read as 0 %, such a line books the whole total.
+    const transfers = [
+      [
+        { account_number: '2618', debit_amount: '250', credit_amount: '' },
+        { account_number: '2611', debit_amount: '', credit_amount: '250' },
+      ],
+      [
+        { account_number: '2611', debit_amount: '2500', credit_amount: '' },
+        { account_number: '1630', debit_amount: '', credit_amount: '2500' },
+      ],
+    ]
+    for (const rows of transfers) {
+      const derived = deriveTemplateLinesFromBooking(rows)
+      expect(derived.filter((l) => l.type === 'vat').every((l) => l.vat_rate === 0)).toBe(true)
+      expect(applyTemplate(derived, 1000).map((l) => [l.account_number, l.debit_amount, l.credit_amount]))
+        .toEqual(rows.map((r) => [r.account_number, r.debit_amount ? '1000.00' : '', r.credit_amount ? '1000.00' : '']))
+    }
+  })
+
   it('leaves a reverse-charge pair to the basis it was self-assessed on', () => {
     // Non-EU services at 12 % on the basis account 4532: the fiktiv pair
     // 2645 / 2624 is 12 % of the 1000 basis.
