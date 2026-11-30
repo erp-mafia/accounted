@@ -27,10 +27,9 @@ import type { RuleTrackRecord } from '@/lib/rules/track-record'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { useFormat } from '@/lib/hooks/use-format'
 import { ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
 import { PauseRuleDialog } from './PauseRuleDialog'
-import { RuleTestRun } from './RuleTestRun'
+import { RuleTestRunDifferences, RuleTestRunValue, useRuleTestRun } from './RuleTestRun'
 import { accountLabel, counterpartyTitle, ruleTitle, vatLabelKey } from './rule-text'
 
 interface Payload {
@@ -70,7 +69,7 @@ export default function RuleDetail({ id }: { id: string }) {
   const [pausing, setPausing] = useState(false)
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
-  const { formatDateLong } = useFormat()
+  const testRun = useRuleTestRun(id)
 
   async function setMode(mode: RuleMode) {
     setBusy(true)
@@ -185,12 +184,6 @@ export default function RuleDetail({ id }: { id: string }) {
         }}
       />
 
-      {rule.mode === 'paused' && rule.paused_reason && rule.paused_at && (
-        <p className="mb-3 text-[13px] text-muted-foreground" data-ph-mask>
-          {t('paused_reason_line', { date: formatDateLong(rule.paused_at), reason: rule.paused_reason })}
-        </p>
-      )}
-
       <div className="mb-5 flex overflow-hidden">
         {RULE_LADDER.map((m, i) => (
           <div
@@ -246,8 +239,6 @@ export default function RuleDetail({ id }: { id: string }) {
             <span className="text-muted-foreground">{t('read_lead')}</span> {read}
           </p>
 
-          <RuleTestRun ruleId={rule.id} />
-
           <h2 className="mb-2 mt-6 text-xs font-semibold text-muted-foreground">
             {t('matches_title')}
           </h2>
@@ -291,6 +282,8 @@ export default function RuleDetail({ id }: { id: string }) {
               )}
             </tbody>
           </table>
+
+          <RuleTestRunDifferences state={testRun.state} />
         </div>
 
         <aside className="text-[13px]">
@@ -304,8 +297,12 @@ export default function RuleDetail({ id }: { id: string }) {
           </Section>
           <Section title={t('sect_trust')}>
             <Kv k={t('mode_label')} v={<ModeChip mode={rule.mode} />} />
+            {rule.mode === 'paused' && rule.paused_reason && (
+              <Kv k={t('paused_why_label')} v={<span data-ph-mask>{rule.paused_reason}</span>} />
+            )}
             <Kv k={t('hits_label')} v={t('hits_line', { hits: rule.occurrence_count, corrections: rule.corrections })} />
             {data.track_record && <Kv k={t('track_label')} v={<TrackRecordValue record={data.track_record} />} />}
+            <Kv k={t('dry_run_label')} v={<RuleTestRunValue state={testRun.state} run={testRun.run} />} />
             <Kv
               k={t('th_one_click')}
               v={
