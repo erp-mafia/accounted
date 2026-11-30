@@ -48,6 +48,8 @@ import type { DimensionFilterValue } from '@/components/reports/DimensionFilter'
 
 /** The account column stays put while the months scroll sideways (a phone). */
 const STICKY_COLUMN_CLASS = 'sticky left-0 z-10 bg-background'
+/** Totalt stays in view on the right while the months scroll between it and the account. */
+const STICKY_TOTAL_CLASS = 'sticky right-0 z-10 bg-background pl-4'
 
 /** A month column's cells: whole kronor, tight enough for twelve months beside the account. */
 const MONTH_CELL_CLASS = 'whitespace-nowrap pl-2 pr-1.5 text-right tabular-nums'
@@ -219,7 +221,7 @@ export default function ResultatrapportMonthsView({
         </div>
       </td>
       {amountCells(row, row.account_number)}
-      <td className={cn(VTD_CLASS, 'whitespace-nowrap pl-2 pr-0 text-right font-medium tabular-nums')}>
+      <td className={cn(VTD_CLASS, STICKY_TOTAL_CLASS, 'whitespace-nowrap pr-0 text-right font-medium tabular-nums')}>
         {formatWholeKr(row.total)}
       </td>
     </tr>
@@ -240,7 +242,9 @@ export default function ResultatrapportMonthsView({
           {formatWholeKr(amount)}
         </td>
       ))}
-      <td className={cn(TOTAL_TD_CLASS, 'whitespace-nowrap pl-2 pr-0 text-right')}>{formatWholeKr(figures.total)}</td>
+      <td className={cn(TOTAL_TD_CLASS, STICKY_TOTAL_CLASS, 'whitespace-nowrap pr-0 text-right')}>
+        {formatWholeKr(figures.total)}
+      </td>
     </tr>
   )
 
@@ -299,7 +303,7 @@ export default function ResultatrapportMonthsView({
                   )}
                 </th>
               ))}
-              <th className={cn(VTH_CLASS, 'sticky top-0 z-10 bg-background pl-2 pr-0 text-right')}>
+              <th className={cn(VTH_CLASS, STICKY_TOTAL_CLASS, 'top-0 z-20 pr-0 text-right')}>
                 {t('months_col_total')}
               </th>
             </tr>
