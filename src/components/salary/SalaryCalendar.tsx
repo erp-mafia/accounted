@@ -25,6 +25,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
@@ -39,7 +40,13 @@ import {
 } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { calendarOpeningMonth, countAbsenceDatesInWindow } from '@/lib/salary/payslip-calendar'
+import {
+  absenceDatesToRegister,
+  absenceIncludesWeekendsByDefault,
+  calendarOpeningMonth,
+  countAbsenceDatesInWindow,
+  isWeekendIso,
+} from '@/lib/salary/payslip-calendar'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
 import type { SalaryType } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -581,6 +588,10 @@ export function SalaryCalendar({
           employeeId={employeeId}
           dates={Array.from(selected).sort()}
           scheduledDayHours={scheduledDayHours}
+          includeWeekendsByDefault={absenceIncludesWeekendsByDefault(Array.from(selected), {
+            hourly: isHourly,
+            workdaysPerWeek,
+          })}
           salaryRunEmployeeId={salaryRunEmployeeId}
           onClose={() => setBulkMode(null)}
           onSaved={(conflicts) => {
@@ -780,6 +791,9 @@ interface BulkAbsenceDialogProps {
   /** One scheduled day for this employee: the dialog's default, and the
    *  most an absence row can weigh in the calculation. */
   scheduledDayHours: number
+  /** Whether Saturdays and Sundays in the selection are registered unless
+   *  unticked (absenceIncludesWeekendsByDefault). */
+  includeWeekendsByDefault: boolean
   salaryRunEmployeeId?: string
   onClose: () => void
   onSaved: (conflicts: BulkConflict[]) => void
@@ -789,6 +803,7 @@ function BulkAbsenceDialog({
   employeeId,
   dates,
   scheduledDayHours,
+  includeWeekendsByDefault,
   salaryRunEmployeeId,
   onClose,
   onSaved,
@@ -800,6 +815,12 @@ function BulkAbsenceDialog({
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [conflicts, setConflicts] = useState<BulkConflict[]>([])
+  // A range dragged over a month holds its weekends; on a Monday to Friday
+  // week each absence row is priced as a working day, so they stay out
+  // unless asked for.
+  const weekendCount = dates.filter(isWeekendIso).length
+  const [includeWeekends, setIncludeWeekends] = useState(includeWeekendsByDefault)
+  const datesToSave = absenceDatesToRegister(dates, includeWeekends)
 
   const handleSave = async () => {
     setSubmitting(true)
@@ -813,7 +834,7 @@ function BulkAbsenceDialog({
       // No batch endpoint for absence: call POST per date so we can isolate
       // 24h-cap conflicts. Pay-period sized loops are fine.
       const localConflicts: BulkConflict[] = []
-      for (const date of dates) {
+      for (const date of datesToSave) {
         const res = await fetch(`/api/salary/employees/${employeeId}/absence`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -854,7 +875,7 @@ function BulkAbsenceDialog({
         <DialogHeader>
           <DialogTitle>{t('bulk_absence_title')}</DialogTitle>
           <DialogDescription>
-            {t('bulk_absence_desc', { count: dates.length })}
+            {t('bulk_absence_desc', { count: datesToSave.length })}
           </DialogDescription>
         </DialogHeader>
 
@@ -892,6 +913,20 @@ function BulkAbsenceDialog({
               </p>
             )}
           </div>
+
+          {weekendCount > 0 && weekendCount < dates.length && (
+            <label className="flex items-start gap-2 text-xs">
+              <Checkbox
+                className="mt-0.5"
+                checked={includeWeekends}
+                onCheckedChange={(v) => setIncludeWeekends(v === true)}
+              />
+              <span>
+                {t('include_weekends', { count: weekendCount })}
+                <span className="block text-muted-foreground">{t('include_weekends_hint')}</span>
+              </span>
+            </label>
+          )}
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium" htmlFor="bulk-a-notes">{t('notes_label')}</label>

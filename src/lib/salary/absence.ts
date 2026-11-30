@@ -34,6 +34,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { invalidateRunCalculation } from './invalidate-calculation'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { defaultDayHours } from './work-schedule'
+import { absenceDatesToRegister } from './payslip-calendar'
 
 export type AbsenceResult<T> =
   | { ok: true; data: T }
@@ -98,12 +99,9 @@ export function expandDateRange(
 
   const dates: string[] = []
   for (let t = start; t <= end; t += DAY_MS) {
-    const d = new Date(t)
-    const dow = d.getUTCDay() // 0 = Sunday, 6 = Saturday
-    if (!opts.includeWeekends && (dow === 0 || dow === 6)) continue
-    dates.push(d.toISOString().slice(0, 10))
+    dates.push(new Date(t).toISOString().slice(0, 10))
   }
-  return dates
+  return absenceDatesToRegister(dates, opts.includeWeekends ?? false)
 }
 
 function mapInsertError(error: { code?: string; message?: string }): {

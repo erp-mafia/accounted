@@ -12,6 +12,7 @@ import {
   type DeriveInput,
 } from '../derive-absence-line-items'
 import type { PayrollConfig } from '../payroll-config'
+import { absenceDatesToRegister, absenceIncludesWeekendsByDefault } from '../payslip-calendar'
 import { roundOre } from '@/lib/money'
 
 const config: PayrollConfig = {
@@ -1522,5 +1523,46 @@ describe('återinsjuknande: only sick days count toward the fourteen (SjLL 7 §)
     )
     expect(rowOf(result, 'sick_day2_14')[0].quantity).toBe(12)
     expect(rowOf(result, 'sick_day15_plus')[0].quantity).toBe(1)
+  })
+})
+
+describe('a month of part-time sick leave selected end to end in the calendar', () => {
+  // Sick at 75 % (6 of 8 hours) since 1 September, so all of October is day
+  // 15+. The calendar's range selection holds every calendar day, and each
+  // absence row is priced as one working day at månadslön / 21.
+  const september = Array.from({ length: 30 }, (_, i) => `2026-09-${String(i + 1).padStart(2, '0')}`)
+    .filter(d => ![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()))
+  const october = Array.from({ length: 31 }, (_, i) => `2026-10-${String(i + 1).padStart(2, '0')}`)
+  const sickRows = (dates: string[]): AbsenceDay[] =>
+    dates.map(d => ({ absence_date: d, absence_type: 'sick', hours: 6 }))
+  const day15Plus = (dates: string[]) =>
+    deriveAbsenceLineItems(
+      baseInput({
+        monthlySalary: 40000,
+        periodDays: sickRows(dates),
+        lookbackSickDates: september,
+        hoursPerWeek: 40,
+        workdaysPerWeek: 5,
+        periodStart: '2026-10-01',
+        periodEnd: '2026-10-31',
+      }),
+    ).lineItems.find(l => l.item_type === 'sick_day15_plus')!
+
+  it('prices every row it is given as a working day, so weekend rows push the deduction past the salary', () => {
+    // 31 × 0,75 = 23,25 days × 1 904,76 kr: the payslip goes negative. This
+    // is why the calendar leaves the weekends out (payslip-calendar.ts).
+    expect(-day15Plus(october).amount).toBeGreaterThan(40000)
+  })
+
+  it('deducts the working days alone from the dates the dialog now registers', () => {
+    const dates = absenceDatesToRegister(
+      october,
+      absenceIncludesWeekendsByDefault(october, { hourly: false, workdaysPerWeek: 5 }),
+    )
+    const line = day15Plus(dates)
+    // 22 working days × 0,75 = 16,5 days at 40 000 / 21.
+    expect(line.quantity).toBe(16.5)
+    expect(line.amount).toBe(-roundOre(roundOre(40000 / 21) * 16.5))
+    expect(-line.amount).toBeLessThan(40000)
   })
 })
