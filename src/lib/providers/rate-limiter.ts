@@ -1,20 +1,37 @@
-import { createHash } from 'node:crypto';
+import { scryptSync } from 'node:crypto';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
 import type { RateLimitConfig } from './types';
 import { getRedis, upstashRestCredentials } from '@/lib/auth/rate-limit-http';
 import { checkExecutionBudget, currentExecutionBudget, executionBudgetSignal, waitInExecutionBudget, waitForExecutionTurn } from '@/lib/http/execution-budget';
 
+// Fixed, because every process must derive the same key to share a window.
+const RATE_KEY_SALT = 'accounted:provider-rate-window';
+// scrypt takes tens of milliseconds and a client asks for the key on every
+// request, so a process keeps the keys of the credentials it has used.
+const RATE_KEY_CACHE_LIMIT = 100;
+const rateKeys = new Map<string, string>();
+
 /**
- * The window key for one provider connection: a digest of the credential that
+ * The window key for one provider connection, derived from the credential that
  * identifies the connection at the provider (its access token, or Björn
  * Lundén's per-company user key, since BL's token is shared by every company).
  * The clients get no connection row id, and the credential is what the
  * provider meters. A rotated token starts a fresh window; the raw credential
- * never reaches Redis.
+ * never reaches Redis. The key is a Redis key name, so it comes from scrypt,
+ * not a plain digest: reading Redis gives no cheap test of a guessed
+ * credential, whatever a provider issues as one.
  */
 export function connectionRateKey(credential: string): string {
-  return createHash('sha256').update(credential).digest('hex').slice(0, 32);
+  const cached = rateKeys.get(credential);
+  if (cached !== undefined) return cached;
+  const key = scryptSync(credential, RATE_KEY_SALT, 16).toString('hex');
+  if (rateKeys.size >= RATE_KEY_CACHE_LIMIT) {
+    const oldest = rateKeys.keys().next();
+    if (!oldest.done) rateKeys.delete(oldest.value);
+  }
+  rateKeys.set(credential, key);
+  return key;
 }
 
 interface LocalBucket {
