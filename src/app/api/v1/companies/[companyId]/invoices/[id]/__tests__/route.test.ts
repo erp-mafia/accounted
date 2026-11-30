@@ -29,12 +29,24 @@ vi.mock('@supabase/supabase-js', async () => {
   return { ...actual, createClient: vi.fn().mockReturnValue({}) }
 })
 
+// The reveal record a claim on the card's personnummer writes: a spy over
+// the real helper.
+vi.mock('@/lib/customers/protect-personal-number', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/customers/protect-personal-number')>(
+    '@/lib/customers/protect-personal-number',
+  )
+  return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
+})
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
+import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import { eventBus } from '@/lib/events'
 import { DELETE as deleteInvoice, GET as getInvoice, PATCH as patchInvoice } from '../route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
+const mockRevealLog = logCustomerPersonalNumberReveal as ReturnType<typeof vi.fn>
 
 type MockResult = { data?: unknown; error?: unknown }
 type Capture = { table: string; op: 'update' | 'insert' | 'delete'; payload: unknown }
@@ -649,6 +661,101 @@ function makeGetRequest() {
 
 // crm#1487: total is the exact amount the books carry; an integration had to
 // guess the company setting to know what the invoice asked for.
+describe('PATCH /api/v1/companies/:companyId/invoices/:id: ROT/RUT personnummer from the customer card', () => {
+  // Skatteverket test personnummer. The customers mock honours select(), so
+  // the card's value only reaches the builder when the route reads it.
+  const CARD_PNR = '198406012388'
+  const RUT_ITEMS = [
+    {
+      description: 'Städning',
+      quantity: 4,
+      unit: 'tim',
+      unit_price: 500,
+      vat_rate: 25,
+      deduction_type: 'rut',
+      labor_hours: 4,
+      work_type: 'STAD',
+      housing_designation: 'Almgren 1:23',
+    },
+  ]
+
+  async function previewRutLines(personalNumber: string | null, stored: Record<string, unknown> = INTERNAL_COLUMNS) {
+    const captures: Capture[] = []
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase(
+        {
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: [
+            { data: DRAFT_INVOICE, error: null },
+            { data: stored, error: null },
+          ],
+          customers: {
+            data: {
+              id: CUSTOMER_ID,
+              name: 'Privatkund',
+              customer_type: 'individual',
+              vat_number: null,
+              vat_number_validated: false,
+              country: 'SE',
+              personal_number: personalNumber,
+            },
+            error: null,
+          },
+          company_settings: { data: { vat_registered: true }, error: null },
+        },
+        captures,
+      ),
+    )
+    const res = await patchInvoice(
+      makePatchRequest({ items: RUT_ITEMS }, { dryRun: true }),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+    expect(captures).toEqual([])
+    return res
+  }
+
+  it('claims on the card\'s personnummer when the draft has none, and shows only its last four digits', async () => {
+    const res = await previewRutLines(encryptPersonnummer(CARD_PNR))
+
+    expect(res.status).toBe(200)
+    const text = await res.text()
+    expect(text).not.toContain(CARD_PNR.slice(2))
+    const body = JSON.parse(text)
+    // RUT = 50 % of the labor incl. moms: 50 % x 2 500 = 1 250.
+    expect(body.data.preview.deduction_total).toBe(1250)
+    expect(body.data.preview.deduction_personnummer_last4).toBe('2388')
+    expect(body.data.preview).not.toHaveProperty('deduction_personnummer_encrypted')
+    // Logged once as a reveal, as the app logs one.
+    expect(mockRevealLog).toHaveBeenCalledTimes(1)
+    expect(mockRevealLog).toHaveBeenCalledWith(expect.anything(), {
+      purpose: 'v1_api_rot_rut_fallback',
+      customerId: CUSTOMER_ID,
+      userId: USER_ID,
+      companyId: COMPANY_ID,
+    })
+  })
+
+  it('keeps the personnummer stored on the draft over the card\'s, and logs no reveal', async () => {
+    const res = await previewRutLines(encryptPersonnummer(CARD_PNR), {
+      ...INTERNAL_COLUMNS,
+      deduction_personnummer_encrypted: encryptPersonnummer('199001012385'),
+      deduction_personnummer_last4: '2385',
+    })
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.preview.deduction_personnummer_last4).toBe('2385')
+    expect(mockRevealLog).not.toHaveBeenCalled()
+  })
+
+  it('still asks for a personnummer when neither the draft nor the card has one', async () => {
+    const res = await previewRutLines(null)
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+    expect(mockRevealLog).not.toHaveBeenCalled()
+  })
+})
+
 describe('GET /api/v1/companies/:companyId/invoices/:id: amount_to_pay', () => {
   const ISSUED = {
     ...DRAFT_INVOICE,
