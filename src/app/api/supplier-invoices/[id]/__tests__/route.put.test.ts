@@ -61,6 +61,12 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 
+// What pays the invoice: nothing, unless a test says otherwise.
+const loadOpenPaymentInstructionsMock = vi.fn()
+vi.mock('@/lib/supplier-invoices/lifecycle-stages', () => ({
+  loadOpenPaymentInstructions: (...args: unknown[]) => loadOpenPaymentInstructionsMock(...args),
+}))
+
 import { PUT } from '../route'
 
 describe('PUT /api/supplier-invoices/[id]', () => {
@@ -72,6 +78,7 @@ describe('PUT /api/supplier-invoices/[id]', () => {
     singleResults.length = 0
     isPredicates.length = 0
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
+    loadOpenPaymentInstructionsMock.mockResolvedValue(new Map())
   })
 
   function putRequest(body: Record<string, unknown>) {
@@ -327,5 +334,49 @@ describe('PUT /api/supplier-invoices/[id]', () => {
 
     expect(response.status).toBe(200)
     expect(updatePayloads[0]).toEqual({ notes: 'Kreditnota' })
+  })
+
+  it('answers the payment day of an open bank payment beside the saved due date', async () => {
+    loadOpenPaymentInstructionsMock.mockResolvedValue(
+      new Map([
+        [
+          'si-1',
+          {
+            batch: null,
+            payment_order: {
+              id: 'po-1',
+              status: 'accepted',
+              created_at: '2026-06-01T09:00:00Z',
+              requested_execution_date: '2999-03-15',
+              provider_status: 'ACSP',
+              provider_error_code: null,
+            },
+          },
+        ],
+      ]),
+    )
+    singleResults.push(existingRow())
+    singleResults.push({ data: { id: 'si-1', status: 'registered', due_date: '2999-02-01' }, error: null })
+
+    const response = await putRequest({ due_date: '2999-02-01' })
+    const { status, body } = await parseJsonResponse<{ data: { due_date: string }; warnings: Array<Record<string, unknown>> }>(response)
+
+    expect(status).toBe(200)
+    expect(updatePayloads[0]).toEqual({ due_date: '2999-02-01' })
+    expect(body.data.due_date).toBe('2999-02-01')
+    expect(body.warnings).toEqual([
+      expect.objectContaining({ code: 'SI_PAYMENT_DAY_NOT_MOVED', payment_order_id: 'po-1', requested_execution_date: '2999-03-15' }),
+    ])
+  })
+
+  it('answers no warnings when nothing pays the invoice', async () => {
+    singleResults.push(existingRow())
+    singleResults.push({ data: { id: 'si-1', status: 'registered', due_date: '2999-02-01' }, error: null })
+
+    const response = await putRequest({ due_date: '2999-02-01' })
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(response)
+
+    expect(status).toBe(200)
+    expect(body).not.toHaveProperty('warnings')
   })
 })

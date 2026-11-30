@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupplierInvoiceStatus } from '@/types'
 import { isAwaitingAttestInList, isOutstandingInList, isToPayInList, listTabFromParam } from '../list-tabs'
 
-const openOrder = { id: 'po-1', status: 'awaiting_signature', created_at: '2026-10-31T10:00:00Z', provider_status: null, provider_error_code: null }
+const openOrder = { id: 'po-1', status: 'awaiting_signature', created_at: '2026-10-31T10:00:00Z', requested_execution_date: '2026-11-05', provider_status: null, provider_error_code: null }
 
 describe('Registrerade: what can still be attested', () => {
   it('lists an unattested invoice past its due date, which is stored as overdue (the byrå list counts it as waiting)', () => {
