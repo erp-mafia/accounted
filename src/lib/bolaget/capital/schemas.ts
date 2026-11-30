@@ -30,6 +30,10 @@ export const DividendPayBody = z
     paid_on: saneIsoDateSchema.nullish().describe('The day the money left; the betalningsdag when omitted.'),
     bank_account: BANK.nullish(),
     journal_entry_id: UUID.nullish().describe('A payout verifikat already posted (D 2898 / K bank) to link instead of booking.'),
+    book_new: z
+      .boolean()
+      .nullish()
+      .describe('Book a new payout although a posted verifikat no dividend names already debits 2898 with the amount; refused without it (DIVIDEND_PAYOUT_ALREADY_BOOKED).'),
   })
   .strict()
 

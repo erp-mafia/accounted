@@ -24,12 +24,13 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { createMeeting, holdMeeting, recordDecision, updateMeeting, deleteMeeting } from '@/lib/bolaget/meetings/store'
 import { getMeetingView, listMeetingsView } from '@/lib/bolaget/meetings/view'
-import { signMeetingManually } from '@/lib/bolaget/meetings/signing'
+import { requestMeetingSignatures, signMeetingManually } from '@/lib/bolaget/meetings/signing'
 import { GET as list, POST as create } from '../route'
 import { GET as get, PATCH as patch, DELETE as remove } from '../[id]/route'
 import { POST as decide } from '../[id]/decisions/route'
 import { POST as hold } from '../[id]/hold/route'
 import { POST as sign } from '../[id]/sign/route'
+import { POST as bankid } from '../[id]/bankid/route'
 
 const supabase = {}
 const MEETING = '66666666-6666-4666-8666-666666666666'
@@ -212,5 +213,32 @@ describe('POST /api/bolaget/meetings/{id}/sign', () => {
     const res = await sign(form({ signed_on: '2027-05-12', signature_names: 'Anna Ek' }), idParams)
     expect(res.status).toBe(200)
     expect(vi.mocked(signMeetingManually).mock.calls[0]![2]).toEqual({ signedOn: '2027-05-12', signatureNames: 'Anna Ek', file: null })
+  })
+
+  it('answers 403 when a member signs minutes that change the board', async () => {
+    vi.mocked(signMeetingManually).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare eller administratör.', details: { required_roles: ['owner', 'admin'] } })
+    const res = await sign(form({ signed_on: '2027-05-12', signature_names: 'Anna Ek' }), idParams)
+    expect(res.status).toBe(403)
+    expect((await res.json()).error.code).toBe('FORBIDDEN')
+  })
+})
+
+describe('POST /api/bolaget/meetings/{id}/bankid', () => {
+  const post = () => bankid(createMockRequest(`/api/bolaget/meetings/${MEETING}/bankid`, { method: 'POST' }), idParams)
+
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await post()).status).toBe(401)
+    expect(requestMeetingSignatures).not.toHaveBeenCalled()
+  })
+
+  it('answers 403 when a member sends minutes that change the board', async () => {
+    vi.mocked(requestMeetingSignatures).mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare eller administratör.' })
+    expect((await post()).status).toBe(403)
+  })
+
+  it('sends the minutes for signing', async () => {
+    vi.mocked(requestMeetingSignatures).mockResolvedValueOnce({ ok: true, data: { signing_request_id: 'sr-1' } } as never)
+    expect((await post()).status).toBe(201)
   })
 })

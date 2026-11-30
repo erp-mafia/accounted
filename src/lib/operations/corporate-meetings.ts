@@ -394,7 +394,7 @@ export const RecordDecisionIn = z
       .record(z.string(), z.unknown())
       .nullish()
       .describe(
-        'Terms per kind, e.g. utdelning {amount_per_share, share_count, total_amount, payment_date}; val_styrelse {members:[{party_id|name, role}], term}; nyemission {share_count, price_per_share}. Names and party ids only.',
+        'Terms per kind, e.g. utdelning {amount_per_share, share_count, total_amount, payment_date}; val_styrelse {members:[{party_id|name, role}], term}; val_ordforande_vd {party_id|name, role}; nyemission {share_count, price_per_share}. Names and party ids only.',
       ),
     outcome: z.enum(DECISION_OUTCOMES).nullish().describe('bifallen (default), avslagen or bordlagd.'),
     votes_for: z.number().min(0).max(1e12).nullish().describe('Votes (röster) for, when it went to a vote.'),
@@ -413,7 +413,7 @@ export const corporateMeetingsDecisionsRecord = defineOperation({
   docs: {
     summary: 'Add or change a decision (paragraph) in a meeting\'s unsigned minutes, with its terms per kind.',
     description:
-      'Kinds: faststallande_rr_br, resultatdisposition, utdelning, ansvarsfrihet, val_styrelse, val_revisor, arvoden, andrad_bolagsordning, nyemission, fondemission, minskning, optioner, aterbetalning_villkorat_tillskott, ovrigt. The payload is validated per kind. An adopted election changes the roles when the minutes are signed; capital decisions are booked separately. Dry-runnable.',
+      'Kinds: faststallande_rr_br, resultatdisposition, utdelning, ansvarsfrihet, val_styrelse, val_revisor, val_ordforande_vd, arvoden, andrad_bolagsordning, nyemission, fondemission, minskning, optioner, aterbetalning_villkorat_tillskott, ovrigt. The payload is validated per kind. An adopted election changes the roles when an owner or admin signs the minutes: val_styrelse and val_revisor at a bolagsstämma replace the board or the revisorer (a chair the stämma does not name stays the board\'s choice, ABL 8:17); val_ordforande_vd {party_id|name, role: styrelseordforande|vd} changes that one role (the chair among the sitting ledamöter, the VD by the board, 8:27). Capital decisions are registered in Kapital. Dry-runnable.',
     useWhen: 'The stämma or the board decided something to record in the minutes.',
     doNotUseFor: 'Booking a dividend or an emission (a voucher), or registering shares (POST /share-register/events).',
     pitfalls: [
@@ -443,9 +443,9 @@ export const corporateMeetingsDecisionsRecord = defineOperation({
     name: 'gnubok_record_corporate_decision',
     title: 'Record Corporate Decision',
     description:
-      'Stage a decision in unsigned minutes: adoption, disposition, utdelning, ansvarsfrihet, election of board or revisor, fees, bolagsordning, emissions, minskning, optioner, tillskott or other. Terms validated per kind.',
+      'Stage a decision in unsigned minutes: adoption, disposition, utdelning, ansvarsfrihet, election of board or revisor, the board\'s chair or VD, fees, bolagsordning, emissions, minskning, optioner, tillskott or other. Terms validated per kind.',
     visibility: 'search',
-    keywords: ['stämmobeslut', 'styrelsebeslut', 'utdelning', 'besluta utdelning', 'välja styrelse', 'ansvarsfrihet', 'nyemission', 'fondemission', 'ändra bolagsordning'],
+    keywords: ['stämmobeslut', 'styrelsebeslut', 'utdelning', 'besluta utdelning', 'välja styrelse', 'välja ordförande', 'utse vd', 'ansvarsfrihet', 'nyemission', 'fondemission', 'ändra bolagsordning'],
     stage: {
       pendingType: 'record_corporate_decision',
       title: (input) => `Beslut: ${typeof input.title === 'string' ? input.title : typeof input.kind === 'string' ? DECISION_TITLES[input.kind] ?? input.kind : 'ändring'}`,
@@ -461,6 +461,7 @@ const DECISION_TITLES: Record<string, string> = {
   ansvarsfrihet: 'ansvarsfrihet',
   val_styrelse: 'val av styrelse',
   val_revisor: 'val av revisor',
+  val_ordforande_vd: 'val av ordförande eller verkställande direktör',
   arvoden: 'arvoden',
   andrad_bolagsordning: 'ändrad bolagsordning',
   nyemission: 'nyemission',

@@ -266,6 +266,37 @@ describe('booking the lagerförändring', () => {
     expect(mock.payloads('inventory_counts', 'update')).toEqual([expect.objectContaining({ status: 'booked', journal_entry_id: null })])
   })
 
+  it('reads stock on a sub-account (1465 VMB) with its kind, so nothing is booked twice', async () => {
+    mocks.generateTrialBalance.mockResolvedValue({
+      rows: [
+        { account_number: '1465', closing_debit: 900, closing_credit: 0 },
+        { account_number: '1930', closing_debit: 5000, closing_credit: 0 },
+      ],
+    })
+    const mock = createTableMockSupabase({ inventory_count_rows: { data: [ROW] } })
+    const preview = await previewStockCountBooking(client(mock), COMPANY, 'count-1', { record: signed })
+    expect(preview.adjustments).toEqual([
+      { category: 'goods_for_resale', stock_account: '1460', change_account: '4960', counted: 900, ledger: 900, adjustment: 0 },
+    ])
+    expect(preview.lines).toEqual([])
+    expect(preview.unmodelled_accounts).toEqual([])
+  })
+
+  it('refuses to book while stock sits on an account the list has no kind for (1430 halvfabrikat)', async () => {
+    mocks.generateTrialBalance.mockResolvedValue({
+      rows: [
+        { account_number: '1460', closing_debit: 700, closing_credit: 0 },
+        { account_number: '1431', closing_debit: 400, closing_credit: 0 },
+      ],
+    })
+    const mock = createTableMockSupabase({
+      inventory_counts: [{ data: signed }, { data: [] }],
+      inventory_count_rows: { data: [ROW] },
+    })
+    expect(await refusal(bookStockCount(client(mock), COMPANY, USER, 'count-1'))).toBe('STOCK_COUNT_UNMODELLED_ACCOUNTS')
+    expect(mocks.postJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('refuses an unsigned count, a booked count, and a year already booked', async () => {
     expect(await refusal(bookStockCount(client(createTableMockSupabase({ inventory_counts: { data: record() } })), COMPANY, USER, 'count-1'))).toBe('STOCK_COUNT_NOT_SIGNED')
     expect(await refusal(bookStockCount(client(createTableMockSupabase({ inventory_counts: { data: { ...signed, status: 'booked' } } })), COMPANY, USER, 'count-1'))).toBe('STOCK_COUNT_ALREADY_BOOKED')

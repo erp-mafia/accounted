@@ -7,18 +7,19 @@ import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { loadBoardLoansNote, loadOwnerLoansView, specialList } from '@/lib/bolaget/owner-tax/loans-view'
 import { readIncomeYear } from './year'
 
-/** The balance day of the räkenskapsår that ends in the year, else 31 December. */
-async function balanceDateOf(ctx: Parameters<typeof operationContext>[0], year: number): Promise<string> {
+/** The räkenskapsår that ends in the year (its first day and balance day), else the calendar year. */
+async function fiscalYearEndingIn(ctx: Parameters<typeof operationContext>[0], year: number): Promise<{ start: string; end: string }> {
   const { data, error } = await ctx.supabase
     .from('fiscal_periods')
-    .select('period_end')
+    .select('period_start, period_end')
     .eq('company_id', ctx.companyId)
     .gte('period_end', `${year}-01-01`)
     .lte('period_end', `${year}-12-31`)
     .order('period_end', { ascending: false })
     .limit(1)
   if (error) throw new Error(`fiscal_periods read failed: ${error.message}`)
-  return ((data ?? []) as Array<{ period_end: string }>)[0]?.period_end ?? `${year}-12-31`
+  const period = ((data ?? []) as Array<{ period_start: string | null; period_end: string }>)[0]
+  return period ? { start: period.period_start ?? `${year}-01-01`, end: period.period_end } : { start: `${year}-01-01`, end: `${year}-12-31` }
 }
 
 /**
@@ -35,12 +36,12 @@ export const GET = withRouteContext('bolaget.owner_tax_get', async (request, ctx
   const year = readIncomeYear(request)
   if (year === null) return errorResponseFromCode('VALIDATION_ERROR', ctx.log, { requestId: ctx.requestId })
   const op = operationContext(ctx)
-  const balanceDate = await balanceDateOf(ctx, year)
+  const fiscalYear = await fiscalYearEndingIn(ctx, year)
   const [k10, loans, ku20, boardNote, isAdmin] = await Promise.all([
     loadK10Year(op, year),
     loadOwnerLoansView(op),
     loadKu20Status(op, year),
-    loadBoardLoansNote(op, balanceDate),
+    loadBoardLoansNote(op, fiscalYear.end, fiscalYear.start),
     callerIsCompanyAdmin(ctx.supabase, ctx.user.id, ctx.companyId),
   ])
   return NextResponse.json({

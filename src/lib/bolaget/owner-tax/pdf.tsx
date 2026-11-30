@@ -2,6 +2,7 @@ import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-p
 import { Footer, Header } from '../pdf'
 import { companyLine, type PdfCompany } from '../pdf-data'
 import type { K10OwnerView, K10YearView } from './k10'
+import type { K10Result } from './k10-math'
 import type { SpecialListRow } from './loans-view'
 
 /**
@@ -36,7 +37,8 @@ const TOTAL_KEYS = new Set(['wage_space', 'annual_limit', 'total_limit', 'saved_
 export interface K10PdfData {
   company: PdfCompany
   year: K10YearView
-  owner: K10OwnerView
+  /** An owner whose shares are kvalificerade: the result is there. */
+  owner: K10OwnerView & { result: K10Result }
   generated_at: string
 }
 
@@ -52,9 +54,12 @@ export function K10UnderlagPDF({ data }: { data: K10PdfData }) {
           {owner.name}{owner.identity ? `, ${owner.identity}` : ''}. Kvalificerade andelar i fåmansföretag (3:12-reglerna efter SFS 2025:1361).
         </Text>
         <Text>
-          Bolaget {year.famansforetag.value ? 'är' : 'är inte'} ett fåmansföretag {year.income_year}
+          Bolaget {year.famansforetag.value === true ? 'är' : 'är inte'} ett fåmansföretag {year.income_year}
           {year.famansforetag.confirmed ? ' (bekräftat)' : ' enligt aktieboken (inte bekräftat)'}. Aktier vid årets ingång: {SEK.format(owner.shares_at_start).replace(/ /g, ' ')} av{' '}
-          {SEK.format(year.total_shares_at_start).replace(/ /g, ' ')}.
+          {SEK.format(year.total_shares_at_start).replace(/ /g, ' ')}.{' '}
+          {owner.qualified.source === 'owner'
+            ? 'Aktierna är kvalificerade andelar enligt ditt svar (57 kap. 4 § IL).'
+            : `Aktierna är räknade som kvalificerade andelar: du eller en närstående fick kontant lön från bolaget ${year.income_year - 1} (57 kap. 4 § IL).`}
         </Text>
         <Text style={styles.section}>Beräkning</Text>
         <View style={styles.headRow}>
