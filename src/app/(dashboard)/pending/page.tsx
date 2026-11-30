@@ -660,8 +660,8 @@ export default function PendingOperationsPage() {
   // (SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED): the person answers here,
   // never the agent that staged it, and the approval goes again with the
   // answer. One prompt at a time, in the order the approvals answered.
-  const [salaryUnpaidConfirms, setSalaryUnpaidConfirms] = useState<PendingOperation[]>([])
-  const [salaryUnpaidChecked, setSalaryUnpaidChecked] = useState(false)
+  const [unpaidPayConfirms, setUnpaidPayConfirms] = useState<PendingOperation[]>([])
+  const [unpaidPayChecked, setUnpaidPayChecked] = useState(false)
   const { toast } = useToast()
   // Whether the "Bokför utkasten" toast CTA leads anywhere: bulk Bokför on
   // /invoices only selects drafts when the company books at issue. Under
@@ -1032,11 +1032,11 @@ export default function PendingOperationsPage() {
 
   const voucherConfirm = voucherConfirms[0] ?? null
   const closeVoucherConfirm = () => setVoucherConfirms((prev) => prev.slice(1))
-  const salaryUnpaidConfirm = salaryUnpaidConfirms[0] ?? null
+  const unpaidPayConfirm = unpaidPayConfirms[0] ?? null
   // The next prompt starts unticked.
-  const closeSalaryUnpaidConfirm = () => {
-    setSalaryUnpaidChecked(false)
-    setSalaryUnpaidConfirms((prev) => prev.slice(1))
+  const closeUnpaidPayConfirm = () => {
+    setUnpaidPayChecked(false)
+    setUnpaidPayConfirms((prev) => prev.slice(1))
   }
   const duplicatePrompt = duplicatePrompts[0] ?? null
   const closeDuplicatePrompt = () => setDuplicatePrompts((prev) => prev.slice(1))
@@ -1194,7 +1194,7 @@ export default function PendingOperationsPage() {
       return true
     }
     if (refusal.code === 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED') {
-      setSalaryUnpaidConfirms((prev) => [...prev.filter((waiting) => waiting.id !== op.id), op])
+      setUnpaidPayConfirms((prev) => [...prev.filter((waiting) => waiting.id !== op.id), op])
       return true
     }
     const copy = FIXABLE_REFUSAL_COPY[refusal.code]
@@ -2376,25 +2376,25 @@ export default function PendingOperationsPage() {
           confirms the pay has not left another way, and the same approval is
           sent again with that answer. */}
       <ConfirmationDialog
-        open={salaryUnpaidConfirm !== null}
+        open={unpaidPayConfirm !== null}
         onOpenChange={(open) => {
-          if (!open) closeSalaryUnpaidConfirm()
+          if (!open) closeUnpaidPayConfirm()
         }}
-        title={salaryUnpaidConfirm?.title || t('salary_unpaid_title')}
+        title={unpaidPayConfirm?.title || t('salary_unpaid_title')}
         warningText={t('salary_unpaid_body')}
         confirmLabel={t('approve')}
-        confirmDisabled={!salaryUnpaidChecked}
+        confirmDisabled={!unpaidPayChecked}
         isSubmitting={false}
         onConfirm={() => {
-          const op = salaryUnpaidConfirm
-          closeSalaryUnpaidConfirm()
+          const op = unpaidPayConfirm
+          closeUnpaidPayConfirm()
           if (op) void queueApproval(op, undefined, ['SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED'])
         }}
       >
         <label className="flex items-start gap-2 text-[13px]">
           <Checkbox
-            checked={salaryUnpaidChecked}
-            onCheckedChange={(v) => setSalaryUnpaidChecked(v === true)}
+            checked={unpaidPayChecked}
+            onCheckedChange={(v) => setUnpaidPayChecked(v === true)}
             className="mt-0.5"
           />
           <span>{t('salary_unpaid_label')}</span>
