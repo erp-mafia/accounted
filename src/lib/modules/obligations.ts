@@ -355,12 +355,14 @@ const PROBES: Readonly<Record<ObligationCode, Probe>> = {
     )
     return found.some(Boolean)
   },
+  // A row a person hid (Dölj) is not waiting to be booked.
   unbooked_webshop_orders: (ctx) =>
     exists('unbooked_webshop_orders', ctx, 'webshop_orders', (q) =>
       q
         .is('journal_entry_id', null)
         .is('invoice_id', null)
         .is('manually_booked_at', null)
+        .is('hidden_at', null)
         .or('is_paid.eq.true,row_type.eq.refund')),
 }
 

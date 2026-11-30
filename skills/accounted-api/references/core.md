@@ -2054,6 +2054,7 @@ Returns the account every skattekonto reader uses now (booking skattekonto rows,
 **Do not use for:** The skattekonto events themselves (the reconciliation and skattekonto sync endpoints).
 
 **Pitfalls:**
+- in_books false: the company keeps its skattekonto outside the books, so do not book or link skattekonto rows; book payments to and from Skatteverket from the bank.
 - chosen is null for a company that never chose: it runs 1630.
 - balances read the ledger through as_of; a change of account moves none of it.
 
@@ -2071,7 +2072,9 @@ Response `200`:
     choices: ("1630" | "2012")[],
     books_suggest: "1630" | "2012" | null,
     as_of: string,
-    balances: { account: "1630" | "2012", balance: number }[]
+    balances: { account: "1630" | "2012", balance: number }[],
+    in_books: boolean,
+    may_stay_outside_books: boolean
   },
   meta: {
     request_id: string,
@@ -2107,7 +2110,9 @@ Example response `200`:
         "account": "2012",
         "balance": 0
       }
-    ]
+    ],
+    "in_books": true,
+    "may_stay_outside_books": true
   },
   "meta": {
     "request_id": "req_...",
@@ -2155,7 +2160,7 @@ Response `200`:
 ```ts
 {
   data: {
-    state: { entity_type: string, account: "1630" | "2012", chosen: "1630" | "2012" | null, choices: ("1630" | "2012")[], books_suggest: "1630" | "2012" | null, as_of: string, balances: { account: "1630" | "2012", balance: number }[] },
+    state: { entity_type: string, account: "1630" | "2012", chosen: "1630" | "2012" | null, choices: ("1630" | "2012")[], books_suggest: "1630" | "2012" | null, as_of: string, balances: { account: "1630" | "2012", balance: number }[], in_books: boolean, may_stay_outside_books: boolean },
     previous_account: "1630" | "2012",
     left_on_previous: number | null
   },
@@ -2194,7 +2199,9 @@ Example response `200`:
           "account": "2012",
           "balance": 0
         }
-      ]
+      ],
+      "in_books": true,
+      "may_stay_outside_books": true
     },
     "previous_account": "1630",
     "left_on_previous": 1250

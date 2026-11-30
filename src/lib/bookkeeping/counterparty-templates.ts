@@ -7,6 +7,7 @@ import {
   bankRowVatLines,
   generateReverseChargePurchaseLines,
   DEFAULT_REVERSE_CHARGE_KIND,
+  isBasisOffsetAccount,
   isImportBasisAccount,
   isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
@@ -362,7 +363,6 @@ export function resolveSource(
 // ── Display and Counterparty Template ID Convention ──────────
 
 export {
-  COUNTERPARTY_PREFIX,
   formatCounterpartyName,
   isCounterpartyTemplateId,
   toCounterpartyTemplateId,
@@ -499,6 +499,38 @@ export async function findSwitchedOffCounterpartyRules(
   return new Set(matchCounterpartyTemplates(switchedOff, transactions).keys())
 }
 
+/** What the four match tiers read off a bank row. */
+export type CounterpartyMatchRow = Pick<Transaction, 'id' | 'amount' | 'merchant_name' | 'original_description' | 'description'> &
+  Partial<Pick<Transaction, 'counterparty_account'>>
+
+/**
+ * The bank rows one rule would be matched to, active or switched off, by the
+ * tiers every bank row is matched by: the rule alone first (a row it cannot
+ * match is never its own), then the company's active rules with it in their
+ * id order for those rows, so a row another rule wins stays that rule's.
+ * Reads the active rules only when the rule alone matches a row; writes
+ * nothing.
+ */
+export async function findRuleHits(
+  supabase: SupabaseClient,
+  companyId: string,
+  rule: CategorizationTemplate,
+  transactions: readonly CounterpartyMatchRow[],
+): Promise<Map<string, CounterpartyTemplateMatch>> {
+  const alone = matchCounterpartyTemplates([rule], transactions)
+  if (alone.size === 0) return alone
+  const active = await fetchActiveTemplates(supabase, companyId)
+  const contenders = active.some((t) => t.id === rule.id)
+    ? active
+    : [...active, rule].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const hits = new Map<string, CounterpartyTemplateMatch>()
+  const candidates = transactions.filter((tx) => alone.has(tx.id))
+  for (const [txId, match] of matchCounterpartyTemplates(contenders, candidates)) {
+    if (match.template.id === rule.id) hits.set(txId, match)
+  }
+  return hits
+}
+
 /** A counterparty rule the company switched off, as a learned mapping row beside it is read against it. */
 export type SwitchedOffCounterpartyRule = Pick<CategorizationTemplate, 'debit_account' | 'credit_account'>
 
@@ -540,7 +572,7 @@ export async function readSwitchedOffRulesByName(
  */
 function matchCounterpartyTemplates(
   allTemplates: CategorizationTemplate[],
-  transactions: Transaction[],
+  transactions: readonly CounterpartyMatchRow[],
 ): Map<string, CounterpartyTemplateMatch> {
   const result = new Map<string, CounterpartyTemplateMatch>()
 
@@ -929,8 +961,7 @@ export function patternReplayPlan(pattern: readonly LinePatternEntry[]): Pattern
       e.side !== basis.side &&
       e.ratio !== undefined &&
       Math.abs(e.ratio - basisRatio) <= 0.0002 &&
-      // 4598 (BAS) or a company's own 4599; no basis account ends in 9x.
-      /^4[45]9\d$/.test(e.account),
+      isBasisOffsetAccount(e.account),
     )
     if (!offset) continue
     const entries = pattern.filter((e) => e !== basis && e !== offset)

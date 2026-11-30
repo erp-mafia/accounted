@@ -24,6 +24,11 @@ import { PERSON_REJECTION_CATEGORIES } from '@/lib/pending-operations/rejection-
 import { BULK_IDS_MAX, SHARED_ACKNOWLEDGMENT_GROUPS } from '@/lib/pending-operations/shared-acknowledgment'
 import { MAX_INBOX_ITEMS_PER_REMOVAL } from '@/lib/inkorg/remove-items'
 import {
+  RECORD_SEARCH_KINDS,
+  RECORD_SEARCH_MAX_LENGTH,
+  RECORD_SEARCH_MIN_LENGTH,
+} from '@/lib/navigation/record-search-query'
+import {
   accountNumberSchema,
   isoDateSchema,
   saneIsoDateSchema,
@@ -85,7 +90,11 @@ import { VOUCHER_LINE_VAT_KINDS, VOUCHER_LINE_VAT_RATES } from '@/lib/bookkeepin
 import { MAX_INVOICE_EMAIL_COPY_RECIPIENTS } from '@/lib/invoices/email-recipients'
 import { INVOICE_POSTING_ACCOUNT_REGEX, isInvoiceLinePostingAccount } from '@/lib/invoices/posting-account'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
+import {
+  ACCRUAL_LINE_REFUSAL_MESSAGES,
+  invoiceLineAccrualRefusals,
+  supplierLineAccrualRefusals,
+} from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
 import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
 import {
@@ -131,6 +140,7 @@ import {
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
+import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
 
 export const SIECreateAccountsSchema = z.object({
   accounts: z.array(z.object({ number: accountNumberSchema, name: z.string().max(500) })).min(1).max(10_000),
@@ -535,12 +545,6 @@ export const AccountTypeSchema = z.enum([
 
 export const NormalBalanceSchema = z.enum(['debit', 'credit'])
 
-export const MappingRuleTypeSchema = z.enum([
-  'mcc_code', 'merchant_name', 'description_pattern', 'amount_threshold', 'combined',
-])
-
-export const RiskLevelSchema = z.enum(['NONE', 'LOW', 'MEDIUM', 'HIGH', 'VERY_HIGH'])
-
 export const DeadlineTypeSchema = z.enum([
   'delivery', 'invoicing', 'report', 'tax', 'other',
 ])
@@ -690,29 +694,13 @@ export const CreateInvoiceItemSchema = z
     validateAccrualPeriod(item, ctx)
     const hasAccrual = Boolean(item.accrual_period_start || item.accrual_period_end)
     if (hasAccrual) {
-      if (item.line_type === 'text') {
+      // Text rows, skattereduktion rows and rows with no positive net (after
+      // the line discount) cannot be periodiserade.
+      for (const refusal of invoiceLineAccrualRefusals(item)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['accrual_period_start'],
-          message: 'Textrader kan inte periodiseras',
-        })
-      }
-      if (item.deduction_type) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['accrual_period_start'],
-          message:
-            item.deduction_type === 'gron_teknik'
-              ? 'Rader med grön teknik kan inte periodiseras'
-              : 'ROT/RUT-rader kan inte periodiseras',
-        })
-      }
-      // Net of any line discount: a 100 % rebated row has nothing to defer.
-      if (computeLineNet(item.quantity, item.unit_price, item.discount_percent) <= 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['accrual_period_start'],
-          message: 'Endast rader med positivt belopp kan periodiseras',
+          message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
         })
       }
     }
@@ -1563,6 +1551,14 @@ export const UncreditInvoiceSchema = z.object({
   attest_not_delivered: z.boolean().optional(),
 })
 
+/**
+ * POST /api/invoices/[id]/due-date: a new due date on a sent invoice not yet
+ * paid (lib/invoices/due-date-change.ts). Any real calendar date.
+ */
+export const ChangeInvoiceDueDateSchema = z.object({
+  due_date: saneIsoDate,
+})
+
 /** POST /api/invoices/preview-email: the preview draft plus this send's own texts. */
 export const InvoiceEmailPreviewSchema = InvoicePreviewSchema.extend(InvoiceEmailOverrideShape)
 
@@ -1931,6 +1927,9 @@ export const CreateSupplierSchema = z.object({
     sv: 'BIC/SWIFT stämmer inte: den har 8 eller 11 tecken, till exempel ESSESESS.',
     en: 'Invalid BIC/SWIFT format',
   }),
+  // The bank holding the account, by name: a payment abroad names the
+  // payee's bank beside its BIC.
+  bank_name: emptyStringAsUndefined(z.string().trim().min(1).max(140).nullable()),
   clearing_number: z.string().optional(),
   account_number: z.string().optional(),
   default_expense_account: emptyStringAsUndefined(accountNumber),
@@ -1970,6 +1969,7 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().extend({
   email: emptyStringAsNull(z.string().email('Invalid email address')),
   default_expense_account: emptyStringAsNull(accountNumber),
   self_billing_agreement_ref: emptyStringAsNull(z.string().trim().min(1).max(128)),
+  bank_name: emptyStringAsNull(z.string().trim().min(1).max(140)),
 })
 
 // ============================================================
@@ -2038,14 +2038,11 @@ export const CreateSupplierInvoiceItemSchema = z.object({
 ).superRefine((item, ctx) => {
   validateAccrualPeriod(item, ctx)
   if (item.accrual_period_start || item.accrual_period_end) {
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-    if (lineTotal <= 0) {
+    for (const refusal of supplierLineAccrualRefusals(item)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['accrual_period_start'],
-        message: 'Endast rader med positivt belopp kan periodiseras',
+        message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
       })
     }
   }
@@ -2963,6 +2960,8 @@ export const WebshopOrdersListQuerySchema = z.object({
   row_type: z.enum(['order', 'refund']).optional(),
   paid: z.enum(['paid', 'unpaid']).optional(),
   booked: z.enum(['booked', 'unbooked']).optional(),
+  /** only: the hidden rows (the Dolda tab); without it, hidden rows are left out. */
+  hidden: z.enum(['only']).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 })
@@ -3081,6 +3080,11 @@ export const MarkWebshopOrderBookedSchema = z
     message: 'A voided order links no journal entry',
     path: ['journal_entry_id'],
   })
+
+/** Hide an open webshop order row from the Orders page (Dölj), or show it again. */
+export const SetWebshopOrderHiddenSchema = z.object({
+  hidden: z.boolean(),
+})
 
 /** {"<payment_method>": {mode:'book', account:'1930'} | {mode:'invoice'}} */
 /**
@@ -4084,9 +4088,15 @@ function swedbankIso1Agreement(notSv: string, notEn: string) {
  * allows (2012 only for an enskild firma) is the service's rule, not the
  * schema's, so the refusal names the allowed accounts.
  */
-export const SetSkattekontoAccountSchema = z.object({
-  account: z.enum(['1630', '2012']),
-})
+/**
+ * PUT /api/settings/skattekonto-account: one change per call, either the
+ * account the skattekonto runs on or whether the books run it at all
+ * (in_books false: an enskild firma whose skattekonto is the owner's own).
+ */
+export const SetSkattekontoAccountSchema = z.union([
+  z.object({ account: z.enum(['1630', '2012']) }).strict(),
+  z.object({ in_books: z.boolean() }).strict(),
+])
 
 /** POST /api/settings/skattekonto-account/transfer-draft: the draft's date, today when omitted. */
 export const SkattekontoTransferDraftSchema = z.object({
@@ -4798,15 +4808,6 @@ export const ValidateVatNumberSchema = z.object({
 })
 
 // ============================================================
-// Pagination schemas
-// ============================================================
-
-export const PaginationQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  offset: z.coerce.number().int().nonnegative().default(0),
-})
-
-// ============================================================
 // Event log schemas
 // ============================================================
 
@@ -4964,6 +4965,20 @@ export const VacationLiabilityMethodSchema = z
 export const VoucherGapQuerySchema = z.object({
   fiscal_period_id: uuid,
   voucher_series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z').optional(),
+})
+
+/**
+ * GET /api/bookkeeping/journal-entries: the parameters read with a schema
+ * (the older ones are clamped by hand in the route). `who` is the list's
+ * "who booked" quick filter (lib/bookkeeping/voucher-actor.ts).
+ */
+export const JournalEntryListQuerySchema = z.object({
+  who: VoucherWhoFilterSchema.optional(),
+})
+
+/** GET /api/bookkeeping/voucher-series-summary: the series line of one räkenskapsår. */
+export const VoucherSeriesSummaryQuerySchema = z.object({
+  fiscal_period_id: uuid,
 })
 
 export const SaveGapExplanationSchema = z.object({
@@ -5969,6 +5984,8 @@ export const CreateSalaryRunWithDefaultsSchema = z.object({
   notes: z.string().max(2000).optional(),
   deviation_period_start: isoDate.optional(),
   deviation_period_end: isoDate.optional(),
+  // An extra run beside the period's run (SALARY_EXTRA_RUNS_COMPANY_IDS).
+  extra_run: z.boolean().optional(),
 })
 
 // A new version of a run's pain.001 (crm#1219). The confirmation is the
@@ -6260,6 +6277,17 @@ export const LinkDocumentSchema = z.object({
   transaction_id: uuid.optional(),
   /** A document another verifikat holds gets a byte-identical copy here (crm#1171). */
   copy: z.boolean().optional(),
+})
+
+/**
+ * POST /api/documents/:id/strike: the document is on the wrong verifikat. Its
+ * link is struck with the reason, and `journal_entry_id`, the verifikat it
+ * belongs to, gets a byte-identical copy (lib/documents/strike-link.ts).
+ * 500 characters: document_attachments_link_strike_check.
+ */
+export const StrikeDocumentLinkSchema = z.object({
+  journal_entry_id: uuid,
+  reason: z.string().trim().min(1, 'Skriv varför kopplingen stryks').max(500, 'Högst 500 tecken'),
 })
 
 /**
@@ -6920,6 +6948,22 @@ export const PartyEnrichSchema = z.object({
 
 export const PartySearchRegistryQuerySchema = z.object({
   q: z.string().max(120).optional(),
+})
+
+/**
+ * GET /api/search/records: the command palette's record search. `q` is what
+ * was typed; `kinds` the record kinds the palette may open, comma-separated
+ * (all when left out); `period` the fiscal year the sidebar shows, which
+ * bounds the verifikat (left out: every year).
+ */
+export const RecordSearchQuerySchema = z.object({
+  q: z.string().trim().min(RECORD_SEARCH_MIN_LENGTH).max(RECORD_SEARCH_MAX_LENGTH),
+  kinds: z
+    .string()
+    .optional()
+    .transform((value) => (value ? [...new Set(value.split(','))] : [...RECORD_SEARCH_KINDS]))
+    .pipe(z.array(z.enum(RECORD_SEARCH_KINDS)).min(1)),
+  period: uuid.optional(),
 })
 
 /** GET /api/company/search: the onboarding picker's free-text query. */

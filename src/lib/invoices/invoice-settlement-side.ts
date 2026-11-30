@@ -40,7 +40,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { SE_ENSKILD_FIRMA } from '@/lib/company/forms/se-enskild-firma'
 import { createLogger } from '@/lib/logger'
-import { ORE_ROUNDING_ACCOUNT } from '@/lib/money'
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
+import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { bookingVatRole, type BookingVatRole } from '@/lib/vat/moms-box-mapping'
 
@@ -146,6 +147,33 @@ export function voucherBooksSale(
     line.account_number.startsWith(BANK_DEBIT_SIDE.accountPrefix) &&
     Number(line.credit_amount) > 0)
   return !(ownerWithdrawal && paidFromFunds)
+}
+
+/**
+ * The remainder under one krona that a verifikat read on the bank_debit side
+ * wrote off itself (20261130035000), else 0. `remaining` is what the invoice
+ * still owes and `paid` what the verifikat debited on its settlement side
+ * (19xx, 2013). The gap between them counts when it is inside the öre band
+ * (oreSettlementResidual: more than nothing, strictly under one krona) and
+ * the verifikat debits exactly that gap to an account that neither settles
+ * nor is a kundfordran (151x): 3740 Öres- och kronutjämning, or a write-off
+ * account. The link then settles the invoice in full and books nothing: the
+ * gap is already in the verifikat. The TypeScript twin of the check in
+ * link_invoice_to_voucher.
+ */
+export function writtenOffRemainder(
+  lines: readonly SaleCheckLine[],
+  remaining: number,
+  paid: number,
+): number {
+  const gap = oreSettlementResidual(remaining, paid)
+  if (gap <= 0) return 0
+  const writesOff = lines.some((line) =>
+    !!line.account_number &&
+    !settlesOnAccount(BANK_DEBIT_SIDE, line.account_number) &&
+    !line.account_number.startsWith(AR_CREDIT_SIDE.accountPrefix) &&
+    roundOre(Number(line.debit_amount) || 0) === gap)
+  return writesOff ? gap : 0
 }
 
 /**

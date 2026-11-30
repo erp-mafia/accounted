@@ -41,12 +41,24 @@ vi.mock('@/lib/currency/riksbanken', async () => {
   return { ...actual, fetchExchangeRate: vi.fn().mockResolvedValue({ currency: 'EUR', rate: 11.4321, date: '2026-05-08' }) }
 })
 
+// The reveal record a claim on the card's personnummer writes: a spy over
+// the real helper.
+vi.mock('@/lib/customers/protect-personal-number', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/customers/protect-personal-number')>(
+    '@/lib/customers/protect-personal-number',
+  )
+  return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
+})
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
+import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnummer'
 import { POST as createInvoice } from '../../route'
 import { POST as bulkCreate } from '../route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
+const mockRevealLog = logCustomerPersonalNumberReveal as ReturnType<typeof vi.fn>
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const CUSTOMER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -326,5 +338,68 @@ describe('bulk-create takes Märkning from the customer card as POST /invoices d
     const { single, bulk } = await writesOf({ ...body, invoice_marking: 'Projekt Norr' }, withMarking)
     expect((single.header[0] as Record<string, unknown>).invoice_marking).toBe('Projekt Norr')
     expect(bulk.header).toEqual(single.header)
+  })
+})
+
+describe('bulk-create takes the ROT/RUT personnummer from the customer card as POST /invoices does', () => {
+  const individualWithCard = {
+    ...TABLES,
+    customers: {
+      ...(TABLES.customers as Record<string, unknown>),
+      name: 'Privatkund',
+      customer_type: 'individual',
+      vat_number: null,
+      vat_number_validated: false,
+      personal_number: encryptPersonnummer('198406012388'),
+    },
+  }
+
+  const ROT_INVOICE = {
+    customer_id: CUSTOMER_ID,
+    invoice_date: '2026-05-12',
+    due_date: '2026-06-11',
+    currency: 'SEK',
+    deduction_housing_designation: 'Almgren 1:23',
+    items: [
+      {
+        description: 'Takarbete',
+        quantity: 10,
+        unit: 'tim',
+        unit_price: 1000,
+        deduction_type: 'rot',
+        labor_hours: 10,
+        work_type: 'BYGG',
+      },
+    ],
+  }
+
+  it('claims on the card\'s personnummer when the request has none', async () => {
+    const { single, bulk } = await writesOf(ROT_INVOICE, individualWithCard)
+
+    for (const header of [...single.header, ...bulk.header] as Array<Record<string, unknown>>) {
+      expect(header).toMatchObject({ deduction_total: 3750, deduction_personnummer_last4: '2388' })
+      expect(decryptPersonnummer(header.deduction_personnummer_encrypted as string)).toBe('198406012388')
+    }
+    expect(bulk.header).toHaveLength(1)
+    expect(bulk.items).toEqual(single.items)
+    // One reveal record per door, the same record for both.
+    const reveal = {
+      purpose: 'v1_api_rot_rut_fallback',
+      customerId: CUSTOMER_ID,
+      userId: USER_ID,
+      companyId: COMPANY_ID,
+    }
+    expect(mockRevealLog).toHaveBeenCalledTimes(2)
+    expect(mockRevealLog).toHaveBeenNthCalledWith(1, expect.anything(), reveal)
+    expect(mockRevealLog).toHaveBeenNthCalledWith(2, expect.anything(), reveal)
+  })
+
+  it('logs no reveal when the request sends deduction_personnummer itself', async () => {
+    const { single, bulk } = await writesOf({ ...ROT_INVOICE, deduction_personnummer: '198406012388' }, individualWithCard)
+
+    for (const header of [...single.header, ...bulk.header] as Array<Record<string, unknown>>) {
+      expect(header).toMatchObject({ deduction_total: 3750, deduction_personnummer_last4: '2388' })
+    }
+    expect(mockRevealLog).not.toHaveBeenCalled()
   })
 })

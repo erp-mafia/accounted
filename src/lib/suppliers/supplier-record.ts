@@ -28,6 +28,8 @@ export const SupplierRecordSchema = z.object({
   bank_account: z.string().nullable(),
   iban: z.string().nullable(),
   bic: z.string().nullable(),
+  /** Name of the bank holding the account; a payment abroad names it beside the BIC. */
+  bank_name: z.string().nullable(),
   /** Swedish bank account: clearing number and account number, as supplied. */
   clearing_number: z.string().nullable(),
   account_number: z.string().nullable(),
@@ -56,7 +58,7 @@ export type SupplierRecord = z.infer<typeof SupplierRecordSchema>
  * rows; the test pins it to exactly the schema's fields, in order.
  */
 export const SUPPLIER_RECORD_COLUMNS =
-  'id, name, supplier_type, email, phone, address_line1, address_line2, postal_code, city, country, org_number, vat_number, bankgiro, plusgiro, bank_account, iban, bic, clearing_number, account_number, default_expense_account, default_payment_terms, default_currency, self_billing_agreement_ref, auto_debit, default_dimensions, notes, party_id, archived_at, created_at, updated_at'
+  'id, name, supplier_type, email, phone, address_line1, address_line2, postal_code, city, country, org_number, vat_number, bankgiro, plusgiro, bank_account, iban, bic, bank_name, clearing_number, account_number, default_expense_account, default_payment_terms, default_currency, self_billing_agreement_ref, auto_debit, default_dimensions, notes, party_id, archived_at, created_at, updated_at'
 
 /**
  * One supplier of the company, or null when no supplier with that id exists

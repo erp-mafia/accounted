@@ -9,6 +9,7 @@ import {
   resolveSkattekontoAccount,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
+import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
@@ -1322,6 +1323,11 @@ export async function bokforSkattekontoTransaction(
     ledgerDirect?: { counter: SkattekontoCounterLine; holders: SkattekontoLedgerTwin[] }
   },
 ): Promise<JournalEntry> {
+  // A company that keeps its skattekonto outside the books books nothing
+  // from it (lib/company/skattekonto-in-books.ts). A batch caller has
+  // asked once for every row.
+  if (!ruleContext) await assertSkattekontoInBooks(supabase, companyId)
+
   // 1. Load the transaction
   const { data: tx, error: txError } = await supabase
     .from('skattekonto_transactions')
@@ -1614,7 +1620,7 @@ export async function bokforSkattekontoTransaction(
   return entry
 }
 
-export type { SkattekontoBatchResult, SkattekontoBatchRowResult }
+export type { SkattekontoBatchResult }
 
 /**
  * The period-lock enforcement trigger (migration 20240101000017) raises
@@ -1662,6 +1668,8 @@ export async function bokforSkattekontoTransactionsBatch(
   ids: string[],
   options?: { allowDuplicateIds?: string[]; duplicateReason?: string; voucherSeries?: string },
 ): Promise<SkattekontoBatchResult> {
+  // Outside the books: the whole batch is refused, not row by row.
+  await assertSkattekontoInBooks(supabase, companyId)
   const ruleContext = await loadRuleContext(supabase, companyId)
   // An override without a reason is no override: the guard stays on.
   const reason = normaliseDuplicateReason(options?.duplicateReason)

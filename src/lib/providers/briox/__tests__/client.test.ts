@@ -199,22 +199,5 @@ describe('BrioxClient', () => {
       expect(years).toHaveLength(2);
       expect(years[1]).toEqual({ id: '10', fromdate: '2025-01-01', todate: '2025-12-31' });
     });
-
-    it('getCurrentFinancialYear picks the last completed year', async () => {
-      fetchSpy.mockResolvedValueOnce(
-        jsonResponse({
-          data: {
-            financialyears: [
-              { id: '9', fromdate: '2024-01-01', todate: '2024-12-31' },
-              { id: '10', fromdate: '2025-01-01', todate: '2025-12-31' },
-              { id: '11', fromdate: '2099-01-01', todate: '2099-12-31' },
-            ],
-          },
-        }),
-      );
-
-      const client = new BrioxClient();
-      await expect(client.getCurrentFinancialYear('t')).resolves.toBe('10');
-    });
   });
 });

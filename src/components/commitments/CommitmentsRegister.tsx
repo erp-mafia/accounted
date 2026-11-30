@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
@@ -10,12 +12,12 @@ import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
-import { ArchiveBoxIcon, BriefcaseIcon, PlusIcon } from '@/components/icons'
+import { ArchiveBoxIcon, BriefcaseIcon, PaperClipIcon, PlusIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { AgreementView, GroupLinkView, ObligationView, SecurityView } from '@/lib/commitments/types'
-import { columnsWithValues, groupUpcomingPayments } from '@/lib/commitments/register-view'
+import { agreementAmount, columnsWithValues, groupUpcomingPayments } from '@/lib/commitments/register-view'
 import { BolagetHeader } from '@/components/bolaget/BolagetHeader'
 import { OpenOnParam } from '@/components/ui/open-on-param'
 import { AgreementDialog, EndAgreementDialog, GroupLinkDialog, SecurityDialog } from './CommitmentDialogs'
@@ -25,9 +27,16 @@ interface Overview {
   agreements: AgreementView[]
   upcoming_payments: ObligationView[]
   securities: SecurityView[]
-  note_texts: { securities_pledged: string | null; contingent_liabilities: string | null }
+  /** What the årsredovisning prints today: its own text first, else the registers'. */
+  note_texts: {
+    securities_pledged: string | null
+    contingent_liabilities: string | null
+    source: { securities_pledged: 'manual' | 'register' | null; contingent_liabilities: 'manual' | 'register' | null }
+  }
   group_links: GroupLinkView[]
   group_structure_applies: boolean
+  /** A derived agreement opens its record in the archive (/arkiv/avtal/[id]). */
+  agreement_records: boolean
 }
 
 interface UpcomingRow {
@@ -38,7 +47,9 @@ interface UpcomingRow {
   amount: number | null
   currency: string
   missed: boolean
-  /** The agreement's further payments in the window, folded into this line. */
+  /** The amount holds a computed interest or instalment. */
+  estimate: boolean
+  /** The agreement's further payment days in the window, folded into this line. */
   more: number
 }
 
@@ -56,7 +67,7 @@ const DATE = 'whitespace-nowrap date-figures'
 /** The agreement columns besides its name, each left out when no shown row fills it. */
 const AGREEMENT_CELLS = {
   counterparty: (a: AgreementView) => a.counterparty_name,
-  amount: (a: AgreementView) => a.amount,
+  amount: (a: AgreementView) => a.amount ?? a.principal,
   next_payment: (a: AgreementView) => a.next_payment?.due_on,
   notice: (a: AgreementView) => a.notice_deadline?.due_date,
   ends: (a: AgreementView) => a.ends_on,
@@ -81,6 +92,7 @@ export function CommitmentsRegister() {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
+  const router = useRouter()
 
   const [loading, setLoading] = useState(true)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -130,24 +142,31 @@ export function CommitmentsRegister() {
   const upcoming = useMemo<UpcomingRow[]>(() => {
     if (!overview) return []
     const horizon = addYear(overview.today)
-    // One line per agreement, not per payment: the first one and "+N till".
-    const rows: UpcomingRow[] = groupUpcomingPayments(overview.upcoming_payments).map((p) => ({
-      key: `p:${p.agreement_id}`,
-      date: p.due_on,
-      title: p.title,
-      what: p.direction === 'in' ? t('upcoming_payment_in') : t('upcoming_payment_out'),
-      amount: p.amount,
-      currency: p.currency,
-      missed: p.missed,
-      more: p.more,
-    }))
+    const byId = new Map(overview.agreements.map((a) => [a.agreement_id, a]))
+    // One line per agreement, not per payment: the first day's total and "+N till".
+    const rows: UpcomingRow[] = groupUpcomingPayments(overview.upcoming_payments).map((p) => {
+      const agreement = byId.get(p.agreement_id)
+      // A loan repaid in one sum at maturity: the principal falls due, not a regular payment.
+      const repaid = Boolean(agreement && agreementAmount(agreement).shape === 'principal' && p.kinds.includes('amortisation'))
+      return {
+        key: `p:${p.agreement_id}`,
+        date: p.due_on,
+        title: p.title,
+        what: repaid ? t('upcoming_loan_repayment') : p.direction === 'in' ? t('upcoming_payment_in') : t('upcoming_payment_out'),
+        amount: p.amount,
+        currency: p.currency,
+        missed: p.missed,
+        estimate: p.estimate,
+        more: p.more,
+      }
+    })
     for (const a of overview.agreements.filter((x) => x.status === 'active')) {
       for (const [key, d] of [
         ['notice', a.notice_deadline],
         ['end', a.end_deadline],
       ] as const) {
         if (d && d.due_date >= overview.today && d.due_date <= horizon) {
-          rows.push({ key: `d:${a.agreement_id}:${key}`, date: d.due_date, title: a.title, what: t(`upcoming_${key}`), amount: null, currency: a.currency, missed: false, more: 0 })
+          rows.push({ key: `d:${a.agreement_id}:${key}`, date: d.due_date, title: a.title, what: t(`upcoming_${key}`), amount: null, currency: a.currency, missed: false, estimate: false, more: 0 })
         }
       }
     }
@@ -157,9 +176,25 @@ export function CommitmentsRegister() {
   const loans = useMemo(() => (overview?.agreements ?? []).filter((a) => a.kind === 'loan'), [overview])
   const shown = useMemo(() => columnsWithValues(agreements, AGREEMENT_CELLS), [agreements])
   const columnCount = 1 + shown.size
-  // "10 417 kr/mån": the period after a slash, never on a line of its own.
-  const amountText = (a: AgreementView) =>
-    a.amount == null ? '' : a.period && a.period !== 'one_time' ? t('amount_per_period', { amount: formatCurrency(a.amount, a.currency), period: t(`period_short.${a.period}`) }) : formatCurrency(a.amount, a.currency)
+  // "−10 417 kr/mån": the period after a slash, never on a line of its own;
+  // the sign says which way the money goes (U+2212 out, + in); "ca" marks an
+  // estimate; a loan repaid at maturity shows its principal as such.
+  const amountCell = (a: AgreementView) => {
+    const shown = agreementAmount(a)
+    if (shown.shape === 'none') return null
+    if (shown.shape === 'principal') {
+      return <span className="text-muted-foreground">{t('amount_loan_principal', { amount: formatCurrency(shown.amount, shown.currency) })}</span>
+    }
+    const value = formatCurrency(shown.amount, shown.currency)
+    const text = shown.period && shown.period !== 'one_time' ? t('amount_per_period', { amount: value, period: t(`period_short.${shown.period}`) }) : value
+    return (
+      <span title={shown.direction === 'in' ? t('upcoming_payment_in') : t('upcoming_payment_out')}>
+        {shown.estimate && <span className="text-muted-foreground" title={t('estimate_hint')}>{t('estimate_prefix')} </span>}
+        {shown.direction === 'in' ? '+' : '\u2212'}
+        {text}
+      </span>
+    )
+  }
   const validity = (from: string | null, to: string | null) =>
     from && to ? t('valid_range', { from: formatDate(from), to: formatDate(to) }) : from ? t('valid_from_only', { from: formatDate(from) }) : to ? t('valid_to_only', { to: formatDate(to) }) : ''
 
@@ -174,7 +209,6 @@ export function CommitmentsRegister() {
       {canWrite && <OpenOnParam param="new" onOpen={() => setAgreementDialog({ agreement: null })} />}
       <BolagetHeader
         title={tNav('v3_agreements')}
-        subtitle={t('subtitle')}
         help={t('help')}
         action={
           canWrite ? (
@@ -237,7 +271,20 @@ export function CommitmentsRegister() {
                           {row.missed ? <span className="text-attn">{t('payment_missed')}</span> : <span className="text-muted-foreground">{row.what}</span>}
                           {row.more > 0 && <span className="text-muted-foreground"> · {t('upcoming_more', { count: row.more })}</span>}
                         </td>
-                        <td className={cn(TD_CLASS, NOWRAP, 'text-right')}>{row.amount == null ? '' : formatRowAmount(row.amount, row.currency)}</td>
+                        <td className={cn(TD_CLASS, NOWRAP, 'text-right')}>
+                          {row.amount == null ? (
+                            ''
+                          ) : (
+                            <>
+                              {row.estimate && (
+                                <span className="text-muted-foreground" title={t('estimate_hint')}>
+                                  {t('estimate_prefix')}{' '}
+                                </span>
+                              )}
+                              {formatRowAmount(row.amount, row.currency)}
+                            </>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -288,19 +335,40 @@ export function CommitmentsRegister() {
                       </tr>,
                       ...rows.map((a) => {
                         const editable = canWrite && a.origin === 'manual'
+                        // A derived agreement opens its record in the archive.
+                        const record = a.origin === 'derived' && overview.agreement_records ? `/arkiv/avtal/${a.agreement_id}` : null
+                        const documentId = a.document_id ?? a.source_document_id
                         return (
                           <tr
                             key={a.agreement_id}
-                            className={cn('hover:bg-secondary/35', editable && 'cursor-pointer')}
-                            onClick={editable ? () => setAgreementDialog({ agreement: a }) : undefined}
+                            className={cn('hover:bg-secondary/35', (editable || record) && 'cursor-pointer')}
+                            onClick={editable ? () => setAgreementDialog({ agreement: a }) : record ? () => router.push(record) : undefined}
                           >
                             <td className={cn(TD_CLASS, NAME_TD_CLASS)}>
                               <span className="flex min-w-0 items-center gap-2">
-                                <span className="truncate" data-ph-mask="">
-                                  {a.title}
-                                </span>
-                                {/* Where the agreement came from, as a quiet mark: a derived
-                                    agreement has no detail view of its own here. */}
+                                {record ? (
+                                  <Link href={record} className="truncate hover:underline" data-ph-mask="" onClick={(e) => e.stopPropagation()}>
+                                    {a.title}
+                                  </Link>
+                                ) : (
+                                  <span className="truncate" data-ph-mask="">
+                                    {a.title}
+                                  </span>
+                                )}
+                                {documentId && (
+                                  <a
+                                    href={`/api/documents/${documentId}/inline`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    aria-label={t('open_document')}
+                                    title={t('open_document')}
+                                    className="inline-flex shrink-0 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <PaperClipIcon className="h-3.5 w-3.5" />
+                                  </a>
+                                )}
+                                {/* Where the agreement came from, as a quiet mark. */}
                                 {a.origin === 'derived' && (
                                   <Tooltip>
                                     <TooltipTrigger asChild>
@@ -320,7 +388,7 @@ export function CommitmentsRegister() {
                                 </span>
                               </td>
                             )}
-                            {shown.has('amount') && <td className={cn(TD_CLASS, NOWRAP, 'text-right')}>{amountText(a)}</td>}
+                            {shown.has('amount') && <td className={cn(TD_CLASS, NOWRAP, 'text-right')}>{amountCell(a)}</td>}
                             {shown.has('next_payment') && (
                               <td className={cn(TD_CLASS, DATE)}>
                                 {a.next_payment ? (
@@ -393,8 +461,14 @@ export function CommitmentsRegister() {
               </div>
             )}
             <div className="max-w-[760px] space-y-1 text-xs text-muted-foreground">
-              <p>{t('note_securities', { text: overview.note_texts.securities_pledged ?? t('note_none') })}</p>
-              <p>{t('note_contingencies', { text: overview.note_texts.contingent_liabilities ?? t('note_none') })}</p>
+              <p>
+                {t('note_securities', { text: overview.note_texts.securities_pledged ?? t('note_none') })}
+                {overview.note_texts.source?.securities_pledged === 'manual' && <> {t('note_source_manual')}</>}
+              </p>
+              <p>
+                {t('note_contingencies', { text: overview.note_texts.contingent_liabilities ?? t('note_none') })}
+                {overview.note_texts.source?.contingent_liabilities === 'manual' && <> {t('note_source_manual')}</>}
+              </p>
             </div>
           </section>
 

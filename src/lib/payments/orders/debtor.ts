@@ -66,15 +66,23 @@ export type DebtorResolution =
   | { ok: false; reason: 'account_disabled' | 'not_sek' | 'iban_missing' | 'bank_unknown' | 'bank_not_supported' }
 
 /**
+ * Ålandsbanken Sverige (2026-11-30, crm#2361): every payment from it so far
+ * was created at the bank and then refused after the person approved it, on
+ * the provider's own page ("AC02: Debtor account number invalid or
+ * missing"), so the person never came back here. None has gone through.
+ */
+const ALANDSBANKEN_BIC = 'AABASESS'
+
+/**
  * Banks, by 8-character BIC, that the payment provider does not pay from.
  * Svea Bank (2026-10-25, crm#1424): Open Payments hides it from its bank
  * catalogue, so the bank lookup that comes before every payment answers 404
  * PRODUCT_UNKNOWN and the person met the refusal only after approving.
  * Connect carries Svea by hand for reading, not for payments, and payments
- * from it are unconfirmed. An account at such a bank is refused here, so
- * every list says why and no prepare starts.
+ * from it are unconfirmed. Ålandsbanken: see ALANDSBANKEN_BIC. An account at
+ * such a bank is refused here, so every list says why and no prepare starts.
  */
-const PAYMENT_PROVIDER_UNREACHED_BICS: ReadonlySet<string> = SVEA_BANK_BICS
+const PAYMENT_PROVIDER_UNREACHED_BICS: ReadonlySet<string> = new Set([...SVEA_BANK_BICS, ALANDSBANKEN_BIC])
 
 /** BIC for a Swedish IBAN from its bank code, or null when the code is not confidently known. */
 export function bicFromSwedishIban(iban: string): string | null {

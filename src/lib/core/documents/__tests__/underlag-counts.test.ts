@@ -62,14 +62,62 @@ describe('countUnderlagForJournalEntries', () => {
     expect(result.no_doc_required[uuid(999)]).toBeUndefined()
   })
 
+  it('leaves a struck link out of the direct attachments it counts', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      document_attachments: { data: [] },
+      supplier_invoices: { data: [] },
+      supplier_invoice_payments: { data: [] },
+      invoices: { data: [] },
+      invoice_payments: { data: [] },
+      journal_entry_no_doc_required: { data: [] },
+    })
+
+    await countUnderlagForJournalEntries(supabase as unknown as SupabaseClient, 'company-1', [uuid(1)])
+
+    expect(findCalls('document_attachments', 'is')).toEqual([['link_struck_at', null]])
+  })
+
   it('reads nothing for no ids', async () => {
     const { supabase, findCalls } = createTableMockSupabase()
     expect(await countUnderlagForJournalEntries(supabase as unknown as SupabaseClient, 'company-1', [])).toEqual({
       counts: {},
       invoice_references: {},
       no_doc_required: {},
+      first_document: {},
     })
     expect(findCalls('document_attachments', 'in')).toEqual([])
+  })
+
+  it("names each entry's first document: its newest attached file, else a supplier invoice's", async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      // Answered newest first, as the read asks.
+      document_attachments: {
+        data: [
+          { id: 'doc-new', journal_entry_id: uuid(1) },
+          { id: 'doc-old', journal_entry_id: uuid(1) },
+        ],
+      },
+      supplier_invoices: {
+        data: [
+          {
+            document_id: 'si-doc',
+            registration_journal_entry_id: uuid(2),
+            payment_journal_entry_id: uuid(1),
+            document: { journal_entry_id: uuid(2) },
+          },
+        ],
+      },
+      supplier_invoice_payments: { data: [] },
+      invoices: { data: [] },
+      invoice_payments: { data: [] },
+      journal_entry_no_doc_required: { data: [] },
+    })
+
+    const result = await countUnderlagForJournalEntries(supabase as unknown as SupabaseClient, 'company-1', [uuid(1), uuid(2), uuid(3)])
+
+    expect(findCalls('document_attachments', 'order')).toEqual([['created_at', { ascending: false }]])
+    expect(result.counts).toEqual({ [uuid(1)]: 3, [uuid(2)]: 1 })
+    expect(result.first_document).toEqual({ [uuid(1)]: 'doc-new', [uuid(2)]: 'si-doc' })
   })
 
   it('throws the first read error', async () => {

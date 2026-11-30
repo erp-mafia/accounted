@@ -209,6 +209,30 @@ describe('upsertWebshopOrders', () => {
     expect((updateArgs![0] as Record<string, unknown>).status).toBe('completed')
   })
 
+  it('leaves a hidden order hidden when the store sends it again, changed or not', async () => {
+    const hidden = { hidden_at: '2026-11-29T10:00:00Z', hidden_by: USER }
+    // Changed in the store: the full refresh writes the store's fields only.
+    mock.enqueueMany([{ data: [existingRow(hidden)] }, { data: [] }, { data: null }])
+    const changed = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+      makeUpsert({ status: 'cancelled', total: 450, total_tax: 90, vat_breakdown: [{ rate: 25, net: 360, tax: 90 }] }),
+    ])
+    expect(changed).toMatchObject({ inserted: 0, updated: 1, errors: 0 })
+    const payload = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+    expect(payload.status).toBe('cancelled')
+    expect(payload).not.toHaveProperty('hidden_at')
+    expect(payload).not.toHaveProperty('hidden_by')
+    expect(mock.findCall('webshop_orders', 'insert')).toBeUndefined()
+    expect(mock.findCall('webshop_orders', 'delete')).toBeUndefined()
+
+    // The same order again, unchanged: nothing is written at all.
+    mock.reset()
+    mock.enqueueMany([{ data: [existingRow(hidden)] }, { data: [] }])
+    const again = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert()])
+    expect(again).toMatchObject({ inserted: 0, updated: 0, unchanged: 1 })
+    expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    expect(mock.findCall('webshop_orders', 'insert')).toBeUndefined()
+  })
+
   it('counts an identical re-poll as unchanged without writing', async () => {
     mock.enqueueMany([{ data: [existingRow()] }, { data: [] }])
 

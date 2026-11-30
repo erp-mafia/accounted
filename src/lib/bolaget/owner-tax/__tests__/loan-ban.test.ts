@@ -82,5 +82,18 @@ describe('assessLoanBan', () => {
     const r = assessLoanBan(input({ kind: 'security', is_ceo: true }))
     expect(r.status).toBe('prohibited')
     expect(r.warnings[0]!.message_sv.startsWith('Säkerheten')).toBe(true)
+    // A security is no money loan: no income of employment for the borrower.
+    expect(r.warnings[0]!.message_sv).not.toContain('11 kap. 45 §')
+  })
+
+  it('a prohibited money loan to a person says the borrower is taxed on it as income of employment (IL 11:45)', () => {
+    const r = assessLoanBan(input({ holder_capital_pct: 100, is_board: true, is_ceo: true }))
+    expect(r.warnings[0]!.message_sv).toContain('21 kap. 11 §')
+    expect(r.warnings[0]!.message_sv).toContain('inkomst av tjänst hos låntagaren')
+    expect(r.warnings[0]!.message_sv).toContain('11 kap. 45 § IL')
+    expect(r.warnings[0]!.message_en).toContain('IL 11:45')
+    expect(assessLoanBan(input({ holder_capital_pct: 100, exception: 'group_company' })).warnings[0]!.message_sv).toContain('11 kap. 45 § IL')
+    // A company that borrows is not taxed under 11:45.
+    expect(assessLoanBan(input({ relation: 'controlled_entity', party_kind: 'company' })).warnings[0]!.message_sv).not.toContain('11 kap. 45 §')
   })
 })

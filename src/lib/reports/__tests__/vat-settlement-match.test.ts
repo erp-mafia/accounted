@@ -1242,9 +1242,9 @@ describe('a supplier invoice dated in the period after the app booked its momsre
 
   it('offers only reversing when the rest nets to zero, as an EU service purchase does', async () => {
     // Reverse charge on an EU service (2614 credit, 2645 debit) leaves no net
-    // for 2650/1650. Posted alone, 26xx lines with no 2650/1650 or skattekonto
-    // line are no momsredovisning shape, so the rutor would read them as
-    // business: ruta 30 and ruta 48 would each drop by 250.
+    // for 2650/1650. Posted alone, the rest is the moms clearing shape (output
+    // VAT in debit against input VAT in credit), but the rest's own door stays
+    // with the net-account shape and offers reversing.
     const euService = entry('2026-09-20', [
       { account_number: '4535', debit: 1_000 },
       { account_number: '2614', credit: 250 },
@@ -1258,7 +1258,7 @@ describe('a supplier invoice dated in the period after the app booked its momsre
       { account_number: '2614', debit_amount: 250, credit_amount: 0 },
       { account_number: '2645', debit_amount: 0, credit_amount: 250 },
     ])
-    expect(momsredovisningShapeOfLines(proposal.lines, ['1630'])).toBeNull()
+    expect(momsredovisningShapeOfLines(proposal.lines, ['1630'])).toBe('moms_clearing_shape')
     expect(partlySettledRestBooksAlone(proposal)).toBe(false)
   })
 

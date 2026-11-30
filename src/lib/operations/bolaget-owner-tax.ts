@@ -15,7 +15,7 @@
 import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
-import { loadK10Year, saveK10Inputs, type K10YearView } from '@/lib/bolaget/owner-tax/k10'
+import { loadK10Year, saveK10Inputs, type K10OwnerInputs, type K10YearView } from '@/lib/bolaget/owner-tax/k10'
 import { K10_LINE_KEYS } from '@/lib/bolaget/owner-tax/k10-math'
 import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
@@ -48,7 +48,9 @@ const K10InputsOut = z.object({
   cost_basis_override: z.number().nullable(),
   payroll_base_override: z.number().nullable(),
   own_pay_override: z.number().nullable(),
-  uses_basic_amount: z.boolean(),
+  other_holdings_pct: z.number().nullable().describe('Kvalificerade andelar in other fåmansföretag, holdings summed in percent; null: none.'),
+  spouse_party_id: z.string().nullable(),
+  qualified: z.boolean().nullable().describe('Kvalificerade andelar (IL 57:4) as the owner answered; null: unanswered.'),
   note: z.string().nullable(),
   updated_at: z.string().nullable(),
 })
@@ -82,9 +84,17 @@ const K10YearOut = z.object({
   supported_years: z.array(z.number().int()),
   unsupported_reason_sv: z.string().nullable(),
   start_date: z.string().describe('The aktiebok day the holdings are read on: 31 December the year before.'),
-  famansforetag: z.object({ value: z.boolean(), confirmed: z.boolean(), top_four_votes_pct: z.number() }),
+  famansforetag: z
+    .object({ value: z.boolean().nullable(), confirmed: z.boolean(), top_four_votes_pct: z.number() })
+    .describe('value null: nothing confirmed and the aktiebok holds no shares at the start of the year.'),
+  applies: z.boolean().describe('False when K10 does not apply to the company\'s shares this year: owners is then empty.'),
+  not_applicable: z.enum(['aktiebok_missing', 'not_famansforetag']).nullable(),
+  not_applicable_reason_sv: z.string().nullable(),
   total_shares_at_start: z.number().int(),
   payroll: z.object({ year: z.number().int(), total: z.number(), runs: z.number().int(), opening_balance_amount: z.number(), employees: z.number().int() }),
+  payroll_ledger: z
+    .object({ salary_cost: z.number().nullable(), group_shares: z.number().nullable() })
+    .describe('Pay the payroll here may not hold: salary costs on BAS 7000-7299 the year before when it has no payroll runs, and andelar i koncernföretag (1310-1318) at its end. Either one asks the owner for the löneunderlag (payroll_base_override).'),
   owners: z.array(
     z.object({
       party_id: z.string(),
@@ -94,13 +104,35 @@ const K10YearOut = z.object({
       dividend_received: z.number(),
       inputs: K10InputsOut,
       inputs_saved: z.boolean(),
+      spouse: z.object({ party_id: z.string(), name: z.string() }).nullable().describe('Makar at the start of the year: the lönebaserat utrymme is computed for both their shares together (IL 57:16 andra stycket).'),
+      qualified: z
+        .object({ value: z.boolean().nullable(), source: z.enum(['owner', 'pay']).nullable() })
+        .describe('Kvalificerade andelar (IL 57:4): the owner\'s answer, or counted as qualified from cash pay the year before; value null while unknown.'),
       cost_basis: z.object({ register_amount: z.number(), contributions_amount: z.number(), amount: z.number(), complete: z.boolean(), gaps_sv: z.array(z.string()) }),
-      result: K10ResultOut,
+      result: K10ResultOut.nullable().describe('Null when the shares are not kvalificerade: no K10.'),
       warnings: z.array(WARNING),
     }),
   ),
+  unlinked_dividend_payouts: z
+    .array(z.object({ journal_entry_id: z.string(), voucher: z.string(), entry_date: z.string(), description: z.string(), amount: z.number() }))
+    .describe('Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr in K10 until they are entered in Accounted (Kapital, a dividend already booked).'),
   company_holders: z.array(z.object({ party_id: z.string(), name: z.string(), shares: z.number().int() })),
 })
+
+/** An owner's K10 inputs as the doors answer them. */
+function inputsForDoors(i: K10OwnerInputs) {
+  return {
+    saved_dividend_space: i.saved_dividend_space,
+    cost_basis_override: i.cost_basis_override,
+    payroll_base_override: i.payroll_base_override,
+    own_pay_override: i.own_pay_override,
+    other_holdings_pct: i.other_holdings_pct,
+    spouse_party_id: i.spouse_party_id,
+    qualified: i.qualified,
+    note: i.note,
+    updated_at: i.updated_at,
+  }
+}
 
 /** The K10 year as the machine doors answer it: the payroll employees behind the owner's own pay are left out. */
 function k10ForDoors(view: K10YearView) {
@@ -111,20 +143,27 @@ function k10ForDoors(view: K10YearView) {
     unsupported_reason_sv: view.unsupported_reason_sv,
     start_date: view.start_date,
     famansforetag: view.famansforetag,
+    applies: view.applies,
+    not_applicable: view.not_applicable,
+    not_applicable_reason_sv: view.not_applicable_reason_sv,
     total_shares_at_start: view.total_shares_at_start,
     payroll: view.payroll,
+    payroll_ledger: view.payroll_ledger,
     owners: view.owners.map((o) => ({
       party_id: o.party_id,
       name: o.name,
       identity: o.identity,
       shares_at_start: o.shares_at_start,
       dividend_received: o.dividend_received,
-      inputs: o.inputs,
+      inputs: inputsForDoors(o.inputs),
       inputs_saved: o.inputs_saved,
+      spouse: o.spouse,
+      qualified: o.qualified,
       cost_basis: { register_amount: o.cost_basis.register_amount, contributions_amount: o.cost_basis.contributions_amount, amount: o.cost_basis.amount, complete: o.cost_basis.complete, gaps_sv: o.cost_basis.gaps_sv },
       result: o.result,
       warnings: o.warnings,
     })),
+    unlinked_dividend_payouts: view.unlinked_dividend_payouts,
     company_holders: view.company_holders,
   }
 }
@@ -173,16 +212,23 @@ const OwnerLoansOut = z.object({
       difference: z.number().nullable(),
       matches: z.boolean().nullable(),
       owner_loan_ids: z.array(z.string()),
+      flag: z
+        .enum(['owed_by_related', 'unregistered'])
+        .nullable()
+        .describe('owed_by_related: a liability account (2393, 2893) in debit, the närstående owes the company; unregistered: more is owed to the company on 1360-1368, 1680 or 1685 than the register holds. Either can be a loan under the låneförbud.'),
     }),
   ),
   flagged: z.number().int(),
+  ledger_flagged: z.number().int().describe('Reconciliation rows with a flag.'),
 })
 
 const Ku20StatusOut = z.object({
   income_year: z.number().int(),
   deadline: z.string(),
   file_supported: z.boolean(),
-  famansforetag: z.object({ value: z.boolean(), confirmed: z.boolean() }).describe('Whether the company is a fåmansföretag in the year: the answer confirmed for KU31, else what the aktiebok suggests.'),
+  famansforetag: z
+    .object({ value: z.boolean().nullable(), confirmed: z.boolean() })
+    .describe('Whether the company is a fåmansföretag in the year: the answer confirmed for KU31, else what the aktiebok suggests; null when nothing is confirmed and the aktiebok holds no shares (KU20_FAMANS_UNKNOWN blocks the file).'),
   recipients: z.array(
     z.object({
       party_id: z.string(),
@@ -192,8 +238,8 @@ const Ku20StatusOut = z.object({
       tax_withheld: z.number(),
       reported_interest: z.number().int().describe('Field 503: whole kronor.'),
       reported_tax: z.number().int().describe('Field 001: whole kronor.'),
-      delagare: z.boolean().describe('Field 061.'),
-      expected_tax: z.number().nullable(),
+      delagare: z.boolean().describe('Field 061: a delägare in a fåmansföretag or a närstående.'),
+      expected_tax: z.number().describe('30 % of the interest (SFL 10:15, 11:25), for every natural-person lender.'),
       reason: z.enum(['personnummer_missing']).nullable(),
     }),
   ),
@@ -215,12 +261,15 @@ export const k10Get = defineOperation({
   docs: {
     summary: 'Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.',
     description:
-      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, at most 50 times their own pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
+      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
     useWhen: 'An owner asks how much dividend is taxed at 20 %, or prepares K10.',
     doNotUseFor: 'Deciding a dividend (POST /dividends) or the company\'s own tax (INK2).',
     pitfalls: [
       'The owner files K10; this is the underlag. Figures the books do not hold (sparat utdelningsutrymme, an omkostnadsbelopp from before the aktiebok) are entered with PUT /k10/{year}/owners/{party_id}.',
       'supported false: the year\'s inkomstbasbelopp or statslåneränta is not in Accounted yet, or the year is before the 2026 rules.',
+      'unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered.',
+      'applies false: the aktiebok holds no shares at the start of the year, or the company is not a fåmansföretag (confirmed under KU31, or as the aktiebok suggests): owners is empty.',
+      'result null: the owner answered that the shares are not kvalificerade andelar (IL 57:4).',
     ],
     example: { response: { data: { income_year: 2026, supported: true, owners: [{ party_id: '9c1e…', name: 'Anna Ek', result: { total_limit: 750000, saved_space_carried_forward: 650000 } }] }, meta: META } },
   },
@@ -247,7 +296,7 @@ export const ownerLoansGet = defineOperation({
   docs: {
     summary: 'Read the owner loan register: loans and security between the company and its owners, board, VD and related persons, with the låneförbud check and the ledger reconciliation.',
     description:
-      'Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of. Read-only.',
+      'Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of, with 1360-1368, 1680, 1685, 2393 and 2893 scanned even without a registered loan (a debit on 2893 means a närstående owes the company). Read-only.',
     useWhen: 'Before booking a payment to or from an owner, at year end, or when asked whether a loan to an owner is allowed.',
     doNotUseFor: 'Aktieägartillskott (GET /capital-events) or ordinary supplier debts.',
     pitfalls: ['loan_ban.status prohibited is a warning: the check cannot see every relation; the person decides.', 'A reconciliation difference means the register or the ledger needs an update; nothing is corrected automatically.'],
@@ -276,7 +325,7 @@ export const ku20StatusGet = defineOperation({
   docs: {
     summary: 'Read the KU20 status of an inkomstår: interest the company paid to natural persons on their loans, the tax withheld, and what blocks the file.',
     description:
-      'Per recipient the year\'s interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked, the 30 % a fåmansföretag withholds on interest to a delägare, and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.',
+      'Per recipient the year\'s interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked (a delägare in a fåmansföretag), the 30 % withheld on interest to every natural person (SFL 10:15), and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.',
     useWhen: 'Before 31 January, to see whether KU20 for last year can be filed.',
     doNotUseFor: 'Getting the file: there is no machine door for it. KU31 (GET /ku31/{year}) for dividends.',
     pitfalls: ['KU20_NO_RECIPIENTS: enter the year\'s interest per loan first (POST /owner-loans/{id}/interest).'],
@@ -310,7 +359,10 @@ export const k10InputsSet = defineOperation({
       'Upserts the owner\'s figures for the inkomstår (omitted fields keep their value; null clears an override) and answers the recomputed underlag. Nothing is booked or filed. Dry-runnable.',
     useWhen: 'The owner gives last year\'s sparat utdelningsutrymme, or the K10 shows a warning that a figure is missing.',
     doNotUseFor: 'Changing the aktiebok or the payroll: correct them where they are kept.',
-    pitfalls: ['K10_OWNER_NOT_FOUND: the party held no shares at the start of the year and received no dividend in it.'],
+    pitfalls: [
+      'K10_OWNER_NOT_FOUND: the party held no shares at the start of the year and received no dividend in it.',
+      'K10_SPOUSE_INVALID: the spouse must be another delägare of the company who held shares at the start of the year and is not paired with someone else.',
+    ],
     example: {
       request: { party_id: '9c1e…', income_year: 2026, saved_dividend_space: 120000 },
       response: { data: { party_id: '9c1e…', income_year: 2026, inputs: { saved_dividend_space: 120000 }, result: { total_limit: 870000 } }, meta: META },
@@ -318,17 +370,21 @@ export const k10InputsSet = defineOperation({
   },
   input: K10InputsBody.extend({ party_id: UUID, income_year: YEAR }).strict(),
   output: z.object({ party_id: z.string(), income_year: z.number().int(), inputs: K10InputsOut, result: K10ResultOut.nullable() }),
-  errorCodes: [...GATE_CODES, 'K10_YEAR_UNSUPPORTED', 'K10_OWNER_NOT_FOUND', 'VALIDATION_ERROR'],
+  errorCodes: [...GATE_CODES, 'K10_YEAR_UNSUPPORTED', 'K10_NOT_APPLICABLE', 'K10_OWNER_NOT_FOUND', 'K10_SPOUSE_INVALID', 'VALIDATION_ERROR'],
   http: { method: 'PUT', path: '/api/v1/companies/:companyId/k10/:year/owners/:partyId', pathParams: { year: 'income_year', partyId: 'party_id' } },
   mcp: {
     name: 'gnubok_set_k10_owner_inputs',
     title: 'Set K10 Owner Inputs',
-    description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, grundbelopp used here.',
+    description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, holdings in other fåmansföretag (the grundbelopp split), the spouse among the delägare, whether the shares are kvalificerade.',
     visibility: 'search',
     keywords: ['k10', 'sparat utdelningsutrymme', 'omkostnadsbelopp', 'löneunderlag', 'gränsbelopp'],
     stage: { pendingType: 'set_k10_owner_inputs', title: (input) => `K10-underlag ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },
   },
-  run: (ctx, input, { dryRun }) => gated(ctx, () => saveK10Inputs(ctx, input, { dryRun })),
+  run: (ctx, input, { dryRun }) =>
+    gated(ctx, async () => {
+      const outcome = await saveK10Inputs(ctx, input, { dryRun })
+      return outcome.ok && !outcome.dryRun ? { ...outcome, data: { ...outcome.data, inputs: inputsForDoors(outcome.data.inputs) } } : outcome
+    }),
 })
 
 const LoanBanBrief = z.object({ status: LOAN_BAN_STATUS, exception: LOAN_BAN_EXCEPTION.nullable(), special_list: z.boolean() })
@@ -427,7 +483,7 @@ export const ownerLoansSetInterest = defineOperation({
   docs: {
     summary: 'Record the interest on an owner loan for an inkomstår and the tax withheld: the figures KU20 reports.',
     description:
-      'Upserts the year\'s interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when a fåmansföretag did not withhold 30 % on interest to a delägare (SFL 10:15). Nothing is booked. Dry-runnable.',
+      'Upserts the year\'s interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when 30 % was not withheld on interest the company pays to a natural person (SFL 10:15, 11:25), owner or not. Nothing is booked. Dry-runnable.',
     useWhen: 'At year end, before KU20, or when the interest was paid.',
     doNotUseFor: 'Booking the interest (a verifikat on 8400-8499 or 8300-8399).',
     pitfalls: ['The tax withheld cannot exceed the interest.'],
@@ -440,7 +496,7 @@ export const ownerLoansSetInterest = defineOperation({
   mcp: {
     name: 'gnubok_set_owner_loan_interest',
     title: 'Set Owner Loan Interest',
-    description: 'Stage the interest on an owner loan for an inkomstår and the tax withheld (KU20 fields 503 and 001). Warns when a fåmansföretag withheld less than 30 %. Books nothing.',
+    description: 'Stage the interest on an owner loan for an inkomstår and the tax withheld (KU20 fields 503 and 001). Warns when less than 30 % was withheld on interest to a natural person. Books nothing.',
     visibility: 'search',
     keywords: ['ränta aktieägarlån', 'ku20', 'ränta ägare', 'skatteavdrag ränta', 'ränteinkomst'],
     stage: { pendingType: 'set_owner_loan_interest', title: (input) => `Ränta på ägarlån ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },

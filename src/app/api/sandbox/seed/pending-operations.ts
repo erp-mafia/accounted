@@ -61,7 +61,7 @@ export function buildSandboxPendingOperations({
       // operation creates a NEW supplier_invoices row instead of colliding
       // with the Demokafé '88245' already booked by the seed (BFL 5 kap: each
       // affärshändelse must be recorded exactly once).
-      title: 'Registrera leverantörsfaktura, Demokafé (representation, nytt underlag)',
+      title: 'Registrera leverantörsfaktura, Demokafé (representation)',
       // Mirrors what gnubok_create_supplier_invoice_from_inbox would stage:
       // every field commitCreateSupplierInvoiceFromInbox requires
       // (inbox_item_id, supplier_id, supplier_invoice_number, invoice_date,
@@ -96,6 +96,25 @@ export function buildSandboxPendingOperations({
         ],
       },
       preview_data: {
+        // The invoice's own fields, as gnubok_create_supplier_invoice_from_inbox
+        // states them: the review template shows the head, the invoice rows
+        // and the sums from these keys (components/pending-operations/
+        // review-model.ts, supplierInvoiceFacts), and shows dashes without them.
+        supplier_name: 'Demokafé',
+        supplier_invoice_number: 'INKOMMANDE-2026-001',
+        invoice_date: invoiceDate,
+        due_date: dueDate,
+        currency: 'SEK',
+        subtotal: SANDBOX_REPRESENTATION_LINE.net,
+        vat_amount: SANDBOX_REPRESENTATION_LINE.vat,
+        total: SANDBOX_REPRESENTATION_LINE.total,
+        items_preview: [
+          {
+            description: SANDBOX_REPRESENTATION_LINE.description,
+            account_number: SANDBOX_REPRESENTATION_ACCOUNT,
+            line_total: SANDBOX_REPRESENTATION_LINE.net,
+          },
+        ],
         // A customer lunch for two at 12 % (./representation): 6072, since a
         // måltid is not income-tax deductible, and the VAT is deductible on a
         // base of at most 300 kr per person (ML 13 kap. 24-25 §§), 36 kr per

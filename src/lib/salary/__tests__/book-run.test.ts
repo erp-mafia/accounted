@@ -18,6 +18,9 @@ vi.mock('@/lib/salary/salary-entries', async (importOriginal) => ({
 vi.mock('@/lib/salary/vacation-ledger', () => ({
   syncVacationLedgerForEmployees: vi.fn(),
 }))
+vi.mock('@/lib/salary/payslips/vacation-balance-snapshot', () => ({
+  snapshotRunVacationBalances: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
+}))
 vi.mock('@/lib/salary/ytd', () => ({
   refreshRunYtd: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
 }))
@@ -40,6 +43,7 @@ import { createSalaryRunEntries } from '@/lib/salary/salary-entries'
 import { settleExpenseClaimsForBookedRun } from '@/lib/salary/expense-claim-lines'
 import { syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
 import { refreshRunYtd } from '@/lib/salary/ytd'
+import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { eventBus } from '@/lib/events'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 
@@ -279,6 +283,11 @@ describe('advanceAndBookSalaryRun', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'salary_run.booked' }),
     )
+    // A nollkörning can still deduct leave: its payslips get their semestersaldo too.
+    expect(snapshotRunVacationBalances).toHaveBeenCalledWith(expect.anything(), {
+      companyId: 'company-1',
+      salaryRunId: 'run-1',
+    })
   })
 
   it('announces the approval once the run is booked, before salary_run.booked', async () => {
@@ -531,6 +540,14 @@ describe('bookPaidSalaryRun', () => {
       companyId: 'company-1',
       salaryRunId: 'run-1',
     })
+    // The payslip's semestersaldo is refreshed after the ledger counts the run.
+    expect(snapshotRunVacationBalances).toHaveBeenCalledWith(expect.anything(), {
+      companyId: 'company-1',
+      salaryRunId: 'run-1',
+    })
+    expect(vi.mocked(snapshotRunVacationBalances).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(syncVacationLedgerForEmployees).mock.invocationCallOrder[0],
+    )
     expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
     expect(createSalaryRunEntries).toHaveBeenCalledWith(
       expect.anything(),
@@ -905,6 +922,7 @@ describe('salary run booking claim (#3251)', () => {
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_BOOKING_IN_PROGRESS' })
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
     expect(refreshRunYtd).not.toHaveBeenCalled()
+    expect(snapshotRunVacationBalances).not.toHaveBeenCalled()
     expect(eventBus.emit).not.toHaveBeenCalled()
     // It never held the claim, so it neither flips nor releases the run.
     expect(calls.some((c) => c.table === 'salary_runs' && c.method === 'update')).toBe(false)
@@ -1198,5 +1216,76 @@ describe('salary run booking with the payment date still ahead (crm#1216)', () =
 
     expect(result.ok).toBe(true)
     expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Several runs in one month (SALARY_EXTRA_RUNS_COMPANY_IDS) meet the payslip's
+// semestersaldo in this booking path: an extra run books its 2731 share of the
+// month's declared avgift, and its payslips are refreshed like any other run's.
+describe('bookPaidSalaryRun: an extra run of a month whose other run is booked', () => {
+  const rolloutBefore = process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
+
+  beforeEach(() => {
+    process.env.SALARY_EXTRA_RUNS_COMPANY_IDS = 'company-1'
+  })
+  afterEach(() => {
+    if (rolloutBefore === undefined) delete process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
+    else process.env.SALARY_EXTRA_RUNS_COMPANY_IDS = rolloutBefore
+  })
+
+  it("books its share of the month's 2731, then refreshes the payslip's semestersaldo", async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    // The roster row of the month's other run, paid on the 5th and booked.
+    const otherRosterRow = {
+      id: 'sre-0',
+      avgifter_basis: 30002,
+      avgifter_basis_override: null,
+      avgifter_amount_override: null,
+      avgifter_rate: 0.3142,
+      avgifter_category: 'standard',
+      removed_from_agi: false,
+      employee: { f_skatt_status: 'a_skatt' },
+    }
+    enqueueMany([
+      { data: makeRun({ status: 'paid', run_number: 2 }) },
+      { data: [makeSre()] },
+      { data: BOOKING_CLAIM }, // claim_salary_run_booking
+      { data: null }, // personnel category stamp
+      // The month's other runs: one booked.
+      {
+        data: [
+          { id: 'run-0', status: 'booked', period_year: 2026, period_month: 6, payment_date: '2026-06-05', corrects_run_id: null },
+        ],
+      },
+      // Its frozen rates and avgifter verifikat.
+      { data: [{ id: 'run-0', calculation_params: { slpRate: 0.2426 }, avgifter_entry_id: 'je-0' }] },
+      { data: [otherRosterRow] },
+      // What it posted on 2731.
+      { data: [{ debit_amount: 0, credit_amount: 9426 }] },
+      { data: { id: 'run-1', status: 'booked' } },
+    ])
+
+    const result = await bookPaidSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok).toBe(true)
+    expect(findCall('journal_entry_lines', 'eq')).toEqual(['account_number', '2731'])
+    expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
+    expect(createSalaryRunEntries).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      expect.objectContaining({
+        run_number: 2,
+        month_avgifter: { otherRows: [otherRosterRow], otherPostedLiability: 9426 },
+      }),
+    )
+    // The payslip's semestersaldo, after the ledger counts the extra run.
+    expect(snapshotRunVacationBalances).toHaveBeenCalledWith(expect.anything(), {
+      companyId: 'company-1',
+      salaryRunId: 'run-1',
+    })
+    expect(vi.mocked(snapshotRunVacationBalances).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(syncVacationLedgerForEmployees).mock.invocationCallOrder[0],
+    )
   })
 })

@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { shouldUseSecureCookies } from '@/lib/supabase/cookie-options'
 import {
-  SESSION_TIMEOUT_COOKIE,
   type SessionAuthMethod,
   type SessionTimeoutClientState,
   type SessionTimeoutReason,
@@ -406,5 +405,3 @@ export function apiRequestSkipsSessionTimeout(
     pathname.startsWith('/api/extensions/ext/mcp-server/mcp')
   )
 }
-
-export { SESSION_TIMEOUT_COOKIE }

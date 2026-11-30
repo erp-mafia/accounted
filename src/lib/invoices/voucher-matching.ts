@@ -87,6 +87,7 @@ import {
   settlesOnAccount,
   voucherBooksSale,
   vouchersBookingSale,
+  writtenOffRemainder,
   type SaleCheckLine,
 } from './invoice-settlement-side'
 import {
@@ -587,8 +588,25 @@ export async function validateVoucherForInvoiceLink(
       || Math.abs(statedAmount - remaining) <= AMOUNT_TOLERANCE
       || Math.abs(statedAmount - receivable) <= AMOUNT_TOLERANCE)
 
-  if (clearsCarried) {
-    // The voucher's rest is what 151x carries: the invoice settles in full.
+  // A SEK invoice read on the 19xx side whose verifikat received a few öre
+  // less than the remainder and wrote the gap off itself (3740, a write-off
+  // account) settles in full, as the RPC reads it (20261130035000,
+  // writtenOffRemainder): no other invoice on the verifikat, and no share, or
+  // a share of the whole remainder or of the money the verifikat holds. A gap
+  // of one krona or more links as before.
+  const clearsWrittenOff = !clearsCarried
+    && settlement.side === 'bank_debit'
+    && isKronorCurrency(invoice.currency)
+    && otherRows.length === 0
+    && (statedAmount === null
+      || Math.abs(statedAmount - remaining) <= AMOUNT_TOLERANCE
+      || Math.abs(statedAmount - arCreditTotal) <= AMOUNT_TOLERANCE)
+    && writtenOffRemainder(lines as SaleCheckLine[], remaining, arCreditTotal) > 0
+  const settlesInFull = clearsCarried || clearsWrittenOff
+
+  if (settlesInFull) {
+    // The voucher's rest is what 151x carries, or the money of a verifikat
+    // that wrote the rest off itself: the invoice settles in full.
   } else if (statedAmount === null) {
     // No stated share: nothing is split on a guess. What the voucher has left
     // must fit inside the invoice's remainder.
@@ -631,10 +649,11 @@ export async function validateVoucherForInvoiceLink(
     return { ok: false, code: 'LINK_VOUCHER_ALREADY_LINKED' }
   }
 
-  // A settlement in full on what 151x carries pays the whole remainder and
-  // takes all the voucher has left.
-  const paymentAmount = clearsCarried ? remaining : Math.min(statedAmount ?? arCreditTotal, arCreditTotal, remaining)
-  const cleared = clearsCarried ? arCreditTotal : paymentAmount
+  // A settlement in full on what 151x carries, or on a remainder the voucher
+  // wrote off itself, pays the whole remainder and takes all the voucher has
+  // left.
+  const paymentAmount = settlesInFull ? remaining : Math.min(statedAmount ?? arCreditTotal, arCreditTotal, remaining)
+  const cleared = settlesInFull ? arCreditTotal : paymentAmount
   const remainingAfter = Math.max(0, roundOre(remainingAmount - paymentAmount))
   const isFullyPaid = remainingAfter <= AMOUNT_TOLERANCE
 

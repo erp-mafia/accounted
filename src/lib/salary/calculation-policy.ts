@@ -51,6 +51,16 @@ import { z } from 'zod'
  *     both. The statute prescribes the 80 % and the weekly karens; the
  *     per-hour or per-day measure of "lost pay" is the agreement's.
  *
+ * short_leave_rate: how a day of VAB, tjänstledighet utan lön or
+ *   föräldraledighet is deducted while it is priced per working day: every
+ *   VAB day, and the other two under long_leave = workdays or, under
+ *   calendar_after_five_workdays, in an episode of at most five working days.
+ *   - daily_divisor: månadslön / dagdivisor per day, weighted by the row's
+ *     hours against the scheduled hours per day.
+ *   - annual_hourly: per absent hour at the timlön sick_rate = annual_hourly
+ *     uses, månadslön × 12 / (52 × veckoarbetstid). No statute sets the
+ *     measure; it is the employment contract's and the kollektivavtal's.
+ *
  * long_leave: deduction for leave without pay longer than a working week:
  *   föräldraledighet, tjänstledighet utan lön and sjukfrånvaro from day 15
  *   (Försäkringskassan period).
@@ -109,6 +119,7 @@ import { z } from 'zod'
 export const SALARY_CALCULATION_POLICY_OPTIONS = {
   partial_month: ['workdays', 'annual_calendar_days'],
   sick_rate: ['daily_divisor', 'annual_hourly'],
+  short_leave_rate: ['daily_divisor', 'annual_hourly'],
   long_leave: ['workdays', 'calendar_after_five_workdays'],
   leave_context: ['all_registered', 'through_deviation_end'],
   net_rounding: ['up', 'nearest'],
@@ -126,6 +137,7 @@ export const SALARY_CALCULATION_POLICY_KEYS = Object.keys(
 const conventions = {
   partial_month: z.enum(SALARY_CALCULATION_POLICY_OPTIONS.partial_month),
   sick_rate: z.enum(SALARY_CALCULATION_POLICY_OPTIONS.sick_rate),
+  short_leave_rate: z.enum(SALARY_CALCULATION_POLICY_OPTIONS.short_leave_rate),
   long_leave: z.enum(SALARY_CALCULATION_POLICY_OPTIONS.long_leave),
   leave_context: z.enum(SALARY_CALCULATION_POLICY_OPTIONS.leave_context),
   net_rounding: z.enum(SALARY_CALCULATION_POLICY_OPTIONS.net_rounding),
@@ -138,6 +150,7 @@ export const SalaryCalculationPolicySchema = z
   .object({
     partial_month: conventions.partial_month.default(SALARY_CALCULATION_POLICY_OPTIONS.partial_month[0]),
     sick_rate: conventions.sick_rate.default(SALARY_CALCULATION_POLICY_OPTIONS.sick_rate[0]),
+    short_leave_rate: conventions.short_leave_rate.default(SALARY_CALCULATION_POLICY_OPTIONS.short_leave_rate[0]),
     long_leave: conventions.long_leave.default(SALARY_CALCULATION_POLICY_OPTIONS.long_leave[0]),
     leave_context: conventions.leave_context.default(SALARY_CALCULATION_POLICY_OPTIONS.leave_context[0]),
     net_rounding: conventions.net_rounding.default(SALARY_CALCULATION_POLICY_OPTIONS.net_rounding[0]),

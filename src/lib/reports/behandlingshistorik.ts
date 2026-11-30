@@ -69,6 +69,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   BEHANDLINGSHISTORIK_CATEGORIES,
   BEHANDLINGSHISTORIK_CATEGORY_LABELS,
+  IMPORTED_VOUCHER_COMMIT_METHOD,
   type BehandlingshistorikActorType,
   type BehandlingshistorikCategory,
   type BehandlingshistorikEvent,
@@ -78,15 +79,10 @@ import {
 } from '@/lib/reports/behandlingshistorik-types'
 
 export {
-  BEHANDLINGSHISTORIK_CATEGORIES,
-  BEHANDLINGSHISTORIK_CATEGORY_LABELS,
-  type BehandlingshistorikActor,
-  type BehandlingshistorikActorType,
   type BehandlingshistorikCategory,
   type BehandlingshistorikEvent,
   type BehandlingshistorikReport,
   type BehandlingshistorikSource,
-  type BehandlingshistorikVerifiedPrincipal,
 } from '@/lib/reports/behandlingshistorik-types'
 
 export interface BehandlingshistorikParams {
@@ -408,7 +404,7 @@ const COMMIT_METHOD_LABELS: Record<string, string> = {
   api_key: 'Via API-nyckel',
   agent_relay: 'Godkänd via assistenten',
   // An SIE import or provider migration (write_sie_job_entries, 20261015235000).
-  migration: 'Importerad (SIE)',
+  migration: IMPORTED_VOUCHER_COMMIT_METHOD,
 }
 
 const JOURNAL_ENTRY_FIELDS: Record<string, string> = {
@@ -606,6 +602,8 @@ const CATEGORIZATION_TEMPLATE_FIELDS: Record<string, string> = {
   line_pattern: 'Radmönster',
   default_dimensions: 'Dimensioner',
   is_active: 'Aktiv',
+  // Why a person paused the rule (migration 20261130150000), beside the pause itself.
+  paused_reason: 'Skäl till paus',
   // accounted#130: the rule never books with one click.
   always_review: 'Granskas alltid',
 }

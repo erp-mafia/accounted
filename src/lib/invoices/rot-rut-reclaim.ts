@@ -48,7 +48,7 @@ import type { DeductionType } from '@/types'
 import { createRotRutReclaimEntry, type RotRutReclaimLeg } from '@/lib/bookkeeping/rot-rut-entries'
 import { roundOre } from '@/lib/money'
 import { createLogger } from '@/lib/logger'
-import { computeRefusedShares, type RefusedShare } from '@/lib/invoices/rot-rut-refused-shares'
+import { computeRefusedShares } from '@/lib/invoices/rot-rut-refused-shares'
 import { linkBasisColumns } from '@/lib/links/stamp'
 
 const log = createLogger('invoices/rot-rut-reclaim')
@@ -129,7 +129,7 @@ interface ItemRow {
 // The refused-share arithmetic is pure and lives in its own module so the
 // overview page (a client component) can use it without reaching the
 // bookkeeping engine; re-exported for the server-side callers.
-export { computeRefusedShares, type RefusedShare }
+export { computeRefusedShares }
 
 /**
  * Invoices of this begäran that sit in ANOTHER begäran Skatteverket has not

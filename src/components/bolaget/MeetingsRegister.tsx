@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -27,7 +28,7 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { cn, formatDate } from '@/lib/utils'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { ATTENDEE_CAPACITIES, DECISION_KINDS, DECISION_OUTCOMES, MEETING_KINDS, type DecisionKind } from '@/lib/bolaget/meetings/types'
+import { ATTENDEE_CAPACITIES, DECISION_KINDS, DECISION_OUTCOMES, KAPITAL_DECISION_KINDS, KAPITAL_PATH, MEETING_KINDS, type DecisionKind } from '@/lib/bolaget/meetings/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ArrowDownTrayIcon, PlusIcon, TrashIcon } from '@/components/icons'
 
@@ -163,6 +164,8 @@ const PAYLOAD_FIELDS: Partial<Record<DecisionKind, Array<{ key: string; type: Fi
 
 const BOARD_ROLES = ['styrelseledamot', 'styrelseordforande', 'styrelsesuppleant'] as const
 const AUDITOR_ROLES = ['revisor', 'huvudansvarig_revisor', 'revisorssuppleant'] as const
+// The one role the board's own choice fills (ABL 8:17 the chair, 8:27 the VD).
+const APPOINTMENT_ROLES = ['styrelseordforande', 'vd'] as const
 const NEW = '__new'
 
 /** The payload with the scalar fields as the API wants them: numbers, dates, nulls. */
@@ -177,6 +180,11 @@ function cleanPayload(kind: DecisionKind, draft: Payload): Payload {
   }
   if (kind === 'val_styrelse') out.members = ((draft.members as Payload[] | undefined) ?? []).filter((m) => String(m.name ?? '').trim())
   if (kind === 'val_revisor') out.auditors = ((draft.auditors as Payload[] | undefined) ?? []).filter((m) => String(m.name ?? '').trim())
+  if (kind === 'val_ordforande_vd') {
+    out.name = String(draft.name ?? '').trim()
+    out.role = draft.role ?? APPOINTMENT_ROLES[0]
+    out.party_id = draft.party_id ?? null
+  }
   return out
 }
 
@@ -190,6 +198,7 @@ export function MeetingsRegister() {
   const t = useTranslations('bolaget_meetings')
   const tRoles = useTranslations('bolaget_roles')
   const tCommon = useTranslations('common')
+  const tNav = useTranslations('nav')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -498,8 +507,7 @@ export function MeetingsRegister() {
     return (
       <div className="space-y-8">
         <BolagetHeader
-          title={t('title')}
-          subtitle={t('subtitle')}
+          title={tNav('v3_meetings')}
           help={t('help')}
           action={
             canWrite ? (
@@ -645,7 +653,7 @@ export function MeetingsRegister() {
   return (
     <div className="space-y-8">
       <PageHeader
-        parent={{ label: t('title'), href: '/bolaget/moten', onClick: () => select(null) }}
+        parent={{ label: tNav('v3_meetings'), href: '/bolaget/moten', onClick: () => select(null) }}
         title={m ? m.title : ''}
         meta={m ? [m.meeting_time, m.kind === 'per_capsulam' ? null : m.is_digital ? t('digital') : m.place].filter(Boolean).join(' · ') || undefined : undefined}
         help={
@@ -778,6 +786,12 @@ export function MeetingsRegister() {
                           </Badge>
                         ) : null}
                       </div>
+                      {/* A held meeting's adopted capital decision is registered in Kapital, where it is booked and filed. */}
+                      {m.status !== 'draft' && d.outcome === 'bifallen' && KAPITAL_DECISION_KINDS.includes(d.kind) && (
+                        <Link href={KAPITAL_PATH} className={cn(QUIET_LINK_CLASS, 'shrink-0')}>
+                          {t('register_in_kapital')}
+                        </Link>
+                      )}
                       {editable && (
                         <div className="flex shrink-0">
                           <Button variant="row" onClick={() => openDecision(d)}>
@@ -1109,6 +1123,37 @@ export function MeetingsRegister() {
                   )}
                 </div>
               ))}
+              {decisionForm.kind === 'val_ordforande_vd' && (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="md-appointee">{t('payload_appointee')}</Label>
+                    <Input
+                      id="md-appointee"
+                      value={String(decisionForm.payload.name ?? '')}
+                      maxLength={200}
+                      placeholder={t('field_name')}
+                      data-ph-mask=""
+                      list="meeting-appointees"
+                      onChange={(e) => setDecisionForm({ ...decisionForm, payload: { ...decisionForm.payload, name: e.target.value, party_id: null } })}
+                    />
+                    <datalist id="meeting-appointees">
+                      {peopleOptions.map((p) => (
+                        <option key={p.party_id} value={p.name} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="md-appointee-role">{t('payload_appointee_role')}</Label>
+                    <SettingsSelect id="md-appointee-role" value={String(decisionForm.payload.role ?? APPOINTMENT_ROLES[0])} onChange={(e) => setPayload('role', e.target.value)}>
+                      {APPOINTMENT_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {tRoles(`role_${r}`)}
+                        </option>
+                      ))}
+                    </SettingsSelect>
+                  </div>
+                </>
+              )}
               {listKey && (
                 <div className="space-y-2 sm:col-span-2">
                   <Label>{t(`list_${listKey}`)}</Label>

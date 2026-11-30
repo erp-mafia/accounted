@@ -6,7 +6,7 @@ import {
   fetchLinesByEntryIds,
   type EntryLinesQuery,
 } from '@/lib/bookkeeping/entry-lines'
-import { isReverseChargeBasisAccount, RC_BASIS_BOXES, RC_BASIS_OFFSET_ACCOUNT } from '@/lib/bookkeeping/vat-entries'
+import { fiktivOutputVatRate, isReverseChargeBasisAccount, RC_BASIS_BOXES, RC_BASIS_OFFSET_ACCOUNT } from '@/lib/bookkeeping/vat-entries'
 import { roundOre } from '@/lib/money'
 import { resolvePeriodDates } from './vat-declaration'
 import { RC_BASIS_ACCOUNTS_BY_RATE } from './vat-filing-gate'
@@ -39,12 +39,6 @@ const STATIC_RC_BASIS_RATE = new Map<string, number>([
   ...RC_BASIS_ACCOUNTS_BY_RATE.r12.map((account) => [account, 0.12] as const),
   ...RC_BASIS_ACCOUNTS_BY_RATE.r6.map((account) => [account, 0.06] as const),
 ])
-
-const RATE_BY_OUTPUT: Record<RcOutputAccount, number> = {
-  '2614': 0.25,
-  '2624': 0.12,
-  '2634': 0.06,
-}
 
 /**
  * The scan's tolerance in kronor: fiktiv moms at or below it is ignored, and
@@ -140,7 +134,7 @@ export function readVerifikatRcBasis(
   }
   return {
     rates: RC_OUTPUT_ACCOUNTS.map((rcOutputAccount) => {
-      const rate = RATE_BY_OUTPUT[rcOutputAccount]
+      const rate = fiktivOutputVatRate(rcOutputAccount)
       const rcOutputAmount = output.get(rcOutputAccount) ?? 0
       return {
         rcOutputAccount,

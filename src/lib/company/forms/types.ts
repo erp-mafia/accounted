@@ -53,6 +53,15 @@ export interface LegalFormProfile {
      * skattekonto_account, read through lib/skatteverket/skattekonto-account.ts.
      */
     skattekontoAccounts: readonly string[]
+    /**
+     * Whether the company may keep its skattekonto outside the books
+     * (company_settings.skattekonto_in_books = false): an enskild firma shares
+     * the owner's skattekonto, which also carries the owner's private taxes,
+     * and may book only its own payments to and from Skatteverket instead.
+     * Read through lib/company/skattekonto-in-books.ts. Absent: the
+     * skattekonto always runs in the books.
+     */
+    skattekontoMayStayOutsideBooks?: boolean
   }
   equity: {
     /** Account the year's net result is closed to. */

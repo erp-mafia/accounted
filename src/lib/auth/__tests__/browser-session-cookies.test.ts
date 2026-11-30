@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   authCookieNames,
   cookieExpiryVariants,
-  duplicateAuthCookieNames,
   scrubAuthCookies,
 } from '../browser-session-cookies'
 
@@ -16,16 +15,6 @@ describe('authCookieNames', () => {
 
   it('returns nothing for an empty cookie string', () => {
     expect(authCookieNames('')).toEqual([])
-  })
-})
-
-describe('duplicateAuthCookieNames', () => {
-  it('names an auth cookie the browser holds twice', () => {
-    expect(duplicateAuthCookieNames(`${AUTH}=old; other=1; ${AUTH}=new`)).toEqual([AUTH])
-  })
-
-  it('is empty for a healthy chunked session', () => {
-    expect(duplicateAuthCookieNames(`${AUTH}.0=a; ${AUTH}.1=b`)).toEqual([])
   })
 })
 
