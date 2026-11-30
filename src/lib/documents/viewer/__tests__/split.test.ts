@@ -5,7 +5,7 @@ import {
   DOCUMENT_SPLIT_MIN,
   DOCUMENT_SPLIT_STEP,
   clampSplit,
-  snapSplit,
+  measuredSplit,
   splitAtPointer,
   splitPercent,
   stepSplit,
@@ -29,17 +29,6 @@ describe('clampSplit', () => {
   })
 })
 
-describe('snapSplit', () => {
-  it('lands a share close to the default on it', () => {
-    expect(snapSplit(0.41)).toBe(DOCUMENT_SPLIT_DEFAULT)
-    expect(snapSplit(0.39)).toBe(DOCUMENT_SPLIT_DEFAULT)
-  })
-
-  it('leaves a share further away', () => {
-    expect(snapSplit(0.45)).toBe(0.45)
-  })
-})
-
 describe('splitAtPointer', () => {
   // A 1032-wide grid with a 32 gap shares 1000 between the columns.
   it('puts the middle of the gap under the pointer', () => {
@@ -52,12 +41,24 @@ describe('splitAtPointer', () => {
     expect(splitAtPointer(1032, 1032, 32)).toBe(DOCUMENT_SPLIT_MAX)
   })
 
-  it('snaps near the default', () => {
-    expect(splitAtPointer(426, 1032, 32)).toBe(DOCUMENT_SPLIT_DEFAULT)
+  it('lands where the pointer is, near the old default too', () => {
+    expect(splitAtPointer(426, 1032, 32)).toBe(0.41)
   })
 
   it('answers the default for a container without width', () => {
     expect(splitAtPointer(10, 20, 32)).toBe(DOCUMENT_SPLIT_DEFAULT)
+  })
+})
+
+describe('measuredSplit', () => {
+  // The automatic layout on a 1440 laptop: 924 wide, 32 gap, the form 560.
+  it('reads the share the document column has on screen', () => {
+    expect(measuredSplit(332, 924, 32)).toBe(0.372)
+  })
+
+  it('stays within the bounds and answers the default for a container without width', () => {
+    expect(measuredSplit(900, 1032, 32)).toBe(DOCUMENT_SPLIT_MAX)
+    expect(measuredSplit(100, 20, 32)).toBe(DOCUMENT_SPLIT_DEFAULT)
   })
 })
 

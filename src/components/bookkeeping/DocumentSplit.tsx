@@ -5,9 +5,10 @@ import { useTranslations } from 'next-intl'
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { persistUiState } from '@/lib/ui-state/client'
 import {
-  DOCUMENT_SPLIT_DEFAULT,
   DOCUMENT_SPLIT_MAX,
   DOCUMENT_SPLIT_MIN,
+  FORM_AUTO_WIDTH,
+  measuredSplit,
   splitAtPointer,
   splitPercent,
   stepSplit,
@@ -21,9 +22,10 @@ import { cn } from '@/lib/utils'
  * dialogs). The share the document takes is the person's, kept in
  * ui_state.document_split for every screen, company and device.
  *
- * Only from the screen's two-column breakpoint up and with a mouse or a pen:
- * below that, or on a touch screen, the columns are the fixed 2 : 3 they
- * always were and there is no divider.
+ * Until the person drags, the form takes the width its columns need
+ * (FORM_AUTO_WIDTH, 560 to 680px) and the document the rest; a double click
+ * on the divider goes back to that. The divider shows only from the screen's
+ * two-column breakpoint up and with a mouse or a pen.
  *
  * A call site keeps its own markup:
  *   - the grid spreads `split.gridProps` and adds DOCUMENT_SPLIT_GRID for its
@@ -31,11 +33,24 @@ import { cn } from '@/lib/utils'
  *   - the document column is `relative` and holds <DocumentSplitDivider>.
  */
 
-/** The two columns: 2 : 3, and the person's share where the divider is offered. */
+const SHARE_VAR = '--document-share'
+const FORM_VAR = '--form-share'
+
+/**
+ * The two columns: the automatic layout (the form at FORM_AUTO_WIDTH, the
+ * document the rest), and the person's share where the divider is offered.
+ */
 export const DOCUMENT_SPLIT_GRID = {
-  lg: 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
-  xl: 'xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
+  lg: 'lg:grid-cols-[minmax(0,1fr)_minmax(0,clamp(560px,45%,680px))] lg:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
+  xl: 'xl:grid-cols-[minmax(0,1fr)_minmax(0,clamp(560px,45%,680px))] xl:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
 } as const
+
+/** The grid's columns as CSS variables: the automatic layout, or the person's share. */
+function shareStyle(share: number | null): CSSProperties {
+  return (
+    share === null ? { [SHARE_VAR]: '1fr', [FORM_VAR]: FORM_AUTO_WIDTH } : { [SHARE_VAR]: `${share}fr`, [FORM_VAR]: `${1 - share}fr` }
+  ) as CSSProperties
+}
 
 /** Where the divider shows: the grid's breakpoint, with a fine pointer. */
 const DIVIDER_SHOWN = {
@@ -51,8 +66,6 @@ const DIVIDER_PLACE = {
   6: 'left-[calc(100%+8px)]',
 } as const
 
-const SHARE_VAR = '--document-share'
-const FORM_VAR = '--form-share'
 /** A held arrow key repeats: one save after the last press. */
 const SAVE_SETTLE_MS = 300
 
@@ -62,32 +75,34 @@ function setShareOn(grid: HTMLElement, share: number) {
 }
 
 export interface DocumentSplit {
-  share: number
+  /** The person's share, or null for the automatic layout. */
+  share: number | null
   /** Spread on the grid: the share as CSS variables, and the mark the divider finds the grid by. */
   gridProps: { style: CSSProperties; 'data-document-split': '' }
-  /** The person's share: shown at once, stored after. */
-  choose: (share: number) => void
+  /** The person's share, or null to go back to the automatic layout: shown at once, stored after. */
+  choose: (share: number | null) => void
 }
 
 export function useDocumentSplit(): DocumentSplit {
   const { uiState, loaded, mutate } = useUiState()
-  const [chosen, setChosen] = useState<number | null>(null)
-  const share = chosen ?? storedSplit(uiState?.document_split) ?? DOCUMENT_SPLIT_DEFAULT
+  // undefined: nothing chosen on this screen yet, so the stored choice holds.
+  const [chosen, setChosen] = useState<number | null | undefined>(undefined)
+  const share = chosen !== undefined ? chosen : storedSplit(uiState?.document_split)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pending = useRef<number | null>(null)
+  const pending = useRef<number | null | undefined>(undefined)
 
   useEffect(
     () => () => {
       // Leaving the screen with a save still waiting: send it now.
       if (saveTimer.current) {
         clearTimeout(saveTimer.current)
-        if (pending.current != null) persistUiState({ document_split: pending.current })
+        if (pending.current !== undefined) persistUiState({ document_split: pending.current })
       }
     },
     [],
   )
 
-  const choose = (next: number) => {
+  const choose = (next: number | null) => {
     setChosen(next)
     // The shared ui_state cache takes it too, so the next screen opens at it.
     // Only once the first read has landed: written before, it would hold this
@@ -104,7 +119,7 @@ export function useDocumentSplit(): DocumentSplit {
   return {
     share,
     gridProps: {
-      style: { [SHARE_VAR]: `${share}fr`, [FORM_VAR]: `${1 - share}fr` } as CSSProperties,
+      style: shareStyle(share),
       'data-document-split': '',
     },
     choose,
@@ -114,13 +129,36 @@ export function useDocumentSplit(): DocumentSplit {
 /**
  * The divider itself: a hairline in an 8px hit area, a column-resize cursor,
  * a separator that arrow keys move when it has the focus (Home and End go to
- * the bounds), and a double click that goes back to 2 : 3.
+ * the bounds), and a double click that goes back to the automatic layout.
+ * While the layout is the automatic one, a drag or a key starts from where
+ * the divider is on screen.
  */
 export function DocumentSplitDivider({ split, from, gap }: { split: DocumentSplit; from: 'lg' | 'xl'; gap: 6 | 8 }) {
   const t = useTranslations('document_viewer')
+  const self = useRef<HTMLDivElement>(null)
   const drag = useRef<{ grid: HTMLElement; left: number; width: number; gap: number; share: number } | null>(null)
   const [dragging, setDragging] = useState<number | null>(null)
-  const shown = dragging ?? split.share
+  // The automatic layout's share as it stands on screen, for the separator's value.
+  const [measured, setMeasured] = useState<number | null>(null)
+  const shown = dragging ?? split.share ?? measured
+
+  // Where the divider is: the document column (the divider's parent) of the grid it sits in.
+  const measure = (): number | null => {
+    const column = self.current?.parentElement
+    const grid = self.current?.closest<HTMLElement>('[data-document-split]')
+    if (!column || !grid) return null
+    const gap = Number.parseFloat(getComputedStyle(grid).columnGap) || 0
+    return measuredSplit(column.getBoundingClientRect().width, grid.getBoundingClientRect().width, gap)
+  }
+  const automatic = split.share === null
+  useEffect(() => {
+    if (!automatic) return
+    const grid = self.current?.closest<HTMLElement>('[data-document-split]')
+    if (!grid) return
+    const observer = new ResizeObserver(() => setMeasured(measure()))
+    observer.observe(grid)
+    return () => observer.disconnect()
+  }, [automatic])
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -135,9 +173,9 @@ export function DocumentSplitDivider({ split, from, gap }: { split: DocumentSpli
       left: rect.left,
       width: rect.width,
       gap: Number.parseFloat(getComputedStyle(grid).columnGap) || 0,
-      share: split.share,
+      share: split.share ?? measure() ?? DOCUMENT_SPLIT_MIN,
     }
-    setDragging(split.share)
+    setDragging(drag.current.share)
   }
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -161,11 +199,13 @@ export function DocumentSplitDivider({ split, from, gap }: { split: DocumentSpli
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const from = split.share ?? measure()
+    if (from === null) return
     const next =
       event.key === 'ArrowLeft'
-        ? stepSplit(split.share, -1)
+        ? stepSplit(from, -1)
         : event.key === 'ArrowRight'
-          ? stepSplit(split.share, 1)
+          ? stepSplit(from, 1)
           : event.key === 'Home'
             ? DOCUMENT_SPLIT_MIN
             : event.key === 'End'
@@ -178,19 +218,20 @@ export function DocumentSplitDivider({ split, from, gap }: { split: DocumentSpli
 
   return (
     <div
+      ref={self}
       role="separator"
       aria-orientation="vertical"
       aria-label={t('split_label')}
       aria-valuemin={splitPercent(DOCUMENT_SPLIT_MIN)}
       aria-valuemax={splitPercent(DOCUMENT_SPLIT_MAX)}
-      aria-valuenow={splitPercent(shown)}
+      aria-valuenow={shown === null ? undefined : splitPercent(shown)}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onDoubleClick={() => {
-        if (split.share !== DOCUMENT_SPLIT_DEFAULT) split.choose(DOCUMENT_SPLIT_DEFAULT)
+        if (split.share !== null) split.choose(null)
       }}
       onKeyDown={onKeyDown}
       className={cn(

@@ -301,8 +301,9 @@ export interface UserUiState {
   start_page?: Record<string, string>
   // The share of the width the underlag takes beside a booking form
   // (components/bookkeeping/DocumentSplit, lib/documents/viewer/split.ts),
-  // 0.3 to 0.7. Per person, for every company and device.
-  document_split?: number
+  // 0.3 to 0.7, once the person has dragged; null or absent is the automatic
+  // layout. Per person, for every company and device.
+  document_split?: number | null
 }
 
 export type AgentPanelMode = 'docked' | 'floating'

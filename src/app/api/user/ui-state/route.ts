@@ -99,8 +99,8 @@ const BodySchema = z
     start_page: z.record(z.string().uuid(), z.enum(START_PAGE_IDS)).optional(),
     // The underlag's share of the width beside a booking form
     // (lib/documents/viewer/split.ts). Plain top-level value, replaced by
-    // the spread.
-    document_split: z.number().min(DOCUMENT_SPLIT_MIN).max(DOCUMENT_SPLIT_MAX).optional(),
+    // the spread; null goes back to the automatic layout.
+    document_split: z.number().min(DOCUMENT_SPLIT_MIN).max(DOCUMENT_SPLIT_MAX).nullable().optional(),
   })
   .strict()
 

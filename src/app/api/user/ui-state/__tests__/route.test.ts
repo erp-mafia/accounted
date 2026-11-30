@@ -566,6 +566,16 @@ describe('POST /api/user/ui-state', () => {
     expect(second.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.4 })
   })
 
+  it('goes back to the automatic layout when the underlag width is cleared', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const res = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: null })),
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: null })
+  })
+
   it('returns 400 when the underlag width is outside 30 to 70 percent', async () => {
     expect((await POST(request({ document_split: 0.2 }))).status).toBe(400)
     expect((await POST(request({ document_split: 0.8 }))).status).toBe(400)
