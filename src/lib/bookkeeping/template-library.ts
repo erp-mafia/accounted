@@ -5,7 +5,9 @@ import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import {
   fiktivOutputVatRate,
   getVatRate,
-  isReverseChargeBasisLeg,
+  isBasisOffsetAccount,
+  isImportBasisAccount,
+  isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
   outputVatTreatmentOfAccount,
   RC_BASIS_OFFSET_ACCOUNT,
@@ -360,17 +362,94 @@ export interface BookingRowInput {
   dimensions?: Record<string, string>
 }
 
-/**
- * The legs of a reverse-charge basis pair booked beside the user's own cost
- * line (45xx D / 4598 K, as a momskod generates it, crm#1096). The pair nets
- * to zero and is no part of the payment: never the total, the settlement leg
- * or one of the shares the cost is split by. Only beside the 4598 offset:
- * without it a 45xx line is the cost line itself.
- */
-export function reverseChargeBasisPairLegs(accounts: readonly string[]): (account: string) => boolean {
-  const hasOffset = accounts.includes(RC_BASIS_OFFSET_ACCOUNT)
-  return (account) => hasOffset && isReverseChargeBasisLeg(account)
+/** A line as the basis pair rule reads it: a booked amount, or a mall line's share. */
+interface PairLine {
+  account: string
+  side: 'debit' | 'credit'
+  amount: number
 }
+
+/** The most units (basis accounts, or basis lines) whose combinations basisPairLegs tries. */
+const MAX_PAIR_SUBSET_UNITS = 10
+
+/**
+ * The legs of the basis pairs among a booking's lines, by index. A pair is
+ * booked beside the user's own cost line (45xx D / 4598 K, as a momskod
+ * generates it): the basis on a reverse-charge (rutor 20-24) or import
+ * (4545-4547, ruta 50) basis account, and the offset that balances it on the
+ * other side, BAS 4598 or a chart's own 4599 (isBasisOffsetAccount). It nets
+ * to zero and is no part of the payment: never the total, the settlement leg
+ * or one of the shares the cost is split by.
+ *
+ * An offset pairs with one basis line of its amount, the nearest in row order
+ * (a pair is booked side by side, and a share typed on another line of a mall
+ * does not take its place). An offset left then pairs with the basis lines
+ * left across from it that add up to it (one offset for a basis split by
+ * rate), and the offsets left on a side together the same way (several
+ * offsets for one basis): every such line, else every line on some of their
+ * accounts, else, among a few lines, some of them. A line that balances
+ * nothing is an ordinary line: a cost booked straight on a basis account, or
+ * a chart's own 4590 for costs to re-invoice. `same` says whether two amounts
+ * agree, given how many lines were added up to get them.
+ */
+function basisPairLegs(
+  lines: readonly PairLine[],
+  same: (a: number, b: number, terms: number) => boolean,
+): Set<number> {
+  const legs = new Set<number>()
+  const isBasis = (account: string) => isReverseChargeBasisAccount(account) || isImportBasisAccount(account)
+  const basisAgainst = (side: PairLine['side']) =>
+    lines.flatMap((l, i) => (isBasis(l.account) && l.side !== side && !legs.has(i) ? [i] : []))
+  const offsets = lines.flatMap((l, i) => (isBasisOffsetAccount(l.account) ? [i] : []))
+  for (const o of offsets) {
+    const nearest = basisAgainst(lines[o].side)
+      .filter((i) => same(lines[i].amount, lines[o].amount, 2))
+      .sort((a, b) => Math.abs(a - o) - Math.abs(b - o) || a - b)[0]
+    if (nearest !== undefined) legs.add(o).add(nearest)
+  }
+  const sum = (indices: readonly number[]) => indices.reduce((s, i) => s + lines[i].amount, 0)
+  const balancing = (offs: readonly number[], candidates: readonly number[]): readonly number[] | undefined => {
+    const balances = (subset: readonly number[]) => same(sum(subset), sum(offs), offs.length + subset.length)
+    if (candidates.length === 0) return undefined
+    if (balances(candidates)) return candidates
+    const byAccount = new Map<string, number[]>()
+    for (const i of candidates) byAccount.set(lines[i].account, [...(byAccount.get(lines[i].account) ?? []), i])
+    for (const units of [[...byAccount.values()], candidates.map((i) => [i])]) {
+      if (units.length > MAX_PAIR_SUBSET_UNITS) continue
+      for (let mask = 1; mask < (1 << units.length) - 1; mask++) {
+        const subset = units.filter((_, k) => mask & (1 << k)).flat()
+        if (balances(subset)) return subset
+      }
+    }
+    return undefined
+  }
+  const pair = (offs: readonly number[], side: PairLine['side']) => {
+    const basis = balancing(offs, basisAgainst(side))
+    for (const i of basis ? [...offs, ...basis] : []) legs.add(i)
+  }
+  for (const side of ['debit', 'credit'] as const) {
+    const leftOn = () => offsets.filter((o) => !legs.has(o) && lines[o].side === side)
+    for (const o of leftOn()) pair([o], side)
+    const left = leftOn()
+    if (left.length > 1) pair(left, side)
+  }
+  // BAS keeps nothing but the offset on 4598, so one that balances no basis
+  // (legs a few öre apart, a mall line with its share unset) is read as main
+  // always read it: it and every reverse-charge basis line left are legs.
+  if (offsets.some((o) => !legs.has(o) && lines[o].account === RC_BASIS_OFFSET_ACCOUNT)) {
+    lines.forEach((l, i) => {
+      if (l.account === RC_BASIS_OFFSET_ACCOUNT || isReverseChargeBasisAccount(l.account)) legs.add(i)
+    })
+  }
+  return legs
+}
+
+/**
+ * Whether two sums of a mall's shares agree. A share is stored to four
+ * decimals, so each is half a unit of the fourth decimal off at most and a sum
+ * of n shares n such halves; two shares of one amount are equal.
+ */
+const sameShare = (a: number, b: number, terms: number) => Math.abs(a - b) <= Math.max(0.0002, 0.00005 * terms)
 
 /**
  * The cost/revenue lines whose ratios split a template's total, as the
@@ -378,8 +457,8 @@ export function reverseChargeBasisPairLegs(accounts: readonly string[]): (accoun
  * basis pair's legs.
  */
 export function templateShareLines(lines: BookingTemplateLibraryLine[]): BookingTemplateLibraryLine[] {
-  const isBasisPairLeg = reverseChargeBasisPairLegs(lines.map((l) => l.account))
-  return lines.filter((l) => l.type === 'business' && !isBasisPairLeg(l.account))
+  const legs = basisPairLegs(lines.map((l) => ({ account: l.account, side: l.side, amount: l.ratio ?? 1 })), sameShare)
+  return lines.filter((l, i) => l.type === 'business' && !legs.has(i))
 }
 
 /** Standard Swedish VAT rates a template line can carry (matches the rate
@@ -496,9 +575,12 @@ export function templateAccountNames(
  * A booking stores literal debit/credit amounts; a template stores ratios of a
  * total plus VAT rates. The mapping:
  *   - total = the larger of Σdebit / Σcredit (equal when the entry balances),
- *     excluding fiktiv-moms legs (reverse charge/import) and a 45xx/4598 basis
- *     pair: they net to zero and are no part of the payment, so counting them
- *     would inflate the total and shrink every derived business ratio
+ *     excluding fiktiv-moms legs (reverse charge/import) and a basis pair
+ *     (basisPairLegs: a reverse-charge or import basis and the 4598 or 4599
+ *     offset that balances it): they net to zero and are no part of the
+ *     payment, so counting them would inflate the total and shrink every
+ *     derived business ratio. A verifikat that is the pair alone, beside its
+ *     fiktiv moms at most, counts the pair
  *   - a 26xx line → a VAT line. Moms on a base (less than the total) on an
  *     account for one rate (2611 is 25 %, 2621 12 %, 2631 6 %:
  *     templateLineVatRate) takes that rate, as the template editor saves such
@@ -545,13 +627,19 @@ export function deriveTemplateLinesFromBooking(
   if (parsed.length < 2) return []
 
   // A basis pair nets to zero as well: counted, it doubled the total and
-  // halved every ratio (crm#1096).
-  const isBasisPairLeg = reverseChargeBasisPairLegs(parsed.map((r) => r.account))
-  const countsTowardTotal = (r: { account: string }) =>
-    !isReverseChargeVatAccount(r.account) && !isBasisPairLeg(r.account)
-  const sumDebit = parsed.reduce((s, r) => (r.side === 'debit' && countsTowardTotal(r) ? s + r.amount : s), 0)
-  const sumCredit = parsed.reduce((s, r) => (r.side === 'credit' && countsTowardTotal(r) ? s + r.amount : s), 0)
-  const total = roundOre(Math.max(sumDebit, sumCredit))
+  // halved every ratio (crm#1096). A verifikat that is the pair alone, beside
+  // its fiktiv moms at most (import moms booked on its own), has no payment
+  // to leave it out of: its legs are then the lines that carry the total.
+  const totalLeaving = (legs: ReadonlySet<number>) => {
+    const counts = (r: { account: string }, i: number) => !isReverseChargeVatAccount(r.account) && !legs.has(i)
+    const sumDebit = parsed.reduce((s, r, i) => (r.side === 'debit' && counts(r, i) ? s + r.amount : s), 0)
+    const sumCredit = parsed.reduce((s, r, i) => (r.side === 'credit' && counts(r, i) ? s + r.amount : s), 0)
+    return roundOre(Math.max(sumDebit, sumCredit))
+  }
+  const pairLegs = basisPairLegs(parsed, withinAnOre)
+  const withoutPair = totalLeaving(pairLegs)
+  const legs: ReadonlySet<number> = withoutPair > 0 ? pairLegs : new Set()
+  const total = withoutPair > 0 ? withoutPair : totalLeaving(legs)
   if (total <= 0) return []
 
   const isVat = (account: string) => account.startsWith('26')
@@ -566,7 +654,7 @@ export function deriveTemplateLinesFromBooking(
   let bestIsCredit = false
   let bestIsCash = false
   parsed.forEach((row, index) => {
-    if (isVat(row.account) || isBasisPairLeg(row.account)) return
+    if (isVat(row.account) || legs.has(index)) return
     const distance = Math.abs(row.amount - total)
     const isCash = isCashLedger(row.account)
     const isCredit = row.side === 'credit'
