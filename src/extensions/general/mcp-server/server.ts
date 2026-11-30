@@ -891,6 +891,7 @@ import {
   templateTouchesSkattekonto,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
+import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
@@ -18128,6 +18129,8 @@ export const tools: McpTool[] = [
       if (voucherSeries !== undefined && (typeof voucherSeries !== 'string' || !/^[A-Z]$/.test(voucherSeries))) {
         throw badArgument('voucher_series', 'voucher_series must be one letter A-Z')
       }
+      // A skattekonto kept outside the books is never booked from.
+      await assertSkattekontoInBooks(supabase, companyId)
 
       const { data: row } = await supabase
         .from('skattekonto_transactions')
@@ -18321,6 +18324,8 @@ export const tools: McpTool[] = [
       if (voucherSeries !== undefined && (typeof voucherSeries !== 'string' || !/^[A-Z]$/.test(voucherSeries))) {
         throw badArgument('voucher_series', 'voucher_series must be one letter A-Z')
       }
+      // A skattekonto kept outside the books is never booked from.
+      await assertSkattekontoInBooks(supabase, companyId)
 
       const { data: rows } = await supabase
         .from('skattekonto_transactions')

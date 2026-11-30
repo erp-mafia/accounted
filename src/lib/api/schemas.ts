@@ -4084,9 +4084,15 @@ function swedbankIso1Agreement(notSv: string, notEn: string) {
  * allows (2012 only for an enskild firma) is the service's rule, not the
  * schema's, so the refusal names the allowed accounts.
  */
-export const SetSkattekontoAccountSchema = z.object({
-  account: z.enum(['1630', '2012']),
-})
+/**
+ * PUT /api/settings/skattekonto-account: one change per call, either the
+ * account the skattekonto runs on or whether the books run it at all
+ * (in_books false: an enskild firma whose skattekonto is the owner's own).
+ */
+export const SetSkattekontoAccountSchema = z.union([
+  z.object({ account: z.enum(['1630', '2012']) }).strict(),
+  z.object({ in_books: z.boolean() }).strict(),
+])
 
 /** POST /api/settings/skattekonto-account/transfer-draft: the draft's date, today when omitted. */
 export const SkattekontoTransferDraftSchema = z.object({

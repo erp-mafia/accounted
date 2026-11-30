@@ -82,6 +82,18 @@ export function whereSkattekontoRowOpen<Query>(query: Query, openingDate: string
 }
 
 /**
+ * The rows of a read of GET /api/extensions/ext/skatteverket/skattekonto/
+ * transaktioner that can be work here: none when the read says the company
+ * keeps its skattekonto outside the books (in_books false,
+ * lib/company/skattekonto-in-books.ts), else every row it holds. The
+ * caller narrows them to open work with isOpenSkattekontoRow.
+ */
+export function skattekontoRowsInBooks<Row>(data: { booked?: Row[] | null; in_books?: unknown } | null | undefined): Row[] {
+  if (data?.in_books === false) return []
+  return data?.booked ?? []
+}
+
+/**
  * The date of the latest ingående balans on the company's skattekonto
  * account through `through` (today in Sweden when absent), or null when the
  * account has none. Throws when it cannot be read: a caller that guesses

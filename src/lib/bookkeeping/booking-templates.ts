@@ -2731,6 +2731,18 @@ export function buildMappingResultFromTemplate(
   }
 }
 
+/** Whether a template names the skattekonto (1630) on either form's accounts (templateTouchesSkattekonto). */
+export function bookingTemplateTouchesSkattekonto(
+  template: Pick<BookingTemplate, 'debit_account' | 'credit_account' | 'debit_account_ab' | 'credit_account_ab'>,
+): boolean {
+  return templateTouchesSkattekonto([
+    template.debit_account,
+    template.credit_account,
+    template.debit_account_ab,
+    template.credit_account_ab,
+  ])
+}
+
 /**
  * The skattekonto account buildMappingResultFromTemplate takes for this
  * company: read (resolveSkattekontoAccount, which throws when it cannot be
@@ -2742,12 +2754,5 @@ export async function templateSkattekontoAccountFor(
   companyId: string,
   template: Pick<BookingTemplate, 'debit_account' | 'credit_account' | 'debit_account_ab' | 'credit_account_ab'>,
 ): Promise<SkattekontoLedgerAccount | undefined> {
-  return templateTouchesSkattekonto([
-    template.debit_account,
-    template.credit_account,
-    template.debit_account_ab,
-    template.credit_account_ab,
-  ])
-    ? await resolveSkattekontoAccount(supabase, companyId)
-    : undefined
+  return bookingTemplateTouchesSkattekonto(template) ? await resolveSkattekontoAccount(supabase, companyId) : undefined
 }

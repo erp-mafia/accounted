@@ -4290,7 +4290,13 @@
     "confirm_title": "För skattekontot på {account}?",
     "confirm_body": "Från och med nu bokförs, matchas och stäms skattekontots händelser av på {account} i stället för {previous}. Verifikat som redan är bokförda flyttas inte.",
     "confirm_left": "Det står {amount} på {previous}. Efter bytet kan du skapa ett omföringsverifikat som utkast och bokföra det själv.",
-    "confirm_button": "Byt konto"
+    "confirm_button": "Byt konto",
+    "in_books_label": "Skattekontot i bokföringen",
+    "in_books_help": "I en enskild firma är skattekontot ditt eget. Förs det inte i bokföringen bokförs bara firmans betalningar till och från Skatteverket, från banken, och inget på skattekontot blir något att bokföra.",
+    "in_books_option_in": "Förs i bokföringen",
+    "in_books_option_out": "Förs inte, det är mitt eget",
+    "in_books_saved_in": "Skattekontot förs i bokföringen",
+    "in_books_saved_out": "Skattekontot förs inte i bokföringen"
   },
   "settings_skatteverket": {
     "connected_title": "Skatteverket anslutet",
@@ -15467,7 +15473,9 @@
     "payment_pay_via_bank": "Betala via banken",
     "bulk_match_cta": "Matcha mot verifikat",
     "ledger_attn_body": "{count, plural, one {# händelse finns} other {# händelser finns}} redan i bokföringen, i verifikat på konto {skattekonto}.",
-    "ledger_attn_cta": "Koppla dem"
+    "ledger_attn_cta": "Koppla dem",
+    "not_in_books_notice": "Skattekontot förs inte i bokföringen, så raderna visas bara som de står hos Skatteverket. Firmans betalningar till och från Skatteverket bokför du från banken.",
+    "not_in_books_settings_link": "Ändra"
   },
   "skattekonto_bank_payment": {
     "account_not_booked": "Inbetalningen till skattekontot bokförs mot {account}. Betalar du från ett annat konto stämmer bokföringen inte med banken.",
@@ -16737,7 +16745,11 @@
     "skv_diff_short": "Bokföringen ({account}) säger {ledger}",
     "bank_open_flow": "Koppla banken",
     "bank_open_flow_hint": "BankID hos banken, välj konton, klart på ett par minuter.",
-    "bank_more_banks": "Fler banker"
+    "bank_more_banks": "Fler banker",
+    "skv_in_books_q": "Skattekontot är ditt eget. Ska firman föra det i bokföringen?",
+    "skv_in_books_yes": "Ja, för det i bokföringen",
+    "skv_in_books_no": "Nej, bara firmans betalningar",
+    "skv_in_books_failed": "Valet kunde inte sparas. Du kan ändra det under Inställningar, Skatteverket."
   },
   "import_notices": {
     "source_chart_empty_file": "Kontoplansfilen var tom.",

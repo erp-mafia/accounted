@@ -10729,6 +10729,27 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   },
   // The skattekonto's ledger account (lib/skatteverket/skattekonto-account.ts):
   // 1630 for every form, 2012 (eget kapital, BAS K1) also for an enskild firma.
+  // The company keeps its skattekonto outside the books
+  // (lib/company/skattekonto-in-books.ts): no row is booked, matched or
+  // linked from it.
+  SKATTEKONTO_NOT_IN_BOOKS: {
+    httpStatus: 409,
+    message_sv:
+      'Skattekontot förs inte i bokföringen för det här företaget, så händelser på det bokförs inte härifrån. Bokför betalningarna till och från Skatteverket från banken. Vill du föra skattekontot i bokföringen ändrar du det under Inställningar, Skatteverket.',
+    message_en:
+      'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings, Skatteverket.',
+    retryable: false,
+  },
+  // A company whose legal form may not keep the skattekonto outside the books
+  // asked to (only an enskild firma may).
+  SKATTEKONTO_IN_BOOKS_REQUIRED: {
+    httpStatus: 400,
+    message_sv:
+      'Bara en enskild firma kan hålla skattekontot utanför bokföringen. För alla andra företagsformer förs skattekontot i bokföringen.',
+    message_en:
+      'Only an enskild firma can keep the skattekonto outside the books. Every other legal form runs the skattekonto in the books.',
+    retryable: false,
+  },
   SKATTEKONTO_ACCOUNT_NOT_ALLOWED: {
     httpStatus: 400,
     message_sv:

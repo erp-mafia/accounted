@@ -12,6 +12,14 @@ import type { RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
  * (buildRotRutPayoutLines) and marks its begäran paid.
  */
 
+// The company runs its skattekonto in the books (the default): the choice is
+// read through its own module, tested in lib/skatteverket/__tests__.
+vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
+  readSkattekontoInBooks: async () => true,
+  readSkattekontoInBooksOrDefault: async () => true,
+  assertSkattekontoInBooks: async () => {},
+}))
 vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-account')>()),
   resolveSkattekontoAccount: vi.fn(async () => '1630'),
