@@ -158,6 +158,8 @@ describe('/api/spend routes', () => {
       bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { debit_account: '19' }), WITH_ID),
       bookItems(req('/api/spend/items/book', 'POST', { item_ids: [] }), NO_PARAMS),
       bookItems(req('/api/spend/items/book', 'POST', { item_ids: ['not-a-uuid'] }), NO_PARAMS),
+      bookItems(req('/api/spend/items/book', 'POST', { item_ids: [ID], expected_raw_sha256: { [ID]: 'short' } }), NO_PARAMS),
+      bookItems(req('/api/spend/items/book', 'POST', { item_ids: [ID], expected_raw_sha256: { 'not-a-uuid': 'a'.repeat(64) } }), NO_PARAMS),
       bookItems(
         req('/api/spend/items/book', 'POST', { item_ids: Array.from({ length: 51 }, (_, i) => `550e8400-e29b-41d4-a716-${String(i).padStart(12, '0')}`) }),
         NO_PARAMS,
@@ -297,5 +299,17 @@ describe('/api/spend routes', () => {
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ booked: [{ item_id: ID }], failed: [{ item_id: ID_2 }] })
     expect(svc.bookSpendItems.mock.calls[0][1]).toEqual({ item_ids: [ID, ID_2] })
+  })
+
+  it('books several expenses only in the versions the page showed', async () => {
+    svc.bookSpendItems.mockResolvedValue({ ok: true, created: true, data: { booked: [{ item_id: ID }], failed: [{ item_id: ID_2, code: 'SPEND_ITEM_CHANGED' }] } })
+    const pins = { [ID]: 'a'.repeat(64), [ID_2]: 'b'.repeat(64) }
+    const { status, body } = await parseJsonResponse<Envelope>(
+      await bookItems(req('/api/spend/items/book', 'POST', { item_ids: [ID, ID_2], expected_raw_sha256: pins }), NO_PARAMS),
+    )
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ booked: [{ item_id: ID }], failed: [{ item_id: ID_2, code: 'SPEND_ITEM_CHANGED' }] })
+    // The pins reach the shared batch rules, which refuse a changed or unshown expense.
+    expect(svc.bookSpendItems.mock.calls[0][1]).toEqual({ item_ids: [ID, ID_2], expected_raw_sha256: pins })
   })
 })

@@ -32,18 +32,23 @@ const BOOK_BATCH_MAX = 50
 /** The most expenses one list read returns (lib/spend/service.ts listSpendItems). */
 const LIST_READ_MAX = 200
 
+/** A ready expense as the list showed it: the version "Bokför klara" books. */
+type ReadyExpense = { id: string; raw_sha256: string }
+
 /** Every ready expense received in full, across all pages of the list. */
-async function fetchReadyIds(): Promise<string[]> {
-  const ids: string[] = []
+async function fetchReady(): Promise<ReadyExpense[]> {
+  const ready: ReadyExpense[] = []
   for (let offset = 0; ; offset += LIST_READ_MAX) {
     const params = new URLSearchParams({ status: 'ready', limit: String(LIST_READ_MAX), offset: String(offset) })
     const res = await fetch(`/api/spend/items?${params.toString()}`)
     if (!res.ok) throw new Error('spend ready list failed')
     const json = (await res.json()) as { data: { items: SpendItemJson[]; total: number } }
     for (const item of json.data.items) {
-      if (item.status === 'ready' && !item.journal_entry_id && item.ack_outcome === 'received') ids.push(item.id)
+      if (item.status === 'ready' && !item.journal_entry_id && item.ack_outcome === 'received') {
+        ready.push({ id: item.id, raw_sha256: item.raw_sha256 })
+      }
     }
-    if (json.data.items.length === 0 || offset + LIST_READ_MAX >= json.data.total) return ids
+    if (json.data.items.length === 0 || offset + LIST_READ_MAX >= json.data.total) return ready
   }
 }
 
@@ -72,8 +77,12 @@ export default function SpendPage() {
   const [openItemId, setOpenItemId] = useState<string | null>(searchParams.get('item'))
   const [fetching, setFetching] = useState(false)
   const [bookingAll, setBookingAll] = useState(false)
-  /** Ready expenses across every page, not only the one shown. */
-  const [readyTotal, setReadyTotal] = useState(0)
+  /**
+   * Ready expenses across every page, not only the one shown, in the
+   * versions the page read: "Bokför klara" books exactly these.
+   */
+  const [ready, setReady] = useState<ReadyExpense[]>([])
+  const readyTotal = ready.length
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -81,10 +90,10 @@ export default function SpendPage() {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
       if (filter !== 'all') params.set('status', filter)
       // The count on "Bokför klara" is the set it books: ready and received, on every page.
-      const [itemsRes, connectionsRes, readyIds] = await Promise.all([
+      const [itemsRes, connectionsRes, readyNow] = await Promise.all([
         fetch(`/api/spend/items?${params.toString()}`),
         fetch('/api/spend/connections'),
-        fetchReadyIds(),
+        fetchReady(),
       ])
       if (!itemsRes.ok || !connectionsRes.ok) throw new Error('spend list failed')
       const itemsJson = (await itemsRes.json()) as { data: { items: SpendItemJson[]; total: number } }
@@ -92,12 +101,12 @@ export default function SpendPage() {
       setItems(itemsJson.data.items)
       setTotal(itemsJson.data.total)
       setConnections(connectionsJson.data.connections)
-      setReadyTotal(readyIds.length)
+      setReady(readyNow)
       setLoadFailed(false)
     } catch {
       setItems([])
       setTotal(0)
-      setReadyTotal(0)
+      setReady([])
       setLoadFailed(true)
     } finally {
       setLoading(false)
@@ -133,19 +142,27 @@ export default function SpendPage() {
     }
   }
 
-  /** Every ready expense, on every page, in batches of BOOK_BATCH_MAX. */
+  /**
+   * The ready expenses the page read, on every page, in batches of
+   * BOOK_BATCH_MAX, each pinned to the version read: one that changed since
+   * comes back as SPEND_ITEM_CHANGED, and one that arrived since waits for
+   * the next click.
+   */
   async function bookReady() {
     if (readyTotal === 0) return
     setBookingAll(true)
     let booked = 0
     let failed = 0
     try {
-      const ids = await fetchReadyIds()
-      for (let i = 0; i < ids.length; i += BOOK_BATCH_MAX) {
+      for (let i = 0; i < ready.length; i += BOOK_BATCH_MAX) {
+        const batch = ready.slice(i, i + BOOK_BATCH_MAX)
         const res = await fetch('/api/spend/items/book', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ item_ids: ids.slice(i, i + BOOK_BATCH_MAX) }),
+          body: JSON.stringify({
+            item_ids: batch.map((expense) => expense.id),
+            expected_raw_sha256: Object.fromEntries(batch.map((expense) => [expense.id, expense.raw_sha256])),
+          }),
         })
         const json = await res.json()
         if (!res.ok || json.error) {

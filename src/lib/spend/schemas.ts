@@ -36,6 +36,9 @@ export const SpendBookBodySchema = z.object({
 
 export const SpendBookManyBodySchema = z.object({
   item_ids: z.array(z.string().uuid()).min(1).max(50),
+  // Per expense, the version the person was shown: with it only these
+  // expenses book, each only as that version (SPEND_ITEM_CHANGED otherwise).
+  expected_raw_sha256: z.record(z.string().uuid(), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
 })
 
 export const SpendFetchBodySchema = z.object({
