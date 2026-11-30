@@ -285,6 +285,24 @@ export function inToBookFilter(row: ToBookRow, filter: ToBookFilter): boolean {
   }
 }
 
+/**
+ * Where a row's money moved, as the list's Betalning column names it: one
+ * bank account per cash account, the skattekonto, or no payment yet (a
+ * document with no bank row).
+ */
+export function toBookPaymentSource(row: Pick<ToBookRow, 'kind' | 'cashAccountId'>): string {
+  return row.kind === 'bank' ? `bank:${row.cashAccountId ?? ''}` : row.kind
+}
+
+/**
+ * Whether the list shows its Betalning column: only when the rows on screen
+ * come from more than one source. With one source the column would repeat
+ * the same name on every row; it returns as soon as a second source shows.
+ */
+export function toBookShowsPaymentColumn(rows: readonly Pick<ToBookRow, 'kind' | 'cashAccountId'>[]): boolean {
+  return new Set(rows.map(toBookPaymentSource)).size > 1
+}
+
 /** How many rows each filter holds. */
 export function toBookCounts(rows: readonly ToBookRow[]): Record<ToBookFilter, number> {
   return Object.fromEntries(TO_BOOK_FILTERS.map((f) => [f, rows.filter((r) => inToBookFilter(r, f)).length])) as Record<

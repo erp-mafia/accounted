@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useTranslations } from 'next-intl'
 import { NavLink } from './NavLink'
 import { Button } from '@/components/ui/button'
@@ -118,6 +118,8 @@ export function AreaSidebar({
   userBlock,
   hidden = false,
 }: AreaSidebarProps) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const moreBelow = useMoreBelow(menuRef, areaLabel)
   const row = (item: AreaRow) => {
     // A row that can be opened carries the star; the star is a button of its
     // own beside the link, never inside it, so a press on it does not navigate.
@@ -208,7 +210,18 @@ export function AreaSidebar({
           )}
         </div>
       )}
-      <div data-ph-unmask data-sidebar-menu="" className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-4 pt-0.5">
+      {/* While rows run on below the bottom edge (Inställningar on a laptop),
+          the menu's last 40px fade out, so the list does not look complete
+          where it is only cut. At the end of the scroll the fade is gone. */}
+      <div
+        ref={menuRef}
+        data-ph-unmask
+        data-sidebar-menu=""
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-4 pt-0.5',
+          moreBelow && '[mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)]',
+        )}
+      >
         {/* Favoriter: the same group above every area's own rows, and above
             the settings sections. A landmark of its own, so it is not read
             as part of the area. Without a favourite there is no group. */}
@@ -293,4 +306,29 @@ function PaletteHint() {
       <Kbd>K</Kbd>
     </button>
   )
+}
+
+/**
+ * Whether the element scrolls and has content below its visible bottom edge:
+ * true while some of it is out of sight below, false at the end of the scroll
+ * and when everything fits. Follows scrolling and the size of the element and
+ * its children; `area` re-reads the children when the sidebar switches area.
+ */
+function useMoreBelow(ref: RefObject<HTMLElement | null>, area: string): boolean {
+  const [moreBelow, setMoreBelow] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const update = () => setMoreBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 1)
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    resize?.observe(el)
+    for (const child of Array.from(el.children)) resize?.observe(child)
+    return () => {
+      el.removeEventListener('scroll', update)
+      resize?.disconnect()
+    }
+  }, [ref, area])
+  return moreBelow
 }

@@ -26,6 +26,7 @@ import {
   toBookListHref,
   toBookRowDoor,
   toBookScreenSubject,
+  toBookShowsPaymentColumn,
   TO_BOOK_FILTER_PARAM,
   TO_BOOK_FILTERS,
   type ToBookFilter,
@@ -84,6 +85,10 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
 
   const counts = useMemo(() => toBookCounts(rows), [rows])
   const shown = rows.filter((r) => inToBookFilter(r, filter))
+  // Betalning only while the rows on screen come from more than one source:
+  // with one bank account it said the same name on every row. The booking
+  // screen a row opens still names the account.
+  const showPayment = toBookShowsPaymentColumn(shown)
   const filterLabel: Record<ToBookFilter, string> = {
     all: t('filter_all'),
     missing: t('filter_missing'),
@@ -196,7 +201,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
                 <th className={TH_CLASS}>{t('col_date')}</th>
                 {/* w-full: the name takes the width the other columns leave, and truncates only past it. */}
                 <th className={cn(TH_CLASS, 'w-full')}>{t('col_what')}</th>
-                <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_payment')}</th>
+                {showPayment && <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_payment')}</th>}
                 <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_underlag')}</th>
                 <th className={cn(TH_CLASS, 'text-right')}>{t('col_amount')}</th>
                 <th className={cn(TH_CLASS, 'w-8')} aria-hidden="true" />
@@ -237,15 +242,17 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
                       )}
                     </div>
                   </td>
-                  <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>
-                    {row.kind === 'bank' ? (
-                      <span className="text-foreground/80">{accountName(row.cashAccountId) ?? t('payment_bank')}</span>
-                    ) : row.kind === 'skattekonto' ? (
-                      <span className="text-foreground/80">{t('payment_skattekonto')}</span>
-                    ) : (
-                      <Badge variant="secondary">{t('payment_none')}</Badge>
-                    )}
-                  </td>
+                  {showPayment && (
+                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>
+                      {row.kind === 'bank' ? (
+                        <span className="text-foreground/80">{accountName(row.cashAccountId) ?? t('payment_bank')}</span>
+                      ) : row.kind === 'skattekonto' ? (
+                        <span className="text-foreground/80">{t('payment_skattekonto')}</span>
+                      ) : (
+                        <Badge variant="secondary">{t('payment_none')}</Badge>
+                      )}
+                    </td>
+                  )}
                   <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>
                     {/* Missing is most rows, so it is muted text; the chip
                         marks the exception, a receipt found for the row. */}

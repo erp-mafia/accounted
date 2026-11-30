@@ -13279,7 +13279,6 @@
   },
   "salary": {
     "title": "Löner",
-    "employees": "Anställda",
     "th_period": "Period",
     "th_gross": "Brutto",
     "th_net": "Netto",

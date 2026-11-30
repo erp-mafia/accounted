@@ -15,6 +15,8 @@ import {
   toBookReturnPath,
   toBookDoor,
   toBookCounts,
+  toBookPaymentSource,
+  toBookShowsPaymentColumn,
   toBookFilterFromSlug,
   toBookFilterOfBack,
   toBookListHref,
@@ -100,6 +102,35 @@ describe('filters and counts', () => {
     expect(inToBookFilter(found, 'found')).toBe(true)
     expect(inToBookFilter(found, 'missing')).toBe(false)
     expect(inToBookFilter(found, 'all')).toBe(true)
+  })
+})
+
+describe('the Betalning column', () => {
+  const skv = { id: 'skv-1', date: '2026-11-12', text: 'Inbetalning', amount: 100 }
+
+  it('is left out when every row on screen comes from the same bank account', () => {
+    const rows = buildToBookRows([bank({ id: 'a' }), bank({ id: 'b' }), bank({ id: 'c' })], [])
+    expect(toBookShowsPaymentColumn(rows)).toBe(false)
+  })
+
+  it('shows as soon as a second account, the skattekonto or a document without a bank row is on screen', () => {
+    expect(toBookShowsPaymentColumn(buildToBookRows([bank({ id: 'a' }), bank({ id: 'b', cash_account_id: 'ca-2' })], []))).toBe(true)
+    expect(toBookShowsPaymentColumn(buildToBookRows([bank({ id: 'a' })], [], [skv]))).toBe(true)
+    expect(toBookShowsPaymentColumn(buildToBookRows([bank({ id: 'a' })], [doc({ id: 'y' })]))).toBe(true)
+  })
+
+  it('is left out on a filter that holds one kind only, and on an empty list', () => {
+    const rows = buildToBookRows([bank({ id: 'a' })], [doc({ id: 'x' }), doc({ id: 'y' })], [skv])
+    expect(toBookShowsPaymentColumn(rows.filter((r) => inToBookFilter(r, 'no_bank')))).toBe(false)
+    expect(toBookShowsPaymentColumn(rows.filter((r) => inToBookFilter(r, 'skattekonto')))).toBe(false)
+    expect(toBookShowsPaymentColumn([])).toBe(false)
+  })
+
+  it('names each source once: a bank row by its account, the rest by their kind', () => {
+    const [row] = buildToBookRows([bank({ id: 'a', cash_account_id: 'ca-9' })], [])
+    expect(toBookPaymentSource(row)).toBe('bank:ca-9')
+    expect(toBookPaymentSource({ kind: 'document', cashAccountId: null })).toBe('document')
+    expect(toBookPaymentSource({ kind: 'skattekonto', cashAccountId: null })).toBe('skattekonto')
   })
 })
 

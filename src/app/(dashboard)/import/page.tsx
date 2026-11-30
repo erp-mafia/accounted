@@ -2344,7 +2344,9 @@ function ImportRow({
           {chip}
         </span>
         <span className="min-w-0 text-sm text-muted-foreground">{sub}</span>
-        {chips && <span className="flex flex-wrap items-center gap-2">{chips}</span>}
+        {/* The marks stand at the line's right end, against the button, so
+            one mark or six sit in the same place on every row. */}
+        {chips && <span className="ml-auto flex flex-wrap items-center justify-end gap-2">{chips}</span>}
       </div>
       <Button
         type="button"

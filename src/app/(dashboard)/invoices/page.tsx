@@ -1298,7 +1298,8 @@ export default function InvoicesPage() {
       {/* Coverage boundary (convention 6: one page-domain attn line). Shown
           only when posted AR verifikat predate covers_from, the date from
           which the register is complete: the list is then silently
-          incomplete for that period. */}
+          incomplete for that period. Quotes are never booked, so the
+          Offerter list does not carry it. */}
       {/* A failed refetch takes the place of the softer coverage line:
           one attention line per page. */}
       {loadFailed && invoices.length > 0 ? (
@@ -1306,6 +1307,7 @@ export default function InvoicesPage() {
           {tCommon('refresh_failed')}
         </AttnLine>
       ) : (
+        !isQuotesList &&
         registerCoverage.has_pre_register_invoices &&
         registerCoverage.covers_from && (
           <p className="attn text-xs">
@@ -1327,7 +1329,9 @@ export default function InvoicesPage() {
         </AttnLine>
       )}
 
-      {reminders.offerShown && canWrite && (
+      {/* The reminder offer is this page's attention line; a failed load's
+          line takes its place (convention 6: one per page). */}
+      {reminders.offerShown && canWrite && !loadFailed && olderRows !== 'failed' && (
         <RemindersOfferRow count={reminders.offerCount} onOpen={reminders.openSheet} onDismiss={reminders.dismiss} />
       )}
 
