@@ -10,7 +10,11 @@
  *     KU31 uses); a payout booked on 2898 in the year that no dividend in
  *     the register is linked to has no recipient, so the year names it and
  *     the PDF waits until it is linked;
- *   - löneunderlag: the payroll's cash pay the year before (payroll.ts),
+ *   - löneunderlag: the payroll's cash pay the year before (payroll.ts), or
+ *     what the owner entered by hand; when the year has no payroll runs
+ *     but salary costs in the ledger (BAS 7000-7299), or the company holds
+ *     andelar i koncernföretag (1310-1318, whose pay counts, IL 57:17), the
+ *     owner is asked for it;
  *     for a share held only part of that year the pay paid from the day
  *     the aktiebok says it was acquired (IL 57:16 a, holding-periods.ts);
  *   - the owner's own cash pay: the payroll employees with the owner's name,
@@ -44,6 +48,7 @@ import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } f
 import { holdingPeriodsInYear } from './holding-periods'
 import { computeK10, payrollShareOf, type K10Figure, type K10HoldingPayroll, type K10Result, type K10Spouse } from './k10-math'
 import { K10_FIRST_YEAR, k10Parameters, supportedK10Years, type K10Parameters } from './k10-parameters'
+import { accountRangeBalance, accountRangeMovement } from './ledger'
 import { ownerTaxFailure } from './loans'
 import { evenlyPaidFrom, loadPayrollCashPay, ownPayFromPayroll, payrollPaidFrom, type PayrollYear } from './payroll'
 
@@ -123,6 +128,12 @@ export interface K10YearView {
   not_applicable_reason_sv: string | null
   total_shares_at_start: number
   payroll: { year: number; total: number; runs: number; opening_balance_amount: number; employees: number }
+  /**
+   * Pay the payroll here may not hold: salary costs booked the year before
+   * when it has no payroll runs (null: not read or could not be), and the
+   * andelar i koncernföretag at its end.
+   */
+  payroll_ledger: { salary_cost: number | null; group_shares: number | null }
   owners: K10OwnerView[]
   /** Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr until they are linked. */
   unlinked_dividend_payouts: LedgerPayout[]
@@ -177,11 +188,19 @@ function unsupportedReason(year: number): string {
   return `Inkomstbasbelopp och statslåneränta för inkomstår ${year} är inte inlagda ännu. Underlaget finns för ${supportedK10Years().join(', ')}.`
 }
 
+function krText(n: number): string {
+  return `${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(n).replace(/\u00a0/g, ' ')} kr`
+}
+
 /** The holdings elsewhere the grundbelopp is split by: an old 'used elsewhere' with no holdings given is unanswered. */
 function otherHoldings(inputs: K10OwnerInputs): number | null | 'unanswered' {
   if (inputs.other_holdings_pct !== null) return inputs.other_holdings_pct
   return inputs.uses_basic_amount ? null : 'unanswered'
 }
+
+/** Salary accounts (BAS 70-72: löner, semester- och sjuklöner, arvoden) and andelar i koncernföretag. */
+const SALARY_ACCOUNTS = { first: '7000', last: '7299' }
+const GROUP_SHARE_ACCOUNTS = { first: '1310', last: '1318' }
 
 function figure(amount: number, source: K10Figure['source'], detail_sv: string): K10Figure {
   return { amount: roundOre(amount), source, detail_sv }
@@ -221,6 +240,15 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   // An aktiebok with no shares tells nothing: never read as "not a fåmansföretag".
   const famansValue: boolean | null = confirmed ? Boolean(ku31!.famansforetag) : derivation.holders > 0 ? derivation.derived : null
   const notApplicable: K10YearView['not_applicable'] = holders.length === 0 ? 'aktiebok_missing' : famansValue === false ? 'not_famansforetag' : null
+  // Pay outside the payroll here: salary costs in a year without payroll runs, and subsidiaries' pay (57:17).
+  const noPayroll = payroll.runs === 0 && payroll.opening_balance_amount === 0
+  const [salaryCost, groupShares] =
+    notApplicable === null && params
+      ? await Promise.all([
+          noPayroll ? accountRangeMovement(ctx.supabase, ctx.companyId, SALARY_ACCOUNTS, { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` }) : Promise.resolve(null),
+          accountRangeBalance(ctx.supabase, ctx.companyId, GROUP_SHARE_ACCOUNTS, `${year - 1}-12-31`),
+        ])
+      : [null, null]
 
   const owners: K10OwnerView[] = []
   const companyHolders: K10YearView['company_holders'] = []
@@ -245,7 +273,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   }
   const payrollFigure = (owner: K10OwnerInputs): K10Figure =>
     owner.payroll_base_override !== null
-      ? figure(owner.payroll_base_override, 'owner', 'Ditt belopp (t.ex. med dotterbolag eller utan lönebidrag)')
+      ? figure(owner.payroll_base_override, 'owner', 'Angivet för hand (lön utanför lönekörningarna här, i dotterföretag eller utan lönebidrag)')
       : figure(payroll.total, 'payroll', payrollDetail(payroll))
   const payrollShare = (person: Person): number =>
     payrollShareOf({ shares: person.shares, total_shares: totalShares, payroll_base: payrollFigure(person.inputs).amount, periods: person.periods })
@@ -280,6 +308,12 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     }
     if (own.employees.length === 0 && ownerInputs.own_pay_override === null && payroll.total > 0) {
       warnings.push({ code: 'K10_OWN_PAY_UNMATCHED', message_sv: `Ingen anställd i lönekörningarna ${year - 1} har namnet ${name || 'på ägaren'}. Ange din och närståendes kontanta lön, annars blir det lönebaserade utrymmet 0 kr.` })
+    }
+    if (ownerInputs.payroll_base_override === null && person.shares > 0 && (salaryCost ?? 0) > 0) {
+      warnings.push({ code: 'K10_PAYROLL_OUTSIDE', message_sv: `Det finns inga lönekörningar ${year - 1} i Accounted, men bokföringen har lönekostnader på ${krText(salaryCost!)} (konto 7000-7299). Ange löneunderlaget för hand, annars blir det lönebaserade utrymmet 0 kr.` })
+    }
+    if (ownerInputs.payroll_base_override === null && person.shares > 0 && (groupShares ?? 0) > 0) {
+      warnings.push({ code: 'K10_PAYROLL_SUBSIDIARIES', message_sv: `Bolaget äger andelar i koncernföretag (konto 1310-1318): kontant lön i dotterföretagen ingår i löneunderlaget (57 kap. 17 § IL). Ange löneunderlaget för hand med dotterföretagens löner.` })
     }
     if (otherHoldings(ownerInputs) === 'unanswered' && person.shares > 0) {
       warnings.push({ code: 'K10_OTHER_HOLDINGS_MISSING', message_sv: 'Grundbeloppet är 0 kr tills du anger dina innehav i andra fåmansföretag: du får ett grundbelopp totalt, delat efter innehaven (57 kap. 11 a § IL).' })
@@ -367,6 +401,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     not_applicable_reason_sv: k10NotApplicableReason({ income_year: year, not_applicable: notApplicable, famansforetag: { confirmed } }),
     total_shares_at_start: totalShares,
     payroll: { year: payroll.year, total: payroll.total, runs: payroll.runs, opening_balance_amount: payroll.opening_balance_amount, employees: payroll.employees.length },
+    payroll_ledger: { salary_cost: salaryCost, group_shares: groupShares },
     owners,
     unlinked_dividend_payouts: unlinkedPayouts,
     company_holders: companyHolders,

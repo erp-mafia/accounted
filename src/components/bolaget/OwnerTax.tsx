@@ -453,6 +453,8 @@ export function OwnerTax() {
             <p className="text-xs text-muted-foreground">
               {k10.famansforetag.value ? t('famans_yes') : t('famans_no')} {k10.famansforetag.confirmed ? t('famans_confirmed') : t('famans_derived')}{' '}
               {t('payroll_line', { year: k10.payroll.year, amount: formatCurrency(k10.payroll.total), runs: k10.payroll.runs })}
+              {(k10.payroll_ledger.salary_cost ?? 0) > 0 ? ` ${t('payroll_outside_line', { amount: formatCurrency(k10.payroll_ledger.salary_cost ?? 0) })}` : ''}
+              {(k10.payroll_ledger.group_shares ?? 0) > 0 ? ` ${t('payroll_subsidiaries_line')}` : ''}
             </p>
             {pdfBlocked ? (
               <AttnLine action={{ label: t('k10_payouts_action'), href: '/bolaget/kapital' }}>

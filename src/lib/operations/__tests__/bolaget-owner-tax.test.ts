@@ -70,6 +70,7 @@ describe('Bolaget owner tax operations', () => {
       not_applicable_reason_sv: null,
       total_shares_at_start: 1_000,
       payroll: { year: 2025, total: 0, runs: 0, opening_balance_amount: 0, employees: 0 },
+      payroll_ledger: { salary_cost: null, group_shares: 0 },
       owners: [
         {
           party_id: PARTY,

@@ -29,6 +29,11 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   loadFullPersonnummer: vi.fn(),
 }))
 vi.mock('../payroll', async (importOriginal) => ({ ...(await importOriginal<typeof import('../payroll')>()), loadPayrollCashPay: vi.fn() }))
+vi.mock('../ledger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../ledger')>()),
+  accountRangeMovement: vi.fn(),
+  accountRangeBalance: vi.fn(),
+}))
 vi.mock('../insiders', async (importOriginal) => ({ ...(await importOriginal<typeof import('../insiders')>()), loadInsiderTimeline: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
@@ -42,6 +47,7 @@ const { loadKu31Settings, famansDerivationFor, companyIdentity } = await import(
 const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('../payroll')
 const { loadInsiderTimeline } = await import('../insiders')
+const { accountRangeMovement, accountRangeBalance } = await import('../ledger')
 const { loadK10Year, saveK10Inputs, k10PdfBlockedReason } = await import('../k10')
 const { createOwnerLoan, updateOwnerLoan, setLoanInterest } = await import('../loans')
 const { loadKu20Status } = await import('../ku20')
@@ -112,6 +118,8 @@ beforeEach(() => {
   vi.mocked(loadDistributions).mockResolvedValue(new Map([['div-1', [{ party_id: ANNA, share_count: 600, amount: 60_000, by_class: [] }, { party_id: HOLDING, share_count: 400, amount: 40_000, by_class: [] }]]]))
   vi.mocked(loadContributions).mockResolvedValue([])
   vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+  vi.mocked(accountRangeMovement).mockResolvedValue(0)
+  vi.mocked(accountRangeBalance).mockResolvedValue(0)
   vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true } as never)
   vi.mocked(famansDerivationFor).mockResolvedValue({ derived: true, top_four_votes_pct: 100, holders: 2 })
   vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) => new Map(ids.filter((id) => PARTIES.has(id)).map((id) => [id, PARTIES.get(id)!])) as never)
@@ -282,6 +290,31 @@ describe('loadK10Year', () => {
     expect(no).toMatchObject({ qualified: { value: false, source: 'owner' }, result: null, warnings: [] })
     await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, qualified: true }, { dryRun: false })
     expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ qualified: true, saved_dividend_space: 50_000 })
+  })
+
+  it('asks for the löneunderlag by hand when the ledger has salary costs but no payroll runs, or the company has subsidiaries', async () => {
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 0, runs: 0, opening_balance_amount: 0, payments: [], opening_balances: [], employees: [] })
+    vi.mocked(accountRangeMovement).mockResolvedValue(720_000)
+    vi.mocked(accountRangeBalance).mockResolvedValue(100_000)
+    const view = await loadK10Year(ctx, 2026)
+    expect(vi.mocked(accountRangeMovement).mock.calls[0]!.slice(2)).toEqual([{ first: '7000', last: '7299' }, { from: '2025-01-01', to: '2025-12-31' }])
+    expect(vi.mocked(accountRangeBalance).mock.calls[0]!.slice(2)).toEqual([{ first: '1310', last: '1318' }, '2025-12-31'])
+    expect(view.payroll_ledger).toEqual({ salary_cost: 720_000, group_shares: 100_000 })
+    const codes = view.owners[0]!.warnings.map((w) => w.code)
+    expect(codes).toContain('K10_PAYROLL_OUTSIDE')
+    expect(codes).toContain('K10_PAYROLL_SUBSIDIARIES')
+    expect(view.owners[0]!.warnings.find((w) => w.code === 'K10_PAYROLL_OUTSIDE')!.message_sv).toContain('720 000 kr')
+
+    // Entered by hand: no warning, and the line says where the figure is from.
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: 900_000, own_pay_override: 600_000, uses_basic_amount: true, note: null, updated_at: null }] })
+    const entered = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(entered.warnings.map((w) => w.code)).not.toContain('K10_PAYROLL_OUTSIDE')
+    expect(entered.result!.lines.find((l) => l.key === 'payroll_base')).toMatchObject({ amount: 900_000, source: 'owner', detail_sv: expect.stringContaining('för hand') })
+  })
+
+  it('reads no salary costs when the payroll here has runs', async () => {
+    await loadK10Year(ctx, 2026)
+    expect(accountRangeMovement).not.toHaveBeenCalled()
   })
 
   it('has no underlag before the 2026 rules', async () => {

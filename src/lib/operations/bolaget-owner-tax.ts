@@ -92,6 +92,9 @@ const K10YearOut = z.object({
   not_applicable_reason_sv: z.string().nullable(),
   total_shares_at_start: z.number().int(),
   payroll: z.object({ year: z.number().int(), total: z.number(), runs: z.number().int(), opening_balance_amount: z.number(), employees: z.number().int() }),
+  payroll_ledger: z
+    .object({ salary_cost: z.number().nullable(), group_shares: z.number().nullable() })
+    .describe('Pay the payroll here may not hold: salary costs on BAS 7000-7299 the year before when it has no payroll runs, and andelar i koncernföretag (1310-1318) at its end. Either one asks the owner for the löneunderlag (payroll_base_override).'),
   owners: z.array(
     z.object({
       party_id: z.string(),
@@ -145,6 +148,7 @@ function k10ForDoors(view: K10YearView) {
     not_applicable_reason_sv: view.not_applicable_reason_sv,
     total_shares_at_start: view.total_shares_at_start,
     payroll: view.payroll,
+    payroll_ledger: view.payroll_ledger,
     owners: view.owners.map((o) => ({
       party_id: o.party_id,
       name: o.name,
