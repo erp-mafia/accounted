@@ -64,6 +64,11 @@ interface DocumentRecord {
   link_struck_at?: string | null
 }
 
+/** The verifikat's underlag: a struck link stays listed but is not one of them. */
+function underlagCount(documents: readonly DocumentRecord[]): number {
+  return documents.filter((document) => !document.link_struck_at).length
+}
+
 /** GET /api/documents/:id/strike: who struck the link, when, why, and where the copy went. */
 interface StrikeRecord {
   struck_at: string
@@ -208,7 +213,7 @@ export default function JournalEntryAttachments({
       setStrikes(Object.fromEntries(records.filter((record) => record !== null)))
       setDocuments(allDocuments)
       // A struck link is not this verifikat's underlag: it does not count.
-      onCountChangeRef.current?.(allDocuments.filter((document) => !document.link_struck_at).length)
+      onCountChangeRef.current?.(underlagCount(allDocuments))
       setLoadFailed(false)
     } catch {
       setLoadFailed(true)
@@ -353,6 +358,9 @@ export default function JournalEntryAttachments({
     )
   }
 
+  // The heading counts what the verifikat holds, as onCountChange does.
+  const shownUnderlag = underlagCount(documents)
+
   return (
     <div className={embedded ? undefined : 'border-t pt-3 mt-3'}>
       <input
@@ -366,7 +374,7 @@ export default function JournalEntryAttachments({
       <div className={cn('mb-2 flex items-center gap-2', embedded ? 'justify-end' : 'justify-between')}>
         {!embedded && (
           <h4 className="text-sm font-medium">
-            {t('title')} {documents.length > 0 && `(${documents.length})`}
+            {t('title')} {shownUnderlag > 0 && `(${shownUnderlag})`}
           </h4>
         )}
         <div className="flex items-center gap-2">
