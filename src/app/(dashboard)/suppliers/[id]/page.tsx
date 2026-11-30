@@ -368,6 +368,9 @@ export default function SupplierDetailPage() {
             <span className="tabular-nums">{supplier.bic}</span>
           </DefRow>
         )}
+        {supplier.bank_name && (
+          <DefRow label={t('def_bank_name')}>{supplier.bank_name}</DefRow>
+        )}
         <DefRow label={t('def_payment_terms')}>
           {t('payment_terms_value', { days: supplier.default_payment_terms })}
         </DefRow>
@@ -503,6 +506,7 @@ export default function SupplierDetailPage() {
               plusgiro: supplier.plusgiro || '',
               iban: supplier.iban || '',
               bic: supplier.bic || '',
+              bank_name: supplier.bank_name || '',
               // Every field the form submits starts from the stored value: one
               // left out here was written back as empty on the next save
               // (clearing and account number, the self-billing agreement and

@@ -13313,6 +13313,43 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Banken tar emot färre betalningar per signering. Dela upp betalningarna i mindre omgångar.',
     message_en: 'The bank takes fewer payments per signing. Split the payments into smaller rounds.',
   },
+  // Payments abroad (lib/payments/orders/cross-border.ts): a supplier invoice
+  // in another currency paid from the SEK account under the bank's quote.
+  PAYMENT_ABROAD_UNAVAILABLE: {
+    httpStatus: 409,
+    message_sv: 'Betalningar till utlandet är inte påslagna för företaget. Betala fakturan i bankens internetbank.',
+    message_en: 'Payments abroad are not switched on for the company. Pay the invoice in the online bank.',
+  },
+  PAYMENT_ABROAD_ONE_AT_A_TIME: {
+    httpStatus: 409,
+    message_sv: 'En betalning till utlandet signeras för sig. Välj en betalning i taget.',
+    message_en: 'A payment abroad is signed on its own. Choose one payment at a time.',
+  },
+  PAYMENT_ABROAD_PAYEE_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv: 'Leverantörskortet saknar uppgifter som behövs för en betalning till utlandet: IBAN, BIC, bankens namn eller adress.',
+    message_en: 'The supplier card lacks details a payment abroad needs: IBAN, BIC, the bank name or the address.',
+  },
+  PAYMENT_ABROAD_PAYEE_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Leverantörens kontouppgifter har ändrats sedan betalningen godkändes. Förbered betalningen igen.',
+    message_en: 'The supplier\'s account details changed after the payment was approved. Prepare the payment again.',
+  },
+  PAYMENT_ABROAD_BANK_UNSUPPORTED: {
+    httpStatus: 409,
+    message_sv: 'Banken tar inte emot betalningar till utlandet via Accounted. Betala fakturan i bankens internetbank.',
+    message_en: 'The bank does not take payments abroad through Accounted. Pay the invoice in the online bank.',
+  },
+  PAYMENT_ABROAD_QUOTE_FAILED: {
+    httpStatus: 502,
+    message_sv: 'Banken kunde inte ge en växelkurs för betalningen just nu. Försök igen om en stund.',
+    message_en: 'The bank could not give an exchange rate for the payment right now. Try again in a while.',
+  },
+  PAYMENT_ABROAD_QUOTE_EXPIRED: {
+    httpStatus: 409,
+    message_sv: 'Växelkursen för betalningen har gått ut och banken bekräftade inte att den gamla betalningen avbröts. Avbryt den under Betalningar och signera igen.',
+    message_en: 'The exchange rate for the payment has expired and the bank did not confirm the old payment was cancelled. Cancel it under Payments and sign again.',
+  },
   // The monthly cap on bank payments (lib/payments/allowance.ts). The thrower
   // composes the Swedish text with the numbers and the month; details carry
   // { period, used, included, cap, extra_offered, billed, unit_price_ore,
