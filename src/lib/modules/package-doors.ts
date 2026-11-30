@@ -295,6 +295,8 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/invoices/autogiro/settle',
     // A kundförlust decision on an invoice already issued.
     'POST /api/invoices/:id/customer-loss',
+    // A new due date on an invoice already sent.
+    'POST /api/invoices/:id/due-date',
     'POST /api/invoices/:id/finalize',
     'POST /api/invoices/:id/link-to-voucher',
     'POST /api/invoices/:id/mark-paid',

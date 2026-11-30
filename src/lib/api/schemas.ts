@@ -1551,6 +1551,14 @@ export const UncreditInvoiceSchema = z.object({
   attest_not_delivered: z.boolean().optional(),
 })
 
+/**
+ * POST /api/invoices/[id]/due-date: a new due date on a sent invoice not yet
+ * paid (lib/invoices/due-date-change.ts). Any real calendar date.
+ */
+export const ChangeInvoiceDueDateSchema = z.object({
+  due_date: saneIsoDate,
+})
+
 /** POST /api/invoices/preview-email: the preview draft plus this send's own texts. */
 export const InvoiceEmailPreviewSchema = InvoicePreviewSchema.extend(InvoiceEmailOverrideShape)
 

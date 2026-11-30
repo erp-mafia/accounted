@@ -612,6 +612,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/invoices/:id/send-payment-confirmation': gap('P3', 'email a betalningsbekräftelse'),
   'POST /api/invoices/:id/resend': gap('P3', 'email an already emailed invoice again as a copy (crm#1339)'),
   'POST /api/invoices/:id/uncredit': gap('P2', 'undo the credit of an invoice whose credit note never reached the customer (Ångra kreditering); dashboard first, the supplier side has v1 supplier-invoices/:id/uncredit and gnubok_uncredit_supplier_invoice'),
+  'POST /api/invoices/:id/due-date': gap('P2', 'a new due date on a sent, unpaid invoice (lib/invoices/due-date-change.ts); dashboard first, v1 PATCH invoices/:id and gnubok_update_invoice take drafts only'),
   'POST /api/invoices/self-billed': covered([`POST ${V}/invoices`], 'is_self_billed: true runs the same service (createSelfBilledSaleInvoice); gnubok_create_invoice has no such argument'),
   'POST /api/invoices/late-payment-interest/invoices': gap(
     'P2',
@@ -1213,5 +1214,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * tools and v1 routes are #4166.
  * 166 -> 161 (2026-11-29, #4166): those five, through the direct
  * gnubok_*_byra_task tools and /api/v1/companies/:companyId/byra-tasks.
+ * 161 -> 162 (2026-11-30): a new due date on a sent, unpaid customer invoice
+ * (POST /api/invoices/:id/due-date), dashboard first.
  */
-export const GAP_CEILING = 161
+export const GAP_CEILING = 162
