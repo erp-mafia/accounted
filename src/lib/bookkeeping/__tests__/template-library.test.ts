@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { applyTemplate, convertLibraryToBookingTemplate, deriveTemplateLinesFromBooking, getTemplateScope, LIBRARY_TEMPLATE_PREFIX, libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions, templateAccountNames, templateLinesToSave, templateLineVatRate, templateShareLines, withTemplateLineAccount } from '../template-library'
 import { BookingTemplateLineSchema } from '../booking-template-schemas'
+import { roundOre } from '@/lib/money'
 import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types'
 
 function makeLibraryTemplate(lines: BookingTemplateLibraryLine[], overrides: Partial<BookingTemplateLibrary> = {}): BookingTemplateLibrary {
@@ -288,6 +289,45 @@ describe('applyTemplate', () => {
     expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
     expect(templateShareLines(deriveTemplateLinesFromBooking(asRows(verifikat))).map((l) => [l.account, l.ratio]))
       .toEqual([['4531', 0.6], ['6540', 0.4]])
+  })
+
+  it('save-as-mall then apply rebuilds one offset for many basis lines', () => {
+    // Sixteen purchases on their basis lines, one 4598 for them all: too many
+    // to try every combination of, and all of them balance the offset.
+    const verifikat = [
+      ...Array.from({ length: 16 }, () => [['6540', '62.50', ''], ['4535', '62.50', '']] as const).flat(),
+      ['4598', '', '1000'],
+      ['2645', '250', ''],
+      ['2614', '', '250'],
+      ['1930', '', '1000'],
+    ] as const
+    expect(roundTrip(verifikat, 1000)).toEqual(verifikat.map(([account, debit, credit]) => [
+      account, debit && Number(debit).toFixed(2), credit && Number(credit).toFixed(2),
+    ]))
+  })
+
+  it('reads a 4598 that balances no basis as the offset it always is, as main did', () => {
+    // The legs two öre apart: no amount pairs them, but BAS keeps nothing
+    // else on 4598, so the pair stays out of the total and the mall balances.
+    const applied = applyTemplate(deriveTemplateLinesFromBooking(asRows([
+      ['6540', '1000', ''],
+      ['2645', '250', ''],
+      ['2614', '', '250'],
+      ['4535', '1000', ''],
+      ['4598', '', '1000.02'],
+      ['1930', '', '999.98'],
+    ])), 1000)
+    const sum = (side: 'debit_amount' | 'credit_amount') => applied.reduce((s, l) => s + (Number(l[side]) || 0), 0)
+    expect(roundOre(sum('debit_amount'))).toBe(roundOre(sum('credit_amount')))
+    expect(applied.find((l) => l.account_number === '6540')!.debit_amount).toBe('1000.00')
+    // A mall typed by hand with the offset's share left unset.
+    expect(templateShareLines([
+      { account: '6540', label: '', side: 'debit', type: 'business', ratio: 0.6 },
+      { account: '6550', label: '', side: 'debit', type: 'business', ratio: 0.4 },
+      { account: '4535', label: '', side: 'debit', type: 'business', ratio: 0.6 },
+      { account: '4598', label: '', side: 'credit', type: 'business' },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]).map((l) => l.account)).toEqual(['6540', '6550'])
   })
 
   it('save-as-mall then apply rebuilds an import at 12 % on half of the total, with or without its basis pair', () => {
@@ -905,6 +945,23 @@ describe('templateShareLines', () => {
       ['4545', '600', ''], ['6540', '300', ''], ['6550', '100', ''], ['2645', '75', ''], ['2614', '', '75'],
       ['4535', '300', ''], ['4598', '', '300'], ['1930', '', '1000'],
     ])).toEqual([['4545', 0.6], ['6540', 0.3], ['6550', 0.1]])
+    // A basis split over six lines: each share is rounded to four decimals,
+    // so their sum is a few of those off the offset's.
+    expect(shares([
+      ['6540', '740.70', ''], ['6550', '259.30', ''],
+      ...Array.from({ length: 6 }, (): [string, string, string] => ['4535', '123.45', '']),
+      ['4598', '', '740.70'], ['1930', '', '1000'],
+    ])).toEqual([['6540', 0.7407], ['6550', 0.2593]])
+    // A share typed on another line that passes through the offset's keeps
+    // its input: the offset pairs with the basis beside it.
+    expect(templateShareLines([
+      { account: '4545', label: '', side: 'debit', type: 'business', ratio: 0.3 },
+      { account: '6540', label: '', side: 'debit', type: 'business', ratio: 0.3 },
+      { account: '6550', label: '', side: 'debit', type: 'business', ratio: 0.1 },
+      { account: '4535', label: '', side: 'debit', type: 'business', ratio: 0.3 },
+      { account: '4598', label: '', side: 'credit', type: 'business', ratio: 0.3 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]).map((l) => l.account)).toEqual(['4545', '6540', '6550'])
     // A mall typed by hand: the pair's legs carry the same share.
     expect(templateShareLines([
       { account: '4590', label: '', side: 'debit', type: 'business', ratio: 0.6 },

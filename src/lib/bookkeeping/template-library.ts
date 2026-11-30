@@ -10,6 +10,7 @@ import {
   isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
   outputVatTreatmentOfAccount,
+  RC_BASIS_OFFSET_ACCOUNT,
 } from '@/lib/bookkeeping/vat-entries'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
@@ -378,41 +379,64 @@ const MAX_PAIR_SUBSET_LINES = 10
  * (4545-4547, ruta 50) basis account, and the offset that balances it on the
  * other side, BAS 4598 or a chart's own 4599 (isBasisOffsetAccount). It nets
  * to zero and is no part of the payment: never the total, the settlement leg
- * or one of the shares the cost is split by. An offset pairs with one basis
- * line of its amount, else the offsets left on a side with the basis lines
- * left on the other that add up to them (one offset for a basis split by
- * rate). A line that balances nothing is an ordinary line: a cost booked
- * straight on a basis account, or a chart's own 4590 for costs to re-invoice.
+ * or one of the shares the cost is split by.
+ *
+ * An offset pairs with one basis line of its amount, the nearest in row order
+ * (a pair is booked side by side, and a share typed on another line of a mall
+ * does not take its place). The offsets left on a side then pair with every
+ * basis line left on the other when they add up, else with the first
+ * combination of them that does (one offset for a basis split by rate). A
+ * line that balances nothing is an ordinary line: a cost booked straight on a
+ * basis account, or a chart's own 4590 for costs to re-invoice. `same` says
+ * whether two amounts agree, given how many lines were added up to get them.
  */
-function basisPairLegs(lines: readonly PairLine[], same: (a: number, b: number) => boolean): Set<number> {
+function basisPairLegs(
+  lines: readonly PairLine[],
+  same: (a: number, b: number, terms: number) => boolean,
+): Set<number> {
   const legs = new Set<number>()
   const isBasis = (account: string) => isReverseChargeBasisAccount(account) || isImportBasisAccount(account)
   const basisAgainst = (side: PairLine['side']) =>
     lines.flatMap((l, i) => (isBasis(l.account) && l.side !== side && !legs.has(i) ? [i] : []))
   const offsets = lines.flatMap((l, i) => (isBasisOffsetAccount(l.account) ? [i] : []))
   for (const o of offsets) {
-    const basis = basisAgainst(lines[o].side).find((i) => same(lines[i].amount, lines[o].amount))
-    if (basis !== undefined) legs.add(o).add(basis)
+    const nearest = basisAgainst(lines[o].side)
+      .filter((i) => same(lines[i].amount, lines[o].amount, 2))
+      .sort((a, b) => Math.abs(a - o) - Math.abs(b - o) || a - b)[0]
+    if (nearest !== undefined) legs.add(o).add(nearest)
   }
   const sum = (indices: readonly number[]) => indices.reduce((s, i) => s + lines[i].amount, 0)
   for (const side of ['debit', 'credit'] as const) {
     const left = offsets.filter((o) => !legs.has(o) && lines[o].side === side)
     const candidates = basisAgainst(side)
-    if (left.length === 0 || candidates.length === 0 || candidates.length > MAX_PAIR_SUBSET_LINES) continue
-    const target = sum(left)
-    for (let mask = 1; mask < 1 << candidates.length; mask++) {
-      const subset = candidates.filter((_, k) => mask & (1 << k))
-      if (same(sum(subset), target)) {
-        for (const i of [...left, ...subset]) legs.add(i)
-        break
+    if (left.length === 0 || candidates.length === 0) continue
+    const balances = (subset: readonly number[]) => same(sum(subset), sum(left), left.length + subset.length)
+    let match: readonly number[] | undefined = balances(candidates) ? candidates : undefined
+    if (!match && candidates.length <= MAX_PAIR_SUBSET_LINES) {
+      for (let mask = 1; mask < (1 << candidates.length) - 1 && !match; mask++) {
+        const subset = candidates.filter((_, k) => mask & (1 << k))
+        if (balances(subset)) match = subset
       }
     }
+    for (const i of match ? [...left, ...match] : []) legs.add(i)
+  }
+  // BAS keeps nothing but the offset on 4598, so one that balances no basis
+  // (legs a few öre apart, a mall line with its share unset) is read as main
+  // always read it: it and every reverse-charge basis line left are legs.
+  if (offsets.some((o) => !legs.has(o) && lines[o].account === RC_BASIS_OFFSET_ACCOUNT)) {
+    lines.forEach((l, i) => {
+      if (l.account === RC_BASIS_OFFSET_ACCOUNT || isReverseChargeBasisAccount(l.account)) legs.add(i)
+    })
   }
   return legs
 }
 
-/** Whether two shares of a mall are one: stored to four decimals, so a pair's legs agree within rounding. */
-const sameShare = (a: number, b: number) => Math.abs(a - b) <= 0.0002
+/**
+ * Whether two sums of a mall's shares agree. A share is stored to four
+ * decimals, so each is half a unit of the fourth decimal off at most and a sum
+ * of n shares n such halves; two shares of one amount are equal.
+ */
+const sameShare = (a: number, b: number, terms: number) => Math.abs(a - b) <= Math.max(0.0002, 0.00005 * terms)
 
 /**
  * The cost/revenue lines whose ratios split a template's total, as the
