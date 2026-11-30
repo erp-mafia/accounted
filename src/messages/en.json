@@ -21077,8 +21077,6 @@
     "import_done": "{cells, plural, one {# amount imported} other {# amounts imported}}"
   },
   "bolaget_owner_tax": {
-    "title": "Owner tax and related parties",
-    "subtitle": "K10, loans with owners and related parties, KU20",
     "help": "The K10 underlag per owner and income year under the 3:12 rules from 2026, loans between the company and its owners, board, CEO and related persons checked against the loan prohibition in chapter 21 of the Companies Act, the special list, the note on loans to the board and CEO, and the KU20 statement for interest paid to owners and other individuals who lent to the company. Nothing here is booked.",
     "load_failed": "Could not load owner tax and related parties",
     "save_failed": "Could not save",
@@ -21119,7 +21117,7 @@
     "k10_not_famans_title": "K10 does not apply to the company in {year}",
     "k10_not_famans_confirmed": "The company is not a close company in {year} according to the answer under Capital and dividends. K10 is filed only for qualifying shares in close companies.",
     "k10_not_famans_derived": "According to the share register the company is not a close company in {year}: the four largest owners hold no more than half of the votes. Related persons count as one owner, so confirm the answer under Capital and dividends.",
-    "k10_not_famans_action": "Capital and dividends",
+    "k10_not_famans_action": "Capital",
     "not_qualified_row": "Not qualifying",
     "not_qualified_body": "The shares are not qualifying shares according to your answer, so no K10 is filed for them. The saved dividend allowance is carried forward unchanged.",
     "qualified_from_pay": "Counted as qualifying shares: you or a related person had cash pay from the company in {year}.",
@@ -21232,8 +21230,6 @@
     "field_tax_withheld": "Tax withheld"
   },
   "bolaget_capital": {
-    "title": "Capital and dividends",
-    "subtitle": "Dividends, share issues and shareholder contributions",
     "help": "Dividends from the general meeting's decision to the payout, split per holder from the share register, the KU31 statement per income year, new issues, bonus issues and reductions of share capital, and shareholder contributions. Every booking is previewed and posted as a voucher.",
     "load_failed": "Could not load capital and dividends",
     "new_dividend": "New dividend",
@@ -21407,9 +21403,7 @@
     "ledger_failed": "Could not save the recipients"
   },
   "bolaget_meetings": {
-    "title": "Meetings and minutes",
     "total_row": "Total",
-    "subtitle": "General meetings, board meetings and minutes",
     "help": "General meetings, board meetings and decisions per capsulam with agenda, decisions, voting list and minutes (Swedish Companies Act, chapters 7 and 8). An annual general meeting is filled in from the annual report and the board. Marking a meeting as held numbers board minutes and records the meeting date on the annual report. When the minutes are signed with BankID or on paper, the board and auditor change as decided, and the minutes cannot be changed after that.",
     "create_meeting": "Create meeting",
     "new_meeting": "New meeting",
@@ -21603,7 +21597,6 @@
   },
   "bolaget_aktiebok": {
     "title": "Share register",
-    "subtitle": "Who owns the shares, and since when",
     "help": "The share register (aktiebok, Swedish Companies Act chapter 5) shows who owns each share, with the date of every change. Each event is entered with the next number and can never be changed, only corrected by a new entry. Print the register as of a date for the general meeting, an extract per owner or a share certificate.",
     "as_of": "As of",
     "total_row": "Total",
@@ -21850,7 +21843,6 @@
   },
   "bolaget_roles": {
     "title": "Board and signatories",
-    "subtitle": "Board, CEO, signatories and auditor",
     "help": "Who sits on the board, is CEO, signs for the company or audits it, and since when (Swedish Companies Act chapter 8). A role ends with a date and stays in the history. The company's beneficial owners are here too, proposed from the share register, with the record the law requires.",
     "as_of": "As of",
     "add_role": "New role",
@@ -21930,7 +21922,6 @@
     "roster_failed": "Could not fetch signers from the board"
   },
   "bolaget_hub": {
-    "subtitle": "The company's registers at a glance",
     "help": "The overview shows the essentials from the company's registers: the owners and the share register, the board and the signatories, the next meeting, upcoming payments and the agreements. Each line leads to its page, where the register is kept.",
     "row": {
       "owners": "Owners",
@@ -21956,7 +21947,6 @@
   },
   "bolaget_commitments": {
     "title": "Agreements and commitments",
-    "subtitle": "Agreements, payments and securities",
     "help": "What the company has signed and promised: agreements with their payments and dates, pledged securities and contingent liabilities, and the group. Upcoming payments are compared with the bank every day and notice and end dates go to Important dates. Nothing is booked from here. The securities and the parent company write the notes in the annual report; a text you write there takes precedence.",
     "load_failed": "Could not load agreements and commitments",
     "save_failed": "Could not save",

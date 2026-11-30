@@ -21077,8 +21077,6 @@
     "import_done": "{cells, plural, one {# belopp inläst} other {# belopp inlästa}}"
   },
   "bolaget_owner_tax": {
-    "title": "Ägarskatt och närstående",
-    "subtitle": "K10, lån med ägare och närstående, KU20",
     "help": "Underlag för K10 per delägare och inkomstår enligt 3:12-reglerna från 2026, lån mellan bolaget och ägare, styrelse, VD och närstående med kontroll mot låneförbudet i 21 kap. aktiebolagslagen, den särskilda förteckningen, noten om lån till styrelse och VD, och kontrolluppgift KU20 för ränta till ägare och andra fysiska personer som lånat ut till bolaget. Inget här bokförs.",
     "load_failed": "Kunde inte hämta ägarskatt och närstående",
     "save_failed": "Kunde inte spara",
@@ -21119,7 +21117,7 @@
     "k10_not_famans_title": "K10 gäller inte bolaget {year}",
     "k10_not_famans_confirmed": "Bolaget är inte ett fåmansföretag {year} enligt svaret under Kapital och utdelning. K10 lämnas bara för kvalificerade andelar i fåmansföretag.",
     "k10_not_famans_derived": "Enligt aktieboken är bolaget inte ett fåmansföretag {year}: de fyra största ägarna har inte mer än hälften av rösterna. Närstående räknas som en ägare, så bekräfta svaret under Kapital och utdelning.",
-    "k10_not_famans_action": "Kapital och utdelning",
+    "k10_not_famans_action": "Kapital",
     "not_qualified_row": "Inte kvalificerade",
     "not_qualified_body": "Aktierna är inte kvalificerade andelar enligt ditt svar, så någon K10 lämnas inte för dem. Sparat utdelningsutrymme förs vidare oförändrat.",
     "qualified_from_pay": "Räknat som kvalificerade andelar: du eller en närstående fick kontant lön från bolaget {year}.",
@@ -21232,8 +21230,6 @@
     "field_tax_withheld": "Avdragen skatt"
   },
   "bolaget_capital": {
-    "title": "Kapital och utdelning",
-    "subtitle": "Utdelning, emissioner och aktieägartillskott",
     "help": "Utdelningar från stämmans beslut till utbetalning, fördelade per ägare enligt aktieboken, kontrolluppgift KU31 per inkomstår, nyemission, fondemission och minskning av aktiekapitalet, och aktieägartillskott. Varje bokföring visas i förhand och bokförs som ett verifikat.",
     "load_failed": "Kunde inte hämta kapital och utdelning",
     "new_dividend": "Ny utdelning",
@@ -21407,9 +21403,7 @@
     "ledger_failed": "Kunde inte spara mottagarna"
   },
   "bolaget_meetings": {
-    "title": "Möten och protokoll",
     "total_row": "Summa",
-    "subtitle": "Stämmor, styrelsemöten och protokoll",
     "help": "Bolagsstämmor, styrelsemöten och beslut per capsulam med dagordning, beslut, röstlängd och protokoll (7 och 8 kap. aktiebolagslagen). En årsstämma fylls i från årsredovisningen och styrelsen. När mötet markeras som hållet får styrelseprotokoll sitt nummer och stämmodagen förs in i årsredovisningen. När protokollet skrivs under med BankID eller på papper ändras styrelsen och revisorn enligt besluten, och protokollet kan sedan inte ändras.",
     "create_meeting": "Skapa möte",
     "new_meeting": "Nytt möte",
@@ -21603,7 +21597,6 @@
   },
   "bolaget_aktiebok": {
     "title": "Aktiebok",
-    "subtitle": "Vem som äger aktierna, och sedan när",
     "help": "Aktieboken (5 kap. aktiebolagslagen) visar vem som äger varje aktie, med datum för varje ändring. Varje händelse förs in med nästa nummer och kan aldrig ändras, bara rättas med en ny anteckning. Skriv ut aktieboken per ett datum till bolagsstämman, ett utdrag per ägare eller ett aktiebrev.",
     "as_of": "Per datum",
     "total_row": "Summa",
@@ -21850,7 +21843,6 @@
   },
   "bolaget_roles": {
     "title": "Styrelse och firmateckning",
-    "subtitle": "Styrelse, VD, firmatecknare och revisor",
     "help": "Vem som sitter i styrelsen, är verkställande direktör, tecknar firman eller är revisor, och sedan när (8 kap. aktiebolagslagen). En roll avslutas med ett datum och finns kvar i historiken. Här finns också bolagets verkliga huvudmän, föreslagna från aktieboken, med den dokumentation lagen kräver.",
     "as_of": "Per datum",
     "add_role": "Ny roll",
@@ -21930,7 +21922,6 @@
     "roster_failed": "Kunde inte hämta undertecknare från styrelsen"
   },
   "bolaget_hub": {
-    "subtitle": "Bolagets register i korthet",
     "help": "Översikten visar det viktigaste ur bolagets register: ägarna och aktieboken, styrelsen och firmateckningen, nästa möte, kommande betalningar och avtalen. Varje rad leder till sin sida, där registret förs.",
     "row": {
       "owners": "Ägare",
@@ -21956,7 +21947,6 @@
   },
   "bolaget_commitments": {
     "title": "Avtal och åtaganden",
-    "subtitle": "Avtal, betalningar och säkerheter",
     "help": "Det företaget har skrivit under och lovat: avtal med betalningar och datum, ställda säkerheter och eventualförpliktelser, och koncernen. Kommande betalningar jämförs med banken varje dag och uppsägnings- och slutdatum hamnar i Viktiga datum. Inget bokförs härifrån. Säkerheterna och moderföretaget skriver noterna i årsredovisningen; en text du skriver där går före.",
     "load_failed": "Kunde inte hämta avtal och åtaganden",
     "save_failed": "Kunde inte spara",

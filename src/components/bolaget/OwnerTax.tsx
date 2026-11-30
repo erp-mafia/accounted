@@ -92,6 +92,7 @@ export function loanBody(form: FormState): Record<string, unknown> {
 export function OwnerTax() {
   const t = useTranslations('bolaget_owner_tax')
   const tCommon = useTranslations('common')
+  const tNav = useTranslations('nav')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -367,8 +368,7 @@ export function OwnerTax() {
   const header = (
     <>
       <BolagetHeader
-        title={t('title')}
-        subtitle={t('subtitle')}
+        title={tNav('v3_owner_tax')}
         help={t('help')}
         toolbar={
           <ContextPicker

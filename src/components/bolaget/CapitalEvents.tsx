@@ -80,6 +80,7 @@ export function dividendBody(form: FormState): Record<string, unknown> {
 export function CapitalEvents() {
   const t = useTranslations('bolaget_capital')
   const tCommon = useTranslations('common')
+  const tNav = useTranslations('nav')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -519,7 +520,7 @@ export function CapitalEvents() {
   if (loading && !data) {
     return (
       <div className="space-y-8">
-        <BolagetHeader title={t('title')} subtitle={t('subtitle')} help={t('help')} />
+        <BolagetHeader title={tNav('v3_capital')} help={t('help')} />
         <LateReveal>
           <Skeleton className="h-40 w-full" />
         </LateReveal>
@@ -530,7 +531,7 @@ export function CapitalEvents() {
   if (loadFailed && !data) {
     return (
       <div className="space-y-8">
-        <BolagetHeader title={t('title')} subtitle={t('subtitle')} help={t('help')} />
+        <BolagetHeader title={tNav('v3_capital')} help={t('help')} />
         <LoadError title={t('load_failed')} onRetry={() => void load()} />
       </div>
     )
@@ -544,8 +545,7 @@ export function CapitalEvents() {
   return (
     <div className="space-y-8">
       <BolagetHeader
-        title={t('title')}
-        subtitle={t('subtitle')}
+        title={tNav('v3_capital')}
         help={t('help')}
         action={
           canWrite ? (

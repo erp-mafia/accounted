@@ -209,7 +209,6 @@ export function CommitmentsRegister() {
       {canWrite && <OpenOnParam param="new" onOpen={() => setAgreementDialog({ agreement: null })} />}
       <BolagetHeader
         title={tNav('v3_agreements')}
-        subtitle={t('subtitle')}
         help={t('help')}
         action={
           canWrite ? (
