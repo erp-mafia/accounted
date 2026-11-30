@@ -4,12 +4,14 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'unpdf/pdfjs'
 import { Skeleton } from '@/components/ui/skeleton'
 import { drawsPdfInPage } from '@/lib/browser/pdf-embed'
-import { canvasPixelRatio, drawScale, turnedSize, type Size } from '@/lib/documents/viewer/geometry'
+import { canvasPixelRatio, drawScale, pageTops, pagesNear, turnedSize, type Size } from '@/lib/documents/viewer/geometry'
 import type { QuarterTurn } from '@/lib/documents/viewer/view'
 import { cn } from '@/lib/utils'
 
 /** A resize redraws the pages at their new size once it has settled. */
 const RESIZE_SETTLE_MS = 150
+/** The space between two pages: the sheet's gap-3. */
+const PAGE_GAP = 12
 
 type PageSize = Size
 
@@ -73,9 +75,12 @@ interface PdfCanvasPreviewProps extends PdfView {
  * those browsers (components/signing/SigningDocument.tsx), loaded only when
  * a preview mounts here.
  *
- * Every render draws all pages into fresh canvases and swaps them in when
- * they are done, so an edit (a new Blob) or a resize never blanks the page:
- * the previous drawing stays until the next one is ready.
+ * Every render lays all pages out in fresh canvases, draws the ones in and
+ * near the view and swaps them in when they are done, so an edit (a new
+ * Blob) or a resize never blanks the page: the previous drawing stays until
+ * the next one is ready. The other pages are drawn as scrolling brings them
+ * within about a page of the view, so a 30-page statement does not draw
+ * every page before it shows the first.
  */
 export function PdfCanvasPreview({
   file,
@@ -154,57 +159,95 @@ export function PdfCanvasPreview({
     }
   }, [])
 
-  // Draw every page into new canvases, then swap them in at once.
+  // Lay every page out at its size, draw the pages in and near the view into
+  // the new canvases, then swap them in at once; the rest are drawn as
+  // scrolling brings them within about a page of the view. The heights are
+  // right before a page is drawn, so the scroll and the marks never move.
   useEffect(() => {
     const target = sheet.current
-    if (!doc || !target || area.width === 0) return
+    const scroller = box.current
+    if (!doc || !target || !scroller || area.width === 0) return
     let cancelled = false
     let task: RenderTask | null = null
-    const canvases: HTMLCanvasElement[] = []
-    void (async () => {
-      for (const [index, size] of doc.sizes.entries()) {
-        const scale = drawScale(size, area, fit, zoom, rotation)
-        const turned = turnedSize(size, rotation)
-        const cssWidth = Math.floor(turned.width * scale)
-        const cssHeight = Math.floor(turned.height * scale)
-        const ratio = canvasPixelRatio(cssWidth, cssHeight, window.devicePixelRatio || 1)
+    let observer: IntersectionObserver | null = null
+    const slots = doc.sizes.map((size) => {
+      const scale = drawScale(size, area, fit, zoom, rotation)
+      const turned = turnedSize(size, rotation)
+      const canvas = document.createElement('canvas')
+      // No bitmap until the page is drawn: the white sheet holds its place.
+      canvas.width = 0
+      canvas.height = 0
+      const width = Math.floor(turned.width * scale)
+      const height = Math.floor(turned.height * scale)
+      canvas.style.width = `${width}px`
+      canvas.style.height = `${height}px`
+      // White paper whatever the theme: a document is printed on it.
+      canvas.className = 'mx-auto block shrink-0 rounded-lg border border-border bg-white'
+      return { canvas, scale, width, height, asked: false }
+    })
+    const canvases = slots.map((slot) => slot.canvas)
+
+    // One page at a time, in the order asked; true once it is drawn.
+    let queue: Promise<unknown> = Promise.resolve()
+    const drawPage = async (index: number): Promise<boolean> => {
+      const slot = slots[index]
+      try {
         const page = await doc.pdf.getPage(index + 1)
-        if (cancelled) return
-        const viewport = page.getViewport({ scale: scale * ratio, rotation: (page.rotate + rotation) % 360 })
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.floor(viewport.width)
-        canvas.height = Math.floor(viewport.height)
-        canvas.style.width = `${cssWidth}px`
-        canvas.style.height = `${cssHeight}px`
-        // White paper whatever the theme: a document is printed on it.
-        canvas.className = 'mx-auto block shrink-0 rounded-lg border border-border bg-white'
-        canvases.push(canvas)
-        task = page.render({ canvas, viewport })
+        if (cancelled) return false
+        const ratio = canvasPixelRatio(slot.width, slot.height, window.devicePixelRatio || 1)
+        const viewport = page.getViewport({ scale: slot.scale * ratio, rotation: (page.rotate + rotation) % 360 })
+        slot.canvas.width = Math.floor(viewport.width)
+        slot.canvas.height = Math.floor(viewport.height)
+        task = page.render({ canvas: slot.canvas, viewport })
         await task.promise
-        if (cancelled) return
+        return !cancelled
+      } catch {
+        // A cancelled draw rejects; a page pdf.js cannot draw stays a white sheet, and the caller decides.
+        return false
       }
-      const scroller = box.current
-      const sameDoc = drawnDoc.current === doc.pdf
+    }
+    const draw = (index: number): Promise<boolean> => {
+      if (slots[index].asked) return Promise.resolve(true)
+      slots[index].asked = true
+      const run = queue.then(() => (cancelled ? false : drawPage(index)))
+      queue = run
+      return run
+    }
+
+    // Where the view will stand on the new sheet.
+    const heights = slots.map((slot) => slot.height)
+    const tops = pageTops(heights, PAGE_GAP)
+    const total = Math.max(0, (tops[tops.length - 1] ?? 0) + (heights[heights.length - 1] ?? 0))
+    const sameDoc = drawnDoc.current === doc.pdf
+    const start = initialPageRef.current
+    let viewTop = scroller.scrollTop
+    if (sameDoc && scroller.scrollHeight > 0) {
       // The point in the middle of the view, as a share of the sheet, so a
       // zoom or a turn keeps the reader where they were.
-      const middle =
-        sameDoc && scroller && scroller.scrollWidth > 0 && scroller.scrollHeight > 0
-          ? {
-              x: (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth,
-              y: (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight,
-            }
-          : null
+      viewTop = ((scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight) * total - scroller.clientHeight / 2
+    } else if (drawnDoc.current === null && start && start > 1 && tops[start - 1] !== undefined) {
+      // The first drawing of this preview opens at the page asked for.
+      viewTop = tops[start - 1]
+    }
+    viewTop = Math.max(0, Math.min(viewTop, total - scroller.clientHeight))
+    // About one page around the view.
+    const margin = Math.max(scroller.clientHeight, ...heights)
+    const middleX = sameDoc && scroller.scrollWidth > 0 ? (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth : null
+
+    void (async () => {
+      const shown = await Promise.all(pagesNear(tops, heights, viewTop, scroller.clientHeight, margin).map(draw))
+      if (cancelled) return
+      if (shown.some((ok) => !ok)) {
+        // A page pdf.js cannot draw keeps the previous drawing, or shows the
+        // fallback when there is none.
+        setFailed(true)
+        return
+      }
       const previous = Array.from(target.querySelectorAll('canvas'))
       target.replaceChildren(...canvases)
       release(previous)
-      if (scroller && middle) {
-        scroller.scrollLeft = middle.x * scroller.scrollWidth - scroller.clientWidth / 2
-        scroller.scrollTop = middle.y * scroller.scrollHeight - scroller.clientHeight / 2
-      } else if (scroller && !sameDoc && drawnDoc.current === null) {
-        // The first drawing of this preview opens at the page asked for.
-        const start = initialPageRef.current
-        if (start && start > 1 && canvases[start - 1]) scroller.scrollTop = canvases[start - 1].offsetTop
-      }
+      if (middleX !== null) scroller.scrollLeft = middleX * scroller.scrollWidth - scroller.clientWidth / 2
+      scroller.scrollTop = viewTop
       drawnDoc.current = doc.pdf
       // The page is drawn inside the canvas's border: its content box.
       setPages(
@@ -217,14 +260,25 @@ export function PdfCanvasPreview({
         })),
       )
       setDrawn(true)
-    })().catch(() => {
-      // A cancelled draw rejects. A page pdf.js cannot draw keeps the
-      // previous drawing, or shows the fallback when there is none.
-      if (!cancelled) setFailed(true)
-    })
+      if (typeof IntersectionObserver === 'undefined') {
+        for (const index of slots.keys()) void draw(index)
+        return
+      }
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const index = canvases.indexOf(entry.target as HTMLCanvasElement)
+            if (entry.isIntersecting && index !== -1) void draw(index)
+          }
+        },
+        { root: scroller, rootMargin: `${Math.round(margin)}px 0px` },
+      )
+      for (const canvas of canvases) observer.observe(canvas)
+    })()
     return () => {
       cancelled = true
       task?.cancel()
+      observer?.disconnect()
       // Canvases this run drew but never showed give their memory back.
       release(canvases.filter((canvas) => !canvas.isConnected))
     }

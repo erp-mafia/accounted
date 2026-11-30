@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Box, ExtractedField, Payload } from '../fields'
-import { figureField, figureForAccount, figureRegion, isBookingFigure, underlagFigures } from '../booking-figures'
+import type { InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import type { DocumentReading, ReadingField } from '@/lib/documents/reading/types'
+import { checkFigures, figureField, figureForAccount, figureRegion, isBookingFigure, readingFigures, underlagFigures } from '../booking-figures'
 
 function field(normalized: string | number | null, at: { page?: number | null; bbox?: Box | null } = {}): ExtractedField {
   return {
@@ -97,5 +99,85 @@ describe('underlagFigures', () => {
       date: null,
       currency: null,
     })
+  })
+})
+
+function reading(fields: DocumentReading['fields']): DocumentReading {
+  return { document_id: 'doc-1', inbox_item_id: null, fields, door: { intake_source: null, sender: null, received_at: null }, notes: [] }
+}
+
+function read<T>(value: T): ReadingField<T> {
+  return { value, source: 'vision', evidence: 'trolig' }
+}
+const kind = (value: InboxDocumentKind) => read(value)
+
+describe('readingFigures', () => {
+  it('reads the amount due, the VAT of the breakdown, the date and the currency', () => {
+    const figures = readingFigures(
+      reading({
+        document_type: kind('receipt'),
+        amount_due_for_payment: read(1250),
+        vat_breakdown: read([
+          { vat_category_rate: 25, vat_category_taxable_amount: 800, vat_category_tax_amount: 200 },
+          { vat_category_rate: 12, vat_category_taxable_amount: 446.43, vat_category_tax_amount: 53.57 },
+        ]),
+        invoice_issue_date: read('2026-03-02'),
+        invoice_currency_code: read('sek'),
+      }),
+    )
+    expect(figures).toEqual({
+      total: 1250,
+      vat: 253.57,
+      date: '2026-03-02',
+      currency: 'SEK',
+      paymentWindow: { start: '2026-02-25', end: '2026-03-12' },
+    })
+  })
+
+  it('gives an invoice the days from its date to its due date, with their margins', () => {
+    const figures = readingFigures(
+      reading({
+        document_type: kind('supplier_invoice'),
+        amount_due_for_payment: read(5000),
+        invoice_issue_date: read('2026-03-02'),
+        payment_due_date: read('2026-04-01'),
+      }),
+    )
+    expect(figures.paymentWindow).toEqual({ start: '2026-02-25', end: '2026-04-06' })
+  })
+
+  it('has no window without a date, or for a document that is not paid from the bank', () => {
+    expect(readingFigures(reading({ document_type: kind('receipt'), amount_due_for_payment: read(99) })).paymentWindow).toBeNull()
+    expect(
+      readingFigures(reading({ document_type: kind('other'), amount_due_for_payment: read(99), invoice_issue_date: read('2026-03-02') })).paymentWindow,
+    ).toBeNull()
+  })
+
+  it('has no VAT for an empty breakdown, and nothing for an unread document', () => {
+    expect(readingFigures(reading({ vat_breakdown: read([]) })).vat).toBeNull()
+    expect(readingFigures(reading({}))).toEqual({ total: null, vat: null, date: null, currency: null, paymentWindow: null })
+  })
+})
+
+describe('checkFigures', () => {
+  const record = { total: 1300, vat: 260, date: '2026-03-01', currency: 'SEK' }
+
+  it('takes the reading where the two disagree', () => {
+    const fromReading = { total: 1250, vat: 250, date: '2026-03-02', currency: 'SEK', paymentWindow: { start: '2026-02-25', end: '2026-03-12' } }
+    expect(checkFigures(fromReading, record)).toEqual(fromReading)
+  })
+
+  it('fills what the reading lacks from the record, never its window', () => {
+    expect(checkFigures({ total: 1250, vat: null, date: null, currency: null, paymentWindow: null }, record)).toEqual({
+      total: 1250,
+      vat: 260,
+      date: '2026-03-01',
+      currency: 'SEK',
+      paymentWindow: null,
+    })
+  })
+
+  it('is the record alone while the reading is not there', () => {
+    expect(checkFigures(null, record)).toBe(record)
   })
 })

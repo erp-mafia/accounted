@@ -87,3 +87,35 @@ export function regionOnTurnedPage(box: Box, page: Size, rotation: QuarterTurn):
       return { left: y0 / h, top: (w - x1) / w, width: (y1 - y0) / h, height: (x1 - x0) / w }
   }
 }
+
+/** Where each page starts down the sheet, pages stacked with `gap` between them. */
+export function pageTops(heights: readonly number[], gap: number): number[] {
+  const tops: number[] = []
+  let y = 0
+  for (const height of heights) {
+    tops.push(y)
+    y += height + gap
+  }
+  return tops
+}
+
+/**
+ * The pages (0-based) that reach into the view or within `margin` of it:
+ * the ones drawn before anything is shown, while the rest wait until
+ * scrolling brings them that close.
+ */
+export function pagesNear(
+  tops: readonly number[],
+  heights: readonly number[],
+  viewTop: number,
+  viewHeight: number,
+  margin: number,
+): number[] {
+  const from = viewTop - margin
+  const to = viewTop + viewHeight + margin
+  const near: number[] = []
+  tops.forEach((top, index) => {
+    if (top <= to && top + (heights[index] ?? 0) > from) near.push(index)
+  })
+  return near
+}

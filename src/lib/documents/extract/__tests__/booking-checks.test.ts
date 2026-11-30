@@ -103,4 +103,33 @@ describe('bookingChecks', () => {
   it('has nothing to say without a record', () => {
     expect(bookingChecks(purchase, { total: null, vat: null, date: null, currency: null })).toEqual([])
   })
+
+  describe('the date on a bank row', () => {
+    // A card receipt of 2 March: paid from 25 February to 12 March.
+    const window = { start: '2026-02-25', end: '2026-03-12' }
+    const onBankRow = (date: string): DraftVoucher => ({ ...purchase, date, bankRow: true })
+    const dateCheck = (draft: DraftVoucher, over: Partial<UnderlagFigures> = {}) =>
+      bookingChecks(draft, figures({ date: '2026-03-02', paymentWindow: window, ...over })).find((c) => c.id === 'date')
+
+    it('passes a card purchase settled days after the receipt', () => {
+      expect(dateCheck(onBankRow('2026-03-04'))).toEqual({ id: 'date', ok: true, underlag: '2026-03-02' })
+      expect(dateCheck(onBankRow('2026-03-12'))?.ok).toBe(true)
+      expect(dateCheck(onBankRow('2026-02-25'))?.ok).toBe(true)
+    })
+
+    it('warns with the document date outside the window', () => {
+      expect(dateCheck(onBankRow('2026-03-13'))).toEqual({ id: 'date', ok: false, underlag: '2026-03-02' })
+      expect(dateCheck(onBankRow('2026-02-24'))?.ok).toBe(false)
+    })
+
+    it('compares exactly when the document has no window', () => {
+      expect(dateCheck(onBankRow('2026-03-04'), { paymentWindow: null })?.ok).toBe(false)
+      expect(dateCheck(onBankRow('2026-03-02'), { paymentWindow: null })?.ok).toBe(true)
+    })
+
+    it('compares exactly on a voucher without a bank row, window or not', () => {
+      expect(dateCheck({ ...purchase, date: '2026-03-04' })?.ok).toBe(false)
+      expect(dateCheck({ ...purchase, date: '2026-03-02' })?.ok).toBe(true)
+    })
+  })
 })

@@ -1,5 +1,8 @@
 import { isSettlementAccount } from '@/lib/bookkeeping/counterparty-templates'
+import { bankMatchFacts, paymentWindow } from '@/lib/documents/bank-match/facts'
+import type { DocumentReading, ReadingFieldName, ReadingValues } from '@/lib/documents/reading/types'
 import { ISO_DATE_RE } from '@/lib/invariants'
+import { sumOre } from '@/lib/money'
 import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
 import type { Box, ExtractedField, Payload } from './fields'
 
@@ -65,14 +68,23 @@ export function figureRegion(payload: Payload | null | undefined, figure: Bookin
   return { page: field.page, box: field.bbox }
 }
 
-/** What the record says the document holds, as the checks before booking compare it. */
+/**
+ * What the document holds, as the checks before booking compare it
+ * (booking-checks.ts): from the document's one reading (readingFigures, every
+ * company has it), else from its stored record (underlagFigures).
+ */
 export interface UnderlagFigures {
   total: number | null
   vat: number | null
   /** ISO date. */
   date: string | null
-  /** ISO code as read; null when the record names none. */
+  /** ISO code as read; null when the document names none. */
   currency: string | null
+  /**
+   * The days a payment of the document may fall on (bank-match/facts.ts
+   * paymentWindow), inclusive ISO dates; only the reading knows it.
+   */
+  paymentWindow?: { start: string; end: string } | null
 }
 
 export function underlagFigures(payload: Payload | null | undefined): UnderlagFigures {
@@ -87,5 +99,53 @@ export function underlagFigures(payload: Payload | null | undefined): UnderlagFi
     vat: amount('vat'),
     date: typeof date === 'string' && ISO_DATE_RE.test(date) ? date : null,
     currency: typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : null,
+  }
+}
+
+function readingValue<K extends ReadingFieldName>(reading: DocumentReading, field: K): ReadingValues[K] | null {
+  return (reading.fields[field]?.value ?? null) as ReadingValues[K] | null
+}
+
+/**
+ * The figures of the document's one reading (lib/documents/reading): the
+ * amount due, the VAT of its breakdown, the issue date, the currency, and the
+ * days a payment of it may fall on, the window match on arrival pairs it with
+ * a bank row by (a receipt: five days before its date to ten after; an
+ * invoice: its date to its due date, with their margins).
+ */
+export function readingFigures(reading: DocumentReading): UnderlagFigures {
+  const total = readingValue(reading, 'amount_due_for_payment')
+  const breakdown = readingValue(reading, 'vat_breakdown')
+  const taxes = Array.isArray(breakdown)
+    ? breakdown.map((row) => row?.vat_category_tax_amount).filter((tax): tax is number => typeof tax === 'number' && Number.isFinite(tax))
+    : []
+  const issued = readingValue(reading, 'invoice_issue_date')
+  const date = typeof issued === 'string' && ISO_DATE_RE.test(issued.slice(0, 10)) ? issued.slice(0, 10) : null
+  const currency = readingValue(reading, 'invoice_currency_code')
+  // Anchored on the issue date: without one there is no date to check.
+  const facts = date ? bankMatchFacts(reading, null, date) : null
+  const window = facts ? paymentWindow(facts) : null
+  return {
+    total: typeof total === 'number' && Number.isFinite(total) ? total : null,
+    vat: taxes.length > 0 ? sumOre(taxes) : null,
+    date,
+    currency: typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : null,
+    paymentWindow: window ? { start: window.start, end: window.end } : null,
+  }
+}
+
+/**
+ * The figures the checks compare: each from the reading when it has one (the
+ * resolved value wins where the two disagree), else from the stored record.
+ * The payment window is the reading's alone.
+ */
+export function checkFigures(reading: UnderlagFigures | null | undefined, record: UnderlagFigures): UnderlagFigures {
+  if (!reading) return record
+  return {
+    total: reading.total ?? record.total,
+    vat: reading.vat ?? record.vat,
+    date: reading.date ?? record.date,
+    currency: reading.currency ?? record.currency,
+    paymentWindow: reading.paymentWindow ?? null,
   }
 }

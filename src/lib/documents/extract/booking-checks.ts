@@ -13,7 +13,11 @@ import { valuesAgree } from './fields'
  *   total  the voucher's sum (its debits) against the document's total;
  *   vat    the VAT the lines book (26xx, net of both sides, so a reverse
  *          charge pair nets to nothing) against the document's VAT;
- *   date   the voucher's date against the document's date.
+ *   date   the voucher's date against the document's date. On a bank row
+ *          the voucher is dated the day the money moved, so it passes when
+ *          that day falls in the days a payment of the document may fall on
+ *          (a card purchase settles days after the receipt); without that
+ *          window, and on a voucher of its own, the dates must be the same.
  *
  * A check appears only when both sides have a value: no record, no figure on
  * it, or no lines yet, and it is left out. Amounts are compared only for a
@@ -34,6 +38,8 @@ export interface DraftVoucher {
   /** ISO date; null or empty when none is set yet. */
   date: string | null
   lines: ReadonlyArray<{ account_number: string; debit_amount?: LineAmount; credit_amount?: LineAmount }>
+  /** The voucher books a bank row and carries its date. */
+  bankRow?: boolean
 }
 
 export function bookingChecks(draft: DraftVoucher, figures: UnderlagFigures): BookingCheck[] {
@@ -59,7 +65,9 @@ export function bookingChecks(draft: DraftVoucher, figures: UnderlagFigures): Bo
   }
 
   if (figures.date && draft.date) {
-    checks.push({ id: 'date', ok: figures.date === draft.date, underlag: figures.date })
+    const window = draft.bankRow ? figures.paymentWindow : null
+    const ok = window ? draft.date >= window.start && draft.date <= window.end : figures.date === draft.date
+    checks.push({ id: 'date', ok, underlag: figures.date })
   }
 
   return checks

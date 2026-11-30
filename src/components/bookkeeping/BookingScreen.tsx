@@ -17,7 +17,7 @@ import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import { BookingChecksLine, useFigurePointing } from '@/components/bookkeeping/BookingFigures'
-import { useDocumentRecord } from '@/components/bookkeeping/use-document-record'
+import { useDocumentReadingFigures, useDocumentRecord } from '@/components/bookkeeping/use-document-record'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
@@ -27,7 +27,7 @@ import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
-import { figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
+import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
 import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
 import { bookingWalk, toBookAmountLabel, toBookFilterOfBack, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
@@ -485,10 +485,11 @@ function TransactionBooking({
   const shownDocumentId = viewer.documentId
   const hasDocument = shownDocumentId != null
 
-  // The underlag's stored record: where a figure pointed at stands on it, and
-  // the checks over Bokför.
+  // Where a figure pointed at stands on the underlag (its stored record), and
+  // the checks over Bokför (its reading, the record filling what it lacks).
   const record = useDocumentRecord(shownDocumentId)
-  const figures = useMemo(() => underlagFigures(record), [record])
+  const reading = useDocumentReadingFigures(shownDocumentId)
+  const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
   const pointing = useFigurePointing()
 
   return (
@@ -641,7 +642,9 @@ function TransactionBooking({
                     currency: transaction.currency ?? 'SEK',
                   }}
                   onDuplicateMatched={(journalEntryId) => void handleBooked(journalEntryId)}
-                  beforeActions={(draft) => <BookingChecksLine checks={bookingChecks(draft, figures)} />}
+                  // The verifikat is dated the day the money moved: the date
+                  // passes inside the days the underlag may be paid on.
+                  beforeActions={(draft) => <BookingChecksLine checks={bookingChecks({ ...draft, bankRow: true }, figures)} />}
                 />
               )}
               {nextUp && (
@@ -677,7 +680,8 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
   const shown = uploadedFiles.find((f) => f.status === 'uploaded' && f.id)
   const record = useDocumentRecord(shown?.id ?? null)
-  const figures = useMemo(() => underlagFigures(record), [record])
+  const reading = useDocumentReadingFigures(shown?.id ?? null)
+  const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
   const pointing = useFigurePointing()
 
   return (

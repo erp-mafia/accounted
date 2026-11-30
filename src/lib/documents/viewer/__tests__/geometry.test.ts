@@ -4,6 +4,8 @@ import {
   MAX_CANVAS_PIXEL_RATIO,
   canvasPixelRatio,
   drawScale,
+  pageTops,
+  pagesNear,
   regionOnTurnedPage,
   turnedSize,
 } from '../geometry'
@@ -105,5 +107,30 @@ describe('regionOnTurnedPage', () => {
   it('has no region for a page without size or a box outside it', () => {
     expect(regionOnTurnedPage(box, { width: 0, height: 842 }, 0)).toBeNull()
     expect(regionOnTurnedPage({ x0: 700, y0: 900, x1: 800, y1: 950 }, A4, 0)).toBeNull()
+  })
+})
+
+describe('pageTops', () => {
+  it('stacks the pages with the gap between them', () => {
+    expect(pageTops([800, 800, 400], 12)).toEqual([0, 812, 1624])
+    expect(pageTops([], 12)).toEqual([])
+  })
+})
+
+describe('pagesNear', () => {
+  // Thirty pages of 800 with a gap of 12: a bank statement.
+  const heights = Array.from({ length: 30 }, () => 800)
+  const tops = pageTops(heights, 12)
+
+  it('draws the first pages only when the view is at the top', () => {
+    expect(pagesNear(tops, heights, 0, 600, 800)).toEqual([0, 1])
+  })
+
+  it('draws the page in view and about one page on either side', () => {
+    expect(pagesNear(tops, heights, tops[15], 600, 800)).toEqual([14, 15, 16])
+  })
+
+  it('always has the page the view starts on', () => {
+    expect(pagesNear(tops, heights, 0, 0, 0)).toEqual([0])
   })
 })
