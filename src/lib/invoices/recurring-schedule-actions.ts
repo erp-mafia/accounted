@@ -473,16 +473,19 @@ export async function updateRecurringSchedule(
   // A schedule that sends by itself needs the email of the customer it bills;
   // a new customer must be this company's whatever auto_send says.
   const effectiveAutoSend = fieldChanges.auto_send ?? current.auto_send
+  // The name of the customer a change moves the schedule to, for the preview.
+  let targetCustomerName: string | null | undefined
   if (fieldChanges.customer_id !== undefined) {
     const { data: target, error: targetError } = await supabase
       .from('customers')
-      .select('id, email')
+      .select('id, email, name')
       .eq('id', fieldChanges.customer_id)
       .eq('company_id', companyId)
       .maybeSingle()
     if (targetError) return failed(targetError)
     if (!target) return CUSTOMER_NOT_FOUND
     if (effectiveAutoSend && !(target as { email?: string | null }).email) return NO_EMAIL('auto_send')
+    targetCustomerName = (target as { name?: string | null }).name ?? null
   } else if (fieldChanges.auto_send === true && !current.customer?.email) {
     return NO_EMAIL('auto_send')
   }
@@ -572,6 +575,7 @@ export async function updateRecurringSchedule(
         proposed: {
           ...currentPreview,
           ...fieldChanges,
+          ...(targetCustomerName !== undefined ? { customer_name: targetCustomerName } : {}),
           ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date } : {}),
           ...(items ? { items } : {}),
         },

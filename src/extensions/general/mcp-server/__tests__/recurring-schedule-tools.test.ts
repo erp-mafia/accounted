@@ -309,6 +309,18 @@ describe('gnubok_update_recurring_schedule: validation and staging', () => {
     expect(mock.findCalls('customers', 'eq')).toContainEqual(['company_id', 'company-1'])
   })
 
+  it('previews a move to another customer with that customer\'s name', async () => {
+    const otherId = '44444444-4444-4444-8444-444444444444'
+    const mock = db({
+      recurring_invoice_schedules: { data: currentSchedule() },
+      customers: { data: { id: otherId, name: 'Other Customer AB', email: 'other@example.test' } },
+    })
+    const result = await run(updateTool(), { schedule_id: SCHEDULE_ID, customer_id: otherId, dry_run: true }, mock)
+    const preview = result.preview as { current: Record<string, unknown>; proposed: Record<string, unknown> }
+    expect(preview.current).toMatchObject({ customer_id: CUSTOMER_ID, customer_name: 'Test Customer AB' })
+    expect(preview.proposed).toMatchObject({ customer_id: otherId, customer_name: 'Other Customer AB' })
+  })
+
   it('refuses period placeholders without a period_start in effect at staging, as the approval would', async () => {
     const mock = db({ recurring_invoice_schedules: { data: currentSchedule() } })
     await expect(run(updateTool(), { schedule_id: SCHEDULE_ID, notes: 'Avser {periodstart} till {periodslut}' }, mock)).rejects.toMatchObject({
