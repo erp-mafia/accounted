@@ -17,6 +17,10 @@
  * (also when its 1686 lines net to exactly the payout), and a manual voucher
  * that names one Stripe row but books more on 1686. A payout booked from its
  * 1930 row as the transfer off 1686 does not.
+ *
+ * The booking guard's covering check (detectCoveringVoucher) reads the same
+ * rule: that payout holds on 1686 only its own other end, never a fee row of
+ * the period.
  */
 import { describe, expect, it } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -24,6 +28,7 @@ import { insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCom
 import { getPool } from '@/tests/pg/setup'
 import { createPgRest } from './postgrest-over-pg'
 import { coveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
+import { detectBookingDuplicate, detectCoveringVoucher } from '@/lib/transactions/booking-duplicate-detection'
 
 /** supabase-js resolves a WebSocket constructor eagerly; nothing here subscribes. */
 class UnusedRealtimeTransport {
@@ -270,5 +275,29 @@ describe('ledger coverage: the feed\'s own samlingsverifikat', () => {
         transaction_ids: [early.id],
       },
     ])
+  })
+})
+
+describe('booking guard: a payout booked from its 1930 row', () => {
+  it('does not refuse a Stripe fee row of the period, and still names the payout row on 1686', async () => {
+    const books = await stripeBooks()
+    const { client, unsupported } = ownerClient(books.userId)
+
+    // The payout booked from its bank row; its 1686 row is not linked yet.
+    const bankRow = await insertTransaction({ ...books, amount: 800, date: '2026-06-08' })
+    const payoutEntry = await bulkBookNew(client, books.companyId, [bankRow], [line('1930', 800, 0), line('1686', 0, 800)])
+
+    const fee = await feedRow(books, -3.75, '2026-06-07')
+    const feeTarget = { ...fee, amount: -3.75, currency: 'SEK', cash_account_id: books.stripe }
+    expect(await detectBookingDuplicate(client, books.companyId, feeTarget)).toBeNull()
+
+    // The transfer's other end on 1686 is still held by the payout verifikat.
+    const payoutRow = await feedRow(books, -800, '2026-06-05')
+    const payoutTarget = { ...payoutRow, amount: -800, currency: 'SEK', cash_account_id: books.stripe }
+    expect(await detectCoveringVoucher(client, books.companyId, payoutTarget)).toMatchObject({
+      journal_entry_id: payoutEntry,
+      covering: { booked: 800, held: 0, unlinked: 800 },
+    })
+    expect(unsupported).toEqual([])
   })
 })
