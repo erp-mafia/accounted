@@ -5,6 +5,7 @@ import { addDays, todayIso } from '@/lib/arkiv/agreements/dates'
 import { listAgreements, listObligations } from '@/lib/commitments/agreements'
 import { listSecurities } from '@/lib/commitments/securities'
 import { listGroupLinks } from '@/lib/commitments/group-links'
+import { isArkivBrainEnabled } from '@/lib/arkiv/flag'
 import type { OperationOutcome } from '@/lib/operations/types'
 
 /** A read's data; reads never answer a dry run, and failures are answered before this. */
@@ -18,7 +19,9 @@ function dataOf<T>(outcome: OperationOutcome<T>): T {
  * the active company: the agreements with their next payment and dates, the
  * payments due in the next 90 days and the ones missed lately, ställda
  * säkerheter and eventualförpliktelser with today's note texts, and the
- * group structure. 404 COMMITMENTS_UNAVAILABLE outside the Bolaget rollout.
+ * group structure. agreement_records says whether a derived agreement opens
+ * its record in the archive (the brain's rollout). 404
+ * COMMITMENTS_UNAVAILABLE outside the Bolaget rollout.
  */
 export const GET = withRouteContext('commitments.overview', async (_request, { supabase, companyId, user, log, requestId }) => {
   const ctx = { supabase, companyId, userId: user.id }
@@ -46,6 +49,7 @@ export const GET = withRouteContext('commitments.overview', async (_request, { s
       note_texts: s.note_texts,
       group_links: g.group_links,
       group_structure_applies: g.applies,
+      agreement_records: isArkivBrainEnabled(companyId),
     },
   })
 })
