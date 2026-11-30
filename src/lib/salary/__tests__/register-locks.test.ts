@@ -1297,4 +1297,36 @@ describe('planRegisterUpsert: several runs in one month', () => {
     const result = await upsert(['2026-11-10'])
     expect(result).toMatchObject({ ok: false, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { salary_run_id: 'run-hourly' } })
   })
+
+  describe('a day between two windows', () => {
+    // October paid two groups in two booked runs, both reading September; the
+    // employee is on the second. November, booked, reads November.
+    const OCTOBER_HOURLY = { ...BOOKED_OCTOBER_READS_SEPTEMBER, id: 'run-oct-hourly' }
+    const OCTOBER_MONTHLY = { ...BOOKED_OCTOBER_READS_SEPTEMBER, id: 'run-oct-monthly' }
+    const BOOKED_NOVEMBER = { ...DRAFT_NOVEMBER, status: 'booked' }
+
+    it("is a late day of the employee's own October run, never of the other group's", async () => {
+      mock.enqueue({ data: [OCTOBER_HOURLY, OCTOBER_MONTHLY, BOOKED_NOVEMBER, DRAFT_DECEMBER] })
+      mock.enqueue({ data: [{ salary_run_id: 'run-oct-monthly' }, { salary_run_id: 'run-dec' }] })
+      mock.enqueue({ data: [] })
+      mock.enqueue(payslips(['run-dec'], ['run-oct-monthly']))
+      const carried = await upsert(['2026-10-19'], { absenceType: 'vab', carriedToRunId: 'run-dec' })
+      expect(carriedTo(carried)).toEqual({ '2026-10-19': 'run-dec' })
+    })
+
+    it("resolves to the last version of the employee's chain, refused when that correction left the employee off", async () => {
+      const CORRECTED_MONTHLY = { ...OCTOBER_MONTHLY, status: 'corrected' }
+      const MONTHLY_CORRECTION = { ...OCTOBER_MONTHLY, id: 'run-oct-monthly-c1', corrects_run_id: 'run-oct-monthly' }
+      mock.enqueue({ data: [OCTOBER_HOURLY, CORRECTED_MONTHLY, MONTHLY_CORRECTION, BOOKED_NOVEMBER, DRAFT_DECEMBER] })
+      mock.enqueue({ data: [{ salary_run_id: 'run-oct-monthly' }, { salary_run_id: 'run-dec' }] })
+      mock.enqueue({ data: [] })
+      mock.enqueue(payslips(['run-dec'], ['run-oct-monthly']))
+      const carried = await upsert(['2026-10-19'], { absenceType: 'vab', carriedToRunId: 'run-dec' })
+      expect(carried).toMatchObject({
+        ok: false,
+        code: 'SALARY_REGISTER_LATE_DAY_REFUSED',
+        details: { reason: 'not_paid_then', period_salary_run: { salary_run_id: 'run-oct-monthly-c1' } },
+      })
+    })
+  })
 })

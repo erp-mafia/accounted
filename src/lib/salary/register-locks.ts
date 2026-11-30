@@ -480,6 +480,19 @@ function correctedWindowRuns(runs: CompanyRun[], date: string): CompanyRun[] {
   })
 }
 
+/** The first version of a run's correction chain: the run every correction in it goes back to. */
+function chainRootId(runs: CompanyRun[], run: CompanyRun): string {
+  const seen = new Set<string>([run.id])
+  let rootId = run.id
+  let parentId = run.corrects_run_id
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId)
+    rootId = parentId
+    parentId = runs.find((r) => r.id === parentId)?.corrects_run_id ?? null
+  }
+  return rootId
+}
+
 /** How many runs a run corrects, through its chain: the later version is the deeper one. */
 function chainDepth(runs: CompanyRun[], run: CompanyRun): number {
   const seen = new Set<string>([run.id])
@@ -534,14 +547,28 @@ function newDayWindowRun(
  * own window does not end before the day (history from before a company's
  * first window). `versions`: every settled run of the pay month, the run
  * included, whose payslips say what the employee was paid.
+ *
+ * `employeeRuns` (several runs in one month, extra-runs.ts): the runs with the
+ * employee on them. The runs of one pay month pay separate groups, so the
+ * employee's own run decides, with the versions of its correction chain: its
+ * last version, also when that correction left the employee off. Without a
+ * run of the month that has the employee, every run of the month, as before.
  */
-function gapPeriodRun(runs: CompanyRun[], date: string): { run: CompanyRun; versions: CompanyRun[] } | null {
+function gapPeriodRun(
+  runs: CompanyRun[],
+  date: string,
+  employeeRuns?: ReadonlySet<string>,
+): { run: CompanyRun; versions: CompanyRun[] } | null {
   const settled = runs.filter((run) => runIsSettled(run))
   if (!settled.some((run) => !run.corrects_run_id && windowOf(run).start > date)) return null
   const year = Number(date.slice(0, 4))
   const month = Number(date.slice(5, 7))
-  const paid = settled.filter((run) => run.period_year === year && run.period_month === month)
-  if (paid.length === 0) return null
+  const monthRuns = settled.filter((run) => run.period_year === year && run.period_month === month)
+  if (monthRuns.length === 0) return null
+  const ownChains = new Set(
+    monthRuns.filter((run) => employeeRuns?.has(run.id)).map((run) => chainRootId(runs, run)),
+  )
+  const paid = ownChains.size > 0 ? monthRuns.filter((run) => ownChains.has(chainRootId(runs, run))) : monthRuns
   const periodRun = paid.reduce((latest, run) => (chainDepth(runs, run) > chainDepth(runs, latest) ? run : latest))
   if (windowOf(periodRun).end >= date) return null
   const holds = (run: CompanyRun) => {
@@ -900,7 +927,8 @@ export async function planRegisterUpsert(
       }
       // A day registered between the windows before the run after them
       // settled is read by no run: naming a later run carries it there.
-      const gap = !row.carried_to_run_id && args.kind === 'absence' && args.carriedToRunId ? gapPeriodRun(runs, date) : null
+      const gap =
+        !row.carried_to_run_id && args.kind === 'absence' && args.carriedToRunId ? gapPeriodRun(runs, date, employeeRuns) : null
       if (gap) {
         gapDays.set(date, { ...gap, existing: true })
         continue
@@ -912,7 +940,7 @@ export async function planRegisterUpsert(
     }
     const run = newDayWindowRun(runs, date, paidByCorrected, employeeRuns)
     if (!run) {
-      const gap = args.kind === 'absence' ? gapPeriodRun(runs, date) : null
+      const gap = args.kind === 'absence' ? gapPeriodRun(runs, date, employeeRuns) : null
       if (gap) gapDays.set(date, { ...gap, existing: false })
       else plan.carriedTo.set(date, null)
       continue
