@@ -101,6 +101,14 @@ export interface BehandlingshistorikReport {
   category_filter?: BehandlingshistorikCategory[] | null
 }
 
+/**
+ * The Bokföringssätt of a verifikat an SIE import or a provider migration
+ * wrote (commit_method 'migration'). Its event carries it as the detail line
+ * "Bokföringssätt: Importerad (SIE)", which is how the report view tells an
+ * imported verifikat from one booked here.
+ */
+export const IMPORTED_VOUCHER_COMMIT_METHOD = 'Importerad (SIE)'
+
 /** Swedish category labels for exports and the statutory document. */
 export const BEHANDLINGSHISTORIK_CATEGORY_LABELS: Record<BehandlingshistorikCategory, string> = {
   verifikation: 'Verifikationer',

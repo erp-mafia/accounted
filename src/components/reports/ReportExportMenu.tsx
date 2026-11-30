@@ -37,6 +37,13 @@ export interface ReportExportItem {
 export const REPORT_TOOLBAR_SLOT_ID = 'report-toolbar-end'
 
 /**
+ * The end of the focused report page's picker row (the period, the dimension,
+ * the budget). A report's own quick filters and its search move in there, so
+ * they share the row with the period instead of starting a row of their own.
+ */
+export const REPORT_FILTER_SLOT_ID = 'report-filter-end'
+
+/**
  * The single "Exportera" affordance for a report. Replaces the scattered
  * per-format download buttons that used to float inside report card bodies.
  * `children` lets a report append a sibling action (e.g. the VAT review agent).

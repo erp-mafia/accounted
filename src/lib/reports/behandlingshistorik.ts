@@ -69,6 +69,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   BEHANDLINGSHISTORIK_CATEGORIES,
   BEHANDLINGSHISTORIK_CATEGORY_LABELS,
+  IMPORTED_VOUCHER_COMMIT_METHOD,
   type BehandlingshistorikActorType,
   type BehandlingshistorikCategory,
   type BehandlingshistorikEvent,
@@ -403,7 +404,7 @@ const COMMIT_METHOD_LABELS: Record<string, string> = {
   api_key: 'Via API-nyckel',
   agent_relay: 'Godkänd via assistenten',
   // An SIE import or provider migration (write_sie_job_entries, 20261015235000).
-  migration: 'Importerad (SIE)',
+  migration: IMPORTED_VOUCHER_COMMIT_METHOD,
 }
 
 const JOURNAL_ENTRY_FIELDS: Record<string, string> = {
