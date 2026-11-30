@@ -961,11 +961,15 @@ async function postedCorrectionsOf(supabase: SupabaseClient, companyId: string, 
 }
 
 /**
- * Cancel a dividend. A decided one is withdrawn. A booked or paid one from
- * the register is undone the one way the law allows (BFL 5 kap. 5 §): the
- * payout verifikat, if any, and the decision verifikat are reversed by
- * storno through the engine, and the stornos are recorded on the row as it
- * moves to cancelled (the guard allows exactly that write). A dividend
+ * Cancel a dividend. A decided one is withdrawn. A booked one from the
+ * register is undone the one way the law allows (BFL 5 kap. 5 §): the
+ * decision verifikat is reversed by storno through the engine, and the
+ * storno is recorded on the row as it moves to cancelled (the guard allows
+ * exactly that write). A paid one is refused while its payout verifikat
+ * stands: the money has left the company, so the owners repay it (ABL 17
+ * kap. 6 §) as a booking of its own, and KU31 reports what was paid. A
+ * payout recorded by mistake is reversed under Verifikationer first; the
+ * cancel then takes that storno and reverses the decision. A dividend
  * recorded from the ledger ("who received") posted nothing of its own: its
  * record is withdrawn and the verifikat stay as booked.
  *
@@ -1014,6 +1018,14 @@ export async function cancelDividend(ctx: OperationContext, input: CancelDividen
   for (const target of targets) {
     const state = states.get(target.entryId)
     if (!state || (state.status !== 'posted' && state.status !== 'reversed')) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID', details: { journal_entry_id: target.entryId } }
+    if (target.role === 'payout' && state.status === 'posted') {
+      return {
+        ok: false,
+        code: 'DIVIDEND_PAID_NOT_CANCELLABLE',
+        details: { journal_entry_id: target.entryId },
+        messageSv: `Utdelningen är utbetald (${formatVoucher(state)}) och avbryts inte här. Ska ägarna betala tillbaka pengarna bokförs det som en återbetalning (17 kap. 6 § ABL), och KU31 redovisar det som betalades ut. Registrerades utbetalningen av misstag, återför verifikat ${formatVoucher(state)} under Verifikationer först, så kan utdelningen avbrytas.`,
+      }
+    }
     if (state.status === 'reversed') {
       const corrections = await postedCorrectionsOf(ctx.supabase, ctx.companyId, target.entryId)
       if (corrections.length > 0) {

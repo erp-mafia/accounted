@@ -481,24 +481,19 @@ describe('cancelDividend', () => {
     expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
   })
 
-  it('reverses a paid dividend\'s payout and decision, and previews both without writing', async () => {
+  it('refuses a paid dividend while its payout verifikat stands: the money has left the company', async () => {
     mock.setTable('dividends', dividendsTable(decidedRow({ status: 'paid', decision_entry_id: 'je-0', payout_entry_id: 'je-1', paid_on: '2026-05-15', source_account: '2098' })))
     entries([posted('je-0', 7, '2026-05-01'), posted('je-1', 9, '2026-05-15')])
-    const preview = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })
-    expect(preview.ok && preview.dryRun && preview.preview.reversals).toEqual([
-      { role: 'payout', journal_entry_id: 'je-1', voucher: 'A9', entry_date: '2026-05-15', already_reversed: false },
-      { role: 'decision', journal_entry_id: 'je-0', voucher: 'A7', entry_date: '2026-05-01', already_reversed: false },
-    ])
+    for (const dryRun of [true, false]) {
+      const outcome = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun })
+      expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_PAID_NOT_CANCELLABLE', details: { journal_entry_id: 'je-1' } })
+      expect(!outcome.ok && outcome.messageSv).toContain('A9')
+    }
     expect(postingPort.reverseJournalEntry).not.toHaveBeenCalled()
     expect(mock.payloads('dividends', 'update')).toEqual([])
-
-    vi.mocked(postingPort.reverseJournalEntry).mockImplementation(async ({ entryId }) => ({ id: `storno-${entryId}` }) as never)
-    const outcome = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
-    expect(outcome).toMatchObject({ ok: true, data: { decision_reversal_entry_id: 'storno-je-0', payout_reversal_entry_id: 'storno-je-1' } })
-    expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls.map((c) => c[0].entryId)).toEqual(['je-1', 'je-0'])
   })
 
-  it('resumes: a verifikat an earlier attempt reversed is taken with its storno', async () => {
+  it('cancels a paid dividend whose mistaken payout was reversed first: the decision is reversed and the payout storno recorded', async () => {
     mock.setTable('dividends', dividendsTable(decidedRow({ status: 'paid', decision_entry_id: 'je-0', payout_entry_id: 'je-1', paid_on: '2026-05-15', source_account: '2098' })))
     entries([posted('je-0', 7, '2026-05-01'), { ...posted('je-1', 9, '2026-05-15'), status: 'reversed', reversed_by_id: 'je-s1' }])
     vi.mocked(postingPort.reverseJournalEntry).mockResolvedValue({ id: 'je-s0' } as never)

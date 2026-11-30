@@ -13795,6 +13795,12 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The dividend reaches a shareholder resident abroad and carries kupongskatt, 30 percent the company withholds at the payout (kupongskattelagen 5 and 14 §§). Accounted does not handle kupongskatt yet, so the dividend cannot be booked here.',
     thrown_message_sv: true,
   },
+  DIVIDEND_PAID_NOT_CANCELLABLE: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen är utbetald och avbryts inte här. Ska ägarna betala tillbaka pengarna bokförs det som en återbetalning (17 kap. 6 § ABL). Registrerades utbetalningen av misstag, återför utbetalningens verifikat under Verifikationer först.',
+    message_en: 'The dividend has been paid out and is not cancelled here. If the owners pay the money back, book it as a repayment (ABL 17:6). If the payout was recorded by mistake, reverse its voucher under Verifikationer first.',
+    thrown_message_sv: true,
+  },
   DIVIDEND_CANCEL_CORRECTED: {
     httpStatus: 409,
     message_sv: 'Ett av utdelningens verifikat har rättats. Återför rättelsen under Verifikationer först, så kan utdelningen avbrytas.',

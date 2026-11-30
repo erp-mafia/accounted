@@ -431,10 +431,10 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/dividends/{id}/cancel`
 
-**Cancel a dividend: withdraw a decided one, or undo a booked or paid one by storno of its decision and payout verifikat.**
+**Cancel a dividend: withdraw a decided one, or undo a booked one by storno of its decision verifikat. A paid one is refused while its payout stands.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-A decided dividend is withdrawn. A booked or paid one is undone the one way the law allows (BFL 5 kap. 5 §): its payout verifikat, if any, and its decision verifikat are reversed by storno through the engine, on their own dates, and the stornos are recorded as the dividend moves to cancelled. A dividend recorded from the ledger ("who received") posted nothing of its own: its record is withdrawn and the verifikat stay. A cancelled dividend leaves KU31, the K10 underlag and the fritt eget kapital check. Dry-runnable: the preview names the verifikat to reverse.
+A decided dividend is withdrawn. A booked one is undone the one way the law allows (BFL 5 kap. 5 §): its decision verifikat is reversed by storno through the engine, on its own date, and the storno is recorded as the dividend moves to cancelled. A paid one is refused while its payout verifikat stands (the owners repay a paid dividend under ABL 17:6, booked on its own); when the payout was recorded by mistake and its verifikat is reversed first, the cancel takes that storno and reverses the decision. A dividend recorded from the ledger ("who received") posted nothing of its own: its record is withdrawn and the verifikat stay. A cancelled dividend leaves KU31, the K10 underlag and the fritt eget kapital check. Dry-runnable: the preview names the verifikat to reverse.
 
 **Use when:** A dividend was recorded or booked by mistake, or the stämma decision fell away.
 **Do not use for:** Changing the amount of a dividend: cancel it and record the decision again.
@@ -442,6 +442,7 @@ A decided dividend is withdrawn. A booked or paid one is undone the one way the 
 **Pitfalls:**
 - A locked or closed period refuses the storno; the verifikat date decides the period.
 - DIVIDEND_CANCEL_CORRECTED: a verifikat was corrected by a rättelse; reverse the rättelse first.
+- DIVIDEND_PAID_NOT_CANCELLABLE: the payout verifikat stands; a paid dividend is repaid (ABL 17:6), or the mistaken payout verifikat is reversed first.
 - Calling again after a failure resumes: a verifikat already reversed is taken with its storno.
 
 | Parameter | In | Type | Required | Notes |
