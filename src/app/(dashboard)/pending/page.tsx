@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useCallback, useRef, type ComponentProps, type ComponentType } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
@@ -136,14 +136,13 @@ import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batch-dialog'
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
 import {
-  appendWalkDecision,
-  matchedRuleId,
-  parseWalkDecisions,
-  walkDecisionOf,
-  walkStreak,
-  type WalkDecision,
-} from '@/lib/pending-operations/walk-streak'
+  readWalkDecisions,
+  serverWalkDecisions,
+  storeWalkDecision,
+  subscribeWalkDecisions,
+} from '@/components/pending-operations/walk-decisions-store'
 import DuplicateBookingDialog from '@/components/transactions/DuplicateBookingDialog'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 
@@ -308,8 +307,6 @@ const BULK_SUMMARY_KEYS: ReadonlyArray<[BulkCommitItemStatus, string]> = [
 const SORT_ORDER_STORAGE_KEY = 'pending.sortOrder'
 const APPROVAL_RESULTS_STORAGE_KEY = 'pending.approvalResults'
 const SHOW_PROPOSAL_EVENT = 'pending:show-proposal'
-const WALK_DECISIONS_STORAGE_KEY = 'pending.walkDecisions'
-const WALK_DECISION_EVENT = 'pending:walk-decision'
 // Operations per page of a status stream, and the most the list API returns
 // per request (PendingOperationsQuerySchema).
 const LIST_PAGE_SIZE = 50
@@ -680,38 +677,18 @@ export default function PendingOperationsPage() {
   const { settings: companySettings } = useCompanySettings()
   const companyId = useCompanyOptional()?.company?.id ?? null
   const invoiceDraftsCtaUseful = companySettings ? booksInvoicesOnIssue(companySettings) : false
-  // What the person approved and rejected, newest last, kept for the tab and
-  // the company: the walk's streak reads it (lib/pending-operations/
-  // walk-streak.ts). Written to the tab's storage and announced by an event,
-  // so the mount that is up when an approval answers reads it, whichever
-  // mount sent the approval.
-  const walkDecisionsKey = companyId ? `${WALK_DECISIONS_STORAGE_KEY}.${companyId}` : null
-  const [walkDecisions, setWalkDecisions] = useState<readonly WalkDecision[]>([])
-  useEffect(() => {
-    if (!walkDecisionsKey) return
-    const read = () => {
-      try {
-        setWalkDecisions(parseWalkDecisions(window.sessionStorage.getItem(walkDecisionsKey)))
-      } catch {
-        // Storage blocked: the record lives for this mount only.
-      }
-    }
-    read()
-    window.addEventListener(WALK_DECISION_EVENT, read)
-    return () => window.removeEventListener(WALK_DECISION_EVENT, read)
-  }, [walkDecisionsKey])
+  // What the person approved and rejected, newest last, for this company:
+  // the walk's streak reads it (lib/pending-operations/walk-streak.ts). In
+  // memory for the tab only (walk-decisions-store.ts), shared by every mount.
+  const walkDecisions = useSyncExternalStore(
+    subscribeWalkDecisions,
+    () => readWalkDecisions(companyId),
+    serverWalkDecisions,
+  )
   function recordWalkDecision(op: PendingOperation, approved: boolean) {
     const decision = walkDecisionOf(op, approved)
-    if (!decision) return
-    setWalkDecisions((prev) => appendWalkDecision(prev, decision))
-    if (!walkDecisionsKey) return
-    try {
-      const kept = parseWalkDecisions(window.sessionStorage.getItem(walkDecisionsKey))
-      window.sessionStorage.setItem(walkDecisionsKey, JSON.stringify(appendWalkDecision(kept, decision)))
-      window.dispatchEvent(new Event(WALK_DECISION_EVENT))
-    } catch {
-      // Storage blocked: this mount keeps its own copy.
-    }
+    if (!decision || !companyId) return
+    storeWalkDecision(companyId, decision)
   }
   // The rule of a counterparty whose run is long enough to name it, by the
   // run's key (null when none matched), found once per counterparty.

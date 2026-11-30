@@ -14,7 +14,8 @@
  * counterparties in between do not break it.
  *
  * Pure: the page records a decision when the server has answered, keeps the
- * list in sessionStorage and reads the streak back here.
+ * list in memory for the tab (walk-decisions-store.ts) and reads the streak
+ * back here.
  */
 import type { PendingOperation } from '@/types'
 import { TRANSACTION_FALLBACK_DESCRIPTION } from '@/types'
@@ -128,27 +129,6 @@ export function appendWalkDecision(decisions: readonly WalkDecision[], decision:
   const next = decisions.filter((entry) => entry.id !== decision.id)
   next.push(decision)
   return next.length > WALK_DECISIONS_KEPT ? next.slice(next.length - WALK_DECISIONS_KEPT) : next
-}
-
-/** The record as kept for the browser tab. Anything that is not a list of decisions reads as none. */
-export function parseWalkDecisions(raw: string | null): WalkDecision[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const out: WalkDecision[] = []
-    for (const value of parsed) {
-      const entry = value as Partial<WalkDecision> | null
-      if (!entry || typeof entry !== 'object') continue
-      if (typeof entry.id !== 'string' || typeof entry.party !== 'string' || typeof entry.approved !== 'boolean') continue
-      if (entry.account !== null && typeof entry.account !== 'string') continue
-      out.push({ id: entry.id, party: entry.party, account: entry.account, approved: entry.approved })
-    }
-    return out.slice(-WALK_DECISIONS_KEPT)
-  } catch {
-    // Only a copy of decisions already made: text that is not JSON is none.
-    return []
-  }
 }
 
 /**

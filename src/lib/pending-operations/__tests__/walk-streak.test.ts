@@ -8,7 +8,6 @@ import {
   appendWalkDecision,
   approvalStreak,
   matchedRuleId,
-  parseWalkDecisions,
   walkDecisionOf,
   walkPartyOf,
   walkStreak,
@@ -175,32 +174,6 @@ describe('appendWalkDecision', () => {
     const list = [approved('1')]
     appendWalkDecision(list, approved('2'))
     expect(list).toHaveLength(1)
-  })
-})
-
-describe('parseWalkDecisions', () => {
-  it('reads back what was kept', () => {
-    const kept = [approved('1'), rejected('2', 'kiosken', null)]
-    expect(parseWalkDecisions(JSON.stringify(kept))).toEqual(kept)
-  })
-
-  it('reads nothing from nothing, from text that is not JSON, or from another shape', () => {
-    expect(parseWalkDecisions(null)).toEqual([])
-    expect(parseWalkDecisions('')).toEqual([])
-    expect(parseWalkDecisions('{not json')).toEqual([])
-    expect(parseWalkDecisions('{"a":1}')).toEqual([])
-  })
-
-  it('drops entries that are not decisions', () => {
-    const raw = JSON.stringify([
-      approved('1'),
-      null,
-      { id: '2', party: 'kiosken', account: 4010, approved: true },
-      { id: '3', party: 'kiosken', account: null },
-      { id: 4, party: 'kiosken', account: null, approved: true },
-      approved('5'),
-    ])
-    expect(parseWalkDecisions(raw).map((d) => d.id)).toEqual(['1', '5'])
   })
 })
 
