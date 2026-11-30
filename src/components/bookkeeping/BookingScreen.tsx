@@ -15,6 +15,9 @@ import useSWR from 'swr'
 import { BuildingLibraryIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, LightBulbIcon } from '@/components/icons'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
+import { BookingChecksLine, useFigurePointing } from '@/components/bookkeeping/BookingFigures'
+import { useDocumentReadingFigures, useDocumentRecord } from '@/components/bookkeeping/use-document-record'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
@@ -23,7 +26,9 @@ import { bankRowInitialLines } from '@/components/transactions/bank-row-lines'
 import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
+import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
 import { bookingWalk, toBookAmountLabel, toBookFilterOfBack, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { focusKeyAction, focusPosition, neighbour } from '@/lib/inkorg/focus'
@@ -261,10 +266,17 @@ function SectionLabel({ id, children }: { id?: string; children: React.ReactNode
  * above the kontering at 35vh: a multi-page PDF scrolls inside it, and a
  * taller box took most vertical swipes on a phone, so the form under it was
  * hard to reach.
+ *
+ * Pointing at a figure in the kontering (a row, the date, the sum, a check)
+ * marks where the underlag's record read it (BookingFigures.tsx), and the
+ * line over Bokför holds what is about to be booked against that record.
  */
 const VIEWER_CLASS = 'h-[35vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1'
 
-/** The two-column body: the underlag on the left, sticky on a wide screen while the kontering scrolls. */
+/**
+ * The two-column body: the underlag on the left, sticky on a wide screen while
+ * the kontering scrolls, the width between them the person's (DocumentSplit).
+ */
 function BookingColumns({
   underlag,
   kontering,
@@ -283,20 +295,23 @@ function BookingColumns({
   split?: boolean
 }) {
   const t = useTranslations('booking_screen')
+  const documentSplit = useDocumentSplit()
   return (
     <div
       ref={dropSurfaceRef}
-      className={split ? 'grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : 'grid grid-cols-1 gap-8'}
+      {...(split ? documentSplit.gridProps : {})}
+      className={split ? cn('grid grid-cols-1 gap-8', DOCUMENT_SPLIT_GRID.lg) : 'grid grid-cols-1 gap-8'}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => e.preventDefault()}
     >
       {split ? (
         <section
           aria-labelledby="booking-screen-underlag"
-          className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-16 lg:h-[calc(100dvh-11rem)] lg:self-start"
+          className="relative flex min-w-0 flex-col gap-3 lg:sticky lg:top-16 lg:h-[calc(100dvh-11rem)] lg:self-start"
         >
           <SectionLabel id="booking-screen-underlag">{t('underlag_label')}</SectionLabel>
           {underlag}
+          <DocumentSplitDivider split={documentSplit} from="lg" gap={8} />
         </section>
       ) : null}
       <section aria-labelledby="booking-screen-kontering" className="min-w-0 space-y-3">
@@ -470,18 +485,27 @@ function TransactionBooking({
   const shownDocumentId = viewer.documentId
   const hasDocument = shownDocumentId != null
 
+  // Where a figure pointed at stands on the underlag (its stored record), and
+  // the checks over Bokför (its reading, the record filling what it lacks).
+  const record = useDocumentRecord(shownDocumentId)
+  const reading = useDocumentReadingFigures(shownDocumentId)
+  const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
+  const pointing = useFigurePointing()
+
   return (
     <>
       <section aria-labelledby="booking-screen-betalning" className="space-y-2">
         <SectionLabel id="booking-screen-betalning">{t('payment_label')}</SectionLabel>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-control px-3 py-2 text-sm shadow-raised">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-control px-3 py-2 text-sm shadow-raised" {...pointing.handlers}>
           <BuildingLibraryIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium text-strong">{bankAccountName ?? bankAccount ?? t('bank_line_description')}</span>
-          <span className="date-figures text-muted-foreground">{formatDate(transaction.date)}</span>
+          <span className="date-figures text-muted-foreground" data-booking-figure="date">
+            {formatDate(transaction.date)}
+          </span>
           <span className="min-w-0 truncate text-muted-foreground" data-ph-mask="">
             {transaction.description}
           </span>
-          <span className="ml-auto tabular-nums text-strong" data-ph-mask="">
+          <span className="ml-auto tabular-nums text-strong" data-ph-mask="" data-booking-figure="total">
             {amountLabel}
           </span>
         </div>
@@ -534,6 +558,7 @@ function TransactionBooking({
                 mime={viewer.mime}
                 fileName={viewer.fileName}
                 className={VIEWER_CLASS}
+                highlight={figureRegion(record, pointing.figure)}
               />
               <HeldUnderlagRows
                 attachments={attachments}
@@ -548,7 +573,13 @@ function TransactionBooking({
           bankAccount !== null ? (
             // A press, key or focus here is the person's: a suggestion still
             // on its way is not filled in over it.
-            <div className="space-y-3" onPointerDownCapture={markStarted} onKeyDownCapture={markStarted} onFocusCapture={markStarted}>
+            <div
+              className="space-y-3"
+              onPointerDownCapture={markStarted}
+              onKeyDownCapture={markStarted}
+              onFocusCapture={markStarted}
+              {...pointing.handlers}
+            >
               {used ? (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <CheckIcon className="h-4 w-4 text-success" aria-hidden="true" />
@@ -611,6 +642,9 @@ function TransactionBooking({
                     currency: transaction.currency ?? 'SEK',
                   }}
                   onDuplicateMatched={(journalEntryId) => void handleBooked(journalEntryId)}
+                  // The verifikat is dated the day the money moved: the date
+                  // passes inside the days the underlag may be paid on.
+                  beforeActions={(draft) => <BookingChecksLine checks={bookingChecks({ ...draft, bankRow: true }, figures)} />}
                 />
               )}
               {nextUp && (
@@ -645,6 +679,10 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
   const dropSurfaceRef = useRef<HTMLDivElement>(null)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
   const shown = uploadedFiles.find((f) => f.status === 'uploaded' && f.id)
+  const record = useDocumentRecord(shown?.id ?? null)
+  const reading = useDocumentReadingFigures(shown?.id ?? null)
+  const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
+  const pointing = useFigurePointing()
 
   return (
     <>
@@ -663,17 +701,21 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
               mime={shown.file.type || null}
               fileName={shown.fileName}
               className={VIEWER_CLASS}
+              highlight={figureRegion(record, pointing.figure)}
             />
           ) : null
         }
         kontering={
-          <JournalEntryForm
-            bare
-            onPage
-            onEntryCreated={() => onDone()}
-            onUploadedFilesChange={setUploadedFiles}
-            uploadDropSurfaceRef={dropSurfaceRef}
-          />
+          <div {...pointing.handlers}>
+            <JournalEntryForm
+              bare
+              onPage
+              onEntryCreated={() => onDone()}
+              onUploadedFilesChange={setUploadedFiles}
+              uploadDropSurfaceRef={dropSurfaceRef}
+              beforeActions={(draft) => <BookingChecksLine checks={bookingChecks(draft, figures)} />}
+            />
+          </div>
         }
       />
     </>

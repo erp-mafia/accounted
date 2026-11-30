@@ -5921,7 +5921,15 @@
     "doc_pick_inbox": "Choose from the inbox",
     "doc_picked_remove": "Remove document",
     "doc_link_failed_title": "Receipt could not be attached",
-    "doc_link_failed_description": "{count} file(s) could not be linked to the journal entry. Try again from the voucher."
+    "doc_link_failed_description": "{count} file(s) could not be linked to the journal entry. Try again from the voucher.",
+    "checks_label": "Against the document",
+    "check_ok_hidden": "matches",
+    "check_total_ok": "Amount against the document",
+    "check_total_off": "Amount: document {amount}",
+    "check_vat_ok": "VAT",
+    "check_vat_off": "VAT: document {amount}",
+    "check_date_ok": "Date",
+    "check_date_off": "Date: document {date}"
   },
   "tx_booking_dialog": {
     "doc_label": "Receipt",
@@ -5941,7 +5949,16 @@
     "empty": "No document attached",
     "header_label": "Document",
     "open_in_new_tab": "Open in new tab",
-    "not_previewable": "Can't preview"
+    "not_previewable": "Can't preview",
+    "zoom_out": "Zoom out",
+    "zoom_in": "Zoom in",
+    "zoom_percent": "{percent}%",
+    "fit_width": "Fit to width",
+    "rotate": "Rotate",
+    "fullscreen": "Full screen",
+    "fullscreen_exit": "Exit full screen",
+    "own_window": "Own window, for a second screen",
+    "split_label": "Document width"
   },
   "tx_attach_dialog": {
     "title": "Match to document",

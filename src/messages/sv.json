@@ -5921,7 +5921,15 @@
     "doc_pick_inbox": "Välj från Inkorgen",
     "doc_picked_remove": "Ta bort underlag",
     "doc_link_failed_title": "Underlag kunde inte bifogas",
-    "doc_link_failed_description": "{count} fil(er) kunde inte länkas till verifikationen. Försök igen från verifikationen."
+    "doc_link_failed_description": "{count} fil(er) kunde inte länkas till verifikationen. Försök igen från verifikationen.",
+    "checks_label": "Mot underlaget",
+    "check_ok_hidden": "stämmer",
+    "check_total_ok": "Belopp mot underlaget",
+    "check_total_off": "Belopp: underlaget {amount}",
+    "check_vat_ok": "Moms",
+    "check_vat_off": "Moms: underlaget {amount}",
+    "check_date_ok": "Datum",
+    "check_date_off": "Datum: underlaget {date}"
   },
   "tx_booking_dialog": {
     "doc_label": "Underlag",
@@ -5941,7 +5949,16 @@
     "empty": "Inget underlag bifogat",
     "header_label": "Underlag",
     "open_in_new_tab": "Öppna i ny flik",
-    "not_previewable": "Kan inte förhandsvisas"
+    "not_previewable": "Kan inte förhandsvisas",
+    "zoom_out": "Zooma ut",
+    "zoom_in": "Zooma in",
+    "zoom_percent": "{percent} %",
+    "fit_width": "Anpassa till bredden",
+    "rotate": "Rotera",
+    "fullscreen": "Helskärm",
+    "fullscreen_exit": "Lämna helskärm",
+    "own_window": "Eget fönster, för en andra skärm",
+    "split_label": "Underlagets bredd"
   },
   "tx_attach_dialog": {
     "title": "Matcha mot underlag",
