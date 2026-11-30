@@ -1,5 +1,5 @@
 /**
- * pg-real tests for 20261130133000_corporate_decisions_board_appointment.sql:
+ * pg-real tests for 20261130160000_corporate_decisions_board_appointment.sql:
  * the decision kind CHECK takes val_ordforande_vd (the board's choice of
  * chair or VD, ABL 8:17 and 8:27), keeps every earlier kind, still refuses an
  * unknown one, and is validated.

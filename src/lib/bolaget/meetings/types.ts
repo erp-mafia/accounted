@@ -3,7 +3,7 @@
  * vocabulary. Pure data with no server imports: client components read the
  * enums for their pickers. Every enum mirrors a CHECK in
  * supabase/migrations/20261030010000_corporate_meetings.sql (the decision
- * kinds as widened in 20261130133000_corporate_decisions_board_appointment.sql).
+ * kinds as widened in 20261130160000_corporate_decisions_board_appointment.sql).
  */
 
 export const MEETING_KINDS = ['arsstamma', 'extra_stamma', 'styrelsemote', 'per_capsulam'] as const
