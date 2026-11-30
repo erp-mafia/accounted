@@ -173,3 +173,45 @@ describe('computeK10', () => {
     expect(r.dividend_service).toBe(10_000)
   })
 })
+
+/**
+ * Hand-worked cases for inkomstår 2026 against IL 57 kap. as amended by SFS
+ * 2025:1361 (10, 11, 11 a, 13, 16, 16 a, 17 §§): IBB 2025 80 600, IBB 2026
+ * 83 400, statslåneränta 30 November 2025 2,55 %. Cases B (makar), D (part
+ * of the year) and F (several companies) are above.
+ */
+describe('computeK10: hand-worked 2026 cases', () => {
+  it('A: one owner of every share, pay and a dividend within the gränsbelopp', () => {
+    // 322 400 + 50 % x (1 200 000 - 644 800) = 600 000; 25 000 < 100 000 gives no interest.
+    const r = computeK10(input({ payroll: 1_200_000, ownPay: 600_000, div: 500_000 }))
+    expect(r.basic_amount).toBe(322_400)
+    expect(r.wage_space).toBe(277_600)
+    expect(r.capital_interest).toBe(0)
+    expect(r.total_limit).toBe(600_000)
+    expect(r.dividend_within_limit).toBe(500_000)
+    expect(line(r, 'dividend_capital_taxable')).toBe(333_333.33)
+    expect(r.saved_space_carried_forward).toBe(100_000)
+  })
+
+  it('C: no pay, a high omkostnadsbelopp and sparat utrymme from 2025 carried without uplift', () => {
+    // (500 000 - 100 000) x 11,55 % = 46 200; 322 400 + 46 200 + 200 000 = 568 600.
+    const r = computeK10(input({ cost: 500_000, saved: 200_000 }))
+    expect(r.capital_interest).toBe(46_200)
+    expect(r.annual_limit).toBe(368_600)
+    expect(r.total_limit).toBe(568_600)
+    expect(r.saved_space_carried_forward).toBe(568_600)
+  })
+
+  it('H: a dividend above the gränsbelopp and the takbelopp of 90 IBB 2026', () => {
+    const r = computeK10(input({ payroll: 1_200_000, ownPay: 600_000, div: 9_000_000 }))
+    expect(r.dividend_within_limit).toBe(600_000)
+    expect(r.dividend_service).toBe(7_506_000)
+    expect(r.dividend_above_ceiling).toBe(894_000)
+  })
+
+  it('no own pay leaves no lönebaserat utrymme; the 50 times cap binds on a small own pay', () => {
+    expect(computeK10(input({ payroll: 5_000_000, ownPay: 0 })).wage_space).toBe(0)
+    // 50 % x (5 000 000 - 644 800) = 2 177 600, capped at 50 x 10 000.
+    expect(computeK10(input({ payroll: 5_000_000, ownPay: 10_000 })).wage_space).toBe(500_000)
+  })
+})
