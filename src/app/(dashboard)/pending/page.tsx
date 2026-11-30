@@ -2341,7 +2341,7 @@ export default function PendingOperationsPage() {
                           {detailFailure.message} {detailFailure.action}
                         </p>
                       ) : (
-                        (detailLocked || detailGate.note) && (
+                        (detailLocked || detailGate.note || detailGated.armed) && (
                           <p
                             className={cn(
                               'mr-auto min-w-0 flex-1 basis-full text-xs sm:basis-48',
@@ -2350,9 +2350,9 @@ export default function PendingOperationsPage() {
                           >
                             {detailLocked
                               ? t('period_locked_short')
-                              : detailGated.armed
-                                ? `${detailGate.note} ${t('approve_irreversible_again')}`
-                                : detailGate.note}
+                              : [detailGate.note, detailGated.armed ? t('approve_irreversible_again') : null]
+                                  .filter(Boolean)
+                                  .join(' ')}
                           </p>
                         )
                       )}

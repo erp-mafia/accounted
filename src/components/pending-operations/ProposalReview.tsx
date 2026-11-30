@@ -483,6 +483,11 @@ export interface ReviewPrimary {
   disabled?: boolean
   /** Why it is disabled (a locked period), as the button's hover text. */
   title?: string
+  /**
+   * A longer label the button changes to. The button keeps its width from the
+   * start, so neither button moves under the pointer when the label changes.
+   */
+  reserveLabel?: string
 }
 
 /**
@@ -553,6 +558,7 @@ export function useIrreversiblePrimary(op: PendingOperation | null, primary: Rev
     primary: {
       ...primary,
       label: armed ? t('approve_irreversible') : primary.label,
+      reserveLabel: t('approve_irreversible'),
       onClick: () => press(primary.onClick),
     },
   }
@@ -600,7 +606,17 @@ export function ReviewActionButtons({
         title={lockedTitle ?? primary.title}
         aria-keyshortcuts={primaryShortcut}
       >
-        {primary.label}
+        {primary.reserveLabel ? (
+          // Both labels in one cell: the button is as wide as the longer one.
+          <span className="grid justify-items-center">
+            <span className="col-start-1 row-start-1">{primary.label}</span>
+            <span aria-hidden className="invisible col-start-1 row-start-1">
+              {primary.reserveLabel}
+            </span>
+          </span>
+        ) : (
+          primary.label
+        )}
       </Button>
     </>
   )
@@ -1184,14 +1200,16 @@ export function ReviewWalk({
                   {failure.message} {failure.action}
                 </p>
               ) : (
-                note && (
+                // An armed primary always says it wants the second press, also
+                // for a proposal whose footer has no consequence sentence.
+                (note || gated.armed) && (
                   <p
                     className={cn(
                       'min-w-0 flex-1 basis-56 text-xs max-md:order-first max-md:basis-full md:px-2',
                       blocked || gated.armed ? 'text-attn' : 'text-muted-foreground',
                     )}
                   >
-                    {gated.armed ? `${note} ${t('approve_irreversible_again')}` : note}
+                    {[note, gated.armed ? t('approve_irreversible_again') : null].filter(Boolean).join(' ')}
                   </p>
                 )
               )}
