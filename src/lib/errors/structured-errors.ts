@@ -7095,13 +7095,13 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
   },
   DOC_STRIKE_PINNED_TRANSACTION: {
     httpStatus: 409,
-    message_sv: 'Underlaget är banktransaktionens eget underlag och kan inte strykas här. Byt det från transaktionen.',
-    message_en: 'The document is the bank transaction\'s own underlag and cannot be struck here. Change it from the transaction.',
+    message_sv: 'Underlaget är banktransaktionens eget underlag och kan inte strykas.',
+    message_en: 'The document is the bank transaction\'s own underlag and cannot be struck.',
   },
   DOC_STRIKE_PINNED_SUPPLIER_INVOICE: {
     httpStatus: 409,
-    message_sv: 'Underlaget är leverantörsfakturans originalunderlag och kan inte strykas här. Ändra det från leverantörsfakturan.',
-    message_en: 'The document is the supplier invoice\'s original underlag and cannot be struck here. Change it from the supplier invoice.',
+    message_sv: 'Underlaget är leverantörsfakturans originalunderlag och kan inte strykas.',
+    message_en: 'The document is the supplier invoice\'s original underlag and cannot be struck.',
   },
   DOC_STRIKE_SAME_VERIFIKAT: {
     httpStatus: 400,

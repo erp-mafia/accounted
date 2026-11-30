@@ -26,8 +26,9 @@
  * The window is the one of every rättelse in the same verifikat: a posted
  * verifikat whose date is in an open, unlocked period after the company's
  * lock date (resolvePeriodStatusForDate). A document a bank transaction or a
- * supplier invoice holds as its own underlag is changed through that register
- * and is refused here, as detach_underlag_duplicate refuses it.
+ * supplier invoice holds as its own underlag is refused here, as
+ * detach_underlag_duplicate refuses it: that register keeps it on the
+ * verifikat (document-attach.ts never replaces the pin of a posted one).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
