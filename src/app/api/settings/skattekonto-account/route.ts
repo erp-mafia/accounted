@@ -6,6 +6,7 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import {
   getSkattekontoAccountState,
   setSkattekontoAccount,
+  setSkattekontoInBooks,
 } from '@/lib/skatteverket/skattekonto-account-service'
 import { resolveSkattekontoAccount } from '@/lib/skatteverket/skattekonto-account'
 
@@ -33,22 +34,25 @@ export const GET = withRouteContext(
 )
 
 /**
- * PUT /api/settings/skattekonto-account { account: '1630' | '2012' }
+ * PUT /api/settings/skattekonto-account { account: '1630' | '2012' } or { in_books: boolean }
  *
  * Store the choice (owners and admins: a company setting). 2012 only for an
  * enskild firma; the account is added to the chart when missing. Nothing in
  * the ledger moves: the answer says what is left on the previous account,
  * and POST .../transfer-draft drafts the transfer for the user to post.
+ * in_books false (an enskild firma only) keeps the skattekonto outside the
+ * books: no row is work to book from then on.
  */
 export const PUT = withRouteContext(
   'settings.skattekonto_account.update',
   async (request, { supabase, companyId, user, log, requestId }) => {
     const validation = await validateBody(request, SetSkattekontoAccountSchema)
     if (!validation.success) return validation.response
-    const outcome = await setSkattekontoAccount(
-      { supabase, companyId, userId: user.id, log },
-      validation.data.account,
-    )
+    const ctx = { supabase, companyId, userId: user.id, log }
+    const outcome =
+      'in_books' in validation.data
+        ? await setSkattekontoInBooks(ctx, validation.data.in_books)
+        : await setSkattekontoAccount(ctx, validation.data.account)
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
     return NextResponse.json({ data: outcome.data })

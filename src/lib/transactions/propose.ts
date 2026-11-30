@@ -29,6 +29,7 @@ import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { loadBookingPrecedents, precedentProposal, type PrecedentBooking } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
 import { isManagedPaymentsRow } from './managed-payments'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -201,8 +202,13 @@ export async function proposeForTransactions(
   // for: the assistant's read may take the row there, but only into a review
   // (replaces_learned_rule below).
   const unreadRuleRows = new Set<string>()
+  // A company that keeps its skattekonto outside the books is offered no
+  // catalog template that books the skattekonto account
+  // (lib/company/skattekonto-in-books.ts). A failed read offers them as before.
+  const skattekontoInBooks =
+    transactions.length > 0 ? await readSkattekontoInBooksOrDefault(supabase, companyId) : true
   for (const tx of transactions) {
-    proposals[tx.id] = await getSuggestedTemplates(tx, entityType, mappingRules)
+    proposals[tx.id] = await getSuggestedTemplates(tx, entityType, mappingRules, { skattekontoInBooks })
     if (unreadRules.length > 0 && matchedRuleProposals(tx, entityType, unreadRules).length > 0) unreadRuleRows.add(tx.id)
   }
 
@@ -351,7 +357,7 @@ export async function proposeForTransactions(
   }
 
   for (const tx of transactions) {
-    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx)
+    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks })
   }
 
   for (const [txId, clearing] of clearings) {
@@ -418,9 +424,21 @@ const SKATTEKONTO_DEPOSIT_TEMPLATE_ID = 'financial_tax_account'
  * names 1630; the booking puts it on the company's skattekonto account (2012
  * for an enskild firma that runs it there), as buildCategorizeMapping does
  * for every template on 1630.
+ *
+ * A company that keeps its skattekonto outside the books (inBooks false,
+ * lib/company/skattekonto-in-books.ts) gets no skattekonto lead, and a
+ * catalog proposal of the template is taken off: the payment is moms or the
+ * owner's own tax, and the person booking it says which.
  */
-export function leadWithSkattekonto(list: BookingProposal[], tx: Transaction): BookingProposal[] {
+export function leadWithSkattekonto(
+  list: BookingProposal[],
+  tx: Transaction,
+  options: { inBooks?: boolean } = {},
+): BookingProposal[] {
   if (!isSkatteverketPayment(tx)) return list
+  if (options.inBooks === false) {
+    return list.filter((p) => !(p.source === 'catalog' && p.template_id === SKATTEKONTO_DEPOSIT_TEMPLATE_ID))
+  }
   const own = list.find((p) => p.source === 'rule' && p.template_id === SKATTEKONTO_DEPOSIT_TEMPLATE_ID)
   const template = getTemplateById(SKATTEKONTO_DEPOSIT_TEMPLATE_ID)
   const lead = own ?? (template ? proposalFromTemplate(template, 'catalog', template.auto_match_confidence) : undefined)

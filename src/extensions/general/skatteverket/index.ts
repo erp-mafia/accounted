@@ -76,6 +76,8 @@ import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-retry'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { readSkattekontoOpeningDate } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isSkattekontoNotInBooksRefusal, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createUtseOmbudDeepLink, OMBUD_COMPANY_GUIDE_URL, OMBUD_ROLE_KEYS, OmbudApiError } from './lib/ombud-client'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
 import type {
@@ -2383,7 +2385,9 @@ export const skatteverketExtension: Extension = {
     // rows themselves (the "Ignorerade" band). Never silently dropped.
     // `opening_balance_date` is the date of the ingående balans on the
     // skattekonto account (null without one): the pages read the open rows
-    // with it (lib/skatteverket/skattekonto-open-rows.ts).
+    // with it (lib/skatteverket/skattekonto-open-rows.ts). `in_books` false:
+    // the company keeps its skattekonto outside the books
+    // (lib/company/skattekonto-in-books.ts), so no row is work.
     {
       method: 'GET',
       path: '/skattekonto/transaktioner',
@@ -2417,6 +2421,17 @@ export const skatteverketExtension: Extension = {
         const today = todayIsoStockholm()
         const { booked, overdue, upcoming, ignored } = splitTransactions(rows, today)
 
+        // Whether the books run the skattekonto at all
+        // (lib/company/skattekonto-in-books.ts). Outside them the rows
+        // are shown as they stand at Skatteverket: no row is work, so no
+        // booking or match suggestion and no opening balance to read.
+        const inBooks = await readSkattekontoInBooksOrDefault(ctx.supabase, ctx.companyId, (error) =>
+          log.warn('skattekonto in-books read failed; rows show as work', {
+            companyId: ctx.companyId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+
         // The skattekonto's ledger account (1630, or 2012 for an enskild
         // firma that runs it there): the suggestions below and the page's
         // labels use it.
@@ -2425,6 +2440,21 @@ export const skatteverketExtension: Extension = {
           skattekontoAccount = await resolveSkattekontoAccount(ctx.supabase, ctx.companyId)
         } catch (error) {
           return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
+        }
+
+        if (!inBooks) {
+          return NextResponse.json({
+            data: {
+              booked,
+              overdue,
+              upcoming,
+              ignored_count: ignored.length,
+              ...(includeIgnored ? { ignored } : {}),
+              skattekonto_account: skattekontoAccount,
+              opening_balance_date: null,
+              in_books: false,
+            },
+          })
         }
 
         // Enrich obokförda rader with a single-best-candidate suggestion.
@@ -2490,6 +2520,7 @@ export const skatteverketExtension: Extension = {
             ...(includeIgnored ? { ignored } : {}),
             skattekonto_account: skattekontoAccount,
             opening_balance_date: openingBalanceDate,
+            in_books: true,
           },
         })
       },
@@ -3108,6 +3139,17 @@ function handleSkvError(err: unknown): NextResponse {
     return errorResponseFromCode(err.code, log)
   }
 
+  // The company keeps its skattekonto outside the books
+  // (lib/company/skattekonto-in-books.ts): a refusal, in the
+  // { error, code } shape the panels read.
+  if (isSkattekontoNotInBooksRefusal(err)) {
+    const entry = getErrorEntry('SKATTEKONTO_NOT_IN_BOOKS')
+    return NextResponse.json(
+      { error: entry?.message_sv ?? (err as Error).message, code: 'SKATTEKONTO_NOT_IN_BOOKS' },
+      { status: entry?.httpStatus ?? 409 },
+    )
+  }
+
   // Skatteverket gave no answer: its side, not a fault of ours, so a warning
   // with the registry's code and status (skvUnavailableAnswer), in the
   // { error, code } shape the panels read from every branch here.
@@ -3205,6 +3247,18 @@ async function commitBookSkattekontoRows(
     })
     return { ok: true, ...result }
   } catch (err) {
+    // The company chose to keep its skattekonto outside the books after the
+    // op was staged: a refusal, not a failure.
+    if (isSkattekontoNotInBooksRefusal(err)) {
+      const entry = getErrorEntry('SKATTEKONTO_NOT_IN_BOOKS')
+      return {
+        ok: false,
+        code: 'SKATTEKONTO_NOT_IN_BOOKS',
+        http_status: entry?.httpStatus ?? 409,
+        recoverable: false,
+        error: entry?.message_sv ?? (err as Error).message,
+      }
+    }
     // bokforSkattekontoTransactionsBatch catches per-row errors itself; a
     // throw here is a batch-level failure (e.g. rule-context load): internal,
     // non-recoverable, the user re-stages after the underlying issue is fixed.

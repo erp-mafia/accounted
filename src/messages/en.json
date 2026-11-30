@@ -4291,7 +4291,13 @@
     "confirm_title": "Run the tax account on {account}?",
     "confirm_body": "From now on the tax account's events are booked, matched and reconciled on {account} instead of {previous}. Vouchers already posted are not moved.",
     "confirm_left": "{previous} holds {amount}. After the switch you can draft a transfer voucher and post it yourself.",
-    "confirm_button": "Switch account"
+    "confirm_button": "Switch account",
+    "in_books_label": "Skattekonto in the books",
+    "in_books_help": "In an enskild firma the skattekonto is your own. When it is not kept in the books, only the firm's payments to and from Skatteverket are booked, from the bank, and nothing on the skattekonto becomes something to book.",
+    "in_books_option_in": "Kept in the books",
+    "in_books_option_out": "Not kept, it is my own",
+    "in_books_saved_in": "The skattekonto is kept in the books",
+    "in_books_saved_out": "The skattekonto is not kept in the books"
   },
   "settings_skatteverket": {
     "connected_title": "Skatteverket connected",
@@ -15469,7 +15475,9 @@
     "payment_pay_via_bank": "Pay through the bank",
     "bulk_match_cta": "Match to voucher",
     "ledger_attn_body": "{count, plural, one {# event is} other {# events are}} already in the books, in vouchers on account {skattekonto}.",
-    "ledger_attn_cta": "Link them"
+    "ledger_attn_cta": "Link them",
+    "not_in_books_notice": "The skattekonto is not kept in the books, so the rows are only shown as they stand at Skatteverket. Book the firm's payments to and from Skatteverket from the bank.",
+    "not_in_books_settings_link": "Change"
   },
   "skattekonto_bank_payment": {
     "account_not_booked": "The payment to the tax account is booked on {account}. Paid from another account, the books will not match the bank.",
@@ -16739,7 +16747,11 @@
     "skv_diff_short": "The books ({account}) say {ledger}",
     "bank_open_flow": "Connect the bank",
     "bank_open_flow_hint": "BankID at the bank, choose accounts, done in a couple of minutes.",
-    "bank_more_banks": "More banks"
+    "bank_more_banks": "More banks",
+    "skv_in_books_q": "The skattekonto is your own. Should the firm keep it in the books?",
+    "skv_in_books_yes": "Yes, keep it in the books",
+    "skv_in_books_no": "No, only the firm's payments",
+    "skv_in_books_failed": "The choice could not be saved. You can change it under Settings → Connections → Skatteverket."
   },
   "import_notices": {
     "source_chart_empty_file": "The chart of accounts file was empty.",

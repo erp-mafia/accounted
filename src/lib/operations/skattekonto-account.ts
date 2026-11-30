@@ -42,6 +42,12 @@ const SkattekontoAccountState = z.object({
   balances: z
     .array(z.object({ account: Account, balance: z.number().describe('Debit minus credit, kr, from the latest opening balance.') }))
     .describe('The balance on each choosable account, so a change shows what stays on the old one.'),
+  in_books: z
+    .boolean()
+    .describe(
+      'Whether the books run the skattekonto at all. false (an enskild firma whose skattekonto is the owner\'s own): no skattekonto row is booked, matched or linked; payments to and from Skatteverket are booked from the bank.',
+    ),
+  may_stay_outside_books: z.boolean().describe('Whether this legal form may keep the skattekonto outside the books (an enskild firma).'),
 })
 
 const STATE_EXAMPLE = {
@@ -55,6 +61,8 @@ const STATE_EXAMPLE = {
     { account: DEFAULT, balance: 1250 },
     { account: EQUITY, balance: 0 },
   ],
+  in_books: true,
+  may_stay_outside_books: true,
 }
 
 export const settingsGetSkattekontoAccount = defineOperation({
@@ -70,6 +78,7 @@ export const settingsGetSkattekontoAccount = defineOperation({
     useWhen: 'Before booking skattekonto rows or a payment to Skatteverket by hand, or before changing the account.',
     doNotUseFor: 'The skattekonto events themselves (the reconciliation and skattekonto sync endpoints).',
     pitfalls: [
+      'in_books false: the company keeps its skattekonto outside the books, so do not book or link skattekonto rows; book payments to and from Skatteverket from the bank.',
       'chosen is null for a company that never chose: it runs 1630.',
       'balances read the ledger through as_of; a change of account moves none of it.',
     ],
