@@ -107,8 +107,8 @@ describe('listMissingUnderlagPage (crm#1390)', () => {
       p_order: ['entry_date.desc', 'voucher_series.desc', 'voucher_number.desc', 'id.desc'],
       p_limit: 20,
       p_offset: 40,
-      // Imported verifikat keep their underlag in the earlier system.
-      p_include_imported: false,
+      // Imported verifikat keep their underlag in the earlier system: the
+      // RPC's default leaves them out, so the parameter is not sent.
     })
   })
 

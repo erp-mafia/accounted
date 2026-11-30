@@ -38,9 +38,15 @@ async function run(args: Record<string, unknown>) {
 describe('gnubok_list_verifikat_without_documents: imported verifikat', () => {
   it('leaves imported verifikat out unless include_imported: their underlag is in the earlier system', async () => {
     const plain = await run({})
-    expect(plain.rpc.mock.calls[0][1]).toMatchObject({ p_include_imported: false })
+    // The RPC's default leaves them out; the parameter goes only with a true,
+    // so a database without it yet answers the default call.
+    expect(plain.rpc.mock.calls[0][1]).not.toHaveProperty('p_include_imported')
     const asked = await run({ include_imported: true })
     expect(asked.rpc.mock.calls[0][1]).toMatchObject({ p_include_imported: true })
+  })
+
+  it('refuses an include_imported that is not a boolean, never reading it as false', async () => {
+    await expect(run({ include_imported: 'true' })).rejects.toThrow('include_imported must be true or false.')
   })
 })
 
@@ -54,7 +60,6 @@ describe('gnubok_list_verifikat_without_documents: since and until', () => {
       p_limit: 10,
       p_offset: 0,
       p_until: '2026-03-31',
-      p_include_imported: false,
     })
     expect(result).toMatchObject({ verifikat: PAGE.verifikat, total_count: 1, count: 1, has_more: false })
   })
@@ -67,7 +72,6 @@ describe('gnubok_list_verifikat_without_documents: since and until', () => {
       p_min_amount: 0,
       p_limit: 20,
       p_offset: 0,
-      p_include_imported: false,
     })
   })
 

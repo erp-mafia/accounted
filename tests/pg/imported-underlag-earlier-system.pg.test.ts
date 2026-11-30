@@ -50,6 +50,9 @@ describe('missing-underlag surfaces: imported verifikat are in the earlier syste
     // Bank rows reconciled onto the verifikat, as a migration's rows are.
     await insertTransaction({ userId: s.userId, companyId, journalEntryId: importedWithRow, date: '2026-05-02', amount: -200 })
     await insertTransaction({ userId: s.userId, companyId, journalEntryId: manualWithRow, date: '2026-05-05', amount: -500 })
+    // A bank row on the imported verifikat that has a document, so the
+    // transaction surface's document check is what keeps it out.
+    await insertTransaction({ userId: s.userId, companyId, journalEntryId: importedWithDoc, date: '2026-05-03', amount: -300 })
     const docId = randomUUID()
     await getPool().query(
       `INSERT INTO public.document_attachments
@@ -107,6 +110,7 @@ describe('missing-underlag surfaces: imported verifikat are in the earlier syste
     expect(await list(true)).toEqual([importedAlone, importedWithRow, manualAlone, manualWithRow].sort())
     expect(await transactions(true)).toEqual([importedWithRow, manualWithRow].sort())
     expect(await verifikat(true)).not.toContain(importedWithDoc)
+    expect(await transactions(true)).not.toContain(importedWithDoc)
   })
 
   it('keeps the three surfaces agreeing in each mode', async () => {

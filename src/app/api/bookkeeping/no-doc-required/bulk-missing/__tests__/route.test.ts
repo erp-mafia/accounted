@@ -132,7 +132,9 @@ describe('POST /api/bookkeeping/no-doc-required/bulk-missing', () => {
     enqueue({ data: { ok: true, total_count: 5, ids: ['a'] }, error: null })
     await POST(makeReq({ dry_run: true }), { params: Promise.resolve({}) })
     await POST(makeReq({ dry_run: true, include_imported: true }), { params: Promise.resolve({}) })
-    expect(rpcCalls().map(([, args]) => args.p_include_imported)).toEqual([false, true])
+    // Not sent without include_imported: the RPC's default leaves them out.
+    expect(rpcCalls().map(([, args]) => 'p_include_imported' in args)).toEqual([false, true])
+    expect(rpcCalls()[1][1].p_include_imported).toBe(true)
   })
 
   it('returns 400 for a non-boolean include_imported', async () => {

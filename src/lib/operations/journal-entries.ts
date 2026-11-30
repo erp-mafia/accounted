@@ -925,9 +925,12 @@ export const journalEntriesFilterNoDocumentRequired = defineOperation({
             ? `${typeof input.date_from === 'string' ? input.date_from : ''} till ${typeof input.date_to === 'string' ? input.date_to : ''}`.trim()
             : null,
         ].filter((part): part is string => !!part)
-        return scope.length > 0
+        const title = scope.length > 0
           ? `Inget underlag krävs för saknade underlag i ${scope.join(', ')}`
           : 'Inget underlag krävs för saknade underlag i räkenskapsåret'
+        // The approver is told when the set also takes the imported
+        // verifikat, whose underlag is in the earlier system.
+        return input.include_imported === true ? `${title}, även importerade verifikat` : title
       },
     },
   },

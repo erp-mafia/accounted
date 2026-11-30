@@ -75,8 +75,9 @@ describe('filterSetNoDocumentRequired: the list\'s Markera alla for an agent', (
     const outcome = await filterSetNoDocumentRequired(ctx, { series: 'C', dateFrom: '2023-01-01', dateTo: '2023-12-31' }, null, { dryRun: true })
     expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { would_exempt: 2200, series: 'C', include_imported: false } })
     expect(rpc).toHaveBeenCalledWith('list_verifikat_missing_underlag', expect.objectContaining({
-      p_company_id: 'c1', p_series: 'C', p_date_from: '2023-01-01', p_date_to: '2023-12-31', p_limit: 1, p_include_imported: false,
+      p_company_id: 'c1', p_series: 'C', p_date_from: '2023-01-01', p_date_to: '2023-12-31', p_limit: 1,
     }))
+    expect(rpc.mock.calls[0][1]).not.toHaveProperty('p_include_imported')
     expect(from).not.toHaveBeenCalled()
   })
 
@@ -111,5 +112,19 @@ describe('journal-entries.filter-no-document-required: its input', () => {
     expect(input.safeParse({ series: 'C' }).success).toBe(true)
     expect(input.safeParse({ date_from: '2023-01-01' }).success).toBe(true)
     expect(input.safeParse({ series: 'all' }).success).toBe(false)
+  })
+})
+
+describe('journal-entries.filter-no-document-required: its approval title', () => {
+  const title = journalEntriesFilterNoDocumentRequired.mcp!.stage!.title
+
+  it('names the range, and the imported verifikat when the set takes them', () => {
+    expect(title({ series: 'C', date_from: '2023-01-01', date_to: '2023-12-31' })).toBe(
+      'Inget underlag krävs för saknade underlag i serie C, 2023-01-01 till 2023-12-31',
+    )
+    expect(title({ period_id: 'p1' })).toBe('Inget underlag krävs för saknade underlag i räkenskapsåret')
+    expect(title({ series: 'C', include_imported: true })).toBe(
+      'Inget underlag krävs för saknade underlag i serie C, även importerade verifikat',
+    )
   })
 })

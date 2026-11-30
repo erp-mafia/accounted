@@ -1295,7 +1295,9 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       }), { params: Promise.resolve({}) })
 
       const calls = mockSupabase.rpc.mock.calls.filter(([name]) => name === RPC) as unknown as [string, Record<string, unknown>][]
-      expect(calls.map(([, args]) => args.p_include_imported)).toEqual([false, true])
+      // Not sent without include_imported: the RPC's default leaves them out.
+      expect(calls.map(([, args]) => 'p_include_imported' in args)).toEqual([false, true])
+      expect(calls[1][1].p_include_imported).toBe(true)
     })
 
     it('takes this path instead of the include_related RPC when a period is selected', async () => {

@@ -170,7 +170,9 @@ export async function listMissingUnderlagPage(
     p_order: order.map((t) => `${t.column}.${t.ascending ? 'asc' : 'desc'}`),
     p_limit: limit,
     p_offset: offset,
-    p_include_imported: filters.includeImported === true,
+    // Sent only when asked for, so a call without it reads the RPC as before
+    // 20261127194500 added the parameter (its default leaves imported out).
+    ...(filters.includeImported === true ? { p_include_imported: true } : {}),
   })
   if (error) throw new MissingUnderlagQueryError(getUserErrorMessage(error), error)
 

@@ -2380,6 +2380,18 @@ function sinceUntilArgs(args: Record<string, unknown>): { since: string | null; 
 }
 
 /**
+ * include_imported of the two missing-underlag lists: a boolean or omitted.
+ * Anything else (the string "true") is refused, never read as false.
+ */
+function includeImportedArg(args: Record<string, unknown>): boolean {
+  const value = args.include_imported
+  if (value !== undefined && typeof value !== 'boolean') {
+    throw badArgument('include_imported', 'include_imported must be true or false.')
+  }
+  return value === true
+}
+
+/**
  * A tool's qr_mode argument: one of INVOICE_QR_MODES, or null/omitted for
  * the company default (invoice_qr_mode). Anything else is refused the way
  * InvoiceQrModeSchema refuses it on the web API.
@@ -9776,6 +9788,7 @@ export const tools: McpTool[] = [
       const limit = Math.min(Math.max(1, Number(args.limit) || 20), 100)
       const offset = Math.max(0, Number(args.offset) || 0)
       const since = typeof args.since === 'string' ? args.since : null
+      const includeImported = includeImportedArg(args)
 
       // Same document truth as the verifikat surface: the RPC keys "has
       // underlag" on document_attachments (current version) + waivers, never
@@ -9788,8 +9801,10 @@ export const tools: McpTool[] = [
         p_limit: limit,
         p_offset: offset,
         // An imported verifikat's underlag is kept in the earlier system:
-        // left out unless asked for (underlagInEarlierSystem).
-        p_include_imported: args.include_imported === true,
+        // left out unless asked for (underlagInEarlierSystem). Sent only when
+        // asked for, so a call without it reads the RPC as before
+        // 20261127194500 added the parameter.
+        ...(includeImported ? { p_include_imported: true } : {}),
       })
       if (error) throw dbError(error)
 
@@ -9906,6 +9921,7 @@ export const tools: McpTool[] = [
       const minAmount = typeof args.min_amount === 'number' && Number.isFinite(args.min_amount)
         ? Math.max(0, args.min_amount)
         : 0
+      const includeImported = includeImportedArg(args)
 
       // gross_amount is an aggregate over journal_entry_lines, which PostgREST
       // cannot filter on: filtering it in memory after .range() made
@@ -9922,8 +9938,9 @@ export const tools: McpTool[] = [
         p_offset: offset,
         ...(until ? { p_until: until } : {}),
         // An imported verifikat's underlag is kept in the earlier system:
-        // left out unless asked for (underlagInEarlierSystem).
-        p_include_imported: args.include_imported === true,
+        // left out unless asked for (underlagInEarlierSystem), and sent only
+        // then, as p_until is.
+        ...(includeImported ? { p_include_imported: true } : {}),
       })
       if (error) throw dbError(error)
 
