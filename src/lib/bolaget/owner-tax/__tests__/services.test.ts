@@ -153,6 +153,16 @@ describe('loadK10Year', () => {
     expect(anna.result).toMatchObject({ capital_interest: 46_200, wage_space: 0, total_limit: 193_440 + 46_200 + 100_000 })
   })
 
+  it('splits the grundbelopp by the holdings in other fåmansföretag, and asks for them after an old "used elsewhere"', async () => {
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: 90, uses_basic_amount: true, note: null, updated_at: null }] })
+    // 60 % here and 90 % elsewhere: 322 400 x 60 / 150.
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.result.basic_amount).toBe(128_960)
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: false, note: null, updated_at: null }] })
+    const legacy = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(legacy.result.basic_amount).toBe(0)
+    expect(legacy.warnings.map((w) => w.code)).toContain('K10_OTHER_HOLDINGS_MISSING')
+  })
+
   it('warns when the owner is not on the payroll by name, and when a gift leaves the cost basis open', async () => {
     vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, opening_balance_amount: 0, employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
     vi.mocked(loadShareRegisterData).mockResolvedValue({
@@ -205,13 +215,19 @@ describe('saveK10Inputs', () => {
 
   it('previews without writing, then upserts keeping omitted fields', async () => {
     const preview = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000 }, { dryRun: true })
-    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { after: { saved_dividend_space: 120_000, uses_basic_amount: true } } })
+    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { after: { saved_dividend_space: 120_000, other_holdings_pct: null } } })
     expect(mock.payloads('k10_owner_inputs', 'upsert')).toEqual([])
     const saved = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000 }, { dryRun: false })
     expect(saved.ok).toBe(true)
     expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({
-      company_id: COMPANY, party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, updated_by: USER,
+      company_id: COMPANY, party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: true, updated_by: USER,
     })
+  })
+
+  it('an answer on the other holdings replaces an old "used elsewhere"', async () => {
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: false, note: null, updated_at: null }] })
+    await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, other_holdings_pct: 100 }, { dryRun: false })
+    expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ other_holdings_pct: 100, uses_basic_amount: true })
   })
 })
 

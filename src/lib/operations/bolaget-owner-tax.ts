@@ -15,7 +15,7 @@
 import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
-import { loadK10Year, saveK10Inputs, type K10YearView } from '@/lib/bolaget/owner-tax/k10'
+import { loadK10Year, saveK10Inputs, type K10OwnerInputs, type K10YearView } from '@/lib/bolaget/owner-tax/k10'
 import { K10_LINE_KEYS } from '@/lib/bolaget/owner-tax/k10-math'
 import { loadKu20Status } from '@/lib/bolaget/owner-tax/ku20'
 import { createOwnerLoan, setLoanInterest, updateOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
@@ -48,7 +48,7 @@ const K10InputsOut = z.object({
   cost_basis_override: z.number().nullable(),
   payroll_base_override: z.number().nullable(),
   own_pay_override: z.number().nullable(),
-  uses_basic_amount: z.boolean(),
+  other_holdings_pct: z.number().nullable().describe('Kvalificerade andelar in other fåmansföretag, holdings summed in percent; null: none.'),
   spouse_party_id: z.string().nullable(),
   note: z.string().nullable(),
   updated_at: z.string().nullable(),
@@ -104,6 +104,20 @@ const K10YearOut = z.object({
   company_holders: z.array(z.object({ party_id: z.string(), name: z.string(), shares: z.number().int() })),
 })
 
+/** An owner's K10 inputs as the doors answer them. */
+function inputsForDoors(i: K10OwnerInputs) {
+  return {
+    saved_dividend_space: i.saved_dividend_space,
+    cost_basis_override: i.cost_basis_override,
+    payroll_base_override: i.payroll_base_override,
+    own_pay_override: i.own_pay_override,
+    other_holdings_pct: i.other_holdings_pct,
+    spouse_party_id: i.spouse_party_id,
+    note: i.note,
+    updated_at: i.updated_at,
+  }
+}
+
 /** The K10 year as the machine doors answer it: the payroll employees behind the owner's own pay are left out. */
 function k10ForDoors(view: K10YearView) {
   return {
@@ -121,7 +135,7 @@ function k10ForDoors(view: K10YearView) {
       identity: o.identity,
       shares_at_start: o.shares_at_start,
       dividend_received: o.dividend_received,
-      inputs: o.inputs,
+      inputs: inputsForDoors(o.inputs),
       inputs_saved: o.inputs_saved,
       spouse: o.spouse,
       cost_basis: { register_amount: o.cost_basis.register_amount, contributions_amount: o.cost_basis.contributions_amount, amount: o.cost_basis.amount, complete: o.cost_basis.complete, gaps_sv: o.cost_basis.gaps_sv },
@@ -218,7 +232,7 @@ export const k10Get = defineOperation({
   docs: {
     summary: 'Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.',
     description:
-      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
+      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
     useWhen: 'An owner asks how much dividend is taxed at 20 %, or prepares K10.',
     doNotUseFor: 'Deciding a dividend (POST /dividends) or the company\'s own tax (INK2).',
     pitfalls: [
@@ -329,12 +343,16 @@ export const k10InputsSet = defineOperation({
   mcp: {
     name: 'gnubok_set_k10_owner_inputs',
     title: 'Set K10 Owner Inputs',
-    description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, grundbelopp used here.',
+    description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, holdings in other fåmansföretag (the grundbelopp split), the spouse among the delägare.',
     visibility: 'search',
     keywords: ['k10', 'sparat utdelningsutrymme', 'omkostnadsbelopp', 'löneunderlag', 'gränsbelopp'],
     stage: { pendingType: 'set_k10_owner_inputs', title: (input) => `K10-underlag ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },
   },
-  run: (ctx, input, { dryRun }) => gated(ctx, () => saveK10Inputs(ctx, input, { dryRun })),
+  run: (ctx, input, { dryRun }) =>
+    gated(ctx, async () => {
+      const outcome = await saveK10Inputs(ctx, input, { dryRun })
+      return outcome.ok && !outcome.dryRun ? { ...outcome, data: { ...outcome.data, inputs: inputsForDoors(outcome.data.inputs) } } : outcome
+    }),
 })
 
 const LoanBanBrief = z.object({ status: LOAN_BAN_STATUS, exception: LOAN_BAN_EXCEPTION.nullable(), special_list: z.boolean() })

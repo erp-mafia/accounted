@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -218,7 +217,8 @@ export function OwnerTax() {
         cost_basis_override: n(o.inputs.cost_basis_override),
         payroll_base_override: n(o.inputs.payroll_base_override),
         own_pay_override: n(o.inputs.own_pay_override),
-        uses_basic_amount: o.inputs.uses_basic_amount ? 'true' : '',
+        other_holdings: o.inputs.other_holdings_pct !== null || !o.inputs.uses_basic_amount ? 'yes' : 'no',
+        other_holdings_pct: o.inputs.other_holdings_pct === null ? '' : String(o.inputs.other_holdings_pct),
         spouse_party_id: o.spouse?.party_id ?? o.inputs.spouse_party_id ?? '',
         note: o.inputs.note ?? '',
       },
@@ -227,7 +227,14 @@ export function OwnerTax() {
 
   function inputsBody(form: FormState): Record<string, unknown> | null {
     const fields = ['cost_basis_override', 'payroll_base_override', 'own_pay_override'] as const
-    const body: Record<string, unknown> = { uses_basic_amount: form.uses_basic_amount === 'true', spouse_party_id: form.spouse_party_id || null, note: form.note.trim() || null }
+    const body: Record<string, unknown> = { spouse_party_id: form.spouse_party_id || null, note: form.note.trim() || null }
+    if (form.other_holdings === 'yes') {
+      const pct = parseDecimalInput(form.other_holdings_pct)
+      if (pct === null || pct <= 0 || pct > 10_000) return null
+      body.other_holdings_pct = pct
+    } else {
+      body.other_holdings_pct = null
+    }
     const saved = amountOrNull(form.saved_dividend_space)
     if (saved === undefined) return null
     body.saved_dividend_space = saved ?? 0
@@ -729,19 +736,29 @@ export function OwnerTax() {
                     ))}
                 </SettingsSelect>
               </div>
-              <div className="flex items-start gap-2">
-                <Checkbox
-                  id="k10-basic"
-                  checked={inputs.form.uses_basic_amount === 'true'}
-                  onCheckedChange={(v) => {
-                    setPreview(null)
-                    setInputs({ ...inputs, form: { ...inputs.form, uses_basic_amount: v === true ? 'true' : '' } })
-                  }}
-                />
-                <Label htmlFor="k10-basic" className="text-[13px] font-normal leading-5">
-                  {t('field_uses_basic_amount')}
-                </Label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="k10-other">{t('field_other_holdings')}</Label>
+                  <SettingsSelect
+                    id="k10-other"
+                    value={inputs.form.other_holdings}
+                    onChange={(e) => {
+                      setPreview(null)
+                      setInputs({ ...inputs, form: { ...inputs.form, other_holdings: e.target.value } })
+                    }}
+                  >
+                    <option value="no">{t('other_holdings_no')}</option>
+                    <option value="yes">{t('other_holdings_yes')}</option>
+                  </SettingsSelect>
+                </div>
+                {inputs.form.other_holdings === 'yes' ? (
+                  <div className="space-y-1">
+                    <Label htmlFor="k10-other-pct">{t('field_other_holdings_pct')}</Label>
+                    <Input {...field(inputs.form, (form) => { setPreview(null); setInputs({ ...inputs, form }) }, 'other_holdings_pct', 'k10-other-pct')} inputMode="decimal" className="tabular-nums" />
+                  </div>
+                ) : null}
               </div>
+              <p className="text-xs text-muted-foreground">{t('other_holdings_rule')}</p>
               {preview ? <div className="rounded-lg p-4 text-[13px] text-muted-foreground bg-control shadow-raised">{t('inputs_preview')}</div> : null}
             </div>
           ) : null}

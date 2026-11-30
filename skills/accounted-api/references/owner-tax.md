@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.**
 `scope:payroll:read · risk:low · idempotent`
 
-For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share), the lönebaserat utrymme from the payroll's cash pay the year before (50 % of the owner's share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.
+For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll's cash pay the year before (50 % of the owner's share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.
 
 **Use when:** An owner asks how much dividend is taxed at 20 %, or prepares K10.
 **Do not use for:** Deciding a dividend (POST /dividends) or the company's own tax (INK2).
@@ -38,7 +38,7 @@ Response `200`:
     famansforetag: { value: boolean, confirmed: boolean, top_four_votes_pct: number },
     total_shares_at_start: number,
     payroll: { year: number, total: number, runs: number, opening_balance_amount: number, employees: number },
-    owners: { party_id: string, name: string, identity: string | null, shares_at_start: number, dividend_received: number, inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, uses_basic_amount: boolean, spouse_party_id: string | null, note: string | null, updated_at: string | null }, inputs_saved: boolean, spouse: { party_id: string, name: string } | null, cost_basis: { register_amount: number, contributions_amount: number, amount: number, complete: boolean, gaps_sv: string[] }, result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_spouse_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number }, warnings: { code: string, message_sv: string }[] }[],
+    owners: { party_id: string, name: string, identity: string | null, shares_at_start: number, dividend_received: number, inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, other_holdings_pct: number | null, spouse_party_id: string | null, note: string | null, updated_at: string | null }, inputs_saved: boolean, spouse: { party_id: string, name: string } | null, cost_basis: { register_amount: number, contributions_amount: number, amount: number, complete: boolean, gaps_sv: string[] }, result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_spouse_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number }, warnings: { code: string, message_sv: string }[] }[],
     company_holders: { party_id: string, name: string, shares: number }[]
   },
   meta: {
@@ -108,7 +108,7 @@ Request body:
   cost_basis_override?: number | null,
   payroll_base_override?: number | null,
   own_pay_override?: number | null,
-  uses_basic_amount?: boolean | null,
+  other_holdings_pct?: number | null,
   spouse_party_id?: string | null,
   note?: string | null
 }
@@ -129,7 +129,7 @@ Response `200`:
   data: {
     party_id: string,
     income_year: number,
-    inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, uses_basic_amount: boolean, spouse_party_id: string | null, note: string | null, updated_at: string | null },
+    inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, other_holdings_pct: number | null, spouse_party_id: string | null, note: string | null, updated_at: string | null },
     result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_spouse_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number } | null
   },
   meta: {

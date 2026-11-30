@@ -19,7 +19,7 @@ function input(over: Partial<Omit<K10Input, 'dividend'>> & { payroll?: number; o
     params: P2026,
     shares_at_start: 1_000,
     total_shares_at_start: 1_000,
-    uses_basic_amount: true,
+    other_holdings_pct: null,
     payroll_base: { amount: payroll, source: 'payroll', detail_sv: '' },
     own_pay: { amount: ownPay, source: 'payroll', detail_sv: '' },
     cost_basis: { amount: cost, source: 'register', detail_sv: '' },
@@ -136,8 +136,21 @@ describe('computeK10', () => {
     expect(r.wage_space).toBe(52_600)
   })
 
-  it('no grundbelopp when the owner uses it in another company', () => {
-    const r = computeK10(input({ uses_basic_amount: false }))
+  it('one grundbelopp per owner in all: split by the holdings when the companies together would give more (57:11 a)', () => {
+    // Audit case F: 100 % here and 100 % in another fåmansföretag: 322 400 x 100 / 200.
+    expect(computeK10(input({ other_holdings_pct: 100 })).basic_amount).toBe(161_200)
+    // 100 % here and 10 % elsewhere: 322 400 x 100 / 110.
+    expect(computeK10(input({ other_holdings_pct: 10 })).basic_amount).toBe(293_090.91)
+    // 30 % here and 50 % elsewhere fit within one grundbelopp: 30 % of 322 400.
+    const fits = computeK10(input({ shares_at_start: 300, other_holdings_pct: 50 }))
+    expect(fits.basic_amount).toBe(96_720)
+    // No other holdings: the full share of the grundbelopp here.
+    expect(computeK10(input({ other_holdings_pct: 0 })).basic_amount).toBe(322_400)
+    expect(computeK10(input({})).basic_amount).toBe(322_400)
+  })
+
+  it('no grundbelopp while an owner who said it is used elsewhere has not given the holdings', () => {
+    const r = computeK10(input({ other_holdings_pct: 'unanswered' }))
     expect(r.basic_amount).toBe(0)
     expect(r.lines.find((l) => l.key === 'basic_amount')!.source).toBe('owner')
   })

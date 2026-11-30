@@ -5,7 +5,11 @@
  * the owner entered; every line names its figure and its source.
  *
  *   grundbelopp            = 4 IBB x the owner's shares / all shares, at the
- *                            start of the year (only in one company)
+ *                            start of the year; one grundbelopp per owner in
+ *                            all, so with kvalificerade andelar in other
+ *                            fåmansföretag it is split in proportion to the
+ *                            holdings once their shares would exceed it
+ *                            (57:11 a)
  *   lönebaserat utrymme    = 50 % x (owner's share x löneunderlag - 8 IBB),
  *                            at least 0, at most 50 x own cash pay; for two
  *                            delägare who are makar at the start of the
@@ -58,8 +62,12 @@ export interface K10Input {
   shares_at_start: number
   /** Every share of the company at the start of the inkomstår. */
   total_shares_at_start: number
-  /** The grundbelopp is used for shares in one company only. */
-  uses_basic_amount: boolean
+  /**
+   * The owner's kvalificerade andelar in other fåmansföretag, their holdings
+   * summed in percent (57:11 a); null when they hold none. 'unanswered': the
+   * owner said the grundbelopp is used elsewhere without giving the holdings.
+   */
+  other_holdings_pct: number | null | 'unanswered'
   /** Löneunderlag: cash pay in the year before the inkomstår. */
   payroll_base: K10Figure
   /** The owner's and närståendes own cash pay in the year before (the 50 times cap). */
@@ -138,7 +146,21 @@ export function computeK10(input: K10Input): K10Result {
   const sharePct = roundOre(share * 100)
 
   const basicCompany = BASIC_AMOUNT_IBB * p.ibb_prior_year
-  const basic = input.uses_basic_amount ? roundOre(basicCompany * share) : 0
+  // One grundbelopp per owner in all: when the shares in every company together
+  // would get more, it is split in proportion to the holdings (57:11 a).
+  const other = input.other_holdings_pct
+  const otherPct = typeof other === 'number' ? Math.max(0, other) : 0
+  const heldPct = share * 100
+  const split = heldPct > 0 && heldPct + otherPct > 100 ? 100 / (heldPct + otherPct) : 1
+  const basic = other === 'unanswered' ? 0 : roundOre(basicCompany * share * split)
+  const basicDetail =
+    other === 'unanswered'
+      ? 'Ange dina innehav i andra fåmansföretag: grundbeloppet delas efter innehaven (57 kap. 11 a § IL)'
+      : split < 1
+        ? `Ett grundbelopp totalt, delat efter innehaven: ${kr(roundOre(heldPct))} % här och ${kr(otherPct)} % i andra fåmansföretag (57 kap. 11 a § IL)`
+        : other === null
+          ? 'Grundbeloppet fördelat efter antal aktier; inga kvalificerade andelar i andra fåmansföretag'
+          : 'Grundbeloppet fördelat efter antal aktier; innehaven i alla bolag ryms i ett grundbelopp'
 
   const payrollBase = roundOre(Math.max(0, input.payroll_base.amount))
   const payrollOwnerShare = roundOre(payrollBase * share)
@@ -183,13 +205,7 @@ export function computeK10(input: K10Input): K10Result {
   const lines: K10Line[] = [
     line('ownership_share', 'Ägarandel vid årets ingång', sharePct, 'register', `${kr(input.shares_at_start)} av ${kr(input.total_shares_at_start)} aktier enligt aktieboken ${prior}-12-31`, 'percent'),
     line('basic_amount_company', 'Grundbelopp för bolaget', basicCompany, 'rule', `4 inkomstbasbelopp ${prior} (4 x ${kr(p.ibb_prior_year)} kr)`),
-    line(
-      'basic_amount',
-      'Grundbelopp för dina aktier',
-      basic,
-      input.uses_basic_amount ? 'computed' : 'owner',
-      input.uses_basic_amount ? 'Grundbeloppet fördelat efter antal aktier' : 'Grundbeloppet används i ett annat bolag (ditt val)',
-    ),
+    line('basic_amount', 'Grundbelopp för dina aktier', basic, other === 'unanswered' ? 'owner' : 'computed', basicDetail),
     line('payroll_base', `Löneunderlag (kontant lön ${prior})`, payrollBase, input.payroll_base.source, input.payroll_base.detail_sv),
     line('payroll_owner_share', 'Din andel av löneunderlaget', payrollOwnerShare, 'computed', `Löneunderlaget x ägarandelen ${kr(sharePct)} %`),
     ...(spouse

@@ -34,7 +34,7 @@ const RESULT = computeK10({
   params: k10Parameters(2026)!,
   shares_at_start: 1_000,
   total_shares_at_start: 1_000,
-  uses_basic_amount: true,
+  other_holdings_pct: null,
   payroll_base: { amount: 0, source: 'payroll', detail_sv: '' },
   own_pay: { amount: 0, source: 'payroll', detail_sv: '' },
   cost_basis: { amount: 25_000, source: 'register', detail_sv: '' },
@@ -74,7 +74,7 @@ describe('Bolaget owner tax operations', () => {
           identity: 'XXXXXXXX-1234',
           shares_at_start: 1_000,
           dividend_received: 0,
-          inputs: { saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: null, note: null, updated_at: null },
+          inputs: { saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: null, uses_basic_amount: true, spouse_party_id: null, note: null, updated_at: null },
           inputs_saved: false,
           spouse: null,
           cost_basis: { register_amount: 25_000, contributions_amount: 0, amount: 25_000, complete: true, gaps: [], gaps_sv: [] },
@@ -90,6 +90,9 @@ describe('Bolaget owner tax operations', () => {
     const data = (outcome as { data: Record<string, unknown> }).data
     expect(k10Get.output.safeParse(data).success).toBe(true)
     expect(JSON.stringify(data)).not.toContain('own_pay_employees')
+    // The grundbelopp answer is the holdings elsewhere; the old yes or no stays inside.
+    expect(JSON.stringify(data)).toContain('"other_holdings_pct":null')
+    expect(JSON.stringify(data)).not.toContain('uses_basic_amount')
     expect(vi.mocked(loadK10Year).mock.calls[0]![1]).toBe(2026)
   })
 

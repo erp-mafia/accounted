@@ -23,7 +23,12 @@ export const K10InputsBody = z
     cost_basis_override: AMOUNT.nullish().describe('Your omkostnadsbelopp for the shares held at the start of the year; null clears it.'),
     payroll_base_override: AMOUNT.nullish().describe('The löneunderlag when it differs from the payroll here (subsidiaries, state-subsidised pay); null clears it.'),
     own_pay_override: AMOUNT.nullish().describe('Your and your närståendes cash pay from the company the year before; null clears it.'),
-    uses_basic_amount: z.boolean().nullish().describe('False when you use the grundbelopp in another company this year.'),
+    other_holdings_pct: z
+      .number()
+      .min(0)
+      .max(10_000)
+      .nullish()
+      .describe('Your holdings of kvalificerade andelar in other fåmansföretag, summed in percent (100 for one other company you own fully). One grundbelopp per person in all, split by the holdings (IL 57:11 a). null: none, the full grundbelopp here.'),
     spouse_party_id: UUID.nullish().describe('The other delägare of this company you were married to at the start of the year: the lönebaserat utrymme is then computed for both your shares together (IL 57:16 andra stycket). null clears it.'),
     note: NOTE.nullish(),
   })

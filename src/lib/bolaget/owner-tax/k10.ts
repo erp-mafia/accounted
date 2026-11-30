@@ -40,6 +40,13 @@ export interface K10OwnerInputs {
   cost_basis_override: number | null
   payroll_base_override: number | null
   own_pay_override: number | null
+  /**
+   * The owner's kvalificerade andelar in other fåmansföretag, holdings summed
+   * in percent (IL 57:11 a: one grundbelopp in all, split by the holdings);
+   * null when they hold none.
+   */
+  other_holdings_pct: number | null
+  /** Saved before other_holdings_pct existed: false said the grundbelopp is used in another company, without the holdings. */
   uses_basic_amount: boolean
   /** The other delägare the owner was married to at the start of the year (IL 57:16 andra stycket). */
   spouse_party_id: string | null
@@ -52,6 +59,7 @@ export const EMPTY_K10_INPUTS: K10OwnerInputs = {
   cost_basis_override: null,
   payroll_base_override: null,
   own_pay_override: null,
+  other_holdings_pct: null,
   uses_basic_amount: true,
   spouse_party_id: null,
   note: null,
@@ -98,6 +106,7 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
     cost_basis_override: num(row.cost_basis_override),
     payroll_base_override: num(row.payroll_base_override),
     own_pay_override: num(row.own_pay_override),
+    other_holdings_pct: num(row.other_holdings_pct),
     uses_basic_amount: row.uses_basic_amount !== false,
     spouse_party_id: (row.spouse_party_id as string | null) ?? null,
     note: (row.note as string | null) ?? null,
@@ -108,7 +117,7 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
 export async function loadK10Inputs(ctx: OperationContext, year: number): Promise<Map<string, K10OwnerInputs>> {
   const { data, error } = await ctx.supabase
     .from('k10_owner_inputs')
-    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, uses_basic_amount, spouse_party_id, note, updated_at')
+    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, other_holdings_pct, uses_basic_amount, spouse_party_id, note, updated_at')
     .eq('company_id', ctx.companyId)
     .eq('income_year', year)
   if (error) throw new Error(`k10_owner_inputs read failed: ${error.message}`)
@@ -134,6 +143,12 @@ function unsupportedReason(year: number): string {
     return `K10-underlaget beräknas med 3:12-reglerna från inkomstår ${K10_FIRST_YEAR} (SFS 2025:1361). För ${year} gäller de tidigare reglerna; använd Skatteverkets K10 för det året.`
   }
   return `Inkomstbasbelopp och statslåneränta för inkomstår ${year} är inte inlagda ännu. Underlaget finns för ${supportedK10Years().join(', ')}.`
+}
+
+/** The holdings elsewhere the grundbelopp is split by: an old 'used elsewhere' with no holdings given is unanswered. */
+function otherHoldings(inputs: K10OwnerInputs): number | null | 'unanswered' {
+  if (inputs.other_holdings_pct !== null) return inputs.other_holdings_pct
+  return inputs.uses_basic_amount ? null : 'unanswered'
 }
 
 function figure(amount: number, source: K10Figure['source'], detail_sv: string): K10Figure {
@@ -221,6 +236,9 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     if (own.employees.length === 0 && ownerInputs.own_pay_override === null && payroll.total > 0) {
       warnings.push({ code: 'K10_OWN_PAY_UNMATCHED', message_sv: `Ingen anställd i lönekörningarna ${year - 1} har namnet ${name || 'på ägaren'}. Ange din och närståendes kontanta lön, annars blir det lönebaserade utrymmet 0 kr.` })
     }
+    if (otherHoldings(ownerInputs) === 'unanswered' && person.shares > 0) {
+      warnings.push({ code: 'K10_OTHER_HOLDINGS_MISSING', message_sv: 'Grundbeloppet är 0 kr tills du anger dina innehav i andra fåmansföretag: du får ett grundbelopp totalt, delat efter innehaven (57 kap. 11 a § IL).' })
+    }
     if (spouseId && !spouse) {
       warnings.push({ code: 'K10_SPOUSE_NOT_HOLDER', message_sv: `${spousePerson?.name || 'Maken eller makan'} ägde inga aktier i bolaget vid årets ingång, så det lönebaserade utrymmet räknas för dig ensam.` })
     }
@@ -232,7 +250,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           params,
           shares_at_start: holding?.shares ?? 0,
           total_shares_at_start: totalShares,
-          uses_basic_amount: ownerInputs.uses_basic_amount,
+          other_holdings_pct: otherHoldings(ownerInputs),
           payroll_base: payrollFigure(ownerInputs),
           spouse,
           own_pay:
@@ -293,7 +311,8 @@ export interface K10InputsInput {
   cost_basis_override?: number | null
   payroll_base_override?: number | null
   own_pay_override?: number | null
-  uses_basic_amount?: boolean | null
+  /** Holdings of kvalificerade andelar in other fåmansföretag, summed in percent; null: none. */
+  other_holdings_pct?: number | null
   /** The other delägare the owner was married to at the start of the year; null clears it. */
   spouse_party_id?: string | null
   note?: string | null
@@ -324,7 +343,9 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
       cost_basis_override: pick('cost_basis_override', input.cost_basis_override === undefined ? undefined : input.cost_basis_override === null ? null : roundOre(input.cost_basis_override)),
       payroll_base_override: pick('payroll_base_override', input.payroll_base_override === undefined ? undefined : input.payroll_base_override === null ? null : roundOre(input.payroll_base_override)),
       own_pay_override: pick('own_pay_override', input.own_pay_override === undefined ? undefined : input.own_pay_override === null ? null : roundOre(input.own_pay_override)),
-      uses_basic_amount: input.uses_basic_amount ?? current.uses_basic_amount,
+      other_holdings_pct: input.other_holdings_pct === undefined ? current.other_holdings_pct : input.other_holdings_pct === null ? null : roundOre(input.other_holdings_pct),
+      // An answer on the holdings replaces the yes or no saved before it.
+      uses_basic_amount: input.other_holdings_pct === undefined ? current.uses_basic_amount : true,
       spouse_party_id: input.spouse_party_id === undefined ? owner.spouse?.party_id ?? current.spouse_party_id : input.spouse_party_id,
       note: input.note === undefined ? current.note : input.note?.trim() || null,
       updated_at: current.updated_at,
@@ -359,6 +380,7 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
         cost_basis_override: next.cost_basis_override,
         payroll_base_override: next.payroll_base_override,
         own_pay_override: next.own_pay_override,
+        other_holdings_pct: next.other_holdings_pct,
         uses_basic_amount: next.uses_basic_amount,
         spouse_party_id: next.spouse_party_id,
         note: next.note,
