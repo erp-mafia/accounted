@@ -558,10 +558,12 @@ export async function withChangesAfterFiling(
       if (movedIn && !readByRutor(entry)) continue
       if (!movedIn) {
         // Moved out: the period's special entries no longer list it, so the
-        // shape is judged on its own lines, as a staged voucher is.
+        // shape is judged on its own lines, as a staged voucher is. A shaped
+        // verifikat was read by the filing only if a mark made by then said so.
+        if (entry.source_type === 'vat_settlement' || closingIds.has(entry.id)) continue
         taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
         const shaped = momsredovisningShapeOfLines(linesOf(entry.id), taxAccounts, { storno: Boolean(entry.reverses_id) })
-        if (entry.source_type === 'vat_settlement' || closingIds.has(entry.id) || shaped) continue
+        if (shaped && !(await markedNotMomsredovisningAt(supabase, companyId, [entry], baseline)).has(entry.id)) continue
       }
       const change: RutorChange = {}
       addInto(change, linesChange(entry.id, linesOf(entry.id), accounts, deferrals), movedIn ? 1 : -1)

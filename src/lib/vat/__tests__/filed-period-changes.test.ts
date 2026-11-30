@@ -435,6 +435,46 @@ describe('withChangesAfterFiling', () => {
       expect(record.changed_after_filing?.rutor_change).toEqual({ ruta30: -100, ruta48: -90, ruta49: -10 })
     })
 
+    describe('moved out of the filed period', () => {
+      const redatedOut = {
+        id: 'r8',
+        journal_entry_id: 'e7',
+        rattelse_type: 'metadata',
+        old_entry_date: '2026-07-31',
+        new_entry_date: '2026-08-01',
+        struck_lines: null,
+        added_lines: null,
+        created_at: '2026-09-03T12:00:00Z',
+      }
+
+      it('takes back what the filing read when a mark made by then kept it read', async () => {
+        const mock = ledger({
+          rattelseEntries: [{ ...filed, entry_date: '2026-08-01' }],
+          rattelser: [redatedOut],
+          lines: linesNow(CLEARING),
+          marks: [{ journal_entry_id: 'e7', action: 'not_momsredovisning', created_at: '2026-08-05T08:00:00Z', id: 'm1' }],
+        })
+
+        const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+        expect(record.changed_after_filing?.rutor_change).toEqual({ ruta30: 100, ruta48: 100 })
+        expect(record.changed_after_filing?.verifikat).toMatchObject([{ journal_entry_id: 'e7', kind: 'redated' }])
+      })
+
+      it('moves no ruta when the filing left it out as a momsredovisning', async () => {
+        const mock = ledger({
+          rattelseEntries: [{ ...filed, entry_date: '2026-08-01' }],
+          rattelser: [redatedOut],
+          lines: linesNow(CLEARING),
+          marks: [{ journal_entry_id: 'e7', action: 'not_momsredovisning', created_at: '2026-08-20T08:00:00Z', id: 'm1' }],
+        })
+
+        const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+        expect(record.changed_after_filing).toBeNull()
+      })
+    })
+
     it('moves only the rättelse\'s own lines on an opening balance, which no shape applies to', async () => {
       const opening: ImpactLine[] = [
         { account_number: '1930', debit_amount: 6000, credit_amount: 0 },
