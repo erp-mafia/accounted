@@ -193,6 +193,37 @@ describe('withGrantOutcome', () => {
     })
   })
 
+  it('names a reused payment reference and a filed momsdeklaration as the reasons they are, and still reads the old reason', () => {
+    const reused = withGrantOutcome(staged, { applied: false, reason: 'payment_reference_reused', detail: { grant_id: 'g-2' } }, 'create_supplier_invoice_from_inbox')
+    expect(reused).toMatchObject({
+      approve: staged.approve,
+      grant: { applied: false, reason: 'payment_reference_reused' },
+      message: expect.stringContaining('did not apply (the payment reference is already on another invoice of this supplier), so it waits for approval'),
+    })
+    const filed = withGrantOutcome(staged, { applied: false, reason: 'filed_vat_period' }, 'create_supplier_invoice_from_inbox')
+    expect(filed).toMatchObject({ message: expect.stringContaining('did not apply (it changes a VAT return already filed)') })
+    // Until migration 20261129121517 is applied the rule holds both as payment_details: still a hold, still said.
+    const before = withGrantOutcome(staged, { applied: false, reason: 'payment_details' }, 'create_supplier_invoice_from_inbox')
+    expect(before).toMatchObject({ approve: staged.approve, grant: { applied: false, reason: 'payment_details' } })
+  })
+
+  it('keeps what the staging warned about in the answer of a booking a rule made', () => {
+    const note = 'Momsdeklarationen för 2026-Q3 är redan inlämnad (2026-11-11), och bokningen ändrar underlaget för den.'
+    const warned = { ...staged, preview: { ...(staged.preview as Record<string, unknown>), compliance_warning: note } }
+    const result = withGrantOutcome(warned, {
+      applied: true,
+      committed: true,
+      grant: GRANT,
+      journalEntryId: 'je-1',
+      patternVerified: true,
+      result: { status: 'committed' },
+    })
+    expect(result.message).toMatch(/^Booked without approval under the company's rule/)
+    expect(result.message).toContain(`WARNING: ${note}`)
+    const quiet = withGrantOutcome(staged, { applied: true, committed: true, grant: GRANT, journalEntryId: 'je-1', patternVerified: true, result: { status: 'committed' } })
+    expect(quiet.message).not.toContain('WARNING')
+  })
+
   it('names every refusal the gate answers, in words the agent can relay', () => {
     const silent = new Set(['no_grant', 'operation_not_found', 'operation_not_pending', 'operation_type_not_granted', 'not_a_key_credential', 'unknown_counterparty', 'no_grant_for_counterparty', 'unknown_supplier'])
     for (const reason of GRANT_REFUSAL_REASONS) {

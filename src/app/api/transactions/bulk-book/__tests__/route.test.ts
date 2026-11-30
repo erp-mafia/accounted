@@ -69,6 +69,12 @@ vi.mock('@/lib/transactions/link-learning', () => ({
   learnFromBankLink: vi.fn().mockResolvedValue({ outcome: 'learned' }),
 }))
 
+// The verifikat's other bank-fed accounts meet their open rows after the
+// booking; the helper is tested in lib/reconciliation/__tests__/voucher-bank-link.test.ts.
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOtherAccountRows: vi.fn().mockResolvedValue({ linked: 0, suggested: 0 }),
+}))
+
 // The booking-time duplicate guard runs several queries of its own per tx;
 // stubbing it keeps the queued supabase mock aligned with the route's queries.
 // Detection behaviour is covered in
@@ -106,6 +112,7 @@ import { resolveSkattekontoAccount } from '@/lib/skatteverket/skattekonto-accoun
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import { detectBookingDuplicate } from '@/lib/transactions/booking-duplicate-detection'
+import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { recordDecisions } from '@/lib/suggestion-log/record'
@@ -413,6 +420,13 @@ describe('POST /api/transactions/bulk-book', () => {
       type: 'journal_entry.committed',
       payload: { entry: posted, userId: 'user-1', companyId: 'company-1' },
     })
+    // Its lines on other bank-fed accounts meet their open rows, the rows'
+    // own ledger (one per row) left out.
+    expect(vi.mocked(linkOtherAccountRows)).toHaveBeenCalledWith(
+      expect.anything(), 'company-1', 'user-1',
+      expect.objectContaining({ journalEntryId: JE, entryDate: '2026-06-05' }),
+      ['1930', '1930'], expect.anything(),
+    )
   })
 
   it('books a system skattekonto template on 2012 for a firm that runs the skattekonto there (PH 175)', async () => {

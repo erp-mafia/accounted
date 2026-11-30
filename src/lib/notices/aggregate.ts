@@ -7,6 +7,7 @@ import {
   detectBankSwitchNotices,
   detectBrokenBankConnections,
   detectExpiringBankConnections,
+  detectKivraActivationWaiting,
   detectNoFiscalYear,
   detectOtherAccountHint,
   detectPosConnectionAction,
@@ -59,6 +60,7 @@ export async function getCompanyNotices(
       // roles cannot. userId and companyId are the authenticated caller's.
       detectSkvDisconnected(createServiceClient(), userId, companyId, now),
       detectPosConnectionAction(supabase, companyId),
+      detectKivraActivationWaiting(supabase, companyId, now),
       detectBackupFailing(supabase, companyId),
       detectExpiringBankConnections(supabase, companyId, now),
       detectSkvUnexplained(supabase, companyId),

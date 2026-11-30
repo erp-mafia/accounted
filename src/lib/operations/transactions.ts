@@ -597,6 +597,9 @@ export const transactionsMatchBatch = defineOperation({
         expected_lines: p.expected_lines,
         expected_lines_balanced: p.expected_lines_balanced,
         expected_fx: p.expected_fx,
+        // The registration verifikat approval books first per supplier
+        // invoice (defer_invoice_booking), before the samlingsverifikation.
+        ...(p.registration_entries ? { books_registration_first: true, registration_entries: p.registration_entries } : {}),
         // The sale verifikat approval books first per customer invoice
         // (defer_invoice_booking), before the samlingsverifikation.
         ...(p.sale_entries ? { books_sale_first: true, sale_entries: p.sale_entries } : {}),

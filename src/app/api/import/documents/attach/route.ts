@@ -1,9 +1,15 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
+import { computeSHA256, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
-import { planPermitsAttach } from '@/lib/documents/underlag-import'
+import {
+  planPermitsAttach,
+  UNDERLAG_FILENAME_RULE_ID,
+  underlagHeldElsewhere,
+  underlagHeldElsewhereMessages,
+  type UnderlagHeldElsewhere,
+} from '@/lib/documents/underlag-import'
 import { uploadedFileBaseName } from '@/lib/documents/upload-file-name'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
@@ -53,6 +59,10 @@ const AttachFieldsSchema = z.object({
  * Idempotent per (verifikat, content): re-running the same import converges on
  * the same document row rather than archiving duplicates, via the deterministic
  * document id that `idempotency_key` reserves.
+ *
+ * Bytes that are already underlag on another verifikat are refused with
+ * UNDERLAG_ALREADY_ELSEWHERE naming it (underlagHeldElsewhere), unless both
+ * copies are the old system's own export of one file to several verifikat.
  */
 export const POST = withRouteContext(
   'import.documents.attach',
@@ -120,7 +130,7 @@ export const POST = withRouteContext(
     // company an entry belongs to.
     const { data: entry, error: entryError } = await supabase
       .from('journal_entries')
-      .select('id, fiscal_period_id, status, source_voucher_series, source_voucher_number')
+      .select('id, fiscal_period_id, status, entry_date, voucher_series, voucher_number, source_voucher_series, source_voucher_number')
       .eq('id', journalEntryId)
       .eq('company_id', companyId!)
       .maybeSingle()
@@ -181,9 +191,37 @@ export const POST = withRouteContext(
       return errorResponseFromCode('UNDERLAG_REF_MISMATCH', opLog, { requestId })
     }
 
+    // The plan saw only the name. The bytes may already be underlag on another
+    // verifikat: a folder with files from two fiscal years resolves another
+    // year's A31 to this year's, and a supplier invoice number reads as a
+    // voucher number. Where the bytes already sit outranks the name, and the
+    // link this route writes can never be moved.
+    let buffer: ArrayBuffer
+    let heldElsewhere: UnderlagHeldElsewhere | null
     try {
-      const buffer = await file.arrayBuffer()
+      buffer = await file.arrayBuffer()
+      heldElsewhere = await underlagHeldElsewhere(supabase, companyId!, await computeSHA256(buffer), entry, {
+        filename: override ? null : fileName,
+      })
+    } catch (err) {
+      opLog.error('underlag attach content lookup failed', err as Error)
+      return errorResponseFromCode('DOC_LINK_FAILED', opLog, { requestId })
+    }
+    if (heldElsewhere) {
+      opLog.warn('underlag attach refused: the file is already underlag on another verifikat', {
+        override,
+        heldOnJournalEntryId: heldElsewhere.journal_entry_id,
+      })
+      const messages = underlagHeldElsewhereMessages(heldElsewhere, entry)
+      return errorResponseFromCode('UNDERLAG_ALREADY_ELSEWHERE', opLog, {
+        requestId,
+        messageSv: messages.message_sv,
+        messageEn: messages.message_en,
+        details: heldElsewhere,
+      })
+    }
 
+    try {
       const document = await uploadDocument(
         supabase,
         user.id,
@@ -196,7 +234,7 @@ export const POST = withRouteContext(
           // file the person placed by hand (override) is their confirmation.
           linkBasis: override
             ? linkBasisColumns('user_confirmed')
-            : linkBasisColumns('import_carried_over', { rule_id: 'underlag_filename_reference', reference: fileName.slice(0, 200) }),
+            : linkBasisColumns('import_carried_over', { rule_id: UNDERLAG_FILENAME_RULE_ID, reference: fileName.slice(0, 200) }),
           // The file lands on a posted verifikat by construction, so the
           // booking is already known and a model pass per file buys nothing.
           // Run inline through document.uploaded (the bus awaits its
@@ -204,9 +242,9 @@ export const POST = withRouteContext(
           // on a few hundred migrated files (#2188). Same opt-out as the
           // provider underlag sweep (#1783), for the same reason.
           extractionOwner: 'none',
-          // Scope the deterministic id to the target verifikat: the same
-          // receipt may legitimately back several verifikat, so content alone
-          // must not dedupe across them.
+          // Scope the deterministic id to the target verifikat: one file the
+          // export lists under several verifikat backs each of them, so
+          // content alone must not dedupe across them.
           idempotency_key: journalEntryId,
         },
       )

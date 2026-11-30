@@ -24,8 +24,10 @@ vi.mock('@/lib/operations/inbox-pair-guard', () => ({
 // (lib/reconciliation/voucher-bank-link.ts, tested there): here only that
 // the door asks, and when it must not.
 const mockBankLink = vi.hoisted(() => vi.fn())
+const mockCorrectedBankLink = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ linked: 0, suggested: 0 })))
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOpenBankRowsToVoucher: (...args: unknown[]) => mockBankLink(...args),
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => mockCorrectedBankLink(...args),
 }))
 
 // Where a correction lands and its VAT advice (lib/vat/moved-correction-vat.ts,
@@ -1361,6 +1363,9 @@ describe('commitPendingOperation: correct_entry', () => {
     )
     // A row staged without a description keeps correctEntry's default text.
     expect(vi.mocked(correctEntry).mock.calls[0][5]?.description).toBeUndefined()
+    // The corrected verifikat meets an open bank row it books.
+    expect(mockCorrectedBankLink).toHaveBeenCalledTimes(1)
+    expect(mockCorrectedBankLink).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'je-corrected', expect.anything())
   })
 
   it('passes a staged description through to correctEntry (#1031 on the MCP door)', async () => {

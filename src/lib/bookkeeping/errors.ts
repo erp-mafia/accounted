@@ -37,6 +37,10 @@ export const REVERSAL_HOOK_MISSING = 'REVERSAL_HOOK_MISSING' as const
 export const SI_REGISTRATION_STORNO_HAS_PAYMENTS = 'SI_REGISTRATION_STORNO_HAS_PAYMENTS' as const
 export const INVOICE_STORNO_ISSUED = 'INVOICE_STORNO_ISSUED' as const
 export const SALARY_RUN_STORNO_BOOKED = 'SALARY_RUN_STORNO_BOOKED' as const
+export const INVOICE_STORNO_WITHDRAWN = 'INVOICE_STORNO_WITHDRAWN' as const
+export const SI_REGISTRATION_STORNO_CREDITED = 'SI_REGISTRATION_STORNO_CREDITED' as const
+export const EXPENSE_CLAIM_STORNO_REGISTERED = 'EXPENSE_CLAIM_STORNO_REGISTERED' as const
+export const EXPENSE_CLAIM_STORNO_PAID = 'EXPENSE_CLAIM_STORNO_PAID' as const
 export const CURRENCY_REVALUATION_ALREADY_EXISTS = 'CURRENCY_REVALUATION_ALREADY_EXISTS' as const
 export const ASSET_DEPRECIATION_REFUSED = 'ASSET_DEPRECIATION_REFUSED' as const
 export const INVALID_MAPPING_RESULT = 'INVALID_MAPPING_RESULT' as const
@@ -59,6 +63,9 @@ export const INVOICE_DEFERRED_INCOME_PERIOD_PAST = 'INVOICE_DEFERRED_INCOME_PERI
 export const CUTOFF_CARRY_REVERSAL_DATE = 'CUTOFF_CARRY_REVERSAL_DATE' as const
 export const KONTANTMETOD_CARRY_HAS_SETTLEMENTS = 'KONTANTMETOD_CARRY_HAS_SETTLEMENTS' as const
 export const CUTOFF_CARRY_CORRECTION_REFUSED = 'CUTOFF_CARRY_CORRECTION_REFUSED' as const
+export const OPENING_BALANCE_CORRECTION_OWN_FLOW = 'OPENING_BALANCE_CORRECTION_OWN_FLOW' as const
+export const SALARY_RUN_CORRECTION_OWN_FLOW = 'SALARY_RUN_CORRECTION_OWN_FLOW' as const
+export const DEPRECIATION_CORRECTION_OWN_FLOW = 'DEPRECIATION_CORRECTION_OWN_FLOW' as const
 export const IMPORT_VAT_WITHOUT_BASE = 'IMPORT_VAT_WITHOUT_BASE' as const
 export const CORRECTION_BANK_ACCOUNT_CHANGED = 'CORRECTION_BANK_ACCOUNT_CHANGED' as const
 export const UNATTENDED_COMMIT_LIMIT_EXCEEDED = 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' as const
@@ -362,6 +369,67 @@ export class BookedSalaryRunStornoError extends Error {
   constructor(public readonly salaryRunId: string) {
     super('The voucher belongs to a booked payroll run. Correct the payroll run instead.')
     this.name = 'BookedSalaryRunStornoError'
+  }
+}
+
+/**
+ * Raised before anything is written when the verifikat of a customer invoice
+ * (source_type invoice_created) would be reversed after the invoice was
+ * credited or written off as a kundförlust: the credit note or the kundförlust
+ * verifikat already took the sale out of the ledger, so a storno would take it
+ * out a second time (lib/invoices/invoice-verifikat-reversal.ts).
+ */
+export class WithdrawnInvoiceStornoError extends Error {
+  readonly code = INVOICE_STORNO_WITHDRAWN
+  constructor(
+    public readonly invoiceId: string,
+    public readonly invoiceStatus: string,
+  ) {
+    super('The voucher books a customer invoice that is already credited or written off. Its voucher is not reversed again.')
+    this.name = 'WithdrawnInvoiceStornoError'
+  }
+}
+
+/**
+ * Raised before anything is written when the registration verifikat of a
+ * supplier invoice (source_type supplier_invoice_registered) would be
+ * reversed while the invoice is credited: its credit note already took the
+ * purchase out of the ledger, so the crediting is undone first
+ * (lib/supplier-invoices/registration-reversal.ts).
+ */
+export class SupplierInvoiceRegistrationCreditedError extends Error {
+  readonly code = SI_REGISTRATION_STORNO_CREDITED
+  constructor(public readonly supplierInvoiceId: string) {
+    super('The supplier invoice this voucher registers is credited. Undo the credit first, then reverse the voucher.')
+    this.name = 'SupplierInvoiceRegistrationCreditedError'
+  }
+}
+
+/**
+ * Raised before anything is written when the verifikat of an expense claim
+ * (source_type expense_claim) would be reversed while the claim stands and is
+ * not yet repaid: Ta bort on the claim reverses the verifikat and removes the
+ * claim together (lib/expenses/claim-verifikat-reversal.ts).
+ */
+export class RegisteredExpenseClaimStornoError extends Error {
+  readonly code = EXPENSE_CLAIM_STORNO_REGISTERED
+  constructor(public readonly expenseClaimId: string) {
+    super('The voucher books an expense claim. Delete the claim instead, which reverses the voucher with it.')
+    this.name = 'RegisteredExpenseClaimStornoError'
+  }
+}
+
+/**
+ * Raised before anything is written when the verifikat of an expense claim
+ * (source_type expense_claim) would be reversed after the claim was paid out
+ * or put on a payslip past draft: Ta bort refuses such a claim, and the
+ * verifikat is corrected instead (lib/expenses/claim-verifikat-reversal.ts).
+ */
+export class PaidExpenseClaimStornoError extends Error {
+  readonly code = EXPENSE_CLAIM_STORNO_PAID
+  constructor(public readonly expenseClaimId: string) {
+    super('The voucher books an expense claim that is paid out or repaid with salary. Correct the voucher instead.')
+    this.name = 'PaidExpenseClaimStornoError'
   }
 }
 
@@ -896,6 +964,48 @@ export class CutoffCarryCorrectionRefusedError extends Error {
 }
 
 /**
+ * A rättelse (storno plus a corrected verifikat) of the verifikat the year's
+ * opening balance pointer names, while Korrigera ingående balanser can
+ * correct it: the pointer does not follow a rättelse, so the year would read
+ * the struck verifikat (lib/core/bookkeeping/own-correction-flow.ts).
+ */
+export class OpeningBalanceCorrectionOwnFlowError extends Error {
+  readonly code = OPENING_BALANCE_CORRECTION_OWN_FLOW
+  constructor(public readonly fiscalPeriodId: string) {
+    super("The voucher is the year's opening balance: correct it with Correct opening balances")
+    this.name = 'OpeningBalanceCorrectionOwnFlowError'
+  }
+}
+
+/**
+ * A rättelse of a verifikat a booked salary run names, while Korrigera
+ * lönekörning can correct the run: the run's pointers do not follow a
+ * rättelse, so the run would stand as booked against the struck verifikat
+ * (lib/core/bookkeeping/own-correction-flow.ts).
+ */
+export class SalaryRunCorrectionOwnFlowError extends Error {
+  readonly code = SALARY_RUN_CORRECTION_OWN_FLOW
+  constructor(public readonly salaryRunId: string) {
+    super('The voucher belongs to a booked payroll run: correct it with Correct payroll run')
+    this.name = 'SalaryRunCorrectionOwnFlowError'
+  }
+}
+
+/**
+ * A rättelse of a planenlig avskrivning the asset register names, while its
+ * year is open: the register row does not follow a rättelse, so the register
+ * would count the struck verifikat. A storno releases the row and the
+ * register books the year again (lib/core/bookkeeping/own-correction-flow.ts).
+ */
+export class DepreciationCorrectionOwnFlowError extends Error {
+  readonly code = DEPRECIATION_CORRECTION_OWN_FLOW
+  constructor(public readonly assetId: string) {
+    super('The voucher is a depreciation from the fixed asset register: reverse it and book the depreciation again')
+    this.name = 'DepreciationCorrectionOwnFlowError'
+  }
+}
+
+/**
  * A rättelse that would leave importmoms (rutor 60-62) in the verifikat with
  * no beskattningsunderlag in ruta 50 (#94), the shape the booking doors refuse
  * too (#83, lib/bookkeeping/import-vat-base.ts). The message is the Swedish
@@ -1115,6 +1225,9 @@ export type BookkeepingOperation =
   // Where a storno lands (lib/core/bookkeeping/storno-target.ts).
   | 'load_stornos_of_original'
   | 'load_open_periods'
+  // The register that names a verifikat, and whether its own correction flow
+  // can act (lib/core/bookkeeping/own-correction-flow.ts).
+  | 'load_correction_register'
   | 'replace_opening_balance'
   | 'create_corrected_entry'
   | 'create_corrected_lines'
@@ -1260,6 +1373,10 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof SupplierInvoiceRegistrationHasPaymentsError ||
     err instanceof IssuedInvoiceStornoError ||
     err instanceof BookedSalaryRunStornoError ||
+    err instanceof WithdrawnInvoiceStornoError ||
+    err instanceof SupplierInvoiceRegistrationCreditedError ||
+    err instanceof RegisteredExpenseClaimStornoError ||
+    err instanceof PaidExpenseClaimStornoError ||
     err instanceof CurrencyRevaluationAlreadyExistsError ||
     err instanceof InvalidMappingResultError ||
     err instanceof TransactionMissingSekValueError ||
@@ -1282,6 +1399,9 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof CutoffCarryReversalDateError ||
     err instanceof KontantmetodCarryHasSettlementsError ||
     err instanceof CutoffCarryCorrectionRefusedError ||
+    err instanceof OpeningBalanceCorrectionOwnFlowError ||
+    err instanceof SalaryRunCorrectionOwnFlowError ||
+    err instanceof DepreciationCorrectionOwnFlowError ||
     err instanceof ImportVatWithoutBaseError ||
     err instanceof CorrectionBankAccountChangedError ||
     err instanceof DimensionValidationError ||
@@ -1520,6 +1640,27 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     )
   }
 
+  if (err instanceof WithdrawnInvoiceStornoError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { invoiceId: err.invoiceId, invoiceStatus: err.invoiceStatus } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof SupplierInvoiceRegistrationCreditedError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { supplierInvoiceId: err.supplierInvoiceId } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof RegisteredExpenseClaimStornoError || err instanceof PaidExpenseClaimStornoError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { expenseClaimId: err.expenseClaimId } } },
+      { status: 409 }
+    )
+  }
+
   if (err instanceof CurrencyRevaluationAlreadyExistsError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message } },
@@ -1672,6 +1813,27 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof CutoffCarryCorrectionRefusedError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof OpeningBalanceCorrectionOwnFlowError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { fiscalPeriodId: err.fiscalPeriodId } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof SalaryRunCorrectionOwnFlowError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { salaryRunId: err.salaryRunId } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof DepreciationCorrectionOwnFlowError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { assetId: err.assetId } } },
       { status: 409 }
     )
   }

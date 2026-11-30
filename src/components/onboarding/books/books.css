@@ -217,15 +217,13 @@
 .skv-body.is-away .jny-qsub { opacity: 0; }
 .jny-qactions .is-away { opacity: 0; transition: opacity 300ms var(--ease-out); pointer-events: none; }
 .skv-stage { display: flex; justify-content: center; margin: 2px auto 0; animation: jnyQIn 300ms var(--ease-emphasized); }
-/* the mark above the title, with no hold line of its own: the room under the chip and over its ring is given back */
-.skv-stage.is-compact .stamp { margin: -14px 0 -50px; }
 /* stämpeln: one mark, a slow waiting ring, then the sage ring drawn around it in one stroke */
 .stamp { overflow: visible; max-width: 100%; margin: 6px 0 2px; }
 .stamp .chip { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 1; opacity: 0; transform-origin: 120px 88px; }
-.stamp.is-idle .chip, .stamp.is-away .chip, .stamp.is-back .chip { animation: stamp-in 300ms var(--ease-emphasized) both; }
+.stamp.is-away .chip, .stamp.is-back .chip { animation: stamp-in 300ms var(--ease-emphasized) both; }
 @keyframes stamp-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: scale(1); } }
 .stamp .mark { opacity: 0; transform-origin: 120px 88px; }
-.stamp.is-idle .mark, .stamp.is-away .mark, .stamp.is-back .mark { animation: stamp-in 300ms var(--ease-emphasized) 80ms both; }
+.stamp.is-away .mark, .stamp.is-back .mark { animation: stamp-in 300ms var(--ease-emphasized) 80ms both; }
 .stamp .wait { fill: none; stroke: hsl(var(--muted-foreground)); stroke-width: 1; stroke-dasharray: 2 6; stroke-linecap: round; opacity: 0; transform-origin: 120px 88px; }
 .stamp.is-away .wait { animation: stamp-wait-in 300ms var(--ease-out) 300ms both, stamp-turn 14s linear infinite; }
 .stamp.is-back .wait { animation: skv-fade-out 300ms var(--ease-out) both; }

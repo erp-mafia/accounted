@@ -28,6 +28,7 @@ import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRe
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { loadBookingPrecedents, precedentProposal, type PrecedentBooking } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
+import { isManagedPaymentsRow } from './managed-payments'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -142,7 +143,7 @@ export async function proposeForTransactions(
     readDirectBookingSettings(supabase, companyId),
     supabase
       .from('company_settings')
-      .select('entity_type')
+      .select('entity_type, vat_registered')
       .eq('company_id', companyId)
       .single(),
     // Batch counterparty template matching (1 DB query, in-memory matching)
@@ -194,6 +195,7 @@ export async function proposeForTransactions(
   const mappingRules = mappingRulesBesideSwitchedOff(readRules, switchedOffByName)
 
   const entityType = (settingsRead.data?.entity_type as EntityType) || undefined
+  const vatRegistered = (settingsRead.data as { vat_registered?: boolean | null } | null)?.vat_registered
 
   // The rows an auto-learned rule that is no longer read would have proposed
   // for: the assistant's read may take the row there, but only into a review
@@ -288,7 +290,7 @@ export async function proposeForTransactions(
     // counterpart learned as a cost is shown as the refund it books as.
     const directionMismatch = contradictsLearnedDirection(cpMatch.template, tx.amount)
     proposals[tx.id] = [
-      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch }),
+      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered }),
       ...(proposals[tx.id] || []),
     ]
   }
@@ -360,6 +362,14 @@ export async function proposeForTransactions(
     for (const tx of transactions) {
       proposals[tx.id] = markBlockedProposals(proposals[tx.id] ?? [], tx, blockRules)
     }
+  }
+
+  // A row of a sale Stripe made as the seller (Managed Payments): Stripe has
+  // handled the end customer's moms, and how the company books the row is not
+  // decided here, so every proposal above would be a guess (a card fee, a sale
+  // by the buyer's country). The person, or the agent, decides.
+  for (const tx of transactions) {
+    if (isManagedPaymentsRow(tx)) proposals[tx.id] = []
   }
 
   return { proposals, assistant_reads, direct_booking }

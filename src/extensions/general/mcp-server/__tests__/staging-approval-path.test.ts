@@ -16,9 +16,9 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 // stubbed so the queued reads stay the tool's own: none by default.
 const filedVat = vi.hoisted(() => ({ note: null as string | null, asked: [] as unknown[] }))
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
-  stagedFiledVatNote: async (_supabase: unknown, _companyId: unknown, op: unknown) => {
+  stagedFiledVatNote: async (_ctx: unknown, op: unknown) => {
     filedVat.asked.push(op)
-    return filedVat.note
+    return filedVat.note ? { text: filedVat.note, periods: [] } : null
   },
 }))
 import type { ActorContext } from '../server'
