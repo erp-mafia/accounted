@@ -1414,10 +1414,11 @@ export const skatteverketExtension: Extension = {
             { companyId: ctx.companyId, userId: ctx.userId },
             OMBUD_ROLE_KEYS
           )
-          // Minting the link is the tenant's opt-in: record a pending row
-          // (no grant state yet) so the hourly ombud sync, which only ever
-          // touches existing rows, picks the signed grant up on its own. A
-          // grant Skatteverket withdrew is awaited again from here on.
+          // Minting the link is the tenant's opt-in, also after a Koppla
+          // från: record a pending row (no grant state yet) so the hourly
+          // ombud sync, which only ever touches existing rows, picks the
+          // signed grant up on its own. A grant Skatteverket withdrew is
+          // awaited again from here on.
           const optIn = await recordProbeResult({
             companyId: ctx.companyId,
             environment: currentSkvEnvironment(),
@@ -1425,6 +1426,7 @@ export const skatteverketExtension: Extension = {
             createdBy: ctx.userId,
             error: null,
             reopened: true,
+            optIn: true,
           })
           if (!optIn) {
             // Handing out the link without the row would let the company

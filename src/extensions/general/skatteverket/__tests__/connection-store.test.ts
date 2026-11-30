@@ -44,7 +44,10 @@ function storedRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
-const upsertPayload = () => queued.findCall('skatteverket_company_connections', 'upsert')?.[0] as Record<string, unknown>
+/** The row recordProbeResult wrote: an update of a stored row, or an upsert for an opt-in or a first row. */
+const writtenRow = () =>
+  (queued.findCall('skatteverket_company_connections', 'update') ??
+    queued.findCall('skatteverket_company_connections', 'upsert'))?.[0] as Record<string, unknown>
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -66,7 +69,7 @@ describe('recordProbeResult', () => {
       lasombud: { status: 'error', detail: 'timeout' },
     })
 
-    const payload = upsertPayload()
+    const payload = writtenRow()
     expect(payload).toMatchObject({ lasombud_status: 'granted', status: 'verified' })
     expect(payload).not.toHaveProperty('created_at')
   })
@@ -84,14 +87,14 @@ describe('recordProbeResult', () => {
       error: 'OMBUD_GRANT_MISSING',
     })
 
-    expect(upsertPayload()).toMatchObject({
+    expect(writtenRow()).toMatchObject({
       lasombud_status: 'denied',
       moms_ombud_status: 'denied',
       status: 'pending',
       last_error: 'OMBUD_GRANT_MISSING',
       last_probe_detail: { lasombud: { status: 'denied', detail: 'ombudsregister: lasombud saknas' }, moms_ombud: mine },
     })
-    expect(upsertPayload()).not.toHaveProperty('moms_ombud_checked_at')
+    expect(writtenRow()).not.toHaveProperty('moms_ombud_checked_at')
   })
 
   it('a failed connection read records nothing instead of writing over a granted row', async () => {
@@ -106,7 +109,7 @@ describe('recordProbeResult', () => {
     })
 
     expect(result).toBeNull()
-    expect(upsertPayload()).toBeUndefined()
+    expect(writtenRow()).toBeUndefined()
   })
 
   it('a changed org number starts the opt-in over: no grant, verification or creator carries across', async () => {
@@ -121,13 +124,51 @@ describe('recordProbeResult', () => {
       lasombud: { status: 'error', detail: 'timeout' },
     })
 
-    const payload = upsertPayload()
+    const payload = writtenRow()
     expect(payload.org_number).toBe(ORG)
     // The old number's grants are gone: 'error' cannot keep a grant it never had.
     expect(payload).toMatchObject({ lasombud_status: 'error', moms_ombud_status: 'unknown', verified_at: null })
     expect(payload.created_by).toBe('user-2')
     expect(typeof payload.created_at).toBe('string')
     expect(Date.parse(payload.created_at as string)).toBeGreaterThan(Date.parse('2026-07-01T10:00:00Z'))
+  })
+
+  it('a probe that is not an opt-in never brings back a row the company disconnected, also while it ran', async () => {
+    // Read live; Koppla från landed before the write, so the write, which
+    // the database runs only on a row that is not revoked, matches nothing.
+    queued.enqueue({ data: storedRow({ status: 'pending', lasombud_status: 'unknown', moms_ombud_status: 'unknown', verified_at: null }) })
+    queued.enqueue({ data: null })
+
+    const result = await recordProbeResult({
+      companyId: 'company-1',
+      environment: 'production',
+      orgNumber: ORG,
+      lasombud: { status: 'granted' },
+      momsOmbud: { status: 'granted' },
+    })
+
+    expect(result).toBeNull()
+    expect(queued.findCall('skatteverket_company_connections', 'neq')).toEqual(['status', 'revoked'])
+    expect(queued.findCall('skatteverket_company_connections', 'upsert')).toBeUndefined()
+  })
+
+  it("a member's own appoint or check brings a disconnected row back", async () => {
+    queued.enqueue({ data: storedRow({ status: 'revoked', lasombud_status: 'unknown', moms_ombud_status: 'unknown' }) })
+    queued.enqueue({ data: UPSERTED })
+
+    const result = await recordProbeResult({
+      companyId: 'company-1',
+      environment: 'production',
+      orgNumber: ORG,
+      createdBy: 'user-1',
+      lasombud: { status: 'granted' },
+      momsOmbud: { status: 'granted' },
+      optIn: true,
+    })
+
+    expect(result).toEqual(UPSERTED)
+    expect(queued.findCall('skatteverket_company_connections', 'upsert')?.[0]).toMatchObject({ status: 'verified' })
+    expect(queued.findCall('skatteverket_company_connections', 'neq')).toBeUndefined()
   })
 })
 
@@ -141,7 +182,7 @@ describe('recordProbeResult: a withdrawn grant is marked, a grant not registered
   const record = (input: Partial<Parameters<typeof recordProbeResult>[0]> = {}) =>
     recordProbeResult({ companyId: 'company-1', environment: 'production', orgNumber: ORG, ...input })
   const gone = { status: 'denied' as const, detail: 'ombudsregister 2026-11-09: huvudman saknas' }
-  const detail = () => upsertPayload().last_probe_detail as Record<string, Record<string, unknown> | null>
+  const detail = () => writtenRow().last_probe_detail as Record<string, Record<string, unknown> | null>
 
   it('a granted behorighet the register no longer lists is marked withdrawn', async () => {
     queued.enqueue({ data: storedRow() })
@@ -149,7 +190,7 @@ describe('recordProbeResult: a withdrawn grant is marked, a grant not registered
 
     await record({ lasombud: gone, momsOmbud: gone })
 
-    expect(upsertPayload()).toMatchObject({ lasombud_status: 'denied', moms_ombud_status: 'denied', status: 'pending' })
+    expect(writtenRow()).toMatchObject({ lasombud_status: 'denied', moms_ombud_status: 'denied', status: 'pending' })
     expect(detail().lasombud).toEqual({ ...gone, reason: 'withdrawn' })
     expect(detail().moms_ombud).toEqual({ ...gone, reason: 'withdrawn' })
   })
@@ -180,7 +221,7 @@ describe('recordProbeResult: a withdrawn grant is marked, a grant not registered
     queued.enqueue({ data: denied })
     queued.enqueue({ data: UPSERTED })
     await record({ lasombud: { status: 'granted', detail: 'ombudsregister: lasombud aktiv 2026-11-10' } })
-    expect(upsertPayload()).toMatchObject({ lasombud_status: 'granted', status: 'partial' })
+    expect(writtenRow()).toMatchObject({ lasombud_status: 'granted', status: 'partial' })
     expect(detail()).toEqual({ lasombud: { status: 'granted', detail: 'ombudsregister: lasombud aktiv 2026-11-10' }, moms_ombud: withdrawn })
   })
 
@@ -191,7 +232,7 @@ describe('recordProbeResult: a withdrawn grant is marked, a grant not registered
 
     await record({ createdBy: 'user-1', error: null, reopened: true })
 
-    expect(upsertPayload()).toMatchObject({ lasombud_status: 'denied', moms_ombud_status: 'denied', status: 'pending' })
+    expect(writtenRow()).toMatchObject({ lasombud_status: 'denied', moms_ombud_status: 'denied', status: 'pending' })
     expect(detail()).toEqual({ lasombud: gone, moms_ombud: gone })
   })
 
