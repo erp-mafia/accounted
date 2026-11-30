@@ -114,7 +114,17 @@ export function splitTaxableIncome(taxableIncome: number, oneOffByRate: Map<numb
   if (incomeOre >= oneOffOre) {
     return { regular: (incomeOre - oneOffOre) / 100, oneOffByRate, oneOffAmount: oneOffOre / 100, reduction: 0 }
   }
-  if (oneOffByRate.size > 1) throw new OneOffTaxAllocationError()
+  if (oneOffByRate.size > 1) {
+    // Nothing taxable is left: every engångsbelopp goes to 0 whichever way the
+    // deductions are split, so there is nothing to guess.
+    if (incomeOre > 0) throw new OneOffTaxAllocationError()
+    return {
+      regular: 0,
+      oneOffByRate: new Map([...oneOffByRate.keys()].map((r) => [r, 0])),
+      oneOffAmount: oneOffOre / 100,
+      reduction: oneOffOre / 100,
+    }
+  }
   const [rate] = [...oneOffByRate.keys()]
   const leftOre = Math.max(0, incomeOre)
   return {
