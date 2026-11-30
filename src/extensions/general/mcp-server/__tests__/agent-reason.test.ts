@@ -136,6 +136,7 @@ describe('registration', () => {
       'gnubok_mark_no_document_required',
       'gnubok_post_asset_value_adjustment',
       'gnubok_reverse_journal_entry',
+      'gnubok_strike_document_link',
       'gnubok_tag_journal_lines',
       'gnubok_undo_sie_import',
     ])

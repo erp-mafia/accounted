@@ -111,6 +111,9 @@ const RISK_TIERS = {
   delete_document: 'medium',
   delete_inbox_item: 'medium',
   detach_document_from_transaction: 'low',
+  // A wrongly linked underlag struck on its verifikat (a rättelse of the
+  // verifikation, BFL 5 kap 9 §): permanent, so a typed confirmation.
+  strike_document_link: 'high',
   // Underlag behind a customer invoice (accounted#42): a reference to an
   // archived document, no verifikat, nothing sent; undone by the other one.
   attach_invoice_underlag: 'low',

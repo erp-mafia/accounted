@@ -3,15 +3,17 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 const linkDocumentCopyToVoucher = vi.fn()
+const checkDocumentLink = vi.fn()
 vi.mock('@/lib/documents/link-document', () => ({
   linkDocumentCopyToVoucher: (...args: unknown[]) => linkDocumentCopyToVoucher(...args),
+  checkDocumentLink: (...args: unknown[]) => checkDocumentLink(...args),
 }))
 const resolvePeriodStatusForDate = vi.fn()
 vi.mock('@/lib/core/bookkeeping/period-status', () => ({
   resolvePeriodStatusForDate: (...args: unknown[]) => resolvePeriodStatusForDate(...args),
 }))
 
-import { strikeDocumentLink } from '../strike-link'
+import { previewDocumentStrike, strikeDocumentLink } from '../strike-link'
 
 /**
  * Striking the link of an underlag attached to the wrong verifikat: the rules
@@ -203,5 +205,74 @@ describe('strikeDocumentLink', () => {
   it('throws a database failure that is no rule', async () => {
     const { supabase } = setup({ update: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } } })
     await expect(strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', input)).rejects.toThrow()
+  })
+})
+
+describe('previewDocumentStrike', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvePeriodStatusForDate.mockResolvedValue({ period_id: 'p1', status: 'open', lock_date: null })
+    checkDocumentLink.mockResolvedValue({ ok: true, target: {} })
+  })
+
+  function previewSetup(overrides: Parameters<typeof setup>[0] = {}) {
+    return setup({
+      doc: { id: DOC, file_name: 'kvitto.pdf', journal_entry_id: WRONG, is_current_version: true, link_struck_at: null },
+      right: { id: RIGHT, status: 'posted', voucher_series: 'A', voucher_number: 37 },
+      ...overrides,
+    })
+  }
+
+  it('answers what the strike would do from the same rules, and writes nothing', async () => {
+    const { supabase, findCalls } = previewSetup()
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({
+      ok: true,
+      preview: {
+        document_id: DOC,
+        file_name: 'kvitto.pdf',
+        struck_on: { journal_entry_id: WRONG, voucher_series: null, voucher_number: null },
+        copy_to: { journal_entry_id: RIGHT, voucher_series: 'A', voucher_number: 37 },
+        reason: 'Hör till A12',
+      },
+    })
+    // The copy's own link rules are asked, as a copy, without storing it.
+    expect(checkDocumentLink).toHaveBeenCalledWith(supabase, 'company-1', { document_id: DOC, journal_entry_id: RIGHT }, { asCopy: true })
+    expect(linkDocumentCopyToVoucher).not.toHaveBeenCalled()
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+    expect(resolvePeriodStatusForDate).toHaveBeenCalledWith(supabase, 'company-1', '2026-09-02')
+  })
+
+  it('refuses a right verifikat in a locked period, as the strike would', async () => {
+    checkDocumentLink.mockResolvedValue({ ok: false, code: 'PERIOD_LOCKED', details: {} })
+    const { supabase } = previewSetup()
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({ ok: false, code: 'DOC_STRIKE_TARGET_PERIOD_LOCKED' })
+  })
+
+  it.each([
+    ['the underlag of a bank transaction', { txPin: true }, 'DOC_STRIKE_PINNED_TRANSACTION'],
+    ['a draft verifikat', { wrongStatus: 'draft' }, 'DOC_STRIKE_NOT_POSTED'],
+  ] as const)('refuses %s before the copy is asked about', async (_label, overrides, code) => {
+    const { supabase } = previewSetup(overrides as Parameters<typeof setup>[0])
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({ ok: false, code })
+    expect(checkDocumentLink).not.toHaveBeenCalled()
+  })
+
+  it('refuses a locked period of the verifikat holding the document', async () => {
+    resolvePeriodStatusForDate.mockResolvedValue({ period_id: 'p1', status: 'locked', lock_date: null })
+    const { supabase } = previewSetup()
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({ ok: false, code: 'DOC_STRIKE_PERIOD_LOCKED' })
+    expect(checkDocumentLink).not.toHaveBeenCalled()
   })
 })

@@ -33,7 +33,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
-import { linkDocumentCopyToVoucher } from '@/lib/documents/link-document'
+import { checkDocumentLink, linkDocumentCopyToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
 
 /** The longest reason the database takes (document_attachments_link_strike_check). */
 export const STRIKE_REASON_MAX_LENGTH = 500
@@ -112,30 +112,49 @@ function isLookupMiss(error: { code?: string | null } | null): boolean {
   return !error || error.code === 'PGRST116' || error.code === '22P02'
 }
 
-/**
- * Strike the link of `input.document_id` on the verifikat that holds it and
- * give `input.journal_entry_id` a copy. `userId` is the person: the uploader
- * of the copy, and who the strike names (the database takes the session's
- * user over it). Throws on a database failure; every rule answers a refusal.
- */
-export async function strikeDocumentLink(
-  supabase: SupabaseClient,
-  companyId: string,
-  userId: string,
-  input: StrikeLinkInput,
-): Promise<StrikeLinkResult> {
+/** A verifikat as the strike names it to a person: its number, or null when it has none. */
+export interface StrikeVerifikat {
+  journal_entry_id: string
+  voucher_series: string | null
+  voucher_number: number | null
+}
+
+/** What a strike would do, from the same rules as the strike itself: nothing is written. */
+export interface StrikeLinkPreview {
+  document_id: string
+  file_name: string
+  /** The verifikat the document is on now: its link is struck there. */
+  struck_on: StrikeVerifikat
+  /** The verifikat the document belongs to: it gets a byte-identical copy. */
+  copy_to: StrikeVerifikat
+  reason: string
+}
+
+type StrikeCheck =
+  | {
+      ok: true
+      doc: { id: string; file_name: string; journal_entry_id: string }
+      holder: StrikeVerifikat
+      target: StrikeVerifikat
+      reason: string
+    }
+  | StrikeLinkRefusal
+
+/** Every rule of a strike that can be read before anything is written. */
+async function checkStrike(supabase: SupabaseClient, companyId: string, input: StrikeLinkInput): Promise<StrikeCheck> {
   const reason = input.reason.trim()
   if (!reason) return { ok: false, code: 'DOC_STRIKE_REASON_REQUIRED' }
 
   const { data: docRow, error: docError } = await supabase
     .from('document_attachments')
-    .select('id, journal_entry_id, is_current_version, link_struck_at')
+    .select('id, file_name, journal_entry_id, is_current_version, link_struck_at')
     .eq('id', input.document_id)
     .eq('company_id', companyId)
     .maybeSingle()
   if (!isLookupMiss(docError)) throw dbError(docError, 'document strike: document lookup failed')
   const doc = (docError ? null : docRow) as {
     id: string
+    file_name: string
     journal_entry_id: string | null
     is_current_version: boolean
     link_struck_at: string | null
@@ -149,13 +168,13 @@ export async function strikeDocumentLink(
   const [holderRes, targetRes, txPinRes, siPinRes] = await Promise.all([
     supabase
       .from('journal_entries')
-      .select('id, status, entry_date')
+      .select('id, status, entry_date, voucher_series, voucher_number')
       .eq('id', doc.journal_entry_id)
       .eq('company_id', companyId)
       .maybeSingle(),
     supabase
       .from('journal_entries')
-      .select('id, status')
+      .select('id, status, voucher_series, voucher_number')
       .eq('id', input.journal_entry_id)
       .eq('company_id', companyId)
       .maybeSingle(),
@@ -167,9 +186,10 @@ export async function strikeDocumentLink(
   if (txPinRes.error) throw dbError(txPinRes.error, 'document strike: transaction pin lookup failed')
   if (siPinRes.error) throw dbError(siPinRes.error, 'document strike: supplier invoice lookup failed')
 
-  const holder = (holderRes.error ? null : holderRes.data) as { id: string; status: string; entry_date: string } | null
+  type EntryRow = { id: string; status: string; voucher_series: string | null; voucher_number: number | null }
+  const holder = (holderRes.error ? null : holderRes.data) as (EntryRow & { entry_date: string }) | null
   if (!holder || holder.status !== 'posted') return { ok: false, code: 'DOC_STRIKE_NOT_POSTED' }
-  const target = (targetRes.error ? null : targetRes.data) as { id: string; status: string } | null
+  const target = (targetRes.error ? null : targetRes.data) as EntryRow | null
   if (!target) return { ok: false, code: 'NOT_FOUND', resource: 'journal_entry' }
   if (target.status !== 'posted') return { ok: false, code: 'DOC_STRIKE_TARGET_NOT_POSTED' }
   if (((txPinRes.data ?? []) as unknown[]).length > 0) return { ok: false, code: 'DOC_STRIKE_PINNED_TRANSACTION' }
@@ -179,18 +199,82 @@ export async function strikeDocumentLink(
   const period = await resolvePeriodStatusForDate(supabase, companyId, holder.entry_date)
   if (period.status !== 'open') return { ok: false, code: 'DOC_STRIKE_PERIOD_LOCKED' }
 
+  const named = (row: EntryRow): StrikeVerifikat => ({
+    journal_entry_id: row.id,
+    voucher_series: row.voucher_series ?? null,
+    voucher_number: row.voucher_number ?? null,
+  })
+  return {
+    ok: true,
+    doc: { id: doc.id, file_name: doc.file_name, journal_entry_id: doc.journal_entry_id },
+    holder: named(holder),
+    target: named(target),
+    reason,
+  }
+}
+
+/** A refusal of the copy onto the right verifikat, as the strike answers it. */
+function copyRefusal(copied: LinkDocumentRefusal): StrikeLinkRefusal {
+  if (copied.code === 'PERIOD_LOCKED') return { ok: false, code: 'DOC_STRIKE_TARGET_PERIOD_LOCKED' }
+  if (copied.code === 'NOT_FOUND') {
+    return { ok: false, code: 'NOT_FOUND', resource: copied.details.resource === 'document' ? 'document' : 'journal_entry' }
+  }
+  // A copy never refuses for "held elsewhere", and no line was named.
+  throw new Error(`document strike: unexpected copy refusal ${copied.code}`)
+}
+
+/**
+ * What striking the link of `input.document_id` would do: every rule the
+ * strike reads before it writes, the copy's link rules included, and nothing
+ * written. The staged agent tool shows it to the person who approves.
+ */
+export async function previewDocumentStrike(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: StrikeLinkInput,
+): Promise<{ ok: true; preview: StrikeLinkPreview } | StrikeLinkRefusal> {
+  const check = await checkStrike(supabase, companyId, input)
+  if (!check.ok) return check
+  const copy = await checkDocumentLink(
+    supabase,
+    companyId,
+    { document_id: check.doc.id, journal_entry_id: check.target.journal_entry_id },
+    { asCopy: true },
+  )
+  if (!copy.ok) return copyRefusal(copy)
+  return {
+    ok: true,
+    preview: {
+      document_id: check.doc.id,
+      file_name: check.doc.file_name,
+      struck_on: check.holder,
+      copy_to: check.target,
+      reason: check.reason,
+    },
+  }
+}
+
+/**
+ * Strike the link of `input.document_id` on the verifikat that holds it and
+ * give `input.journal_entry_id` a copy. `userId` is the person: the uploader
+ * of the copy, and who the strike names (the database takes the session's
+ * user over it). Throws on a database failure; every rule answers a refusal.
+ */
+export async function strikeDocumentLink(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  input: StrikeLinkInput,
+): Promise<StrikeLinkResult> {
+  const check = await checkStrike(supabase, companyId, input)
+  if (!check.ok) return check
+  const { doc, target, reason } = check
+
   const copied = await linkDocumentCopyToVoucher(supabase, companyId, userId, {
     document_id: doc.id,
-    journal_entry_id: target.id,
+    journal_entry_id: target.journal_entry_id,
   })
-  if (!copied.ok) {
-    if (copied.code === 'PERIOD_LOCKED') return { ok: false, code: 'DOC_STRIKE_TARGET_PERIOD_LOCKED' }
-    if (copied.code === 'NOT_FOUND') {
-      return { ok: false, code: 'NOT_FOUND', resource: copied.details.resource === 'document' ? 'document' : 'journal_entry' }
-    }
-    // A copy never refuses for "held elsewhere", and no line was named.
-    throw new Error(`document strike: unexpected copy refusal ${copied.code}`)
-  }
+  if (!copied.ok) return copyRefusal(copied)
 
   // The database writes who (the session's user) and when (its own clock);
   // the values here are what a caller without a session asks for.
@@ -218,6 +302,6 @@ export async function strikeDocumentLink(
   return {
     ok: true,
     document: struck as StruckDocument,
-    copy: { id: copied.document.id, journal_entry_id: target.id, reused: copied.reused },
+    copy: { id: copied.document.id, journal_entry_id: target.journal_entry_id, reused: copied.reused },
   }
 }
