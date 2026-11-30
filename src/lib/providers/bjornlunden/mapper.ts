@@ -11,11 +11,11 @@ import type {
 } from '../dto';
 import { documentPayment, documentState, type DocumentState } from '../document-state';
 import { lineVatFromPercent, readNumber, resolveVatTriple } from '../amounts';
-import {
-  equalOre, isZeroOre, ORE_ROUNDING_ACCOUNT, ORE_ROUNDING_SETTLEMENT_MAX, ORE_TOLERANCE, roundOre, sumOre,
-} from '@/lib/money';
+import { equalOre, isZeroOre, ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money';
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding';
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils';
 import { isClearingAccount } from '@/lib/bookkeeping/invoice-clearing';
+import { isRevenueAccount } from '@/lib/bookkeeping/bas-data/result-accounts';
 import { bookingVatRole, type BookingVatRole } from '@/lib/vat/moms-box-mapping';
 
 /**
@@ -94,12 +94,7 @@ function deriveBLInvoiceStatus(raw: Record<string, unknown>, paid: boolean): Inv
   return 'booked';
 }
 
-/** The voucher legs that are the invoice's VAT: any VAT account. */
-function isVatLeg(account: string): boolean {
-  return bookingVatRole(account) !== 'not_vat';
-}
-
-/** The momssats of an utgående moms leg on a sale; any other VAT leg has none. */
+/** The momssats of an utgående moms leg on a sale; any other VAT account has none. */
 const SALE_VAT_RATE: Partial<Record<BookingVatRole, number>> = { standard_25: 25, reduced_12: 12, reduced_6: 6 };
 
 const ONE_ORE = 0.01;
@@ -115,23 +110,29 @@ const ONE_ORE = 0.01;
  * form as for the list, so the completion pass read every BL invoice as one
  * the provider holds no rows for (provider_empty) and gave it up.
  *
- * Read only when the entries are the invoice's whole voucher: each has an
- * account and an amount, they balance, and the clearing legs
- * (isClearingAccount: on a customer invoice, its kundfordran) come to the
- * invoice's total. A ledger that also holds the payment, or only part of the
- * voucher, gives nothing. The VAT legs (any VAT account) are the invoice's
- * VAT; the öresavrundning is in the total only, as a Fortnox invoice's rows
- * leave it out; every other leg is a row, its net the credit (a debited leg,
- * such as a discount, is a negative row), named by its account, else by its
- * own text.
+ * Only a plain sale is read: every entry has an account and an amount and is
+ * a leg of one of four kinds, the kundfordran (isClearingAccount), utgående
+ * moms on a sale (bookingVatRole: 25, 12 or 6 %), the öresavrundning, or a
+ * revenue account (class 3); the entries balance; and the kundfordran legs
+ * come to the invoice's total. Anything else (the payment, a periodisering, a
+ * stock or excise leg, part of a voucher) means the ledger holds more than the
+ * sale, and nothing is read. So is a sale with no utgående moms: the voucher
+ * says it carried none, not whether it was momsfri, an EU sale or an export,
+ * and that treatment is what a later kreditfaktura copies.
  *
- * A row's VAT is not on the voucher, only each rate's sum. The rows are kept
- * when one rate gives each of them its share of the VAT the voucher booked, to
- * the öre per row: the rate of its utgående moms legs, or 0 % when it booked
- * none. Rows under two rates, or a momsfri row beside taxed ones, cannot be
- * told apart, and rows that contradict their header are worse than none: the
- * import refuses them (MIGRATION_ROWS_MISMATCH) and the completion pass leaves
- * them alone. Such an invoice keeps its VAT and gets no rows.
+ * The utgående moms legs are the VAT. The öresavrundning is in the total only,
+ * as a Fortnox invoice's rows leave it out. Each revenue account is a row, its
+ * net the credit over all its legs (a leg reversed and booked again counts
+ * once; a debited account, such as a rabatt, is a negative row), named by the
+ * account, else by its legs' text.
+ *
+ * A row's VAT is not on the voucher, only each rate's sum. The rows take the
+ * rate of the utgående moms legs and are kept when it gives each row its share
+ * of the VAT the voucher booked, to the öre per row. Rows under two rates, or a
+ * momsfri row beside taxed ones, cannot be told apart, and rows that contradict
+ * their header are worse than none: the import refuses them
+ * (MIGRATION_ROWS_MISMATCH) and the completion pass leaves them alone. Such an
+ * invoice keeps its VAT and gets no rows.
  *
  * Kronor only: the entries' `amount` is the ledger's, so a foreign invoice
  * gets nothing from it.
@@ -145,37 +146,52 @@ function bookedSales(
   const entries: unknown[] = Array.isArray(raw['ledgerEntries']) ? raw['ledgerEntries'] : [];
   const legs = entries.map((entry) => {
     const leg = (entry ?? {}) as Record<string, unknown>;
+    const account = String(leg['accountId'] ?? '').trim();
+    const kind = isClearingAccount(account) ? 'receivable'
+      : SALE_VAT_RATE[bookingVatRole(account)] !== undefined ? 'vat'
+      : account === ORE_ROUNDING_ACCOUNT ? 'rounding'
+      : isRevenueAccount(account) ? 'revenue'
+      : null;
     return {
-      account: String(leg['accountId'] ?? '').trim(),
+      account,
+      kind,
       amount: typeof leg['amount'] === 'number' && Number.isFinite(leg['amount']) ? leg['amount'] : null,
-      name: String(leg['accountName'] ?? '').trim(),
-      text: String(leg['text'] ?? '').trim(),
+      name: String(leg['accountName'] ?? '').trim() || String(leg['text'] ?? '').trim(),
     };
   });
-  if (legs.length === 0 || legs.some((leg) => !leg.account || leg.amount === null)) return null;
-  const sumOf = (keep: (account: string) => boolean) =>
-    sumOre(legs.filter((leg) => keep(leg.account)).map((leg) => leg.amount as number));
-  if (!isZeroOre(sumOf(() => true)) || !equalOre(sumOf(isClearingAccount), total)) return null;
+  if (legs.length === 0 || legs.some((leg) => leg.kind === null || leg.amount === null)) return null;
+  const sumOf = (kind?: string) =>
+    sumOre(legs.filter((leg) => kind === undefined || leg.kind === kind).map((leg) => leg.amount as number));
+  if (!isZeroOre(sumOf()) || !equalOre(sumOf('receivable'), total)) return null;
+  const vatLegs = legs.filter((leg) => leg.kind === 'vat');
+  if (vatLegs.length === 0) return null;
 
-  // The VAT is the credit on the VAT legs (summed, so no VAT is 0, never -0).
-  const vat = sumOre(legs.filter((leg) => isVatLeg(leg.account)).map((leg) => -(leg.amount as number)));
-  const rates = new Set(legs.filter((leg) => isVatLeg(leg.account))
-    .map((leg) => SALE_VAT_RATE[bookingVatRole(leg.account)] ?? null));
-  const rate = rates.size === 0 ? 0 : rates.size === 1 ? [...rates][0] : null;
-  const lines: SalesInvoiceLineDto[] = legs
-    .filter((leg) => !isClearingAccount(leg.account) && !isVatLeg(leg.account)
-      && leg.account !== ORE_ROUNDING_ACCOUNT && leg.amount !== 0)
-    .map((leg, idx) => ({
+  // The VAT is the credit on the VAT legs (summed as credits: never -0).
+  const vat = sumOre(vatLegs.map((leg) => -(leg.amount as number)));
+  const rates = new Set(vatLegs.map((leg) => SALE_VAT_RATE[bookingVatRole(leg.account)]));
+  const rate = rates.size === 1 ? [...rates][0] : undefined;
+  const revenue = new Map<string, { net: number; name: string }>();
+  for (const leg of legs.filter((l) => l.kind === 'revenue')) {
+    const row = revenue.get(leg.account) ?? { net: 0, name: leg.name };
+    revenue.set(leg.account, { net: row.net - (leg.amount as number), name: row.name || leg.name });
+  }
+  const lines: SalesInvoiceLineDto[] = [...revenue.entries()]
+    .map(([account, row]) => ({ account, net: roundOre(row.net), name: row.name }))
+    .filter((row) => !isZeroOre(row.net))
+    .map((row, idx) => ({
       id: String(idx + 1),
-      description: leg.name || leg.text || undefined,
-      lineExtensionAmount: amount(roundOre(-(leg.amount as number)), currency),
-      taxPercent: rate ?? undefined,
-      accountNumber: leg.account,
+      description: row.name || undefined,
+      lineExtensionAmount: amount(row.net, currency),
+      taxPercent: rate,
+      accountNumber: row.account,
     }));
-  const rowsVat = rate === null ? null
+  const rowsVat = rate === undefined ? null
     : sumOre(lines.map((line) => lineVatFromPercent(line.lineExtensionAmount.value, rate) ?? 0));
   const rowsHoldTheVat = rowsVat !== null && Math.abs(rowsVat - vat) <= ONE_ORE * lines.length + ORE_TOLERANCE;
-  const roundingOnly = Math.abs(sumOf((account) => account === ORE_ROUNDING_ACCOUNT)) < ORE_ROUNDING_SETTLEMENT_MAX;
+  // The 3740 legs are the gap between the total and its rows plus VAT: an
+  // öresavrundning only when under a krona (oreSettlementResidual).
+  const rounding = sumOf('rounding');
+  const roundingOnly = rounding === 0 || oreSettlementResidual(rounding, 0) !== 0;
   return { lines: rowsHoldTheVat && roundingOnly ? lines : [], vat };
 }
 
@@ -191,7 +207,10 @@ export function mapBLToSalesInvoice(raw: Record<string, unknown>): SalesInvoiceD
   const currency = (raw['currency'] as string) ?? 'SEK';
   const totalAmount = (raw['amountInLocalCurrency'] as number) ?? (raw['amount'] as number) ?? 0;
   const paidAmount = (raw['amountPaidInLocalCurrency'] as number) ?? 0;
-  const booked = bookedSales(raw, totalAmount, currency);
+  // A payload that states its VAT outright is read as before; the voucher only
+  // when it does not, so the header and the rows never take two VAT figures.
+  const statedVat = readNumber(raw, BL_VAT_KEYS);
+  const booked = statedVat === undefined ? bookedSales(raw, totalAmount, currency) : null;
   const doc = blDocumentState(raw, totalAmount);
   const statedPaid = isBLPaid(raw);
   const { paid, balance } = documentPayment(doc, totalAmount, {
@@ -206,7 +225,7 @@ export function mapBLToSalesInvoice(raw: Record<string, unknown>): SalesInvoiceD
 
   const vat = resolveVatTriple({
     gross: totalAmount,
-    vat: readNumber(raw, BL_VAT_KEYS) ?? booked?.vat,
+    vat: statedVat ?? booked?.vat,
   });
 
   const legalMonetaryTotal: LegalMonetaryTotalDto = {

@@ -132,22 +132,55 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
     expect(dto.legalMonetaryTotal.lineExtensionAmount?.value).toBe(1000)
   })
 
-  it('leaves the öresavrundning in the total and a debited leg as a negative row', () => {
+  it('leaves the öresavrundning in the total and a debited account as a negative row', () => {
     const dto = mapBLToSalesInvoice(detail([
       leg('1510', 1251, 'Kundfordringar'),
       leg('3010', -1100.4, 'Försäljning'),
-      leg('3010', 100, 'Försäljning'),
+      leg('3730', 100, 'Lämnade rabatter'),
       leg('2610', -250.1),
       leg('3740', -0.5, 'Öres- och kronutjämning'),
     ], { amountInLocalCurrency: 1251.0 }))
-    expect(dto.lines.map((line) => line.lineExtensionAmount.value)).toEqual([1100.4, -100])
+    expect(dto.lines.map((line) => [line.description, line.lineExtensionAmount.value])).toEqual([
+      ['Försäljning', 1100.4], ['Lämnade rabatter', -100],
+    ])
     expect(dto.taxTotal?.taxAmount.value).toBe(250.1)
   })
 
-  it('reads a momsfri voucher as 0 % rows and 0 kr of VAT', () => {
-    const dto = mapBLToSalesInvoice(detail([leg('1510', 1250), leg('3044', -1250, 'Försäljning tjänster utanför EU')]))
-    expect(dto.lines).toMatchObject([{ lineExtensionAmount: { value: 1250 }, taxPercent: 0 }])
-    expect(dto.taxTotal?.taxAmount.value).toBe(0)
+  it('reads each revenue account once: a leg reversed and booked again counts at its net', () => {
+    const dto = mapBLToSalesInvoice(detail([
+      leg('1510', 1250), leg('3010', -1000, 'Försäljning'), leg('2610', -250),
+      leg('1510', -1250), leg('3010', 1000, 'Försäljning'), leg('2610', 250),
+      leg('1510', 1375), leg('3010', -1100, 'Försäljning'), leg('2610', -275),
+    ], { amountInLocalCurrency: 1375.0 }))
+    expect(dto.lines).toMatchObject([{ description: 'Försäljning', lineExtensionAmount: { value: 1100 }, taxPercent: 25 }])
+    expect(dto.taxTotal?.taxAmount.value).toBe(275)
+  })
+
+  it('takes nothing from a sale with no utgående moms: the voucher does not say why', () => {
+    // Momsfri, an EU sale or an export: the treatment a kreditfaktura would copy is not on it.
+    const dto = mapBLToSalesInvoice(detail([leg('1510', 1250), leg('3308', -1250, 'Försäljning tjänster till annat EU-land')]))
+    expect(dto.lines).toEqual([])
+    expect(dto.taxTotal).toBeUndefined()
+  })
+
+  it('takes nothing from a ledger with a leg that is not the sale', () => {
+    const nothing = (ledgerEntries: unknown[], total = 1250) => {
+      const dto = mapBLToSalesInvoice(detail(ledgerEntries, { amountInLocalCurrency: total, amount: total }))
+      return { lines: dto.lines, vat: dto.taxTotal }
+    }
+    const none = { lines: [], vat: undefined }
+    // A periodisering: the revenue moved to förutbetalda intäkter.
+    expect(nothing([leg('1510', 1250), leg('3010', -1000), leg('2610', -250), leg('3010', 1000), leg('2970', -1000)])).toEqual(none)
+    // A stock leg.
+    expect(nothing([leg('1510', 1250), leg('3010', -1000), leg('2610', -250), leg('4990', 600), leg('1460', -600)])).toEqual(none)
+    // Punktskatt is not VAT.
+    expect(nothing([leg('1510', 1350), leg('3010', -1000), leg('2610', -250), leg('2660', -100)], 1350)).toEqual(none)
+  })
+
+  it('reads a payload that states its VAT as before, without the voucher', () => {
+    const dto = mapBLToSalesInvoice(detail([leg('1510', 1250), leg('3010', -1000), leg('2610', -250)], { vatAmount: 250 }))
+    expect(dto.lines).toEqual([])
+    expect(dto.taxTotal?.taxAmount.value).toBe(250)
   })
 
   it('reads a credit invoice with its signs', () => {
@@ -176,6 +209,14 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
     ))
     expect(momsfriRow.lines).toEqual([])
     expect(momsfriRow.taxTotal?.taxAmount.value).toBe(250)
+
+    // A krona or more on 3740 is no öresavrundning: the rows would not reach the header's net.
+    const bigRounding = mapBLToSalesInvoice(detail(
+      [leg('1510', 1252), leg('3010', -1000), leg('2610', -250), leg('3740', -2)],
+      { amountInLocalCurrency: 1252.0 },
+    ))
+    expect(bigRounding.lines).toEqual([])
+    expect(bigRounding.taxTotal?.taxAmount.value).toBe(250)
   })
 
   it('takes nothing from entries that are not the invoice\'s whole voucher', () => {
