@@ -8,8 +8,8 @@ import { cn } from '@/lib/utils'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
 /**
- * The top bar every Bolaget page shares (product call 2026-10-30): the title
- * with one short subtitle line, the long explanation behind the "?" and the
+ * The top bar every Bolaget page shares (product call 2026-10-30): the title,
+ * which is the page's menu label, the explanation behind the "?" and the
  * page's one primary. The pages are rows in the Företaget sidebar (they
  * shared a tab bar until 2026-11-15). What scopes the page sits in one
  * toolbar row under the bar, at every width (V7 list toolbars): a dated
@@ -19,7 +19,6 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  */
 export function BolagetHeader({
   title,
-  subtitle,
   help,
   asOf,
   onAsOfChange,
@@ -29,7 +28,6 @@ export function BolagetHeader({
   action,
 }: {
   title: string
-  subtitle: string
   help: string
   /** Empty means today: the field then shows today's date. */
   asOf?: string
@@ -45,7 +43,6 @@ export function BolagetHeader({
     <>
       <PageHeader
         title={title}
-        meta={subtitle}
         help={
           <HelpPopover>
             <p>{help}</p>

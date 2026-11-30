@@ -91,6 +91,6 @@ export async function syncKu31Deadline(ctx: OperationContext, year: number): Pro
     notes:
       `Utdelning har betalats ut under ${year}. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
       `ska lämnas till Skatteverket senast den 31 januari ${year + 1} (24 kap. 1 § skatteförfarandelagen). ` +
-      'Filen skapas under Bolaget, Kapital och utdelning, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.',
+      'Filen skapas under Bolaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.',
   })
 }

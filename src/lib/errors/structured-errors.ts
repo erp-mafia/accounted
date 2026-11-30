@@ -14055,8 +14055,8 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
   },
   K10_DIVIDENDS_UNLINKED: {
     httpStatus: 409,
-    message_sv: 'Utdelning som bokförts på 2898 under året saknar mottagare. Ange vem som fick utdelningen under Kapital och utdelning.',
-    message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital and dividends.',
+    message_sv: 'Utdelning som bokförts på 2898 under året saknar mottagare. Ange vem som fick utdelningen under Kapital.',
+    message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital.',
     thrown_message_sv: true,
   },
   K10_NOT_APPLICABLE: {

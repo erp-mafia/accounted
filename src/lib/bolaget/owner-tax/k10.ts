@@ -415,8 +415,8 @@ export function k10NotApplicableReason(view: Pick<K10YearView, 'income_year' | '
   }
   if (view.not_applicable === 'not_famansforetag') {
     return view.famansforetag.confirmed
-      ? `Bolaget är inte ett fåmansföretag ${view.income_year} (bekräftat under Kapital och utdelning). K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
-      : `Enligt aktieboken är bolaget inte ett fåmansföretag ${view.income_year}: de fyra största ägarna har inte mer än hälften av rösterna. Närstående räknas som en ägare, så bekräfta svaret under Kapital och utdelning, KU31. K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
+      ? `Bolaget är inte ett fåmansföretag ${view.income_year} (bekräftat under Kapital). K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
+      : `Enligt aktieboken är bolaget inte ett fåmansföretag ${view.income_year}: de fyra största ägarna har inte mer än hälften av rösterna. Närstående räknas som en ägare, så bekräfta svaret under Kapital, KU31. K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
   }
   return null
 }
@@ -433,7 +433,7 @@ export function k10PdfBlockedReason(view: Pick<K10YearView, 'income_year' | 'unl
   const payouts = view.unlinked_dividend_payouts
   if (payouts.length === 0) return null
   const list = payouts.map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr)`).join(', ')
-  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital och utdelning innan K10-underlaget skrivs ut.`
+  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital innan K10-underlaget skrivs ut.`
 }
 
 // ── The owner's inputs ───────────────────────────────────────────────
