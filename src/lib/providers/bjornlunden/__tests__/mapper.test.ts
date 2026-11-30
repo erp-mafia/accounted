@@ -281,13 +281,29 @@ describe('mapBLToSupplierInvoice: the rows of the invoice\'s own voucher (ledger
     expect(dto.legalMonetaryTotal.lineExtensionAmount?.value).toBe(1000)
   })
 
-  it('holds several rows to one rate, to the öre per row', () => {
+  it('spreads the VAT booked onto several rows at the highest rate, to the öre', () => {
     const dto = mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('5410', 600), leg('6110', 400)]))
     expect(dto.lines).toMatchObject([
-      { accountNumber: '5410', lineExtensionAmount: { value: 600 }, taxPercent: 0.25 },
-      { accountNumber: '6110', lineExtensionAmount: { value: 400 }, taxPercent: 0.25 },
+      { accountNumber: '5410', lineExtensionAmount: { value: 600 }, taxPercent: 0.25, taxAmount: { value: 150 } },
+      { accountNumber: '6110', lineExtensionAmount: { value: 400 }, taxPercent: 0.25, taxAmount: { value: 100 } },
     ])
-    expect(dto.lines.every((line) => line.taxAmount === undefined)).toBe(true)
+    // 25 % of each row rounds to 25,01 + 25,01; the rows carry the 50,01 booked.
+    const rounded = mapBLToSupplierInvoice(detail([leg('2440', -250.05), leg('2641', 50.01), leg('6530', 100.02), leg('6110', 100.02)], 250.05))
+    expect(rounded.lines.map((line) => line.taxAmount?.value ?? 0).reduce((sum, v) => sum + v, 0)).toBeCloseTo(50.01, 2)
+  })
+
+  it('keeps the VAT but no rows when several rows could be a mix of rates', () => {
+    // 300 kr on 2 500 kr reads as 12 %, or as 25 % on one row and 0 % on the other.
+    const dto = mapBLToSupplierInvoice(detail([leg('2440', -2800), leg('2641', 300), leg('5410', 1200), leg('6310', 1300)], 2800))
+    expect(dto.lines).toEqual([])
+    expect(dto.taxTotal?.taxAmount.value).toBe(300)
+  })
+
+  it('names the invoice\'s own verifikat, so the import links it to the SIE copy', () => {
+    const dto = mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000)], 1250,
+      { journalId: 'L', journalEntryId: 12, journalEntryDate: '2026-06-01' }))
+    expect(dto.sourceVoucher).toEqual({ series: 'L', number: 12, date: '2026-06-01' })
+    expect(mapBLToSupplierInvoice(supplierInvoiceRaw()).sourceVoucher).toBeUndefined()
   })
 
   it('reads a kreditfaktura with its signs', () => {
@@ -315,6 +331,8 @@ describe('mapBLToSupplierInvoice: the rows of the invoice\'s own voucher (ledger
     )))).toEqual(none)
     expect(nothing(mapBLToSupplierInvoice(detail([leg('2441', -1250), leg('2641', 250), leg('2990', 1000)])))).toEqual(none)
     expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('5420', 1250), leg('2645', 312.5), leg('2614', -312.5)])))).toEqual(none)
+    // Vilande moms waits for a later event: the booking is not done.
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2648', 250), leg('6530', 1000)])))).toEqual(none)
     // The payment on the same ledger.
     expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000), leg('2440', 1250), leg('1930', -1250)])))).toEqual(none)
   })

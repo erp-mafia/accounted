@@ -1,7 +1,7 @@
 import type {
   SalesInvoiceDto, SalesInvoiceLineDto, InvoiceStatusCode,
   LegalMonetaryTotalDto, PaymentStatusDto,
-  SupplierInvoiceDto, SupplierInvoiceLineDto,
+  SupplierInvoiceDto, SupplierInvoiceLineDto, SourceVoucherRefDto,
   CustomerDto,
   SupplierDto,
   JournalDto, AccountingEntryDto,
@@ -11,13 +11,17 @@ import type {
 } from '../dto';
 import { documentPayment, documentState, type DocumentState } from '../document-state';
 import { lineVatFromPercent, readNumber, resolveVatTriple } from '../amounts';
+import { sourceVoucherFromParts } from '../source-voucher';
 import { equalOre, isZeroOre, ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money';
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding';
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils';
 import { isClearingAccount } from '@/lib/bookkeeping/invoice-clearing';
 import { isResultatkonto, isRevenueAccount } from '@/lib/bookkeeping/bas-data/result-accounts';
 import { LEGAL_VAT_RATES } from '@/lib/vat/supplier-invoice-line-checks';
-import { bookingVatRole, type BookingVatRole } from '@/lib/vat/moms-box-mapping';
+import { allocateDocumentVat } from '@/lib/vat/document-vat';
+import { HIGHEST_VAT_RATE, netVat } from '@/lib/bookkeeping/gross-split';
+import { ISO_DATE_RE } from '@/lib/invariants';
+import { bookingVatRole, VILANDE_VAT_ACCOUNTS, type BookingVatRole } from '@/lib/vat/moms-box-mapping';
 
 /**
  * BL's invoice list carries only gross amounts (`amountInLocalCurrency`) and
@@ -246,24 +250,60 @@ function isPurchaseAccount(account: string): boolean {
 }
 
 /**
+ * Ingående moms the purchase deducted: not a reverse-charge or import leg
+ * (bookingVatRole), and not vilande moms (VILANDE_VAT_ACCOUNTS), which waits
+ * for a later event and so says the invoice's booking is not done.
+ */
+function isDeductedInputVat(account: string): boolean {
+  return bookingVatRole(account) === 'input' && !VILANDE_VAT_ACCOUNTS.has(account);
+}
+
+/**
+ * The rate of a purchase's rows and each row's share of the VAT the voucher
+ * booked, or null when the voucher does not say. Ingående moms is one account
+ * for every rate, so the rate is read off the amounts:
+ *
+ *   - none booked: every row at 0 %;
+ *   - one row: the legal rate (LEGAL_VAT_RATES) nearest the VAT booked, within
+ *     a krona, and the row carries that VAT as booked (a supplier's own
+ *     rounding stays its own);
+ *   - several rows: only the highest rate, which no mix of rates reaches
+ *     (HIGHEST_VAT_RATE), with the VAT spread onto the rows by
+ *     allocateDocumentVat, the one rule for a received document's VAT. Any
+ *     other figure could be a mix of rates, and rows at a guessed rate are
+ *     worse than none.
+ */
+function purchaseRowVat(nets: number[], vat: number): { rate: number; lineVat: number[] } | null {
+  if (nets.length === 0) return null;
+  if (isZeroOre(vat)) return { rate: 0, lineVat: nets.map(() => 0) };
+  if (nets.length === 1) {
+    const net = nets[0];
+    const rate = LEGAL_VAT_RATES.filter((candidate) => candidate > 0)
+      .reduce((best, candidate) => Math.abs(netVat(net, candidate) - vat) < Math.abs(netVat(net, best) - vat) ? candidate : best);
+    return underAKrona(netVat(net, rate), vat) ? { rate, lineVat: [vat] } : null;
+  }
+  if (!nets.every((net) => Math.sign(net) === Math.sign(vat))) return null;
+  const spread = allocateDocumentVat(
+    nets.map((net) => ({ lineTotal: net, rate: HIGHEST_VAT_RATE })),
+    [{ rate: HIGHEST_VAT_RATE, vatAmount: vat }],
+  );
+  return spread.ok ? { rate: HIGHEST_VAT_RATE, lineVat: spread.lineVat } : null;
+}
+
+/**
  * A supplier invoice's rows and VAT, read off its own voucher (plainVoucherLegs).
  *
  * Only a plain purchase: besides the leverantörsskuld and the öresavrundning,
- * every leg is ingående moms (bookingVatRole 'input', not a reverse-charge or
- * import leg) or a cost account (isPurchaseAccount). A periodisering, a stock
- * or asset leg, the skattekonto or the bank give nothing. Unlike a sale, a
- * purchase with no ingående moms is read: the voucher deducted none, and that
+ * every leg is deducted ingående moms (isDeductedInputVat) or a cost account
+ * (isPurchaseAccount). A periodisering, a stock or asset leg, the skattekonto,
+ * the bank, vilande moms or a reverse-charge pair give nothing. Unlike a sale,
+ * a purchase with no ingående moms is read: the voucher deducted none, and that
  * is all its rows need to say.
  *
  * The ingående moms legs are the VAT and each cost account is a row, its net
- * the debit. Ingående moms is booked on one account whatever the rate, so the
- * rate is read off the amounts: none when the voucher deducted no VAT, else
- * the legal rate (LEGAL_VAT_RATES) whose share per row comes nearest the VAT
- * booked. A single row carries the VAT booked as it stands (a supplier's own
- * rounding stays its own) when that rate comes within a krona; several rows are
- * held to the öre per row, as a sale's are. Anything else keeps its VAT and
- * gets no rows, and the import refuses it as it refused every BL supplier
- * invoice before.
+ * the debit, carrying its share of the VAT (purchaseRowVat). A voucher whose
+ * VAT no rate gives its rows keeps its VAT and gets no rows, and the import
+ * refuses it as it refused every BL supplier invoice before.
  */
 function bookedPurchase(
   raw: Record<string, unknown>,
@@ -271,27 +311,35 @@ function bookedPurchase(
   currency: string,
 ): { lines: SupplierInvoiceLineDto[]; vat: number } | null {
   const legs = plainVoucherLegs(raw, total, currency, -1, (account) =>
-    bookingVatRole(account) === 'input' ? 'vat' : isPurchaseAccount(account) ? 'row' : null);
+    isDeductedInputVat(account) ? 'vat' : isPurchaseAccount(account) ? 'row' : null);
   if (!legs) return null;
   const vat = sumLegs(legs, 'vat');
   const rows = rowsByAccount(legs, 1);
-  const rowsVatAt = (rate: number) => sumOre(rows.map((row) => lineVatFromPercent(row.net, rate) ?? 0));
-  const rate = LEGAL_VAT_RATES
-    .filter((candidate) => (candidate === 0) === isZeroOre(vat))
-    .reduce<number | undefined>((best, candidate) => best === undefined
-      || Math.abs(rowsVatAt(candidate) - vat) < Math.abs(rowsVatAt(best) - vat) ? candidate : best, undefined);
-  const single = rows.length === 1;
-  const rowsHoldTheVat = rate !== undefined && rows.length > 0 && underAKrona(rowsVatAt(rate), vat)
-    && (single || Math.abs(rowsVatAt(rate) - vat) <= ONE_ORE * rows.length + ORE_TOLERANCE);
-  const lines: SupplierInvoiceLineDto[] = rows.map((row, idx) => ({
-    id: String(idx + 1),
-    description: row.name || undefined,
-    lineExtensionAmount: amount(row.net, currency),
-    taxPercent: rate,
-    ...(single ? { taxAmount: amount(vat, currency) } : {}),
-    accountNumber: row.account,
-  }));
-  return { lines: rowsHoldTheVat && roundingOnly(legs) ? lines : [], vat };
+  const split = roundingOnly(legs) ? purchaseRowVat(rows.map((row) => row.net), vat) : null;
+  return {
+    lines: split ? rows.map((row, idx) => ({
+      id: String(idx + 1),
+      description: row.name || undefined,
+      lineExtensionAmount: amount(row.net, currency),
+      taxPercent: split.rate,
+      taxAmount: amount(split.lineVat[idx], currency),
+      accountNumber: row.account,
+    })) : [],
+    vat,
+  };
+}
+
+/**
+ * The invoice's own verifikat as the source numbers it (journalId, the series,
+ * and journalEntryId, dated journalEntryDate). The import resolves it to the
+ * copy the SIE import made (link-migrated-registration-vouchers), so a payment
+ * clears the leverantörsskuld instead of booking the purchase a second time.
+ */
+function blSourceVoucher(raw: Record<string, unknown>): SourceVoucherRefDto | undefined {
+  const ref = sourceVoucherFromParts(raw['journalId'], raw['journalEntryId']);
+  if (!ref) return undefined;
+  const date = typeof raw['journalEntryDate'] === 'string' ? raw['journalEntryDate'].slice(0, 10) : '';
+  return ISO_DATE_RE.test(date) ? { ...ref, date } : ref;
 }
 
 /**
@@ -422,6 +470,7 @@ export function mapBLToSupplierInvoice(raw: Record<string, unknown>): SupplierIn
     taxTotal: vat.vat !== undefined ? { taxAmount: amount(vat.vat, currency) } : undefined,
     legalMonetaryTotal,
     paymentStatus,
+    sourceVoucher: blSourceVoucher(raw),
     _raw: raw,
   };
 }
