@@ -2024,19 +2024,17 @@ export default function JournalEntryList({
                       >
                         {formatAmount(displayAmount.amount)}
                       </td>
-                      {/* A person's icon shows on row hover: at rest the
-                          column marks only what no person booked (a rule,
-                          the system, an agent, an import). */}
+                      {/* Who booked shows on row hover, like the row's other
+                          details: an icon on every row at rest would mark
+                          nothing. The top bar's line gives the share and the
+                          who filter finds them. */}
                       <td className={cn(TD_CLASS, 'hidden sm:table-cell', cellPad)}>
                         {WhoIcon && whoLabel && (
                           <span
                             role="img"
                             aria-label={whoLabel}
                             title={whoLabel}
-                            className={cn(
-                              'inline-flex h-5 items-center text-muted-foreground',
-                              whoKind === 'person' && HOVER_REVEAL_CLASS,
-                            )}
+                            className={cn('inline-flex h-5 items-center text-muted-foreground', HOVER_REVEAL_CLASS)}
                           >
                             <WhoIcon className="h-4 w-4" />
                           </span>
