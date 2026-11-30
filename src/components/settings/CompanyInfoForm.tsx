@@ -9,6 +9,7 @@ import {
 } from '@/components/settings/SettingsRows'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { lockedOrgNumber } from '@/lib/company/org-number-rule'
+import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import type { CompanySettings } from '@/types'
 
 interface CompanyInfoFormProps {
@@ -86,7 +87,9 @@ export function CompanyInfoForm({ settings, companyOrgNumber, onWrongCompany }: 
         <SettingsInput
           id="org_number"
           name="org_number"
-          defaultValue={settings.org_number || ''}
+          // A locked number is read, not typed: shown as NNNNNN-NNNN. A
+          // disabled field is not submitted, so the display form never saves.
+          defaultValue={orgLocked ? formatOrgNumberDisplay(settings.org_number) : settings.org_number || ''}
           disabled={orgLocked}
           placeholder={orgLocked ? undefined : t(isPersonnummerForm ? 'org_number_placeholder_ef' : 'org_number_placeholder')}
           inputMode="numeric"

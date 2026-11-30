@@ -177,7 +177,7 @@ export default function EmployeesPage() {
                         : emp.monthly_salary ? formatRowAmount(emp.monthly_salary) : '-'}
                     </td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums sm:table-cell')}>
-                      {emp.employment_degree}%
+                      {emp.employment_degree} %
                     </td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums text-muted-foreground md:table-cell')}>
                       {emp.tax_table_number ? t('tax_table_format', { table: emp.tax_table_number, column: emp.tax_column ?? '' }) : '-'}
