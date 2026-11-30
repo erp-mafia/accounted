@@ -49,6 +49,7 @@ const K10InputsOut = z.object({
   payroll_base_override: z.number().nullable(),
   own_pay_override: z.number().nullable(),
   uses_basic_amount: z.boolean(),
+  spouse_party_id: z.string().nullable(),
   note: z.string().nullable(),
   updated_at: z.string().nullable(),
 })
@@ -94,6 +95,7 @@ const K10YearOut = z.object({
       dividend_received: z.number(),
       inputs: K10InputsOut,
       inputs_saved: z.boolean(),
+      spouse: z.object({ party_id: z.string(), name: z.string() }).nullable().describe('Makar at the start of the year: the lönebaserat utrymme is computed for both their shares together (IL 57:16 andra stycket).'),
       cost_basis: z.object({ register_amount: z.number(), contributions_amount: z.number(), amount: z.number(), complete: z.boolean(), gaps_sv: z.array(z.string()) }),
       result: K10ResultOut,
       warnings: z.array(WARNING),
@@ -121,6 +123,7 @@ function k10ForDoors(view: K10YearView) {
       dividend_received: o.dividend_received,
       inputs: o.inputs,
       inputs_saved: o.inputs_saved,
+      spouse: o.spouse,
       cost_basis: { register_amount: o.cost_basis.register_amount, contributions_amount: o.cost_basis.contributions_amount, amount: o.cost_basis.amount, complete: o.cost_basis.complete, gaps_sv: o.cost_basis.gaps_sv },
       result: o.result,
       warnings: o.warnings,
@@ -215,7 +218,7 @@ export const k10Get = defineOperation({
   docs: {
     summary: 'Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.',
     description:
-      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, at most 50 times their own pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
+      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
     useWhen: 'An owner asks how much dividend is taxed at 20 %, or prepares K10.',
     doNotUseFor: 'Deciding a dividend (POST /dividends) or the company\'s own tax (INK2).',
     pitfalls: [
@@ -310,7 +313,10 @@ export const k10InputsSet = defineOperation({
       'Upserts the owner\'s figures for the inkomstår (omitted fields keep their value; null clears an override) and answers the recomputed underlag. Nothing is booked or filed. Dry-runnable.',
     useWhen: 'The owner gives last year\'s sparat utdelningsutrymme, or the K10 shows a warning that a figure is missing.',
     doNotUseFor: 'Changing the aktiebok or the payroll: correct them where they are kept.',
-    pitfalls: ['K10_OWNER_NOT_FOUND: the party held no shares at the start of the year and received no dividend in it.'],
+    pitfalls: [
+      'K10_OWNER_NOT_FOUND: the party held no shares at the start of the year and received no dividend in it.',
+      'K10_SPOUSE_INVALID: the spouse must be another delägare of the company who held shares at the start of the year and is not paired with someone else.',
+    ],
     example: {
       request: { party_id: '9c1e…', income_year: 2026, saved_dividend_space: 120000 },
       response: { data: { party_id: '9c1e…', income_year: 2026, inputs: { saved_dividend_space: 120000 }, result: { total_limit: 870000 } }, meta: META },
@@ -318,7 +324,7 @@ export const k10InputsSet = defineOperation({
   },
   input: K10InputsBody.extend({ party_id: UUID, income_year: YEAR }).strict(),
   output: z.object({ party_id: z.string(), income_year: z.number().int(), inputs: K10InputsOut, result: K10ResultOut.nullable() }),
-  errorCodes: [...GATE_CODES, 'K10_YEAR_UNSUPPORTED', 'K10_OWNER_NOT_FOUND', 'VALIDATION_ERROR'],
+  errorCodes: [...GATE_CODES, 'K10_YEAR_UNSUPPORTED', 'K10_OWNER_NOT_FOUND', 'K10_SPOUSE_INVALID', 'VALIDATION_ERROR'],
   http: { method: 'PUT', path: '/api/v1/companies/:companyId/k10/:year/owners/:partyId', pathParams: { year: 'income_year', partyId: 'party_id' } },
   mcp: {
     name: 'gnubok_set_k10_owner_inputs',

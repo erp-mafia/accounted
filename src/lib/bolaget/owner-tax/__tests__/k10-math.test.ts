@@ -107,6 +107,35 @@ describe('computeK10', () => {
     expect(r.saved_space_carried_forward).toBe(372_400)
   })
 
+  it('makar at the start of the year: one lönebaserat utrymme on both their shares, split per share (57:16 andra stycket)', () => {
+    // Audit case B: 50/50, löneunderlag 1 500 000, pay to one of them.
+    // Together 50 % x (1 500 000 - 644 800) = 427 600; 500 of 1 000 shares each: 213 800.
+    const spouse = { name: 'Bo Ek', shares_at_start: 500, payroll_share: 750_000 }
+    const anna = computeK10(input({ shares_at_start: 500, payroll: 1_500_000, ownPay: 700_000, spouse }))
+    expect(line(anna, 'payroll_owner_share')).toBe(750_000)
+    expect(line(anna, 'payroll_spouse_share')).toBe(750_000)
+    expect(line(anna, 'payroll_deduction')).toBe(644_800)
+    expect(anna.wage_space).toBe(213_800)
+    // Each on their own: 50 % x (750 000 - 644 800) = 52 600.
+    const alone = computeK10(input({ shares_at_start: 500, payroll: 1_500_000, ownPay: 700_000 }))
+    expect(alone.wage_space).toBe(52_600)
+    expect(alone.lines.some((l) => l.key === 'payroll_spouse_share')).toBe(false)
+  })
+
+  it('makar with uneven holdings split the joint utrymme per share, each under their own 50 times cap', () => {
+    // 50 % x (2 000 000 - 644 800) = 677 600: 600 shares 406 560, 400 shares 271 040.
+    const anna = computeK10(input({ shares_at_start: 600, payroll: 2_000_000, ownPay: 900_000, spouse: { name: 'Bo', shares_at_start: 400, payroll_share: 800_000 } }))
+    const bo = computeK10(input({ shares_at_start: 400, payroll: 2_000_000, ownPay: 5_000, spouse: { name: 'Anna', shares_at_start: 600, payroll_share: 1_200_000 } }))
+    expect(anna.wage_space).toBe(406_560)
+    expect(line(bo, 'wage_space_before_cap')).toBe(271_040)
+    expect(bo.wage_space).toBe(250_000)
+  })
+
+  it('a spouse without shares at the start of the year changes nothing', () => {
+    const r = computeK10(input({ shares_at_start: 500, payroll: 1_500_000, ownPay: 700_000, spouse: { name: 'Bo', shares_at_start: 0, payroll_share: 0 } }))
+    expect(r.wage_space).toBe(52_600)
+  })
+
   it('no grundbelopp when the owner uses it in another company', () => {
     const r = computeK10(input({ uses_basic_amount: false }))
     expect(r.basic_amount).toBe(0)

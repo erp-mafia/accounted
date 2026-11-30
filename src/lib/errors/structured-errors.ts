@@ -13910,6 +13910,11 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
     message_sv: 'Personen ägde inga aktier vid årets ingång och fick ingen utdelning under året.',
     message_en: 'The person held no shares at the start of the year and received no dividend in it.',
   },
+  K10_SPOUSE_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Maken eller makan ska vara en annan delägare i bolaget som ägde aktier vid årets ingång och inte redan är angiven som gift med någon annan.',
+    message_en: 'The spouse must be another shareholder of the company who held shares at the start of the year and is not already paired with someone else.',
+  },
   OWNER_LOAN_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Lånet finns inte i registret över ägarlån.',

@@ -163,6 +163,32 @@ describe('loadK10Year', () => {
     expect(anna.warnings.map((w) => w.code).sort()).toEqual(['K10_COST_BASIS_INCOMPLETE', 'K10_OWN_PAY_UNMATCHED'])
   })
 
+  it('makar named on one row share one lönebaserat utrymme, and their pay counts for each other\'s cap', async () => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      summary: {
+        total_shares: 1_000,
+        total_votes: 1_000,
+        classes: [],
+        holders: [
+          { party_id: ANNA, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: 500 }] },
+          { party_id: BO, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: BO, range_start: 501, range_end: 1_000 }] },
+        ],
+      },
+    } as never)
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_500_000, runs: 12, opening_balance_amount: 0, employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }] })
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: '2026-10-01' }] })
+    const view = await loadK10Year(ctx, 2026)
+    const anna = view.owners.find((o) => o.party_id === ANNA)!
+    const bo = view.owners.find((o) => o.party_id === BO)!
+    expect(anna.spouse).toEqual({ party_id: BO, name: 'Bo Ek' })
+    expect(bo.spouse).toEqual({ party_id: ANNA, name: 'Anna Ek' })
+    // 50 % x (1 500 000 - 644 800) = 427 600, 213 800 each; Bo's cap is 50 x Anna's pay.
+    expect(anna.result.wage_space).toBe(213_800)
+    expect(bo.result.wage_space).toBe(213_800)
+    expect(bo.warnings.map((w) => w.code)).not.toContain('K10_OWN_PAY_UNMATCHED')
+  })
+
   it('has no underlag before the 2026 rules', async () => {
     const view = await loadK10Year(ctx, 2025)
     expect(view).toMatchObject({ supported: false, owners: [] })
@@ -186,6 +212,47 @@ describe('saveK10Inputs', () => {
     expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({
       company_id: COMPANY, party_id: ANNA, income_year: 2026, saved_dividend_space: 120_000, cost_basis_override: 30_000, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, updated_by: USER,
     })
+  })
+})
+
+describe('saveK10Inputs: makar', () => {
+  beforeEach(() => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      summary: {
+        total_shares: 1_000,
+        total_votes: 1_000,
+        classes: [],
+        holders: [
+          { party_id: ANNA, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: 500 }] },
+          { party_id: BO, shares: 500, votes: 500, capital_pct: 50, votes_pct: 50, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: BO, range_start: 501, range_end: 1_000 }] },
+        ],
+      },
+    } as never)
+  })
+
+  it('writes the pair on both rows, the spouse\'s other figures untouched', async () => {
+    const saved = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, spouse_party_id: BO }, { dryRun: false })
+    expect(saved.ok).toBe(true)
+    const upserts = mock.payloads('k10_owner_inputs', 'upsert') as Array<Record<string, unknown>>
+    expect(upserts[0]).toMatchObject({ party_id: ANNA, spouse_party_id: BO })
+    expect(upserts[1]).toEqual({ company_id: COMPANY, party_id: BO, income_year: 2026, spouse_party_id: ANNA, updated_by: USER })
+  })
+
+  it('clears the old spouse\'s side when the pair is removed', async () => {
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: null }] })
+    const saved = await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, spouse_party_id: null }, { dryRun: false })
+    expect(saved.ok).toBe(true)
+    expect(mock.payloads('k10_owner_inputs', 'upsert')).toHaveLength(1)
+    expect(mock.payloads('k10_owner_inputs', 'upsert')[0]).toMatchObject({ party_id: ANNA, spouse_party_id: null })
+    expect(mock.payloads('k10_owner_inputs', 'update')[0]).toMatchObject({ spouse_party_id: null })
+  })
+
+  it('refuses the owner themself, a company and a person who held no shares', async () => {
+    for (const spouse of [ANNA, HOLDING, '00000000-0000-4000-8000-0000000b0009']) {
+      expect(await saveK10Inputs(ctx, { party_id: ANNA, income_year: 2026, spouse_party_id: spouse }, { dryRun: true })).toMatchObject({ ok: false, code: 'K10_SPOUSE_INVALID' })
+    }
+    expect(mock.payloads('k10_owner_inputs', 'upsert')).toEqual([])
   })
 })
 

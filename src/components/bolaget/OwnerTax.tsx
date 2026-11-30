@@ -219,6 +219,7 @@ export function OwnerTax() {
         payroll_base_override: n(o.inputs.payroll_base_override),
         own_pay_override: n(o.inputs.own_pay_override),
         uses_basic_amount: o.inputs.uses_basic_amount ? 'true' : '',
+        spouse_party_id: o.spouse?.party_id ?? o.inputs.spouse_party_id ?? '',
         note: o.inputs.note ?? '',
       },
     })
@@ -226,7 +227,7 @@ export function OwnerTax() {
 
   function inputsBody(form: FormState): Record<string, unknown> | null {
     const fields = ['cost_basis_override', 'payroll_base_override', 'own_pay_override'] as const
-    const body: Record<string, unknown> = { uses_basic_amount: form.uses_basic_amount === 'true', note: form.note.trim() || null }
+    const body: Record<string, unknown> = { uses_basic_amount: form.uses_basic_amount === 'true', spouse_party_id: form.spouse_party_id || null, note: form.note.trim() || null }
     const saved = amountOrNull(form.saved_dividend_space)
     if (saved === undefined) return null
     body.saved_dividend_space = saved ?? 0
@@ -708,6 +709,26 @@ export function OwnerTax() {
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">{t('inputs_hint')}</p>
+              <div className="space-y-1">
+                <Label htmlFor="k10-spouse">{t('field_spouse')}</Label>
+                <SettingsSelect
+                  id="k10-spouse"
+                  value={inputs.form.spouse_party_id}
+                  onChange={(e) => {
+                    setPreview(null)
+                    setInputs({ ...inputs, form: { ...inputs.form, spouse_party_id: e.target.value } })
+                  }}
+                >
+                  <option value="">{t('spouse_none')}</option>
+                  {k10.owners
+                    .filter((o) => o.party_id !== inputs.owner.party_id && o.shares_at_start > 0)
+                    .map((o) => (
+                      <option key={o.party_id} value={o.party_id}>
+                        {o.name}
+                      </option>
+                    ))}
+                </SettingsSelect>
+              </div>
               <div className="flex items-start gap-2">
                 <Checkbox
                   id="k10-basic"

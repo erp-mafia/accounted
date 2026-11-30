@@ -9,7 +9,10 @@
  *     holder, booked or paid, with a betalningsdag in the year (the rule
  *     KU31 uses);
  *   - löneunderlag: the payroll's cash pay the year before (payroll.ts);
- *   - the owner's own cash pay: the payroll employees with the owner's name;
+ *   - the owner's own cash pay: the payroll employees with the owner's name,
+ *     and their spouse's when both are delägare;
+ *   - makar: the pair an owner names (k10_owner_inputs.spouse_party_id, on
+ *     both rows) share one lönebaserat utrymme (IL 57:16 andra stycket);
  *   - omkostnadsbelopp: the aktiebok prices plus ovillkorade tillskott
  *     (cost-basis.ts), or the owner's own figure;
  *   - fåmansföretag: the answer confirmed for KU31, else what the aktiebok
@@ -27,7 +30,7 @@ import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } from './cost-basis'
-import { computeK10, type K10Figure, type K10Result } from './k10-math'
+import { computeK10, type K10Figure, type K10Result, type K10Spouse } from './k10-math'
 import { K10_FIRST_YEAR, k10Parameters, supportedK10Years, type K10Parameters } from './k10-parameters'
 import { ownerTaxFailure } from './loans'
 import { loadPayrollCashPay, ownPayFromPayroll, type PayrollYear } from './payroll'
@@ -38,6 +41,8 @@ export interface K10OwnerInputs {
   payroll_base_override: number | null
   own_pay_override: number | null
   uses_basic_amount: boolean
+  /** The other delägare the owner was married to at the start of the year (IL 57:16 andra stycket). */
+  spouse_party_id: string | null
   note: string | null
   updated_at: string | null
 }
@@ -48,6 +53,7 @@ export const EMPTY_K10_INPUTS: K10OwnerInputs = {
   payroll_base_override: null,
   own_pay_override: null,
   uses_basic_amount: true,
+  spouse_party_id: null,
   note: null,
   updated_at: null,
 }
@@ -61,6 +67,8 @@ export interface K10OwnerView {
   dividend_received: number
   inputs: K10OwnerInputs
   inputs_saved: boolean
+  /** The spouse the lönebaserat utrymme is computed with, when both held shares at the start of the year. */
+  spouse: { party_id: string; name: string } | null
   cost_basis: Pick<CostBasisResult, 'register_amount' | 'contributions_amount' | 'amount' | 'complete' | 'gaps'> & { gaps_sv: string[] }
   own_pay_employees: Array<{ employee_id: string; name: string; amount: number }>
   result: K10Result
@@ -91,6 +99,7 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
     payroll_base_override: num(row.payroll_base_override),
     own_pay_override: num(row.own_pay_override),
     uses_basic_amount: row.uses_basic_amount !== false,
+    spouse_party_id: (row.spouse_party_id as string | null) ?? null,
     note: (row.note as string | null) ?? null,
     updated_at: (row.updated_at as string | null) ?? null,
   }
@@ -99,11 +108,25 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
 export async function loadK10Inputs(ctx: OperationContext, year: number): Promise<Map<string, K10OwnerInputs>> {
   const { data, error } = await ctx.supabase
     .from('k10_owner_inputs')
-    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, uses_basic_amount, note, updated_at')
+    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, uses_basic_amount, spouse_party_id, note, updated_at')
     .eq('company_id', ctx.companyId)
     .eq('income_year', year)
   if (error) throw new Error(`k10_owner_inputs read failed: ${error.message}`)
   return new Map(((data ?? []) as Array<Record<string, unknown>>).map((r) => [r.party_id as string, normaliseInputs(r)]))
+}
+
+/**
+ * The spouse of each owner who named one, or was named by one: the pair is
+ * written on both rows, and a row written on one side only still pairs.
+ */
+export function spousePairs(inputs: ReadonlyMap<string, Pick<K10OwnerInputs, 'spouse_party_id'>>): Map<string, string> {
+  const pairs = new Map<string, string>()
+  for (const [partyId, row] of inputs) {
+    if (!row.spouse_party_id || row.spouse_party_id === partyId) continue
+    if (!pairs.has(partyId)) pairs.set(partyId, row.spouse_party_id)
+    if (!pairs.has(row.spouse_party_id)) pairs.set(row.spouse_party_id, partyId)
+  }
+  return pairs
 }
 
 function unsupportedReason(year: number): string {
@@ -150,6 +173,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
 
   const owners: K10OwnerView[] = []
   const companyHolders: K10YearView['company_holders'] = []
+  const persons = new Map<string, { name: string; shares: number; inputs: K10OwnerInputs }>()
   for (const partyId of partyIds) {
     const party = parties.get(partyId)
     const holding = holders.find((h) => h.party_id === partyId)
@@ -157,8 +181,27 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       if (holding) companyHolders.push({ party_id: partyId, name: party.name, shares: holding.shares })
       continue
     }
-    const ownerInputs = inputs.get(partyId) ?? EMPTY_K10_INPUTS
-    const name = party?.name ?? ''
+    persons.set(partyId, { name: party?.name ?? '', shares: holding?.shares ?? 0, inputs: inputs.get(partyId) ?? EMPTY_K10_INPUTS })
+  }
+  const payrollFigure = (owner: K10OwnerInputs): K10Figure =>
+    owner.payroll_base_override !== null
+      ? figure(owner.payroll_base_override, 'owner', 'Ditt belopp (t.ex. med dotterbolag eller utan lönebidrag)')
+      : figure(payroll.total, 'payroll', payrollDetail(payroll))
+  const payrollShare = (person: { shares: number; inputs: K10OwnerInputs }): number =>
+    totalShares > 0 ? roundOre((payrollFigure(person.inputs).amount * person.shares) / totalShares) : 0
+  const pairs = spousePairs(new Map([...persons].map(([id, p]) => [id, p.inputs])))
+
+  for (const [partyId, person] of persons) {
+    const party = parties.get(partyId)
+    const holding = holders.find((h) => h.party_id === partyId)
+    const ownerInputs = person.inputs
+    const name = person.name
+    const spouseId = pairs.get(partyId) ?? null
+    const spousePerson = spouseId ? persons.get(spouseId) ?? null : null
+    const spouse: K10Spouse | null =
+      spouseId && spousePerson && spousePerson.shares > 0 && person.shares > 0
+        ? { name: spousePerson.name, shares_at_start: spousePerson.shares, payroll_share: payrollShare(spousePerson) }
+        : null
     const cost = costBasisFromRegister({
       partyId,
       held: holding?.ranges ?? [],
@@ -166,7 +209,10 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       asOf: startDate,
       contributions: contributions.map((c) => ({ party_id: c.party_id, kind: c.kind, conditional: c.conditional, status: c.status, promised_on: c.promised_on, amount: c.amount })),
     })
-    const own = ownPayFromPayroll(payroll, name)
+    const ownMatch = ownPayFromPayroll(payroll, name)
+    // The spouse is a närstående: their cash pay counts toward the 50 times cap too.
+    const spouseMatch = spouse ? ownPayFromPayroll(payroll, spouse.name) : { amount: 0, employees: [] }
+    const own = { amount: roundOre(ownMatch.amount + spouseMatch.amount), employees: [...ownMatch.employees, ...spouseMatch.employees] }
     const dividend = received.get(partyId) ?? 0
     const warnings: K10OwnerView['warnings'] = []
     if (!cost.complete && ownerInputs.cost_basis_override === null && (holding?.shares ?? 0) > 0) {
@@ -174,6 +220,9 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     }
     if (own.employees.length === 0 && ownerInputs.own_pay_override === null && payroll.total > 0) {
       warnings.push({ code: 'K10_OWN_PAY_UNMATCHED', message_sv: `Ingen anställd i lönekörningarna ${year - 1} har namnet ${name || 'på ägaren'}. Ange din och närståendes kontanta lön, annars blir det lönebaserade utrymmet 0 kr.` })
+    }
+    if (spouseId && !spouse) {
+      warnings.push({ code: 'K10_SPOUSE_NOT_HOLDER', message_sv: `${spousePerson?.name || 'Maken eller makan'} ägde inga aktier i bolaget vid årets ingång, så det lönebaserade utrymmet räknas för dig ensam.` })
     }
     if (!holding && dividend > 0) {
       warnings.push({ code: 'K10_NO_SHARES_AT_START', message_sv: `Utdelning utan aktier vid årets ingång: aktierna förvärvades under ${year} och ger inget gränsbelopp för året.` })
@@ -184,10 +233,8 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           shares_at_start: holding?.shares ?? 0,
           total_shares_at_start: totalShares,
           uses_basic_amount: ownerInputs.uses_basic_amount,
-          payroll_base:
-            ownerInputs.payroll_base_override !== null
-              ? figure(ownerInputs.payroll_base_override, 'owner', 'Ditt belopp (t.ex. med dotterbolag eller utan lönebidrag)')
-              : figure(payroll.total, 'payroll', payrollDetail(payroll)),
+          payroll_base: payrollFigure(ownerInputs),
+          spouse,
           own_pay:
             ownerInputs.own_pay_override !== null
               ? figure(ownerInputs.own_pay_override, 'owner', 'Ditt belopp')
@@ -213,6 +260,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       dividend_received: dividend,
       inputs: ownerInputs,
       inputs_saved: inputs.has(partyId),
+      spouse: spouse && spouseId ? { party_id: spouseId, name: spouse.name } : null,
       cost_basis: { register_amount: cost.register_amount, contributions_amount: cost.contributions_amount, amount: cost.amount, complete: cost.complete, gaps: cost.gaps, gaps_sv: cost.gaps.map((g) => COST_BASIS_GAP_TEXT_SV[g]) },
       own_pay_employees: own.employees,
       result,
@@ -246,6 +294,8 @@ export interface K10InputsInput {
   payroll_base_override?: number | null
   own_pay_override?: number | null
   uses_basic_amount?: boolean | null
+  /** The other delägare the owner was married to at the start of the year; null clears it. */
+  spouse_party_id?: string | null
   note?: string | null
 }
 
@@ -275,8 +325,18 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
       payroll_base_override: pick('payroll_base_override', input.payroll_base_override === undefined ? undefined : input.payroll_base_override === null ? null : roundOre(input.payroll_base_override)),
       own_pay_override: pick('own_pay_override', input.own_pay_override === undefined ? undefined : input.own_pay_override === null ? null : roundOre(input.own_pay_override)),
       uses_basic_amount: input.uses_basic_amount ?? current.uses_basic_amount,
+      spouse_party_id: input.spouse_party_id === undefined ? owner.spouse?.party_id ?? current.spouse_party_id : input.spouse_party_id,
       note: input.note === undefined ? current.note : input.note?.trim() || null,
       updated_at: current.updated_at,
+    }
+    const previousSpouse = owner.spouse?.party_id ?? current.spouse_party_id
+    if (input.spouse_party_id) {
+      // Makar are two delägare of this company who held shares at the start of the year, each married to the other only.
+      const spouse = view.owners.find((o) => o.party_id === input.spouse_party_id)
+      const theirs = spouse ? spouse.spouse?.party_id ?? spouse.inputs.spouse_party_id : null
+      if (input.spouse_party_id === input.party_id || !spouse || spouse.shares_at_start <= 0 || owner.shares_at_start <= 0 || (theirs !== null && theirs !== input.party_id)) {
+        return { ok: false, code: 'K10_SPOUSE_INVALID' }
+      }
     }
     if (dryRun) {
       return {
@@ -300,12 +360,33 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
         payroll_base_override: next.payroll_base_override,
         own_pay_override: next.own_pay_override,
         uses_basic_amount: next.uses_basic_amount,
+        spouse_party_id: next.spouse_party_id,
         note: next.note,
         updated_by: ctx.userId,
       },
       { onConflict: 'company_id,party_id,income_year' },
     )
     if (error) throw new Error(`k10_owner_inputs upsert failed: ${error.message}`)
+    if (previousSpouse && previousSpouse !== next.spouse_party_id) {
+      const { error: clearError } = await ctx.supabase
+        .from('k10_owner_inputs')
+        .update({ spouse_party_id: null, updated_by: ctx.userId })
+        .eq('company_id', ctx.companyId)
+        .eq('income_year', input.income_year)
+        .eq('party_id', previousSpouse)
+        .eq('spouse_party_id', input.party_id)
+      if (clearError) throw new Error(`k10_owner_inputs update failed: ${clearError.message}`)
+    }
+    if (next.spouse_party_id) {
+      // The pair stands on both rows: the spouse's other figures are left as they are.
+      const { error: pairError } = await ctx.supabase
+        .from('k10_owner_inputs')
+        .upsert(
+          { company_id: ctx.companyId, party_id: next.spouse_party_id, income_year: input.income_year, spouse_party_id: input.party_id, updated_by: ctx.userId },
+          { onConflict: 'company_id,party_id,income_year' },
+        )
+      if (pairError) throw new Error(`k10_owner_inputs upsert failed: ${pairError.message}`)
+    }
     const after = await loadK10Year(ctx, input.income_year)
     const saved = after.owners.find((o) => o.party_id === input.party_id)
     return { ok: true, data: { party_id: input.party_id, income_year: input.income_year, inputs: saved?.inputs ?? next, result: saved?.result ?? null } }

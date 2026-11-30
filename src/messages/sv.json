@@ -21162,6 +21162,8 @@
     "field_own_pay_override": "Egen och närståendes kontanta lön (om annan)",
     "field_uses_basic_amount": "Grundbeloppet används i det här bolaget (det får bara användas i ett bolag per år)",
     "inputs_hint": "Lämna ett fält tomt för att använda beloppet från bokföringen. Sparat utdelningsutrymme står i din K10 för föregående år.",
+    "field_spouse": "Gift med en annan delägare vid årets ingång",
+    "spouse_none": "Nej",
     "inputs_preview": "Uppgifterna sparas och underlaget räknas om.",
     "field_counterparty": "Motpart",
     "new_person": "Ny person eller nytt bolag",

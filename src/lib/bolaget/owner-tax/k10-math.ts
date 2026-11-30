@@ -7,7 +7,10 @@
  *   grundbelopp            = 4 IBB x the owner's shares / all shares, at the
  *                            start of the year (only in one company)
  *   lönebaserat utrymme    = 50 % x (owner's share x löneunderlag - 8 IBB),
- *                            at least 0, at most 50 x own cash pay
+ *                            at least 0, at most 50 x own cash pay; for two
+ *                            delägare who are makar at the start of the
+ *                            year, computed on their shares together and
+ *                            split equally per share (57:16 andra stycket)
  *   ränta                  = (omkostnadsbelopp - 100 000) x (SLR + 9 pp),
  *                            at least 0
  *   årets gränsbelopp      = the three above
@@ -40,6 +43,15 @@ export interface K10Figure {
   detail_sv: string
 }
 
+/** The other delägare the owner was married to at the start of the inkomstår (IL 57:16 andra stycket). */
+export interface K10Spouse {
+  name: string
+  /** The spouse's shares at the start of the inkomstår. */
+  shares_at_start: number
+  /** The spouse's share of the löneunderlag, computed as the owner's is. */
+  payroll_share: number
+}
+
 export interface K10Input {
   params: K10Parameters
   /** The owner's shares at the start of the inkomstår. */
@@ -52,6 +64,8 @@ export interface K10Input {
   payroll_base: K10Figure
   /** The owner's and närståendes own cash pay in the year before (the 50 times cap). */
   own_pay: K10Figure
+  /** Makar at the start of the year: the lönebaserat utrymme is computed for both their shares together. */
+  spouse?: K10Spouse | null
   /** Omkostnadsbelopp of the shares held at the start of the year. */
   cost_basis: K10Figure
   /** Sparat utdelningsutrymme from the owner's K10 the year before. */
@@ -66,6 +80,7 @@ export const K10_LINE_KEYS = [
   'basic_amount',
   'payroll_base',
   'payroll_owner_share',
+  'payroll_spouse_share',
   'payroll_deduction',
   'wage_space_before_cap',
   'own_pay',
@@ -128,7 +143,13 @@ export function computeK10(input: K10Input): K10Result {
   const payrollBase = roundOre(Math.max(0, input.payroll_base.amount))
   const payrollOwnerShare = roundOre(payrollBase * share)
   const deduction = PAYROLL_DEDUCTION_IBB * p.ibb_prior_year
-  const beforeCap = roundOre(Math.max(0, PAYROLL_SHARE * (payrollOwnerShare - deduction)))
+  // Makar: 50 % of their shares of the löneunderlag together above one 8 IBB
+  // deduction, split equally over both their shares (57:16 andra stycket).
+  const spouse = input.spouse && input.spouse.shares_at_start > 0 && input.shares_at_start > 0 ? input.spouse : null
+  const spouseShare = spouse ? roundOre(Math.max(0, spouse.payroll_share)) : 0
+  const jointShare = roundOre(payrollOwnerShare + spouseShare)
+  const jointBeforeCap = roundOre(Math.max(0, PAYROLL_SHARE * (jointShare - deduction)))
+  const beforeCap = spouse ? roundOre((jointBeforeCap * input.shares_at_start) / (input.shares_at_start + spouse.shares_at_start)) : jointBeforeCap
   const ownPay = roundOre(Math.max(0, input.own_pay.amount))
   const cap = roundOre(OWN_PAY_CAP_MULTIPLE * ownPay)
   const wageSpace = Math.min(beforeCap, cap)
@@ -171,8 +192,27 @@ export function computeK10(input: K10Input): K10Result {
     ),
     line('payroll_base', `Löneunderlag (kontant lön ${prior})`, payrollBase, input.payroll_base.source, input.payroll_base.detail_sv),
     line('payroll_owner_share', 'Din andel av löneunderlaget', payrollOwnerShare, 'computed', `Löneunderlaget x ägarandelen ${kr(sharePct)} %`),
-    line('payroll_deduction', 'Avdrag 8 inkomstbasbelopp', deduction, 'rule', `8 x ${kr(p.ibb_prior_year)} kr (inkomstbasbelopp ${prior})`),
-    line('wage_space_before_cap', 'Lönebaserat utrymme före spärr', beforeCap, 'computed', '50 % av andelen över avdraget'),
+    ...(spouse
+      ? [
+          line(
+            'payroll_spouse_share',
+            `Andel av löneunderlaget för ${spouse.name || 'din make eller maka'}`,
+            spouseShare,
+            'computed',
+            'Makar vid årets ingång: utrymmet räknas för båda makarnas aktier tillsammans (57 kap. 16 § andra stycket IL)',
+          ),
+        ]
+      : []),
+    line('payroll_deduction', 'Avdrag 8 inkomstbasbelopp', deduction, 'rule', `8 x ${kr(p.ibb_prior_year)} kr (inkomstbasbelopp ${prior})${spouse ? ', en gång för makarna' : ''}`),
+    line(
+      'wage_space_before_cap',
+      'Lönebaserat utrymme före spärr',
+      beforeCap,
+      'computed',
+      spouse
+        ? `50 % av makarnas andel över avdraget (${kr(jointBeforeCap)} kr), lika per aktie: ${kr(input.shares_at_start)} av ${kr(input.shares_at_start + spouse.shares_at_start)} aktier`
+        : '50 % av andelen över avdraget',
+    ),
     line('own_pay', `Egen kontant lön ${prior} (du och närstående)`, ownPay, input.own_pay.source, input.own_pay.detail_sv),
     line('own_pay_cap', 'Spärr: 50 gånger egen lön', cap, 'computed', '50 x egen kontant lön'),
     line('wage_space', 'Lönebaserat utrymme', wageSpace, 'computed', 'Det lägsta av utrymmet och spärren'),

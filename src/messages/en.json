@@ -21162,6 +21162,8 @@
     "field_own_pay_override": "Own and related persons' cash pay (if different)",
     "field_uses_basic_amount": "The basic amount is used in this company (it may be used in one company a year)",
     "inputs_hint": "Leave a field empty to use the figure from the books. The saved dividend allowance is in your K10 for last year.",
+    "field_spouse": "Married to another shareholder at the start of the year",
+    "spouse_none": "No",
     "inputs_preview": "The figures are saved and the underlag is computed again.",
     "field_counterparty": "Counterparty",
     "new_person": "New person or company",
