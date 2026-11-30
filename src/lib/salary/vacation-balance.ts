@@ -51,6 +51,46 @@ export interface VacationBalance {
   estimated_liability_sek: number
 }
 
+/** The days of one open ledger row as the balance reports them. */
+export type OpenBalanceDays = Pick<
+  VacationBalance,
+  'remaining_days' | 'remaining_days_off' | 'saved_days' | 'saved_days_total' | 'unpaid_days' | 'advance_days'
+>
+
+/**
+ * The days a stored or derived open ledger row leaves the employee: paid days
+ * (entitled less taken, also as days off at the schedule), the sparade dagar
+ * still held by origin year, and the cutover pools of obetalda and förskott
+ * days. The balance below and the payslip's semestersaldo
+ * (lib/salary/payslips/vacation-balance-snapshot.ts) both read a row through
+ * this.
+ */
+export function openBalanceDays(
+  row: {
+    entitled_days: number | null
+    taken_days: number | null
+    saved_days: Record<string, number> | null
+    saved_days_taken?: Record<string, number> | null
+    unpaid_days?: number | null
+    advance_days?: number | null
+  },
+  schedule: { vacation_days_per_year: number; workdays_per_week?: number | null },
+): OpenBalanceDays {
+  const savedDays = remainingSavedDays(row.saved_days ?? {}, row.saved_days_taken ?? {})
+  const remaining = roundOre((row.entitled_days ?? 0) - (row.taken_days ?? 0))
+  return {
+    remaining_days: remaining,
+    remaining_days_off: paidDaysAsDaysOff(
+      remaining,
+      paidDaysPerDayOff(schedule.vacation_days_per_year, schedule.workdays_per_week),
+    ),
+    saved_days: savedDays,
+    saved_days_total: sumDays(savedDays),
+    unpaid_days: row.unpaid_days ?? 0,
+    advance_days: row.advance_days ?? 0,
+  }
+}
+
 export type VacationBalanceResult =
   | { ok: true; data: VacationBalance }
   | { ok: false; code: 'EMPLOYEE_NOT_FOUND' | 'VACATION_BALANCE_NOT_FOUND' }
@@ -97,13 +137,8 @@ export async function readVacationBalance(
     advance_days?: number | null
     saved_days_taken?: Record<string, number> | null
   }
-  const savedTaken = row.saved_days_taken ?? {}
-  const savedDays = remainingSavedDays(row.saved_days ?? {}, savedTaken)
-  const savedTotal = sumDays(savedDays)
-  const entitled = row.entitled_days ?? 0
-  const taken = row.taken_days ?? 0
-  const remaining = roundOre(entitled - taken)
   const schedule = employee as unknown as DayValueEmployee
+  const days = openBalanceDays(row, schedule)
   // The company's day-value convention (calculation-policy.ts
   // vacation_day_value), the one the report and the year close price with.
   const { data: policyRow } = await supabase
@@ -145,21 +180,13 @@ export async function readVacationBalance(
       employee_vacation_balance_id: row.id,
       employee_id: row.employee_id,
       vacation_year_start: row.vacation_year_start,
-      entitled_days: entitled,
+      entitled_days: row.entitled_days ?? 0,
       accrued_days: row.accrued_days ?? 0,
-      taken_days: taken,
-      remaining_days: remaining,
-      remaining_days_off: paidDaysAsDaysOff(
-        remaining,
-        paidDaysPerDayOff(schedule.vacation_days_per_year, schedule.workdays_per_week),
-      ),
-      saved_days: savedDays,
-      saved_days_total: savedTotal,
-      saved_days_taken: savedTaken,
-      unpaid_days: row.unpaid_days ?? 0,
-      advance_days: row.advance_days ?? 0,
+      taken_days: row.taken_days ?? 0,
+      ...days,
+      saved_days_taken: row.saved_days_taken ?? {},
       forced_payout_days: row.forced_payout_days ?? 0,
-      estimated_liability_sek: roundOre(Math.max(0, remaining + savedTotal) * dayValue),
+      estimated_liability_sek: roundOre(Math.max(0, days.remaining_days + days.saved_days_total) * dayValue),
     },
   }
 }

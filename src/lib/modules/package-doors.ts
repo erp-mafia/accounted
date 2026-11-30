@@ -295,6 +295,8 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/invoices/autogiro/settle',
     // A kundförlust decision on an invoice already issued.
     'POST /api/invoices/:id/customer-loss',
+    // A new due date on an invoice already sent.
+    'POST /api/invoices/:id/due-date',
     'POST /api/invoices/:id/finalize',
     'POST /api/invoices/:id/link-to-voucher',
     'POST /api/invoices/:id/mark-paid',
@@ -727,6 +729,7 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'POST /api/pos-sales/days/:id/book',
     'POST /api/pos-sales/fetch',
     'POST /api/webshop-orders/:id/book',
+    'PUT /api/webshop-orders/:id/hidden',
     'DELETE /api/webshop-orders/:id/mark-booked',
     'POST /api/webshop-orders/:id/mark-booked',
     'POST /api/webshop-orders/:id/underlag',

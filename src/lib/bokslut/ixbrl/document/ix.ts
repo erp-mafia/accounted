@@ -314,21 +314,6 @@ export class FactWriter {
     this.hiddenFacts.push(this.nonNumeric(name, contextRef, value ? 'true' : 'false', opts))
   }
 
-  /** Hidden tuple + members (avskrivningsprincip notes etc.). */
-  hiddenTuple(tupleName: string, members: Array<{ name: string; context: string; value: string }>): void {
-    const tupleId = this.declareTupleId(tupleName)
-    const parts: string[] = [this.tupleDeclaration(tupleName, tupleId)]
-    members.forEach((member, index) => {
-      parts.push(
-        this.textPlain(member.name, member.context, member.value, {
-          tupleRef: tupleId,
-          order: `${index + 1}.0`,
-        }),
-      )
-    })
-    this.hiddenFacts.push(parts.join('\n'))
-  }
-
   // ---- tuples --------------------------------------------------------------
 
   declareTupleId(tupleName: string): string {

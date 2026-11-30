@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useCallback, useRef, type ComponentProps, type ComponentType } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
@@ -65,7 +65,6 @@ import type {
   PendingOperationRejectionCategory,
 } from '@/types'
 import {
-  OperationPreview,
   AccountNamesContext,
   useComplianceWarningText,
 } from '@/components/pending-operations/OperationPreview'
@@ -86,10 +85,13 @@ import { pickSpotCheck, SPOT_CHECK_SIZE, type SpotCheckReason } from '@/componen
 import {
   ProposalReviewDrawerBody,
   ReviewActionButtons,
+  ReviewRejectChips,
   ReviewRisk,
   ReviewWalk,
   ReviewWalkLoading,
+  useIrreversiblePrimary,
   useReviewGate,
+  type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
 import { headlineAmount, isAutoExpired, missingFields, stepAfterLeaving, stepPosition } from '@/components/pending-operations/review-model'
@@ -136,6 +138,13 @@ import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batch-dialog'
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
+import {
+  readWalkDecisions,
+  serverWalkDecisions,
+  storeWalkDecision,
+  subscribeWalkDecisions,
+} from '@/components/pending-operations/walk-decisions-store'
 import DuplicateBookingDialog from '@/components/transactions/DuplicateBookingDialog'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 
@@ -549,9 +558,6 @@ export default function PendingOperationsPage() {
     const wanted = `/pending/${reviewId}`
     if (pathname !== wanted) window.history.replaceState(null, '', `${wanted}${window.location.search}`)
   }, [reviewMode, reviewId, pathname])
-  const [selectedOp, setSelectedOp] = useState<PendingOperation | null>(null)
-  const [showCommitDialog, setShowCommitDialog] = useState(false)
-  const [isCommitting, setIsCommitting] = useState(false)
   // Approvals given but not yet answered. The row leaves the list on the
   // click and the approvals run one at a time in click order, so the next
   // row's Godkänn answers at once instead of waiting on this one (one shared
@@ -585,8 +591,12 @@ export default function PendingOperationsPage() {
   } | null>(null)
   // Reject dialog state: separate from the generic destructive-confirm so we
   // can ask for a category + free-text reason that feeds back to the agent.
-  // 'bulk' targets the current checkbox selection instead of a single op.
+  // 'bulk' targets the current checkbox selection; a daily batch row uses it
+  // too. One proposal is rejected in the drawer's footer instead.
   const [rejectTarget, setRejectTarget] = useState<PendingOperation | 'bulk' | null>(null)
+  const [rejectPreset, setRejectPreset] = useState<PendingOperationRejectionCategory | null>(null)
+  // The reasons, open in the drawer's footer for the proposal it shows.
+  const [drawerReject, setDrawerReject] = useState<{ opId: string; preset: PendingOperationRejectionCategory | null } | null>(null)
   // The daily batches (the collections run, the reminders) are reviewed in
   // their own dialog (items to untick, the ones left out, what was sent),
   // never through the generic approval card. Att göra links here with
@@ -667,6 +677,22 @@ export default function PendingOperationsPage() {
   const { settings: companySettings } = useCompanySettings()
   const companyId = useCompanyOptional()?.company?.id ?? null
   const invoiceDraftsCtaUseful = companySettings ? booksInvoicesOnIssue(companySettings) : false
+  // What the person approved and rejected, newest last, for this company:
+  // the walk's streak reads it (lib/pending-operations/walk-streak.ts). In
+  // memory for the tab only (walk-decisions-store.ts), shared by every mount.
+  const walkDecisions = useSyncExternalStore(
+    subscribeWalkDecisions,
+    () => readWalkDecisions(companyId),
+    serverWalkDecisions,
+  )
+  function recordWalkDecision(op: PendingOperation, approved: boolean) {
+    const decision = walkDecisionOf(op, approved)
+    if (!decision || !companyId) return
+    storeWalkDecision(companyId, decision)
+  }
+  // The rule of a counterparty whose run is long enough to name it, by the
+  // run's key (null when none matched), found once per counterparty.
+  const [streakRules, setStreakRules] = useState<Readonly<Record<string, string | null>>>({})
 
   // Read ?conversation= once on mount so deep-links from the agent context
   // strip filter the list automatically.
@@ -966,6 +992,7 @@ export default function PendingOperationsPage() {
       if (signingUrl) setSigningPrompt({ title: op.title, url: signingUrl })
       setApprovalResults((prev) => clearFailure(prev, op.id))
       dropFromList(op.id)
+      recordWalkDecision(op, true)
     } catch (err) {
       // The proposal still waits. What the server answered (or that no
       // answer came) stays on it, and the toast leads to it.
@@ -1013,15 +1040,6 @@ export default function PendingOperationsPage() {
       })
     approvalChain.current = run
     return run
-  }
-
-  async function handleCommit() {
-    if (!selectedOp) return
-    setIsCommitting(true)
-    await queueApproval(selectedOp)
-    setIsCommitting(false)
-    setShowCommitDialog(false)
-    setSelectedOp(null)
   }
 
   const voucherConfirm = voucherConfirms[0] ?? null
@@ -1201,15 +1219,33 @@ export default function PendingOperationsPage() {
     return true
   }
 
-  function openRejectDialog(target: PendingOperation | 'bulk') {
+  function openRejectDialog(target: PendingOperation | 'bulk', preset: PendingOperationRejectionCategory | null = null) {
+    setRejectPreset(preset)
     setRejectTarget(target)
+  }
+
+  /**
+   * Rejecting one proposal starts in the drawer: Avvisa opens the reasons in
+   * its footer. A daily batch keeps its own dialog, so its rejection does too.
+   */
+  function openReasons(op: PendingOperation) {
+    if (pendingDailyBatchTypeOf(op)) {
+      openRejectDialog(op)
+      return
+    }
+    setDetailOpId(op.id)
+    setDrawerReject({ opId: op.id, preset: null })
   }
 
   async function handleReject(feedback: RejectFeedback) {
     if (!rejectTarget) return
+    await rejectWith(rejectTarget, feedback)
+  }
+
+  async function rejectWith(target: PendingOperation | 'bulk', feedback: RejectFeedback) {
     setIsRejecting(true)
     try {
-      if (rejectTarget === 'bulk') {
+      if (target === 'bulk') {
         // Same 100-id cap as bulk approval (crm#1488): send request-sized
         // chunks and add up their summaries.
         let summary: { rejected: number; skipped: number; failed: number } | undefined
@@ -1245,7 +1281,7 @@ export default function PendingOperationsPage() {
         }
         selection.clear()
       } else {
-        const res = await fetch(`/api/pending-operations/${rejectTarget.id}/reject`, {
+        const res = await fetch(`/api/pending-operations/${target.id}/reject`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(feedback),
@@ -1254,10 +1290,12 @@ export default function PendingOperationsPage() {
           const json = await res.json().catch(() => ({}))
           throw new Error(getErrorMessage(json, { statusCode: res.status }))
         }
-        toast({ title: 'Avvisad', description: rejectTarget.title })
+        recordWalkDecision(target, false)
+        toast({ title: 'Avvisad', description: target.title })
       }
 
       setRejectTarget(null)
+      setDrawerReject(null)
       afterResolve()
     } catch (err) {
       toast({
@@ -1467,15 +1505,14 @@ export default function PendingOperationsPage() {
         : failureOf(approvalResults, op.id, waitingIds)?.kind === 'network'
           ? tCommon('retry')
           : t('approve'),
-      disabled: locked || isCommitting,
+      disabled: locked,
       title: locked ? t('period_locked_short') : undefined,
+      // A proposal that cannot be undone gets here on the second press of the
+      // same button (useIrreversiblePrimary), not through a dialog.
       onClick: () => {
         if (batchType) {
           setDetailOpId(null)
           setBatchReview({ id: op.id, type: batchType })
-        } else if (op.risk_level === 'high') {
-          setSelectedOp(op)
-          setShowCommitDialog(true)
         } else {
           void queueApproval(op)
         }
@@ -1484,6 +1521,9 @@ export default function PendingOperationsPage() {
   }
   const detailGate = useReviewGate(detailOp, consequenceOf(detailOp))
   const detailFailure = failureNoteOf(detailOp)
+  const detailPending = detailOp?.status === 'pending' ? detailOp : null
+  const detailGated = useIrreversiblePrimary(detailPending, detailPending ? reviewPrimaryOf(detailPending) : null)
+  const detailRejecting = detailPending != null && drawerReject?.opId === detailPending.id ? drawerReject : null
 
   // The walk (/pending/[id]): the queue is the list's own order, run by run.
   const reviewQueueKey = reviewMode ? filteredOperations.map((op) => op.id).join(',') : ''
@@ -1496,6 +1536,27 @@ export default function PendingOperationsPage() {
   const reviewLocked = reviewPeriod != null && reviewPeriod.status !== 'open'
   const detailLocked = detailPeriodLocked && detailOp?.status === 'pending'
   const reviewConversationId = reviewOp?.agent_metadata?.conversation_id ?? null
+  // The run of approvals the counterparty on screen has, and its rule once
+  // the run is long enough to name it: the matcher the booking flows use
+  // (GET /api/settings/counterparty-templates?counterparty=) finds it.
+  const reviewStreak = reviewOp ? walkStreak(walkDecisions, reviewOp) : null
+  const ruleLookup = reviewStreak?.namesRule && !(reviewStreak.key in streakRules) ? reviewStreak : null
+  const ruleLookupKey = ruleLookup?.key ?? null
+  const ruleLookupName = ruleLookup?.name ?? null
+  useEffect(() => {
+    if (!ruleLookupKey || !ruleLookupName) return
+    const controller = new AbortController()
+    fetch(`/api/settings/counterparty-templates?counterparty=${encodeURIComponent(ruleLookupName)}`, { signal: controller.signal })
+      .then(async (res) => {
+        const ruleId = res.ok ? matchedRuleId(await res.json()) : null
+        setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: ruleId }))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: null }))
+      })
+    return () => controller.abort()
+  }, [ruleLookupKey, ruleLookupName])
+  const reviewStreakRule = reviewStreak?.namesRule ? (streakRules[reviewStreak.key] ?? null) : null
   // The proposal on screen left the queue (approved, rejected, handled
   // elsewhere): on to the next one that is still waiting. A proposal linked
   // to but not loaded yet is looked for in the older pages first.
@@ -1561,11 +1622,22 @@ export default function PendingOperationsPage() {
               queueMarks={queueMarks}
               blocked={reviewGate.blocked || reviewLocked}
               primary={reviewOp ? reviewPrimaryOf(reviewOp) : null}
-              onReject={() => reviewOp && openRejectDialog(reviewOp)}
+              onReject={(feedback) => {
+                if (reviewOp) void rejectWith(reviewOp, feedback)
+              }}
               rejectDisabled={isRejecting}
               onStep={setReviewId}
               remaining={filteredOperations.length}
               gone={reviewGone}
+              streak={
+                reviewStreak
+                  ? {
+                      name: reviewStreak.name,
+                      count: reviewStreak.count,
+                      ruleHref: reviewStreakRule ? `/rules/${reviewStreakRule}` : null,
+                    }
+                  : null
+              }
             />
           )}
         </>
@@ -1652,8 +1724,8 @@ export default function PendingOperationsPage() {
                           <Link href={`/pending/${op.id}`}>{tCommon('open')}</Link>
                         </Button>
                       )}
-                      <Button variant="ghost" disabled={!canWrite || isRejecting} title={lockedTitle} onClick={() => openRejectDialog(op)}>
-                        {t('spot_looks_wrong')}
+                      <Button variant="ghost" disabled={!canWrite || isRejecting} title={lockedTitle} onClick={() => openReasons(op)}>
+                        {t('reject')}
                       </Button>
                     </span>
                   </div>
@@ -2125,10 +2197,9 @@ export default function PendingOperationsPage() {
                           } else if (op.risk_level === 'high' || rowConsent) {
                             // High risk, and an approval that cannot be undone
                             // (a registration of an already-booked invoice),
-                            // confirm in the dialog that carries the consent
-                            // sentence: the row no longer shows it.
-                            setSelectedOp(op)
-                            setShowCommitDialog(true)
+                            // is approved in the drawer, whose footer carries
+                            // the consent sentence the row no longer shows.
+                            openReview(op)
                           } else {
                             // Low/medium: the row's button is the approval.
                             void queueApproval(op)
@@ -2144,7 +2215,7 @@ export default function PendingOperationsPage() {
                       disabled={!canWrite || isRejecting}
                       onClick={(e) => {
                         e.stopPropagation()
-                        openRejectDialog(op)
+                        openReasons(op)
                       }}
                     >
                       {t('reject')}
@@ -2250,26 +2321,50 @@ export default function PendingOperationsPage() {
                 />
               </SlideOverBody>
               {/* The fixed footer: what the approval does (or which required
-                  field is missing), "Ser fel ut" and the one primary. */}
-              {detailOp.status === 'pending' && (
+                  field is missing), Avvisa and the one primary. Avvisa turns
+                  the footer into the reasons; a proposal that cannot be
+                  undone approves on the second press of the primary. */}
+              {detailPending && (
                 <SlideOverFooter className="flex-wrap">
-                  {detailFailure && !detailLocked && !detailGate.blocked ? (
-                    <p className="mr-auto min-w-0 flex-1 basis-full break-words text-xs text-attn sm:basis-48" data-ph-mask="">
-                      {detailFailure.message} {detailFailure.action}
-                    </p>
+                  {detailRejecting ? (
+                    <ReviewRejectChips
+                      key={`${detailRejecting.opId}:${detailRejecting.preset ?? ''}`}
+                      preset={detailRejecting.preset}
+                      busy={isRejecting}
+                      onReject={(feedback) => void rejectWith(detailPending, feedback)}
+                      onCancel={() => setDrawerReject(null)}
+                    />
                   ) : (
-                    (detailLocked || detailGate.note) && (
-                      <p className={cn('mr-auto min-w-0 flex-1 basis-full text-xs sm:basis-48', detailLocked || detailGate.blocked ? 'text-attn' : 'text-muted-foreground')}>
-                        {detailLocked ? t('period_locked_short') : detailGate.note}
-                      </p>
-                    )
+                    <>
+                      {detailFailure && !detailLocked && !detailGate.blocked ? (
+                        <p className="mr-auto min-w-0 flex-1 basis-full break-words text-xs text-attn sm:basis-48" data-ph-mask="">
+                          {detailFailure.message} {detailFailure.action}
+                        </p>
+                      ) : (
+                        (detailLocked || detailGate.note || detailGated.armed) && (
+                          <p
+                            className={cn(
+                              'mr-auto min-w-0 flex-1 basis-full text-xs sm:basis-48',
+                              detailLocked || detailGate.blocked || detailGated.armed ? 'text-attn' : 'text-muted-foreground',
+                            )}
+                          >
+                            {detailLocked
+                              ? t('period_locked_short')
+                              : [detailGate.note, detailGated.armed ? t('approve_irreversible_again') : null]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                          </p>
+                        )
+                      )}
+                      <ReviewActionButtons
+                        primary={detailGated.primary ?? reviewPrimaryOf(detailPending)}
+                        blocked={detailGate.blocked}
+                        onReject={() => setDrawerReject({ opId: detailPending.id, preset: null })}
+                        rejectDisabled={isRejecting}
+                        armed={detailGated.armed}
+                      />
+                    </>
                   )}
-                  <ReviewActionButtons
-                    primary={reviewPrimaryOf(detailOp)}
-                    blocked={detailGate.blocked}
-                    onReject={() => openRejectDialog(detailOp)}
-                    rejectDisabled={isRejecting}
-                  />
                 </SlideOverFooter>
               )}
             </>
@@ -2326,19 +2421,6 @@ export default function PendingOperationsPage() {
           afterResolve()
         }}
       />
-
-      {/* Commit confirmation dialog */}
-      <ConfirmationDialog
-        open={showCommitDialog}
-        onOpenChange={setShowCommitDialog}
-        title={selectedOp?.title || t('approve_operation_title')}
-        warningText={selectedOp ? singleActionWarning(selectedOp.operation_type, selectedOp.params, t, selectedOp.preview_data) : ''}
-        confirmLabel={t('approve')}
-        isSubmitting={isCommitting}
-        onConfirm={handleCommit}
-      >
-        {selectedOp && <OperationPreview op={selectedOp} />}
-      </ConfirmationDialog>
 
       {/* An approved verifikat the booking-time guard stopped: the proposal
           waits while the person reads the warnings. "Bokför ändå" sends the
@@ -2466,6 +2548,7 @@ export default function PendingOperationsPage() {
 
       <RejectDialog
         target={rejectTarget}
+        preset={rejectPreset}
         selectedCount={selectedCount}
         busy={isRejecting}
         onClose={() => setRejectTarget(null)}
@@ -2501,7 +2584,6 @@ export default function PendingOperationsPage() {
   )
 }
 
-type RejectFeedback = { rejection_category: PendingOperationRejectionCategory; rejection_reason?: string }
 
 /**
  * The reject dialog: a required category plus an optional free-text reason,
@@ -2512,12 +2594,15 @@ type RejectFeedback = { rejection_category: PendingOperationRejectionCategory; r
  */
 function RejectDialog({
   target,
+  preset,
   selectedCount,
   busy,
   onClose,
   onReject,
 }: {
   target: PendingOperation | 'bulk' | null
+  /** The reason it opens with (the walk's e key: the account is wrong); the note then has the focus, for what it should be. */
+  preset: PendingOperationRejectionCategory | null
   selectedCount: number
   busy: boolean
   onClose: () => void
@@ -2528,16 +2613,24 @@ function RejectDialog({
   const [category, setCategory] = useState<PendingOperationRejectionCategory | ''>('')
   const [reason, setReason] = useState('')
   const [shownTarget, setShownTarget] = useState(target)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
   if (target !== shownTarget) {
     setShownTarget(target)
     if (target) {
-      setCategory('')
+      setCategory(preset ?? '')
       setReason('')
     }
   }
   return (
     <Dialog open={target != null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent size="confirm">
+      <DialogContent
+        size="confirm"
+        onOpenAutoFocus={(event) => {
+          if (!preset) return
+          event.preventDefault()
+          reasonRef.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{target === 'bulk' ? t('reject_bulk_title', { count: selectedCount }) : t('reject_title')}</DialogTitle>
           {/* data-ph-mask: the operation title carries counterparty and amount */}
@@ -2564,6 +2657,7 @@ function RejectDialog({
               {t('reject_note_label')}
             </label>
             <Textarea
+              ref={reasonRef}
               id="reject-reason"
               value={reason}
               onChange={(e) => setReason(e.target.value)}

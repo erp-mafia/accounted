@@ -58,9 +58,18 @@ import { z } from 'zod'
  * The refusal code CONNECTOR_COMPANY_LIMIT came later without a new version
  * either (2026-11-26): `code` is a free string, so an older installation
  * reads it as any other refusal.
+ *
+ * 2026-11-30 added payments abroad to the payments family: the `fxQuote`
+ * operation (a currency exchange quote from the provider), `fxQuoteId` on
+ * the instruction (the quote a cross-border payment is made under),
+ * `bankName` and `address` on the `iban` payee (the payee's bank and postal
+ * address, which a cross-border payment requires), and `crossBorder` on a
+ * bank's capabilities. All optional: an instruction without `fxQuoteId` is
+ * the previous one, and a ledger on the previous version still parses every
+ * response.
  */
 
-export const CONTRACT_VERSION = '2026-10-17'
+export const CONTRACT_VERSION = '2026-11-30'
 
 // ---------------------------------------------------------------------------
 // Keys, headers and paths
@@ -983,6 +992,22 @@ export type PaymentsParty = z.infer<typeof paymentsPartySchema>
 
 const paymentsPayeeNameSchema = z.string().trim().min(1).max(140)
 
+const paymentsCurrencySchema = z.string().regex(/^[A-Z]{3}$/)
+
+const paymentsCountryCodeSchema = z.string().regex(/^[A-Z]{2}$/, 'country: ISO 3166 alpha-2')
+
+/**
+ * The payee's postal address (2026-11-30), which a payment abroad requires:
+ * street with number, postal code, city and country (ISO 3166 alpha-2).
+ */
+export const paymentsPayeeAddressSchema = z.object({
+  street: z.string().trim().min(1).max(70),
+  postalCode: z.string().trim().min(1).max(16),
+  city: z.string().trim().min(1).max(35),
+  country: paymentsCountryCodeSchema,
+})
+export type PaymentsPayeeAddress = z.infer<typeof paymentsPayeeAddressSchema>
+
 export const paymentsPayeeSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bankgiro'), bankgiro: z.string().trim().min(1).max(20), name: paymentsPayeeNameSchema }),
   z.object({ type: z.literal('plusgiro'), plusgiro: z.string().trim().min(1).max(20), name: paymentsPayeeNameSchema }),
@@ -992,7 +1017,16 @@ export const paymentsPayeeSchema = z.discriminatedUnion('type', [
     account: z.string().trim().min(1).max(20),
     name: paymentsPayeeNameSchema,
   }),
-  z.object({ type: z.literal('iban'), iban: z.string().trim().min(1).max(34), bic: paymentsBicSchema.nullable(), name: paymentsPayeeNameSchema }),
+  z.object({
+    type: z.literal('iban'),
+    iban: z.string().trim().min(1).max(34),
+    bic: paymentsBicSchema.nullable(),
+    name: paymentsPayeeNameSchema,
+    /** The payee's bank by name (2026-11-30): required with `fxQuoteId`. */
+    bankName: z.string().trim().min(1).max(140).nullable().optional(),
+    /** The payee's postal address (2026-11-30): required with `fxQuoteId`. */
+    address: paymentsPayeeAddressSchema.nullable().optional(),
+  }),
 ])
 export type PaymentsPayee = z.infer<typeof paymentsPayeeSchema>
 
@@ -1005,6 +1039,15 @@ export const paymentsInstructionSchema = z.object({
   debtor: z.object({ iban: z.string().trim().min(1).max(34).nullable(), bban: z.string().trim().min(1).max(34).nullable(), currency: z.string().regex(/^[A-Z]{3}$/) }),
   payee: paymentsPayeeSchema,
   reference: z.object({ type: z.enum(['ocr', 'message']), value: z.string().trim().min(1).max(140) }),
+  /**
+   * A payment abroad (2026-11-30): the quote from `fxQuote` it is made under.
+   * `amount` and `currency` are then what the payee receives (the quote's
+   * target), the debtor's currency is the quote's source, the payee is an
+   * `iban` payee with `bic`, `bankName` and `address`, and
+   * `requestedExecutionDate` is the quote's date. The provider voids a quote
+   * whose payment is not signed within an hour of the quote.
+   */
+  fxQuoteId: z.string().trim().min(1).max(64).nullable().optional(),
 })
 export type PaymentsInstruction = z.infer<typeof paymentsInstructionSchema>
 
@@ -1178,6 +1221,8 @@ export const paymentsBankCapabilitiesSchema = z.object({
   basket: z.object({ supported: z.boolean(), maxPayments: z.number().int().positive().nullable() }),
   /** Bankgiro and PlusGiro payments (the swedish-giro product). */
   swedishGiro: z.boolean(),
+  /** Payments abroad under a currency exchange quote (the cross-border product, 2026-11-30). Absent from older connectors: read as false. */
+  crossBorder: z.boolean().optional(),
 })
 export type PaymentsBankCapabilities = z.infer<typeof paymentsBankCapabilitiesSchema>
 
@@ -1264,6 +1309,41 @@ export const paymentsSigningPollRequestSchema = z.object({
   method: paymentsSigningMethodSchema,
 })
 export type PaymentsSigningPollRequest = z.infer<typeof paymentsSigningPollRequestSchema>
+
+// Payments abroad (2026-11-30)
+
+/**
+ * A currency exchange quote for a payment abroad. `amount` is what the payee
+ * receives, in `targetCurrency`; `countryCode` is the payee's country. Asking
+ * again makes another quote, which is harmless (an unused quote lapses), so
+ * this is not a write and carries no idempotency key.
+ */
+export const paymentsFxQuoteRequestSchema = z.object({
+  party: paymentsPartySchema,
+  sourceCurrency: paymentsCurrencySchema,
+  targetCurrency: paymentsCurrencySchema,
+  countryCode: paymentsCountryCodeSchema,
+  amount: z.number().positive(),
+  requestedExecutionDate: paymentsIsoDateSchema,
+})
+export type PaymentsFxQuoteRequest = z.infer<typeof paymentsFxQuoteRequestSchema>
+
+/**
+ * The quote. `totalAmount` is what leaves the debtor's account in
+ * `sourceCurrency`, the provider's `fee` included; `fxRate` is the provider's
+ * rate, verbatim as a number. `validTo` is the provider's own end of the
+ * quote; the payment must also be signed within an hour of the quote.
+ */
+export const paymentsFxQuoteSchema = z.object({
+  fxQuoteId: z.string().min(1),
+  fxRate: z.number().positive(),
+  fee: z.number().nonnegative(),
+  totalAmount: z.number().positive(),
+  sourceCurrency: paymentsCurrencySchema,
+  targetCurrency: paymentsCurrencySchema,
+  validTo: z.string().nullable(),
+})
+export type PaymentsFxQuote = z.infer<typeof paymentsFxQuoteSchema>
 
 // Bankgiro Lookup (premium reads, 2026-10-16)
 
@@ -1366,6 +1446,7 @@ export const PAYMENTS_OPERATIONS = {
   pollSigning: { method: 'POST', path: '/signings/poll', company: true, request: paymentsSigningPollRequestSchema, response: paymentsSigningProgressSchema },
   lookupCreditor: { method: 'POST', path: '/creditor-lookup', company: true, request: paymentsCreditorLookupRequestSchema, response: paymentsCreditorLookupSchema },
   lookupGiroNumbers: { method: 'POST', path: '/giro-numbers', company: true, request: paymentsGiroNumbersRequestSchema, response: paymentsGiroNumbersSchema },
+  fxQuote: { method: 'POST', path: '/fx-quotes', company: true, request: paymentsFxQuoteRequestSchema, response: paymentsFxQuoteSchema },
 } as const
 export type PaymentsOperation = keyof typeof PAYMENTS_OPERATIONS
 

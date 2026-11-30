@@ -1129,28 +1129,6 @@ export function cutoffPreviewFingerprint(args: {
   return createHash('sha256').update(payload).digest('hex')
 }
 
-/**
- * An aggregate verifikat still has to say which affärshändelser it covers
- * (BFL 5 kap 6-7 §: motpart and underlag must be traceable). The lines are
- * grouped by account, so the invoice references go into the entry `notes`
- * where an examiner can follow them back to the sub-ledger.
- *
- * Truncated past a sane length: the note is a pointer to the reskontra, not a
- * replacement for it, and an unbounded note on a company with thousands of
- * open invoices helps nobody.
- */
-export function buildCutoffNote(label: string, references: string[]): string {
-  const named = references.filter((ref) => ref && ref.trim().length > 0)
-  if (named.length === 0) return `${label}: inga fakturanummer registrerade`
-  const MAX = 50
-  const shown = named.slice(0, MAX).join(', ')
-  const rest = named.length - Math.min(named.length, MAX)
-  return rest > 0
-    ? `${label} (${named.length} st): ${shown} och ${rest} till. ` +
-        'Fullständig specifikation finns i reskontran per bokslutsdagen.'
-    : `${label} (${named.length} st): ${shown}`
-}
-
 function resolveHeaderSek(
   row: Record<string, unknown>,
   amountKey: string,

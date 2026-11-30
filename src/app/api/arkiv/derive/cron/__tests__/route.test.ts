@@ -66,7 +66,7 @@ describe('GET /api/arkiv/derive/cron', () => {
     ;(enqueueDocumentJob as ReturnType<typeof vi.fn>).mockResolvedValue(true)
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
-    expect(body).toEqual({ ok: true, companies: 1, checked: 3, matched: 1, missed: 1, rederived: 1, failed: 0, facts: { companies: 1, recorded: 3, retired: 1, failed: 0 } })
+    expect(body).toEqual({ ok: true, companies: 1, checked: 3, matched: 1, missed: 1, rederived: 1, failed: 0, skipped: 0, facts: { companies: 1, recorded: 3, retired: 1, failed: 0, skipped: 0 } })
     expect(observeObligations).toHaveBeenCalledTimes(1)
     expect(observeObligations).toHaveBeenCalledWith(mockSupabase, 'co-1', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/))
     expect(enqueueDocumentJob).toHaveBeenCalledTimes(1)
@@ -142,11 +142,53 @@ describe('GET /api/arkiv/derive/cron', () => {
     }))
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
-    expect((body as { manual: unknown }).manual).toEqual({ companies: 2, refreshed: 2, checked: 2, matched: 1, missed: 0, failed: 0 })
+    expect((body as { manual: unknown }).manual).toEqual({ companies: 2, refreshed: 2, checked: 2, matched: 1, missed: 0, failed: 0, skipped: 0 })
     expect(refreshManualAgreements).toHaveBeenCalledTimes(2)
     // co-1 was observed whole by the brain pass; co-2 only for its manual agreements.
     expect(observeObligations).toHaveBeenCalledTimes(2)
     expect(observeObligations).toHaveBeenCalledWith(mockSupabase, 'co-2', expect.any(String), { agreementIds: ['co-2-a'] })
+  })
+
+  it('refreshes every company\'s manual agreements, not only the first 50', async () => {
+    process.env.BOLAGET_COMPANY_IDS = '*'
+    enqueue({ data: [] })
+    const many = Array.from({ length: 60 }, (_, i) => ({ company_id: `co-${String(i).padStart(2, '0')}` }))
+    enqueue({ data: many })
+    ;(observeObligations as ReturnType<typeof vi.fn>).mockResolvedValue({ checked: 0, matched: 0, missed: 0 })
+    ;(refreshManualAgreements as ReturnType<typeof vi.fn>).mockResolvedValue({ agreementIds: [], refreshed: 1 })
+    const { status, body } = await parseJsonResponse(await call())
+    expect(status).toBe(200)
+    expect((body as { manual: { companies: number; refreshed: number; skipped: number } }).manual).toMatchObject({ companies: 60, refreshed: 60, skipped: 0 })
+    const reached = new Set((refreshManualAgreements as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1]))
+    expect(reached.size).toBe(60)
+    expect(reached.has('co-59')).toBe(true)
+  })
+
+  it('counts the companies a run had no time for, and starts the next day elsewhere in the list', async () => {
+    process.env.BOLAGET_COMPANY_IDS = '*'
+    const firsts: string[] = []
+    for (const day of ['2026-11-30T12:00:00Z', '2026-12-01T12:00:00Z']) {
+      reset()
+      vi.clearAllMocks()
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(day))
+      enqueue({ data: [] })
+      enqueue({ data: [{ company_id: 'co-a' }, { company_id: 'co-b' }, { company_id: 'co-c' }] })
+      ;(observeObligations as ReturnType<typeof vi.fn>).mockResolvedValue({ checked: 0, matched: 0, missed: 0 })
+      // The first company takes the whole budget.
+      ;(refreshManualAgreements as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 250_000)
+        return { agreementIds: [], refreshed: 1 }
+      })
+      try {
+        const { body } = await parseJsonResponse(await call())
+        expect((body as { manual: unknown }).manual).toMatchObject({ companies: 3, refreshed: 1, skipped: 2 })
+        firsts.push((refreshManualAgreements as ReturnType<typeof vi.fn>).mock.calls[0]![1] as string)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+    expect(firsts[0]).not.toBe(firsts[1])
   })
 
   it('keeps the brain result when the manual agreements cannot be read', async () => {

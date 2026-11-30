@@ -21,7 +21,7 @@ import {
   getDashboardTeamMemberships,
   redirectInvoicerOffPage,
 } from './request-context'
-import { HemChecklistSection, HemNoticesSection, HemPanesSection } from './hem-sections'
+import { HemChecklistSection, HemLeftAfterKnownSection, HemNoticesSection, HemPanesSection } from './hem-sections'
 import { HemFirstThingSection } from './hem-first-thing-section'
 import { isHemFirstThingEnabled } from '@/lib/onboarding/first-thing-rollout'
 import { PageHeader } from '@/components/ui/page-header'
@@ -224,11 +224,21 @@ export default async function DashboardPage({
   // The top bar: the view's title (the menu label), Hem as the parent of the
   // views under it, and the slot the view puts its one primary in.
   const title = vy === 'borja' ? tHem('borja_title') : vy === 'gjort' ? tHem('done_title') : tHem('title')
+  // Hem's facts line, what is left after the known payments: its own
+  // boundary with no fallback, so the bar never waits for it and shows no
+  // placeholder; the line appears when its read lands, or not at all.
   const header = (
     <PageHeader
       title={title}
       parent={vy === 'borja' ? { label: tHem('title'), href: '/' } : undefined}
       help={vy === 'hem' ? <HelpPopover>{tHem('help')}</HelpPopover> : undefined}
+      meta={
+        vy === 'hem' ? (
+          <Suspense fallback={null}>
+            <HemLeftAfterKnownSection companyId={companyId} now={now} />
+          </Suspense>
+        ) : undefined
+      }
       action={vy === 'gjort' ? undefined : <div id={HEM_ACTION_SLOT_ID} className="flex items-center justify-end" />}
     />
   )

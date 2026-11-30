@@ -188,7 +188,17 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 
-  it('excludes manually marked rows in the atomic claim', async () => {
+  it('returns 409 when a person hid the order (Dölj)', async () => {
+    enqueue({ data: makeOrderRow({ hidden_at: '2026-11-29T10:00:00Z' }) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await postBook(),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_HIDDEN')
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('excludes manually marked and hidden rows in the atomic claim', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status } = await parseJsonResponse(await postBook())
@@ -199,6 +209,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
         ['journal_entry_id', null],
         ['invoice_id', null],
         ['manually_booked_at', null],
+        ['hidden_at', null],
       ]),
     )
   })

@@ -8,6 +8,7 @@ import {
   voucherBooksSale,
   voucherReversesSale,
   vouchersBookingSale,
+  writtenOffRemainder,
 } from '../invoice-settlement-side'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
@@ -76,6 +77,50 @@ describe('voucherBooksSale (the TypeScript twin of invoice_voucher_books_sale)',
     expect(voucherBooksSale([{ account_number: null, debit_amount: 0, credit_amount: 100 }], [])).toBe(false)
     expect(voucherBooksSale([{ account_number: '1930', debit_amount: 0, credit_amount: '100' }], [])).toBe(false)
     expect(voucherBooksSale([{ account_number: '1519', debit_amount: 0, credit_amount: '100' }], [])).toBe(true)
+  })
+})
+
+describe('writtenOffRemainder (the TypeScript twin of the write-off check in link_invoice_to_voucher)', () => {
+  // A sale of 3 999 received 3 998,94 and booked with the 0,06 gap on 3740.
+  const MIGRATED: Line[] = [['1930', 3998.94, 0], ['3740', 0.06, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
+
+  it('answers the gap the verifikat debits to 3740 or a write-off account', () => {
+    expect(writtenOffRemainder(lines(MIGRATED), 3999, 3998.94)).toBe(0.06)
+    const writeOff: Line[] = [['1930', 3998.94, 0], ['6352', 0.06, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
+    expect(writtenOffRemainder(lines(writeOff), 3999, 3998.94)).toBe(0.06)
+    // Paid to the owner privately: 2013 is the settlement side, 3740 the write-off.
+    const owner: Line[] = [['2013', 499.5, 0], ['3740', 0.5, 0], ['3001', 0, 400], ['2611', 0, 100]]
+    expect(writtenOffRemainder(lines(owner), 500, 499.5)).toBe(0.5)
+    // The edge of the band: 0,99 counts.
+    const edge: Line[] = [['1930', 999.01, 0], ['3740', 0.99, 0], ['3001', 0, 1000]]
+    expect(writtenOffRemainder(lines(edge), 1000, 999.01)).toBe(0.99)
+  })
+
+  it('answers 0 for a gap of one krona or more, whatever the verifikat books', () => {
+    const krona: Line[] = [['1930', 3998, 0], ['3740', 1, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
+    expect(writtenOffRemainder(lines(krona), 3999, 3998)).toBe(0)
+    const more: Line[] = [['1930', 3900, 0], ['6352', 99, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
+    expect(writtenOffRemainder(lines(more), 3999, 3900)).toBe(0)
+  })
+
+  it('answers 0 when nothing is short or the verifikat holds more than the remainder', () => {
+    expect(writtenOffRemainder(lines(MIGRATED), 3998.94, 3998.94)).toBe(0)
+    expect(writtenOffRemainder(lines(MIGRATED), 3998.9, 3998.94)).toBe(0)
+  })
+
+  it('answers 0 when the verifikat does not book the gap itself', () => {
+    // A part payment of the same amount with no write-off line.
+    const plain: Line[] = [['1930', 3998.94, 0], ['3001', 0, 3199.15], ['2611', 0, 799.79]]
+    expect(writtenOffRemainder(lines(plain), 3999, 3998.94)).toBe(0)
+    // A write-off of another amount.
+    const other: Line[] = [['1930', 3998.94, 0], ['3740', 0.05, 0], ['3001', 0, 3199.19], ['2611', 0, 799.8]]
+    expect(writtenOffRemainder(lines(other), 3999, 3998.94)).toBe(0)
+    // The gap left as a receivable on 151x is still owed, not written off.
+    const receivable: Line[] = [['1930', 3998.94, 0], ['1510', 0.06, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
+    expect(writtenOffRemainder(lines(receivable), 3999, 3998.94)).toBe(0)
+    // The gap on a second bank line is money, not a write-off.
+    const bank: Line[] = [['1930', 3998.94, 0], ['1910', 0.06, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
+    expect(writtenOffRemainder(lines(bank), 3999, 3998.94)).toBe(0)
   })
 })
 

@@ -49,10 +49,7 @@ export interface ProposedDisposition {
 // The item and its sums are defined in the ledger kernel with the detection
 // (lib/reports/tax-adjustments.ts); the register is this block's.
 export type {
-  TaxAdjustmentInk2sField,
   TaxAdjustmentItem,
-  TaxAdjustmentSource,
-  TaxAdjustmentType,
 } from '@/lib/reports/tax-adjustments'
 
 export interface TaxAdjustmentSnapshot extends TaxAdjustmentSums {

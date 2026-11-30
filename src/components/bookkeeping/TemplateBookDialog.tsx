@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { applyTemplate } from '@/lib/bookkeeping/template-library'
+import { isPerLineTemplate, templateFormLines } from '@/lib/bookkeeping/template-library'
 import {
   balancingAmountInput,
   checkTemplateLines,
@@ -47,7 +47,20 @@ interface Props {
   onCreated: () => void
 }
 
-const BLANK_LINE: FormLine = { account_number: '', debit_amount: '', credit_amount: '', line_description: '' }
+/**
+ * A line in the dialog. `side` is the side a per-line template's line books
+ * on: its amount field there is the one marked for typing. A line the person
+ * adds, and every line of a ratio template, has none.
+ */
+type DialogLine = FormLine & { side?: 'debit' | 'credit' }
+
+const BLANK_LINE: DialogLine = { account_number: '', debit_amount: '', credit_amount: '', line_description: '' }
+
+/** Whether this amount field is on the side a per-line mall's line does not book on. */
+function isOtherSide(line: DialogLine | undefined, field: 'debit_amount' | 'credit_amount'): boolean {
+  if (!line?.side) return false
+  return line.side !== (field === 'debit_amount' ? 'debit' : 'credit')
+}
 
 /**
  * "Bokför från mall" (UI-migration plan PR 4, scene 9): a centered modal
@@ -77,7 +90,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   const [entryDate, setEntryDate] = useState(() => todayIsoStockholm())
   const [amountInput, setAmountInput] = useState('')
   // The person's changes to the computed lines, for the mall and total they were made on.
-  const [edits, setEdits] = useState<TemplateLinesEdits<FormLine> | null>(null)
+  const [edits, setEdits] = useState<TemplateLinesEdits<DialogLine> | null>(null)
   // Which button's request is in flight: only that one spins, both stay disabled.
   const [submitting, setSubmitting] = useState<'book' | 'draft' | null>(null)
   // The warnings a refused booking came back with (VOUCHER_NEEDS_CONFIRMATION),
@@ -98,37 +111,48 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     return parsed !== null && parsed > 0 ? parsed : 0
   }, [amountInput])
 
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
+  // A per-line mall has no total: each line gets its own amount, a line left
+  // empty is not booked, and booking waits until debit and credit match.
+  const perLine = selected?.kind === 'library' && isPerLineTemplate(selected.raw)
+
   // The live kontering, recomputed on every amount change: an own library
   // template from its line pattern (applyTemplate), a catalog template by
   // the server the way a bank row of that total is booked with it (moms,
-  // omvänd skattskyldighet settled with the company's momskoder).
+  // omvänd skattskyldighet settled with the company's momskoder). A per-line
+  // mall's lines carry no amounts, so they need none.
   const staticPreview = useProposalPreview(
     selected?.kind === 'static' && amount > 0 ? { amount, template_id: selected.template.id } : null,
   )
-  const computedLines = useMemo<FormLine[]>(() => {
-    if (!selected || amount <= 0) return []
+  const computedLines = useMemo<DialogLine[]>(() => {
+    if (!selected) return []
+    const name = (accountNumber: string) => accountNames.get(accountNumber)
+    if (selected.kind === 'library' && isPerLineTemplate(selected.raw)) {
+      const templateLines = selected.raw.lines
+      return templateFormLines(selected.raw, 0, name).map((line, i) => ({ ...line, side: templateLines[i]?.side }))
+    }
+    if (amount <= 0) return []
     return selected.kind === 'library'
-      ? applyTemplate(selected.raw.lines, amount)
+      ? templateFormLines(selected.raw, amount, name)
       : proposalLinesToFormLines(staticPreview.lines)
-  }, [selected, amount, staticPreview.lines])
+  }, [selected, amount, staticPreview.lines, accountNames])
   // Never book lines computed for an amount the field no longer shows.
   const linesPending = selected?.kind === 'static' && staticPreview.loading
   const selectedName = selected ? (selected.kind === 'library' ? selected.raw.name : selected.template.name_sv) : null
   const seed = templateLinesSeed(
     selected ? (selected.kind === 'library' ? selected.raw.id : selected.template.id) : '',
-    amount,
+    perLine ? 0 : amount,
   )
   const lines = shownTemplateLines(computedLines, edits, seed)
   const edited = edits !== null && edits.seed === seed
   const check = useMemo(() => checkTemplateLines(lines), [lines])
   const balanced = !linesPending && check.bookable
 
-  const accountNames = useMemo(
-    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
-    [accounts],
-  )
   // Every change starts from the lines on screen and belongs to this mall and total.
-  const editLines = (change: (current: FormLine[]) => FormLine[]) => {
+  const editLines = (change: (current: DialogLine[]) => DialogLine[]) => {
     if (linesPending) return
     setEdits({ seed, lines: change(lines) })
   }
@@ -259,18 +283,20 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                   onChange={(e) => setEntryDate(e.target.value)}
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="tpl-amount">{t('tpl_amount_label')}</Label>
-                <Input
-                  id="tpl-amount"
-                  inputMode="decimal"
-                  placeholder="0,00"
-                  value={amountInput}
-                  onChange={(e) => setAmountInput(e.target.value)}
-                  autoFocus
-                  className="tabular-nums"
-                />
-              </div>
+              {!perLine && (
+                <div className="space-y-2">
+                  <Label htmlFor="tpl-amount">{t('tpl_amount_label')}</Label>
+                  <Input
+                    id="tpl-amount"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={amountInput}
+                    onChange={(e) => setAmountInput(e.target.value)}
+                    autoFocus
+                    className="tabular-nums"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Live kontering: the mall's lines, editable before booking */}
@@ -288,7 +314,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               </div>
             ) : (
               <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">{t('tpl_lines_hint')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {perLine ? t('tpl_lines_hint_per_line') : t('tpl_lines_hint')}
+                </p>
                 <KonteringLinesEditor
                   lines={lines}
                   accounts={accounts}
@@ -308,6 +336,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                       if (fill !== null) editLines((current) => withLineAmount(current, index, field, fill))
                     },
                     title: t('tpl_fill_balance_tooltip'),
+                    // A per-line mall's line is typed on its own side: the
+                    // other side's field stays blank instead of showing 0,00.
+                    ...(isOtherSide(lines[index], field) ? { placeholder: '' } : {}),
                   })}
                   onAdd={() => editLines((current) => [...current, { ...BLANK_LINE }])}
                   onRemove={(index) => editLines((current) => current.filter((_, i) => i !== index))}

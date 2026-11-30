@@ -59,7 +59,24 @@ export type PayeeInstruction =
   | { type: 'bankgiro'; bankgiro: string; name: string }
   | { type: 'plusgiro'; plusgiro: string; name: string }
   | { type: 'bank_account'; clearing: string; account: string; name: string }
-  | { type: 'iban'; iban: string; bic: string | null; name: string }
+  | {
+      type: 'iban'
+      iban: string
+      bic: string | null
+      name: string
+      /** The payee's bank by name: required with fxQuoteId (a payment abroad). */
+      bankName?: string | null
+      /** The payee's postal address: required with fxQuoteId (a payment abroad). */
+      address?: PayeeAddress | null
+    }
+
+/** A payee's postal address, which a payment abroad requires; country is ISO 3166 alpha-2. */
+export interface PayeeAddress {
+  street: string
+  postalCode: string
+  city: string
+  country: string
+}
 
 export interface PaymentInstruction {
   /** Our id for the payment at the bank; the debit on the statement carries it. */
@@ -78,6 +95,25 @@ export interface PaymentInstruction {
   debtor: { iban: string | null; bban: string | null; currency: string }
   payee: PayeeInstruction
   reference: { type: 'ocr' | 'message'; value: string }
+  /**
+   * A payment abroad: the currency exchange quote (createFxQuote) it is made
+   * under. `amount` and `currency` are then what the payee receives, and the
+   * debtor's account pays the quote's total.
+   */
+  fxQuoteId?: string | null
+}
+
+/** A currency exchange quote for a payment abroad (createFxQuote). */
+export interface FxQuote {
+  fxQuoteId: string
+  /** Units of sourceCurrency per unit of targetCurrency. */
+  fxRate: number
+  /** The provider's fee, in sourceCurrency. */
+  fee: number
+  /** What leaves the debtor's account, in sourceCurrency, the fee included. */
+  totalAmount: number
+  sourceCurrency: string
+  targetCurrency: string
 }
 
 export interface ProviderPaymentState {
@@ -170,6 +206,8 @@ export interface BankSigningCapabilities {
   redirect: boolean
   /** Several payments under one BankID, and how many at most (null = no stated limit). */
   basket: { supported: boolean; maxPayments: number | null }
+  /** Payments abroad under a currency exchange quote (the provider's cross-border product). */
+  crossBorder: boolean
 }
 
 /**
@@ -231,6 +269,15 @@ export interface PaymentInitiationProvider {
   cancelPayment(ctx: PaymentPartyContext, providerPaymentId: string, product: string): Promise<PaymentCancelResult>
   /** How the debtor's bank (ctx.debtorBic) signs: asked before any payment is created. */
   getBankCapabilities(ctx: PaymentPartyContext): Promise<BankSigningCapabilities>
+  /**
+   * A currency exchange quote for a payment abroad, asked right before the
+   * payment is created: the provider voids it unless the payment is signed
+   * within an hour. Asking again makes another quote, which is harmless.
+   */
+  createFxQuote(
+    ctx: PaymentPartyContext,
+    request: { sourceCurrency: string; targetCurrency: string; countryCode: string; amount: number; requestedExecutionDate: string },
+  ): Promise<FxQuote>
   /** Know-your-customer status of the company at the provider; payments are refused until valid. */
   getCompanyVerification(ctx: PaymentPartyContext): Promise<CompanyVerification>
   /** A link where the company completes the provider's verification. */

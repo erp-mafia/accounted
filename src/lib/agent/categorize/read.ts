@@ -28,7 +28,6 @@ const log = createLogger('agent/categorize/read')
 
 export type { AssistantRead } from './read-shape'
 export { readIsFresh, firstSentence } from './read-shape'
-export { ASSISTANT_SURE, ASSISTANT_LIKELY } from '@/lib/transactions/direct-booking'
 
 export interface ReadOptions {
   entityType: EntityType

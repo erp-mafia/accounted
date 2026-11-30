@@ -37,6 +37,7 @@ import {
   type UnlinkReconciliationResult,
 } from './bank-reconciliation'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
 import {
   releaseSkattekontoSettlementOf,
@@ -572,6 +573,10 @@ export async function matchPairs(
   const dryRun = options.dryRun ?? false
   // The skattekonto's ledger account (1630, or 2012 for an enskild firma that
   // runs it there), resolved once for every pair, proposal and check below.
+  // A company that keeps its skattekonto outside the books has no
+  // skattekonto reconciliation (getSkattekontoReconciliationStatus answers
+  // null): nothing is linked from it.
+  if (parsed.kind === 'skattekonto' && !(await readSkattekontoInBooksOrDefault(supabase, companyId))) return null
   const skattekontoAccount =
     parsed.kind === 'skattekonto' ? await resolveSkattekontoAccount(supabase, companyId) : null
 

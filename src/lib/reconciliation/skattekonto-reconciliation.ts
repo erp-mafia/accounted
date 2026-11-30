@@ -6,6 +6,7 @@ import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/
 import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
 import { loadImportedStornoPairs } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { isSkattekontoRowBeforeHistory } from '@/lib/skatteverket/skattekonto-open-rows'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { planSkattekontoLedgerLinks, type PlannedLedgerLink } from './skattekonto-ledger-plan'
@@ -606,7 +607,9 @@ function inWindow(date: string, from: string | null | undefined, to: string | nu
  * is the never-fetched one, saldo null, with saldo_missing_reason saying why.
  *
  * Returns null when the company has neither a saldo snapshot nor any
- * skattekonto rows (account not configured).
+ * skattekonto rows (account not configured), and when it keeps the
+ * skattekonto outside the books (lib/company/skattekonto-in-books.ts):
+ * there is no ledger side to reconcile, so the account is not offered.
  */
 export async function getSkattekontoReconciliationStatus(
   supabase: SupabaseClient,
@@ -614,7 +617,7 @@ export async function getSkattekontoReconciliationStatus(
   options: SkattekontoReconciliationOptions = {},
 ): Promise<SkattekontoReconciliationResult | null> {
   const today = options.today ?? todayIsoStockholm()
-  const [storedSnapshot, rows, connection] = await Promise.all([
+  const [storedSnapshot, rows, connection, inBooks] = await Promise.all([
     readSnapshot(supabase, companyId),
     fetchRows(supabase, companyId),
     readSkatteverketConnection(supabase, companyId).catch((err): SkatteverketConnectionState => {
@@ -624,7 +627,14 @@ export async function getSkattekontoReconciliationStatus(
       })
       return 'unknown'
     }),
+    readSkattekontoInBooksOrDefault(supabase, companyId, (err) =>
+      log.warn('skattekonto in-books read failed; reconciling as before', {
+        companyId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    ),
   ])
+  if (!inBooks) return null
   const snapshot = connection === 'not_connected' ? null : storedSnapshot
   const saldoMissingReason = snapshot ? null : connection === 'not_connected' ? 'not_connected' : 'not_fetched'
   if (!snapshot && rows.length === 0) return null

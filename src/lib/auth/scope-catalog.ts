@@ -595,6 +595,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_create_dividend: 'companies:write',
   gnubok_book_dividend: 'bookkeeping:write',
   gnubok_pay_dividend: 'bookkeeping:write',
+  gnubok_cancel_dividend: 'bookkeeping:write',
   gnubok_create_shareholder_contribution: 'bookkeeping:write',
   gnubok_create_capital_change: 'companies:write',
   gnubok_book_capital_change: 'bookkeeping:write',
@@ -699,6 +700,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_upload_document:                 'transactions:write',
   gnubok_list_inbox_items:                'transactions:read',
   gnubok_get_inbox_item:                  'transactions:read',
+  // The received-mail history, the Inkorg's Inkomna mejl panel (operation inbox-items.list-inbound-mail).
+  gnubok_list_inbound_mail:               'documents:read',
   // The purchase-category taxonomy inbox items read as purchase_category.
   gnubok_list_purchase_categories:        'transactions:read',
   gnubok_list_unmatched_documents:        'transactions:read',

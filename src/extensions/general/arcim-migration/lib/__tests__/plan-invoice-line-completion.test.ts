@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { SalesInvoiceDto } from '@/lib/providers/dto'
+import { mapBLToSalesInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { planInvoiceLineCompletion, type CandidateRow } from '../complete-invoice-lines'
 
 /**
@@ -171,5 +172,52 @@ describe('planInvoiceLineCompletion', () => {
 
     expect(plan.items[0]).toMatchObject({ quantity: -10, unit_price: 100, line_total: -1000, vat_amount: -250 })
     expect(plan.header).toMatchObject({ subtotal: -1000, vat_amount: -250 })
+  })
+})
+
+describe('planInvoiceLineCompletion: a Björn Lundén invoice', () => {
+  /**
+   * GET /customerinvoice/{invoiceNumber} as BL's published schema (Customer
+   * invoice) has it: the header, and in `ledgerEntries` the rows of the
+   * invoice's own F-series voucher, signed debit positive. The shape of a paid
+   * invoice the completion pass gave up on as provider_empty: kundfordran
+   * 1510, revenue 3010, utgående moms 2610 and öresavrundning 3740.
+   */
+  const detail = {
+    entityId: 7, invoiceNumber: 42, invoiceDate: '2026-03-14', dueDate: '2026-04-13',
+    currency: 'SEK', amount: 12501, amountInLocalCurrency: 12501, amountPaidInLocalCurrency: 12501,
+    paid: true, preliminary: false, status: [2], journalId: 'F', journalEntryId: 42, journalEntryDate: '2026-03-14',
+    ledgerEntries: [
+      { entityId: 1, accountId: '1510', accountName: 'Kundfordringar', amount: 12501, text: '' },
+      { entityId: 2, accountId: '3010', accountName: 'Försäljning tjänster', amount: -10000.4, text: '' },
+      { entityId: 3, accountId: '2610', accountName: 'Utgående moms 25 %', amount: -2500.1, text: '' },
+      { entityId: 4, accountId: '3740', accountName: 'Öres- och kronutjämning', amount: -0.5, text: '' },
+    ],
+  }
+  /** As the import stored it: the gross, no VAT established, no rows. */
+  const stored = storedRow({ invoice_number: '42', total: 12501, subtotal: 12501, vat_amount: 0, vat_rate: null })
+
+  it('completes from the rows of its own voucher', () => {
+    const plan = planned(stored, mapBLToSalesInvoice(detail))
+
+    expect(plan.items).toEqual([{
+      sort_order: 1,
+      description: 'Försäljning tjänster',
+      quantity: 1,
+      unit: 'st',
+      unit_price: 10000.4,
+      line_total: 10000.4,
+      vat_rate: 25,
+      vat_amount: 2500.1,
+      line_type: 'product',
+    }])
+    expect(plan.header).toEqual({
+      subtotal: 10000.9,
+      subtotal_sek: 10000.9,
+      vat_amount: 2500.1,
+      vat_amount_sek: 2500.1,
+      vat_rate: 25,
+      vat_treatment: 'standard_25',
+    })
   })
 })

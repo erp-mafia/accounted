@@ -58,7 +58,6 @@
  */
 
 import type { AisAccount, AisBankDetails, AisConsentCreated, AisConsentSigningProgress, AisConsentSigningStarted, AisParty } from '@accounted/connect-contract'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
 import { rememberConnectionPsu, storedConnectionPsu, type ConnectionPsuSource } from '@/lib/auth/resource-psu'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
@@ -80,7 +79,7 @@ import { openBankFeedDoor, reachesUncoveredBanks } from './door'
 import { consentFailureText, OPEN_BANKING_FAILURE_TEXTS, refusalNamesReason } from './failure-text'
 import { runOpenPaymentsSync } from './feed'
 import { enableBankingRowsTakenOver, type HandoverCandidate } from './handover'
-import { accountContextOf, buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PsuType } from './party'
+import { buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PsuType } from './party'
 import { BANK_CONNECT_SIGNATORY_TARGET, bankConnectReturnUrl, type BankConnectReturnTarget } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -1728,6 +1727,3 @@ export async function getBankFeedConnection(ctx: OperationContext, connectionId:
   if (!row) return { ok: false, code: 'NOT_FOUND' }
   return { ok: true, data: connectionView(row) }
 }
-
-export type { SupabaseClient }
-export { accountContextOf }

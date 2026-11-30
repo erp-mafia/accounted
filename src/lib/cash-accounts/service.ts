@@ -87,49 +87,6 @@ export async function listForCompany(
 }
 
 /**
- * Primary cash account for a company. Filters by currency when provided. Falls
- * back to the global primary (`is_primary = true`) when no currency-specific
- * match exists.
- *
- * Used by skattekonto-booking's __PRIMARY_SEK__ sentinel and by transfer-pairing
- * to identify the company's default settlement account.
- */
-export async function getPrimary(
-  supabase: SupabaseClient,
-  companyId: string,
-  currency?: string,
-): Promise<CashAccount | null> {
-  let q = supabase
-    .from('cash_accounts')
-    .select('*')
-    .eq('company_id', companyId)
-    .eq('is_primary', true)
-    .limit(1)
-
-  if (currency) q = q.eq('currency', currency.toUpperCase())
-
-  const { data, error } = await q.maybeSingle()
-  if (error) {
-    log.warn('getPrimary failed', { companyId, currency, error: error.message })
-  }
-  if (data) return data as CashAccount
-
-  if (currency) {
-    // Fall back to any-currency primary so a company without a SEK account still
-    // resolves the sentinel: rare but possible (manual cash-on-hand only).
-    const { data: anyPrimary } = await supabase
-      .from('cash_accounts')
-      .select('*')
-      .eq('company_id', companyId)
-      .eq('is_primary', true)
-      .maybeSingle()
-    if (anyPrimary) return anyPrimary as CashAccount
-  }
-
-  return null
-}
-
-/**
  * One in-memory picture of the company's cash_accounts rows and the status of
  * the bank connections holding them. Every #1643 helper below derives from it,
  * so "orphaned", "live" and "same physical account" mean the same thing in the
@@ -1352,8 +1309,8 @@ export async function resolveDefaultCashAccount(
  *     sync reads; upsertFromPsd2 rewrites it from there. Flipping only this
  *     copy would hide an account that keeps syncing, or show one the picker
  *     turned off because another company claims it.
- *   - never disable the primary: getPrimary() does not filter on enabled, so
- *     the __PRIMARY_SEK__ counter account would keep routing to a hidden row.
+ *   - never disable the primary: the primary must stay an enabled account
+ *     (lib/cash-accounts/primary.ts), not a hidden row.
  *
  * Returns null when no row qualified; the caller re-reads to say why. Open
  * transactions are the caller's check (hasOpenTransactions): they live in

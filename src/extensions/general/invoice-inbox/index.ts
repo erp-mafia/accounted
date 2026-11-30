@@ -129,6 +129,11 @@ import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import {
+  INBOUND_MAIL_HISTORY_DEFAULT_DAYS,
+  INBOUND_MAIL_HISTORY_MAX_DAYS,
+  readInboundMailHistory,
+} from '@/lib/inkorg/inbound-mail-history'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import type { InvoiceExtractionResult } from '@/types'
 
@@ -138,11 +143,6 @@ const MAX_ATTACHMENTS_PER_EMAIL = 20
 const RotateInboxSchema = z.object({ keep_previous: z.boolean().optional() }).strict()
 /** POST /inbox/previous/stop: one earlier address, as GET /inbox/address lists it. */
 const StopPreviousInboxSchema = z.object({ address: z.string().trim().min(1).max(320) }).strict()
-// Received-mail panel window (#2181): 30 days covers "the mail I sent last
-// week"; the hard cap keeps the query bounded.
-const INBOUND_HISTORY_DEFAULT_DAYS = 30
-const INBOUND_HISTORY_MAX_DAYS = 365
-const INBOUND_HISTORY_LIMIT = 200
 // One mail can name several inboxes (#2181), but the recipient list is
 // sender-controlled and every target costs a full download-and-extract
 // pass: cap the fan-out so a mail addressed to fifty known inboxes cannot
@@ -2321,66 +2321,29 @@ export const invoiceInboxExtension: Extension = {
     // webhook appends, so a user can tell "never arrived" from "arrived
     // and was rejected" or "arrived and is hidden by a filter". Sender and
     // subject are not in the payload (see the webhook); the filed item ids
-    // are, which is what the panel links to.
+    // are, which is what the panel links to. The read is
+    // readInboundMailHistory, which the v1 and MCP door
+    // (inbox-items.list-inbound-mail) reads too.
     {
       method: 'GET',
       path: '/inbound-history',
       handler: async (request: Request, ctx: ExtensionContext) => {
         const url = new URL(request.url)
         const rawDays = url.searchParams.get('days')
-        const days = rawDays === null ? INBOUND_HISTORY_DEFAULT_DAYS : Number(rawDays)
-        if (!Number.isInteger(days) || days < 1 || days > INBOUND_HISTORY_MAX_DAYS) {
+        // 30 days covers "the mail I sent last week"; the hard cap keeps the query bounded.
+        const days = rawDays === null ? INBOUND_MAIL_HISTORY_DEFAULT_DAYS : Number(rawDays)
+        if (!Number.isInteger(days) || days < 1 || days > INBOUND_MAIL_HISTORY_MAX_DAYS) {
           return NextResponse.json(
-            { error: `days must be an integer between 1 and ${INBOUND_HISTORY_MAX_DAYS}` },
+            { error: `days must be an integer between 1 and ${INBOUND_MAIL_HISTORY_MAX_DAYS}` },
             { status: 400 }
           )
         }
-        const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-
-        const { data, error } = await ctx.supabase
-          .from('processing_history')
-          .select('event_id, correlation_id, occurred_at, payload')
-          .eq('company_id', ctx.companyId)
-          .eq('event_type', 'InboundMailReceived')
-          .gte('occurred_at', since)
-          .order('occurred_at', { ascending: false })
-          // One past the cap: the extra row only says whether older mail in
-          // the window was cut off, so the panel can say so.
-          .limit(INBOUND_HISTORY_LIMIT + 1)
-
-        if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-        const hasMore = (data ?? []).length > INBOUND_HISTORY_LIMIT
-        const page = (data ?? []).slice(0, INBOUND_HISTORY_LIMIT)
-
-        // The event stores inbox_id only (no address, see the webhook); the
-        // company's own addresses are resolved here, for its own members.
-        const inboxes = new Map<string, { local_part: string; status: string }>()
-        if (page.length > 0) {
-          const { data: rows } = await ctx.supabase
-            .from('company_inboxes')
-            .select('id, local_part, status')
-            .eq('company_id', ctx.companyId)
-          for (const row of rows ?? []) inboxes.set(row.id, { local_part: row.local_part, status: row.status })
+        try {
+          return NextResponse.json({ data: await readInboundMailHistory(ctx.supabase, ctx.companyId, days) })
+        } catch (error) {
+          const message = (error as { message?: string } | null)?.message ?? String(error)
+          return NextResponse.json({ error: message }, { status: 500 })
         }
-
-        return NextResponse.json({
-          data: {
-            days,
-            has_more: hasMore,
-            mails: page.map((row) => {
-              const payload = row.payload as Record<string, unknown>
-              const inbox = typeof payload.inbox_id === 'string' ? inboxes.get(payload.inbox_id) : undefined
-              return {
-                event_id: row.event_id,
-                email_id: row.correlation_id,
-                occurred_at: row.occurred_at,
-                ...payload,
-                inbox_local_part: inbox?.local_part ?? null,
-                inbox_status: inbox?.status ?? null,
-              }
-            }),
-          },
-        })
       },
     },
 

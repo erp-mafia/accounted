@@ -273,6 +273,12 @@ export type BuildInvoiceWriteResult =
        * `vat_warnings`) instead of composing its own sentence.
        */
       warnings: InvoiceVatWarning[]
+      /**
+       * True when the deduction personnummer is the one on the customer
+       * card (neither sent nor stored on the draft). Decrypting it is a
+       * reveal, and a surface that must record one reads it here.
+       */
+      personnummerFromCustomerCard: boolean
     }
   // Domain validation failure: map via errorResponseFromCode(code, { details }).
   | { ok: false; code: string; details?: Record<string, unknown> }
@@ -623,6 +629,7 @@ export async function buildInvoiceWriteData(params: {
   let lineDeductions: number[] = []
   let deductionPersonnummerEncrypted: string | null = null
   let deductionPersonnummerLast4: string | null = null
+  let personnummerFromCustomerCard = false
   if (documentType === 'invoice') {
     // Housing info satisfies the ROT and grön teknik requirement in either of
     // two shapes (Begaran.xsd V6 and V1): fastighetsbeteckning
@@ -733,6 +740,7 @@ export async function buildInvoiceWriteData(params: {
       // Already expanded to 12 digits and Luhn-validated above.
       deductionPersonnummerEncrypted = encryptPersonnummer(customerCardPersonnummer)
       deductionPersonnummerLast4 = extractLast4(customerCardPersonnummer)
+      personnummerFromCustomerCard = true
     }
   }
 
@@ -1058,5 +1066,5 @@ export async function buildInvoiceWriteData(params: {
           itemRows.filter((row) => row.line_type !== 'text').map((row) => row.vat_rate),
         )
 
-  return { ok: true, invoiceFields, items: itemRows, warnings }
+  return { ok: true, invoiceFields, items: itemRows, warnings, personnummerFromCustomerCard }
 }

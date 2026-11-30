@@ -11,6 +11,7 @@ export type StockCountErrorCode =
   | 'STOCK_COUNT_ALREADY_BOOKED'
   | 'STOCK_COUNT_ARTICLE_NOT_FOUND'
   | 'STOCK_COUNT_FILE_INVALID'
+  | 'STOCK_COUNT_UNMODELLED_ACCOUNTS'
 
 export class StockCountError extends Error {
   constructor(

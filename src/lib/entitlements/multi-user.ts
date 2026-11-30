@@ -10,11 +10,8 @@ import {
 } from './multi-user-state'
 
 export {
-  MULTI_USER_GRACE_DAYS,
   isMembershipDormant,
-  computeMultiUserState,
   type MultiUserAccess,
-  type MultiUserGrantRow,
 } from './multi-user-state'
 import { UUID_RE } from '@/lib/invariants/uuid'
 

@@ -39,6 +39,7 @@ import {
   skattekontoAccountChoices,
   type SkattekontoLedgerAccount,
 } from './skattekonto-account'
+import { readSkattekontoInBooks, skattekontoMayStayOutsideBooks } from '@/lib/company/skattekonto-in-books'
 
 export interface SkattekontoAccountBalance {
   account: SkattekontoLedgerAccount
@@ -59,6 +60,10 @@ export interface SkattekontoAccountState {
   as_of: string
   /** Balance per choosable account, so a change shows what stays on the old one. */
   balances: SkattekontoAccountBalance[]
+  /** Whether the books run the skattekonto at all (./skattekonto-in-books.ts). */
+  in_books: boolean
+  /** Whether this legal form may keep the skattekonto outside the books (an enskild firma). */
+  may_stay_outside_books: boolean
 }
 
 const ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan ändra skattekontots konto.'
@@ -77,9 +82,10 @@ async function readState(ctx: OperationContext, asOf: string): Promise<StateRead
   const row = settings as { entity_type: string | null; skattekonto_account: string | null } | null
   const entityType = await resolveCompanyEntityType(supabase, companyId, row?.entity_type)
   const choices = skattekontoAccountChoices(entityType)
-  const [account, booksSuggest] = await Promise.all([
+  const [account, booksSuggest, inBooks] = await Promise.all([
     resolveSkattekontoAccount(supabase, companyId),
     deriveSkattekontoAccountFromBooks(supabase, companyId),
+    readSkattekontoInBooks(supabase, companyId),
   ])
   const balances: SkattekontoAccountBalance[] = []
   for (const candidate of choices) {
@@ -99,6 +105,8 @@ async function readState(ctx: OperationContext, asOf: string): Promise<StateRead
       books_suggest: booksSuggest,
       as_of: asOf,
       balances,
+      in_books: inBooks,
+      may_stay_outside_books: skattekontoMayStayOutsideBooks(entityType),
     },
   }
 }
@@ -192,6 +200,34 @@ export async function setSkattekontoAccount(
   const after = await readState(ctx, asOf)
   if (!after.ok) return after
   return { ok: true, data: { state: after.data, previous_account: previous, left_on_previous: leftOnPrevious } }
+}
+
+/**
+ * Store whether the books run the skattekonto (./skattekonto-in-books.ts).
+ * Outside the books only for a form that allows it (an enskild firma, whose
+ * skattekonto is the owner's own). Nothing in the ledger moves: posted
+ * verifikat stay as they are, and rows already linked stay linked; from the
+ * change on no row is work to book, and a payment to Skatteverket is booked
+ * from the bank.
+ */
+export async function setSkattekontoInBooks(
+  ctx: OperationContext,
+  inBooks: boolean,
+): Promise<OperationOutcome<{ state: SkattekontoAccountState; previous_in_books: boolean }>> {
+  const denied = await requireCompanyAdmin(ctx, ADMIN_MESSAGE)
+  if (denied) return denied
+  const asOf = todayIsoStockholm()
+  const before = await readState(ctx, asOf)
+  if (!before.ok) return before
+  if (!inBooks && !before.data.may_stay_outside_books) {
+    return { ok: false, code: 'SKATTEKONTO_IN_BOOKS_REQUIRED', details: { entity_type: before.data.entity_type } }
+  }
+  const saved = await writeCompanySettings(ctx, { skattekonto_in_books: inBooks })
+  if (!saved.ok) return saved
+  ctx.log.info('skattekonto in books chosen', { companyId: ctx.companyId, inBooks, previous: before.data.in_books })
+  const after = await readState(ctx, asOf)
+  if (!after.ok) return after
+  return { ok: true, data: { state: after.data, previous_in_books: before.data.in_books } }
 }
 
 export interface SkattekontoTransferDraft {

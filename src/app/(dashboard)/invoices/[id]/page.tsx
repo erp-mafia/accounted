@@ -62,6 +62,7 @@ import {
 } from '@/lib/invoices/draft-download-decision'
 import type { QuoteStatus } from '@/types'
 import {
+  deliveryHistoryEmptyState,
   findArchivedInvoiceDelivery,
   invoiceDocumentCaveat,
   invoiceRerenderUrl,
@@ -109,6 +110,7 @@ import RefundCreditNoteDialog from '@/components/invoices/RefundCreditNoteDialog
 import SendInvoiceDialog from '@/components/invoices/SendInvoiceDialog'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
 import { InvoiceUnderlagSection } from '@/components/invoices/InvoiceUnderlagSection'
+import { InvoiceDueDate } from '@/components/invoices/InvoiceDueDate'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import QuotePartDialog from '@/components/invoices/QuotePartDialog'
 import UncreditInvoiceDialog from '@/components/invoices/UncreditInvoiceDialog'
@@ -2232,6 +2234,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Correcting the invoice's voucher (storno + rättelse) is a rare repair,
   // so it lives in the header menu rather than as a line in Detaljer.
   const showCorrectionItem = canWrite && !!invoice.journal_entry_id
+  // A new due date on a sent invoice still owed (lib/invoices/due-date-change.ts,
+  // which also refuses an open collection case and a sent Autogiro debit).
+  const dueDateEditable = canWrite && !isInvoicer && isInvoiceOwed(invoice) && !collectionCaseOnTop
   const hasMenu =
     showCorrectionItem ||
     showCollectionItem ||
@@ -3207,7 +3212,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                 </DefRow>
               ) : (
                 <DefRow label={t('due_date_label')}>
-                  <span className="tabular-nums">{formatDate(invoice.due_date)}</span>
+                  <InvoiceDueDate
+                    invoice={invoice}
+                    editable={dueDateEditable}
+                    showHistory={!isInvoicer && invoice.status !== 'draft'}
+                    actionClassName={ROW_ACTION_CLASS}
+                    onSaved={() => void fetchInvoice()}
+                  />
                 </DefRow>
               )}
               {/* Debited by Autogiro (frozen at issue): the invoice told the customer so. */}
@@ -3657,13 +3668,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               deliveries={deliveries}
               pdfThroughInvoiceId={isInvoicer ? invoice.id : undefined}
               mailboxDispatches={mailboxView.dispatches}
-              showLegacyEmptyState={[
-                'sent',
-                'paid',
-                'partially_paid',
-                'overdue',
-                'credited',
-              ].includes(invoice.status)}
+              emptyState={deliveryHistoryEmptyState({
+                status: invoice.status,
+                created_at: invoice.created_at,
+                isCreditNote,
+              })}
             />
           )}
         </div>

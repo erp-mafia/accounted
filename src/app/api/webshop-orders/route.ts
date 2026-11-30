@@ -19,13 +19,15 @@ const DEFAULT_LIMIT = 50
  * bookable rows) and grouped client-side under their parent. Each row says
  * whether a storno released it from the verifikat it names
  * (booking_released, isWebshopBookingReleased): such a row books again.
+ * Rows a person hid (Dölj) are left out; hidden=only lists just them (the
+ * Dolda tab).
  */
 export const GET = withRouteContext(
   'webshop_order.list',
   async (request, { supabase, companyId, log, requestId }) => {
     const validation = validateQuery(request, WebshopOrdersListQuerySchema)
     if (!validation.success) return validation.response
-    const { platform, store_scope, status, row_type, paid, booked } = validation.data
+    const { platform, store_scope, status, row_type, paid, booked, hidden } = validation.data
     const limit = validation.data.limit ?? DEFAULT_LIMIT
     const offset = validation.data.offset ?? 0
 
@@ -54,6 +56,7 @@ export const GET = withRouteContext(
     if (status) query = query.eq('status', status)
     if (row_type) query = query.eq('row_type', row_type)
     if (paid) query = query.eq('is_paid', paid === 'paid')
+    query = hidden === 'only' ? query.not('hidden_at', 'is', null) : query.is('hidden_at', null)
     // "Booked" counts the exits that book: booked via the integration OR
     // marked as manually booked outside it, never a voided row (nothing was
     // booked); "unbooked" is the open set the Att bokfora tab shows, so a

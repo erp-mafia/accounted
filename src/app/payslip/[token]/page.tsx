@@ -3,6 +3,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { resolvePayslipToken } from '@/lib/salary/payslips/links'
 import { loadPayslip } from '@/lib/salary/payslips/load-payslip'
 import { effectiveRow, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
+import { payslipVacationBalance, payslipVacationBalanceLines } from '@/lib/salary/payslips/vacation-balance-lines'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getBranding } from '@/lib/branding/service'
 import { ArrowDownTrayIcon } from '@/components/icons'
@@ -95,6 +96,9 @@ export default async function PayslipPage({
     employee: { f_skatt_status: emp.f_skatt_status ?? null },
   })
   const monthName = MONTH_NAMES[run.period_month - 1]
+  // The semestersaldo the PDF prints, frozen with the run.
+  const vacationBalance = payslipVacationBalance(run.status, sre.vacation_balance)
+  const vacationLines = vacationBalance ? payslipVacationBalanceLines(vacationBalance) : []
 
   const pdfHref = `/api/payslip/${token}/pdf`
   const pdfName = `Lönespecifikation ${monthName} ${run.period_year}.pdf`
@@ -123,6 +127,7 @@ export default async function PayslipPage({
             : null,
           { label: 'Nettolön', value: <span className="font-medium text-strong">{formatCurrency(figures.net_salary)}</span> },
           { label: 'Utbetalningsdag', value: formatDate(run.payment_date) },
+          ...vacationLines.map((line) => ({ key: line.label, label: line.label, value: line.value })),
         ]}
       />
       <div className="mt-4">
