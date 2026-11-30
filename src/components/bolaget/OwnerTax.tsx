@@ -765,7 +765,8 @@ export function OwnerTax() {
                 {(['saved_dividend_space', 'cost_basis_override', 'payroll_base_override', 'own_pay_override'] as const).map((key) => (
                   <div key={key} className="space-y-1">
                     <Label htmlFor={`k10-${key}`}>{t(`field_${key}`)}</Label>
-                    <Input {...field(inputs.form, (form) => { setPreview(null); setInputs({ ...inputs, form }) }, key, `k10-${key}`)} inputMode="decimal" className="tabular-nums" />
+                    <Input {...field(inputs.form, (form) => { setPreview(null); setInputs({ ...inputs, form }) }, key, `k10-${key}`)} inputMode="decimal" className="tabular-nums" aria-describedby={`k10-${key}-help`} />
+                    <p id={`k10-${key}-help`} className="text-xs text-muted-foreground">{t(`field_${key}_help`)}</p>
                   </div>
                 ))}
               </div>

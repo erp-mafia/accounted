@@ -1097,7 +1097,8 @@ export function CapitalEvents() {
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="cap-counter_account">{t('field_counter_account')}</Label>
-                  <Input {...field(contributionForm, setContributionForm, 'counter_account')} inputMode="numeric" maxLength={4} className="tabular-nums" />
+                  <Input {...field(contributionForm, setContributionForm, 'counter_account')} inputMode="numeric" maxLength={4} className="tabular-nums" aria-describedby="cap-counter_account-help" />
+                  <p id="cap-counter_account-help" className="text-xs text-muted-foreground">{t('field_counter_account_help')}</p>
                 </div>
               </div>
               {previewBlock()}
