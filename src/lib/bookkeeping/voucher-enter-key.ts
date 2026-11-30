@@ -97,3 +97,51 @@ export function resolveVoucherEnter(
       return { kind: 'review' }
   }
 }
+
+/**
+ * ⌘⏎ (Ctrl+⏎ off a Mac): the form's primary action from any field, the
+ * textarea included. It runs exactly what the primary button runs, with its
+ * validation and its confirm step: Granska & skapa opens the review (and the
+ * no-underlag question before it), never the booking itself. While the
+ * review is open, or the key comes from one of the form's dialogs, the chord
+ * does nothing: the confirm step answers to its own buttons.
+ */
+
+/** A key press, as the form reads it. */
+export interface VoucherKeyPress {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+}
+
+export function isVoucherSubmitChord(press: VoucherKeyPress): boolean {
+  return press.key === 'Enter' && (press.metaKey || press.ctrlKey) && !press.altKey && !press.shiftKey
+}
+
+export type VoucherSubmitAction =
+  // Granska & skapa: validate, then the review (the confirm step).
+  | { kind: 'review' }
+  // Spara ändringar, the primary when a draft is edited.
+  | { kind: 'save_edit' }
+  // Swallow the chord and stay put.
+  | { kind: 'none' }
+
+export function resolveVoucherSubmitChord(
+  press: VoucherKeyPress,
+  state: {
+    /** Another handler already acted on the key (the account list chose an account). */
+    handled: boolean
+    /** The review is on screen: it is the confirm step and owns its keys. */
+    reviewOpen: boolean
+    /** The key came from one of the form's dialogs (a confirm, a warning, a picker). */
+    fromOverlay: boolean
+    /** A draft is being edited: the primary saves it. */
+    editing: boolean
+  }
+): VoucherSubmitAction | null {
+  if (!isVoucherSubmitChord(press)) return null
+  if (state.handled || state.reviewOpen || state.fromOverlay) return { kind: 'none' }
+  return state.editing ? { kind: 'save_edit' } : { kind: 'review' }
+}

@@ -68,6 +68,7 @@ vi.mock('@/lib/agent/support/page-texts', () => ({
   matchRoute: (_index: unknown, route: string) => (route.startsWith('/invoices/') ? '/invoices/[id]' : null),
 }))
 
+import { AnthropicError } from '@anthropic-ai/sdk'
 import { POST } from '../route'
 import { EmptyModelAnswerError } from '@/lib/agent/ask/errors'
 
@@ -302,6 +303,16 @@ describe('POST /api/support/ask: a failed answer', () => {
 
   it('says to wait when the AI provider is down', async () => {
     answer.mockRejectedValue(Object.assign(new Error('503'), { status: 503 }))
+    const stream = await events(await POST(request(), routeParams))
+    expect(stream[1]).toMatchObject({ type: 'error', code: 'ai_provider_unavailable' })
+  })
+
+  it('says to wait when Bedrock fails inside the streamed answer, where the error has no status', async () => {
+    // What the SDK throws for Bedrock's serviceUnavailableException event.
+    const event = Object.assign(new Error('{"message":"Bedrock is unable to process your request."}'), {
+      name: 'serviceUnavailableException',
+    })
+    answer.mockRejectedValue(Object.assign(new AnthropicError(event.message), { cause: event }))
     const stream = await events(await POST(request(), routeParams))
     expect(stream[1]).toMatchObject({ type: 'error', code: 'ai_provider_unavailable' })
   })

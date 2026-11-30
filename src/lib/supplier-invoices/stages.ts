@@ -11,7 +11,7 @@
  */
 
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
+import { FINAL_PAYMENT_ORDER_STATUSES, paymentOrderWaitsFor, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import { companyAttestsSupplierInvoices, isOverduePayable } from './lifecycle'
 import { isSupplierInvoiceAttested } from './reported-status'
 
@@ -98,12 +98,15 @@ export interface OpenPaymentInstruction {
    * bank last said about it (provider_status, e.g. RCVD for a payment at the
    * bank that nobody has signed) and the code of a failure that holds it
    * (provider_error_code), so a reader outside the app (the agent, the API)
-   * sees what the app shows.
+   * sees what the app shows. requested_execution_date is the day the bank is
+   * asked to pay: it was set when the order was made and does not follow a
+   * later change of the invoice's due date.
    */
   payment_order: {
     id: string
     status: string
     created_at: string
+    requested_execution_date: string
     provider_status: string | null
     provider_error_code: string | null
   } | null
@@ -175,6 +178,23 @@ export function bankEnteredHolds(invoice: BankEnteredFacts, today: string): bool
     },
     today,
   )
+}
+
+/**
+ * The payment day of an open bank payment order when it is not the invoice's
+ * due date `dueDate`, else null. The order keeps the day it was made with: a
+ * new due date does not move it, and moving it is a cancel and a new payment.
+ * An order in a final status has paid already or never will (executed,
+ * cancelled, rejected, failed), so its day no longer matters. One reading for
+ * the due date dialog and the answer of every door that changes the due date
+ * (update-header.ts).
+ */
+export function paymentDayApartFromDueDate(
+  order: Pick<NonNullable<OpenPaymentInstruction['payment_order']>, 'status' | 'requested_execution_date'>,
+  dueDate: string,
+): string | null {
+  if (FINAL_PAYMENT_ORDER_STATUSES.has(order.status as PaymentOrderStatus)) return null
+  return order.requested_execution_date !== dueDate ? order.requested_execution_date : null
 }
 
 /**

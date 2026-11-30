@@ -110,9 +110,27 @@ const STATE_FOR_QUESTION: Record<QuestionType, WhatsAppConversation['state']> = 
 
 const sleepFn = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-function fallbackFilename(mime: string): string {
+const STOCKHOLM_CLOCK = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Stockholm',
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
+/**
+ * The name of a file WhatsApp sent without one (every photo; only a document
+ * carries its own): the Swedish day and time the message arrived, to the
+ * second, and the start of the message's own id. A day's receipts used to
+ * share one name, and the photos of one album arrive within the same second.
+ */
+function fallbackFilename(mime: string, row: Pick<WhatsAppMessage, 'id' | 'created_at'>): string {
   const ext = EXTENSION_FOR_MIME[mime] ?? 'bin'
-  return `whatsapp-${todayIsoStockholm()}.${ext}`
+  const stored = new Date(row.created_at)
+  const arrived = Number.isNaN(stored.getTime()) ? new Date() : stored
+  const clock = STOCKHOLM_CLOCK.format(arrived).replace(/:/g, '')
+  const tag = row.id.replace(/-/g, '').slice(0, 4)
+  return `whatsapp-${todayIsoStockholm(arrived)}-${clock}-${tag}.${ext}`
 }
 
 /**
@@ -639,7 +657,7 @@ async function processMediaMessage(
         supabase,
         link.user_id,
         companyId,
-        { name: row.media_filename || fallbackFilename(mime), buffer: media.buffer, type: mime },
+        { name: row.media_filename || fallbackFilename(mime, row), buffer: media.buffer, type: mime },
         'whatsapp',
         undefined,
         undefined,

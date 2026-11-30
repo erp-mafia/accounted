@@ -1277,6 +1277,7 @@ export default function SupplierInvoiceDetailPage() {
                 <Link href="/payments" className="hover:underline underline-offset-4">
                   {t(paymentOrderWaitsFor(lifecycle.payment_order) ? 'bank_payment_created_unsigned' : 'bank_payment_created', {
                     date: formatDate(lifecycle.payment_order.created_at),
+                    payDate: formatDate(lifecycle.payment_order.requested_execution_date),
                   })}
                 </Link>
               </DefRow>
@@ -1460,6 +1461,7 @@ export default function SupplierInvoiceDetailPage() {
       {isDueDateDialogOpen && (
         <DueDateDialog
           invoice={invoice}
+          paymentOrder={lifecycle?.payment_order ?? null}
           onOpenChange={(open) => {
             if (!open) setIsDueDateDialogOpen(false)
           }}

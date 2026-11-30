@@ -40,13 +40,30 @@ const STORED = {
 
 const tool = tools.find((t) => t.name === 'gnubok_update_supplier_invoice')!
 
-/** One stored invoice, answered only to the company that owns it. */
-function client(stored: Record<string, unknown> | null, owner = COMPANY) {
+/** A signed bank payment of the invoice, made for its old due date. */
+const SIGNED_ORDER = {
+  id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  supplier_invoice_id: INVOICE_ID,
+  status: 'accepted',
+  created_at: '2026-09-05T08:00:00Z',
+  requested_execution_date: '2999-10-03',
+  supplier_invoice_payment_id: null,
+  provider_status: 'ACSP',
+  provider_error_code: null,
+}
+
+/** One stored invoice, answered only to the company that owns it, and its open bank payments. */
+function client(stored: Record<string, unknown> | null, owner = COMPANY, orders: Record<string, unknown>[] = []) {
   const invoices: TableMockResolver = (chain) => {
     const company = chain.find((c) => c.method === 'eq' && c.args[0] === 'company_id')?.args[1]
     return { data: stored && company === owner ? stored : null }
   }
-  return createTableMockSupabase({ supplier_invoices: invoices, pending_operations: { data: { id: 'op-1' } } })
+  return createTableMockSupabase({
+    supplier_invoices: invoices,
+    pending_operations: { data: { id: 'op-1' } },
+    supplier_payment_batch_items: { data: [] },
+    payment_orders: { data: orders },
+  })
 }
 
 function call(mock: ReturnType<typeof client>, args: Record<string, unknown>) {
@@ -122,6 +139,26 @@ describe('gnubok_update_supplier_invoice: staging', () => {
     expect(mock.tables().filter((t) => t.startsWith('journal_'))).toEqual([])
   })
 
+  it('a new due date beside a bank payment puts its payment day before the approver', async () => {
+    const mock = client(STORED, COMPANY, [SIGNED_ORDER])
+
+    const result = (await call(mock, { due_date: '2999-10-15' })) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.warnings).toEqual([
+      expect.objectContaining({
+        code: 'SI_PAYMENT_DAY_NOT_MOVED',
+        payment_order_id: SIGNED_ORDER.id,
+        requested_execution_date: '2999-10-03',
+      }),
+    ])
+    // The person approving in the app reads it on the approval card too.
+    const insert = mock.findCall('pending_operations', 'insert')?.[0] as { preview_data: Record<string, unknown> }
+    expect(insert.preview_data.compliance_warning).toContain('betalningsdag 2999-10-03')
+    // Said, not done: no payment is moved or cancelled.
+    for (const method of ['insert', 'update', 'delete']) expect(mock.findCalls('payment_orders', method)).toEqual([])
+  })
+
   it('a dry run previews and stages nothing', async () => {
     const mock = client(STORED)
     const result = (await call(mock, { notes: 'Betalas efter uppgörelse', dry_run: true })) as { staged: boolean; dry_run: boolean }
@@ -182,8 +219,26 @@ describe('supplier-invoices.update: the approval', () => {
 
     expect(outcome).toMatchObject({ ok: true, data: { supplier_invoice_id: INVOICE_ID, due_date: '2999-10-15', status: 'approved' } })
     expect(mock.payloads('supplier_invoices', 'update')).toEqual([{ due_date: '2999-10-15' }])
-    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices']))
+    // Nothing pays it, so nothing is said; the payment tables are only read.
+    expect(outcome).not.toHaveProperty('warnings')
+    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices', 'supplier_payment_batch_items', 'payment_orders']))
     if (outcome.ok && !outcome.dryRun) expect(supplierInvoicesUpdate.output.safeParse(outcome.data).success).toBe(true)
+  })
+
+  it('answers the payment day of a bank payment beside the written header', async () => {
+    const mock = createTableMockSupabase({
+      supplier_invoices: [{ data: STORED }, { data: { ...STORED, due_date: '2999-10-15' } }],
+      supplier_payment_batch_items: { data: [] },
+      payment_orders: { data: [SIGNED_ORDER] },
+    })
+
+    const outcome = await supplierInvoicesUpdate.run(ctx(mock), { supplier_invoice_id: INVOICE_ID, due_date: '2999-10-15' }, { dryRun: false })
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      data: { due_date: '2999-10-15' },
+      warnings: [{ code: 'SI_PAYMENT_DAY_NOT_MOVED', payment_order_id: SIGNED_ORDER.id, requested_execution_date: '2999-10-03' }],
+    })
   })
 
   it('an invoice paid between staging and approval is refused, not edited', async () => {

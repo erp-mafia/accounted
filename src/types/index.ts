@@ -299,6 +299,11 @@ export interface UserUiState {
   // when nothing asked for another page. Read through storedStartPages: an
   // id this build does not know reads as no choice.
   start_page?: Record<string, string>
+  // The share of the width the underlag takes beside a booking form
+  // (components/bookkeeping/DocumentSplit, lib/documents/viewer/split.ts),
+  // 0.3 to 0.7, once the person has dragged; null or absent is the automatic
+  // layout. Per person, for every company and device.
+  document_split?: number | null
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
@@ -2806,6 +2811,10 @@ export interface CategorizationTemplate {
   mode: 'proposed' | 'propose' | 'auto' | 'paused'
   corrections: number
   paused_at: string | null
+  // Why a person paused the rule, 1 to 200 characters (migration
+  // 20261130150000); null when not paused or paused without one, cleared by
+  // the trigger when the mode leaves paused. Absent before it ran.
+  paused_reason?: string | null
   // A person set the rule to ask for a review on every booking (migration
   // 20261030131517): the row's one click and the Inkorg's open the review.
   always_review?: boolean
@@ -5363,6 +5372,8 @@ export interface SalaryRun {
   notes: string | null
   is_correction: boolean
   corrects_run_id: string | null
+  /** The run's number in its period: 1 for the ordinary run, 2 and up for an extra run (migration 20261128090000). */
+  run_number?: number
   // Payslip sections the employee copy was issued with (migration
   // 20260930200000). All null until the payslips first go to employees;
   // written once (lib/salary/payslips/section-snapshot).

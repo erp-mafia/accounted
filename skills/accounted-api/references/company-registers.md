@@ -578,7 +578,7 @@ Response `200`:
     minutes_document_id: string | null,
     signed_document_id: string | null,
     signing_request_id: string | null,
-    decisions: { corporate_decision_id: string, item_number: number, kind: "faststallande_rr_br" | "resultatdisposition" | "utdelning" | "ansvarsfrihet" | "val_styrelse" | "val_revisor" | "arvoden" | "andrad_bolagsordning" | "nyemission" | "fondemission" | "minskning" | "optioner" | "aterbetalning_villkorat_tillskott" | "ovrigt", kind_label: string, title: string, text: string | null, text_rendered: string, payload: Record<string, unknown>, outcome: "bifallen" | "avslagen" | "bordlagd", outcome_label: string, votes_for: number | null, votes_against: number | null, votes_abstained: number | null, reservations: string | null }[],
+    decisions: { corporate_decision_id: string, item_number: number, kind: "faststallande_rr_br" | "resultatdisposition" | "utdelning" | "ansvarsfrihet" | "val_styrelse" | "val_revisor" | "val_ordforande_vd" | "arvoden" | "andrad_bolagsordning" | "nyemission" | "fondemission" | "minskning" | "optioner" | "aterbetalning_villkorat_tillskott" | "ovrigt", kind_label: string, title: string, text: string | null, text_rendered: string, payload: Record<string, unknown>, outcome: "bifallen" | "avslagen" | "bordlagd", outcome_label: string, votes_for: number | null, votes_against: number | null, votes_abstained: number | null, reservations: string | null }[],
     justering: "named" | "not_needed_holds_all_shares" | "not_needed_single_member_board" | "covered_by_board_signatures" | "not_applicable" | "missing",
     signers: { party_id: string, name: string, role_label: string, has_email: boolean }[],
     register_effects: { planned: { action: "add" | "end" | "keep", decision_id: string, role: string, party_id: string | null, name: string, date: string, company_role_id: string | null }[], kept: { action: "add" | "end" | "keep", decision_id: string, role: string, party_id: string | null, name: string, date: string, company_role_id: string | null }[], applied: { added: { company_role_id: string, decision_id: string, party_id: string, name: string, role: string, role_label: string, date: string | null }[], ended: { company_role_id: string, decision_id: string, party_id: string, name: string, role: string, role_label: string, date: string | null }[] } },
@@ -709,7 +709,7 @@ Example response `200`:
 **Add or change a decision (paragraph) in a meeting's unsigned minutes, with its terms per kind.**
 `scope:companies:write · risk:low · idempotent · dry-run`
 
-Kinds: faststallande_rr_br, resultatdisposition, utdelning, ansvarsfrihet, val_styrelse, val_revisor, arvoden, andrad_bolagsordning, nyemission, fondemission, minskning, optioner, aterbetalning_villkorat_tillskott, ovrigt. The payload is validated per kind. An adopted election changes the roles when the minutes are signed; capital decisions are booked separately. Dry-runnable.
+Kinds: faststallande_rr_br, resultatdisposition, utdelning, ansvarsfrihet, val_styrelse, val_revisor, val_ordforande_vd, arvoden, andrad_bolagsordning, nyemission, fondemission, minskning, optioner, aterbetalning_villkorat_tillskott, ovrigt. The payload is validated per kind. An adopted election changes the roles when an owner or admin signs the minutes: val_styrelse and val_revisor at a bolagsstämma replace the board or the revisorer (a chair the stämma does not name stays the board's choice, ABL 8:17); val_ordforande_vd {party_id|name, role: styrelseordforande|vd} changes that one role (the chair among the sitting ledamöter, the VD by the board, 8:27). Capital decisions are registered in Kapital. Dry-runnable.
 
 **Use when:** The stämma or the board decided something to record in the minutes.
 **Do not use for:** Booking a dividend or an emission (a voucher), or registering shares (POST /share-register/events).
@@ -731,7 +731,7 @@ Request body:
 {
   corporate_decision_id?: string | null,
   item_number?: number | null,
-  kind?: "faststallande_rr_br" | "resultatdisposition" | "utdelning" | "ansvarsfrihet" | "val_styrelse" | "val_revisor" | "arvoden" | "andrad_bolagsordning" | "nyemission" | "fondemission" | "minskning" | "optioner" | "aterbetalning_villkorat_tillskott" | "ovrigt" | null,
+  kind?: "faststallande_rr_br" | "resultatdisposition" | "utdelning" | "ansvarsfrihet" | "val_styrelse" | "val_revisor" | "val_ordforande_vd" | "arvoden" | "andrad_bolagsordning" | "nyemission" | "fondemission" | "minskning" | "optioner" | "aterbetalning_villkorat_tillskott" | "ovrigt" | null,
   title?: string | null,
   text?: string | null,
   payload?: Record<string, unknown> | null,
@@ -763,7 +763,7 @@ Response `200`:
     corporate_decision_id: string,
     corporate_meeting_id: string,
     item_number: number,
-    kind: "faststallande_rr_br" | "resultatdisposition" | "utdelning" | "ansvarsfrihet" | "val_styrelse" | "val_revisor" | "arvoden" | "andrad_bolagsordning" | "nyemission" | "fondemission" | "minskning" | "optioner" | "aterbetalning_villkorat_tillskott" | "ovrigt"
+    kind: "faststallande_rr_br" | "resultatdisposition" | "utdelning" | "ansvarsfrihet" | "val_styrelse" | "val_revisor" | "val_ordforande_vd" | "arvoden" | "andrad_bolagsordning" | "nyemission" | "fondemission" | "minskning" | "optioner" | "aterbetalning_villkorat_tillskott" | "ovrigt"
   },
   meta: {
     request_id: string,

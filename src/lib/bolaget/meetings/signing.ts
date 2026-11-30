@@ -23,7 +23,7 @@ import { buildAktiebokPdfData } from '../pdf-data'
 import { loadRoles } from '../roles'
 import { companyForPdf } from '../session'
 import { loadShareRegisterData } from '../share-register'
-import { applyRegisterEffects } from './effects'
+import { applyRegisterEffects, registerEffectsRefusal } from './effects'
 import { MeetingError, meetingFailure } from './errors'
 import { buildMinutesPdfData, minutesFilename } from './minutes-pdf-data'
 import { isStamma } from './rules'
@@ -59,7 +59,9 @@ export async function renderMeetingPdf(ctx: OperationContext, view: MeetingDetai
  * Send the minutes for BankID signing: the PDF is archived, every signer
  * (rules.ts minutesSigners) gets a link by mail where the register has
  * their address, else the answer carries their link. The minutes are frozen
- * while the request runs and signed when it completes.
+ * while the request runs and signed when it completes. Minutes that change
+ * the roles are sent only by an owner or admin (the roles change when the
+ * request completes).
  */
 export async function requestMeetingSignatures(ctx: OperationContext, id: string): Promise<OperationOutcome<CreatedSigningRequest>> {
   try {
@@ -70,7 +72,10 @@ export async function requestMeetingSignatures(ctx: OperationContext, id: string
     if (record.status === 'draft') throw new MeetingError('CORPORATE_MEETING_NOT_HELD')
     if (record.status === 'signed') throw new MeetingError('CORPORATE_MEETING_LOCKED')
     if (record.signing_request_id) throw new MeetingError('CORPORATE_MEETING_SIGNING_PENDING')
-    const view = await buildMeetingView(ctx, record)
+    const decisionRecords = await loadDecisionRecords(ctx.supabase, ctx.companyId, record.id)
+    const refused = await registerEffectsRefusal(ctx, record, decisionRecords)
+    if (refused) return refused
+    const view = await buildMeetingView(ctx, record, decisionRecords)
     if (view.signers.length === 0) throw new MeetingError('CORPORATE_MEETING_SIGNERS_MISSING')
 
     const pdf = await renderMeetingPdf(ctx, view, { fullPersonnummer: false })
@@ -125,6 +130,8 @@ export interface SignedMeeting {
 /**
  * Signed by hand: the elections take effect in the roles, the scan (when
  * there is one) is archived as the signed copy, and the minutes are frozen.
+ * Minutes that change the roles are signed only by an owner or admin
+ * (applyRegisterEffects refuses anyone else before any write).
  */
 export async function signMeetingManually(ctx: OperationContext, id: string, input: ManualSignInput): Promise<OperationOutcome<SignedMeeting>> {
   try {

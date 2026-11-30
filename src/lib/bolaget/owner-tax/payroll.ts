@@ -13,10 +13,16 @@
  * (pay from an earlier program) dated in the year adds its year-to-date
  * gross.
  *
+ * The pay is also kept per betalningsdag (`payments`), so the pay paid
+ * from a day on can be read (payrollPaidFrom): IL 57:16 a counts only the
+ * pay paid while a share was owned. An opening balance is spread evenly
+ * over the days from 1 January to its cutover date.
+ *
  * Read straight from the payroll tables: owner tax does not depend on the
  * payroll module, it only reads what it booked.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { daysBetweenIso } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
@@ -29,6 +35,12 @@ export interface PayrollEmployeePay {
   amount: number
 }
 
+export interface PayrollPayment {
+  /** The run's betalningsdag. */
+  date: string
+  amount: number
+}
+
 export interface PayrollYear {
   year: number
   total: number
@@ -36,6 +48,10 @@ export interface PayrollYear {
   /** Year-to-date gross from cutover opening balances dated in the year. */
   opening_balance_amount: number
   employees: PayrollEmployeePay[]
+  /** The counted pay per run, by betalningsdag. */
+  payments: PayrollPayment[]
+  /** The counted year-to-date gross of each cutover opening balance, by its cutover date. */
+  opening_balances: PayrollPayment[]
 }
 
 export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: string, year: number): Promise<PayrollYear> {
@@ -54,6 +70,8 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
   )) as Array<{ id: string; payment_date: string; status: string }>
 
   const byEmployee = new Map<string, number>()
+  const runDate = new Map(runs.map((r) => [r.id, r.payment_date]))
+  const slipsByRun: Array<{ date: string; employee_id: string; amount: number }> = []
   if (runs.length > 0) {
     const slips = (await fetchAllRows(({ from: start, to: end }) =>
       supabase
@@ -67,6 +85,7 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
     for (const s of slips) {
       if (s.removed_from_agi) continue
       byEmployee.set(s.employee_id, roundOre((byEmployee.get(s.employee_id) ?? 0) + Number(s.gross_salary || 0)))
+      slipsByRun.push({ date: runDate.get(s.salary_run_id) ?? from, employee_id: s.employee_id, amount: Number(s.gross_salary || 0) })
     }
   }
 
@@ -81,11 +100,13 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
       .range(start, end),
   )) as Array<{ id: string; employee_id: string; cutover_date: string; ytd_gross: number | string }>
   let openingAmount = 0
+  const openingRows: Array<{ date: string; employee_id: string; amount: number }> = []
   for (const o of opening) {
     const gross = Number(o.ytd_gross || 0)
     if (gross <= 0) continue
     openingAmount = roundOre(openingAmount + gross)
     byEmployee.set(o.employee_id, roundOre((byEmployee.get(o.employee_id) ?? 0) + gross))
+    openingRows.push({ date: o.cutover_date, employee_id: o.employee_id, amount: gross })
   }
 
   const ids = [...byEmployee.keys()]
@@ -105,13 +126,48 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
     employees.push({ employee_id: employeeId, name: person ? `${person.first_name} ${person.last_name}`.trim() : '', amount })
   }
   employees.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'sv'))
+  const counted = new Set(employees.map((e) => e.employee_id))
+  const perDay = (rows: ReadonlyArray<{ date: string; employee_id: string; amount: number }>): PayrollPayment[] => {
+    const byDay = new Map<string, number>()
+    for (const r of rows) if (counted.has(r.employee_id)) byDay.set(r.date, roundOre((byDay.get(r.date) ?? 0) + r.amount))
+    return [...byDay.entries()].map(([date, amount]) => ({ date, amount })).sort((a, b) => a.date.localeCompare(b.date))
+  }
   return {
     year,
     total: roundOre(employees.reduce((n, e) => n + e.amount, 0)),
     runs: runs.length,
     opening_balance_amount: openingAmount,
     employees,
+    payments: perDay(slipsByRun),
+    opening_balances: perDay(openingRows),
   }
+}
+
+/**
+ * The pay of the year paid on or after `from` (IL 57:16 a): the runs with a
+ * betalningsdag from that day, and the part of each opening balance that
+ * falls from that day to its cutover date, spread evenly over its days.
+ * The whole year's pay when `from` is 1 January or earlier.
+ */
+export function payrollPaidFrom(payroll: Pick<PayrollYear, 'year' | 'total' | 'payments' | 'opening_balances'>, from: string): number {
+  const yearStart = `${payroll.year}-01-01`
+  if (from <= yearStart) return payroll.total
+  let sum = 0
+  for (const p of payroll.payments) if (p.date >= from) sum += p.amount
+  for (const o of payroll.opening_balances) {
+    if (o.date < from) continue
+    sum += (o.amount * (daysBetweenIso(from, o.date) + 1)) / (daysBetweenIso(yearStart, o.date) + 1)
+  }
+  return roundOre(Math.min(payroll.total, Math.max(0, sum)))
+}
+
+/** An amount paid evenly over the year, from `from` to 31 December: for a löneunderlag entered by hand. */
+export function evenlyPaidFrom(amount: number, year: number, from: string): number {
+  const yearStart = `${year}-01-01`
+  if (from <= yearStart) return roundOre(amount)
+  const yearEnd = `${year}-12-31`
+  if (from > yearEnd) return 0
+  return roundOre((amount * (daysBetweenIso(from, yearEnd) + 1)) / (daysBetweenIso(yearStart, yearEnd) + 1))
 }
 
 /** Case- and space-insensitive name key for matching an employee to a register person. */

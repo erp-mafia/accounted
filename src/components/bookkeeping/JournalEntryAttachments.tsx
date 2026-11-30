@@ -382,6 +382,24 @@ export default function JournalEntryAttachments({
             const kind = documentPreviewKind(doc.mime_type, doc.file_name)
             const previewable = kind === 'pdf' || kind === 'image'
             const isExpanded = expandedDoc === doc.id
+            const preview = previewable ? (
+              <DocumentPreview
+                src={`/api/documents/${doc.id}/inline`}
+                kind={kind}
+                label={doc.file_name}
+                className="h-[60vh] w-full rounded-lg bg-control shadow-raised"
+                imageClassName="max-h-48 rounded-lg object-contain"
+                fallback={
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(doc.id)}
+                    className="block px-4 py-2 text-sm text-muted-foreground underline"
+                  >
+                    {t('download')}
+                  </button>
+                }
+              />
+            ) : null
             return (
               <div key={doc.id}>
                 <div className="flex items-center gap-2 text-sm py-1.5 px-2 rounded-sm bg-muted/50">
@@ -467,22 +485,24 @@ export default function JournalEntryAttachments({
 
                 {isExpanded && previewable && (
                   <div className="px-2 py-2">
-                    <DocumentPreview
-                      src={`/api/documents/${doc.id}/inline`}
-                      kind={kind}
-                      label={doc.file_name}
-                      className="h-[60vh] w-full rounded-lg bg-control shadow-raised"
-                      imageClassName="max-h-48 rounded-lg object-contain"
-                      fallback={
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(doc.id)}
-                          className="block px-4 py-2 text-sm text-muted-foreground underline"
-                        >
-                          {t('download')}
-                        </button>
-                      }
-                    />
+                    {kind === 'image' ? (
+                      // A photo shows as a small preview: a click opens the
+                      // file itself in a new tab, where the browser shows it
+                      // at full size and zooms it (as the underlag viewer's
+                      // "open in a new tab" does, DocumentViewerPane).
+                      <a
+                        href={`/api/documents/${doc.id}/inline?original=1`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={t('open_full_size')}
+                        className="inline-block cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {preview}
+                        <span className="sr-only">{t('open_full_size')}</span>
+                      </a>
+                    ) : (
+                      preview
+                    )}
                   </div>
                 )}
               </div>

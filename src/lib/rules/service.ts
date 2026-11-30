@@ -3,6 +3,7 @@ import type { CategorizationTemplate } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { aliasPatterns, postgrestFilterValue, type RuleMode, type RuleRow } from './model'
 import { stockholmYearMonth } from '@/lib/dates/iso'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 
 /**
  * Regler data access (UI v2 PR 5). The rows are categorization_templates;
@@ -153,17 +154,41 @@ export async function listRuleMatches(
   return (data ?? []) as RuleMatch[]
 }
 
-/** What a person may change on a rule: its ladder position, and whether it always asks. */
+/**
+ * Why a rule was paused, as the person wrote it; null when it is not
+ * paused or was paused without one. Before migration 20261130150000 the
+ * column is not there, and a rule reads as paused without one.
+ */
+export async function readPausedReason(supabase: SupabaseClient, companyId: string, id: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('categorization_templates')
+    .select('paused_reason')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  if (error) {
+    if (isMissingColumnError(error)) return null
+    throw error
+  }
+  const reason = (data as { paused_reason?: unknown } | null)?.paused_reason
+  return typeof reason === 'string' && reason.trim() !== '' ? reason : null
+}
+
+/** What a person may change on a rule: its ladder position, why it is paused, and whether it always asks. */
 export interface RuleChange {
   mode?: RuleMode
+  /** Why the rule is paused; written with mode 'paused' only (the table clears it on any other mode). */
+  paused_reason?: string
   always_review?: boolean
 }
 
 /**
  * Change a rule. The BEFORE trigger on the table keeps is_active in step
- * with mode, so the booking engine sees the change immediately; the audit
- * trigger logs both (always_review is a rule change in the
- * behandlingshistorik, not a learning column).
+ * with mode, so the booking engine sees the change immediately, and clears
+ * paused_reason when the mode leaves paused; the audit trigger logs them
+ * (always_review is a rule change in the behandlingshistorik, not a learning
+ * column). Before migration 20261130150000 a pause is written without its
+ * reason: the pause is what changes the bookings.
  */
 export async function updateRule(
   supabase: SupabaseClient,
@@ -171,16 +196,21 @@ export async function updateRule(
   id: string,
   change: RuleChange,
 ): Promise<RuleRow | null> {
-  const { data, error } = await supabase
-    .from('categorization_templates')
-    // A key left undefined is not sent (the body is JSON), so only what changed is written.
-    .update({ mode: change.mode, always_review: change.always_review })
-    .eq('company_id', companyId)
-    .eq('id', id)
-    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
-    .maybeSingle()
-  if (error) throw error
-  return (data as unknown as RuleRow) ?? null
+  const write = (values: Record<string, unknown>) =>
+    supabase
+      .from('categorization_templates')
+      .update(values)
+      .eq('company_id', companyId)
+      .eq('id', id)
+      .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+      .maybeSingle()
+  // A key left undefined is not sent (the body is JSON), so only what changed is written.
+  const values = { mode: change.mode, always_review: change.always_review }
+  const first = await write({ ...values, paused_reason: change.paused_reason })
+  const result =
+    first.error && change.paused_reason !== undefined && isMissingColumnError(first.error) ? await write(values) : first
+  if (result.error) throw result.error
+  return (result.data as unknown as RuleRow) ?? null
 }
 
 /**
