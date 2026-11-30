@@ -4,16 +4,36 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'unpdf/pdfjs'
 import { Skeleton } from '@/components/ui/skeleton'
 import { drawsPdfInPage } from '@/lib/browser/pdf-embed'
+import { canvasPixelRatio, drawScale, turnedSize, type Size } from '@/lib/documents/viewer/geometry'
+import type { QuarterTurn } from '@/lib/documents/viewer/view'
 import { cn } from '@/lib/utils'
 
 /** A resize redraws the pages at their new size once it has settled. */
 const RESIZE_SETTLE_MS = 150
-/** Sharp on a retina screen; more only costs memory (a phone caps canvas memory). */
-const MAX_PIXEL_RATIO = 2
 
-interface PageSize {
+type PageSize = Size
+
+/** Where one drawn page stands on the sheet, for what is drawn over it. */
+export interface DrawnPage {
+  /** CSS pixels from the sheet's top-left corner. */
+  left: number
+  top: number
   width: number
   height: number
+  /** The page itself in PDF points, unturned (its own rotation applied). */
+  size: PageSize
+}
+
+/** How the pages are shown beyond fitting them: the underlag viewer's zoom and rotation. */
+export interface PdfView {
+  /** A multiple of the fitted size (1 = fitted); larger pages scroll both ways. */
+  zoom?: number
+  /** Clockwise quarter turns on top of each page's own rotation. */
+  rotation?: QuarterTurn
+  /** The 1-based page scrolled to once the file is first drawn. */
+  initialPage?: number | null
+  /** Drawn over the pages, scrolling with them, given where each page stands. */
+  overlay?: (pages: readonly DrawnPage[]) => ReactNode
 }
 
 const noSubscribe = () => () => {}
@@ -27,7 +47,7 @@ export function useDrawsPdfInPage(): boolean {
   return useSyncExternalStore(noSubscribe, () => drawsPdfInPage(), () => false)
 }
 
-interface PdfCanvasPreviewProps {
+interface PdfCanvasPreviewProps extends PdfView {
   /**
    * The PDF the preview route answered with, as the Blob itself. Never its
    * blob: URL: reading that back is a fetch, and the app's connect-src has no
@@ -57,13 +77,28 @@ interface PdfCanvasPreviewProps {
  * they are done, so an edit (a new Blob) or a resize never blanks the page:
  * the previous drawing stays until the next one is ready.
  */
-export function PdfCanvasPreview({ file, fit, title, className, fallback }: PdfCanvasPreviewProps) {
+export function PdfCanvasPreview({
+  file,
+  fit,
+  title,
+  className,
+  fallback,
+  zoom = 1,
+  rotation = 0,
+  initialPage = null,
+  overlay,
+}: PdfCanvasPreviewProps) {
   const box = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const [doc, setDoc] = useState<{ pdf: PDFDocumentProxy; sizes: PageSize[] } | null>(null)
   const [failed, setFailed] = useState(false)
   const [drawn, setDrawn] = useState(false)
+  const [pages, setPages] = useState<DrawnPage[]>([])
   const [area, setArea] = useState<PageSize>({ width: 0, height: 0 })
+  // The document the canvases on screen were drawn from: a new drawing of the
+  // same one (a zoom, a turn, a resize) keeps the reader's place in it.
+  const drawnDoc = useRef<PDFDocumentProxy | null>(null)
+  const initialPageRef = useRef(initialPage)
 
   // Read the bytes and open them with pdf.js; read every page's size up front.
   useEffect(() => {
@@ -127,29 +162,60 @@ export function PdfCanvasPreview({ file, fit, title, className, fallback }: PdfC
     let task: RenderTask | null = null
     const canvases: HTMLCanvasElement[] = []
     void (async () => {
-      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
       for (const [index, size] of doc.sizes.entries()) {
-        const scale =
-          fit === 'page' && area.height > 0
-            ? Math.min(area.width / size.width, area.height / size.height)
-            : area.width / size.width
+        const scale = drawScale(size, area, fit, zoom, rotation)
+        const turned = turnedSize(size, rotation)
+        const cssWidth = Math.floor(turned.width * scale)
+        const cssHeight = Math.floor(turned.height * scale)
+        const ratio = canvasPixelRatio(cssWidth, cssHeight, window.devicePixelRatio || 1)
         const page = await doc.pdf.getPage(index + 1)
         if (cancelled) return
-        const viewport = page.getViewport({ scale: scale * ratio })
+        const viewport = page.getViewport({ scale: scale * ratio, rotation: (page.rotate + rotation) % 360 })
         const canvas = document.createElement('canvas')
         canvas.width = Math.floor(viewport.width)
         canvas.height = Math.floor(viewport.height)
-        canvas.style.width = `${Math.floor(size.width * scale)}px`
-        canvas.style.height = `${Math.floor(size.height * scale)}px`
-        canvas.className = 'mx-auto block shrink-0 rounded-lg border border-border'
+        canvas.style.width = `${cssWidth}px`
+        canvas.style.height = `${cssHeight}px`
+        // White paper whatever the theme: a document is printed on it.
+        canvas.className = 'mx-auto block shrink-0 rounded-lg border border-border bg-white'
         canvases.push(canvas)
         task = page.render({ canvas, viewport })
         await task.promise
         if (cancelled) return
       }
+      const scroller = box.current
+      const sameDoc = drawnDoc.current === doc.pdf
+      // The point in the middle of the view, as a share of the sheet, so a
+      // zoom or a turn keeps the reader where they were.
+      const middle =
+        sameDoc && scroller && scroller.scrollWidth > 0 && scroller.scrollHeight > 0
+          ? {
+              x: (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth,
+              y: (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight,
+            }
+          : null
       const previous = Array.from(target.querySelectorAll('canvas'))
       target.replaceChildren(...canvases)
       release(previous)
+      if (scroller && middle) {
+        scroller.scrollLeft = middle.x * scroller.scrollWidth - scroller.clientWidth / 2
+        scroller.scrollTop = middle.y * scroller.scrollHeight - scroller.clientHeight / 2
+      } else if (scroller && !sameDoc && drawnDoc.current === null) {
+        // The first drawing of this preview opens at the page asked for.
+        const start = initialPageRef.current
+        if (start && start > 1 && canvases[start - 1]) scroller.scrollTop = canvases[start - 1].offsetTop
+      }
+      drawnDoc.current = doc.pdf
+      // The page is drawn inside the canvas's border: its content box.
+      setPages(
+        canvases.map((canvas, index) => ({
+          left: canvas.offsetLeft + canvas.clientLeft,
+          top: canvas.offsetTop + canvas.clientTop,
+          width: canvas.clientWidth,
+          height: canvas.clientHeight,
+          size: doc.sizes[index],
+        })),
+      )
       setDrawn(true)
     })().catch(() => {
       // A cancelled draw rejects. A page pdf.js cannot draw keeps the
@@ -162,11 +228,15 @@ export function PdfCanvasPreview({ file, fit, title, className, fallback }: PdfC
       // Canvases this run drew but never showed give their memory back.
       release(canvases.filter((canvas) => !canvas.isConnected))
     }
-  }, [doc, area, fit])
+  }, [doc, area, fit, zoom, rotation])
 
   return (
-    <div ref={box} role="img" aria-label={title} data-ph-mask="" className={cn('relative overflow-y-auto', className)}>
-      <div ref={sheet} className="flex flex-col gap-3" />
+    <div ref={box} role="img" aria-label={title} data-ph-mask="" className={cn('relative overflow-auto', className)}>
+      {/* As wide as the widest page, at least the box: a zoomed page scrolls sideways. */}
+      <div className="relative w-max min-w-full">
+        <div ref={sheet} className="flex flex-col gap-3" />
+        {overlay && drawn && overlay(pages)}
+      </div>
       {failed && !drawn
         ? fallback
         : !drawn && <Skeleton className="absolute inset-0 h-full w-full rounded-lg" />}

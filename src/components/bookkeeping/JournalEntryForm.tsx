@@ -175,6 +175,9 @@ interface Props {
   /** A wider surface that also takes a dropped file for the form's own
    *  upload zone (the booking screen: a drop anywhere on the page). */
   uploadDropSurfaceRef?: React.RefObject<HTMLElement | null>
+  /** One line just above the action row, from what the form is about to
+   *  book (the booking screen: the checks against the underlag). */
+  beforeActions?: (draft: { date: string; lines: FormLine[] }) => React.ReactNode
 }
 
 const BLANK_LINE: FormLine = { account_number: '', debit_amount: '', credit_amount: '', line_description: '' }
@@ -232,6 +235,7 @@ export default function JournalEntryForm({
   onHasContentChange,
   onUploadedFilesChange,
   uploadDropSurfaceRef,
+  beforeActions,
 }: Props) {
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
@@ -1714,7 +1718,8 @@ export default function JournalEntryForm({
             shown, and the series then sits beside the description. */}
         <div className={cn('grid gap-3 grid-cols-1', headerColumns(showHeaderDate, showSeries))}>
           {showHeaderDate && (
-            <div>
+            // The date's figure: the underlag beside the form marks where its date stands.
+            <div data-booking-figure="date">
               <Label className="text-xs text-muted-foreground">{t('date')}</Label>
               <Input
                 type="date"
@@ -2126,6 +2131,8 @@ export default function JournalEntryForm({
           {t('difference', { amount: formatCurrency(Math.abs(shownBalance.difference)) })}
         </p>
       )}
+
+      {beforeActions?.({ date: entryDate, lines })}
 
       <div className="flex flex-col items-end gap-1 border-t-hairline pt-3">
         {/* flex-wrap: Rensa + Spara som utkast + Granska & skapa need ~380px,

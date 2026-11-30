@@ -104,6 +104,8 @@ import { ListBulletIcon as ListBulletSource } from '@heroicons-animated/react/li
 import { LockClosedIcon as LockClosedSource } from '@heroicons-animated/react/lock-closed'
 import { LockOpenIcon as LockOpenSource } from '@heroicons-animated/react/lock-open'
 import { MagnifyingGlassIcon as MagnifyingGlassSource } from '@heroicons-animated/react/magnifying-glass'
+import { MagnifyingGlassMinusIcon as MagnifyingGlassMinusSource } from '@heroicons-animated/react/magnifying-glass-minus'
+import { MagnifyingGlassPlusIcon as MagnifyingGlassPlusSource } from '@heroicons-animated/react/magnifying-glass-plus'
 import { MapIcon as MapSource } from '@heroicons-animated/react/map'
 import { MinusIcon as MinusSource } from '@heroicons-animated/react/minus'
 import { MoonIcon as MoonSource } from '@heroicons-animated/react/moon'
@@ -276,6 +278,8 @@ export const ListBulletIcon = icon(ListBulletSource, 'ListBulletIcon')
 export const LockClosedIcon = icon(LockClosedSource, 'LockClosedIcon')
 export const LockOpenIcon = icon(LockOpenSource, 'LockOpenIcon')
 export const MagnifyingGlassIcon = icon(MagnifyingGlassSource, 'MagnifyingGlassIcon')
+export const MagnifyingGlassMinusIcon = icon(MagnifyingGlassMinusSource, 'MagnifyingGlassMinusIcon')
+export const MagnifyingGlassPlusIcon = icon(MagnifyingGlassPlusSource, 'MagnifyingGlassPlusIcon')
 export const MapIcon = icon(MapSource, 'MapIcon')
 export const MinusIcon = icon(MinusSource, 'MinusIcon')
 export const MoonIcon = icon(MoonSource, 'MoonIcon')

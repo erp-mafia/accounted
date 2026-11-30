@@ -299,6 +299,10 @@ export interface UserUiState {
   // when nothing asked for another page. Read through storedStartPages: an
   // id this build does not know reads as no choice.
   start_page?: Record<string, string>
+  // The share of the width the underlag takes beside a booking form
+  // (components/bookkeeping/DocumentSplit, lib/documents/viewer/split.ts),
+  // 0.3 to 0.7. Per person, for every company and device.
+  document_split?: number
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
