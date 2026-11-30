@@ -352,9 +352,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bolaget/capital/dividends': covered([`POST ${V}/dividends`, 'gnubok_create_dividend']),
   'POST /api/bolaget/capital/dividends/:id/book': covered([`POST ${V}/dividends/:id/book`, 'gnubok_book_dividend']),
   'POST /api/bolaget/capital/dividends/:id/pay': covered([`POST ${V}/dividends/:id/pay`, 'gnubok_pay_dividend']),
-  'POST /api/bolaget/capital/dividends/:id/cancel': uiOnly(
-    'withdraws a dividend the person recorded by mistake before anything is booked; an agent stages a new decision instead',
-  ),
+  'POST /api/bolaget/capital/dividends/:id/cancel': covered([`POST ${V}/dividends/:id/cancel`, 'gnubok_cancel_dividend']),
   'POST /api/bolaget/capital/dividends/ledger': uiOnly(
     'the one-time "who received" step for a dividend booked before the aktiebok existed: the recipients are people whose personnummer is collected in the app only',
   ),
@@ -466,6 +464,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/documents/:id': covered([`DELETE ${V}/documents/:id`, 'gnubok_delete_document']),
   'POST /api/documents/:id/link': covered([`POST ${V}/documents/:id/link`, 'gnubok_link_document_to_voucher']),
   'POST /api/documents/:id/detach': gap('P3', 'detach a duplicate underlag from a posted verifikat'),
+  'POST /api/documents/:id/strike': gap('P2', 'strike the link of an underlag attached to the wrong verifikat and give the right one a copy'),
   'POST /api/documents/:id/versions': gap('P3', 'new version of a document'),
   'POST /api/documents/:id/admission': gap('P3', 'admit or discard a held document'),
   'POST /api/documents/:id/classification': covered([`PUT ${V}/documents/:id/type`, 'gnubok_set_document_type']),
@@ -1220,7 +1219,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 162 -> 163 (2026-11-30): hiding an open webshop order from the Orders page
  * and showing it again (PUT /api/webshop-orders/:id/hidden), dashboard
  * first; the v1 and MCP list report the row as booking_status hidden.
- * 163 -> 162 (#4099): preparing a salary run's net pay as bank payments,
+ * 163 -> 164 (#4097): striking the link of an underlag attached to the
+ * wrong verifikat (POST /api/documents/:id/strike), new and dashboard-only;
+ * an MCP door would be a staged operation of its own.
+ * 164 -> 163 (#4099): preparing a salary run's net pay as bank payments,
  * through the staged gnubok_prepare_salary_payments.
  */
-export const GAP_CEILING = 162
+export const GAP_CEILING = 163

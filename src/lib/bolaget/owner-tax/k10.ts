@@ -7,13 +7,31 @@
  *     start of the beskattningsår);
  *   - dividend received in the year: the dividend register's split per
  *     holder, booked or paid, with a betalningsdag in the year (the rule
- *     KU31 uses);
- *   - löneunderlag: the payroll's cash pay the year before (payroll.ts);
- *   - the owner's own cash pay: the payroll employees with the owner's name;
+ *     KU31 uses); a payout booked on 2898 in the year that no dividend in
+ *     the register is linked to has no recipient, so the year names it and
+ *     the PDF waits until it is linked;
+ *   - löneunderlag: the payroll's cash pay the year before (payroll.ts), or
+ *     what the owner entered by hand; when the year has no payroll runs
+ *     but salary costs in the ledger (BAS 7000-7299), or the company holds
+ *     andelar i koncernföretag (1310-1318, whose pay counts, IL 57:17), the
+ *     owner is asked for it;
+ *     for a share held only part of that year the pay paid from the day
+ *     the aktiebok says it was acquired (IL 57:16 a, holding-periods.ts);
+ *   - the owner's own cash pay: the payroll employees with the owner's name,
+ *     and their spouse's when both are delägare;
+ *   - makar: the pair an owner names (k10_owner_inputs.spouse_party_id, on
+ *     both rows) share one lönebaserat utrymme (IL 57:16 andra stycket);
  *   - omkostnadsbelopp: the aktiebok prices plus ovillkorade tillskott
  *     (cost-basis.ts), or the owner's own figure;
  *   - fåmansföretag: the answer confirmed for KU31, else what the aktiebok
- *     suggests.
+ *     suggests. An aktiebok with no shares at the start of the year tells
+ *     neither: the K10 says the aktiebok is missing. K10 applies to shares
+ *     in a fåmansföretag only (IL 57:2): for a company that is not one, no
+ *     owner is computed;
+ *   - kvalificerade andelar (IL 57:4): the owner's answer; unanswered, an
+ *     owner who (or whose spouse) had cash pay from the company the year
+ *     before counts as qualified, and otherwise the PDF waits for the
+ *     answer. No K10 for shares that are not qualified.
  *
  * Only natural persons file K10; a company holder is left out. The
  * computation is k10-math.ts. Names and masked identities only.
@@ -21,23 +39,36 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { loadDistributions, loadDividends } from '../capital/dividends'
+import { listLedgerDividendPayouts, loadDistributions, loadDividends, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } from './cost-basis'
-import { computeK10, type K10Figure, type K10Result } from './k10-math'
+import { holdingPeriodsInYear } from './holding-periods'
+import { computeK10, payrollShareOf, type K10Figure, type K10HoldingPayroll, type K10Result, type K10Spouse } from './k10-math'
 import { K10_FIRST_YEAR, k10Parameters, supportedK10Years, type K10Parameters } from './k10-parameters'
+import { accountRangeBalance, accountRangeMovement } from './ledger'
 import { ownerTaxFailure } from './loans'
-import { loadPayrollCashPay, ownPayFromPayroll, type PayrollYear } from './payroll'
+import { evenlyPaidFrom, loadPayrollCashPay, ownPayFromPayroll, payrollPaidFrom, type PayrollYear } from './payroll'
 
 export interface K10OwnerInputs {
   saved_dividend_space: number
   cost_basis_override: number | null
   payroll_base_override: number | null
   own_pay_override: number | null
+  /**
+   * The owner's kvalificerade andelar in other fåmansföretag, holdings summed
+   * in percent (IL 57:11 a: one grundbelopp in all, split by the holdings);
+   * null when they hold none.
+   */
+  other_holdings_pct: number | null
+  /** Saved before other_holdings_pct existed: false said the grundbelopp is used in another company, without the holdings. */
   uses_basic_amount: boolean
+  /** The other delägare the owner was married to at the start of the year (IL 57:16 andra stycket). */
+  spouse_party_id: string | null
+  /** Whether the owner's shares are kvalificerade andelar (IL 57:4); null while unanswered. */
+  qualified: boolean | null
   note: string | null
   updated_at: string | null
 }
@@ -47,7 +78,10 @@ export const EMPTY_K10_INPUTS: K10OwnerInputs = {
   cost_basis_override: null,
   payroll_base_override: null,
   own_pay_override: null,
+  other_holdings_pct: null,
   uses_basic_amount: true,
+  spouse_party_id: null,
+  qualified: null,
   note: null,
   updated_at: null,
 }
@@ -61,9 +95,18 @@ export interface K10OwnerView {
   dividend_received: number
   inputs: K10OwnerInputs
   inputs_saved: boolean
+  /** The spouse the lönebaserat utrymme is computed with, when both held shares at the start of the year. */
+  spouse: { party_id: string; name: string } | null
+  /**
+   * Kvalificerade andelar (IL 57:4): the owner's answer (owner), or counted
+   * as qualified because the owner or their spouse had cash pay from the
+   * company the year before (pay); null while unknown.
+   */
+  qualified: { value: boolean | null; source: 'owner' | 'pay' | null }
   cost_basis: Pick<CostBasisResult, 'register_amount' | 'contributions_amount' | 'amount' | 'complete' | 'gaps'> & { gaps_sv: string[] }
   own_pay_employees: Array<{ employee_id: string; name: string; amount: number }>
-  result: K10Result
+  /** Null when the shares are not kvalificerade: no K10 for them. */
+  result: K10Result | null
   warnings: Array<{ code: string; message_sv: string }>
 }
 
@@ -75,10 +118,25 @@ export interface K10YearView {
   unsupported_reason_sv: string | null
   parameters: K10Parameters | null
   start_date: string
-  famansforetag: { value: boolean; confirmed: boolean; top_four_votes_pct: number }
+  /** value null: no answer confirmed and an aktiebok with no shares at the start of the year. */
+  famansforetag: { value: boolean | null; confirmed: boolean; top_four_votes_pct: number }
+  /** Whether K10 applies to the company's shares this year: an aktiebok with shares, and a fåmansföretag. */
+  applies: boolean
+  /** Why it does not: the aktiebok has no shares at the start of the year, or the company is not a fåmansföretag. */
+  not_applicable: 'aktiebok_missing' | 'not_famansforetag' | null
+  /** The same, in Swedish. */
+  not_applicable_reason_sv: string | null
   total_shares_at_start: number
   payroll: { year: number; total: number; runs: number; opening_balance_amount: number; employees: number }
+  /**
+   * Pay the payroll here may not hold: salary costs booked the year before
+   * when it has no payroll runs (null: not read or could not be), and the
+   * andelar i koncernföretag at its end.
+   */
+  payroll_ledger: { salary_cost: number | null; group_shares: number | null }
   owners: K10OwnerView[]
+  /** Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr until they are linked. */
+  unlinked_dividend_payouts: LedgerPayout[]
   /** Company holders at the start of the year: no K10 for them. */
   company_holders: Array<{ party_id: string; name: string; shares: number }>
 }
@@ -90,7 +148,10 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
     cost_basis_override: num(row.cost_basis_override),
     payroll_base_override: num(row.payroll_base_override),
     own_pay_override: num(row.own_pay_override),
+    other_holdings_pct: num(row.other_holdings_pct),
     uses_basic_amount: row.uses_basic_amount !== false,
+    spouse_party_id: (row.spouse_party_id as string | null) ?? null,
+    qualified: typeof row.qualified === 'boolean' ? row.qualified : null,
     note: (row.note as string | null) ?? null,
     updated_at: (row.updated_at as string | null) ?? null,
   }
@@ -99,11 +160,25 @@ function normaliseInputs(row: Record<string, unknown>): K10OwnerInputs {
 export async function loadK10Inputs(ctx: OperationContext, year: number): Promise<Map<string, K10OwnerInputs>> {
   const { data, error } = await ctx.supabase
     .from('k10_owner_inputs')
-    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, uses_basic_amount, note, updated_at')
+    .select('party_id, saved_dividend_space, cost_basis_override, payroll_base_override, own_pay_override, other_holdings_pct, uses_basic_amount, spouse_party_id, qualified, note, updated_at')
     .eq('company_id', ctx.companyId)
     .eq('income_year', year)
   if (error) throw new Error(`k10_owner_inputs read failed: ${error.message}`)
   return new Map(((data ?? []) as Array<Record<string, unknown>>).map((r) => [r.party_id as string, normaliseInputs(r)]))
+}
+
+/**
+ * The spouse of each owner who named one, or was named by one: the pair is
+ * written on both rows, and a row written on one side only still pairs.
+ */
+export function spousePairs(inputs: ReadonlyMap<string, Pick<K10OwnerInputs, 'spouse_party_id'>>): Map<string, string> {
+  const pairs = new Map<string, string>()
+  for (const [partyId, row] of inputs) {
+    if (!row.spouse_party_id || row.spouse_party_id === partyId) continue
+    if (!pairs.has(partyId)) pairs.set(partyId, row.spouse_party_id)
+    if (!pairs.has(row.spouse_party_id)) pairs.set(row.spouse_party_id, partyId)
+  }
+  return pairs
 }
 
 function unsupportedReason(year: number): string {
@@ -112,6 +187,20 @@ function unsupportedReason(year: number): string {
   }
   return `Inkomstbasbelopp och statslåneränta för inkomstår ${year} är inte inlagda ännu. Underlaget finns för ${supportedK10Years().join(', ')}.`
 }
+
+function krText(n: number): string {
+  return `${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(n).replace(/\u00a0/g, ' ')} kr`
+}
+
+/** The holdings elsewhere the grundbelopp is split by: an old 'used elsewhere' with no holdings given is unanswered. */
+function otherHoldings(inputs: K10OwnerInputs): number | null | 'unanswered' {
+  if (inputs.other_holdings_pct !== null) return inputs.other_holdings_pct
+  return inputs.uses_basic_amount ? null : 'unanswered'
+}
+
+/** Salary accounts (BAS 70-72: löner, semester- och sjuklöner, arvoden) and andelar i koncernföretag. */
+const SALARY_ACCOUNTS = { first: '7000', last: '7299' }
+const GROUP_SHARE_ACCOUNTS = { first: '1310', last: '1318' }
 
 function figure(amount: number, source: K10Figure['source'], detail_sv: string): K10Figure {
   return { amount: roundOre(amount), source, detail_sv }
@@ -127,13 +216,14 @@ function payrollDetail(payroll: PayrollYear): string {
 export async function loadK10Year(ctx: OperationContext, year: number): Promise<K10YearView> {
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
-  const [register, dividends, inputs, payroll, contributions, ku31] = await Promise.all([
+  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts] = await Promise.all([
     loadShareRegisterData(ctx, startDate),
     loadDividends(ctx.supabase, ctx.companyId),
     loadK10Inputs(ctx, year),
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
+    listLedgerDividendPayouts(ctx.supabase, ctx.companyId, year),
   ])
 
   const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && Number(d.payment_date.slice(0, 4)) === year)
@@ -147,9 +237,23 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   const parties = await loadRegisterParties(ctx.companyId, partyIds)
   const derivation = deriveFamansforetag(holders.map((h) => ({ party_id: h.party_id, votes: h.votes })))
   const confirmed = ku31?.famansforetag !== null && ku31?.famansforetag !== undefined
+  // An aktiebok with no shares tells nothing: never read as "not a fåmansföretag".
+  const famansValue: boolean | null = confirmed ? Boolean(ku31!.famansforetag) : derivation.holders > 0 ? derivation.derived : null
+  const notApplicable: K10YearView['not_applicable'] = holders.length === 0 ? 'aktiebok_missing' : famansValue === false ? 'not_famansforetag' : null
+  // Pay outside the payroll here: salary costs in a year without payroll runs, and subsidiaries' pay (57:17).
+  const noPayroll = payroll.runs === 0 && payroll.opening_balance_amount === 0
+  const [salaryCost, groupShares] =
+    notApplicable === null && params
+      ? await Promise.all([
+          noPayroll ? accountRangeMovement(ctx.supabase, ctx.companyId, SALARY_ACCOUNTS, { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` }) : Promise.resolve(null),
+          accountRangeBalance(ctx.supabase, ctx.companyId, GROUP_SHARE_ACCOUNTS, `${year - 1}-12-31`),
+        ])
+      : [null, null]
 
   const owners: K10OwnerView[] = []
   const companyHolders: K10YearView['company_holders'] = []
+  type Person = { name: string; shares: number; inputs: K10OwnerInputs; periods: K10HoldingPayroll[]; renumbered: boolean }
+  const persons = new Map<string, Person>()
   for (const partyId of partyIds) {
     const party = parties.get(partyId)
     const holding = holders.find((h) => h.party_id === partyId)
@@ -158,7 +262,34 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       continue
     }
     const ownerInputs = inputs.get(partyId) ?? EMPTY_K10_INPUTS
-    const name = party?.name ?? ''
+    // IL 57:16 a: a share held part of the year before counts only the pay paid from the day it was acquired.
+    const held = holdingPeriodsInYear({ partyId, held: holding?.ranges ?? [], events: register.events, year: year - 1 })
+    const periods = held.periods.map((g) => ({
+      shares: g.shares,
+      from: g.from,
+      payroll: ownerInputs.payroll_base_override !== null ? evenlyPaidFrom(ownerInputs.payroll_base_override, year - 1, g.from) : payrollPaidFrom(payroll, g.from),
+    }))
+    persons.set(partyId, { name: party?.name ?? '', shares: holding?.shares ?? 0, inputs: ownerInputs, periods, renumbered: held.renumbered })
+  }
+  const payrollFigure = (owner: K10OwnerInputs): K10Figure =>
+    owner.payroll_base_override !== null
+      ? figure(owner.payroll_base_override, 'owner', 'Angivet för hand (lön utanför lönekörningarna här, i dotterföretag eller utan lönebidrag)')
+      : figure(payroll.total, 'payroll', payrollDetail(payroll))
+  const payrollShare = (person: Person): number =>
+    payrollShareOf({ shares: person.shares, total_shares: totalShares, payroll_base: payrollFigure(person.inputs).amount, periods: person.periods })
+  const pairs = spousePairs(new Map([...persons].map(([id, p]) => [id, p.inputs])))
+
+  for (const [partyId, person] of persons) {
+    const party = parties.get(partyId)
+    const holding = holders.find((h) => h.party_id === partyId)
+    const ownerInputs = person.inputs
+    const name = person.name
+    const spouseId = pairs.get(partyId) ?? null
+    const spousePerson = spouseId ? persons.get(spouseId) ?? null : null
+    const spouse: K10Spouse | null =
+      spouseId && spousePerson && spousePerson.shares > 0 && person.shares > 0
+        ? { name: spousePerson.name, shares_at_start: spousePerson.shares, payroll_share: payrollShare(spousePerson) }
+        : null
     const cost = costBasisFromRegister({
       partyId,
       held: holding?.ranges ?? [],
@@ -166,7 +297,10 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       asOf: startDate,
       contributions: contributions.map((c) => ({ party_id: c.party_id, kind: c.kind, conditional: c.conditional, status: c.status, promised_on: c.promised_on, amount: c.amount })),
     })
-    const own = ownPayFromPayroll(payroll, name)
+    const ownMatch = ownPayFromPayroll(payroll, name)
+    // The spouse is a närstående: their cash pay counts toward the 50 times cap too.
+    const spouseMatch = spouse ? ownPayFromPayroll(payroll, spouse.name) : { amount: 0, employees: [] }
+    const own = { amount: roundOre(ownMatch.amount + spouseMatch.amount), employees: [...ownMatch.employees, ...spouseMatch.employees] }
     const dividend = received.get(partyId) ?? 0
     const warnings: K10OwnerView['warnings'] = []
     if (!cost.complete && ownerInputs.cost_basis_override === null && (holding?.shares ?? 0) > 0) {
@@ -175,19 +309,48 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     if (own.employees.length === 0 && ownerInputs.own_pay_override === null && payroll.total > 0) {
       warnings.push({ code: 'K10_OWN_PAY_UNMATCHED', message_sv: `Ingen anställd i lönekörningarna ${year - 1} har namnet ${name || 'på ägaren'}. Ange din och närståendes kontanta lön, annars blir det lönebaserade utrymmet 0 kr.` })
     }
+    if (ownerInputs.payroll_base_override === null && person.shares > 0 && (salaryCost ?? 0) > 0) {
+      warnings.push({ code: 'K10_PAYROLL_OUTSIDE', message_sv: `Det finns inga lönekörningar ${year - 1} i Accounted, men bokföringen har lönekostnader på ${krText(salaryCost!)} (konto 7000-7299). Ange löneunderlaget för hand, annars blir det lönebaserade utrymmet 0 kr.` })
+    }
+    if (ownerInputs.payroll_base_override === null && person.shares > 0 && (groupShares ?? 0) > 0) {
+      warnings.push({ code: 'K10_PAYROLL_SUBSIDIARIES', message_sv: `Bolaget äger andelar i koncernföretag (konto 1310-1318): kontant lön i dotterföretagen ingår i löneunderlaget (57 kap. 17 § IL). Ange löneunderlaget för hand med dotterföretagens löner.` })
+    }
+    if (otherHoldings(ownerInputs) === 'unanswered' && person.shares > 0) {
+      warnings.push({ code: 'K10_OTHER_HOLDINGS_MISSING', message_sv: 'Grundbeloppet är 0 kr tills du anger dina innehav i andra fåmansföretag: du får ett grundbelopp totalt, delat efter innehaven (57 kap. 11 a § IL).' })
+    }
+    const partYear = person.periods.some((g) => g.from > `${year - 1}-01-01`)
+    if (person.renumbered) {
+      warnings.push({ code: 'K10_HOLDING_RENUMBERED', message_sv: `Aktierna delades eller lades samman under ${year - 1}, så aktieboken visar inte när varje aktie förvärvades: lönen för hela året räknas. Lön räknas bara för tiden du ägde aktierna (57 kap. 16 a § IL).` })
+    }
+    if (partYear && ownerInputs.payroll_base_override !== null) {
+      warnings.push({ code: 'K10_PAYROLL_SPREAD', message_sv: `Löneunderlaget du angett gäller hela ${year - 1}: för aktier du ägde en del av året räknas det jämnt fördelat per dag.` })
+    }
+    if (spouseId && !spouse) {
+      warnings.push({ code: 'K10_SPOUSE_NOT_HOLDER', message_sv: `${spousePerson?.name || 'Maken eller makan'} ägde inga aktier i bolaget vid årets ingång, så det lönebaserade utrymmet räknas för dig ensam.` })
+    }
     if (!holding && dividend > 0) {
       warnings.push({ code: 'K10_NO_SHARES_AT_START', message_sv: `Utdelning utan aktier vid årets ingång: aktierna förvärvades under ${year} och ger inget gränsbelopp för året.` })
     }
-    const result = params
+    // IL 57:4: the owner's answer, else qualified when they or their spouse had cash pay from the company.
+    const ownPayAmount = ownerInputs.own_pay_override ?? own.amount
+    const qualified: K10OwnerView['qualified'] =
+      ownerInputs.qualified !== null
+        ? { value: ownerInputs.qualified, source: 'owner' }
+        : ownPayAmount > 0
+          ? { value: true, source: 'pay' }
+          : { value: null, source: null }
+    if (qualified.value === null && person.shares > 0) {
+      warnings.push({ code: 'K10_QUALIFIED_UNANSWERED', message_sv: `Svara om dina aktier är kvalificerade andelar (57 kap. 4 § IL): K10 gäller bara kvalificerade andelar, och underlaget kan skrivas ut när frågan är besvarad.` })
+    }
+    const computed = params && notApplicable === null
       ? computeK10({
           params,
           shares_at_start: holding?.shares ?? 0,
           total_shares_at_start: totalShares,
-          uses_basic_amount: ownerInputs.uses_basic_amount,
-          payroll_base:
-            ownerInputs.payroll_base_override !== null
-              ? figure(ownerInputs.payroll_base_override, 'owner', 'Ditt belopp (t.ex. med dotterbolag eller utan lönebidrag)')
-              : figure(payroll.total, 'payroll', payrollDetail(payroll)),
+          other_holdings_pct: otherHoldings(ownerInputs),
+          payroll_base: payrollFigure(ownerInputs),
+          payroll_by_holding: person.periods,
+          spouse,
           own_pay:
             ownerInputs.own_pay_override !== null
               ? figure(ownerInputs.own_pay_override, 'owner', 'Ditt belopp')
@@ -204,7 +367,8 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           dividend: figure(dividend, 'ledger', dividend > 0 ? `Bokförd utdelning med betalningsdag ${year}` : `Ingen utdelning med betalningsdag ${year}`),
         })
       : null
-    if (!result) continue
+    if (!computed) continue
+    const result = qualified.value === false ? null : computed
     owners.push({
       party_id: partyId,
       name,
@@ -213,10 +377,13 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       dividend_received: dividend,
       inputs: ownerInputs,
       inputs_saved: inputs.has(partyId),
+      spouse: spouse && spouseId ? { party_id: spouseId, name: spouse.name } : null,
+      qualified,
       cost_basis: { register_amount: cost.register_amount, contributions_amount: cost.contributions_amount, amount: cost.amount, complete: cost.complete, gaps: cost.gaps, gaps_sv: cost.gaps.map((g) => COST_BASIS_GAP_TEXT_SV[g]) },
       own_pay_employees: own.employees,
       result,
-      warnings,
+      // Shares that are not qualified get no K10: nothing to check in its figures.
+      warnings: result ? warnings : [],
     })
   }
   owners.sort((a, b) => b.shares_at_start - a.shares_at_start || a.name.localeCompare(b.name, 'sv'))
@@ -228,12 +395,45 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     unsupported_reason_sv: params ? null : unsupportedReason(year),
     parameters: params,
     start_date: startDate,
-    famansforetag: { value: confirmed ? Boolean(ku31!.famansforetag) : derivation.derived, confirmed, top_four_votes_pct: derivation.top_four_votes_pct },
+    famansforetag: { value: famansValue, confirmed, top_four_votes_pct: derivation.top_four_votes_pct },
+    applies: notApplicable === null,
+    not_applicable: notApplicable,
+    not_applicable_reason_sv: k10NotApplicableReason({ income_year: year, not_applicable: notApplicable, famansforetag: { confirmed } }),
     total_shares_at_start: totalShares,
     payroll: { year: payroll.year, total: payroll.total, runs: payroll.runs, opening_balance_amount: payroll.opening_balance_amount, employees: payroll.employees.length },
+    payroll_ledger: { salary_cost: salaryCost, group_shares: groupShares },
     owners,
+    unlinked_dividend_payouts: unlinkedPayouts,
     company_holders: companyHolders,
   }
+}
+
+/** Why K10 does not apply to the company's shares this year, in Swedish; null when it does. */
+export function k10NotApplicableReason(view: Pick<K10YearView, 'income_year' | 'not_applicable'> & { famansforetag: { confirmed: boolean } }): string | null {
+  if (view.not_applicable === 'aktiebok_missing') {
+    return `Aktieboken saknas: den visar inga aktier vid ingången av ${view.income_year}. K10-underlaget räknas från vem som ägde aktierna då, så lägg in aktieboken under Bolaget, Aktiebok.`
+  }
+  if (view.not_applicable === 'not_famansforetag') {
+    return view.famansforetag.confirmed
+      ? `Bolaget är inte ett fåmansföretag ${view.income_year} (bekräftat under Kapital). K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
+      : `Enligt aktieboken är bolaget inte ett fåmansföretag ${view.income_year}: de fyra största ägarna har inte mer än hälften av rösterna. Närstående räknas som en ägare, så bekräfta svaret under Kapital, KU31. K10 lämnas bara för kvalificerade andelar i fåmansföretag.`
+  }
+  return null
+}
+
+/** Why one owner's K10 PDF waits, in Swedish; null when it can be printed. */
+export function k10OwnerPdfBlockedReason(owner: Pick<K10OwnerView, 'qualified'>): string | null {
+  if (owner.qualified.value === false) return 'Aktierna är inte kvalificerade andelar enligt ditt svar, så någon K10 lämnas inte för dem.'
+  if (owner.qualified.value === null) return 'Svara om aktierna är kvalificerade andelar (57 kap. 4 § IL) innan K10-underlaget skrivs ut.'
+  return null
+}
+
+/** Why the year's K10 PDF waits, in Swedish; null when it does not. */
+export function k10PdfBlockedReason(view: Pick<K10YearView, 'income_year' | 'unlinked_dividend_payouts'>): string | null {
+  const payouts = view.unlinked_dividend_payouts
+  if (payouts.length === 0) return null
+  const list = payouts.map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr)`).join(', ')
+  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital innan K10-underlaget skrivs ut.`
 }
 
 // ── The owner's inputs ───────────────────────────────────────────────
@@ -245,7 +445,12 @@ export interface K10InputsInput {
   cost_basis_override?: number | null
   payroll_base_override?: number | null
   own_pay_override?: number | null
-  uses_basic_amount?: boolean | null
+  /** Holdings of kvalificerade andelar in other fåmansföretag, summed in percent; null: none. */
+  other_holdings_pct?: number | null
+  /** The other delägare the owner was married to at the start of the year; null clears it. */
+  spouse_party_id?: string | null
+  /** Whether the owner's shares are kvalificerade andelar (IL 57:4); null clears the answer. */
+  qualified?: boolean | null
   note?: string | null
 }
 
@@ -265,6 +470,8 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
   try {
     if (!k10Parameters(input.income_year)) return { ok: false, code: 'K10_YEAR_UNSUPPORTED', messageSv: unsupportedReason(input.income_year) }
     const view = await loadK10Year(ctx, input.income_year)
+    const notApplicable = k10NotApplicableReason(view)
+    if (notApplicable) return { ok: false, code: 'K10_NOT_APPLICABLE', messageSv: notApplicable }
     const owner = view.owners.find((o) => o.party_id === input.party_id)
     if (!owner) return { ok: false, code: 'K10_OWNER_NOT_FOUND' }
     const current = owner.inputs
@@ -274,9 +481,22 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
       cost_basis_override: pick('cost_basis_override', input.cost_basis_override === undefined ? undefined : input.cost_basis_override === null ? null : roundOre(input.cost_basis_override)),
       payroll_base_override: pick('payroll_base_override', input.payroll_base_override === undefined ? undefined : input.payroll_base_override === null ? null : roundOre(input.payroll_base_override)),
       own_pay_override: pick('own_pay_override', input.own_pay_override === undefined ? undefined : input.own_pay_override === null ? null : roundOre(input.own_pay_override)),
-      uses_basic_amount: input.uses_basic_amount ?? current.uses_basic_amount,
+      other_holdings_pct: input.other_holdings_pct === undefined ? current.other_holdings_pct : input.other_holdings_pct === null ? null : roundOre(input.other_holdings_pct),
+      // An answer on the holdings replaces the yes or no saved before it.
+      uses_basic_amount: input.other_holdings_pct === undefined ? current.uses_basic_amount : true,
+      spouse_party_id: input.spouse_party_id === undefined ? owner.spouse?.party_id ?? current.spouse_party_id : input.spouse_party_id,
+      qualified: input.qualified === undefined ? current.qualified : input.qualified,
       note: input.note === undefined ? current.note : input.note?.trim() || null,
       updated_at: current.updated_at,
+    }
+    const previousSpouse = owner.spouse?.party_id ?? current.spouse_party_id
+    if (input.spouse_party_id) {
+      // Makar are two delägare of this company who held shares at the start of the year, each married to the other only.
+      const spouse = view.owners.find((o) => o.party_id === input.spouse_party_id)
+      const theirs = spouse ? spouse.spouse?.party_id ?? spouse.inputs.spouse_party_id : null
+      if (input.spouse_party_id === input.party_id || !spouse || spouse.shares_at_start <= 0 || owner.shares_at_start <= 0 || (theirs !== null && theirs !== input.party_id)) {
+        return { ok: false, code: 'K10_SPOUSE_INVALID' }
+      }
     }
     if (dryRun) {
       return {
@@ -299,13 +519,36 @@ export async function saveK10Inputs(ctx: OperationContext, input: K10InputsInput
         cost_basis_override: next.cost_basis_override,
         payroll_base_override: next.payroll_base_override,
         own_pay_override: next.own_pay_override,
+        other_holdings_pct: next.other_holdings_pct,
         uses_basic_amount: next.uses_basic_amount,
+        spouse_party_id: next.spouse_party_id,
+        qualified: next.qualified,
         note: next.note,
         updated_by: ctx.userId,
       },
       { onConflict: 'company_id,party_id,income_year' },
     )
     if (error) throw new Error(`k10_owner_inputs upsert failed: ${error.message}`)
+    if (previousSpouse && previousSpouse !== next.spouse_party_id) {
+      const { error: clearError } = await ctx.supabase
+        .from('k10_owner_inputs')
+        .update({ spouse_party_id: null, updated_by: ctx.userId })
+        .eq('company_id', ctx.companyId)
+        .eq('income_year', input.income_year)
+        .eq('party_id', previousSpouse)
+        .eq('spouse_party_id', input.party_id)
+      if (clearError) throw new Error(`k10_owner_inputs update failed: ${clearError.message}`)
+    }
+    if (next.spouse_party_id) {
+      // The pair stands on both rows: the spouse's other figures are left as they are.
+      const { error: pairError } = await ctx.supabase
+        .from('k10_owner_inputs')
+        .upsert(
+          { company_id: ctx.companyId, party_id: next.spouse_party_id, income_year: input.income_year, spouse_party_id: input.party_id, updated_by: ctx.userId },
+          { onConflict: 'company_id,party_id,income_year' },
+        )
+      if (pairError) throw new Error(`k10_owner_inputs upsert failed: ${pairError.message}`)
+    }
     const after = await loadK10Year(ctx, input.income_year)
     const saved = after.owners.find((o) => o.party_id === input.party_id)
     return { ok: true, data: { party_id: input.party_id, income_year: input.income_year, inputs: saved?.inputs ?? next, result: saved?.result ?? null } }

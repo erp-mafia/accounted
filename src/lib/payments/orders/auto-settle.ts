@@ -53,6 +53,7 @@ import {
   isBankFeedDebit,
   isDebitLinkableOrder,
   isDebitSettleableOrder,
+  orderDebitAmount,
   type DebitLinkBasis,
   type DebitMatchBasis,
 } from './debit-match'
@@ -236,13 +237,12 @@ export async function settleOrderWithDebit(
       return { ok: false, reason: 'transaction_not_open' }
     }
 
-    // The debit must move exactly what the order said, in its currency. An
-    // end-to-end match of another amount (a partial execution, a fee the bank
-    // took on the same row) is still only a suggestion for a person.
-    if (
-      (transaction.currency ?? 'SEK') !== order.currency ||
-      roundOre(Math.abs(transaction.amount)) !== roundOre(Number(order.amount))
-    ) {
+    // The debit must move exactly what the order said, in its currency (a
+    // payment abroad: its quote's total, orderDebitAmount). An end-to-end
+    // match of another amount (a partial execution, a fee the bank took on
+    // the same row) is still only a suggestion for a person.
+    const expected = orderDebitAmount(order)
+    if ((transaction.currency ?? 'SEK') !== expected.currency || roundOre(Math.abs(transaction.amount)) !== expected.amount) {
       return {
         ok: false,
         reason: 'amount_mismatch',
@@ -293,6 +293,12 @@ export async function settleOrderWithDebit(
         confidence,
         newState: { payment_order_id: order.id, confidence, matched_by: basis },
       },
+      // A payment abroad books with its own quote: the rate reads the
+      // settlement, and the fee is the bank's charge, not a kursdifferens.
+      quote:
+        order.fx_quote_id && Number(order.fx_rate) > 0
+          ? { rate: Number(order.fx_rate), feeSek: Number(order.fx_fee ?? 0) }
+          : null,
       // The debit of an order the owner already signed, paired by the debit
       // matcher: nobody chose this bank row for the invoice.
       linkBasis: {

@@ -1927,6 +1927,9 @@ export const CreateSupplierSchema = z.object({
     sv: 'BIC/SWIFT stämmer inte: den har 8 eller 11 tecken, till exempel ESSESESS.',
     en: 'Invalid BIC/SWIFT format',
   }),
+  // The bank holding the account, by name: a payment abroad names the
+  // payee's bank beside its BIC.
+  bank_name: emptyStringAsUndefined(z.string().trim().min(1).max(140).nullable()),
   clearing_number: z.string().optional(),
   account_number: z.string().optional(),
   default_expense_account: emptyStringAsUndefined(accountNumber),
@@ -1966,6 +1969,7 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().extend({
   email: emptyStringAsNull(z.string().email('Invalid email address')),
   default_expense_account: emptyStringAsNull(accountNumber),
   self_billing_agreement_ref: emptyStringAsNull(z.string().trim().min(1).max(128)),
+  bank_name: emptyStringAsNull(z.string().trim().min(1).max(140)),
 })
 
 // ============================================================
@@ -4084,9 +4088,15 @@ function swedbankIso1Agreement(notSv: string, notEn: string) {
  * allows (2012 only for an enskild firma) is the service's rule, not the
  * schema's, so the refusal names the allowed accounts.
  */
-export const SetSkattekontoAccountSchema = z.object({
-  account: z.enum(['1630', '2012']),
-})
+/**
+ * PUT /api/settings/skattekonto-account: one change per call, either the
+ * account the skattekonto runs on or whether the books run it at all
+ * (in_books false: an enskild firma whose skattekonto is the owner's own).
+ */
+export const SetSkattekontoAccountSchema = z.union([
+  z.object({ account: z.enum(['1630', '2012']) }).strict(),
+  z.object({ in_books: z.boolean() }).strict(),
+])
 
 /** POST /api/settings/skattekonto-account/transfer-draft: the draft's date, today when omitted. */
 export const SkattekontoTransferDraftSchema = z.object({
@@ -5974,6 +5984,8 @@ export const CreateSalaryRunWithDefaultsSchema = z.object({
   notes: z.string().max(2000).optional(),
   deviation_period_start: isoDate.optional(),
   deviation_period_end: isoDate.optional(),
+  // An extra run beside the period's run (SALARY_EXTRA_RUNS_COMPANY_IDS).
+  extra_run: z.boolean().optional(),
 })
 
 // A new version of a run's pain.001 (crm#1219). The confirmation is the
@@ -6265,6 +6277,17 @@ export const LinkDocumentSchema = z.object({
   transaction_id: uuid.optional(),
   /** A document another verifikat holds gets a byte-identical copy here (crm#1171). */
   copy: z.boolean().optional(),
+})
+
+/**
+ * POST /api/documents/:id/strike: the document is on the wrong verifikat. Its
+ * link is struck with the reason, and `journal_entry_id`, the verifikat it
+ * belongs to, gets a byte-identical copy (lib/documents/strike-link.ts).
+ * 500 characters: document_attachments_link_strike_check.
+ */
+export const StrikeDocumentLinkSchema = z.object({
+  journal_entry_id: uuid,
+  reason: z.string().trim().min(1, 'Skriv varför kopplingen stryks').max(500, 'Högst 500 tecken'),
 })
 
 /**

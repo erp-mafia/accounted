@@ -33,11 +33,29 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  * way every night. Every failure of the run (observation, facts, manual
  * agreements) is reported as one error with the companies named, and the
  * run answers 500 only when every observed company failed.
+ *
+ * Every company is reached every day: the passes take all of them, not a
+ * fixed first 50. Should a run near the function's time limit, the companies
+ * left are counted as skipped and logged, and the next day's run starts its
+ * walk at another place in the list (rotatedForDay), so no company is
+ * skipped day after day.
  */
 export const maxDuration = 300
 
-const MAX_COMPANIES = 50
 const REDERIVE_LIMIT = 100
+/** Stop starting new companies after this long, well inside maxDuration. */
+const RUN_BUDGET_MS = 240_000
+
+/**
+ * The list started at a place that moves one step each day: when a run is cut
+ * short, the next day's run reaches the companies this one did not.
+ */
+function rotatedForDay<T>(items: readonly T[], today: string): T[] {
+  if (items.length === 0) return []
+  const day = Math.floor(Date.parse(`${today}T00:00:00Z`) / 86_400_000)
+  const offset = ((day % items.length) + items.length) % items.length
+  return [...items.slice(offset), ...items.slice(0, offset)]
+}
 
 interface AgreementRow {
   company_id: string
@@ -52,6 +70,8 @@ interface ManualAgreementCompanyRow {
 export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
   const supabase = createServiceRoleClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
   const today = todayIso()
+  const deadline = Date.now() + RUN_BUDGET_MS
+  const outOfTime = () => Date.now() > deadline
   try {
     // Paged, oldest derivation first: PostgREST cuts a single read at 1000 rows, which hid the
     // rollout companies whose agreements sorted past it. id breaks derived_at ties for stable pages.
@@ -66,12 +86,18 @@ export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
         .range(range.from, range.to),
     )
     const agreements = data.filter((a) => isArkivBrainEnabled(a.company_id))
-    const companies = [...new Set(agreements.map((a) => a.company_id))].slice(0, MAX_COMPANIES)
+    const companies = rotatedForDay([...new Set(agreements.map((a) => a.company_id))], today)
 
-    const totals = { companies: companies.length, checked: 0, matched: 0, missed: 0, rederived: 0, failed: 0 }
+    const totals = { companies: companies.length, checked: 0, matched: 0, missed: 0, rederived: 0, failed: 0, skipped: 0 }
     const failedCompanies = new Set<string>()
+    const observed = new Set<string>()
     const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err))
     for (const companyId of companies) {
+      if (outOfTime()) {
+        totals.skipped++
+        continue
+      }
+      observed.add(companyId)
       try {
         const summary = await observeObligations(supabase, companyId, today)
         totals.checked += summary.checked
@@ -87,12 +113,16 @@ export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
       if (await enqueueDocumentJob(supabase, agreement.company_id, agreement.source_document_id, 'derive')) totals.rederived++
     }
     // Bolaget: only when the rollout names a company, so the brain's pass runs exactly as before otherwise.
-    const manual = commitmentsRolloutConfigured() ? await refreshManualCompanies(supabase, today, new Set(companies), ctx.log, failedCompanies) : null
+    const manual = commitmentsRolloutConfigured() ? await refreshManualCompanies(supabase, today, observed, ctx.log, failedCompanies, outOfTime) : null
     // Company facts for every company in the rollout: a listed rollout names them; `*` waits for the brain to open to everyone.
     const rollout = arkivBrainRollout()
-    const factsFor = rollout === 'all' ? [] : rollout.slice(0, MAX_COMPANIES)
-    const facts = { companies: factsFor.length, recorded: 0, retired: 0, failed: 0 }
+    const factsFor = rollout === 'all' ? [] : rotatedForDay(rollout, today)
+    const facts = { companies: factsFor.length, recorded: 0, retired: 0, failed: 0, skipped: 0 }
     for (const companyId of factsFor) {
+      if (outOfTime()) {
+        facts.skipped++
+        continue
+      }
       try {
         const out = await deriveCompanyFacts(supabase, companyId, today, (account) => getBASReference(account)?.account_name ?? null)
         facts.recorded += out.recorded
@@ -104,6 +134,11 @@ export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
       }
     }
     ctx.log.info('arkiv derive', { ...totals, facts, ...(manual ? { manual } : {}) })
+    const skipped = totals.skipped + facts.skipped + (manual?.skipped ?? 0)
+    if (skipped > 0) {
+      // The next day's run starts elsewhere in the list (rotatedForDay).
+      ctx.log.warn('arkiv derive ran out of time; companies left for the next run', { observation: totals.skipped, manual: manual?.skipped ?? 0, facts: facts.skipped })
+    }
     if (failedCompanies.size > 0) {
       // One error per run: each failure is a warning above with its reason.
       ctx.log.error('arkiv derive failed for some companies', {
@@ -113,7 +148,7 @@ export const GET = withCronContext('arkiv.derive', async (_request, ctx) => {
         companies: [...failedCompanies].slice(0, 20),
       })
     }
-    const allFailed = companies.length > 0 && totals.failed === companies.length
+    const allFailed = observed.size > 0 && totals.failed === observed.size
     return NextResponse.json({ ok: !allFailed, ...totals, facts, ...(manual ? { manual } : {}) }, { status: allFailed ? 500 : 200 })
   } catch (err) {
     ctx.log.error('arkiv derive failed', { reason: err instanceof Error ? err.message : String(err) })
@@ -134,8 +169,9 @@ async function refreshManualCompanies(
   observedByBrain: Set<string>,
   log: Logger,
   failedCompanies: Set<string>,
-): Promise<{ companies: number; refreshed: number; checked: number; matched: number; missed: number; failed: number }> {
-  const out = { companies: 0, refreshed: 0, checked: 0, matched: 0, missed: 0, failed: 0 }
+  outOfTime: () => boolean,
+): Promise<{ companies: number; refreshed: number; checked: number; matched: number; missed: number; failed: number; skipped: number }> {
+  const out = { companies: 0, refreshed: 0, checked: 0, matched: 0, missed: 0, failed: 0, skipped: 0 }
   let rows: ManualAgreementCompanyRow[]
   try {
     rows = await fetchAllRows<ManualAgreementCompanyRow>((range) =>
@@ -151,9 +187,13 @@ async function refreshManualCompanies(
     log.warn('manual agreements not read', { reason: err instanceof Error ? err.message : String(err) })
     return out
   }
-  const companies = [...new Set(rows.map((r) => r.company_id))].filter((id) => commitmentsEnabledFor(id)).slice(0, MAX_COMPANIES)
+  const companies = rotatedForDay([...new Set(rows.map((r) => r.company_id))].filter((id) => commitmentsEnabledFor(id)), today)
   out.companies = companies.length
   for (const companyId of companies) {
+    if (outOfTime()) {
+      out.skipped++
+      continue
+    }
     try {
       const { agreementIds, refreshed } = await refreshManualAgreements(supabase, companyId, today)
       out.refreshed += refreshed

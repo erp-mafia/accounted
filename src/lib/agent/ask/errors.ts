@@ -1,4 +1,5 @@
 import type { Locale } from '@/i18n/config'
+import { classifyExtractionError } from '@/lib/documents/inbox-extraction/extraction-failure'
 
 /**
  * Typed failure for "the model returned no visible text", even after the tool
@@ -66,15 +67,18 @@ export function providerUnavailableMessage(locale?: Locale): string {
 /**
  * True when the model provider, not our code, failed the call: a 5xx (Bedrock
  * "503 unable to process your request", Anthropic 529 overloaded), a 429
- * throttle, or no connection at all. The SDK clients already retried these
+ * throttle, no connection at all, or the same outage inside a stream that
+ * already answered 200. That last one has no status: Bedrock sends an
+ * exception event (serviceUnavailableException, "Bedrock is unable to
+ * process your request.") and the SDK throws it as a bare error with the
+ * event on its cause. The SDK clients already retried what they could
  * (maxRetries 2), so what reaches the route is an outage the user can only
- * wait out. Duck-typed on the status so it covers the Bedrock and direct
- * Anthropic clients (`status`) and the Vercel AI SDK (`statusCode`) alike.
+ * wait out.
+ *
+ * The rule is the one every document reading already uses
+ * (classifyExtractionError): one reading of a failed AI call, so the
+ * assistants and the readers never disagree about who caused it.
  */
 export function isAiProviderUnavailable(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false
-  const e = err as { status?: unknown; statusCode?: unknown; name?: unknown }
-  const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : null
-  if (status !== null) return status === 429 || status >= 500
-  return e.name === 'APIConnectionError' || e.name === 'APIConnectionTimeoutError'
+  return classifyExtractionError(err) === 'provider_unavailable'
 }

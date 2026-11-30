@@ -210,13 +210,13 @@ describe('Pending operations widget', () => {
       const html = findUiWidget('ui://pending-operations/app.html')!.html
       expect(html).toContain('canApprove = sc.can_approve !== false')
       expect(html).toContain(`if (!canApprove) return '<span class="status-note">I Accounted</span>'`)
-      expect(html).toContain('Att g\\u00f6ra \\u203a Agentf\\u00f6rslag')
+      expect(html).toContain('Att g\\u00f6ra \\u203a Att godk\\u00e4nna')
     })
 
-    it('the instructions send the user to Att göra › Rutin instead of promising chat approval', async () => {
+    it('the instructions send the user to Att göra › Att godkänna instead of promising chat approval', async () => {
       const text = await instructions()
       expect(text).toContain('APPROVAL ON THIS CONNECTION')
-      expect(text).toContain('Att göra › Rutin')
+      expect(text).toContain('Att göra › Att godkänna')
       expect(text).toContain('connect again with Godkänn ticked')
       expect(text).not.toContain('APPROVAL IS A FIRST-CLASS AGENT ACTION')
       expect(text).not.toContain('approves/rejects with a click')

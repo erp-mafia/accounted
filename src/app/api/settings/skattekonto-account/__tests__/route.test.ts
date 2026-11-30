@@ -16,10 +16,12 @@ vi.mock('@/lib/company/context', () => ({
 
 const getStateMock = vi.fn()
 const setAccountMock = vi.fn()
+const setInBooksMock = vi.fn()
 const transferMock = vi.fn()
 vi.mock('@/lib/skatteverket/skattekonto-account-service', () => ({
   getSkattekontoAccountState: (...args: unknown[]) => getStateMock(...args),
   setSkattekontoAccount: (...args: unknown[]) => setAccountMock(...args),
+  setSkattekontoInBooks: (...args: unknown[]) => setInBooksMock(...args),
   createSkattekontoTransferDraft: (...args: unknown[]) => transferMock(...args),
 }))
 
@@ -123,6 +125,46 @@ describe('PUT /api/settings/skattekonto-account', () => {
     expect(res.status).toBe(400)
     const json = await res.json()
     expect(json.error.code).toBe('SKATTEKONTO_ACCOUNT_NOT_ALLOWED')
+  })
+})
+
+describe('PUT /api/settings/skattekonto-account { in_books }', () => {
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await PUT(request('PUT', { in_books: false }), params)).status).toBe(401)
+    expect(setInBooksMock).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 for a body that changes both at once, or no boolean', async () => {
+    enqueue({ data: true })
+    expect((await PUT(request('PUT', { account: '1630', in_books: false }), params)).status).toBe(400)
+    enqueue({ data: true })
+    expect((await PUT(request('PUT', { in_books: 'no' }), params)).status).toBe(400)
+    expect(setInBooksMock).not.toHaveBeenCalled()
+    expect(setAccountMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the skattekonto outside the books and answers with the new state', async () => {
+    enqueue({ data: true })
+    const state = { ...STATE, in_books: false, may_stay_outside_books: true }
+    setInBooksMock.mockResolvedValue({ ok: true, data: { state, previous_in_books: true } })
+    const res = await PUT(request('PUT', { in_books: false }), params)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ data: { state, previous_in_books: true } })
+    expect(setInBooksMock).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1' }), false)
+    expect(setAccountMock).not.toHaveBeenCalled()
+  })
+
+  it("maps the service's refusal for an aktiebolag to 400 with its code", async () => {
+    enqueue({ data: true })
+    setInBooksMock.mockResolvedValue({
+      ok: false,
+      code: 'SKATTEKONTO_IN_BOOKS_REQUIRED',
+      details: { entity_type: 'aktiebolag' },
+    })
+    const res = await PUT(request('PUT', { in_books: false }), params)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('SKATTEKONTO_IN_BOOKS_REQUIRED')
   })
 })
 

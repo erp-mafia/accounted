@@ -191,6 +191,24 @@ describe('gnubok_get_vat_report: momsredovisning entries are excluded AND named'
       .toEqual([['classic', 'net_account_shape'], ['with-cost', 'net_account_shape']])
   })
 
+  it('names a momsredovisning that nets to zero by its own shape', async () => {
+    const result = await computeVatReport(PERIOD, 'company-1', mockSupabase([
+      SALE,
+      {
+        id: 'rc', voucher_number: 50, source_type: 'import',
+        lines: [['4535', 100, 0], ['2645', 25, 0], ['2614', 0, 25], ['2440', 0, 100]],
+      },
+      {
+        id: 'zero-net', voucher_number: 51, source_type: 'import', shaped: true,
+        lines: [['2614', 25, 0], ['2645', 0, 25]],
+      },
+    ]))
+    expect(result.rutor.ruta30).toBe(25)
+    expect(result.rutor.ruta48).toBe(25)
+    expect(result.excluded_settlement_entries.entries.map((e) => [e.journal_entry_id, e.detected_by]))
+      .toEqual([['zero-net', 'moms_clearing_shape']])
+  })
+
   it('lists tagged vat_settlement entries too, marked as tagged', async () => {
     const result = await computeVatReport(PERIOD, 'company-1', mockSupabase([
       SALE,

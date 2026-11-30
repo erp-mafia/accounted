@@ -36,6 +36,7 @@ import { CreateInvoiceItemSchema, InvoiceQrModeSchema, InvoiceVatOverrideShape }
 import type { InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { buildInvoiceWriteData, type InvoiceWriteItemInput } from '@/lib/invoices/build-invoice-write'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
@@ -290,6 +291,7 @@ registerEndpoint({
     'A 409 INVOICE_UPDATE_NOT_DRAFT means the invoice has been sent / paid / credited / cancelled. The DELETE handler on this path uses its own code, INVOICE_DELETE_NOT_DRAFT.',
     'items is a FULL REPLACE (no per-line merge): send the complete new line set, minimum one item. Omitting items keeps the current lines untouched. VAT rates are re-validated against the customer type and totals are recomputed server-side.',
     'items are always built against the invoice\'s EXISTING customer: customer_id cannot change on PATCH.',
+    'ROT/RUT lines (sent in items, or the draft\'s own lines rebuilt by a vat_treatment change) keep the personnummer stored on the draft. A draft without one takes the personnummer on the customer card when the customer is an individual and the card holds a valid one, as on POST /invoices; otherwise the update returns 400 INVOICE_CREATE_ROT_RUT_VALIDATION.',
     'vat_treatment and delivery_country are a pair: sending either replaces both (null clears), omitting both keeps the draft\'s. Changing them re-decides the VAT of the lines even without items: the current lines are rebuilt, so a draft whose lines carry 25 % cannot become an export of goods until its lines are 0 % (send items with vat_rate 0 or omitted). A draft that states its own treatment keeps it across edits that do not mention it, and falls back to the customer\'s treatment (the statement cleared) if a later customer change no longer supports it.',
     'default_dimensions replaces the entire bag (no per-key merge): read the current value first if you want to add a tag. Send {} to clear all tags. Codes are validated against the dimension registry at :send, not at PATCH time.',
     'When items are replaced, the VAT treatment is decided again from the customer\'s current row (customer_type, vat_number validation, country), so it can differ from the draft\'s stored one: an eu_business whose country is SE gets Swedish VAT, never reverse charge. The 200 may carry meta.warnings about the treatment (same codes as POST /invoices: EU_BUSINESS_VAT_NUMBER_NOT_VALIDATED, EU_BUSINESS_VAT_NUMBER_MISSING, EU_BUSINESS_COUNTRY_IS_SE, SWEDISH_VAT_TO_REVERSE_CHARGE_CUSTOMER, SWEDISH_VAT_TO_EXPORT_CUSTOMER). The update succeeded; the warning says why the rates are what they are.',
@@ -481,13 +483,14 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         delivery_country: string | null
       }
 
-      // Narrow projection keeps customer PII out of this path. Every column
-      // the builder reads is a required key of its customer type, so dropping
+      // Narrow projection: only what the builder reads. personal_number is the
+      // ROT/RUT fallback to the customer card and stays on the server, as on
+      // POST /invoices. Every column the builder reads is a required key of its customer type, so dropping
       // one from this string no longer compiles: see POST /invoices for how
       // `country` went missing (#2783).
       const { data: customer, error: customerErr } = await ctx.supabase
         .from('customers')
-        .select('id, customer_type, vat_number, vat_number_validated, country')
+        .select('id, customer_type, vat_number, vat_number_validated, country, personal_number')
         .eq('company_id', ctx.companyId!)
         .eq('id', cur.customer_id as string)
         .maybeSingle()
@@ -509,9 +512,9 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       const build = await buildInvoiceWriteData({
         supabase: ctx.supabase,
         companyId: ctx.companyId!,
-        // personal_number withheld on purpose, as on POST /invoices: explicit
-        // null, so the ROT/RUT customer-card fallback is visibly off here.
-        customer: { ...customer, personal_number: null },
+        // A draft with deduction lines and no stored personnummer takes the
+        // one on an individual's customer card, as on POST /invoices.
+        customer,
         documentType: ((cur.document_type as string) || 'invoice') as InvoiceDocumentType,
         input: {
           customer_id: cur.customer_id as string,
@@ -576,6 +579,16 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         return v1ErrorResponseFromCode(build.code, ctx.log, {
           requestId: ctx.requestId,
           details,
+        })
+      }
+      // The claim took the card's personnummer: logged as the app logs a
+      // reveal of one, as on POST /invoices.
+      if (build.personnummerFromCustomerCard) {
+        logCustomerPersonalNumberReveal(ctx.log, {
+          purpose: 'v1_api_rot_rut_fallback',
+          customerId: customer.id,
+          userId: ctx.userId,
+          companyId: ctx.companyId!,
         })
       }
 

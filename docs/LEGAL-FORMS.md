@@ -35,6 +35,8 @@ export interface LegalFormProfile {
     templateColumn: 'base' | 'ab'
     /** Skattekonto ledger accounts, default first: 1630 for every form, 2012 also for EF. */
     skattekontoAccounts: readonly string[]
+    /** The skattekonto may stay outside the books (EF: it is the owner's own); absent means no. */
+    skattekontoMayStayOutsideBooks?: boolean
   }
   equity: {
     /** Account the year's result closes to, and the carry at next year start. */

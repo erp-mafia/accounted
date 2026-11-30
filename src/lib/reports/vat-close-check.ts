@@ -15,7 +15,7 @@
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { type EntryLinesQuery, fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
+import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { fiscalYearLockedToCalendar, isEntityType } from '@/lib/company/entity-type'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -24,7 +24,7 @@ import { DEFAULT_SETTLEMENT_ACCOUNT, resolveCashAccountScope } from '@/lib/recon
 import { MISSING_UNDERLAG_ERRANDS } from '@/lib/composition/missing-underlag-errands'
 import type { VerifikatErrandRow } from '@/lib/reports/missing-underlag-errands'
 import { findRcBasisGaps, type RcBasisGap } from '@/lib/reports/rc-basis-gaps'
-import { computeVatDeclaration, type MomsredovisningDetection, rcInputTotalsFromDeclaration, VAT_SETTLEMENT_NET_ACCOUNTS, type VatPeriodSource, type VatSettlementShapedEntry } from '@/lib/reports/vat-declaration'
+import { computeVatDeclaration, isMomsAccount, type MomsredovisningDetection, rcInputTotalsFromDeclaration, VAT_SETTLEMENT_NET_ACCOUNTS, type VatPeriodSource, type VatSettlementShapedEntry } from '@/lib/reports/vat-declaration'
 import { revenueAccountWithoutRutaFinding, vatAccountWithoutRutaFinding, runVatDeclarationChecks, selfAssessedVatWithoutAnyInputVat, type VatCheckReviewMark, type VatDeclarationCheck, type VatDeclarationCheckStatus } from '@/lib/reports/vat-declaration-checks'
 import { listVatCheckReviews } from '@/lib/vat/check-review-store'
 import { fetchKontantmetodCutoffVatFacts } from '@/lib/vat/kontantmetod-cutoff-vat-facts'
@@ -33,7 +33,7 @@ import { isFilingBlocked, type RcBasisGapScan, withRcBasisGapFindings } from '@/
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
 import { findUnattributedEuSales, type PsWarning } from '@/lib/reports/periodisk-sammanstallning'
 import { euTradeInRutor, formatEuTradeBoxes, helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
-import { roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { computeSettlementAccountDrift, type SettlementAccountAging, type SettlementAccountDrift } from '@/lib/reports/vat-settlement-account-drift'
 import { buildRangeDataStatus, type ReportDataStatusResult } from '@/lib/reports/data-status'
@@ -126,7 +126,8 @@ interface VatExcludedSettlementEntry {
    * `tagged`: source_type vat_settlement. `net_account_shape`: a declaration
    * account and a 2650/1650 line, not a sale or a purchase with a same-side
    * 2650/1650 line. `tax_account_shape`: only 26xx, the
-   * skattekonto 1630 and 3740. The shapes are decided in SQL
+   * skattekonto 1630 and 3740. `moms_clearing_shape`: only 26xx and 3740,
+   * output VAT cleared against input VAT. The shapes are decided in SQL
    * (get_vat_declaration_totals); see listExcludedSettlementEntries.
    */
   detected_by: MomsredovisningDetection
@@ -136,7 +137,8 @@ const EXCLUDED_SETTLEMENT_ENTRIES_CAP = 20
 
 const EXCLUDED_SETTLEMENT_ENTRIES_NOTE =
   'Dessa verifikat är klassade som momsredovisning (taggade vat_settlement, eller igenkända på formen: ' +
-  'ett momskonto mot 2650/1650, eller enbart 26xx mot skattekontot 1630) och ingår därför inte i rutorna. ' +
+  'ett momskonto mot 2650/1650, enbart 26xx mot skattekontot 1630, eller enbart 26xx där utgående moms ' +
+  'nollställs mot ingående) och ingår därför inte i rutorna. ' +
   'Skiljer sig en ruta från huvudboken är det här förklaringen finns.'
 
 /**
@@ -145,9 +147,11 @@ const EXCLUDED_SETTLEMENT_ENTRIES_NOTE =
  * what explains the gap (#2805). The RPC decides; this only labels:
  *
  *   - the shape-detected entries are the RPC's own settlement_shaped_entries.
- *     Its two shapes are disjoint on a 2650/1650 line (the net-account shape
- *     requires one, the skattekonto shape forbids one), so that line alone
- *     tells which shape matched, with no second copy of the predicate;
+ *     Its shapes are disjoint on their lines (the net-account shape requires
+ *     a 2650/1650 line and the others forbid one; the skattekonto shape
+ *     requires a line outside 26xx and 3740 and the clearing shape forbids
+ *     one), so those lines alone tell which shape matched, with no second
+ *     copy of the predicate;
  *   - the tagged entries (source_type vat_settlement) are filtered inside the
  *     RPC without being listed, so they are read here by their tag.
  *
@@ -160,7 +164,7 @@ async function listExcludedSettlementEntries(
   end: string,
   shapedEntries: VatSettlementShapedEntry[],
 ): Promise<VatExcludedSettlementEntry[]> {
-  const [tagged, netLines] = await Promise.all([
+  const [tagged, shapeLines] = await Promise.all([
     fetchAllRows<{
       id: string
       entry_date: string
@@ -179,14 +183,21 @@ async function listExcludedSettlementEntries(
         .order('id', { ascending: true })
         .range(from, to),
     ),
-    fetchLinesByEntryIds<{ id: string; journal_entry_id: string }>(
+    fetchLinesByEntryIds<{ id: string; journal_entry_id: string; account_number: string }>(
       supabase,
       shapedEntries.map((e) => e.id),
-      'id, journal_entry_id',
-      (q: EntryLinesQuery) => q.in('account_number', VAT_SETTLEMENT_NET_ACCOUNTS),
+      'id, journal_entry_id, account_number',
     ),
   ])
-  const hasNetAccountLine = new Set(netLines.map((l) => l.journal_entry_id))
+  const netAccounts = new Set(VAT_SETTLEMENT_NET_ACCOUNTS)
+  const hasNetAccountLine = new Set(
+    shapeLines.filter((l) => netAccounts.has(l.account_number)).map((l) => l.journal_entry_id),
+  )
+  const hasNonMomsLine = new Set(
+    shapeLines
+      .filter((l) => !isMomsAccount(l.account_number) && l.account_number !== ORE_ROUNDING_ACCOUNT)
+      .map((l) => l.journal_entry_id),
+  )
 
   const entries: VatExcludedSettlementEntry[] = [
     ...tagged.map((e) => ({
@@ -203,7 +214,9 @@ async function listExcludedSettlementEntries(
       source_type: e.source_type,
       detected_by: hasNetAccountLine.has(e.id)
         ? ('net_account_shape' as const)
-        : ('tax_account_shape' as const),
+        : hasNonMomsLine.has(e.id)
+          ? ('tax_account_shape' as const)
+          : ('moms_clearing_shape' as const),
     })),
   ]
   return entries.sort((a, b) =>

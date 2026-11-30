@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Invoices: ROT/RUT with the personnummer on the customer card (2026-11)
+
+- **New: \`deduction_personnummer\` may be left out when the customer card has one** (2026-11-30). \`POST /invoices\`, each invoice of \`POST /invoices/bulk-create\` and \`PATCH /invoices/{id}\` with ROT, RUT or grön teknik lines take the personnummer on the customer card when the request has none and the customer is an individual whose card holds a valid one, as the app and the MCP tools already did. A personnummer you send still wins, and on \`PATCH\` the one stored on the draft is kept. The response shows its last four digits in \`deduction_personnummer_last4\`, as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). Without a valid one on an individual's card, the answer is \`400 INVOICE_CREATE_ROT_RUT_VALIDATION\` as before. Additive; the API version date is unchanged.
+
 ### Supplier invoices: a new due date and the bank payment that keeps its day (2026-11)
 
 - **New: \`PATCH /supplier-invoices/{id}\` warns when a new \`due_date\` leaves an open bank payment on another day** (2026-11-30). A payment made through Betala via banken keeps the \`requested_execution_date\` it was made with: a changed due date never moves it, and moving it is a cancel and a new payment. When an open order of the invoice that has not executed has a payment day other than the new due date, \`meta.warnings\` carries \`SI_PAYMENT_DAY_NOT_MOVED\` with \`payment_order_id\` and \`requested_execution_date\`, on the dry run too (cancel with \`POST /payment-orders/{id}/cancel\` and make a new payment to pay on the new date), or \`SI_BANK_PAYMENT_CHECK_FAILED\` when the orders could not be read. The due date changes either way. The MCP tool \`gnubok_update_supplier_invoice\` puts the same warning in the staged preview and beside the approved write.

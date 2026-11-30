@@ -49,6 +49,7 @@ import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import type { InvoiceVatWarning } from '@/lib/invoices/vat-rules'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
@@ -243,7 +244,7 @@ async function createOneInvoice(
   // required key, so a column dropped from this literal no longer compiles.
   const { data: customer } = await supabase
     .from('customers')
-    .select('id, customer_type, vat_number, vat_number_validated, country, invoice_reference, invoice_marking')
+    .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, invoice_reference, invoice_marking')
     .eq('company_id', companyId)
     .eq('id', input.customer_id)
     .maybeSingle()
@@ -264,9 +265,9 @@ async function createOneInvoice(
   const build = await buildInvoiceWriteData({
     supabase,
     companyId,
-    // personal_number is withheld (PII), as on POST /invoices: a v1 caller
-    // sends deduction_personnummer for a ROT/RUT line.
-    customer: { ...customer, personal_number: null },
+    // Without deduction_personnummer, a ROT/RUT line takes the personnummer
+    // on an individual's customer card, as on POST /invoices.
+    customer,
     documentType,
     // Er referens and Märkning: the request's, else the customer card's
     // Fakturareferens (crm#1200) and Märkning (crm#1477), as on POST /invoices.
@@ -286,6 +287,16 @@ async function createOneInvoice(
   }
   const { invoiceFields, items: itemRows } = build
   const warningsField = build.warnings.length > 0 ? { warnings: build.warnings } : {}
+  // One reveal record per invoice that took the card's personnummer, as on
+  // POST /invoices.
+  if (build.personnummerFromCustomerCard) {
+    logCustomerPersonalNumberReveal(log, {
+      purpose: 'v1_api_rot_rut_fallback',
+      customerId: customer.id,
+      userId,
+      companyId,
+    })
+  }
 
   const payeeChoice = await resolveInvoicePayeeChoice(supabase, companyId, input.currency, input.payment_cash_account_id)
   if (!payeeChoice.ok) {
