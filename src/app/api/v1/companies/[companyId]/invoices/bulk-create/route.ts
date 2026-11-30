@@ -49,6 +49,7 @@ import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import type { InvoiceVatWarning } from '@/lib/invoices/vat-rules'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
@@ -286,6 +287,16 @@ async function createOneInvoice(
   }
   const { invoiceFields, items: itemRows } = build
   const warningsField = build.warnings.length > 0 ? { warnings: build.warnings } : {}
+  // One reveal record per invoice that took the card's personnummer, as on
+  // POST /invoices.
+  if (build.personnummerFromCustomerCard) {
+    logCustomerPersonalNumberReveal(log, {
+      purpose: 'v1_api_rot_rut_fallback',
+      customerId: customer.id,
+      userId,
+      companyId,
+    })
+  }
 
   const payeeChoice = await resolveInvoicePayeeChoice(supabase, companyId, input.currency, input.payment_cash_account_id)
   if (!payeeChoice.ok) {

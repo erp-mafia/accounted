@@ -33,6 +33,7 @@ import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
@@ -774,6 +775,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
     const { invoiceFields, items: itemRows } = build
+    // The claim took the card's personnummer: logged as the app logs a
+    // reveal of one, the dry run included (ctx.log carries the API key).
+    if (build.personnummerFromCustomerCard) {
+      logCustomerPersonalNumberReveal(ctx.log, {
+        purpose: 'v1_api_rot_rut_fallback',
+        customerId: customer.id,
+        userId: ctx.userId,
+        companyId: ctx.companyId!,
+      })
+    }
 
     const payeeChoice = await resolveInvoicePayeeChoice(
       ctx.supabase,

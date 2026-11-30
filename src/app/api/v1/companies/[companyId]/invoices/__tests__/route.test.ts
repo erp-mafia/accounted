@@ -49,13 +49,24 @@ vi.mock('@/lib/currency/riksbanken', async () => {
   }
 })
 
+// The reveal record a claim on the card's personnummer writes: a spy over
+// the real helper, so a test can see that it was written and with what.
+vi.mock('@/lib/customers/protect-personal-number', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/customers/protect-personal-number')>(
+    '@/lib/customers/protect-personal-number',
+  )
+  return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
+})
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnummer'
 import { GET as listInvoices, POST as createInvoice } from '../route'
 import { GET as getInvoice, PATCH as updateInvoice } from '../[id]/route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
+const mockRevealLog = logCustomerPersonalNumberReveal as ReturnType<typeof vi.fn>
 
 type InsertCapture = { table: string; payload: unknown }
 
@@ -1527,7 +1538,11 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     }
   }
 
-  async function createRutWithoutPersonnummer(customer: Record<string, unknown>, query = '') {
+  async function createRutWithoutPersonnummer(
+    customer: Record<string, unknown>,
+    query = '',
+    extraBody: Record<string, unknown> = {},
+  ) {
     withInvoiceWriteScope()
     const inserts: InsertCapture[] = []
     mockServiceClient.mockReturnValue(
@@ -1549,10 +1564,18 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
         currency: 'SEK',
         deduction_housing_designation: 'Almgren 1:23',
         items: [RUT_LINE],
+        ...extraBody,
       }),
       companyParams(COMPANY_ID),
     )
     return { res, invoice: inserts.find((capture) => capture.table === 'invoices')?.payload as Record<string, unknown> | undefined }
+  }
+
+  const CARD_REVEAL = {
+    purpose: 'v1_api_rot_rut_fallback',
+    customerId: CUSTOMER_ID,
+    userId: USER_ID,
+    companyId: COMPANY_ID,
   }
 
   it('takes the personnummer from an individual\'s customer card when the request has none', async () => {
@@ -1562,6 +1585,22 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(invoice!.deduction_total).toBe(1250)
     expect(invoice!.deduction_personnummer_last4).toBe('2388')
     expect(decryptPersonnummer(invoice!.deduction_personnummer_encrypted as string)).toBe(VALID_PNR)
+    // Logged once as a reveal, as the app logs one, and never with the number.
+    expect(mockRevealLog).toHaveBeenCalledTimes(1)
+    expect(mockRevealLog).toHaveBeenCalledWith(expect.anything(), CARD_REVEAL)
+    expect(JSON.stringify(mockRevealLog.mock.calls[0][1])).not.toContain(VALID_PNR.slice(2))
+  })
+
+  it('logs no reveal when the caller sends deduction_personnummer itself', async () => {
+    const { res, invoice } = await createRutWithoutPersonnummer(
+      individualWithCard(encryptPersonnummer(VALID_PNR)),
+      '',
+      { deduction_personnummer: VALID_PNR },
+    )
+
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
+    expect(invoice!.deduction_personnummer_last4).toBe('2388')
+    expect(mockRevealLog).not.toHaveBeenCalled()
   })
 
   it('previews the card\'s personnummer as its last four digits only (dry run)', async () => {
@@ -1578,6 +1617,9 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(body.data.preview.deduction_personnummer_last4).toBe('2388')
     expect(body.data.preview.deduction_personnummer_encrypted).toBeUndefined()
     expect(invoice).toBeUndefined()
+    // The dry run decrypts the card's number too: logged the same way.
+    expect(mockRevealLog).toHaveBeenCalledTimes(1)
+    expect(mockRevealLog).toHaveBeenCalledWith(expect.anything(), CARD_REVEAL)
   })
 
   it('still asks for a personnummer when the card has none (400 INVOICE_CREATE_ROT_RUT_VALIDATION)', async () => {
@@ -1586,6 +1628,7 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
     expect(invoice).toBeUndefined()
+    expect(mockRevealLog).not.toHaveBeenCalled()
   })
 
   it('never claims on a personnummer stored on a business customer', async () => {
@@ -1597,6 +1640,7 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
     expect(invoice).toBeUndefined()
+    expect(mockRevealLog).not.toHaveBeenCalled()
   })
 
   it('persists article_id + revenue_account on line items (validated against the chart)', async () => {

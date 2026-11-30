@@ -36,6 +36,7 @@ import { CreateInvoiceItemSchema, InvoiceQrModeSchema, InvoiceVatOverrideShape }
 import type { InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { buildInvoiceWriteData, type InvoiceWriteItemInput } from '@/lib/invoices/build-invoice-write'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
@@ -578,6 +579,16 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         return v1ErrorResponseFromCode(build.code, ctx.log, {
           requestId: ctx.requestId,
           details,
+        })
+      }
+      // The claim took the card's personnummer: logged as the app logs a
+      // reveal of one, as on POST /invoices.
+      if (build.personnummerFromCustomerCard) {
+        logCustomerPersonalNumberReveal(ctx.log, {
+          purpose: 'v1_api_rot_rut_fallback',
+          customerId: customer.id,
+          userId: ctx.userId,
+          companyId: ctx.companyId!,
         })
       }
 

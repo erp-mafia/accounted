@@ -29,13 +29,24 @@ vi.mock('@supabase/supabase-js', async () => {
   return { ...actual, createClient: vi.fn().mockReturnValue({}) }
 })
 
+// The reveal record a claim on the card's personnummer writes: a spy over
+// the real helper.
+vi.mock('@/lib/customers/protect-personal-number', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/customers/protect-personal-number')>(
+    '@/lib/customers/protect-personal-number',
+  )
+  return { ...actual, logCustomerPersonalNumberReveal: vi.fn() }
+})
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import { eventBus } from '@/lib/events'
 import { DELETE as deleteInvoice, GET as getInvoice, PATCH as patchInvoice } from '../route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
+const mockRevealLog = logCustomerPersonalNumberReveal as ReturnType<typeof vi.fn>
 
 type MockResult = { data?: unknown; error?: unknown }
 type Capture = { table: string; op: 'update' | 'insert' | 'delete'; payload: unknown }
@@ -714,9 +725,17 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id: ROT/RUT personnummer 
     expect(body.data.preview.deduction_total).toBe(1250)
     expect(body.data.preview.deduction_personnummer_last4).toBe('2388')
     expect(body.data.preview).not.toHaveProperty('deduction_personnummer_encrypted')
+    // Logged once as a reveal, as the app logs one.
+    expect(mockRevealLog).toHaveBeenCalledTimes(1)
+    expect(mockRevealLog).toHaveBeenCalledWith(expect.anything(), {
+      purpose: 'v1_api_rot_rut_fallback',
+      customerId: CUSTOMER_ID,
+      userId: USER_ID,
+      companyId: COMPANY_ID,
+    })
   })
 
-  it('keeps the personnummer stored on the draft over the card\'s', async () => {
+  it('keeps the personnummer stored on the draft over the card\'s, and logs no reveal', async () => {
     const res = await previewRutLines(encryptPersonnummer(CARD_PNR), {
       ...INTERNAL_COLUMNS,
       deduction_personnummer_encrypted: encryptPersonnummer('199001012385'),
@@ -725,6 +744,7 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id: ROT/RUT personnummer 
 
     expect(res.status).toBe(200)
     expect((await res.json()).data.preview.deduction_personnummer_last4).toBe('2385')
+    expect(mockRevealLog).not.toHaveBeenCalled()
   })
 
   it('still asks for a personnummer when neither the draft nor the card has one', async () => {
@@ -732,6 +752,7 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id: ROT/RUT personnummer 
 
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+    expect(mockRevealLog).not.toHaveBeenCalled()
   })
 })
 
