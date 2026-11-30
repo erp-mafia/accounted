@@ -4,7 +4,8 @@
  *
  *   createDividend   records the decision (ABL 18 kap.) and splits it over
  *                    the holders on the decisive day; checks it against
- *                    fritt eget kapital (17:3) and warns.
+ *                    fritt eget kapital (17:3) and warns; refuses an
+ *                    årsstämma dividend above the board's proposal (18:1).
  *   bookDividend     books the decision (D 2098 or 2091 / K 2898) on the
  *                    decision day and freezes the split; refuses a dividend
  *                    above the fritt eget kapital, or with no balance sheet
@@ -267,6 +268,51 @@ function previewHolders(rows: readonly DistributionRecord[], parties: Map<string
   })
 }
 
+/**
+ * ABL 18:1 second paragraph: the stämma may decide a larger dividend than
+ * the board proposed or approved only under a duty in the bolagsordning or
+ * on a minority's demand (18:11). The bound read here is the board's
+ * proposal recorded with the årsredovisning of the year the årsstämma
+ * adopts (arsredovisning_narratives.proposed_dividend of the year the
+ * decision rests on), for every dividend that årsstämma decides together.
+ * No proposal recorded, no check; 0 counts as none, since the årsredovisning
+ * saves 0 for a field left empty. Answers the refusal, or null.
+ */
+async function aboveBoardProposal(
+  ctx: OperationContext,
+  dividend: { id: string | null; decided_on: string; decided_by: DividendDecidedBy; total: number },
+  check: FreeEquityCheck,
+): Promise<Extract<OperationOutcome<never>, { ok: false }> | null> {
+  if (dividend.decided_by !== 'arsstamma' || !check.fiscal_period_id) return null
+  const { data, error } = await ctx.supabase
+    .from('arsredovisning_narratives')
+    .select('proposed_dividend')
+    .eq('company_id', ctx.companyId)
+    .eq('fiscal_period_id', check.fiscal_period_id)
+    .maybeSingle()
+  if (error) throw new Error(`arsredovisning_narratives read failed: ${error.message}`)
+  const proposed = roundOre(Number((data as { proposed_dividend: number | string | null } | null)?.proposed_dividend ?? 0))
+  if (!(proposed > 0)) return null
+  const same = await ctx.supabase
+    .from('dividends')
+    .select('id, total_amount, status')
+    .eq('company_id', ctx.companyId)
+    .eq('decided_by', 'arsstamma')
+    .eq('decided_on', dividend.decided_on)
+  if (same.error) throw new Error(`dividends read failed: ${same.error.message}`)
+  const others = ((same.data ?? []) as Array<{ id: string; total_amount: number | string; status: string }>)
+    .filter((d) => d.status !== 'cancelled' && d.id !== dividend.id)
+    .map((d) => Number(d.total_amount))
+  const decided = sumOre([dividend.total, ...others])
+  if (decided <= proposed) return null
+  return {
+    ok: false,
+    code: 'DIVIDEND_ABOVE_BOARD_PROPOSAL',
+    details: { proposed_dividend: proposed, decided_total: decided, fiscal_period_id: check.fiscal_period_id },
+    messageSv: `Årsstämman beslutade ${decided} kr i utdelning, mer än styrelsens förslag i årsredovisningen (${proposed} kr). Stämman får besluta om mer än styrelsen föreslagit eller godkänt bara om bolagsordningen kräver det eller en minoritet begärt det (18 kap. 1 och 11 §§ ABL). Har styrelsen godkänt det högre beloppet, ändra förslaget i årsredovisningen först.`,
+  }
+}
+
 function equitySummary(check: FreeEquityCheck) {
   return {
     basis: check.basis,
@@ -376,6 +422,8 @@ export async function createDividend(ctx: OperationContext, input: DividendInput
   if (split.rows.length === 0 || split.total <= 0) return { ok: false, code: 'DIVIDEND_NO_HOLDERS' }
 
   const check = await checkFreeEquity(ctx.supabase, ctx.companyId, input.decided_on, split.total)
+  const aboveProposal = await aboveBoardProposal(ctx, { id: null, decided_on: input.decided_on, decided_by: input.decided_by, total: split.total }, check)
+  if (aboveProposal) return aboveProposal
   const warnings = [
     ...split.warnings,
     ...equityWarnings(check, input.prudence_confirmed === true, false),
@@ -522,6 +570,8 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
 
   const check = await checkFreeEquity(ctx.supabase, ctx.companyId, dividend.decided_on, total, dividend.id)
   if (check.basis === 'unavailable') return { ok: false, code: 'CAPITAL_EQUITY_UNCHECKED', details: { balance_date: check.balance_date } }
+  const aboveProposal = await aboveBoardProposal(ctx, { id: dividend.id, decided_on: dividend.decided_on, decided_by: dividend.decided_by, total }, check)
+  if (aboveProposal) return aboveProposal
   if (check.exceeds) {
     return {
       ok: false,

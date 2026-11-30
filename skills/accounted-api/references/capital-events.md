@@ -263,6 +263,7 @@ Records the decision (amount per share or a total, betalningsdag, which day deci
 **Pitfalls:**
 - DIVIDEND_NO_HOLDERS: the aktiebok has no holders on the decisive day; register the shares first.
 - A warning DIVIDEND_EXCEEDS_FREE_EQUITY means booking will be refused (ABL 17:3).
+- DIVIDEND_ABOVE_BOARD_PROPOSAL: an årsstämma dividend above the board's proposal recorded in the årsredovisning (ABL 18:1).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

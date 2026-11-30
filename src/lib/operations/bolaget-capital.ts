@@ -276,6 +276,7 @@ export const dividendsCreate = defineOperation({
     pitfalls: [
       'DIVIDEND_NO_HOLDERS: the aktiebok has no holders on the decisive day; register the shares first.',
       'A warning DIVIDEND_EXCEEDS_FREE_EQUITY means booking will be refused (ABL 17:3).',
+      'DIVIDEND_ABOVE_BOARD_PROPOSAL: an årsstämma dividend above the board\'s proposal recorded in the årsredovisning (ABL 18:1).',
     ],
     example: {
       request: { decided_on: '2026-05-01', decided_by: 'arsstamma', amount_per_share: 100, payment_date: '2026-05-15', prudence_confirmed: true },
@@ -284,7 +285,7 @@ export const dividendsCreate = defineOperation({
   },
   input: DividendIn,
   output: DividendCreatedOut,
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NO_HOLDERS', 'BOLAGET_DATES_INVALID', 'SHARE_REGISTER_AVSTAMNINGSBOLAG', 'VALIDATION_ERROR'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NO_HOLDERS', 'DIVIDEND_ABOVE_BOARD_PROPOSAL', 'BOLAGET_DATES_INVALID', 'SHARE_REGISTER_AVSTAMNINGSBOLAG', 'VALIDATION_ERROR'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends' },
   mcp: {
     name: 'gnubok_create_dividend',
@@ -329,7 +330,7 @@ export const dividendsBook = defineOperation({
     source_account: z.enum(DIVIDEND_SOURCE_ACCOUNTS),
     total_amount: z.number(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_FOREIGN_HOLDER', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_ABOVE_BOARD_PROPOSAL', 'DIVIDEND_FOREIGN_HOLDER', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/book', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_book_dividend',

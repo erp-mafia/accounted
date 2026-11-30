@@ -290,6 +290,41 @@ describe('bookDividend', () => {
   })
 })
 
+describe('the board\'s proposal in the årsredovisning (ABL 18:1 second paragraph)', () => {
+  const input = { decided_on: '2026-05-01', decided_by: 'arsstamma' as const, amount_per_share: 100, payment_date: '2026-05-15', prudence_confirmed: true }
+  beforeEach(() => {
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'eq' && c.args[0] === 'decided_by') ? { data: [] } : { data: { id: DIVIDEND } }))
+  })
+
+  it('refuses an årsstämma dividend above the proposal of the year it rests on, and records nothing', async () => {
+    mock.setTable('arsredovisning_narratives', { data: { proposed_dividend: '80000.00' } })
+    const outcome = await createDividend(ctx, input, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_ABOVE_BOARD_PROPOSAL', details: { proposed_dividend: 80_000, decided_total: 100_000, fiscal_period_id: 'fp-2025' } })
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
+  })
+
+  it('counts the other dividends of the same årsstämma, and refuses at booking too', async () => {
+    mock.setTable('arsredovisning_narratives', { data: { proposed_dividend: 150_000 } })
+    mock.setTable('dividends', (chain) =>
+      chain.some((c) => c.method === 'eq' && c.args[0] === 'decided_by')
+        ? { data: [{ id: 'd-other', total_amount: '60000.00', status: 'booked' }, { id: 'd-gone', total_amount: '90000.00', status: 'cancelled' }, { id: DIVIDEND, total_amount: '100000.00', status: 'decided' }] }
+        : chain.some((c) => c.method === 'update') ? { data: [{ id: DIVIDEND }] } : { data: decidedRow() },
+    )
+    mock.setTable('dividend_distributions', { data: [] })
+    expect(await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ABOVE_BOARD_PROPOSAL', details: { decided_total: 160_000 } })
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('checks nothing with no proposal recorded (0 is what an empty field saves), or for an extra stämma', async () => {
+    mock.setTable('arsredovisning_narratives', { data: { proposed_dividend: 0 } })
+    expect((await createDividend(ctx, input, { dryRun: true })).ok).toBe(true)
+    mock.setTable('arsredovisning_narratives', { data: { proposed_dividend: 1 } })
+    expect((await createDividend(ctx, { ...input, decided_by: 'extra_stamma' }, { dryRun: true })).ok).toBe(true)
+    mock.setTable('arsredovisning_narratives', { data: { proposed_dividend: 100_000 } })
+    expect((await createDividend(ctx, input, { dryRun: true })).ok).toBe(true)
+  })
+})
+
 describe('a holder resident abroad (kupongskatt is not handled)', () => {
   beforeEach(() => {
     vi.mocked(loadShareRegisterData).mockResolvedValue(register([[ANNA, 600], [JOHN, 400]]) as never)

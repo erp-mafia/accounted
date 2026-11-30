@@ -13783,6 +13783,12 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The dividend has the wrong status for this step: a decision is booked once, paid after it is booked and cancelled once.',
     thrown_message_sv: true,
   },
+  DIVIDEND_ABOVE_BOARD_PROPOSAL: {
+    httpStatus: 409,
+    message_sv: 'Årsstämman beslutade en större utdelning än styrelsens förslag i årsredovisningen. Stämman får besluta om mer än styrelsen föreslagit eller godkänt bara om bolagsordningen kräver det eller en minoritet begärt det (18 kap. 1 och 11 §§ ABL).',
+    message_en: 'The annual general meeting decided a larger dividend than the board proposed in the annual report. The meeting may decide more than the board proposed or approved only under a duty in the articles or on a minority demand (ABL 18:1 and 18:11).',
+    thrown_message_sv: true,
+  },
   DIVIDEND_FOREIGN_HOLDER: {
     httpStatus: 409,
     message_sv: 'Utdelningen går till en aktieägare med hemvist utomlands och ska beskattas med kupongskatt, 30 procent som bolaget håller inne vid utbetalningen (kupongskattelagen 5 och 14 §§). Accounted hanterar inte kupongskatt ännu, så utdelningen kan inte bokföras här.',
