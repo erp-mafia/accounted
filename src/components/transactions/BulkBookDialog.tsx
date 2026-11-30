@@ -2,7 +2,7 @@
 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useEffect, useMemo, useState } from 'react'
-import { useBookingTemplates, useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
+import { useAccounts, useBookingTemplates, useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
 import { useTranslations } from 'next-intl'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { bankNetAccountTest } from '@/lib/bookkeeping/bank-leg'
@@ -28,7 +28,7 @@ import { StatusGlyph } from '@/components/ui/status-glyph'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { applyTemplate } from '@/lib/bookkeeping/template-library'
+import { applyTemplate, isPerLineTemplate } from '@/lib/bookkeeping/template-library'
 import { formatAmount, formatCurrency, formatDate, cn } from '@/lib/utils'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import DuplicateBookingDialog from '@/components/transactions/DuplicateBookingDialog'
@@ -107,9 +107,19 @@ export default function BulkBookDialog({
   // team) by /api/settings/booking-templates. A bare browser read of
   // booking_template_library leaned on RLS, which is membership-wide, and so
   // listed every company's templates for a user in several companies.
-  // Templates the company hid are left out, as in the other pickers.
+  // Templates the company hid are left out, as in the other pickers, and so
+  // are per-line templates: they have no shares to split the rows' total by.
   const { templates: allTemplates, isLoading: loadingTemplates } = useBookingTemplates()
-  const templates = useMemo(() => allTemplates.filter((tpl) => !tpl.is_hidden), [allTemplates])
+  const templates = useMemo(
+    () => allTemplates.filter((tpl) => !tpl.is_hidden && !isPerLineTemplate(tpl)),
+    [allTemplates],
+  )
+  // A template line saved without text previews with its account's name, as the server books it.
+  const { accounts } = useAccounts()
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
   // null = fetch pending; array = loaded (may be empty on error: falls back to '1930')
   // Session-cached (lib/reference-data); null only while the list is still
@@ -259,7 +269,7 @@ export default function BulkBookDialog({
     const templateLines = (selectedTemplate.lines ?? []) as BookingTemplateLibraryLine[]
     const lines: PreviewLine[] = []
     if (mode === 'sum_per_account') {
-      const applied = applyTemplate(templateLines, txSumAbs)
+      const applied = applyTemplate(templateLines, txSumAbs, (account) => accountNames.get(account))
       for (const fl of applied) {
         const debit = parseFloat(fl.debit_amount || '0') || 0
         const credit = parseFloat(fl.credit_amount || '0') || 0
@@ -273,7 +283,7 @@ export default function BulkBookDialog({
       }
     } else {
       for (const tx of transactions) {
-        const applied = applyTemplate(templateLines, Math.abs(tx.amount))
+        const applied = applyTemplate(templateLines, Math.abs(tx.amount), (account) => accountNames.get(account))
         for (const fl of applied) {
           const debit = parseFloat(fl.debit_amount || '0') || 0
           const credit = parseFloat(fl.credit_amount || '0') || 0
@@ -291,7 +301,7 @@ export default function BulkBookDialog({
       }
     }
     return lines
-  }, [tab, manualLines, selectedTemplate, mode, transactions, txSumAbs])
+  }, [tab, manualLines, selectedTemplate, mode, transactions, txSumAbs, accountNames])
 
   // Balance + bank-leg match are the two invariants the RPC will check; we
   // surface them here so the user knows whether confirm will succeed.

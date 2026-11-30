@@ -5,7 +5,8 @@
  * and the Bolaget research brief (2026-10-28):
  *
  *   - grundbelopp 4 inkomstbasbelopp for the year before the inkomstår,
- *     split per share (4 x 80 600 = 322 400 kr for 2026);
+ *     split per share (4 x 80 600 = 322 400 kr for 2026), and one per owner
+ *     in all: split by the holdings across companies (57:11 a);
  *   - lönebaserat utrymme 50 % of the owner's share of the löneunderlag
  *     above 8 inkomstbasbelopp (the same IBB), capped at 50 times the
  *     owner's own cash pay;
@@ -35,7 +36,7 @@ export interface K10Parameters {
 /** The first inkomstår of the reformed rules. */
 export const K10_FIRST_YEAR = 2026
 
-/** Grundbelopp: 4 IBB per company (IL 57:11 as amended). */
+/** Grundbelopp: 4 IBB split per share of the company (IL 57:11), at most one per owner in all (57:11 a). */
 export const BASIC_AMOUNT_IBB = 4
 /** Deducted from the owner's share of the löneunderlag: 8 IBB (IL 57:16 as amended). */
 export const PAYROLL_DEDUCTION_IBB = 8

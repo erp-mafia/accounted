@@ -20,6 +20,7 @@ describe('SalaryCalculationPolicySchema', () => {
     expect(SalaryCalculationPolicySchema.parse({})).toEqual({
       partial_month: 'workdays',
       sick_rate: 'daily_divisor',
+      short_leave_rate: 'daily_divisor',
       long_leave: 'workdays',
       leave_context: 'all_registered',
       net_rounding: 'up',
@@ -190,6 +191,21 @@ describe('calendarLeaveDeduction (long_leave = calendar_after_five_workdays)', (
     expect(calendarLeaveDeduction({ ...input, days: weekdays('2037-07-13', '2037-07-15', 8, 'sick'), calendarFromStart: true })).toBe(
       4931.52,
     )
+  })
+
+  it('prices a short episode per hour under short_leave_rate = annual_hourly, a longer one per calendar day still', () => {
+    // 50 000 kr at 40 h a week: timlön 50 000 × 12 / (52 × 40) = 288,46.
+    const hourly = { ...input, shortEpisodeHourlyRate: 288.46 }
+    // Five working days of 8 h: 40 h × 288,46.
+    expect(calendarLeaveDeduction({ ...hourly, days: weekdays('2037-07-13', '2037-07-17') })).toBe(11538.4)
+    // Two half days: 8 h.
+    expect(calendarLeaveDeduction({ ...hourly, days: weekdays('2037-07-13', '2037-07-14', 4) })).toBe(2307.68)
+    // Twelve working days: the calendar rate, as without the option.
+    expect(calendarLeaveDeduction({ ...hourly, days: weekdays('2037-07-02', '2037-07-17') })).toBe(26301.44)
+    // Sick day 15+ is per calendar day from the start whatever the option.
+    expect(
+      calendarLeaveDeduction({ ...hourly, days: weekdays('2037-07-13', '2037-07-15', 8, 'sick'), calendarFromStart: true }),
+    ).toBe(4931.52)
   })
 
   it('caps several rows on one date at a full day and treats a row without hours as a full day', () => {

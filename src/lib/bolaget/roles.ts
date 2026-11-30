@@ -338,9 +338,4 @@ export async function setSignatoryRule(
   }
 }
 
-/** The ids of the parties holding a board or VD role on a date (ABL 8:45). */
-export function boardAndCeoPartyIds(roles: readonly Pick<RoleView, 'party_id' | 'role' | 'active'>[], kinds: readonly CompanyRoleKind[]): Set<string> {
-  return new Set(roles.filter((r) => r.active && kinds.includes(r.role)).map((r) => r.party_id))
-}
-
 export { PartyRefError }

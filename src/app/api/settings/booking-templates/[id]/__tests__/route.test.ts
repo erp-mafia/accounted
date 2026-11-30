@@ -333,6 +333,45 @@ describe('PUT /api/settings/booking-templates/[id]', () => {
     expect(calls.find((c) => c.method === 'update')).toBeUndefined()
   })
 
+  it('switches a template to per-line amounts, writing only the mode', async () => {
+    const { supabase, calls } = createCapturingSupabase([OWN_TEMPLATE, { data: { id: TPL_1, amount_mode: 'per_line' } }])
+    auth(supabase)
+    const req = createMockRequest(`/api/settings/booking-templates/${TPL_1}`, {
+      method: 'PUT',
+      body: { amount_mode: 'per_line' },
+    })
+    expect((await PUT(req, idParams)).status).toBe(200)
+    expect(updatePayload(calls)).toEqual({ amount_mode: 'per_line' })
+  })
+
+  it('returns 400 for an amount mode that does not exist', async () => {
+    const { supabase, calls } = createCapturingSupabase([OWN_TEMPLATE, { data: { id: TPL_1 } }])
+    auth(supabase)
+    const req = createMockRequest(`/api/settings/booking-templates/${TPL_1}`, {
+      method: 'PUT',
+      body: { amount_mode: 'total' },
+    })
+    expect((await PUT(req, idParams)).status).toBe(400)
+    expect(calls.find((c) => c.method === 'update')).toBeUndefined()
+  })
+
+  it('stores lines sent without text, or with null or empty text, as empty text', async () => {
+    const { supabase, calls } = createCapturingSupabase([OWN_TEMPLATE, { data: { id: TPL_1 } }])
+    auth(supabase)
+    const req = createMockRequest(`/api/settings/booking-templates/${TPL_1}`, {
+      method: 'PUT',
+      body: {
+        lines: [
+          { account: '1910', side: 'debit', type: 'settlement' },
+          { account: '3001', label: null, side: 'credit', type: 'business' },
+          { account: '2611', label: '', side: 'credit', type: 'vat' },
+        ],
+      },
+    })
+    expect((await PUT(req, idParams)).status).toBe(200)
+    expect((updatePayload(calls).lines as Array<{ label: string }>).map((l) => l.label)).toEqual(['', '', ''])
+  })
+
   it('drops unknown keys instead of forwarding them to the update', async () => {
     const { supabase, calls } = createCapturingSupabase([OWN_TEMPLATE, { data: { id: TPL_1 } }])
     auth(supabase)

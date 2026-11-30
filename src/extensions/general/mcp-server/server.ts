@@ -109,6 +109,8 @@ import {
   resolveDeviationWindowForNewRun,
 } from '@/lib/salary/deviation-period'
 import { resolveSalaryRunSeries } from '@/lib/salary/create-run'
+import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
+import { findRosterClashes, readSiblingRuns } from '@/lib/salary/extra-runs'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   DEFAULT_REVERSE_CHARGE_KIND,
@@ -889,6 +891,7 @@ import {
   templateTouchesSkattekonto,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
+import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
@@ -4264,7 +4267,7 @@ function directCallAdvice(requestedToolName: string, target: McpTool, keyScopes:
   }
   const lacks = `This API key lacks the ${required} scope, so ${requestedToolName} is not in your tools/list and a direct call is refused too.`
   return required === 'pending_operations:approve'
-    ? `${lacks} Do not retry: the user approves or rejects pending operations in the web app at /pending (Att göra > Rutin). To take back a proposal you staged yourself, use ${WITHDRAW_TOOL_NAME} through gnubok_stage_tool.`
+    ? `${lacks} Do not retry: the user approves or rejects pending operations in the web app at /pending (Att göra > Att godkänna). To take back a proposal you staged yourself, use ${WITHDRAW_TOOL_NAME} through gnubok_stage_tool.`
     : `${lacks} Do not retry: ask the user to do this in the web app, or to connect again with a key that carries ${required}.`
 }
 
@@ -13608,6 +13611,7 @@ export const tools: McpTool[] = [
           pattern: '^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$',
           description: 'BIC/SWIFT code (8 or 11 chars).',
         },
+        bank_name: { type: 'string', maxLength: 140, description: 'Name of the bank holding the IBAN account.' },
         default_expense_account: {
           type: 'string',
           maxLength: 10,
@@ -18126,6 +18130,8 @@ export const tools: McpTool[] = [
       if (voucherSeries !== undefined && (typeof voucherSeries !== 'string' || !/^[A-Z]$/.test(voucherSeries))) {
         throw badArgument('voucher_series', 'voucher_series must be one letter A-Z')
       }
+      // A skattekonto kept outside the books is never booked from.
+      await assertSkattekontoInBooks(supabase, companyId)
 
       const { data: row } = await supabase
         .from('skattekonto_transactions')
@@ -18319,6 +18325,8 @@ export const tools: McpTool[] = [
       if (voucherSeries !== undefined && (typeof voucherSeries !== 'string' || !/^[A-Z]$/.test(voucherSeries))) {
         throw badArgument('voucher_series', 'voucher_series must be one letter A-Z')
       }
+      // A skattekonto kept outside the books is never booked from.
+      await assertSkattekontoInBooks(supabase, companyId)
 
       const { data: rows } = await supabase
         .from('skattekonto_transactions')
@@ -21625,17 +21633,43 @@ export const tools: McpTool[] = [
         ]
         if (periodIssues.length > 0) throw fieldValidationError('Invalid arguments', periodIssues)
         // The partial unique index (status != corrected) leaves at most one
-        // live run per period; a corrected original coexists with its
-        // correction, so exclude it explicitly.
-        const { data, error } = await supabase
+        // live run per period and run number; a corrected original coexists
+        // with its correction, so exclude it explicitly. A company with
+        // several runs in one month can have more than one: then the run is
+        // named by id.
+        const periodQuery = supabase
           .from('salary_runs')
           .select('*')
           .eq('company_id', companyId)
           .eq('period_year', periodYear)
           .eq('period_month', periodMonth)
           .neq('status', 'corrected')
-          .maybeSingle()
-        if (error) throw dbError(error)
+        let data: Record<string, unknown> | null
+        if (isSalaryExtraRunsEnabled(companyId)) {
+          const { data: rows, error } = await periodQuery.order('run_number', { ascending: true })
+          if (error) throw dbError(error)
+          const list = (rows ?? []) as Array<{ id: string; run_number?: number | null; payment_date?: string; status?: string }>
+          if (list.length > 1) {
+            const named = list
+              .map((r) => `run ${r.run_number ?? 1} paid ${r.payment_date} (${r.status}, salary_run_id ${r.id})`)
+              .join('; ')
+            throw codedRefusal('SALARY_RUN_SEVERAL_IN_PERIOD', `The period has ${list.length} salary runs: ${named}.`, {
+              description: 'Ask which run is meant, then call gnubok_get_salary_run with its salary_run_id.',
+            })
+          }
+          data = (list[0] as Record<string, unknown> | undefined) ?? null
+        } else {
+          const { data: row, error } = await periodQuery.maybeSingle()
+          // More than one row: a company that had several runs in one month
+          // and left the list. Named by id, like above.
+          if ((error as { code?: string } | null)?.code === 'PGRST116') {
+            throw codedRefusal('SALARY_RUN_SEVERAL_IN_PERIOD', 'The period has several salary runs.', {
+              description: 'Find them with gnubok_list_salary_runs, ask which is meant, and call gnubok_get_salary_run with its salary_run_id.',
+            })
+          }
+          if (error) throw dbError(error)
+          data = row as Record<string, unknown> | null
+        }
         if (!data) {
           const period = `${periodYear}-${String(periodMonth).padStart(2, '0')}`
           // Say which runs do exist: agents looking for the latest run asked
@@ -21737,6 +21771,8 @@ export const tools: McpTool[] = [
         payment_date: { type: 'string', description: 'YYYY-MM-DD' },
         deviation_period_start: { type: 'string', description: 'YYYY-MM-DD; with end, else company setting' },
         deviation_period_end: { type: 'string', description: 'YYYY-MM-DD inclusive' },
+        // Explained by the refusal it answers (payload ceiling).
+        extra_run: { type: 'boolean' },
       },
       required: ['period_year', 'period_month', 'payment_date'],
     },
@@ -21749,6 +21785,25 @@ export const tools: McpTool[] = [
         payment_date: string
         deviation_period_start?: string
         deviation_period_end?: string
+      }
+      // An extra run beside the period's run: several runs in one month,
+      // for a company in SALARY_EXTRA_RUNS_COMPANY_IDS only. typeof: hosts do
+      // not always enforce inputSchema, and a string "true" must not stage an
+      // ordinary run instead.
+      const extraRunArg = (args as { extra_run?: unknown }).extra_run
+      if (extraRunArg !== undefined && typeof extraRunArg !== 'boolean') {
+        throw badArgument('extra_run', 'extra_run must be true or false.')
+      }
+      const extraRun = extraRunArg === true
+      if (extraRun && !isSalaryExtraRunsEnabled(companyId)) {
+        throw codedRefusal(
+          'SALARY_EXTRA_RUN_UNAVAILABLE',
+          'Several salary runs in one month are not switched on for this company.',
+          {
+            description:
+              "Create no extra run. Put the employees in the period's run (gnubok_get_salary_run with period_year and period_month), and pay any group earlier outside the run's payment file.",
+          },
+        )
       }
       if (!Number.isInteger(period_year) || period_year < 1900 || period_year > 9999) {
         throw badArgument('period_year', 'period_year must be a 4-digit year')
@@ -21769,7 +21824,12 @@ export const tools: McpTool[] = [
           explicitEnd: deviation_period_end,
         },
       )
-      await assertNoDeviationOverlap(supabase, companyId, deviationWindow)
+      await assertNoDeviationOverlap(
+        supabase,
+        companyId,
+        deviationWindow,
+        extraRun ? { samePeriod: { periodYear: period_year, periodMonth: period_month } } : undefined,
+      )
       // The company's salary series, resolved now so the approver sees which
       // verifikationsserie the run books into (the same rule as the app and v1).
       const voucherSeries = await resolveSalaryRunSeries(supabase, companyId)
@@ -21777,11 +21837,33 @@ export const tools: McpTool[] = [
       // Preview: count active employees and surface base monthly salaries so
       // the approver knows what would be seeded. No writes here: the commit
       // path re-runs createSalaryRunWithEmployees atomically.
-      const { count: employeeCount } = await supabase
+      const { count: activeCount } = await supabase
         .from('employees')
         .select('id', { count: 'exact', head: true })
         .eq('company_id', companyId)
         .eq('is_active', true)
+      // An extra run is seeded with the active employees no other run of
+      // its period or payout month has (lib/salary/extra-runs.ts).
+      let employeeCount = activeCount
+      if (extraRun) {
+        // Every page: the count above counts every active employee.
+        const active = await fetchAllRows<{ id: string }>(({ from, to }) =>
+          supabase
+            .from('employees')
+            .select('id')
+            .eq('company_id', companyId)
+            .eq('is_active', true)
+            .order('id', { ascending: true })
+            .range(from, to),
+        )
+        const siblings = await readSiblingRuns(supabase, companyId, { period_year, period_month, payment_date })
+        if (!siblings.ok) throw dbError(siblings.error)
+        const ids = active.map((employee) => employee.id)
+        const clashes = await findRosterClashes(supabase, companyId, siblings.runs, ids)
+        if (!clashes.ok) throw dbError(clashes.error)
+        const taken = new Set(clashes.clashes.map((clash) => clash.employee_id))
+        employeeCount = ids.filter((id) => !taken.has(id)).length
+      }
 
       const period = `${period_year}-${String(period_month).padStart(2, '0')}`
       return stage({
@@ -21789,7 +21871,9 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_salary_run',
-        title: `Skapa löneutbetalning: ${period} (${employeeCount ?? 0} anställda)`,
+        title: extraRun
+          ? `Skapa extra löneutbetalning: ${period}, utbetalning ${payment_date} (${employeeCount ?? 0} anställda)`
+          : `Skapa löneutbetalning: ${period} (${employeeCount ?? 0} anställda)`,
         params: {
           period_year,
           period_month,
@@ -21797,9 +21881,11 @@ export const tools: McpTool[] = [
           deviation_period_start: deviationWindow.start,
           deviation_period_end: deviationWindow.end,
           voucher_series: voucherSeries,
+          ...(extraRun ? { extra_run: true } : {}),
         },
         preview: {
           period,
+          ...(extraRun ? { extra_run: true } : {}),
           payment_date,
           deviation_period_start: deviationWindow.start,
           deviation_period_end: deviationWindow.end,
@@ -29653,7 +29739,7 @@ export const tools: McpTool[] = [
     outputSchema: paginatedSchema('operations', { type: 'object' }, {
       can_approve: {
         type: 'boolean',
-        description: 'Whether this key can approve or reject (pending_operations:approve). false: the user reviews in Accounted under Att göra > Rutin (/pending).',
+        description: 'Whether this key can approve or reject (pending_operations:approve). false: the user reviews in Accounted under Att göra > Att godkänna (/pending).',
       },
     }),
     annotations: ANNOTATIONS_READ_ONLY,
@@ -30189,7 +30275,7 @@ export const tools: McpTool[] = [
       const notYours = () =>
         codedRefusal(
           'FORBIDDEN',
-          `Operation ${operationId} was not staged by this connection, so it cannot withdraw it. Only the user can settle it, in the web app at /pending (Att göra > Rutin).`,
+          `Operation ${operationId} was not staged by this connection, so it cannot withdraw it. Only the user can settle it, in the web app at /pending (Att göra > Att godkänna).`,
         )
       // Ownership is the credential: a caller without one staged nothing here.
       if (actor?.type !== 'api_key' || !actor.id) throw notYours()

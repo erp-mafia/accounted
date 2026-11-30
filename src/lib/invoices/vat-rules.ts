@@ -547,7 +547,6 @@ export function requiresSwedishVatAcknowledgement(
 // The vocabulary (standard / export / reverse_charge / reverse_charge_domestic) lives in
 // ./invoice-vat-override so the request schemas share it without the rules.
 export {
-  INVOICE_VAT_TREATMENT_OVERRIDES,
   type InvoiceVatOverride,
   type InvoiceVatTreatmentOverride,
 } from '@/lib/invoices/invoice-vat-override'

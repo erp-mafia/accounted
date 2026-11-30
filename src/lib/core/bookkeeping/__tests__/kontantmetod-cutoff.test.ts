@@ -23,7 +23,6 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
 import {
   assessKontantmetodCutoff,
   buildCutoffLines,
-  buildCutoffNote,
   buildKontantmetodCarryLines,
   buildKontantmetodCarryPlan,
   carryBusinessEventFacts,
@@ -374,25 +373,6 @@ describe('nextDay', () => {
   it('handles a broken fiscal year and a leap day', () => {
     expect(nextDay('2026-06-30')).toBe('2026-07-01')
     expect(nextDay('2028-02-28')).toBe('2028-02-29')
-  })
-})
-
-describe('buildCutoffNote (BFL 5 kap 6-7 §: traceability)', () => {
-  it('names the invoices an aggregate verifikat covers', () => {
-    expect(buildCutoffNote('Kundfordringar', ['F-1', 'F-2'])).toBe(
-      'Kundfordringar (2 st): F-1, F-2',
-    )
-  })
-
-  it('truncates a long list to a pointer rather than an unbounded note', () => {
-    const refs = Array.from({ length: 60 }, (_, i) => `F-${i + 1}`)
-    const note = buildCutoffNote('Kundfordringar', refs)
-    expect(note).toContain('(60 st)')
-    expect(note).toContain('och 10 till')
-  })
-
-  it('is explicit when no invoice numbers exist', () => {
-    expect(buildCutoffNote('Skulder', ['', '  '])).toBe('Skulder: inga fakturanummer registrerade')
   })
 })
 

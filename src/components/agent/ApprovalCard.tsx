@@ -120,7 +120,7 @@ export default function ApprovalCard({
   const [state, setState] = useState<State>('pending')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [confirmText, setConfirmText] = useState('')
-  // Reject-with-reason form (mirrors the granskning dialog). Clicking "Avslå"
+  // Reject-with-reason form (mirrors the reject dialog in Att godkänna). Clicking "Avvisa"
   // opens it; the category is required, the note optional. The rejection is
   // fed back so the agent re-proposes.
   const [showRejectForm, setShowRejectForm] = useState(false)
@@ -510,7 +510,7 @@ export default function ApprovalCard({
               title={lockedTitle}
               className="flex-1"
             >
-              Avslå
+              Avvisa
             </Button>
           </div>
           {/* Keep in sync with EXPIRY_DAYS in

@@ -109,6 +109,8 @@ export const DELETE = withRouteContext(
     const { supabase, companyId, log, requestId } = ctx
     const opLog = log.child({ supplierId: id })
 
+    // A supplier that supplier invoices point at is refused, not failed: a 409
+    // that says why (supplier_invoices.supplier_id is ON DELETE RESTRICT).
     const { count } = await supabase
       .from('supplier_invoices')
       .select('id', { count: 'exact', head: true })
@@ -116,9 +118,9 @@ export const DELETE = withRouteContext(
       .eq('company_id', companyId)
 
     if (count && count > 0) {
-      return errorResponseFromCode('SUPPLIER_DELETE_FAILED', opLog, {
+      return errorResponseFromCode('SUPPLIER_DELETE_HAS_INVOICES', opLog, {
         requestId,
-        details: { reason: 'has_invoices', invoiceCount: count },
+        details: { invoice_count: count },
       })
     }
 
@@ -129,6 +131,10 @@ export const DELETE = withRouteContext(
       .eq('company_id', companyId)
 
     if (error) {
+      // An invoice registered after the count: the key refuses the delete.
+      if (error.code === '23503') {
+        return errorResponseFromCode('SUPPLIER_DELETE_HAS_INVOICES', opLog, { requestId })
+      }
       opLog.error('supplier delete failed', error)
       return errorResponseFromCode('SUPPLIER_DELETE_FAILED', opLog, {
         requestId,

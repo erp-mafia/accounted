@@ -12,8 +12,6 @@ import type { CompanyRole } from '@/types'
  */
 export const GRANTABLE_COMPANY_ROLES = ['viewer', 'invoicer', 'member', 'admin'] as const satisfies readonly CompanyRole[]
 
-export type GrantableCompanyRole = (typeof GRANTABLE_COMPANY_ROLES)[number]
-
 /** Body of a role change: one of the grantable roles. */
 export const CompanyRoleChangeSchema = z.object({
   role: z.enum(GRANTABLE_COMPANY_ROLES),

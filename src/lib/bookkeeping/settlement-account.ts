@@ -175,8 +175,7 @@ export async function resolveSettlementAccount(
  *
  * A failed primary lookup throws instead of degrading to 1930: a verifikat
  * booked on the wrong bank account needs a storno to correct (BFL 5 kap), a
- * retry does not. For that reason this does not go through cash-accounts
- * getPrimary(), which logs a failed lookup and returns null.
+ * retry does not.
  */
 export async function resolvePrimaryBankAccountRow(
   supabase: SupabaseClient,

@@ -8,5 +8,4 @@ export {
   findOpeningBalanceFloor,
   sumAccountBalance,
   type OpeningBalanceFloor,
-  type SumAccountBalanceOptions,
 } from '@/lib/bookkeeping/ledger-balance'

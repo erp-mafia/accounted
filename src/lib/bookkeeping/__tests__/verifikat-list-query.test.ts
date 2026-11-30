@@ -37,6 +37,7 @@ describe('readVerifikatListQuery', () => {
       search: 'hyra',
       correctionView: 'hide',
       missingOnly: true,
+      who: null,
       visitScope: { periodId: PERIOD },
       page: 2,
     })
@@ -83,6 +84,16 @@ describe('readVerifikatListQuery', () => {
   it('reads the filter turned on inside the list without widening the year', () => {
     expect(read('missing=true')).toEqual(view({ missingOnly: true }))
   })
+
+  it('reads the who filter on the posted verifikat only, and never beside saknade underlag', () => {
+    expect(read('who=person').who).toBe('person')
+    expect(read('who=automatic').who).toBe('automatic')
+    expect(read('who=corrections').who).toBe('corrections')
+    expect(read('who=everyone').who).toBeNull()
+    expect(read('status=draft&who=person').who).toBeNull()
+    // The list query cannot narrow the saknade-underlag set: the filter keeps it.
+    expect(read('who=person&missing=true')).toEqual(view({ missingOnly: true }))
+  })
 })
 
 describe('writeVerifikatListQuery', () => {
@@ -124,6 +135,12 @@ describe('writeVerifikatListQuery', () => {
     expect(written.getAll('series')).toEqual(['B'])
   })
 
+  it('writes the who filter for the posted verifikat only', () => {
+    expect(writeVerifikatListQuery('', view({ who: 'automatic' })).toString()).toBe('who=automatic')
+    expect(writeVerifikatListQuery('', view({ mode: 'drafts', who: 'automatic' })).toString()).toBe('status=draft')
+    expect(writeVerifikatListQuery('who=person', DEFAULT_VERIFIKAT_LIST_QUERY).toString()).toBe('')
+  })
+
   it('drops a filter that was cleared', () => {
     expect(writeVerifikatListQuery('series=B&q=hyra&page=2', DEFAULT_VERIFIKAT_LIST_QUERY).toString()).toBe('')
   })
@@ -147,6 +164,7 @@ describe('writeVerifikatListQuery', () => {
       view({ mode: 'drafts', search: 'faktura 1042' }),
       view({ dateFrom: '2025-07-01', correctionView: 'hide', visitScope: { periodId: PERIOD } }),
       view({ missingOnly: true, visitScope: null }),
+      view({ who: 'corrections', page: 2 }),
     ]
     for (const v of views) {
       expect(read(writeVerifikatListQuery('', v).toString())).toEqual(v)

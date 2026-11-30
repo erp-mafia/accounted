@@ -4,6 +4,7 @@ import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { findCompanyTokenUser } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import { createLogger } from '@/lib/logger'
+import { readSkattekontoInBooksOrDefault, skattekontoNotInBooksRefusal } from '@/lib/company/skattekonto-in-books'
 
 const log = createLogger('mcp-server:reconciliation-key-error')
 
@@ -39,6 +40,9 @@ export async function unknownAccountKeyError(
   const sent = typeof accountKey === 'string' && !missing ? accountKey : null
   const parsed = sent === null ? null : parseAccountKey(sent)
   if (parsed?.kind === 'skattekonto') {
+    // The company keeps its skattekonto outside the books: in_books false,
+    // nothing to reconcile, book or link (lib/company/skattekonto-in-books.ts).
+    if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
     let token: Awaited<ReturnType<typeof findCompanyTokenUser>> = null
     try {
       token = await findCompanyTokenUser(supabase, companyId)

@@ -235,6 +235,17 @@ export function vatBasisAccount(kind: VatBasisKind, rate: number): string | null
   return BASIS_ACCOUNTS.find((b) => b.kind === kind && b.rate === rate)?.account ?? null
 }
 
+/**
+ * The offset leg of a basis pair: a basis booked on a basis account beside
+ * the cost line is offset here on the other side, so the income statement
+ * shows the cost once while the basis account feeds its ruta. BAS 4598, or a
+ * chart's own 4599 kept from another system; no basis account ends in 9x, and
+ * no ruta reads the offset.
+ */
+export function isBasisOffsetAccount(accountNumber: string): boolean {
+  return /^4[45]9\d$/.test(accountNumber)
+}
+
 /** Swedish labels for each momsdeklaration box */
 export const BOX_LABELS: Record<MomsBox, string> = {
   '05': 'Momspliktig försäljning',
@@ -321,4 +332,27 @@ export function bookingVatRole(accountNumber: string): BookingVatRole {
   if (/^264\d$/.test(accountNumber)) return 'input'
   if (accountNumber.startsWith('26')) return 'other_vat'
   return 'not_vat'
+}
+
+/** The rate of each ruta fiktiv moms is declared in: omvänd betalningsskyldighet 30-32, import 60-62. */
+const FIKTIV_OUTPUT_RATE_BY_BOX: Readonly<Partial<Record<MomsBox, VatBasisRate>>> = {
+  '30': 0.25, '31': 0.12, '32': 0.06,
+  '60': 0.25, '61': 0.12, '62': 0.06,
+}
+
+/** A fiktiv-moms output account: 2614/2624/2634 (omvänd betalningsskyldighet) or 2615/2625/2635 (import). */
+export type FiktivOutputVatAccount = '2614' | '2624' | '2634' | '2615' | '2625' | '2635'
+
+/**
+ * The rate of a fiktiv-moms output account, read off the ruta it is declared
+ * in: 2614 is 25 %, 2624 12 % and 2634 6 % (rutor 30-32), import's 2615, 2625
+ * and 2635 the same (rutor 60-62). Null for any other account, the input legs
+ * 2645 and 2647 included: they are for no one rate. bookingVatRole reads the
+ * rate of utgående moms on a sale (2611, 2621, 2631).
+ */
+export function fiktivOutputVatRate(accountNumber: FiktivOutputVatAccount): VatBasisRate
+export function fiktivOutputVatRate(accountNumber: string): VatBasisRate | null
+export function fiktivOutputVatRate(accountNumber: string): VatBasisRate | null {
+  const box = getBoxForAccount(accountNumber)
+  return box ? FIKTIV_OUTPUT_RATE_BY_BOX[box] ?? null : null
 }

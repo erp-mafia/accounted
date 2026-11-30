@@ -8,7 +8,7 @@ import {
   mappingPatternNamesCounterparty,
   toCounterpartyTemplateId,
 } from '@/lib/bookkeeping/counterparty-templates'
-import { BOOKING_TEMPLATES, findMatchingTemplates, getTemplateById, templateAppliesToForm, type BookingTemplate } from '@/lib/bookkeeping/booking-templates'
+import { BOOKING_TEMPLATES, bookingTemplateTouchesSkattekonto, findMatchingTemplates, getTemplateById, templateAppliesToForm, type BookingTemplate } from '@/lib/bookkeeping/booking-templates'
 import { accountProposal, categoryForAccount, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { isCashLedger, mappingRuleAccount } from '@/lib/bookkeeping/bank-leg'
@@ -389,7 +389,16 @@ export function matchedRuleProposals(
 export async function getSuggestedTemplates(
   transaction: Transaction,
   entityType?: EntityType,
-  mappingRules?: MappingRule[]
+  mappingRules?: MappingRule[],
+  options: {
+    /**
+     * false: the company keeps its skattekonto outside the books
+     * (lib/company/skattekonto-in-books.ts), so no catalog template that
+     * books the skattekonto account is offered: a payment to Skatteverket is
+     * moms or the owner's own tax, and only the person booking knows which.
+     */
+    skattekontoInBooks?: boolean
+  } = {},
 ): Promise<SuggestedTemplate[]> {
   const direction = transaction.amount < 0 ? 'expense' : 'income'
 
@@ -409,7 +418,9 @@ export async function getSuggestedTemplates(
   }
 
   // 2. Keyword + MCC matching (always available, no API keys needed)
-  const keywordMatches = findMatchingTemplates(transaction, entityType)
+  const keywordMatches = findMatchingTemplates(transaction, entityType).filter(
+    (m) => options.skattekontoInBooks !== false || !bookingTemplateTouchesSkattekonto(m.template),
+  )
   for (const m of keywordMatches) {
     if (!seen.has(m.template.id)) {
       seen.add(m.template.id)

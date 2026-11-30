@@ -16,6 +16,12 @@ export interface UnderlagCounts {
   invoice_references: Record<string, number>
   /** Entries marked "Inget underlag krävs", with the reason given; entries not marked are absent. */
   no_doc_required: Record<string, string | null>
+  /**
+   * The first of each entry's counted documents, in the order the verifikat
+   * page lists them (its newest attached file, else a supplier invoice's
+   * document): what the list's paperclip previews on hover.
+   */
+  first_document: Record<string, string>
 }
 
 /**
@@ -23,8 +29,9 @@ export interface UnderlagCounts {
  * (read in chunks of UNDERLAG_COUNTS_CHUNK). The ids must already be
  * validated UUIDs: they go into a PostgREST .or() filter.
  *
- * `counts` counts BOTH direct attachments (document_attachments.journal_entry_id)
- * and documents retained on a supplier invoice that references the entry
+ * `counts` counts BOTH direct attachments (document_attachments.journal_entry_id,
+ * a struck link left out) and documents retained on a supplier invoice that
+ * references the entry
  * (registration/payment FK or a supplier_invoice_payments row). BFL 5 kap 7 §
  * accepts underlag via hänvisning, and the expanded-row view
  * (JournalEntryAttachments) already lists referenced docs: counting only
@@ -55,13 +62,14 @@ export async function countUnderlagForJournalEntries(
   companyId: string,
   journalEntryIds: readonly string[],
 ): Promise<UnderlagCounts> {
-  const out: UnderlagCounts = { counts: {}, invoice_references: {}, no_doc_required: {} }
+  const out: UnderlagCounts = { counts: {}, invoice_references: {}, no_doc_required: {}, first_document: {} }
   const chunks = chunk(journalEntryIds, UNDERLAG_COUNTS_CHUNK)
   const results = await Promise.all(chunks.map((ids) => countChunk(supabase, companyId, ids)))
   for (const r of results) {
     Object.assign(out.counts, r.counts)
     Object.assign(out.invoice_references, r.invoice_references)
     Object.assign(out.no_doc_required, r.no_doc_required)
+    Object.assign(out.first_document, r.first_document)
   }
   return out
 }
@@ -75,7 +83,12 @@ async function countChunk(supabase: SupabaseClient, companyId: string, ids: stri
       .select('id, journal_entry_id')
       .eq('company_id', companyId)
       .eq('is_current_version', true)
-      .in('journal_entry_id', ids),
+      // A struck link is not the verifikat's underlag (the document was on the
+      // wrong verifikat): as in verifikat_without_documents.
+      .is('link_struck_at', null)
+      .in('journal_entry_id', ids)
+      // Newest first, as the verifikat page lists them: the first is the one a hover previews.
+      .order('created_at', { ascending: false }),
     supabase
       .from('supplier_invoices')
       .select(
@@ -147,8 +160,13 @@ async function countChunk(supabase: SupabaseClient, companyId: string, ids: stri
   // entry the caller didn't ask about) must not leak into the response.
   const requested = new Set(ids)
   const counts: Record<string, number> = {}
+  const first_document: Record<string, string> = {}
   for (const [journalEntryId, docIds] of docsByEntry) {
-    if (requested.has(journalEntryId)) counts[journalEntryId] = docIds.size
+    if (!requested.has(journalEntryId)) continue
+    counts[journalEntryId] = docIds.size
+    // A Set keeps the order the documents were added in: attached files first.
+    const [first] = docIds
+    if (first) first_document[journalEntryId] = first
   }
   const invoice_references: Record<string, number> = {}
   for (const [journalEntryId, invoiceIds] of invoiceRefs) {
@@ -158,5 +176,5 @@ async function countChunk(supabase: SupabaseClient, companyId: string, ids: stri
   for (const row of (exemptRes.data ?? []) as { journal_entry_id: string; reason: string | null }[]) {
     if (requested.has(row.journal_entry_id)) no_doc_required[row.journal_entry_id] = row.reason
   }
-  return { counts, invoice_references, no_doc_required }
+  return { counts, invoice_references, no_doc_required, first_document }
 }

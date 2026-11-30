@@ -8,7 +8,10 @@ import {
   PAYMENTS_SCOPE,
   PAYMENTS_WRITE_OPERATIONS,
   connectorErrorSchema,
+  paymentsBankCapabilitiesSchema,
   paymentsCreateRequestSchema,
+  paymentsFxQuoteRequestSchema,
+  paymentsFxQuoteSchema,
   paymentsPartySchema,
   paymentsSigningProgressSchema,
   paymentsSigningStartRequestSchema,
@@ -26,7 +29,7 @@ const PARTY = {
 
 describe('payments family contract', () => {
   it('is dated and carries the version and connection headers', () => {
-    expect(CONTRACT_VERSION).toBe('2026-10-17')
+    expect(CONTRACT_VERSION).toBe('2026-11-30')
     expect(CONNECTOR_HEADERS.contractVersion).toBe('X-Connect-Contract-Version')
     expect(CONNECTOR_HEADERS.connection).toBe('X-Connector-Connection')
     expect(PAYMENTS_BASE_PATH).toBe('/api/connect/payments')
@@ -125,6 +128,50 @@ describe('payments family contract', () => {
     ]) {
       expect(CONNECTOR_ERROR_CODES, code).toContain(code)
     }
+  })
+
+  it('a payment abroad (2026-11-30): a quote is asked with source, target, country, amount and date, and answers its total in the source currency', () => {
+    const request = { party: PARTY, sourceCurrency: 'SEK', targetCurrency: 'EUR', countryCode: 'DE', amount: 130, requestedExecutionDate: '2026-12-01' }
+    expect(paymentsFxQuoteRequestSchema.safeParse(request).success).toBe(true)
+    expect(paymentsFxQuoteRequestSchema.safeParse({ ...request, countryCode: 'Germany' }).success).toBe(false)
+    expect(paymentsFxQuoteRequestSchema.safeParse({ ...request, targetCurrency: 'eur' }).success).toBe(false)
+    expect(paymentsFxQuoteRequestSchema.safeParse({ ...request, amount: 0 }).success).toBe(false)
+    const quote = { fxQuoteId: 'F100000PFM', fxRate: 11.05254986, fee: 1.5, totalAmount: 1440.53, sourceCurrency: 'SEK', targetCurrency: 'EUR', validTo: '2026-12-01T23:59:59Z' }
+    expect(paymentsFxQuoteSchema.safeParse(quote).success).toBe(true)
+    expect(paymentsFxQuoteSchema.safeParse({ ...quote, totalAmount: 0 }).success).toBe(false)
+    // The quote is a read, not a write: no idempotency key.
+    expect(PAYMENTS_OPERATIONS.fxQuote.path).toBe('/fx-quotes')
+    expect(PAYMENTS_WRITE_OPERATIONS as readonly string[]).not.toContain('fxQuote')
+  })
+
+  it('a cross-border instruction carries its quote and an iban payee with bank name and address; the previous shapes still parse', () => {
+    const instruction = {
+      endToEndId: 'ACC-2',
+      amount: 130,
+      currency: 'EUR',
+      requestedExecutionDate: '2026-12-01',
+      debtor: { iban: 'SE4550000000058398257466', bban: null, currency: 'SEK' },
+      payee: {
+        type: 'iban',
+        iban: 'DE89370400440532013000',
+        bic: 'COBADEFFXXX',
+        name: 'Beispiel GmbH',
+        bankName: 'Commerzbank',
+        address: { street: 'Hauptstrasse 1', postalCode: '10115', city: 'Berlin', country: 'DE' },
+      },
+      reference: { type: 'message', value: 'Invoice 2026-118' },
+      fxQuoteId: 'F100000PFM',
+    }
+    const request = { idempotencyKey: 'pay:ACC-2', party: PARTY, instruction }
+    expect(paymentsCreateRequestSchema.safeParse(request).success).toBe(true)
+    const badAddress = { ...instruction, payee: { ...instruction.payee, address: { ...instruction.payee.address, country: 'Deutschland' } } }
+    expect(paymentsCreateRequestSchema.safeParse({ ...request, instruction: badAddress }).success).toBe(false)
+    const { fxQuoteId: _quote, ...withoutQuote } = instruction
+    const { bankName: _bank, address: _address, ...plainPayee } = instruction.payee
+    expect(paymentsCreateRequestSchema.safeParse({ ...request, instruction: { ...withoutQuote, payee: plainPayee } }).success).toBe(true)
+    const bank = { bic: 'HANDSESS', name: 'Handelsbanken', decoupled: true, redirect: false, basket: { supported: true, maxPayments: 100 }, swedishGiro: true }
+    expect(paymentsBankCapabilitiesSchema.parse(bank).crossBorder).toBeUndefined()
+    expect(paymentsBankCapabilitiesSchema.parse({ ...bank, crossBorder: true }).crossBorder).toBe(true)
   })
 
   it('signing progress carries the bank SCA status when the connector knows it, and parses without it', () => {

@@ -3,7 +3,13 @@
  * posted a bank payout that had not happened, with nothing asking first.
  */
 import { describe, it, expect } from 'vitest'
-import { isPaymentDateAhead, needsFuturePayoutConfirm, paymentDateAheadRefusal } from '../payout-date'
+import {
+  isPaymentDateAhead,
+  needsFuturePayoutConfirm,
+  needsPassedPayoutConfirm,
+  paymentDateAheadRefusal,
+  suggestedPayoutDate,
+} from '../payout-date'
 
 describe('isPaymentDateAhead', () => {
   const today = '2026-10-15'
@@ -49,6 +55,45 @@ describe('needsFuturePayoutConfirm', () => {
 
   it('never asks for a run with no payout: there is nothing to have paid', () => {
     expect(needsFuturePayoutConfirm('2026-10-23', true, today)).toBe(false)
+  })
+})
+
+describe('needsPassedPayoutConfirm (Godkänn on or after the payment date)', () => {
+  const today = '2026-11-25'
+
+  it('asks when the payment date is today', () => {
+    expect(needsPassedPayoutConfirm('2026-11-25', false, today)).toBe(true)
+  })
+
+  it('asks when the payment date has passed', () => {
+    expect(needsPassedPayoutConfirm('2026-11-24', false, today)).toBe(true)
+    expect(needsPassedPayoutConfirm('2025-12-25', false, today)).toBe(true)
+  })
+
+  it('goes straight on while the payment date is ahead', () => {
+    expect(needsPassedPayoutConfirm('2026-11-26', false, today)).toBe(false)
+  })
+
+  it('never asks for a run with no payout: nothing leaves the bank', () => {
+    expect(needsPassedPayoutConfirm('2026-11-25', true, today)).toBe(false)
+  })
+
+  it('never asks without a payment date', () => {
+    expect(needsPassedPayoutConfirm(null, false, today)).toBe(false)
+    expect(needsPassedPayoutConfirm(undefined, false, today)).toBe(false)
+    expect(needsPassedPayoutConfirm('', false, today)).toBe(false)
+  })
+})
+
+describe('suggestedPayoutDate', () => {
+  it('is the next banking day after today', () => {
+    expect(suggestedPayoutDate('2026-11-25')).toBe('2026-11-26') // Wednesday: Thursday
+    expect(suggestedPayoutDate('2026-11-27')).toBe('2026-11-30') // Friday: Monday
+  })
+
+  it('skips Swedish holidays, into the next month when it must', () => {
+    expect(suggestedPayoutDate('2026-12-23')).toBe('2026-12-28')
+    expect(suggestedPayoutDate('2026-04-30')).toBe('2026-05-04') // Första maj, then the weekend
   })
 })
 
