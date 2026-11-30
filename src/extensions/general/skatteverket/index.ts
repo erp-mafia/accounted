@@ -1253,7 +1253,15 @@ export const skatteverketExtension: Extension = {
         const mode = getSystemAuthMode()
         const available = entitled && mode !== 'off' && isSystemAuthConfigured()
         if (!available) {
-          return NextResponse.json({ available: false, mode })
+          // A row the company opted into while it had the feature (a lapsed
+          // trial) still counts as live for the migration reset: its status
+          // comes along, so the card can offer Koppla från and nothing else.
+          const leftover = await getConnection(ctx.companyId, currentSkvEnvironment())
+          return NextResponse.json(
+            leftover && leftover.status !== 'revoked'
+              ? { available: false, mode, connection: { status: leftover.status } }
+              : { available: false, mode }
+          )
         }
 
         const connection = await getConnection(ctx.companyId, currentSkvEnvironment())
@@ -1406,10 +1414,11 @@ export const skatteverketExtension: Extension = {
             { companyId: ctx.companyId, userId: ctx.userId },
             OMBUD_ROLE_KEYS
           )
-          // Minting the link is the tenant's opt-in: record a pending row
-          // (no grant state yet) so the hourly ombud sync, which only ever
-          // touches existing rows, picks the signed grant up on its own. A
-          // grant Skatteverket withdrew is awaited again from here on.
+          // Minting the link is the tenant's opt-in, also after a Koppla
+          // från: record a pending row (no grant state yet) so the hourly
+          // ombud sync, which only ever touches existing rows, picks the
+          // signed grant up on its own. A grant Skatteverket withdrew is
+          // awaited again from here on.
           const optIn = await recordProbeResult({
             companyId: ctx.companyId,
             environment: currentSkvEnvironment(),
@@ -1417,6 +1426,7 @@ export const skatteverketExtension: Extension = {
             createdBy: ctx.userId,
             error: null,
             reopened: true,
+            optIn: true,
           })
           if (!optIn) {
             // Handing out the link without the row would let the company
@@ -1465,8 +1475,16 @@ export const skatteverketExtension: Extension = {
 
         // Marks the local row revoked (kept for history). Withdrawing the
         // actual behorighet happens at skatteverket.se; this only stops us
-        // from using system credentials for the company.
-        await markConnectionRevoked(ctx.companyId, currentSkvEnvironment())
+        // from using system credentials for the company. It is also what
+        // clears the migration reset's integrations blocker, so a failed
+        // write is never reported as done.
+        const revoked = await markConnectionRevoked(ctx.companyId, currentSkvEnvironment())
+        if (!revoked) {
+          return NextResponse.json(
+            { error: 'Ombudet kunde inte kopplas från. Försök igen.' },
+            { status: 500 }
+          )
+        }
         return NextResponse.json({ success: true })
       },
     },
