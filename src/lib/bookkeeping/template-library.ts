@@ -503,7 +503,9 @@ export function templateAccountNames(
  *     excluding fiktiv-moms legs (reverse charge/import) and a basis pair
  *     (basisPairLegs: 45xx/4598, an import basis, an offset on a chart's own
  *     4599): they net to zero and are no part of the payment, so counting them
- *     would inflate the total and shrink every derived business ratio
+ *     would inflate the total and shrink every derived business ratio. A
+ *     verifikat that is the pair alone, beside its fiktiv moms at most,
+ *     counts the pair
  *   - a 26xx line → a VAT line. Moms on a base (less than the total) on an
  *     account for one rate (2611 is 25 %, 2621 12 %, 2631 6 %:
  *     templateLineVatRate) takes that rate, as the template editor saves such
@@ -550,13 +552,19 @@ export function deriveTemplateLinesFromBooking(
   if (parsed.length < 2) return []
 
   // A basis pair nets to zero as well: counted, it doubled the total and
-  // halved every ratio (crm#1096).
-  const isBasisPairLeg = basisPairLegs(parsed.map((r) => r.account))
-  const countsTowardTotal = (r: { account: string }) =>
-    !isReverseChargeVatAccount(r.account) && !isBasisPairLeg(r.account)
-  const sumDebit = parsed.reduce((s, r) => (r.side === 'debit' && countsTowardTotal(r) ? s + r.amount : s), 0)
-  const sumCredit = parsed.reduce((s, r) => (r.side === 'credit' && countsTowardTotal(r) ? s + r.amount : s), 0)
-  const total = roundOre(Math.max(sumDebit, sumCredit))
+  // halved every ratio (crm#1096). A verifikat that is the pair alone, beside
+  // its fiktiv moms at most (import moms booked on its own), has no payment
+  // to leave it out of: its legs are then the lines that carry the total.
+  const totalLeaving = (isLeg: (account: string) => boolean) => {
+    const counts = (r: { account: string }) => !isReverseChargeVatAccount(r.account) && !isLeg(r.account)
+    const sumDebit = parsed.reduce((s, r) => (r.side === 'debit' && counts(r) ? s + r.amount : s), 0)
+    const sumCredit = parsed.reduce((s, r) => (r.side === 'credit' && counts(r) ? s + r.amount : s), 0)
+    return roundOre(Math.max(sumDebit, sumCredit))
+  }
+  const pairLegs = basisPairLegs(parsed.map((r) => r.account))
+  const withoutPair = totalLeaving(pairLegs)
+  const isBasisPairLeg = withoutPair > 0 ? pairLegs : () => false
+  const total = withoutPair > 0 ? withoutPair : totalLeaving(isBasisPairLeg)
   if (total <= 0) return []
 
   const isVat = (account: string) => account.startsWith('26')

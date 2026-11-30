@@ -230,6 +230,32 @@ describe('applyTemplate', () => {
     }
   })
 
+  it('save-as-mall then apply rebuilds a verifikat that is the basis pair alone, beside its fiktiv moms', () => {
+    // Import moms booked on its own, with its basis on 4545 for ruta 50, and
+    // a reverse-charge self-assessment the same way: no payment to leave the
+    // pair out of, so the pair carries the total.
+    const alone = (basis: string, offset: string, input: string, output: string) => [
+      [basis, '1000', ''],
+      [offset, '', '1000'],
+      [input, '250', ''],
+      [output, '', '250'],
+    ] as const
+    const cases = [
+      alone('4545', '4598', '2645', '2615'), alone('4545', '4599', '2645', '2615'),
+      alone('4535', '4598', '2645', '2614'), alone('4535', '4599', '2645', '2614'),
+      alone('4425', '4598', '2647', '2614'),
+    ]
+    for (const verifikat of cases) {
+      expect(roundTrip(verifikat, 1000)).toEqual(inOre(verifikat))
+      // A credit note mirrors every side.
+      const mirrored = verifikat.map(([account, debit, credit]) => [account, credit, debit] as const)
+      expect(roundTrip(mirrored, 1000)).toEqual(inOre(mirrored))
+    }
+    // The pair alone without moms books the pair.
+    const pairOnly = [['4545', '1000', ''], ['4598', '', '1000']] as const
+    expect(roundTrip(pairOnly, 1000)).toEqual(inOre(pairOnly))
+  })
+
   it('save-as-mall then apply rebuilds an import at 12 % on half of the total, with or without its basis pair', () => {
     // Import moms has no reverse-charge basis to read a rate from: the pair
     // reads 6 % off the amounts, which books it back on any total split the
