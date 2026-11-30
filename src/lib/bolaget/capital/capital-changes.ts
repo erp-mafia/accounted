@@ -412,23 +412,52 @@ export async function bookCapitalChange(
     }
   }
 
+  // Claim the step before posting, so two approvals racing each other cannot both post (as dividends do).
+  const entryColumn = input.step === 'payment' ? 'payment_entry_id' : 'registration_entry_id'
+  const claim = await ctx.supabase
+    .from('capital_changes')
+    .update({ booking_claim: input.step })
+    .eq('company_id', ctx.companyId)
+    .eq('id', change.id)
+    .eq('status', 'decided')
+    .is('booking_claim', null)
+    .is(entryColumn, null)
+    .select('id')
+  if (claim.error) throw new Error(`capital_changes update failed: ${claim.error.message}`)
+  if (!Array.isArray(claim.data) || claim.data.length === 0) {
+    return { ok: false, code: 'CAPITAL_CHANGE_STATUS_INVALID', messageSv: 'Kapitaländringen bokförs redan, eller är redan bokförd.' }
+  }
   const label = CAPITAL_CHANGE_LABELS_SV[change.kind]
-  const entry = await postCapitalEntry({
-    supabase: ctx.supabase,
-    companyId: ctx.companyId,
-    userId: ctx.userId,
-    entryDate: input.date,
-    description: input.step === 'payment' ? `${label}: inbetalning` : `${label}: registrerad ${input.date}`,
-    lines,
-    category: null,
-    pendingOperationId: ctx.pendingOperationId ?? null,
-  })
+  let entry: { id: string }
+  try {
+    entry = await postCapitalEntry({
+      supabase: ctx.supabase,
+      companyId: ctx.companyId,
+      userId: ctx.userId,
+      entryDate: input.date,
+      description: input.step === 'payment' ? `${label}: inbetalning` : `${label}: registrerad ${input.date}`,
+      lines,
+      category: null,
+      pendingOperationId: ctx.pendingOperationId ?? null,
+    })
+  } catch (error) {
+    // Nothing was posted: release the claim, then let the engine's refusal reach the caller.
+    const release = await ctx.supabase
+      .from('capital_changes')
+      .update({ booking_claim: null })
+      .eq('company_id', ctx.companyId)
+      .eq('id', change.id)
+      .eq('booking_claim', input.step)
+      .is(entryColumn, null)
+    if (release.error) ctx.log.error('[bolaget] capital change claim not released', new Error(release.error.message), { companyId: ctx.companyId, capitalChangeId: change.id })
+    throw error
+  }
   const { error } =
     input.step === 'payment'
-      ? await ctx.supabase.from('capital_changes').update({ payment_entry_id: entry.id }).eq('company_id', ctx.companyId).eq('id', change.id)
+      ? await ctx.supabase.from('capital_changes').update({ payment_entry_id: entry.id, booking_claim: null }).eq('company_id', ctx.companyId).eq('id', change.id)
       : await ctx.supabase
           .from('capital_changes')
-          .update({ registration_entry_id: entry.id, registered_on: input.date, status: 'registered' })
+          .update({ registration_entry_id: entry.id, registered_on: input.date, status: 'registered', booking_claim: null })
           .eq('company_id', ctx.companyId)
           .eq('id', change.id)
   if (error) {

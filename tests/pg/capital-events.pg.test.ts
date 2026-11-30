@@ -296,6 +296,26 @@ describe('capital_changes: the överkurs split (20261130135418)', () => {
   })
 })
 
+describe('capital_changes: a booking claims its step (20261130135802)', () => {
+  it('lets one conditional claim win, takes only the two steps, and clears with the verifikat', async () => {
+    const c = await seedCompany()
+    const res = await getPool().query<{ id: string }>(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500) RETURNING id`,
+      [c.companyId],
+    )
+    const id = res.rows[0]!.id
+    const claim = `UPDATE public.capital_changes SET booking_claim = 'payment'
+                    WHERE id = $1 AND status = 'decided' AND booking_claim IS NULL AND payment_entry_id IS NULL`
+    expect((await getPool().query(claim, [id])).rowCount).toBe(1)
+    expect((await getPool().query(claim, [id])).rowCount).toBe(0)
+    await expect(getPool().query(`UPDATE public.capital_changes SET booking_claim = 'storno' WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' })
+    const payment = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    await getPool().query(`UPDATE public.capital_changes SET payment_entry_id = $2, booking_claim = NULL WHERE id = $1`, [id, payment])
+    expect((await getPool().query(claim, [id])).rowCount).toBe(0)
+  })
+})
+
 describe('KU31', () => {
   it('holds one answer per year and one specification number per recipient and year', async () => {
     await expect(getPool().query(`INSERT INTO public.ku31_filings (company_id, income_year) VALUES ($1, 2026)`, [a.companyId])).rejects.toMatchObject({ code: '23505' })

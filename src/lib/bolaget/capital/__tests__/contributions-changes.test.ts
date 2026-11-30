@@ -218,31 +218,37 @@ describe('bookCapitalChange', () => {
 
   it('with no account named the payment lands on the primary bank account', async () => {
     mock.setTable('cash_accounts', { data: [{ id: 'ca', ledger_account: '1931', enabled: true, currency: 'SEK', is_primary: true, kind: 'bank' }] })
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission() }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission() }))
     await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'payment', date: '2026-09-10' }, { dryRun: false })
     expect(lines()[0]?.[0]).toBe('1931')
   })
 
   it('books the payment D bank / K 2082 + 2097, then the registration D 2082 / K 2081', async () => {
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission() }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission() }))
     expect(await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'payment', date: '2026-09-10' }, { dryRun: false })).toMatchObject({ ok: true, data: { step: 'payment', journal_entry_id: 'je-1' } })
     expect(lines(0)).toEqual([
       ['1930', 100_000, 0],
       ['2082', 0, 2_500],
       ['2097', 0, 97_500],
     ])
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission({ payment_entry_id: 'je-1' }) }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission({ payment_entry_id: 'je-1' }) }))
     expect(await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })).toMatchObject({ ok: true, data: { step: 'registration', status: 'registered' } })
     expect(lines(1)).toEqual([
       ['2082', 2_500, 0],
       ['2081', 0, 2_500],
     ])
-    expect(mock.payloads('capital_changes', 'update')[1]).toMatchObject({ registered_on: '2026-10-01', status: 'registered' })
+    // Each step claimed before posting, the verifikat id written with the claim cleared.
+    expect(mock.payloads('capital_changes', 'update')).toEqual([
+      { booking_claim: 'payment' },
+      { payment_entry_id: 'je-1', booking_claim: null },
+      { booking_claim: 'registration' },
+      { registration_entry_id: 'je-1', registered_on: '2026-10-01', status: 'registered', booking_claim: null },
+    ])
     expect(completeCapitalDeadlines).toHaveBeenCalledWith(ctx, `bolaget:capital:${CHANGE}:registration`)
   })
 
   it('books the bunden part of the överkurs on 2087 and the rest on 2097', async () => {
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission({ premium_bound_amount: '40000.00' }) }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission({ premium_bound_amount: '40000.00' }) }))
     await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'payment', date: '2026-09-10', bank_account: '1930' }, { dryRun: false })
     expect(lines(0)).toEqual([
       ['1930', 100_000, 0],
@@ -259,13 +265,13 @@ describe('bookCapitalChange', () => {
   })
 
   it('books a fondemission from the fund and a minskning out of 2081', async () => {
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission({ kind: 'fondemission', premium_amount: 0, source_account: '2097' }) }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission({ kind: 'fondemission', premium_amount: 0, source_account: '2097' }) }))
     await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })
     expect(lines(0)).toEqual([
       ['2097', 2_500, 0],
       ['2081', 0, 2_500],
     ])
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission({ kind: 'minskning', premium_amount: 0, purpose: 'forlusttackning', target_account: '2091' }) }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission({ kind: 'minskning', premium_amount: 0, purpose: 'forlusttackning', target_account: '2091' }) }))
     await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })
     expect(lines(1)).toEqual([
       ['2081', 2_500, 0],
@@ -274,10 +280,20 @@ describe('bookCapitalChange', () => {
   })
 
   it('lets a locked period refuse the registration; the change stays decided', async () => {
-    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: nyemission({ payment_entry_id: 'je-0' }) }))
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: nyemission({ payment_entry_id: 'je-0' }) }))
     const locked = Object.assign(new Error('Perioden är låst'), { code: 'PERIOD_LOCKED' })
     vi.mocked(postingPort.postJournalEntry).mockRejectedValueOnce(locked)
     await expect(bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })).rejects.toBe(locked)
-    expect(mock.payloads('capital_changes', 'update')).toEqual([])
+    // Claimed, then released; no verifikat id and no registration written.
+    expect(mock.payloads('capital_changes', 'update')).toEqual([{ booking_claim: 'registration' }, { booking_claim: null }])
+  })
+
+  it('posts nothing when another approval claimed the step first (two concurrent approvals)', async () => {
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [] } : { data: nyemission() }))
+    expect(await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'payment', date: '2026-09-10', bank_account: '1930' }, { dryRun: false }))
+      .toMatchObject({ ok: false, code: 'CAPITAL_CHANGE_STATUS_INVALID' })
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    const claim = mock.findCalls('capital_changes', 'is').map((args) => args[0])
+    expect(claim).toEqual(['booking_claim', 'payment_entry_id'])
   })
 })
