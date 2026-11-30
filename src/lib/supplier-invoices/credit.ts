@@ -246,7 +246,7 @@ async function rollbackCreditNote(
 ): Promise<void> {
   const { supabase, companyId, log } = ctx
   if (!journalEntryPosted) {
-    await supabase.from('supplier_invoice_items').delete().eq('supplier_invoice_id', creditNoteId)
+    // Its rows go with it (ON DELETE CASCADE): a refused delete keeps them.
     const { error } = await supabase.from('supplier_invoices').delete().eq('id', creditNoteId).eq('company_id', companyId)
     if (error) log.error('credit note hard rollback failed: orphan row', error as unknown as Error, { creditNoteId, reason })
     return

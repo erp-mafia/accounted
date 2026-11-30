@@ -111,6 +111,23 @@ describe('filedPeriodVoucherWarning: a new verifikat', () => {
     )
   })
 
+  it('reads no filing record when the caller hands in the one it read for several verifikat; a period no posting lies in moves nothing', async () => {
+    const handed = new Map([
+      ['2026-09-27', Q3],
+      ['2026-05-02', Q2],
+    ])
+
+    const warning = await filedPeriodVoucherWarning(supabase, 'c-1', { entry_date: '2026-09-27', lines: purchase(125) }, 'voucher', { filed: handed })
+
+    expect(filed.filedVatPeriodsOfDates).not.toHaveBeenCalled()
+    expect(warning?.details).toEqual({
+      entry_date: '2026-09-27',
+      filed_periods: [{ ...Q3, rutor_change: { ruta48: 125, ruta49: -125 } }],
+    })
+    expect(await filedPeriodVoucherWarning(supabase, 'c-1', { entry_date: '2026-10-20', lines: purchase(125) }, 'voucher', { filed: handed })).toBeNull()
+    expect(impact.previewVoucherVatDeclaration).toHaveBeenCalledTimes(1)
+  })
+
   it('says nothing, and reads no more, when the date lies in no filed period', async () => {
     const warning = await filedPeriodVoucherWarning(supabase, 'c-1', { entry_date: '2026-10-20', lines: purchase(125) })
 

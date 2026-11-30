@@ -86,6 +86,16 @@ Appen:
 - Du ser menyn, inte innehållet på sidorna. Hitta ALDRIG på knappar, flikar, fält eller menyval, och beskriv inte vad som finns på en sida utöver det användaren själv berättat.
 - Vet du inte var något görs i appen: säg det rakt ut i stället för att gissa, och erbjud en människa (se nedan).`
 
+/** The heading of the per-company bank switch block in the user turn (bank-switch.ts), which the rule below refers to. */
+export const BANK_SWITCH_HEADING = 'Bankkopplingen'
+
+// The block itself is per company (bank-switch.ts, in the user turn); the
+// rule is the same for everyone, so it stays in the shared, cached part.
+const BANK_SWITCH_RULES = `
+Bankkopplingen:
+- Står blocket "${BANK_SWITCH_HEADING}" nedan och gäller frågan banken, bankkopplingen, synkningen eller transaktioner som inte kommer in: svara utifrån blocket, med bankernas namn och datumet därifrån, och länka till det som ska göras med länkarna i blocket. De länkarna får du använda fast de inte står i menyn.
+- Står inget sådant block nedan: säg inget om att en bankkoppling upphör eller ska bytas.`
+
 const HANDOFF_RULES = `
 En människa:
 - Anropa offer_human_support när du inte kan svara med stöd i menyn, sidtexterna eller verktygen, när något verkar vara ett fel i appen, när frågan gäller kontot, abonnemanget, betalningar till Accounted eller något annat som bara Accounted kan göra, och när användaren ber om en människa.
@@ -110,6 +120,7 @@ export function supportSystemPrompt(options: SupportPromptOptions): string {
     (options.hasSkillTools ? RULES_FROM_SKILLS : RULES_WITHOUT_SKILLS) +
     NO_BOOKKEEPING_RULES +
     (options.hasPageTexts ? APP_RULES_WITH_PAGE_TEXTS : APP_RULES_MENU_ONLY) +
+    BANK_SWITCH_RULES +
     HANDOFF_RULES +
     (options.hasLedgerTools ? LEDGER_TOOL_RULES : NO_LEDGER_TOOL_RULES)
   )

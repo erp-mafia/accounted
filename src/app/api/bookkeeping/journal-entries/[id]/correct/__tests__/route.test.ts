@@ -53,6 +53,13 @@ vi.mock('@/lib/vat/moved-correction-vat', () => ({
   correctionLanding: (...args: unknown[]) => mockLanding(...args),
 }))
 
+// The bank matcher the corrected verifikat meets afterwards (its own tests in
+// lib/reconciliation/__tests__/voucher-bank-link.test.ts).
+const mockMeetBankRows = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ linked: 0, suggested: 0 })))
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => mockMeetBankRows(...args),
+}))
+
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { POST } from '../route'
 
@@ -303,6 +310,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct', () => {
       description: undefined,
       inFirstOpenPeriodWhenLocked: true,
     })
+    // The corrected verifikat meets an open bank row it books.
+    expect(mockMeetBankRows).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'corrected-1', expect.anything())
   })
 
   it('corrects an owned verifikat and names its owner in owned_by, never refusing', async () => {
@@ -387,6 +396,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_BALANCED')
+    // A refused correction posted nothing: no bank row is met.
+    expect(mockMeetBankRows).not.toHaveBeenCalled()
   })
 
   it('maps a not-posted engine error to the canonical envelope (400)', async () => {

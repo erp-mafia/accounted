@@ -292,7 +292,10 @@ describe('the bank reconciliation candidate lists (crm#2150)', () => {
     expect(seeded(all, '2026-02-10').map((line) => line.source_type)).toEqual(['opening_balance'])
     expect([...seeded(all, '2026-03-01'), ...seeded(all, '2026-03-02'), ...seeded(all, '2026-03-05')]).toEqual([])
     expect(seeded(all, '2026-03-10').map((line) => Number(line.remaining_amount))).toEqual([600])
-    expect([...seeded(all, '2026-03-11'), ...seeded(all, '2026-03-15')]).toEqual([])
+    expect(seeded(all, '2026-03-11')).toEqual([])
+    // The transfer's 1930 leg: a 1940 row holds the verifikat, no 1930 row
+    // does (20261129103517).
+    expect(seeded(all, '2026-03-15').map((line) => [Number(line.credit_amount), line.linked_elsewhere])).toEqual([[2000, true]])
     const withMatched = await fetchGLLinesForMatching(client, b.companyId, '1930', undefined, undefined, true)
     expect(seeded(withMatched, '2026-03-11').map((line) => (line as GLLineForMatching).linked_transaction_count)).toEqual([2])
     const open = await fetchGLLinesForMatching(client, b.companyId, '1930')

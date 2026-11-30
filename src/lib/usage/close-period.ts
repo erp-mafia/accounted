@@ -12,8 +12,10 @@
  *   billing    the Stripe lines are being made
  *   billed     a line on the company's own subscription at Stripe
  *   failed     Stripe refused something; the error is on the row
- *   manual     a byrå client covered by its byrå's agreement: billed to the
- *              byrå by hand, listed in the result (and mailed to support by
+ *   manual     a byrå client covered by its byrå's agreement, or a company
+ *              covered by an agreement of its own without a Stripe
+ *              subscription (paying.ts): billed by hand, to the byrå or to
+ *              the company, listed in the result (and mailed to support by
  *              the cron), never a Stripe line
  *
  * What is billed rides the subscription, never a separate bill: one line per
@@ -36,7 +38,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { consentCovers, readOpenConsentsByCompany, type UsageConsent } from './consent'
 import { countUsageByCompany } from './counters'
 import { formatOre, includedThisMonth, USAGE_INVOICE_LABELS, USAGE_KINDS, USAGE_PRICES, usageLine, type UsageKind, type UsageLine } from './kinds'
-import { readByraAgreements, subscriptionPays } from './paying'
+import { readAgreementCovered, readByraAgreements, subscriptionPays } from './paying'
 
 export type StatementStatus = 'preview' | 'billing' | 'billed' | 'failed' | 'manual'
 export type PreviewReason = 'no_price' | 'nothing_billable' | 'billing_off' | 'no_consent' | 'not_paying'
@@ -55,8 +57,11 @@ export interface CloseUsageResult {
   statements: number
   billed: Array<{ companyId: string; amountOre: number; invoiceId: string | null }>
   failed: Array<{ companyId: string; error: string }>
-  /** Byrå clients' lines to bill to their byrå by hand (status manual). */
-  manual: Array<{ companyId: string; teamId: string; teamName: string; lines: UsageLine[] }>
+  /**
+   * Lines to bill by hand (status manual): a byrå client's to its byrå, and
+   * with teamId and teamName null, a company's own agreement's to the company.
+   */
+  manual: Array<{ companyId: string; teamId: string | null; teamName: string | null; lines: UsageLine[] }>
   /** Companies with a statement already billing or failed: left for a person. */
   needsAttention: string[]
 }
@@ -77,6 +82,8 @@ interface CompanyContext {
   consents: Map<UsageKind, UsageConsent>
   /** The byrå whose agreement covers the company, when one does. */
   byra: { teamId: string; teamName: string } | null
+  /** Covered by a grant given by hand to the company itself (paying.ts agreement). */
+  agreement: boolean
 }
 
 /** Ids per .in() read: a few hundred uuids would pass the URL length PostgREST takes. */
@@ -108,7 +115,7 @@ async function readStatements(service: SupabaseClient, period: string): Promise<
 type SubscriptionRow = { company_id: string; status: string | null; stripe_customer_id: string | null; stripe_subscription_id: string | null; plan: string | null }
 
 async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]): Promise<Map<string, CompanyContext>> {
-  const [settings, subscriptions, allowances, consents, byras] = await Promise.all([
+  const [settings, subscriptions, allowances, consents, byras, agreements] = await Promise.all([
     readByCompanies<{ company_id: string; is_sandbox: boolean | null }>(service, 'company_settings', 'company_id, is_sandbox', companyIds),
     readByCompanies<SubscriptionRow>(
       service,
@@ -125,6 +132,7 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
     ),
     readOpenConsentsByCompany(service, companyIds),
     readByraAgreements(service, companyIds),
+    readAgreementCovered(service, companyIds),
   ])
   const sandbox = new Map(settings.map((r) => [r.company_id, r.is_sandbox === true]))
   const subscription = new Map(subscriptions.map((r) => [r.company_id, r]))
@@ -143,6 +151,7 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
           bankPaymentsIncluded: allowanceOf(allowance.get(id) ?? null).included,
           consents: consents.get(id) ?? new Map(),
           byra: byras.get(id) ?? null,
+          agreement: agreements.has(id),
         },
       ]
     }),
@@ -287,7 +296,8 @@ async function billCompany(input: {
  * Close a month that has ended: write every company's statements and bill
  * what is above the included amount where the kind is billed, the charge is
  * open for the company and someone pays: its own active subscription (Stripe
- * lines), or its byrå's agreement (manual, billed to the byrå by hand).
+ * lines), its byrå's agreement (manual, billed to the byrå by hand), or an
+ * agreement of its own (manual, billed to the company by hand).
  * Refuses the current or a future month: a month still open would be billed
  * short.
  */
@@ -337,16 +347,17 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
       const status = existing.get(`${companyId}:${line.kind}`)
       return status !== 'billed' && status !== 'manual'
     })
-    const ownSubscription =
-      !!deps.stripe &&
-      subscriptionPays({
-        isSandbox: context.isSandbox,
-        status: context.subscriptionStatus,
-        customerId: context.customerId,
-        subscriptionId: context.subscriptionId,
-      })
+    const subscribed = subscriptionPays({
+      isSandbox: context.isSandbox,
+      status: context.subscriptionStatus,
+      customerId: context.customerId,
+      subscriptionId: context.subscriptionId,
+    })
+    const ownSubscription = !!deps.stripe && subscribed
     const byra = ownSubscription || context.isSandbox ? null : context.byra
-    const paying = ownSubscription || byra !== null
+    // Never beside a subscription that pays, even where Stripe is not configured here.
+    const agreement = context.agreement && !subscribed && !context.isSandbox && !byra
+    const paying = ownSubscription || byra !== null || agreement
     const toBill: UsageLine[] = []
     const previews: Array<ReturnType<typeof statementRow>> = []
     for (const line of open) {
@@ -362,6 +373,12 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
       await upsertStatements(service, toBill.map((line) => statementRow(companyId, period, line, 'manual', { reason: 'byra_agreement' })))
       result.statements += toBill.length
       result.manual.push({ companyId, teamId: byra.teamId, teamName: byra.teamName, lines: toBill })
+      continue
+    }
+    if (agreement) {
+      await upsertStatements(service, toBill.map((line) => statementRow(companyId, period, line, 'manual', { reason: 'own_agreement' })))
+      result.statements += toBill.length
+      result.manual.push({ companyId, teamId: null, teamName: null, lines: toBill })
       continue
     }
     try {
