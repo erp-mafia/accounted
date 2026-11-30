@@ -29,6 +29,7 @@ interface OrderRow {
   supplier_invoice_id: string
   status: string
   created_at: string
+  requested_execution_date: string
   supplier_invoice_payment_id: string | null
   provider_status: string | null
   provider_error_code: string | null
@@ -109,7 +110,9 @@ export async function loadOpenPaymentInstructions(
   const orders = await inChunks(ids, async (chunk) => {
     const { data, error } = await supabase
       .from('payment_orders')
-      .select('id, supplier_invoice_id, status, created_at, supplier_invoice_payment_id, provider_status, provider_error_code')
+      .select(
+        'id, supplier_invoice_id, status, created_at, requested_execution_date, supplier_invoice_payment_id, provider_status, provider_error_code',
+      )
       .eq('company_id', companyId)
       .in('supplier_invoice_id', chunk)
       .in('status', OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES)
@@ -122,6 +125,7 @@ export async function loadOpenPaymentInstructions(
       id: order.id,
       status: order.status,
       created_at: order.created_at,
+      requested_execution_date: order.requested_execution_date,
       provider_status: order.provider_status ?? null,
       provider_error_code: order.provider_error_code ?? null,
     }
