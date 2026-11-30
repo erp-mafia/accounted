@@ -7,9 +7,10 @@
 -- like a POS day or a webshop order does (BFL 5 kap 7 §). The transactions
 -- surface stays as it is: a card expense on the wallet has no bank line.
 --
--- The function body is that of 20261028103000 (the latest definition) with
--- the one added source type. Same signature, six arguments: CREATE OR
--- REPLACE keeps the grants; they are restated.
+-- The function body is that of 20261127160000 (the latest definition: a
+-- struck link is not the verifikat's underlag) with the one added source
+-- type; SECURITY DEFINER and every SET clause are kept. Same signature, six
+-- arguments: CREATE OR REPLACE keeps the grants; they are restated.
 --
 -- The partial index the needs-doc set is read from
 -- (idx_journal_entries_posted_needs_doc, 20261023093920) holds exactly the
@@ -23,7 +24,7 @@
 -- (lib/worklist/types.ts), here, in the index and in
 -- list_verifikat_missing_underlag below.
 --
--- pg-test: tests/pg/document-surfaces-unification.pg.test.ts and tests/pg/list-verifikat-missing-underlag.pg.test.ts
+-- pg-test: tests/pg/document-surfaces-unification.pg.test.ts, tests/pg/list-verifikat-missing-underlag.pg.test.ts and tests/pg/document-link-strike.pg.test.ts
 
 DROP INDEX IF EXISTS public.idx_journal_entries_posted_needs_doc;
 
@@ -105,16 +106,19 @@ BEGIN
       AND (p_until IS NULL OR je.entry_date <= p_until)
   ),
   -- The company's current documents on a verifikat. Superseded versions do
-  -- not satisfy BFL underlag. Only the company's own documents count:
-  -- another company's file is not this company's underlag (none is attached
-  -- across companies in production), and reading them once is what lets the
-  -- anti join below hash instead of probing per verifikat.
+  -- not satisfy BFL underlag, and neither does a struck link: the document
+  -- was attached to the wrong verifikat (enforce_document_link_strike). Only
+  -- the company's own documents count: another company's file is not this
+  -- company's underlag (none is attached across companies in production),
+  -- and reading them once is what lets the anti join below hash instead of
+  -- probing per verifikat.
   current_documents AS MATERIALIZED (
     SELECT d.journal_entry_id
     FROM document_attachments d
     WHERE d.company_id = p_company_id
       AND d.journal_entry_id IS NOT NULL
       AND d.is_current_version = true
+      AND d.link_struck_at IS NULL
   ),
   -- The company's supplier invoices whose source document is ANCHORED
   -- (journal_entry_id set): only anchored docs sit behind the WORM deletion
@@ -286,7 +290,7 @@ GRANT EXECUTE ON FUNCTION public.verifikat_without_documents(uuid, date, numeric
 
 -- The verifikat list's missing-underlag filter carries its own copy of the
 -- needs-doc list: list_verifikat_missing_underlag is restated from
--- 20261125143100 (the latest definition) with the same one source type
+-- 20261127160000 (the latest definition) with the same one source type
 -- added. Same signature: CREATE OR REPLACE keeps the grants; they are
 -- restated with its comment.
 
@@ -397,11 +401,13 @@ BEGIN
           'pos_daily_sales',
           'spend_item'
         )
-        -- Superseded document versions do not satisfy BFL underlag.
+        -- Superseded document versions do not satisfy BFL underlag, and
+        -- neither does a struck link (enforce_document_link_strike).
         AND NOT EXISTS (
           SELECT 1 FROM public.document_attachments d
           WHERE d.company_id = $1
             AND d.journal_entry_id = je.id AND d.is_current_version = true
+            AND d.link_struck_at IS NULL
         )
         -- Explicitly waived ("Inget underlag krävs").
         AND NOT EXISTS (
