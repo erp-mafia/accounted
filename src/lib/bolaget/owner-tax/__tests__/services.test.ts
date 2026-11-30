@@ -49,7 +49,7 @@ const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget
 const { loadPayrollCashPay } = await import('../payroll')
 const { loadInsiderTimeline } = await import('../insiders')
 const { accountRangeMovement, accountRangeBalance, loanAccountBalances } = await import('../ledger')
-const { loadOwnerLoansView } = await import('../loans-view')
+const { loadOwnerLoansView, loadBoardLoansNote } = await import('../loans-view')
 const { loadK10Year, saveK10Inputs, k10PdfBlockedReason } = await import('../k10')
 const { createOwnerLoan, updateOwnerLoan, setLoanInterest } = await import('../loans')
 const { loadKu20Status } = await import('../ku20')
@@ -488,6 +488,27 @@ describe('loadOwnerLoansView: the ledger scan', () => {
     expect(vi.mocked(loanAccountBalances).mock.calls[0]!.slice(2)).toEqual([['1685', '2893'], '2026-11-30'])
     expect(view.reconciliation).toEqual([{ account: '2893', register_amount: 0, ledger_amount: -20_000, difference: -20_000, matches: false, owner_loan_ids: [], flag: 'owed_by_related' }])
     expect(view.ledger_flagged).toBe(1)
+  })
+})
+
+describe('loadBoardLoansNote (ÅRL 5:18)', () => {
+  it('holds the loans owed at any time in the räkenskapsår, those repaid before the balance day too', async () => {
+    timeline({ board: [BO] })
+    mock.setTable('owner_loans', {
+      data: [
+        loanRow({ id: 'given-repaid', party_id: BO, direction: 'lends', account: '1685', principal: 50_000, outstanding: 0, status: 'repaid', start_date: '2026-02-01', repaid_on: '2026-06-30', interest_rate: 3 }),
+        loanRow({ id: 'old-repaid', party_id: BO, direction: 'lends', account: '1685', principal: 80_000, outstanding: 0, status: 'repaid', start_date: '2024-05-01', repaid_on: '2026-03-15', interest_rate: null }),
+        loanRow({ id: 'repaid-before', party_id: BO, direction: 'lends', account: '1685', principal: 10_000, outstanding: 0, status: 'repaid', start_date: '2024-05-01', repaid_on: '2025-12-01' }),
+        loanRow({ id: 'from-owner', party_id: BO }),
+      ],
+    })
+    const note = await loadBoardLoansNote(ctx, '2026-12-31', '2026-01-01')
+    expect(note.applicable).toBe(true)
+    expect(note.categories).toHaveLength(1)
+    expect(note.categories[0]!.items).toEqual([
+      { kind: 'loan', amount: 0, interest_rate: 3, terms: null, repaid_in_year: 50_000, repaid_on: '2026-06-30' },
+      { kind: 'loan', amount: 0, interest_rate: null, terms: null, repaid_in_year: null, repaid_on: '2026-03-15' },
+    ])
   })
 })
 

@@ -84,4 +84,21 @@ describe('buildBoardLoansNote (ÅRL 5:18)', () => {
     expect(note.text_sv).toContain('ställt säkerhet för styrelseledamöter och styrelsesuppleanter med sammanlagt 100 000 kr')
     expect(note.text_sv).toContain('verkställande direktör och vice verkställande direktör med sammanlagt 50 000 kr: 50 000 kr (räntesats 3,5 %, villkor: Amorteras månadsvis)')
   })
+
+  it('a loan given and repaid during the year is in the note with the amount repaid (5:18 andra stycket)', () => {
+    const note = buildBoardLoansNote('2026-12-31', [{ kind: 'loan', amount: 0, interest_rate: 3, terms: null, category: 'board', repaid_in_year: 50_000, repaid_on: '2026-06-30' }])
+    expect(note.applicable).toBe(true)
+    expect(note.categories[0]).toMatchObject({ category: 'board', loans_total: 0, repaid_total: 50_000 })
+    expect(note.text_sv).toBe(
+      'Under räkenskapsåret har bolaget lämnat lån till styrelseledamöter och styrelsesuppleanter som var återbetalda per 2026-12-31: ett lån (räntesats 3 %, återbetalt under räkenskapsåret 50 000 kr).',
+    )
+  })
+
+  it('a partly repaid loan names what is owed and what was repaid; a loan from an earlier year repaid in full names the day', () => {
+    const note = buildBoardLoansNote('2026-12-31', [
+      { kind: 'loan', amount: 60_000, interest_rate: null, terms: null, category: 'ceo', repaid_in_year: 40_000, repaid_on: null },
+      { kind: 'loan', amount: 0, interest_rate: 2, terms: null, category: 'ceo', repaid_in_year: null, repaid_on: '2026-03-15' },
+    ])
+    expect(note.text_sv).toContain('med sammanlagt 60 000 kr: 60 000 kr (ingen avtalad ränta, återbetalt under räkenskapsåret 40 000 kr); ett lån (räntesats 2 %, återbetalt i sin helhet 2026-03-15)')
+  })
 })

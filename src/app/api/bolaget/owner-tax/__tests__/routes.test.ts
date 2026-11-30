@@ -104,7 +104,7 @@ describe('GET /api/bolaget/owner-tax', () => {
     const body = await res.json()
     expect(body.data).toMatchObject({ year: 2026, k10: { income_year: 2026 }, special_list: [], can_download_ku20: true })
     expect(vi.mocked(loadK10Year).mock.calls[0]![1]).toBe(2026)
-    expect(vi.mocked(loadBoardLoansNote).mock.calls[0]![1]).toBe('2026-12-31')
+    expect(vi.mocked(loadBoardLoansNote).mock.calls[0]!.slice(1)).toEqual(['2026-12-31', '2026-01-01'])
   })
 
   it('without a year, reads the year the page opens on: last year in January', async () => {
