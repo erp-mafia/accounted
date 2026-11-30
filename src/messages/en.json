@@ -21268,6 +21268,7 @@
     "preview_action": "Preview",
     "preview_heading": "Preview",
     "preview_total": "Total",
+    "preview_free_equity": "Free equity left: {amount} (balance sheet {date})",
     "split_title": "Split of the dividend {date}",
     "split_basis": "From the share register on {date}.",
     "field_decided_on": "Decision day",

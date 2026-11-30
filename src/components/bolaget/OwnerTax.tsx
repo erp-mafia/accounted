@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { PlusIcon } from '@/components/icons'
 import { ContextPicker } from '@/components/common/ContextPicker'
-import { NAME_LINK_CLASS, ROW_ACTIONS_TD } from './register-table'
+import { NAME_LINK_CLASS, PREVIEW_LABEL_CLASS, ROW_ACTIONS_TD } from './register-table'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -175,14 +175,14 @@ export function OwnerTax() {
     if (!preview) return null
     const ban = (preview.loan_ban ?? null) as { status?: string } | null
     return (
-      <div className="space-y-2 rounded-lg p-4 text-[13px] bg-control shadow-raised">
-        <div className="text-xs font-medium text-muted-foreground">{t('preview_heading')}</div>
-        {ban?.status ? <div>{t(`ban_${ban.status}` as 'ban_prohibited')}</div> : null}
+      <section className="space-y-2 text-[13px]">
+        <h3 className={PREVIEW_LABEL_CLASS}>{t('preview_heading')}</h3>
+        {ban?.status ? <p>{t(`ban_${ban.status}` as 'ban_prohibited')}</p> : null}
         {warningsOf(preview).map((w) => (
           <AttnLine key={w}>{w}</AttnLine>
         ))}
-        {warningsOf(preview).length === 0 && !ban?.status ? <div className="text-muted-foreground">{t('preview_ok')}</div> : null}
-      </div>
+        {warningsOf(preview).length === 0 && !ban?.status ? <p className="text-muted-foreground">{t('preview_ok')}</p> : null}
+      </section>
     )
   }
 
@@ -821,7 +821,12 @@ export function OwnerTax() {
                 ) : null}
               </div>
               <p className="text-xs text-muted-foreground">{t('other_holdings_rule')}</p>
-              {preview ? <div className="rounded-lg p-4 text-[13px] text-muted-foreground bg-control shadow-raised">{t('inputs_preview')}</div> : null}
+              {preview ? (
+                <section className="space-y-2">
+                  <h3 className={PREVIEW_LABEL_CLASS}>{t('preview_heading')}</h3>
+                  <p className="text-[13px] text-muted-foreground">{t('inputs_preview')}</p>
+                </section>
+              ) : null}
             </div>
           ) : null}
           {footer(() => setInputs(null), () => void submitInputs(true), () => void submitInputs(false), t('save'))}

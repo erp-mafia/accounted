@@ -13,9 +13,9 @@ import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
-import { NAME_LINK_CLASS, ROW_ACTIONS_TD } from './register-table'
+import { NAME_LINK_CLASS, PREVIEW_LABEL_CLASS, ROW_ACTIONS_TD } from './register-table'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -412,65 +412,74 @@ export function CapitalEvents() {
     const lines = (preview.lines as Array<{ account_number: string; debit: number; credit: number }> | undefined) ?? []
     const holders = (preview.holders as Array<{ party_id: string; name: string; identity: string | null; share_count: number; amount: number }> | undefined) ?? []
     const warnings = (preview.warnings as string[] | undefined) ?? []
+    // A dividend's preview carries the ABL 17:3 check: what is left of the fritt eget kapital, and on which balance sheet.
+    const equity = (preview.equity as { available: number | null; balance_date: string | null } | undefined) ?? null
     return (
-      <div className="space-y-3 rounded-lg p-4 bg-control shadow-raised">
-        <h3 className="text-sm font-medium text-muted-foreground">{t('preview_heading')}</h3>
+      <section className="space-y-3">
+        <h3 className={PREVIEW_LABEL_CLASS}>{t('preview_heading')}</h3>
         {typeof preview.total_amount === 'number' && (
-          <p className="text-[13px]">
-            {t('preview_total')}: <span className="tabular-nums">{formatCurrency(preview.total_amount)}</span>
-          </p>
+          <div className="space-y-1 text-[13px]">
+            <p>
+              {t('preview_total')}: <span className="tabular-nums">{formatCurrency(preview.total_amount)}</span>
+            </p>
+            {equity && equity.available !== null && equity.balance_date ? (
+              <p className="text-muted-foreground">
+                {t('preview_free_equity', { amount: formatCurrency(equity.available), date: formatDate(equity.balance_date) })}
+              </p>
+            ) : null}
+          </div>
         )}
         {holders.length > 0 && (
-          <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
-<table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr>
-                <th className={TH_CLASS}>{t('col_holder')}</th>
-                <th className={cn(TH_CLASS, 'text-right')}>{t('col_shares')}</th>
-                <th className={cn(TH_CLASS, 'text-right')}>{t('col_amount')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {holders.map((h) => (
-                <tr key={h.party_id}>
-                  <td className={TD_CLASS} data-ph-mask="">
-                    {h.name}
-                    {h.identity ? <span className="ml-2 text-muted-foreground tabular-nums">{h.identity}</span> : null}
-                  </td>
-                  <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{h.share_count.toLocaleString('sv-SE')}</td>
-                  <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(h.amount)}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[13px]">
+              <thead>
+                <tr>
+                  <th className={VTH_CLASS}>{t('col_holder')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_shares')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('col_amount')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-</div>
+              </thead>
+              <tbody>
+                {holders.map((h) => (
+                  <tr key={h.party_id}>
+                    <td className={VTD_CLASS} data-ph-mask="">
+                      {h.name}
+                      {h.identity ? <span className="ml-2 text-muted-foreground tabular-nums">{h.identity}</span> : null}
+                    </td>
+                    <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{h.share_count.toLocaleString('sv-SE')}</td>
+                    <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{formatRowAmount(h.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {lines.length > 0 && (
-          <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
-<table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr>
-                <th className={TH_CLASS}>{t('col_account')}</th>
-                <th className={cn(TH_CLASS, 'text-right')}>{t('col_debit')}</th>
-                <th className={cn(TH_CLASS, 'text-right')}>{t('col_credit')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l, i) => (
-                <tr key={`${l.account_number}-${i}`}>
-                  <td className={cn(TD_CLASS, 'tabular-nums')}>{l.account_number}</td>
-                  <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{l.debit ? formatRowAmount(l.debit) : ''}</td>
-                  <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{l.credit ? formatRowAmount(l.credit) : ''}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[13px]">
+              <thead>
+                <tr>
+                  <th className={VTH_CLASS}>{t('col_account')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_debit')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('col_credit')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-</div>
+              </thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={`${l.account_number}-${i}`}>
+                    <td className={cn(VTD_CLASS, 'font-mono tabular-nums')}>{l.account_number}</td>
+                    <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{l.debit ? formatRowAmount(l.debit) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{l.credit ? formatRowAmount(l.credit) : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {warnings.map((w) => (
           <AttnLine key={w}>{w}</AttnLine>
         ))}
-      </div>
+      </section>
     )
   }
 

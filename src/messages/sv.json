@@ -21268,6 +21268,7 @@
     "preview_action": "Förhandsgranska",
     "preview_heading": "Förhandsgranskning",
     "preview_total": "Totalt",
+    "preview_free_equity": "Fritt eget kapital kvar: {amount} (balansräkningen {date})",
     "split_title": "Fördelning av utdelningen {date}",
     "split_basis": "Enligt aktieboken {date}.",
     "field_decided_on": "Beslutsdag",
