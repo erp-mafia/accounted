@@ -1,5 +1,11 @@
 import type { AppQuestion } from '@/lib/questions/app-answer'
 
+/**
+ * How long after an answer Hem says the answers are being gone through and
+ * reads itself again: what an answer leads to arrives within this time.
+ */
+export const ANSWER_PICKUP_WINDOW_MS = 15 * 60 * 1000
+
 /** What the walk shows of a question. */
 export type WalkQuestion = Pick<AppQuestion, 'question_id' | 'question' | 'why' | 'options'>
 
@@ -25,11 +31,11 @@ export interface WalkState {
   order: string[]
   /** The place in `order` the walk is at; `order.length` when it is finished. */
   index: number
-  /** The sentence each answered question saved, by question id. */
+  /** What the person answered, by question id: the option's label or their own words. */
   answered: Record<string, string>
   /** The ids passed with "Inte nu". */
   passed: string[]
-  /** The latest answer, while it can be undone. */
+  /** The latest answer, while it can be undone. `fact` is the answer as the person gave it. */
   last: { id: string; fact: string } | null
 }
 

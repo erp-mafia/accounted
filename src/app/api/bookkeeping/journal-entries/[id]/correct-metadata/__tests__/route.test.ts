@@ -3,8 +3,9 @@
  * (metadata rättelse of a posted verifikat via the audited RPC).
  *
  * Covers: 401, validation 400 (empty body / blank description / bad date),
- * rule-violation 409 passthrough (Swedish RPC messages verbatim), tenant
- * guard 403, unexpected RPC failure 500, and the happy path.
+ * rule-violation 409 passthrough (Swedish RPC messages verbatim), a booked
+ * salary run's verifikat as SALARY_RUN_CORRECTION_OWN_FLOW, tenant guard 403,
+ * unexpected RPC failure 500, and the happy path.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
@@ -35,6 +36,13 @@ vi.mock('@/lib/auth/require-write', () => ({
 }))
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
+
+// The bank matcher a moved date runs afterwards (its own tests in
+// lib/reconciliation/__tests__/voucher-bank-link.test.ts).
+const meetBankRowsMock = vi.fn().mockResolvedValue({ linked: 0, suggested: 0 })
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => meetBankRowsMock(...args),
+}))
 
 import { POST } from '../route'
 
@@ -89,6 +97,30 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct-metadata', () => {
     expect(body.error.message).toContain('låst')
   })
 
+  // A new date on a booked salary run's verifikat: correct_entry_metadata
+  // refuses it while Korrigera lönekörning can act (migration 20261128170000).
+  it('answers a date change of a booked salary run\'s verifikat as 409 SALARY_RUN_CORRECTION_OWN_FLOW naming the run', async () => {
+    rpcMock.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'P0001',
+        message: 'Verifikatet hör till en bokförd lönekörning och rättas med Korrigera lönekörning på lönekörningen.',
+        hint: 'salary_run_correction_own_flow',
+        details: 'run-1',
+      },
+    })
+
+    const response = await POST(makeRequest({ entry_date: '2026-07-24' }), params())
+    const { body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { salaryRunId?: string } }
+    }>(response)
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_CORRECTION_OWN_FLOW')
+    expect(body.error.details).toEqual({ salaryRunId: 'run-1' })
+    expect(body.error.message).toMatch(/Korrigera lönekörning/)
+  })
+
   it('maps the tenant guard (42501) to 403', async () => {
     rpcMock.mockResolvedValue({
       data: null,
@@ -137,6 +169,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct-metadata', () => {
       p_actor_type: 'user',
       p_actor_label: null,
     })
+    // The date moved: the verifikat meets the open bank row it now books.
+    expect(meetBankRowsMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'entry-1', expect.anything())
   })
 
   it('retries once without the actor when the database predates the actor parameters (PGRST202)', async () => {
@@ -164,7 +198,10 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct-metadata', () => {
   })
 
   it('sends null for omitted fields (description-only edit)', async () => {
-    rpcMock.mockResolvedValue({ data: { changed: true, log_id: 'log-2' }, error: null })
+    rpcMock.mockResolvedValue({
+      data: { changed: true, log_id: 'log-2', old_entry_date: '2026-07-01', new_entry_date: '2026-07-01' },
+      error: null,
+    })
 
     const response = await POST(makeRequest({ description: 'Bara texten' }), params())
 
@@ -173,5 +210,7 @@ describe('POST /api/bookkeeping/journal-entries/[id]/correct-metadata', () => {
       'correct_entry_metadata',
       expect.objectContaining({ p_description: 'Bara texten', p_entry_date: null }),
     )
+    // Only the text changed: the verifikat books what it booked before.
+    expect(meetBankRowsMock).not.toHaveBeenCalled()
   })
 })

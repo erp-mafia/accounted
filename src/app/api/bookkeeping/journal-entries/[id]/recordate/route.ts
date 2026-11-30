@@ -5,6 +5,7 @@ import { RecordateJournalEntrySchema } from '@/lib/api/schemas'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 
 /**
  * POST /api/bookkeeping/journal-entries/[id]/recordate
@@ -25,6 +26,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+    // The verifikat posted on its new date meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    const correctedId = (outcome.data as { corrected?: { id?: string } | null }).corrected?.id
+    if (correctedId) await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, user.id, correctedId, log)
     return NextResponse.json({ data: outcome.data })
   },
   { requireWrite: true },

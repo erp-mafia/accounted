@@ -8,18 +8,16 @@ import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
+import { countBulkResults, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
 import type { PendingOperation } from '@/types'
 
 // Commits run one after another, and an approved match_batch_allocate of
 // MAX_BANK_ROW_SPLIT invoices alone comes close to the platform's 60 s
-// default (lib/reconciliation/limits.ts).
+// default (lib/reconciliation/limits.ts). New proposals start only while the
+// start budget lasts (lib/pending-operations/bulk-commit-budget.ts), so the
+// platform never cuts a commit off at this ceiling.
 export const maxDuration = 300
-
-interface BulkCommitItemResult {
-  id: string
-  status: 'committed' | 'failed' | 'skipped' | 'rejected'
-  error?: string
-}
 
 // Swedish display labels for already-handled operations; the raw enum values
 // are English and must not reach the user-visible per-item error strings.
@@ -58,6 +56,7 @@ export const POST = withRouteContext(
 
     const opsById = new Map((ops ?? []).map((op) => [op.id, op as PendingOperation]))
     const results: BulkCommitItemResult[] = []
+    const budget = createStartBudget()
     // Staged attests approved together reach their registrant as one mail, after the loop.
     const attestDecisions = createAttestDecisionBatch()
 
@@ -86,6 +85,14 @@ export const POST = withRouteContext(
             status: 'skipped',
             error: 'Hög risk: kräver individuellt godkännande',
           })
+          continue
+        }
+
+        // Past the budget nothing more is claimed: the page sends these
+        // again in its next request, rather than the platform cutting a
+        // commit off halfway and leaving it in 'committing'.
+        if (!budget.tryStart()) {
+          results.push({ id, status: 'not_started' })
           continue
         }
 
@@ -128,12 +135,14 @@ export const POST = withRouteContext(
       await attestDecisions.flush()
     }
 
+    const counts = countBulkResults(results)
     const summary = {
       total: results.length,
-      committed: results.filter((r) => r.status === 'committed').length,
-      failed: results.filter((r) => r.status === 'failed').length,
-      skipped: results.filter((r) => r.status === 'skipped').length,
-      rejected: results.filter((r) => r.status === 'rejected').length,
+      committed: counts.committed,
+      failed: counts.failed,
+      skipped: counts.skipped,
+      rejected: counts.rejected,
+      not_started: counts.not_started,
     }
 
     return NextResponse.json({ data: { results, summary } })

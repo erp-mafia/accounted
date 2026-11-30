@@ -450,12 +450,12 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   const undoRemoval = useUndoRemoval(onRemovalUndone)
 
   const onDone = useCallback(
-    async (item: InkorgItem, outcome: { leaves: boolean; payInBank?: PayInBankTarget; dropped?: boolean }) => {
+    async (item: InkorgItem, outcome: { leaves: boolean; payInBank?: PayInBankTarget; dropped?: boolean; putBack?: boolean }) => {
       const id = item.id
       if (outcome.payInBank) setPayInBank(outcome.payInBank)
       // Taken out of the Inkorg: said in a toast whose Ångra puts it back, when it can come back.
       // One that cannot gets no toast: its confirm already said it cannot be undone.
-      if (outcome.dropped && removalCanBePutBack(item)) toast({ title: t('drop_done'), action: undoRemoval([id]) })
+      if (outcome.dropped && outcome.putBack) toast({ title: t('drop_done'), action: undoRemoval([id]) })
       // "Klart" first, so the stage carries it as it leaves.
       if (outcome.leaves) setFinishingId(id)
       // The receipt it came with follows it onto its booking (lib/operations/inbox-companion.ts),

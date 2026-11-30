@@ -160,7 +160,7 @@ export default function BankFileConfirmStep({
                 <span className="text-xs">{card ? t('import_card_credits') : 'Inkomster'}</span>
               </div>
               {(currencyTotals.length ? currencyTotals : [{ currency: 'SEK', total_income: 0, total_expenses: 0 }]).map((row) => (
-                <p key={row.currency} className="text-xl font-display tabular-nums">
+                <p key={row.currency} className="text-xl font-display tabular-nums text-success">
                   {formatCurrency(row.total_income, row.currency)}
                 </p>
               ))}

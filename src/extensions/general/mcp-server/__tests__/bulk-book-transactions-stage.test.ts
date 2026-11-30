@@ -26,7 +26,7 @@ vi.mock('@/lib/transactions/booking-duplicate-detection', async (importOriginal)
 // the filing record at staging: stubbed, so the queued reads stay the
 // operation's own. The staged row it is asked with is kept, so a renamed
 // preview field cannot drop the note unseen; its own tests pin the rest.
-const filedVatNote = vi.hoisted(() => ({ stagedFiledVatNote: vi.fn(async (..._args: unknown[]) => null as string | null) }))
+const filedVatNote = vi.hoisted(() => ({ stagedFiledVatNote: vi.fn(async (..._args: unknown[]) => null as { text: string; periods: unknown[] } | null) }))
 vi.mock('@/lib/pending-operations/filed-vat-note', () => filedVatNote)
 
 const bulkBook = tools.find((t) => t.name === 'gnubok_bulk_book_transactions')!
@@ -121,8 +121,7 @@ describe('gnubok_bulk_book_transactions: staged from the operation', () => {
     // What the filed-momsperiod note reads off the staged row: a new
     // samlingsverifikat, its one date and the lines it posts.
     expect(filedVatNote.stagedFiledVatNote).toHaveBeenCalledWith(
-      supabase,
-      'company-1',
+      expect.objectContaining({ supabase, companyId: 'company-1' }),
       expect.objectContaining({
         operation_type: 'bulk_book_transactions',
         preview_data: expect.objectContaining({
@@ -134,7 +133,6 @@ describe('gnubok_bulk_book_transactions: staged from the operation', () => {
           ],
         }),
       }),
-      expect.anything(),
     )
     const inserted = findCall('pending_operations', 'insert')?.[0] as Record<string, unknown>
     expect(inserted.operation_type).toBe('bulk_book_transactions')

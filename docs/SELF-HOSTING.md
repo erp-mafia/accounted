@@ -49,8 +49,8 @@ npm install -g supabase
 # Link to your project
 supabase link --project-ref <your-project-ref>
 
-# Push all migrations
-supabase db push
+# Push all migrations (--include-all: see "Updating" below)
+supabase db push --include-all
 ```
 
 **Option B: SQL Editor:**
@@ -513,8 +513,10 @@ current image is all it needs.
 If a new release includes database migrations, apply them before restarting:
 
 ```bash
-supabase db push
+supabase db push --include-all
 ```
+
+Keep `--include-all`. Migrations are numbered when they are written and merged when they are ready, so a release can bring a migration whose version is older than one your database already has. Without the flag the CLI then applies nothing and stops with "Found local migration files to be inserted before the last migration on remote database", and the app runs against a schema missing every migration behind it. Production applies migrations the same way. Add `--dry-run` first to see the list.
 
 Check the [release notes](https://github.com/erp-mafia/accounted/releases) for migration instructions.
 

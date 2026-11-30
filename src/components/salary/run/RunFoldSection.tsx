@@ -5,13 +5,14 @@ import { ChevronRightIcon } from '@/components/icons'
 import { cn } from '@/lib/utils'
 
 /**
- * A run-page section that is reference once its step is past: the kicker
- * line itself opens and closes it, closed until asked for. The run page
- * folds Beräkning och verifikat this way once the run is approved, so the
- * step the run is in leads the page.
+ * A run-page section that is reference, not the step: the kicker line itself
+ * opens and closes it, closed until asked for (open from the start with
+ * `defaultOpen`). The run page folds its underlag (the calculation per
+ * employee, the verifikat and the AGI figures) this way, so the employees,
+ * their totals and the step fit one screen.
  */
-export function RunFoldSection({ kicker, children }: { kicker: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
+export function RunFoldSection({ kicker, defaultOpen = false, children }: { kicker: string; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
     <section>
       <button
