@@ -589,8 +589,9 @@ export async function bookWebshopDay(
     }
   }
 
-  // The claim guards both links plus the manual mark, like the single
-  // booking: a concurrent booking, invoice or mark on any row loses the day.
+  // The claim guards both links plus the manual mark and the hide, like the
+  // single booking: a concurrent booking, invoice, mark or Dölj on any row
+  // loses the day.
   const ids = included.map((i) => i.order.id)
   let claimedCount = 0
   for (const [from, groupIds] of claimGroups) {
@@ -606,6 +607,7 @@ export async function bookWebshopDay(
       )
         .is('invoice_id', null)
         .is('manually_booked_at', null)
+        .is('hidden_at', null)
         .select('id')
       if (claimError) {
         log.error('webshop day claim failed', claimError, { entryId: draft.id })

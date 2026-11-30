@@ -6,6 +6,18 @@
 
 <!-- Which AI tools did you use, and for what? Write "None" if you used none. Policy: "AI-Assisted Contributions" in .github/CONTRIBUTING.md. -->
 
+## Security impact
+
+<!-- Tick every area this PR touches, and say how in "What and why". -->
+
+- [ ] Auth or sessions
+- [ ] Tenancy or RLS
+- [ ] Cryptography or secrets
+- [ ] Personal data
+- [ ] Migrations or grants
+- [ ] CI or workflows
+- [ ] None of the above
+
 ## Checklist
 
 - [ ] Title follows [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`)

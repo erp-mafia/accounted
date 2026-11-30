@@ -33,6 +33,7 @@ import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment
 import { employeeBankDetailsRemark } from '@/lib/payments/bank-account'
 import { runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
 import { refreshRunYtd } from '@/lib/salary/ytd'
+import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 
 /** The roster columns validateRunForApproval reads. */
 export const APPROVAL_ROSTER_SELECT =
@@ -189,6 +190,12 @@ export async function approveReviewedSalaryRun(
   const ytdRefresh = await refreshRunYtd(supabase, { companyId, salaryRunId })
   if (!ytdRefresh.ok) {
     log.warn('YTD refresh failed after approval', { salaryRunId, message: ytdRefresh.message })
+  }
+  // The payslip's semestersaldo, frozen with the run from here on. Non-fatal
+  // for the same reason: display only.
+  const vacationSnapshot = await snapshotRunVacationBalances(supabase, { companyId, salaryRunId })
+  if (!vacationSnapshot.ok) {
+    log.warn('vacation balance snapshot failed after approval', { salaryRunId, message: vacationSnapshot.message })
   }
 
   try {

@@ -82,7 +82,6 @@ import {
 
 const log = createLogger('whatsapp-inbox/process-inbound')
 
-export { CHAT_ALLOWED_MIME_TYPES } from './chat-mime'
 import { CHAT_ALLOWED_MIME_TYPES, normalizeChatMime } from './chat-mime'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatCurrency } from '@/lib/utils'

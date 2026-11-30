@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
+import { ReskontraTieSentence, useReskontraTie } from '@/components/reports/ReskontraTie'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
@@ -126,7 +127,6 @@ import { StartCard } from '@/components/dashboard/StartCard'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import type { FiscalPeriod } from '@/types'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
 
@@ -378,6 +378,13 @@ export default function InvoicesPage() {
   // Reminders (accounted#104): the offer or the status control, read once
   // after the list has loaded and only while REMINDERS_SENDING_ENABLED is on.
   const reminders = useInvoiceListReminders(!isQuotesList && !isLoading && !isInvoicer)
+  // The kundreskontra against 1510, in the top bar: read once the list is on
+  // screen, nothing until it has arrived (lib/reports/reskontra-tie.ts). The
+  // invoicing-only role reaches no reports, and a quote is no receivable.
+  const reskontraTie = useReskontraTie('customer', {
+    enabled: !isQuotesList && !isInvoicer && !isLoading,
+    accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
+  })
 
   // "Ny faktura" (and offert, proforma, självfaktura, copy) is its own page,
   // the one-screen editor at /invoices/new. Old links that opened the list's
@@ -1144,7 +1151,10 @@ export default function InvoicesPage() {
   return (
     <div className="space-y-8">
       {/* Page header (concept scene 15): title + invoice actions */}
-      <PageHeader title={t(isQuotesList ? 'title_quotes' : 'title')} action={<>
+      <PageHeader
+        title={t(isQuotesList ? 'title_quotes' : 'title')}
+        meta={reskontraTie ? <ReskontraTieSentence tie={reskontraTie} ledger="customer" /> : undefined}
+        action={<>
           {isQuotesList ? (
             // One way to make a quote, so a plain button: no modes to remember.
             <Button size="toolbar"

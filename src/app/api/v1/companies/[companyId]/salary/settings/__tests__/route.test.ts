@@ -107,6 +107,7 @@ const SALARY_SETTINGS_SELECT =
 const DEFAULT_POLICY = {
   partial_month: 'workdays',
   sick_rate: 'daily_divisor',
+  short_leave_rate: 'daily_divisor',
   long_leave: 'workdays',
   leave_context: 'all_registered',
   net_rounding: 'up',
@@ -892,6 +893,7 @@ describe('PATCH salary_calculation_policy', () => {
     const written = {
       partial_month: 'annual_calendar_days',
       sick_rate: 'annual_hourly',
+      short_leave_rate: 'daily_divisor',
       long_leave: 'workdays',
       leave_context: 'all_registered',
       net_rounding: 'up',
@@ -987,6 +989,7 @@ describe('PATCH salary_calculation_policy', () => {
     expect(body.data.preview.salary_calculation_policy).toEqual({
       ...DEFAULT_POLICY,
       sick_rate: 'annual_hourly',
+      short_leave_rate: 'daily_divisor',
       long_leave: 'calendar_after_five_workdays',
     })
     expect(supabaseMock.payloads('company_settings', 'update')).toHaveLength(0)

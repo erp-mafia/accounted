@@ -73,6 +73,23 @@ export interface ArrowKeyEventLike {
 }
 
 /**
+ * True when nothing nearer the user owns a plain keydown: not handled
+ * already, not composing, no modifier, not typed into a field, no overlay
+ * open. resolveArrowKeyAction and the resultatrapport's month grid
+ * (lib/reports/month-grid.ts) take a key only when this holds.
+ */
+export function isPlainKeyFree(e: ArrowKeyEventLike, doc: OverlayProbeDocument): boolean {
+  if (e.defaultPrevented || e.isComposing) return false
+  // Plain keys only: modified arrows are browser/OS shortcuts
+  // (cmd+arrow is history navigation on macOS).
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false
+  // Never steal arrows from text editing (e.g. the notes textarea on the
+  // verifikat page).
+  if (isEditableTarget(e.target)) return false
+  return !isOverlayBlocking(doc)
+}
+
+/**
  * The full keydown decision: which paging action, if any, a keydown event
  * should trigger. Returns null whenever anything nearer the user owns the key.
  */
@@ -81,13 +98,6 @@ export function resolveArrowKeyAction(
   doc: OverlayProbeDocument,
 ): 'prev' | 'next' | null {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return null
-  if (e.defaultPrevented || e.isComposing) return null
-  // Plain arrows only: modified arrows are browser/OS shortcuts
-  // (cmd+arrow is history navigation on macOS).
-  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null
-  // Never steal arrows from text editing (e.g. the notes textarea on the
-  // verifikat page).
-  if (isEditableTarget(e.target)) return null
-  if (isOverlayBlocking(doc)) return null
+  if (!isPlainKeyFree(e, doc)) return null
   return e.key === 'ArrowLeft' ? 'prev' : 'next'
 }

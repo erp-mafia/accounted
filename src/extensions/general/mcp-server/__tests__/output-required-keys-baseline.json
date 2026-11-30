@@ -228,6 +228,7 @@
     "gnubok_list_expense_claims": ["expense_claims","next_cursor"],
     "gnubok_list_feed_connections": ["connections","instructions"],
     "gnubok_list_fiscal_periods": ["count","periods"],
+    "gnubok_list_inbound_mail": ["days","has_more","mails"],
     "gnubok_list_inbox_items": ["count","items"],
     "gnubok_list_invoice_peppol_deliveries": ["access","deliveries","invoice_id","transport"],
     "gnubok_list_invoice_underlag": ["invoice_id","underlag"],

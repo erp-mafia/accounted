@@ -1,13 +1,13 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { BookOpenIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import TemplatePicker from '@/components/transactions/TemplatePicker'
-import { applyTemplate } from '@/lib/bookkeeping/template-library'
+import { isPerLineTemplate, templateFormLines } from '@/lib/bookkeeping/template-library'
 import { proposalLinesToFormLines } from '@/lib/bookkeeping/proposal-lines'
 import type { BookingTemplate } from '@/lib/bookkeeping/booking-templates'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -17,6 +17,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { parseAmountInput, formatAmountInput } from '@/lib/money'
 import type { BookingTemplateCategory, BookingTemplateLibrary, EntityType } from '@/types'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
+import { useAccounts } from '@/lib/reference-data/hooks'
 
 interface Props {
   onApply: (lines: FormLine[], description: string, category?: BookingTemplateCategory) => void
@@ -38,7 +39,8 @@ function parseAmount(raw: string): number {
  * Bokför direkt): the same picker as beside a bank row, with one thing a
  * bank row already has and a form does not, the total. With a valid total
  * a click on a template applies it; without one the template is held and
- * the total field takes focus.
+ * the total field takes focus. A per-line template needs no total: a click
+ * puts its lines in the form without amounts, to be typed line by line.
  */
 export default function TemplateApplyButton({ onApply, entityType, defaultAmount, disabled }: Props) {
   const t = useTranslations('tx_template_picker')
@@ -50,6 +52,12 @@ export default function TemplateApplyButton({ onApply, entityType, defaultAmount
   const [applying, setApplying] = useState(false)
   const amountRef = useRef<HTMLInputElement>(null)
   const resolvedEntity = entityType ?? company?.entity_type
+  // A template line saved without text gets its account's name (templateLineLabel).
+  const { accounts } = useAccounts()
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
 
   const close = useCallback(() => setAnchor(null), [])
 
@@ -63,7 +71,11 @@ export default function TemplateApplyButton({ onApply, entityType, defaultAmount
   const apply = useCallback(
     async (choice: Picked, total: number) => {
       if (choice.kind === 'library') {
-        onApply(applyTemplate(choice.raw.lines, total), choice.raw.name, choice.raw.category)
+        onApply(
+          templateFormLines(choice.raw, total, (account) => accountNames.get(account)),
+          choice.raw.name,
+          choice.raw.category,
+        )
         setAnchor(null)
         return
       }
@@ -82,10 +94,11 @@ export default function TemplateApplyButton({ onApply, entityType, defaultAmount
         setApplying(false)
       }
     },
-    [onApply, toast],
+    [onApply, toast, accountNames],
   )
 
   const choose = (choice: Picked) => {
+    if (choice.kind === 'library' && isPerLineTemplate(choice.raw)) return void apply(choice, 0)
     const total = parseAmount(amount)
     if (total > 0) return void apply(choice, total)
     setPicked(choice)

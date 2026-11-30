@@ -790,6 +790,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/invoices/preview-pdf': INVOICING_READ,
     'POST /api/invoices/preview-email': INVOICING_READ,
     'POST /api/invoices/:id/quote-status': INVOICING_RECORD,
+    // A new due date on a sent invoice: nothing is booked.
+    'POST /api/invoices/:id/due-date': INVOICING_RECORD,
     'PUT /api/invoices/autogiro/settings': INVOICING_RECORD,
     '/api/customers': INVOICING_RECORD,
     '/api/articles': INVOICING_RECORD,

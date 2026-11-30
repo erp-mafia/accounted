@@ -324,15 +324,3 @@ export function computeComponentDepreciation(
   }
   return { amount: total, proRated, perComponent }
 }
-
-/** The register's view of a component on a date: what is on the books. */
-export interface ComponentBalance {
-  componentId: string
-  name: string
-  cost: number
-  /** Opening plus everything posted (and the given charge to date). */
-  accumulatedDepreciation: number
-  writtenDown: number
-  revalued: number
-  carryingAmount: number
-}

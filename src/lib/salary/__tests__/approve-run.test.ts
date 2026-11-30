@@ -12,10 +12,14 @@ vi.mock('@/lib/events', () => ({
 vi.mock('@/lib/salary/ytd', () => ({
   refreshRunYtd: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
 }))
+vi.mock('@/lib/salary/payslips/vacation-balance-snapshot', () => ({
+  snapshotRunVacationBalances: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
+}))
 
 import { approveReviewedSalaryRun, validateRunForApproval, type ApprovalRosterRow } from '../approve-run'
 import { eventBus } from '@/lib/events'
 import { refreshRunYtd } from '@/lib/salary/ytd'
+import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
 const ARGS = { companyId: 'company-1', userId: 'user-1', salaryRunId: 'run-1', log }
@@ -177,6 +181,8 @@ describe('approveReviewedSalaryRun', () => {
       expect.objectContaining({ status: 'approved', approved_by: 'user-1' }),
     ])
     expect(refreshRunYtd).toHaveBeenCalledWith(supabase, { companyId: 'company-1', salaryRunId: 'run-1' })
+    // The payslip's semestersaldo is frozen with the approval.
+    expect(snapshotRunVacationBalances).toHaveBeenCalledWith(supabase, { companyId: 'company-1', salaryRunId: 'run-1' })
     expect(eventBus.emit).toHaveBeenCalledWith({
       type: 'salary_run.approved',
       payload: { salaryRunId: 'run-1', approvedBy: 'user-1', userId: 'user-1', companyId: 'company-1' },
@@ -194,6 +200,7 @@ describe('approveReviewedSalaryRun', () => {
       data: { run: null, warnings: [], verdict: { uncalculated: [], blocking: [], bankDetails: [], warnings: [] } },
     })
     expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(snapshotRunVacationBalances).not.toHaveBeenCalled()
     expect(eventBus.emit).not.toHaveBeenCalled()
   })
 

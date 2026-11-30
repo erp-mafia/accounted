@@ -129,6 +129,7 @@ export const inboxItemsList = defineOperation({
       'amount is in the document\'s currency: compare with a transaction\'s amount only after converting.',
       'A matched item whose transaction is booked can still have underlag_status unlinked: the document did not reach the verifikat.',
       'The page is in data.inbox_items with data.next_cursor; a cursor that no longer decodes starts from the first page.',
+      'A mail whose attachments were all in the inbox already files no new item: GET /inbox-items/inbound-mail lists every mail received and what became of it.',
     ],
     example: { response: { data: { inbox_items: [EXAMPLE_ITEM], next_cursor: null }, meta: META } },
   },
