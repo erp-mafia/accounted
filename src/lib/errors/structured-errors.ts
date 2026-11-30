@@ -7613,6 +7613,22 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     message_sv: 'Leverantören kunde inte tas bort.',
     message_en: 'Failed to delete supplier.',
   },
+  // The dashboard's hard delete (DELETE /api/suppliers/:id) refused because
+  // supplier invoices still point at the supplier: supplier_invoices.supplier_id
+  // is ON DELETE RESTRICT, and an invoice row keeps no copy of the seller's
+  // name or address. details.invoice_count says how many.
+  SUPPLIER_DELETE_HAS_INVOICES: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantören kan inte tas bort eftersom den har leverantörsfakturor. Fakturorna behöver leverantörens namn och adress.',
+    message_en:
+      "The supplier cannot be deleted because it has supplier invoices. The invoices need the supplier's name and address.",
+    remediation: {
+      description:
+        'Supplier invoices still point at this supplier (details.invoice_count), so it is never deleted; retrying will not help. To take it out of the roster, archive it instead: gnubok_archive_supplier, or DELETE /api/v1/companies/{companyId}/suppliers/{id}, which sets archived_at once none of its invoices is open.',
+      tool: 'gnubok_archive_supplier',
+    },
+  },
   // v1 archive refusal: leverantörsfakturor pointing at this supplier still
   // need its name/address for BFL 7 kap audit. Issue credit notes first.
   SUPPLIER_HAS_INVOICES: {
