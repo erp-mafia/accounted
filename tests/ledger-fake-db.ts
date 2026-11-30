@@ -451,5 +451,3 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
     },
   }
 }
-
-export type LedgerFakeDb = ReturnType<typeof createLedgerFakeDb>

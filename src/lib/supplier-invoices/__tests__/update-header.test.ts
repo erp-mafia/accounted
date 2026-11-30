@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
-import { updateSupplierInvoiceHeader } from '../update-header'
+import { PAYMENT_DAY_NOT_MOVED_WARNING, updateSupplierInvoiceHeader } from '../update-header'
 
 const COMPANY = 'company-1'
 const INVOICE = 'si-1'
@@ -58,8 +58,12 @@ function invoiceTable(
   }
 }
 
-function setup(table: TableMockResolver, companyId = COMPANY) {
-  const mock = createTableMockSupabase({ supplier_invoices: table })
+function setup(
+  table: TableMockResolver,
+  companyId = COMPANY,
+  others: Parameters<typeof createTableMockSupabase>[0] = {},
+) {
+  const mock = createTableMockSupabase({ supplier_invoices: table, ...others })
   const ctx = {
     supabase: mock.supabase,
     companyId,
@@ -83,13 +87,17 @@ describe('updateSupplierInvoiceHeader: what it changes', () => {
     expect(pinned).toContain(`company_id=${COMPANY}`)
   })
 
-  it('reads and writes supplier_invoices only: never a journal entry or a journal line', async () => {
+  it('writes supplier_invoices only: never a journal entry or a journal line', async () => {
     const booked = { ...STORED, registration_journal_entry_id: ENTRY }
     const { ctx, mock } = setup(invoiceTable(booked))
 
     await updateSupplierInvoiceHeader(ctx, INVOICE, { due_date: '2999-02-01', payment_reference: '5501200018' })
 
-    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices']))
+    // A new due date also reads what pays the invoice (the payment-day warning).
+    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices', 'supplier_payment_batch_items', 'payment_orders']))
+    for (const table of ['supplier_payment_batch_items', 'payment_orders']) {
+      for (const method of ['insert', 'update', 'upsert', 'delete']) expect(mock.findCalls(table, method)).toEqual([])
+    }
     expect(mock.supabase.rpc).not.toHaveBeenCalled()
   })
 
@@ -158,6 +166,81 @@ describe('updateSupplierInvoiceHeader: what it changes', () => {
       },
     })
     expect(written()).toEqual([])
+  })
+})
+
+describe('updateSupplierInvoiceHeader: an open bank payment keeps its day', () => {
+  const ORDER_DAY = '2999-03-15'
+  const order = (fields: Record<string, unknown> = {}) => ({
+    id: 'po-1',
+    supplier_invoice_id: INVOICE,
+    status: 'accepted',
+    created_at: '2026-06-01T09:00:00Z',
+    requested_execution_date: ORDER_DAY,
+    supplier_invoice_payment_id: null,
+    provider_status: 'ACSP',
+    provider_error_code: null,
+    ...fields,
+  })
+  const withOrder = (row: Record<string, unknown> | null) => ({
+    supplier_payment_batch_items: { data: [] },
+    payment_orders: { data: row ? [row] : [] },
+  })
+
+  it('a new due date apart from the payment day warns with the order and its day, and the date still changes', async () => {
+    const { ctx, written } = setup(invoiceTable(STORED), COMPANY, withOrder(order()))
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { due_date: '2999-02-01' })
+
+    expect(outcome).toMatchObject({ ok: true, data: { due_date: '2999-02-01' } })
+    expect(written()).toEqual([{ due_date: '2999-02-01' }])
+    const warnings = outcome.ok && !outcome.dryRun ? outcome.warnings : undefined
+    expect(warnings).toEqual([
+      expect.objectContaining({ code: PAYMENT_DAY_NOT_MOVED_WARNING, payment_order_id: 'po-1', requested_execution_date: ORDER_DAY }),
+    ])
+    expect(warnings?.[0].message_sv).toContain(ORDER_DAY)
+    expect(warnings?.[0].message_en).toContain(ORDER_DAY)
+  })
+
+  it('a dry run says the same in preview.warnings and writes nothing', async () => {
+    const { ctx, written } = setup(invoiceTable(STORED), COMPANY, withOrder(order({ status: 'approved' })))
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { due_date: '2999-02-01' }, { dryRun: true })
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { warnings: [expect.objectContaining({ code: PAYMENT_DAY_NOT_MOVED_WARNING, payment_order_id: 'po-1' })] },
+    })
+    expect(written()).toEqual([])
+  })
+
+  it('says nothing when the day is the new due date, the order executed, nothing pays the invoice, or the due date stays', async () => {
+    const cases: Array<[Record<string, unknown> | null, Record<string, string>]> = [
+      [order(), { due_date: ORDER_DAY }],
+      [order({ status: 'executed' }), { due_date: '2999-02-01' }],
+      [null, { due_date: '2999-02-01' }],
+      [order(), { notes: 'Ny anteckning' }],
+      [order(), { due_date: STORED.due_date, notes: 'Samma datum' }],
+    ]
+    for (const [row, patch] of cases) {
+      const { ctx } = setup(invoiceTable(STORED), COMPANY, withOrder(row))
+      const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, patch)
+      expect(outcome.ok).toBe(true)
+      expect(outcome.ok && !outcome.dryRun ? outcome.warnings : 'dry').toBeUndefined()
+    }
+  })
+
+  it('a failed read of the orders is a warning of its own, never "no payment", and never stops the change', async () => {
+    const { ctx, written } = setup(invoiceTable(STORED), COMPANY, {
+      supplier_payment_batch_items: { data: [] },
+      payment_orders: { data: null, error: { message: 'boom' } },
+    })
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { due_date: '2999-02-01' })
+
+    expect(written()).toEqual([{ due_date: '2999-02-01' }])
+    expect(outcome).toMatchObject({ ok: true, warnings: [{ code: 'SI_BANK_PAYMENT_CHECK_FAILED' }] })
   })
 })
 

@@ -1,4 +1,4 @@
-import { BookingTemplateLineSchema, BookingTemplateCategorySchema, BookingTemplateEntityTypeSchema } from '@/lib/bookkeeping/booking-template-schemas'
+import { BookingTemplateLineSchema, BookingTemplateCategorySchema, BookingTemplateEntityTypeSchema, BookingTemplateAmountModeSchema } from '@/lib/bookkeeping/booking-template-schemas'
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { z } from 'zod'
@@ -12,6 +12,8 @@ const ImportTemplateSchema = z.object({
   // A line's dimensions are not imported: the codes are the exporting
   // company's own, not this company's.
   lines: z.array(BookingTemplateLineSchema.omit({ dimensions: true })).min(2),
+  // Absent in a file exported before templates had a mode: the ratio mode.
+  amount_mode: BookingTemplateAmountModeSchema.default('ratio'),
 })
 
 const ImportPayloadSchema = z.object({
@@ -53,6 +55,7 @@ export const POST = withRouteContext(
       category: t.category,
       entity_type: t.entity_type,
       lines: t.lines,
+      amount_mode: t.amount_mode,
       is_system: false,
     }))
 

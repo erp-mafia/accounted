@@ -39,11 +39,6 @@ export type StatementNode =
   | { kind: 'heading'; label: string; level: 'section' | 'subsection' }
   | { kind: 'group'; showIf: TotalKey; children: StatementNode[] }
 
-export interface StatementTable {
-  title: string
-  rows: StatementNode[]
-}
-
 const post = (
   label: string,
   concept: string,

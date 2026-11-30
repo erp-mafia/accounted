@@ -30,6 +30,12 @@ vi.mock('@/lib/supplier-invoices/attest-hold', () => ({
   readAttestHold: (...args: unknown[]) => readAttestHoldMock(...args),
 }))
 
+// Who attested each open row or whom it waits for (lib/supplier-invoices/list-attest-read.ts, tested there).
+const loadListAttestMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/supplier-invoices/list-attest-read', () => ({
+  loadListAttest: (...args: unknown[]) => loadListAttestMock(...args),
+}))
+
 vi.mock('@/lib/company/context', () => ({
   requireCompanyId: vi.fn().mockResolvedValue('company-1'),
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
@@ -127,6 +133,7 @@ function resetAll() {
   eventBus.clear()
   mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
   readAttestHoldMock.mockResolvedValue(() => false)
+  loadListAttestMock.mockResolvedValue(null)
 }
 
 describe('GET /api/supplier-invoices', () => {
@@ -199,6 +206,46 @@ describe('GET /api/supplier-invoices', () => {
     const { status } = await parseJsonResponse(response)
 
     expect(status).toBe(500)
+  })
+
+  it("adds each open row's attest when the list asks for it (attest=1)", async () => {
+    const waiting = makeSupplierInvoice({ id: 'si-waiting', status: 'registered' })
+    const paid = makeSupplierInvoice({ id: 'si-paid', status: 'paid' })
+    setTable('supplier_invoices', { data: [waiting, paid] })
+    loadListAttestMock.mockResolvedValue(new Map([['si-waiting', { kind: 'waiting', on: ['Kim'] }]]))
+
+    const response = await GET(createMockRequest('/api/supplier-invoices', { searchParams: { status: 'all', attest: '1' } }))
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; attest: unknown }> }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data.map((row) => [row.id, row.attest])).toEqual([
+      ['si-waiting', { kind: 'waiting', on: ['Kim'] }],
+      ['si-paid', null],
+    ])
+    expect(loadListAttestMock).toHaveBeenCalledWith(mockSupabase, 'company-1', [waiting, paid])
+  })
+
+  it('reads no attest for the other readers of the list', async () => {
+    setTable('supplier_invoices', { data: [makeSupplierInvoice()] })
+
+    const response = await GET(createMockRequest('/api/supplier-invoices', { searchParams: { status: 'unsettled' } }))
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(response)
+
+    expect(status).toBe(200)
+    expect(loadListAttestMock).not.toHaveBeenCalled()
+    expect(body.data[0]).not.toHaveProperty('attest')
+  })
+
+  it('still lists the invoices when their attest cannot be read: the rows carry none', async () => {
+    setTable('supplier_invoices', { data: [makeSupplierInvoice({ id: 'si-1', status: 'registered' })] })
+    loadListAttestMock.mockRejectedValue(new Error('statement timeout'))
+
+    const response = await GET(createMockRequest('/api/supplier-invoices', { searchParams: { attest: '1' } }))
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('attest')
   })
 
   it('applies status filter', async () => {

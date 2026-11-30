@@ -37,8 +37,7 @@ export type SkvConnectorService = 'moms' | 'skattekonto' | 'agd-inlamning' | 'ag
 
 /**
  * The env-var identities and defaults per backing API, mirroring the
- * broker-side allowlist (SKV_API_BASES in lib/connect/upstreams/
- * skatteverket-oauth.ts) and the per-service clients here (api-client.ts
+ * broker-side allowlist and the per-service clients here (api-client.ts
  * getApiBaseUrl, skattekonto-client.ts, agi-client.ts). Both test and prod
  * defaults are listed: in connector mode the instance's own base URLs are
  * usually unset, so the clients pass their test defaults, and the SERVICE

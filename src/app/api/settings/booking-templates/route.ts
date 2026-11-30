@@ -7,6 +7,7 @@ import { UUID_RE } from '@/lib/invariants/uuid'
 import { libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions } from '@/lib/bookkeeping/template-library'
 import { resolveSkattekontoAccount } from '@/lib/skatteverket/skattekonto-account'
 import {
+  BookingTemplateAmountModeSchema,
   BookingTemplateCategorySchema,
   BookingTemplateEntityTypeSchema,
   BookingTemplateLineSchema,
@@ -24,6 +25,7 @@ const CreateBookingTemplateSchema = z.object({
   category: BookingTemplateCategorySchema.default('other'),
   entity_type: BookingTemplateEntityTypeSchema.default('all'),
   lines: z.array(BookingTemplateLineSchema).min(2),
+  amount_mode: BookingTemplateAmountModeSchema.default('ratio'),
   team_id: z.string().uuid().optional(),
 })
 
@@ -169,6 +171,7 @@ export const POST = withRouteContext(
         category: body.category,
         entity_type: body.entity_type,
         lines: body.team_id ? linesWithoutDimensions(body.lines) : body.lines,
+        amount_mode: body.amount_mode,
         is_system: false,
       })
       .select()
