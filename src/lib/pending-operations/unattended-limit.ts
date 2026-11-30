@@ -70,6 +70,9 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // Operation registry, wave 2. Dotted paths read a nested preview field.
   book_invoice: ['journal_entry.total_debit'],
   bulk_book_invoices: ['total_debit'],
+  // A batch of drafts sent by email, each issued and booked as one send:
+  // priced on the invoices' totals in SEK (gnubok_bulk_send_invoices).
+  bulk_send_invoices: ['total_sek'],
   book_supplier_invoice: ['journal_entry.total_debit'],
   create_supplier_payment_batch: ['total_amount'],
   create_expense_claim: ['amount_sek'],

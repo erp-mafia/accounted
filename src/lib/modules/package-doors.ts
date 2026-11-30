@@ -370,6 +370,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'mcp:gnubok_mark_invoice_as_sent',
     'mcp:gnubok_register_sales_order_delivery',
     'mcp:gnubok_send_invoice',
+    'mcp:gnubok_bulk_send_invoices',
     'mcp:gnubok_set_quote_status',
     'mcp:gnubok_settle_rot_rut_payout',
     'mcp:gnubok_transition_sales_order',

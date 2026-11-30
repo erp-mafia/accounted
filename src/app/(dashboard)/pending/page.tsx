@@ -43,6 +43,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createClient } from '@/lib/supabase/client'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
@@ -983,6 +984,31 @@ export default function PendingOperationsPage() {
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch send answers per draft (commitBulkSendInvoices): the row
+      // leaving the list says the batch ran, so the drafts that did not go
+      // out are said here, or nobody would know.
+      const sendSummary = op.operation_type === 'bulk_send_invoices' ? json.data?.summary : undefined
+      if (typeof sendSummary?.failed === 'number' && sendSummary.failed > 0) {
+        toast({
+          title: t('bulk_send_partial_title'),
+          description: [
+            t('bulk_send_partial_description', {
+              sent: typeof sendSummary.sent === 'number' ? sendSummary.sent : 0,
+              failed: sendSummary.failed,
+            }),
+            ...bulkSendFailureLines(op.preview_data, json.data?.results, {
+              amount: (total, currency) => formatCurrency(total, currency),
+              reason: (error) => getErrorMessage(error, { context: 'invoice' }),
+            }),
+            sendSummary.failed > BULK_SEND_FAILURES_NAMED
+              ? t('bulk_send_failed_more', { count: sendSummary.failed - BULK_SEND_FAILURES_NAMED })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          variant: 'destructive',
+        })
+      }
       // The row leaving the list is the confirmation: no "Godkänd" toast. One
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row

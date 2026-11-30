@@ -10,6 +10,7 @@ import {
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'
+import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({
@@ -929,6 +930,29 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(status).toBe(500)
     expect(body.error.code).toBe('INVOICE_MARK_SENT_BOOK_FAILED')
     expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ review_shown: false }, true],
+    [{}, undefined],
+  ])('books with review %j: withoutReview %s (the list\'s Bokför och skicka shows no lines)', async (body, withoutReview) => {
+    let seen: CommitActor | undefined
+    mockCreateInvoiceJournalEntry.mockImplementation(async () => {
+      seen = getActor()
+      return { id: 'je-1' }
+    })
+    mockSendEmail.mockResolvedValue({ success: true, messageId: 'msg-1' })
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: company, error: null })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    const request = createMockRequest('/api/invoices/inv-1/send', { method: 'POST', body })
+    const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+
+    expect(response.status).toBe(200)
+    expect(seen).toMatchObject({ type: 'user', userId: 'user-1' })
+    expect(seen?.withoutReview).toBe(withoutReview)
   })
 
   it('assigns an invoice number when sending a draft with no number', async () => {

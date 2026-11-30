@@ -33,6 +33,7 @@ describe('MCP_TOOL_CAPABILITY_MAP', () => {
   it('gates exactly the paid MCP tools (the external-service tools; the document uploads gate only their OCR call)', () => {
     expect(MCP_TOOL_CAPABILITY_MAP).toEqual({
       gnubok_send_invoice: CAPABILITY.email_send,
+      gnubok_bulk_send_invoices: CAPABILITY.email_send,
       // salary-runs.send-payslips emails employees: the same paid chokepoint.
       gnubok_send_payslips: CAPABILITY.email_send,
       gnubok_vat_declaration_submit: CAPABILITY.skatteverket,
@@ -57,6 +58,7 @@ describe('PAID_OPERATION_CAPABILITY_MAP', () => {
   it('gates exactly the paid pending-operation types', () => {
     expect(PAID_OPERATION_CAPABILITY_MAP).toEqual({
       send_invoice: CAPABILITY.email_send,
+      bulk_send_invoices: CAPABILITY.email_send,
       send_payslips: CAPABILITY.email_send,
       reminder_daily_batch: CAPABILITY.email_send,
       submit_vat_declaration: CAPABILITY.skatteverket,

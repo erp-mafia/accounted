@@ -318,6 +318,18 @@ async function invoiceBookingWarnings(ctx: FiledVatNoteContext, invoiceId: strin
   return invoice ? bookedInvoicesWarnings(ctx, [invoice]) : []
 }
 
+/** Drafts a bulk send issues: each one's verifikat and months, as the single send books it. */
+async function bulkIssueWarnings(ctx: FiledVatNoteContext, invoiceIds: readonly string[]): Promise<VoucherWarning[]> {
+  const read = await readInSlices<InvoiceToBook>([...invoiceIds], (slice) =>
+    ctx.supabase.from('invoices').select('*, customer:customers(name), items:invoice_items(*)').in('id', slice).eq('company_id', ctx.companyId),
+  )
+  if (read.error) throw new Error(read.error.message)
+  return bookedInvoicesWarnings(
+    ctx,
+    read.data.filter((invoice) => typeof invoice.invoice_date === 'string'),
+  )
+}
+
 /**
  * What booking each invoice posts (its verifikat and its months), and the
  * verifikat the same approval posts beside them (`alongside`: a payment, a
@@ -813,6 +825,16 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
   },
   send_invoice: invoiceIssue,
   mark_invoice_sent: invoiceIssue,
+  // Many drafts sent at once (commitBulkSendInvoices): each one issued and
+  // booked as the single send books it, when the company books at issue.
+  bulk_send_invoices: (op) => {
+    if (op.preview_data?.will_post_journal_entry !== true) return null
+    const ids = (Array.isArray(op.params?.invoice_ids) ? (op.params.invoice_ids as unknown[]) : []).flatMap((id) => {
+      const invoiceId = idOf(id)
+      return invoiceId ? [invoiceId] : []
+    })
+    return ids.length > 0 ? { what: 'fakturornas verifikationer', build: (ctx) => bulkIssueWarnings(ctx, ids) } : null
+  },
   // A payment (commitMarkInvoicePaid) posts the verifikat the preview states
   // on the payment date: under kontantmetoden the sale's revenue and moms,
   // else the bank against 1510, which moves no ruta. A deferring company's

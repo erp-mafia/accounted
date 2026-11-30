@@ -99,6 +99,7 @@ export const HAND_WRITTEN_TOOL_MODULES: Readonly<Partial<Record<ModuleId, readon
     'gnubok_update_invoice',
     'gnubok_delete_draft_invoice',
     'gnubok_send_invoice',
+    'gnubok_bulk_send_invoices',
     'gnubok_mark_invoice_as_paid',
     'gnubok_mark_invoice_as_sent',
     'gnubok_credit_invoice',

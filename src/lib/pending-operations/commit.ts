@@ -215,6 +215,12 @@ import {
   sendTrackedInvoiceEmail,
 } from '@/lib/invoices/invoice-deliveries'
 import { linkInvoiceAttachments, loadInvoiceEmailAttachments } from '@/lib/invoices/invoice-attachments'
+import {
+  BULK_SEND_MAX_INVOICES,
+  bulkSendIds,
+  summarizeBulkSend,
+  type BulkSendItemResult,
+} from '@/lib/invoices/bulk-send'
 import { createLogger } from '@/lib/logger'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
 import { createArticle, updateArticle } from '@/lib/articles/article-commands'
@@ -3401,6 +3407,99 @@ async function commitSendInvoice(
       ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
     },
   }
+}
+
+/**
+ * bulk_send_invoices (gnubok_bulk_send_invoices): one approval for a batch of
+ * drafts, each sent by email through commitSendInvoice above, every check of
+ * the single send included, one after another in the order staged (the
+ * F-numbers follow it). A failed draft is reported on its own row and never
+ * stops the rest; one already sent is never undone. The approval succeeds
+ * whenever something went out or was posted, as the bulk Bokför does: the
+ * rows say what happened to each draft (lib/invoices/bulk-send.ts).
+ *
+ * When nothing went out and nothing was posted, and every draft failed for
+ * the same reason (no payment account, no mail provider, a booking review
+ * rule, a missing account in the chart), that reason is the approval's own
+ * answer, as for a single send: a refusal the person can fix keeps the
+ * proposal waiting instead of using it up.
+ *
+ * No booking's review is shown for a batch, so a booking a booking review
+ * rule matches is refused here, never stamped as reviewed (accounted#130),
+ * as the Inkorg's bulk booking does.
+ */
+async function commitBulkSendInvoices(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  params: Record<string, unknown>,
+  userEmail?: string,
+): Promise<ExecutorResult> {
+  const ids = bulkSendIds(params.invoice_ids)
+  if (ids.length === 0 || ids.length > BULK_SEND_MAX_INVOICES) {
+    return {
+      error: `Välj mellan 1 och ${BULK_SEND_MAX_INVOICES} fakturautkast att skicka.`,
+      errorCode: 'VALIDATION_ERROR',
+      status: 400,
+    }
+  }
+
+  const results: BulkSendItemResult[] = []
+  // Each failure's cause, to answer with when the whole batch failed alike.
+  const failures: Array<{ key: string; thrown?: unknown; result?: ExecutorResult }> = []
+  const sendEach = async () => {
+    for (const invoiceId of ids) {
+      let sent: ExecutorResult
+      try {
+        sent = await commitSendInvoice(supabase, userId, companyId, { invoice_id: invoiceId }, userEmail)
+      } catch (err) {
+        // The single send throws the engine's own refusal (a locked period, a
+        // required dimension, a booking review rule) with the invoice back in
+        // draft; anything else is logged and said in general terms.
+        log.warn('bulk send: one invoice failed', { companyId, invoiceId, error: err instanceof Error ? err.message : String(err) })
+        const code = isBookkeepingError(err) ? (err as { code?: unknown }).code : undefined
+        failures.push({ key: `thrown:${err instanceof Error ? err.name : 'unknown'}:${String(code ?? '')}`, thrown: err })
+        results.push({
+          invoice_id: invoiceId,
+          status: 'failed',
+          error: getErrorMessage(err, { context: 'invoice' }),
+          ...(typeof code === 'string' ? { error_code: code } : {}),
+        })
+        continue
+      }
+      if (sent.error) {
+        const journalEntryId = sent.partialPostedIds?.journal_entry_id
+        failures.push({ key: `refused:${sent.errorCode ?? sent.error}`, result: sent })
+        results.push({
+          invoice_id: invoiceId,
+          status: 'failed',
+          error: sent.error,
+          ...(sent.errorCode ? { error_code: sent.errorCode } : {}),
+          ...(journalEntryId ? { journal_entry_id: journalEntryId } : {}),
+        })
+        continue
+      }
+      const message = sent.data?.message
+      const warning = sent.data?.warning
+      results.push({
+        invoice_id: invoiceId,
+        status: 'sent',
+        ...(typeof message === 'string' ? { message } : {}),
+        ...(typeof warning === 'string' ? { warning } : {}),
+      })
+    }
+  }
+  const actor = getActor()
+  await (actor ? runWithActor({ ...actor, withoutReview: true }, sendEach) : sendEach())
+
+  const nothingHappened =
+    failures.length === results.length && results.every((r) => !r.journal_entry_id)
+  if (nothingHappened && failures.every((f) => f.key === failures[0].key)) {
+    const first = failures[0]
+    if (first.thrown !== undefined) throw first.thrown
+    if (first.result) return first.result
+  }
+  return { data: { results, summary: summarizeBulkSend(results) } }
 }
 
 async function commitMarkInvoiceSent(
@@ -7024,6 +7123,9 @@ async function commitPendingOperationInner(
         break
       case 'send_invoice':
         result = await commitSendInvoice(supabase, userId, companyId, pendingOp.params, opts.userEmail)
+        break
+      case 'bulk_send_invoices':
+        result = await commitBulkSendInvoices(supabase, userId, companyId, pendingOp.params, opts.userEmail)
         break
       case 'mark_invoice_sent':
         result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params)

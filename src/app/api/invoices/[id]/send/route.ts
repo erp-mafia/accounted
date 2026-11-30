@@ -35,6 +35,8 @@ import {
 } from '@/lib/invoices/invoice-deliveries'
 import { loadInvoiceEmailAttachments } from '@/lib/invoices/invoice-attachments'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { getActor } from '@/lib/bookkeeping/actor-context'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { SendInvoiceSchema } from '@/lib/api/schemas'
 import { parseCustomIssuanceLines } from '@/lib/invoices/issuance-custom-lines'
 import {
@@ -485,15 +487,23 @@ export const POST = withRouteContext(
     // compare-and-set inside is the single-winner lock: a concurrent send
     // stops here too instead of emailing the customer a second time.
     if (!isCreditNote) {
-      const issued = await markInvoiceSentAndBook({
-        supabase,
-        companyId: companyId!,
-        userId: user.id,
-        invoice: invoice as IssuableInvoice,
-        settings: company as CompanySettings,
-        log: opLog,
-        customLines,
-      })
+      const issue = () =>
+        markInvoiceSentAndBook({
+          supabase,
+          companyId: companyId!,
+          userId: user.id,
+          invoice: invoice as IssuableInvoice,
+          settings: company as CompanySettings,
+          log: opLog,
+          customLines,
+        })
+      // Sent from the list without the booking's review (review_shown:
+      // false): a booking review rule's match is refused, not stamped.
+      const actor = getActor()
+      const issued =
+        bodyResult.data.review_shown === false && actor
+          ? await runWithActor({ ...actor, withoutReview: true }, issue)
+          : await issue()
       if (!issued.ok) {
         if (issued.errorCode === 'INVOICE_MARK_SENT_RACE') {
           return errorResponseFromCode('INVOICE_ALREADY_SENT', opLog, {

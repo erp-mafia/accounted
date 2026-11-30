@@ -95,6 +95,7 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
 
 import { commitPendingOperation } from '../commit'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
+import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
 const customer = makeCustomer({ id: 'cust-1', name: 'Kund AB', email: 'kund@example.se' })
 
@@ -508,6 +509,226 @@ describe('commitPendingOperation: what no door issues as an ordinary invoice', (
 
     expect(result.code).toBe('INVOICE_SEND_DELIVERY_NOTE')
     expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('commitPendingOperation: bulk_send_invoices sends each draft through the single send', () => {
+  function draft(id: string) {
+    return { ...draftInvoice(), id }
+  }
+
+  function bulkOp(invoiceIds: unknown): PendingOperation {
+    return { ...op('bulk_send_invoices'), params: { invoice_ids: invoiceIds } }
+  }
+
+  it('sends every draft in the order staged, each booked before it is emailed', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    for (const id of ['invoice-a', 'invoice-b']) {
+      enqueue({ data: draft(id), error: null })
+      enqueue({ data: SETTINGS, error: null })
+      enqueue({ data: [{ id }], error: null }) // status flip draft -> sent
+      enqueue({ data: null, error: null }) // journal_entry_id link
+      enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    }
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      bulkOp(['invoice-a', 'invoice-b', 'invoice-a']),
+    )
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toEqual({
+      results: [
+        { invoice_id: 'invoice-a', status: 'sent', message: 'Invoice F-2026001 sent to kund@example.se' },
+        { invoice_id: 'invoice-b', status: 'sent', message: 'Invoice F-2026001 sent to kund@example.se' },
+      ],
+      summary: { total: 2, sent: 2, failed: 0 },
+    })
+    // A repeated id is sent once.
+    expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledTimes(2)
+    expect(mocks.sendTrackedInvoiceEmail.mock.calls.map(([args]) => args.invoiceId)).toEqual(['invoice-a', 'invoice-b'])
+    expect(mocks.createInvoiceJournalEntry.mock.invocationCallOrder[1]).toBeLessThan(
+      mocks.sendTrackedInvoiceEmail.mock.invocationCallOrder[1],
+    )
+  })
+
+  it('a draft the engine refuses is reported and the next one is still sent', async () => {
+    mocks.createInvoiceJournalEntry.mockRejectedValueOnce(refusal()).mockResolvedValue({ id: 'je-2' })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a'), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // rollback to draft
+    enqueue({ data: draft('invoice-b'), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-b' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a', 'invoice-b']))
+
+    expect(result.status).toBe('committed')
+    const data = result.data as { results: Array<Record<string, unknown>>; summary: unknown }
+    expect(data.summary).toEqual({ total: 2, sent: 1, failed: 1 })
+    expect(data.results[0]).toMatchObject({ invoice_id: 'invoice-a', status: 'failed' })
+    expect(data.results[0].error).toContain('Konto 3001 kräver Projekt')
+    expect(data.results[1]).toMatchObject({ invoice_id: 'invoice-b', status: 'sent' })
+    expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledTimes(1)
+    expect(findCalls('invoices', 'update')).toEqual([
+      [{ status: 'sent' }],
+      [{ status: 'draft' }],
+      [{ status: 'sent' }],
+      [{ journal_entry_id: 'je-2' }],
+    ])
+  })
+
+  it('an invoice that was already sent is reported, never emailed again, and the rest still go out', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draft('invoice-a'), status: 'sent' }, error: null })
+    enqueue({ data: draft('invoice-b'), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-b' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a', 'invoice-b']))
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({
+      results: [
+        { invoice_id: 'invoice-a', status: 'failed' },
+        { invoice_id: 'invoice-b', status: 'sent' },
+      ],
+      summary: { total: 2, sent: 1, failed: 1 },
+    })
+    expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledTimes(1)
+    expect(mocks.sendTrackedInvoiceEmail.mock.calls[0][0].invoiceId).toBe('invoice-b')
+  })
+
+  it('a batch every draft of which is refused alike answers with that refusal: a fixable one keeps the app approval pending', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    for (const id of ['invoice-a', 'invoice-b']) {
+      enqueue({ data: draft(id), error: null })
+      enqueue({ data: { ...SETTINGS, bankgiro: null }, error: null }) // no payment details at all
+    }
+    enqueue({ data: null, error: null }) // back to pending
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a', 'invoice-b']), {
+      commitMethod: 'user_accept',
+      keepFixableRefusals: true,
+    })
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      code: 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING',
+      operation_status: 'pending',
+    })
+    expect(ensureInvoiceNumber).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(findCalls('pending_operations', 'update').map(([row]) => (row as { status?: string }).status)).toEqual([
+      'committing',
+      'pending',
+    ])
+  })
+
+  it('a batch every draft of which the engine refuses alike is not approved: the refusal is its answer', async () => {
+    mocks.createInvoiceJournalEntry.mockRejectedValue(refusal())
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    for (const id of ['invoice-a', 'invoice-b']) {
+      enqueue({ data: draft(id), error: null })
+      enqueue({ data: SETTINGS, error: null })
+      enqueue({ data: [{ id }], error: null }) // status flip draft -> sent
+      enqueue({ data: [{ id }], error: null }) // rollback to draft
+    }
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a', 'invoice-b']))
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.error).toContain('Konto 3001 kräver Projekt')
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('books without a review stamp: a batch is no person\'s review of each verifikat', async () => {
+    const seen: Array<CommitActor | undefined> = []
+    mocks.createInvoiceJournalEntry.mockImplementation(async () => {
+      seen.push(getActor())
+      return { id: 'je-1' }
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a'), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a']), {
+      commitMethod: 'user_accept',
+      actor: { type: 'user' },
+    })
+
+    expect(result.status).toBe('committed')
+    expect(seen).toEqual([expect.objectContaining({ type: 'user', withoutReview: true })])
+  })
+
+  it('an email that fails after the verifikat posted names the verifikat on its row', async () => {
+    mocks.sendTrackedInvoiceEmail.mockResolvedValue({
+      success: false,
+      error: 'provider down',
+      deliveryId: 'delivery-1',
+      documentId: 'document-1',
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a'), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a']))
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({
+      results: [
+        {
+          invoice_id: 'invoice-a',
+          status: 'failed',
+          error_code: 'INVOICE_SEND_ISSUED_NOT_DELIVERED',
+          journal_entry_id: 'je-1',
+        },
+      ],
+      summary: { total: 1, sent: 0, failed: 1 },
+    })
+  })
+
+  it('refuses an empty or oversized batch before anything is read', async () => {
+    for (const ids of [[], Array.from({ length: 31 }, (_, i) => `invoice-${i}`)]) {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+      enqueue({ data: null, error: null }) // dispatcher reject
+
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(ids))
+
+      expect(result.status).toBe('failed')
+      expect(result.http_status).toBe(400)
+      expect(result.error).toContain('mellan 1 och 30')
+      expect(findCalls('invoices', 'select')).toEqual([])
+    }
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 })
