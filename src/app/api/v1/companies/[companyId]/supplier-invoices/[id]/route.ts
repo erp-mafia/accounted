@@ -26,6 +26,7 @@ import { UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
+import type { OperationWarning } from '@/lib/operations/types'
 import { supplierInvoicesDelete } from '@/lib/operations/supplier-invoice-actions'
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
 
@@ -222,6 +223,7 @@ registerEndpoint({
     'Returns 400 SI_NOT_DRAFT when current status !== "registered".',
     'invoice_date and supplier_invoice_number are on the posted registration verifikat (entry_date and description). Once registration_journal_entry_id is set, patching them returns 400 SI_EDIT_VERIFIKAT_LOCKED: correct the entry via a rättelse (gnubok_correct_entry) or credit the SI and re-register. Resending the unchanged value is accepted.',
     'Patching a field never re-posts the registration JE.',
+    'A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, meta.warnings carries SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date, on the dry run too; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.',
   ],
   example: {
     request: { payment_reference: 'OCR-1234567890' },
@@ -312,10 +314,15 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
     )
 
     // The public contract of this endpoint, kept: a dry run answers the merged
-    // record alone, and a lost race reads as "no longer registered".
+    // record alone, with its warnings in meta.warnings as the write answers
+    // them, and a lost race reads as "no longer registered".
     if (outcome.ok && outcome.dryRun) {
-      const { changes: _changes, ...merged } = outcome.preview
-      return dryRunPreview(merged, { requestId: ctx.requestId, log: ctx.log })
+      const { changes: _changes, warnings, ...merged } = outcome.preview
+      return dryRunPreview(merged, {
+        requestId: ctx.requestId,
+        log: ctx.log,
+        warnings: warnings as OperationWarning[] | undefined,
+      })
     }
     if (!outcome.ok && outcome.code === 'SI_EDIT_CONFLICT') {
       return v1ErrorResponseFromCode('SI_NOT_DRAFT', ctx.log, {
