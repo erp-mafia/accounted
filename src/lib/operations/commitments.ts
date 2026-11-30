@@ -53,16 +53,19 @@ const AgreementOut = z.object({
   document_id: z.string().uuid().nullable(),
   source_document_id: z.string().uuid().nullable(),
   notes: z.string().nullable(),
+  direction: z.enum(['out', 'in']).describe('Whether the agreement\'s money comes in or goes out.'),
+  amount_is_estimate: z.boolean().describe('amount is the archive\'s estimate (an instalment worked out from the principal), not a printed figure.'),
   next_payment: z
     .object({
       due_on: z.string(),
-      amount: z.number(),
+      amount: z.number().describe('Everything due that day together (a loan\'s interest and amortisation).'),
       currency: z.string(),
       status: z.enum(['expected', 'matched', 'missed', 'waived']),
       direction: z.enum(['out', 'in']),
+      amount_is_estimate: z.boolean().describe('At least one of the day\'s payments is an estimate.'),
     })
     .nullable()
-    .describe('The next expected payment, else the latest missed one: observed against the bank daily, never booked from.'),
+    .describe('The next expected payment day, else the latest missed one: observed against the bank daily, never booked from.'),
   notice_deadline: Deadline.describe('The last day to give notice, in Viktiga datum.'),
   end_deadline: Deadline.describe('The end, expiry or maturity date, in Viktiga datum.'),
 })
@@ -88,7 +91,9 @@ const EXAMPLE_AGREEMENT = {
   document_id: null,
   source_document_id: null,
   notes: null,
-  next_payment: { due_on: '2026-11-01', amount: 12500, currency: 'SEK', status: 'expected', direction: 'out' },
+  direction: 'out',
+  amount_is_estimate: false,
+  next_payment: { due_on: '2026-11-01', amount: 12500, currency: 'SEK', status: 'expected', direction: 'out', amount_is_estimate: false },
   notice_deadline: { due_date: '2028-03-31', title: 'Sista dag att säga upp: Hyresavtal kontor Vasagatan' },
   end_deadline: { due_date: '2028-12-31', title: 'Hyresavtal kontor Vasagatan löper ut, förlängs annars' },
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseDecisionPayload } from '../payloads'
 import {
+  arsstammaLastDay,
   boardAfterElection,
   dividendPerShare,
   justerareState,
@@ -148,7 +149,7 @@ describe('elections change the roles', () => {
         payload: { members: [{ party_id: ANNA, name: 'Anna Ek', role: 'styrelseledamot' }, { name: 'Dora Ny', role: 'styrelsesuppleant' }] },
       },
     ]
-    const effects = planRoleEffects(decisions, roles, '2027-05-10')
+    const effects = planRoleEffects(decisions, roles, '2027-05-10', 'bolagsstamma')
     expect(effects).toEqual([
       expect.objectContaining({ action: 'keep', role: 'styrelseledamot', party_id: ANNA, company_role_id: 'r1' }),
       expect.objectContaining({ action: 'add', role: 'styrelsesuppleant', party_id: null, name: 'Dora Ny', date: '2027-05-10' }),
@@ -162,12 +163,13 @@ describe('elections change the roles', () => {
       [{ id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ name: 'anna ek', role: 'styrelseledamot' }, { name: 'Bo Ek', role: 'styrelsesuppleant' }] } }],
       roles,
       '2027-05-10',
+      'bolagsstamma',
     )
     expect(effects.every((e) => e.action === 'keep')).toBe(true)
   })
 
   it('changes nothing for a rejected or tabled election', () => {
-    expect(planRoleEffects([{ id: 'd1', kind: 'val_styrelse', outcome: 'avslagen', payload: { members: [] } }], roles, '2027-05-10')).toEqual([])
+    expect(planRoleEffects([{ id: 'd1', kind: 'val_styrelse', outcome: 'avslagen', payload: { members: [] } }], roles, '2027-05-10', 'bolagsstamma')).toEqual([])
   })
 
   it('replaces the revisor on a new auditor election', () => {
@@ -175,11 +177,130 @@ describe('elections change the roles', () => {
       [{ id: 'd2', kind: 'val_revisor', outcome: 'bifallen', payload: { auditors: [{ name: 'Ny Revision AB', kind: 'company', org_number: '5560000000', role: 'revisor' }] } }],
       roles,
       '2027-05-10',
+      'bolagsstamma',
     )
     expect(effects.map((e) => [e.action, e.name, e.role])).toEqual([
       ['add', 'Ny Revision AB', 'revisor'],
       ['end', 'Exempel Revision AB', 'revisor'],
     ])
+  })
+})
+
+describe('who an election reaches', () => {
+  const A = '00000000-0000-4000-8000-00000000000a'
+  const B = '00000000-0000-4000-8000-00000000000b'
+  const C = '00000000-0000-4000-8000-00000000000c'
+  const R = '00000000-0000-4000-8000-00000000000d'
+  const board: RoleShape[] = [
+    { id: 'rA', party_id: A, role: 'styrelseordforande', valid_from: '2024-01-01', valid_to: null, name: 'Anna' },
+    { id: 'rB', party_id: B, role: 'styrelseledamot', valid_from: '2024-01-01', valid_to: null, name: 'Bo' },
+    { id: 'rC', party_id: C, role: 'styrelsesuppleant', valid_from: '2024-01-01', valid_to: null, name: 'Cia' },
+    { id: 'rR', party_id: R, role: 'revisor', valid_from: '2024-01-01', valid_to: null, name: 'Rev AB' },
+  ]
+  const actions = (effects: ReturnType<typeof planRoleEffects>) => effects.map((e) => [e.action, e.role, e.name, e.date])
+
+  it('a board meeting cannot elect the board: its val_styrelse ends nobody', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: B, name: 'Bo', role: 'styrelseordforande' }] } }],
+      board,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(effects).toEqual([])
+  })
+
+  it('a stämma election that leaves the chair to the board keeps the chair row', () => {
+    const effects = planRoleEffects(
+      [{
+        id: 'd1',
+        kind: 'val_styrelse',
+        outcome: 'bifallen',
+        payload: { members: [
+          { party_id: A, name: 'Anna', role: 'styrelseledamot' },
+          { party_id: B, name: 'Bo', role: 'styrelseledamot' },
+          { party_id: C, name: 'Cia', role: 'styrelsesuppleant' },
+        ] },
+      }],
+      board,
+      '2027-05-20',
+      'bolagsstamma',
+    )
+    expect(actions(effects)).toEqual([
+      ['keep', 'styrelseordforande', 'Anna', '2027-05-20'],
+      ['keep', 'styrelseledamot', 'Bo', '2027-05-20'],
+      ['keep', 'styrelsesuppleant', 'Cia', '2027-05-20'],
+    ])
+    expect(boardAfterElection(effects)).toEqual({ members: 2, suppleants: 1 })
+  })
+
+  it('a chair the stämma does not re-elect at all leaves the board', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: B, name: 'Bo', role: 'styrelseledamot' }, { party_id: C, name: 'Cia', role: 'styrelsesuppleant' }] } }],
+      board,
+      '2027-05-20',
+      'bolagsstamma',
+    )
+    expect(actions(effects)).toContainEqual(['end', 'styrelseordforande', 'Anna', '2027-05-19'])
+  })
+
+  it('an election that names nobody changes nothing and says so', () => {
+    const decisions = [{ id: 'd1', kind: 'val_styrelse' as const, outcome: 'bifallen' as const, payload: { members: [] } }]
+    expect(planRoleEffects(decisions, board, '2027-05-20', 'bolagsstamma')).toEqual([])
+    expect(meetingWarnings(stamma(), decisions, { boardSize: 2, boardAfter: null }).map((w) => w.code)).toContain('BOARD_ELECTION_EMPTY')
+  })
+
+  it('the board electing its chair moves only the chair: the old chair stays a ledamot', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_ordforande_vd', outcome: 'bifallen', payload: { party_id: B, name: 'Bo', role: 'styrelseordforande' } }],
+      board,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(actions(effects)).toEqual([
+      ['end', 'styrelseordforande', 'Anna', '2027-05-19'],
+      ['add', 'styrelseledamot', 'Anna', '2027-05-20'],
+      ['end', 'styrelseledamot', 'Bo', '2027-05-19'],
+      ['add', 'styrelseordforande', 'Bo', '2027-05-20'],
+    ])
+    expect(effects.every((e) => e.decision_kind === 'val_ordforande_vd')).toBe(true)
+    expect(boardAfterElection(effects)).toBeNull()
+  })
+
+  it('re-electing the sitting chair keeps the row', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_ordforande_vd', outcome: 'bifallen', payload: { party_id: A, name: 'Anna', role: 'styrelseordforande' } }],
+      board,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(actions(effects)).toEqual([['keep', 'styrelseordforande', 'Anna', '2027-05-20']])
+  })
+
+  it('a chair who is not a sitting ledamot is not added, and the warning says why', () => {
+    const decisions = [{ id: 'd1', kind: 'val_ordforande_vd' as const, outcome: 'bifallen' as const, payload: { party_id: C, name: 'Cia', role: 'styrelseordforande' } }]
+    const effects = planRoleEffects(decisions, board, '2027-05-20', 'styrelse')
+    expect(effects).toEqual([])
+    expect(meetingWarnings(stamma({ kind: 'styrelsemote', organ: 'styrelse' }), decisions, { boardSize: 2, boardAfter: null, effects }).map((w) => w.code)).toContain('CHAIR_NOT_BOARD_MEMBER')
+  })
+
+  it('the board appointing a VD replaces the VD in office and nothing else', () => {
+    const withVd: RoleShape[] = [...board, { id: 'rV', party_id: C, role: 'vd', valid_from: '2024-01-01', valid_to: null, name: 'Cia' }]
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_ordforande_vd', outcome: 'bifallen', payload: { party_id: B, name: 'Bo', role: 'vd' } }],
+      withVd,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(actions(effects)).toEqual([
+      ['end', 'vd', 'Cia', '2027-05-19'],
+      ['add', 'vd', 'Bo', '2027-05-20'],
+    ])
+  })
+
+  it('a stämma cannot appoint the VD', () => {
+    const decisions = [{ id: 'd1', kind: 'val_ordforande_vd' as const, outcome: 'bifallen' as const, payload: { party_id: B, name: 'Bo', role: 'vd' } }]
+    expect(planRoleEffects(decisions, board, '2027-05-20', 'bolagsstamma')).toEqual([])
+    expect(meetingWarnings(stamma(), decisions, { boardSize: 2, boardAfter: null }).map((w) => w.code)).toContain('BOARD_DECISION_AT_STAMMA')
   })
 })
 
@@ -191,6 +312,14 @@ describe('deadlines', () => {
       ['handlingar', '2027-04-26'],
       ['protokoll', '2027-05-24'],
     ])
+  })
+
+  it('holds the årsstämma within six months of the year end, to the month end (ABL 7:10)', () => {
+    expect(arsstammaLastDay('2026-06-30')).toBe('2026-12-31')
+    expect(arsstammaLastDay('2026-12-31')).toBe('2027-06-30')
+    expect(arsstammaLastDay('2026-04-30')).toBe('2026-10-31')
+    expect(arsstammaLastDay('2026-02-28')).toBe('2026-08-31')
+    expect(arsstammaLastDay('2027-08-31')).toBe('2028-02-29')
   })
 
   it('gives an extra stämma two weeks for kallelse, four when it amends the bolagsordning (ABL 7:18-20)', () => {
@@ -207,6 +336,49 @@ describe('deadlines', () => {
     const drafts = meetingDeadlines(board({ status: 'held', held_at: '2027-05-12T08:00:00Z' }), [], '2027-05-12', { roles: true })
     expect(drafts).toEqual([expect.objectContaining({ key: 'bolagsverket', dueOn: '2027-05-12', priority: 'critical' })])
     expect(drafts[0]!.notes).toContain('verksamt.se')
+  })
+
+  describe('a held meeting\'s capital decisions are registered in Kapital', () => {
+    const decide = (id: string, kind: DecisionShape['kind'], payload: Record<string, unknown> = {}, outcome: DecisionShape['outcome'] = 'bifallen'): DecisionShape => ({ id, kind, outcome, payload })
+    const kapital = (drafts: ReturnType<typeof meetingDeadlines>) => drafts.filter((d) => d.key.startsWith('kapital:')).map((d) => [d.key, d.dueOn, d.priority])
+
+    it('raises one per adopted decision, with the statutory limit where the law sets one', () => {
+      const held = stamma({ kind: 'extra_stamma', status: 'held', held_at: '2027-05-10T10:00:00Z' })
+      const drafts = meetingDeadlines(held, [
+        decide('n', 'nyemission', { share_count: 100, price_per_share: 10 }),
+        decide('f', 'fondemission', { amount: 25_000 }),
+        decide('m', 'minskning', { amount: 10_000 }),
+        decide('u', 'utdelning', { amount_per_share: 10, share_count: 1000, total_amount: 10_000, payment_date: '2027-06-01' }),
+        decide('t', 'aterbetalning_villkorat_tillskott', { total_amount: 50_000, payment_date: '2027-06-15' }),
+        decide('x', 'nyemission', { share_count: 1, price_per_share: 1 }, 'avslagen'),
+        decide('o', 'optioner', { option_count: 10, strike_price: 5 }),
+      ], '2027-05-10', { roles: false })
+      expect(kapital(drafts)).toEqual([
+        // 13:27: within six months of the decision.
+        ['kapital:n', '2027-11-10', 'critical'],
+        // 12:10: genast.
+        ['kapital:f', '2027-05-10', 'critical'],
+        // 20:19: within four months.
+        ['kapital:m', '2027-09-10', 'critical'],
+        // 18:10: a dividend decided at an extra stämma is filed genast.
+        ['kapital:u', '2027-05-10', 'critical'],
+        ['kapital:t', '2027-06-15', 'important'],
+      ])
+      expect(drafts.find((d) => d.key === 'kapital:n')!.notes).toContain('Bolaget › Kapital')
+      expect(drafts.find((d) => d.key === 'kapital:n')!.title).toBe('Registrera nyemissionen i Kapital')
+    })
+
+    it('an årsstämma dividend falls due on its betalningsdag, and on the meeting day without one', () => {
+      const held = stamma({ status: 'signed', held_at: '2027-05-10T10:00:00Z' })
+      expect(kapital(meetingDeadlines(held, [decide('u', 'utdelning', { amount_per_share: 10, share_count: 1000, total_amount: 10_000, payment_date: '2027-06-01' })], '2027-05-11', { roles: false })))
+        .toEqual([['kapital:u', '2027-06-01', 'important']])
+      expect(kapital(meetingDeadlines(held, [decide('u', 'utdelning', { amount_per_share: 10, share_count: 1000, total_amount: 10_000 })], '2027-05-11', { roles: false })))
+        .toEqual([['kapital:u', '2027-05-10', 'important']])
+    })
+
+    it('raises none before the meeting is held', () => {
+      expect(kapital(meetingDeadlines(stamma(), [decide('n', 'nyemission', { share_count: 100, price_per_share: 10 })], '2027-03-01', { roles: false }))).toEqual([])
+    })
   })
 })
 

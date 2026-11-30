@@ -4,7 +4,9 @@
  * applies the elections to the roles and signs the minutes; a declined,
  * cancelled or expired one opens them again. A later read fills in the
  * sealed copy if the seal was still running. A write the reader may not
- * make (a viewer) leaves the meeting as it was for the next writer's read.
+ * make (a viewer) leaves the meeting as it was for the next writer's read;
+ * minutes that change the roles wait, the same way, for an owner's or
+ * admin's read (applyRegisterEffects).
  */
 import { createLogger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'

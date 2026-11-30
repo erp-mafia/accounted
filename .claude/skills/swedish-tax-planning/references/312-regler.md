@@ -107,8 +107,11 @@ Major changes replacing the dual system with a unified calculation:
 
 | Component | New rule (inkomstår 2026) |
 |-----------|--------------------------|
-| Grundbelopp | **4 x IBB (2025) = 322,400 kr** (replaces förenklingsregeln) |
-| Lönebaserat utrymme | 50% x (ägarandel x löneunderlag - 8 IBB) |
+| Grundbelopp | **4 x IBB (2025) = 322,400 kr** per company, split equally per share (57 kap. 11 § första stycket 1); replaces förenklingsregeln |
+| Grundbelopp, several companies | **At most one grundbelopp per owner in all**, split by the size of the holdings (57 kap. 11 a §, see below) |
+| Lönebaserat utrymme | 50% x (ägarandel x löneunderlag - 8 IBB) (57 kap. 16 § första stycket) |
+| Makar | Computed **jointly** for the spouses' shares, then split equally per share (57 kap. 16 § andra stycket) |
+| Part-year ownership | Only pay paid while the share was owned counts (57 kap. 16 a §) |
 | Ränta on omkostnadsbelopp | (Belopp - 100,000) x (SLR + 9%) |
 | Sparat utdelningsutrymme | Carried forward WITHOUT ränteuppräkning |
 | 4%-spärren | **Abolished** |
@@ -117,6 +120,15 @@ Major changes replacing the dual system with a unified calculation:
 | Närståendebegreppet | **Unchanged**: excluding siblings was proposed but is not in SFS 2025:1361; syskon, their spouses and children remain närstående (IL 2 kap. 22 §) |
 | Schablonmässigt löneavdrag | **8 IBB** per delägare subtracted from löneunderlag |
 
+### The paragraphs, as SFS 2025:1361 words them
+
+Read against the SFS text (svenskforfattningssamling.se, SFS 2025:1361), not the consolidated text alone: the consolidated IL already shows the four-year periods of steg 2.
+
+- **57 kap. 11 a §, one grundbelopp in all.** "Den som äger andelar i flera företag får vid beräkningen av årets gränsbelopp inte tillgodoräkna sig mer än ett grundbelopp." When the amounts under 11 § första stycket 1 on the same owner's shares in several companies together exceed one grundbelopp, "ska grundbeloppet i stället fördelas på delägarens andelar i dessa företag i förhållande till storleken på andelsinnehaven i företagen". Worked: 100 % of company A and 100 % of company B: 322,400 x 100/200 = 161,200 in each. 100 % of A and 10 % of B: A gets 322,400 x 100/110, B 322,400 x 10/110. 30 % of A and 50 % of B fit within one grundbelopp: no split.
+- **57 kap. 16 § andra stycket, makar.** "Om två delägare i samma företag är makar vid beskattningsårets ingång ska det lönebaserade utrymmet beräknas gemensamt för makarnas andelar och därefter fördelas med lika belopp på makarnas andelar i företaget." Worked: makar 50/50, löneunderlag 1,500,000 (2025): 50% x (1,500,000 - 644,800) = 427,600 for the pair, 213,800 each. Computed per spouse it would be 50% x (750,000 - 644,800) = 52,600 each. The 50-times cap (16 § tredje stycket) stays per delägare: 50 x the cash pay "som delägaren eller någon närstående har fått".
+- **57 kap. 16 a §, part of the year.** "Om en andel har ägts under en del av året före beskattningsåret, ska bara ersättning som betalats ut under denna tid ingå i löneunderlaget vid beräkningen av det lönebaserade utrymmet för den andelen." Andra stycket: for a share received in an andelsbyte, pay before the exchange also counts, computed on the share given up. Worked: 100 % bought 2025-07-01, 1,200,000 paid evenly in 2025: only 600,000 counts, under the 8 IBB deduction, so 0 (not 277,600).
+- **57 kap. 11 § sista stycket.** Årets gränsbelopp is computed at the start of the year for the owner then; a share acquired by arv, testamente, gåva, bodelning or similar puts the acquirer in the previous owner's situation for the computation of årets gränsbelopp.
+
 **Steg 2 (inkomstår 2027):** the four-year periods in 57 kap. 3 § (samverkan), 4 § (kvalificerad andel: verksam i betydande omfattning under beskattningsåret eller de fyra föregående åren) and 5 § (utomståenderegeln) apply first for beskattningsår beginning after 2026-12-31 (SFS 2025:1361, övergångsbestämmelse 5). For inkomstår 2026 the five-year periods still apply.
 
 The grundbelopp at 4 IBB is significantly higher than the old förenklingsregeln (2.75 IBB), benefiting small companies. The abolished lönekrav means owners of holding companies can access lönebaserat utrymme from subsidiary wages without meeting a salary threshold.
@@ -124,9 +136,11 @@ The grundbelopp at 4 IBB is significantly higher than the old förenklingsregeln
 ## Common K10 errors
 
 1. Including förmåner (benefits) in kontant bruttolön
-2. Using förenklingsregeln in multiple companies simultaneously
+2. Using förenklingsregeln in multiple companies simultaneously (through 2025); from 2026, taking a full grundbelopp in each of several companies instead of one split by the holdings (57 kap. 11 a §)
 3. Failing to file K10 in years without dividend (losing sparat utrymme)
 4. Confusing K10 (kvalificerade) with K12 (okvalificerade)
 5. Miscalculating löneunderlag when subsidiaries are involved
 6. Missing the 4% ownership threshold (through 2025)
 7. Not tracking närståendes holdings for aggregation rules
+8. Computing makar's lönebaserat utrymme per spouse instead of jointly (57 kap. 16 § andra stycket)
+9. Counting the whole year's löneunderlag for shares bought during the year before (57 kap. 16 a §)

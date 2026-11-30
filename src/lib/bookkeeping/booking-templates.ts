@@ -1640,7 +1640,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     group: 'private_transfers',
     direction: 'transfer',
     entity_applicability: 'aktiebolag',
-    debit_account: '1680',
+    // BAS 1685 Kortfristiga fordringar hos delägare eller närstående: the
+    // owner loan register's default and the årsredovisning's shareholder loans.
+    debit_account: '1685',
     credit_account: '1930',
     vat_treatment: null,
     vat_rate: 0,

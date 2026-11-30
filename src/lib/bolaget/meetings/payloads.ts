@@ -28,6 +28,8 @@ const PartyRef = { party_id: Uuid.nullish(), name: Name }
 
 export const BOARD_ELECTION_ROLES = ['styrelseledamot', 'styrelseordforande', 'styrelsesuppleant'] as const
 export const AUDITOR_ELECTION_ROLES = ['revisor', 'huvudansvarig_revisor', 'revisorssuppleant'] as const
+/** The one role a val_ordforande_vd decision fills: the chair (ABL 8:17) or the VD (8:27). */
+export const BOARD_APPOINTMENT_ROLES = ['styrelseordforande', 'vd'] as const
 
 export const DECISION_PAYLOAD_SCHEMAS = {
   /** ABL 7:11 p. 1: the stämma adopts the resultaträkning and balansräkning. */
@@ -104,6 +106,13 @@ export const DECISION_PAYLOAD_SCHEMAS = {
       term: z.string().trim().max(200).nullish(),
       /** The bolagsordning has no revisor (ABL 9:1 second para). */
       no_auditor: z.boolean().default(false),
+    })
+    .strict(),
+  /** ABL 8:17 the chair (the board, unless the bolagsordning or the stämma does), 8:27 the VD (the board): one person, one role. */
+  val_ordforande_vd: z
+    .object({
+      ...PartyRef,
+      role: z.enum(BOARD_APPOINTMENT_ROLES),
     })
     .strict(),
   arvoden: z

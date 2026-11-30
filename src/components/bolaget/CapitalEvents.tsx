@@ -11,7 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
@@ -46,6 +46,8 @@ interface Person {
 }
 
 const NEW_PARTY = '__new'
+/** The payout choice that books a new verifikat instead of linking one the bank feed booked. */
+const NEW_PAYOUT = '__new_payout'
 
 function intOrNull(value: string): number | null {
   const n = Number.parseInt(value.replace(/\s/g, ''), 10)
@@ -98,12 +100,14 @@ export function CapitalEvents() {
 
   const [dividendForm, setDividendForm] = useState<FormState | null>(null)
   const [split, setSplit] = useState<PageData['dividends'][number] | null>(null)
-  const [action, setAction] = useState<{ kind: 'book' | 'pay'; dividend: PageData['dividends'][number]; form: FormState } | null>(null)
+  const [action, setAction] = useState<{ kind: 'book' | 'pay'; dividend: PageData['dividends'][number]; form: FormState; payouts?: LedgerPayout[] } | null>(null)
   const [contributionForm, setContributionForm] = useState<FormState | null>(null)
   const [changeForm, setChangeForm] = useState<FormState | null>(null)
   const [changeBook, setChangeBook] = useState<{ change: PageData['capital_changes'][number]; form: FormState } | null>(null)
   const [ledger, setLedger] = useState<{ payouts: LedgerPayout[]; form: FormState; rows: FormState[] } | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  // Cancelling a booked or paid dividend: the stornos it posts, previewed before it is confirmed.
+  const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> } | null>(null)
 
   const fail = useCallback(
     (title: string, body: unknown) => toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' }),
@@ -192,23 +196,65 @@ export function CapitalEvents() {
     done(t('dividend_saved'), result.warnings)
   }
 
+  /**
+   * The payout step: a payout verifikat the bank feed already booked for the
+   * amount is offered first and chosen by default, so the payout is linked
+   * instead of booked twice; booking a new one is the other choice.
+   */
+  async function openPay(d: PageData['dividends'][number]) {
+    setPreview(null)
+    const res = await fetch(`/api/bolaget/capital/dividends/${d.dividend_id}/payouts`).catch(() => null) // unreachable: the server refuses a second payout
+    const body = res ? await res.json().catch(() => ({})) : {}
+    const payouts = res?.ok ? ((body.data?.payouts ?? []) as LedgerPayout[]) : []
+    const today = todayIsoStockholm()
+    setAction({
+      kind: 'pay',
+      dividend: d,
+      payouts,
+      form: { paid_on: d.payment_date <= today ? d.payment_date : today, bank_account: paymentLedger, payout: payouts[0]?.journal_entry_id ?? NEW_PAYOUT },
+    })
+  }
+
+  const linking = action?.kind === 'pay' && Boolean(action.form.payout) && action.form.payout !== NEW_PAYOUT
+
   async function submitAction(dryRun: boolean) {
     if (!action) return
     const url = `/api/bolaget/capital/dividends/${action.dividend.dividend_id}/${action.kind}`
     const body =
       action.kind === 'book'
         ? { prudence_confirmed: action.form.prudence_confirmed === 'true' || null }
-        : { paid_on: action.form.paid_on || null, bank_account: action.form.bank_account || null }
+        : linking
+          ? { journal_entry_id: action.form.payout }
+          : { paid_on: action.form.paid_on || null, bank_account: action.form.bank_account || null, ...((action.payouts ?? []).length > 0 ? { book_new: true } : {}) }
     const result = await post(url, body, dryRun, action.kind === 'book' ? t('book_failed') : t('pay_failed'))
     if (!result.ok) return
     if (dryRun) return setPreview(result.data ?? null)
     setAction(null)
-    done(action.kind === 'book' ? t('book_saved') : t('pay_saved'), result.warnings)
+    done(action.kind === 'book' ? t('book_saved') : linking ? t('pay_linked') : t('pay_saved'), result.warnings)
   }
 
   async function cancelDividend(dividendId: string) {
     const result = await post(`/api/bolaget/capital/dividends/${dividendId}/cancel`, {}, false, t('cancel_failed'))
     if (result.ok) done(t('cancel_saved'))
+  }
+
+  /** A booked or paid dividend is undone by storno: say which verifikat get one before it posts (convention 10). */
+  async function openCancel(d: PageData['dividends'][number]) {
+    const result = await post(`/api/bolaget/capital/dividends/${d.dividend_id}/cancel`, {}, true, t('cancel_failed'))
+    if (!result.ok) return
+    const data = result.data ?? {}
+    setCancelling({
+      dividend: d,
+      reversals: (data.reversals as Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> | undefined) ?? [],
+    })
+  }
+
+  async function confirmCancel() {
+    if (!cancelling) return
+    const result = await post(`/api/bolaget/capital/dividends/${cancelling.dividend.dividend_id}/cancel`, {}, false, t('cancel_failed'))
+    if (!result.ok) return
+    setCancelling(null)
+    done(t('cancel_saved'), result.warnings)
   }
 
   // ── KU31 ───────────────────────────────────────────────────────────
@@ -275,8 +321,11 @@ export function CapitalEvents() {
     if (capital !== null) body.share_capital_amount = capital
     if (kind === 'nyemission') {
       body.price_per_share = parseDecimalInput(changeForm.price_per_share)
+      const bound = parseAmountInput(changeForm.premium_bound_amount ?? '')
+      if (bound !== null && bound > 0) body.premium_bound_amount = bound
       const count = intOrNull(changeForm.allot_count)
       if (count) body.allotments = [{ ...partyFields(changeForm, 'allot_'), share_count: count }]
+      if (changeForm.decided_by === 'styrelse' && changeForm.stamma_approved_on) body.stamma_approved_on = changeForm.stamma_approved_on
     }
     if (kind === 'fondemission') body.source_account = changeForm.source_account
     if (kind === 'minskning') body.purpose = changeForm.purpose
@@ -452,6 +501,8 @@ export function CapitalEvents() {
         return t('blocker_schema_year', { year: ku31Year })
       case 'KU31_NO_RECIPIENTS':
         return t('blocker_no_recipients', { year: ku31Year })
+      case 'KU31_UNBOOKED_DIVIDEND':
+        return t('blocker_unbooked_dividend', { count: ku31?.unbooked_dividends ?? 1, year: ku31Year })
       case 'KU31_PERSONNUMMER_MISSING':
         return t('blocker_personnummer_missing', { name: ku31?.recipients.find((r) => r.party_id === b.party_id)?.name ?? '' })
       case 'KU31_FAMANS_UNANSWERED':
@@ -517,7 +568,7 @@ export function CapitalEvents() {
                   <DropdownMenuItem
                     onSelect={() => {
                       setPreview(null)
-                      setChangeForm({ kind: 'nyemission', decided_on: todayIsoStockholm(), decided_by: 'extra_stamma', share_count: '', share_capital_amount: '', price_per_share: '', source_account: FONDEMISSION_SOURCE_ACCOUNTS[0], purpose: 'forlusttackning', allot_party: '', allot_name: '', allot_count: '' })
+                      setChangeForm({ kind: 'nyemission', decided_on: todayIsoStockholm(), decided_by: 'extra_stamma', share_count: '', share_capital_amount: '', price_per_share: '', premium_bound_amount: '', stamma_approved_on: '', source_account: FONDEMISSION_SOURCE_ACCOUNTS[0], purpose: 'forlusttackning', allot_party: '', allot_name: '', allot_count: '' })
                     }}
                   >
                     {t('new_change')}
@@ -589,10 +640,17 @@ export function CapitalEvents() {
                         </Button>
                       </span>
                     )}
-                    {canWrite && d.status === 'booked' && (
-                      <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'pay', dividend: d, form: { paid_on: d.payment_date <= todayIsoStockholm() ? d.payment_date : todayIsoStockholm(), bank_account: paymentLedger } }) }}>
-                        {t('pay_action')}
-                      </Button>
+                    {canWrite && (d.status === 'booked' || d.status === 'paid') && (
+                      <span className="flex justify-end">
+                        {d.status === 'booked' && (
+                          <Button variant="row" onClick={() => void openPay(d)}>
+                            {t('pay_action')}
+                          </Button>
+                        )}
+                        <Button variant="row" onClick={() => void openCancel(d)}>
+                          {t('cancel_action')}
+                        </Button>
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -642,6 +700,8 @@ export function CapitalEvents() {
                       <td className={TD_CLASS}>
                         {r.reason === 'legal_person' ? (
                           <span className="text-xs text-muted-foreground">{t('ku31_legal_person')}</span>
+                        ) : r.reason === 'foreign_resident' ? (
+                          <span className="text-xs text-muted-foreground">{t('ku31_foreign_resident')}</span>
                         ) : r.reason === 'personnummer_missing' ? (
                           <Badge variant="warning">{t('ku31_personnummer_missing')}</Badge>
                         ) : null}
@@ -653,7 +713,6 @@ export function CapitalEvents() {
 </div>
             )}
             {ku31.blockers.length > 0 && <AttnLine>{ku31.blockers.map((b) => blockerText(b)).join(' ')}</AttnLine>}
-            {ku31.unbooked_dividends > 0 && <p className="text-xs text-muted-foreground">{t('ku31_unbooked', { count: ku31.unbooked_dividends })}</p>}
             <div className="grid max-w-[760px] gap-4 sm:grid-cols-2">
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="cap-famans">{t('ku31_famans_question')}</Label>
@@ -901,20 +960,76 @@ export function CapitalEvents() {
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="cap-paid_on">{t('field_paid_on')}</Label>
-                    <Input id="cap-paid_on" type="date" className="tabular-nums" value={action.form.paid_on} onChange={(e) => setAction({ ...action, form: { ...action.form, paid_on: e.target.value } })} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="cap-bank_account">{t('field_bank_account')}</Label>
-                    <Input id="cap-bank_account" inputMode="numeric" maxLength={4} className="tabular-nums" value={action.form.bank_account} onChange={(e) => setAction({ ...action, form: { ...action.form, bank_account: e.target.value } })} />
-                  </div>
+                  {(action.payouts ?? []).length > 0 && (
+                    <div className="space-y-1 sm:col-span-2">
+                      <p className="text-[13px] text-muted-foreground">{t('pay_existing')}</p>
+                      <Label htmlFor="cap-pay-payout">{t('field_payout_entry')}</Label>
+                      <SettingsSelect
+                        id="cap-pay-payout"
+                        value={action.form.payout}
+                        onChange={(e) => { setPreview(null); setAction({ ...action, form: { ...action.form, payout: e.target.value } }) }}
+                      >
+                        {(action.payouts ?? []).map((p) => (
+                          <option key={p.journal_entry_id} value={p.journal_entry_id}>
+                            {`${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`}
+                          </option>
+                        ))}
+                        <option value={NEW_PAYOUT}>{t('payout_book_new')}</option>
+                      </SettingsSelect>
+                    </div>
+                  )}
+                  {!linking && (
+                    <>
+                      <div className="space-y-1">
+                        <Label htmlFor="cap-paid_on">{t('field_paid_on')}</Label>
+                        <Input id="cap-paid_on" type="date" className="tabular-nums" value={action.form.paid_on} onChange={(e) => setAction({ ...action, form: { ...action.form, paid_on: e.target.value } })} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="cap-bank_account">{t('field_bank_account')}</Label>
+                        <Input id="cap-bank_account" inputMode="numeric" maxLength={4} className="tabular-nums" value={action.form.bank_account} onChange={(e) => setAction({ ...action, form: { ...action.form, bank_account: e.target.value } })} />
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               {previewBlock()}
             </div>
           )}
-          {confirmFooter(() => setAction(null), (d) => void submitAction(d), action?.kind === 'pay' ? t('pay_confirm') : t('book_confirm'))}
+          {confirmFooter(() => setAction(null), (d) => void submitAction(d), action?.kind === 'pay' ? (linking ? t('pay_link_confirm') : t('pay_confirm')) : t('book_confirm'))}
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel a booked or paid dividend: the stornos it posts. */}
+      <Dialog open={Boolean(cancelling)} onOpenChange={(open) => (open ? null : setCancelling(null))}>
+        <DialogContent size="confirm">
+          <DialogHeader>
+            <DialogTitle>{t('cancel_title')}</DialogTitle>
+          </DialogHeader>
+          {cancelling && (
+            <div className="space-y-3 text-[13px]">
+              {cancelling.reversals.length > 0 ? (
+                <ul className="space-y-1">
+                  {cancelling.reversals.map((r) => (
+                    <li key={`${r.role}-${r.voucher}`} className="tabular-nums">
+                      {t(r.role === 'payout' ? 'cancel_reverses_payout' : 'cancel_reverses_decision', { voucher: r.voucher, date: formatDate(r.entry_date) })}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{t('cancel_ledger_record')}</p>
+              )}
+              <p className="text-muted-foreground">{t('cancel_leaves_ku31')}</p>
+            </div>
+          )}
+          <DialogFooter>
+            <DialogConsequence>{t('cancel_consequence')}</DialogConsequence>
+            <Button variant="ghost" onClick={() => setCancelling(null)} disabled={busy}>
+              {tCommon('close')}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmCancel()} loading={busy}>
+              {t('cancel_confirm')}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -947,6 +1062,13 @@ export function CapitalEvents() {
                             {`${c.name}, ${formatDate(c.promised_on)}, ${formatCurrency(c.amount)}`}
                           </option>
                         ))}
+                      </SettingsSelect>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="cap-repayment-decided_by">{t('field_decided_by')}</Label>
+                      <SettingsSelect id="cap-repayment-decided_by" value={contributionForm.decided_by || 'arsstamma'} onChange={(e) => setContributionForm({ ...contributionForm, decided_by: e.target.value })}>
+                        <option value="arsstamma">{t('decided_by_arsstamma')}</option>
+                        <option value="extra_stamma">{t('decided_by_extra_stamma')}</option>
                       </SettingsSelect>
                     </div>
                     <div className="space-y-1">
@@ -1030,6 +1152,16 @@ export function CapitalEvents() {
                       <Label htmlFor="cap-price_per_share">{t('field_price_per_share')}</Label>
                       <Input {...field(changeForm, setChangeForm, 'price_per_share')} inputMode="decimal" className="tabular-nums" />
                     </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="cap-premium_bound_amount">{t('field_premium_bound_amount')}</Label>
+                      <Input {...field(changeForm, setChangeForm, 'premium_bound_amount')} inputMode="decimal" className="tabular-nums" placeholder="0" />
+                    </div>
+                    {changeForm.decided_by === 'styrelse' && (
+                      <div className="space-y-1">
+                        <Label htmlFor="cap-stamma_approved_on">{t('field_stamma_approved_on')}</Label>
+                        <Input {...field(changeForm, setChangeForm, 'stamma_approved_on')} type="date" className="tabular-nums" />
+                      </div>
+                    )}
                     {partyPicker(changeForm, setChangeForm, 'allot_', t('field_subscriber'))}
                     <div className="space-y-1">
                       <Label htmlFor="cap-allot_count">{t('field_allot_count')}</Label>

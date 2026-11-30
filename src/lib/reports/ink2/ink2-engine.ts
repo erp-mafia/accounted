@@ -506,10 +506,21 @@ export async function generateINK2Declaration(
   // exactly the totals the taxable result uses.
   const financialWriteDowns = Math.min(nonDeductibleExpenses, Math.trunc(taxAdjustments.financialWriteDowns ?? 0))
   const dividends = Math.min(nonTaxableIncome, Math.trunc(taxAdjustments.dividends ?? 0))
-  // 4.14 a: prior years' unused deficit, saved in the year-end flow. Deducted
-  // in full (IL 40 kap. 2 §); whatever the result cannot absorb becomes this
-  // year's underskott on 4.16 and rolls forward again.
-  const deficitCarryforward = Math.trunc(taxAdjustments.deficitCarryforward ?? 0)
+  // 4.14: prior years' unused deficit (IL 40 kap.). Without the
+  // underskottsregister, 4.14 a is the figure saved in the year-end flow,
+  // deducted in full (40 kap. 2 §); whatever the result cannot absorb becomes
+  // this year's underskott on 4.16 and rolls forward again. With a register
+  // row for the year (and no manual override), the form takes the register:
+  // 4.14 a the whole deficit brought forward, spärrat or not, 4.14 b what the
+  // beloppsspärr, ackord or konkurs cut off, 4.14 c what the
+  // koncernbidragsspärr keeps from this year (Skatteverket, SKV 294 and the
+  // INK2S field list: 4.14 a minus, 4.14 b and c plus, 4.14 c also on 1.2).
+  const lossRegisterRow = taxAdjustments.lossRegister?.overridden ? null : taxAdjustments.lossRegister?.row ?? null
+  const deficitCarryforward = lossRegisterRow
+    ? Math.trunc(lossRegisterRow.broughtForward)
+    : Math.trunc(taxAdjustments.deficitCarryforward ?? 0)
+  const deficitAmountBlock = lossRegisterRow ? Math.trunc(lossRegisterRow.amountBlockReduction) : 0
+  const deficitGroupBlock = lossRegisterRow ? Math.trunc(lossRegisterRow.groupBlockReduction) : 0
   // 4.9: the book depreciation and write-downs on fast egendom added back,
   // the tax plan's deduction taken (IL 19-20 kap.), filed net.
   const buildingAdjustment = Math.trunc(buildingTax.net)
@@ -540,6 +551,8 @@ export async function generateINK2Declaration(
     + uppraekning.amount
     + buildingAdjustment
     - deficitCarryforward
+    + deficitAmountBlock
+    + deficitGroupBlock
 
   // 1.4 / 1.5: the underlag för särskild löneskatt, read from the same
   // pre-closing books as the resultaträkning.
@@ -549,7 +562,9 @@ export async function generateINK2Declaration(
     '7011': fyStart,
     '7012': fyEnd,
     '7104': taxableResult >= 0 ? taxableResult : 0,
-    '7114': taxableResult < 0 ? Math.abs(taxableResult) : 0,
+    // 1.2: the 4.16 underskott plus the koncernbidragsspärrat 4.14 c: the
+    // whole deficit carried to the next year (SKV 294, punkt 1.2).
+    '7114': (taxableResult < 0 ? Math.abs(taxableResult) : 0) + deficitGroupBlock,
     '7132': slp.underlag,
     '7133': slp.negativtUnderlag,
   }
@@ -570,6 +585,8 @@ export async function generateINK2Declaration(
     '7666': buildingAdjustment > 0 ? buildingAdjustment : 0,
     '7765': buildingAdjustment < 0 ? -buildingAdjustment : 0,
     '7763': deficitCarryforward,
+    '7671': deficitAmountBlock,
+    '7672': deficitGroupBlock,
     '7670': taxableResult >= 0 ? taxableResult : 0,
     '7770': taxableResult < 0 ? Math.abs(taxableResult) : 0,
   }
@@ -590,9 +607,11 @@ export async function generateINK2Declaration(
     )
   }
 
-  // 4.14 a empty and no underskottsregister: say when last year's own
-  // declaration in the app ended in an underskott (never entered for them).
-  if (deficitCarryforward === 0 && !taxAdjustments.lossRegister && options.priorYearCheck !== false) {
+  // 4.14 a empty and no underskottsregister row for the year: say when last
+  // year's own declaration in the app ended in an underskott (never entered
+  // for them). With the register switched on, a year it has no row for is
+  // the same empty 4.14 a.
+  if (deficitCarryforward === 0 && !taxAdjustments.lossRegister?.row && options.priorYearCheck !== false) {
     const hint = await priorYearDeficit(supabase, companyId, period as FiscalPeriod, (id) =>
       generateINK2Declaration(supabase, companyId, id, { priorYearCheck: false }),
     )
@@ -619,17 +638,6 @@ export async function generateINK2Declaration(
         `Bokförd skatt på årets resultat (konto 8910) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
       )
     }
-  }
-
-  // The underskottsregister's spärrar are netted into the 4.14 a deducted
-  // above: the taxable result is right, but Skatteverket's form takes the
-  // whole deficit on 4.14 a with the reductions on 4.14 b and 4.14 c (4.14 c
-  // also on 1.2), which this form does not carry yet.
-  const lossRegisterRow = taxAdjustments.lossRegister?.overridden ? null : taxAdjustments.lossRegister?.row
-  if (lossRegisterRow && (lossRegisterRow.amountBlockReduction > 0 || lossRegisterRow.groupBlockReduction > 0)) {
-    warnings.push(
-      `Underskottsregistret har spärrade belopp, så punkt 4.14 a visar underskottet netto (${deficitCarryforward} kr). I deklarationen ska 4.14 a vara ${Math.trunc(lossRegisterRow.broughtForward)} kr, 4.14 b ${Math.trunc(lossRegisterRow.amountBlockReduction)} kr och 4.14 c ${Math.trunc(lossRegisterRow.groupBlockReduction)} kr (4.14 c även i punkt 1.2). Ange dem i Skatteverkets e-tjänst.`,
-    )
   }
 
   // Add warnings
