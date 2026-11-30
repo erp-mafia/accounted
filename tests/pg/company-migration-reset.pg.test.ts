@@ -416,13 +416,6 @@ describe('company migration reset RPCs (pg)', () => {
     })
   })
 
-  // The preview lists blockers in a fixed order and the UI renders them in
-  // that order, so the order is part of the contract. Three fixtures raise
-  // several blockers at once: one with every counted blocker (Zettle and POS
-  // folded into the integrations count), one with the two late appends (a
-  // Zettle-only integration after the authority blocker, and a durable SIE
-  // job that replaces the counted import blocker with a count-less one at the
-  // end), and one where a POS-only integration comes after even that.
   it('counts a live ombud connection as an integration, and one the company disconnected not at all', async () => {
     const ombud = await seedCompany()
     await getPool().query(
@@ -450,6 +443,13 @@ describe('company migration reset RPCs (pg)', () => {
     expect(ended.eligibility?.eligible).toBe(true)
   })
 
+  // The preview lists blockers in a fixed order and the UI renders them in
+  // that order, so the order is part of the contract. Three fixtures raise
+  // several blockers at once: one with every counted blocker (Zettle and POS
+  // folded into the integrations count), one with the two late appends (a
+  // Zettle-only integration after the authority blocker, and a durable SIE
+  // job that replaces the counted import blocker with a count-less one at the
+  // end), and one where a POS-only integration comes after even that.
   it('lists combined blockers in a fixed order', async () => {
     const all = await seedCompany()
     await insertDraftJournalEntry({

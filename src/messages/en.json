@@ -5470,6 +5470,7 @@
     "ombud_disconnected": "The ombud is disconnected",
     "ombud_disconnected_hint": "{appName} no longer reads from Skatteverket as the company's ombud. At Skatteverket, {appName} stays appointed until you remove it in the Ombud och behörigheter e-service.",
     "ombud_disconnect_failed": "The ombud could not be disconnected",
+    "ombud_still_connected": "Connected earlier",
     "ombud_checks_first": "The button asks Skatteverket first: if {appName} already is the ombud, it says Done straight away. An authorization signed before the company was connected in {appName} counts once someone who may represent the company at Skatteverket has connected with BankID under Sign declarations.",
     "intro_ombud": "<b>Ombud:</b> {appName} fetches the tax account and the VAT status automatically, with no sign-in. Done once by the company's authorized signatory (the owner, for an enskild firma).",
     "intro_bankid": "<b>BankID:</b> you sign in when you submit a declaration yourself. The sign-in lasts about ten hours.",

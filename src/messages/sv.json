@@ -5470,6 +5470,7 @@
     "ombud_disconnected": "Ombudet är frånkopplat",
     "ombud_disconnected_hint": "{appName} hämtar inte längre från Skatteverket som ombud för företaget. Hos Skatteverket står {appName} kvar som ombud tills ni tar bort det i e-tjänsten Ombud och behörigheter.",
     "ombud_disconnect_failed": "Ombudet kunde inte kopplas från",
+    "ombud_still_connected": "Kopplat sedan tidigare",
     "ombud_checks_first": "Knappen frågar Skatteverket först: är {appName} redan ombud står det Klart direkt. En behörighet som signerades innan företaget kopplades i {appName} räknas när någon som får företräda företaget hos Skatteverket har anslutit med BankID under Signera deklarationer.",
     "intro_ombud": "<b>Ombud:</b> {appName} hämtar skattekontot och momsens status automatiskt, utan inloggning. Görs en gång av firmatecknaren (i enskild firma ägaren).",
     "intro_bankid": "<b>BankID:</b> du loggar in när du själv skickar en deklaration. Inloggningen räcker i ungefär tio timmar.",

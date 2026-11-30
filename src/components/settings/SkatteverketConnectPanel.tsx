@@ -156,6 +156,7 @@ export function SkatteverketConnectPanel({
       ) : (
         <>
           {ombudAvailable && <OmbudStep state={system} reload={loadSystem} />}
+          {!ombudAvailable && hasLiveConnection(system) && <LeftoverOmbudStep reload={loadSystem} />}
           <SkatteverketPersonalConnectionCard
             secondary={ombudAvailable}
             readsCovered={ombudAvailable && readsRunOnOmbud(system.appointment)}
@@ -174,32 +175,21 @@ function readsRunOnOmbud(appointment: OmbudAppointment | undefined): boolean {
 }
 
 /**
- * The ombud step: one status and one button. The button asks Skatteverket's
- * register first (server-side, in the deep link route): already appointed
- * with both roles reads Klart with no trip to Skatteverket; otherwise
- * Skatteverket's e-service opens with the roles pre-selected and the company
- * signs there. Nothing calls back after signing, so the grant is checked once
- * when the user returns, and the hourly ombud sync finds one Skatteverket
- * registers later (minutes to an hour): until then the status says it is
- * waiting on Skatteverket. Red is kept for a grant that counted and no longer
- * does.
+ * Every row but a revoked one keeps the ombud in use (waiting, partial or
+ * appointed) and blocks the migration reset as an active integration, so the
+ * company can end it here. Skatteverket keeps the appointment until it is
+ * withdrawn there.
  */
-function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: () => Promise<void> }) {
-  // Appointing the ombud is a company write; the personal session below is the user's own.
-  const { canWrite, lockedTitle } = useViewerLock()
+function hasLiveConnection(state: SystemConnectionState): boolean {
+  return state.connection != null && state.connection.status !== 'revoked'
+}
+
+/** Koppla från: marks the company's ombud row revoked, then reloads the card. */
+function useOmbudDisconnect(reload: () => Promise<void>) {
   const t = useTranslations('settings_skatteverket_connect')
-  const tOmbud = useTranslations('skatteverket_ombud')
   const { appName } = useBranding()
-  const { appoint, linking, checking } = useOmbudAppointWithToasts(() => {
-    void reload()
-  })
   const { toast } = useToast()
   const [disconnecting, setDisconnecting] = useState(false)
-  // Every row but a revoked one keeps the ombud in use (waiting, partial or
-  // appointed) and blocks the migration reset as an active integration, so the
-  // company can end it here.
-  // Skatteverket keeps the appointment until it is withdrawn there.
-  const canDisconnect = state.connection != null && state.connection.status !== 'revoked'
 
   async function disconnect() {
     setDisconnecting(true)
@@ -222,6 +212,61 @@ function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: ()
       setDisconnecting(false)
     }
   }
+
+  return { disconnect, disconnecting }
+}
+
+/**
+ * The ombud row of a company that no longer has the ombud step (the
+ * Skatteverket feature ended with its trial): the row it opted into still
+ * counts as live, so Koppla från is offered and nothing else.
+ */
+function LeftoverOmbudStep({ reload }: { reload: () => Promise<void> }) {
+  const { canWrite, lockedTitle } = useViewerLock()
+  const t = useTranslations('settings_skatteverket_connect')
+  const { disconnect, disconnecting } = useOmbudDisconnect(reload)
+  return (
+    <SettingsGroup label={t('system_title')}>
+      <SettingsRow label={t('system_status_label')}>
+        <SettingsRowNote>{t('ombud_still_connected')}</SettingsRowNote>
+        <SettingsRowEnd>
+          <Button
+            variant="outline"
+            onClick={() => void disconnect()}
+            loading={disconnecting}
+            disabled={!canWrite}
+            title={lockedTitle ?? undefined}
+          >
+            {t('disconnect')}
+          </Button>
+        </SettingsRowEnd>
+      </SettingsRow>
+    </SettingsGroup>
+  )
+}
+
+/**
+ * The ombud step: one status and one button. The button asks Skatteverket's
+ * register first (server-side, in the deep link route): already appointed
+ * with both roles reads Klart with no trip to Skatteverket; otherwise
+ * Skatteverket's e-service opens with the roles pre-selected and the company
+ * signs there. Nothing calls back after signing, so the grant is checked once
+ * when the user returns, and the hourly ombud sync finds one Skatteverket
+ * registers later (minutes to an hour): until then the status says it is
+ * waiting on Skatteverket. Red is kept for a grant that counted and no longer
+ * does.
+ */
+function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: () => Promise<void> }) {
+  // Appointing the ombud is a company write; the personal session below is the user's own.
+  const { canWrite, lockedTitle } = useViewerLock()
+  const t = useTranslations('settings_skatteverket_connect')
+  const tOmbud = useTranslations('skatteverket_ombud')
+  const { appName } = useBranding()
+  const { appoint, linking, checking } = useOmbudAppointWithToasts(() => {
+    void reload()
+  })
+  const { disconnect, disconnecting } = useOmbudDisconnect(reload)
+  const canDisconnect = hasLiveConnection(state)
 
   const appointment = state.appointment ?? NOT_APPOINTED
   const roles = 'roles' in appointment ? appointment.roles : null

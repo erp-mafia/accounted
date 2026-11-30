@@ -1250,7 +1250,15 @@ export const skatteverketExtension: Extension = {
         const mode = getSystemAuthMode()
         const available = entitled && mode !== 'off' && isSystemAuthConfigured()
         if (!available) {
-          return NextResponse.json({ available: false, mode })
+          // A row the company opted into while it had the feature (a lapsed
+          // trial) still counts as live for the migration reset: its status
+          // comes along, so the card can offer Koppla från and nothing else.
+          const leftover = await getConnection(ctx.companyId, currentSkvEnvironment())
+          return NextResponse.json(
+            leftover && leftover.status !== 'revoked'
+              ? { available: false, mode, connection: { status: leftover.status } }
+              : { available: false, mode }
+          )
         }
 
         const connection = await getConnection(ctx.companyId, currentSkvEnvironment())
