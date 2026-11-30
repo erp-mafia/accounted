@@ -28,7 +28,6 @@ import { requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import {
-  SYNC_COOLDOWN_MS,
   type EnableBankingServices,
 } from '@/lib/bank-sync/trigger-sync-contract'
 import { getBankFeedConnect } from '@/lib/bank-feed/connect'

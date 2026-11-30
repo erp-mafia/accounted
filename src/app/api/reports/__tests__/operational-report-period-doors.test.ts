@@ -24,6 +24,11 @@ vi.mock('@/lib/import/sie-period-read', () => ({
 }))
 vi.mock('@/lib/reports/resultatrapport', () => ({ generateResultatrapport: vi.fn() }))
 vi.mock('@/lib/reports/balansrapport', () => ({ generateBalansrapport: vi.fn() }))
+// The Balansrapport's result check has its own tests (computed-result-check).
+vi.mock('@/lib/reports/computed-result-check', () => ({
+  resultatrapportResultForBalance: vi.fn().mockResolvedValue(null),
+  compareComputedResult: vi.fn().mockReturnValue(null),
+}))
 
 // Every line the route logs, with its level: the test environment prints
 // errors only, and the level is the point here.

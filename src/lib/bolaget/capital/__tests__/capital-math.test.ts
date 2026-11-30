@@ -140,6 +140,18 @@ describe('capital postings', () => {
     expect(nyemissionRegistrationLines(2_500).map((l) => l.account_number)).toEqual(['2082', '2081'])
   })
 
+  it('splits the överkurs between the bunden (2087) and the fri (2097) överkursfond as decided (ABL 13:4)', () => {
+    const split = nyemissionPaymentLines('1930', 2_500, 97_500, 40_000)
+    expect(split.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1930', 100_000, 0],
+      ['2082', 0, 2_500],
+      ['2087', 0, 40_000],
+      ['2097', 0, 57_500],
+    ])
+    expect(linesBalance(split)).toBe(true)
+    expect(nyemissionPaymentLines('1930', 2_500, 97_500, 97_500).map((l) => l.account_number)).toEqual(['1930', '2082', '2087'])
+  })
+
   it('books a tillskott to 2093 and a minskning out of 2081', () => {
     expect(contributionLines('1930', 1, true).map((l) => l.account_number)).toEqual(['1930', '2093'])
     expect(minskningLines('2091', 1).map((l) => l.account_number)).toEqual(['2081', '2091'])

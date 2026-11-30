@@ -96,7 +96,7 @@ export const PUT = withRouteContext<{ params: Promise<{ id: string }> }>(
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data })
+    return NextResponse.json({ data: outcome.data, ...(outcome.warnings ? { warnings: outcome.warnings } : {}) })
   },
   { requireWrite: true },
 )

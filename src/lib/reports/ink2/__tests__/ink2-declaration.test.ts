@@ -24,7 +24,13 @@ vi.mock('@/lib/bokslut/tax-provision/tax-adjustment-service', () => ({
   MEMBERSHIP_FEE_ACCOUNT: '3901',
 }))
 
+vi.mock('../prior-year-deficit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../prior-year-deficit')>()
+  return { ...actual, priorYearDeficit: vi.fn(actual.priorYearDeficit) }
+})
+
 import { generateINK2Declaration } from '../ink2-engine'
+import { priorYearDeficit } from '../prior-year-deficit'
 import { generateSRUSubmission } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -495,41 +501,365 @@ describe('generateINK2Declaration: prior-year deficit (INK2S 4.14 a)', () => {
     expect(validateInk2BlanketterSru(sru).isValid).toBe(true)
   })
 
-  it('warns that 4.14 a is net when the underskottsregister holds spärrade amounts', async () => {
-    const register = (overridden: boolean, amountBlockReduction: number) => ({
+  it('reminds of last year\'s underskott when 4.14 a is empty, also with the register on but no row for the year', async () => {
+    const hint = { fiscalPeriodName: 'Räkenskapsår 2024', deficit: 84_000 }
+    for (const lossRegister of [undefined, { row: null, overridden: false }]) {
+      vi.mocked(priorYearDeficit).mockResolvedValueOnce(hint)
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+        nonDeductibleExpenses: 4_000,
+        nonTaxableIncome: 0,
+        deficitCarryforward: 0,
+        ...(lossRegister ? { lossRegister } : {}),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any)
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+      expect(result.warnings.some((w) => w.includes('underskott på 84000 kr'))).toBe(true)
+    }
+  })
+
+  it('files a company without register rows exactly as before (byte-identical SRU)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T10:00:00Z'))
+    try {
+      const files: string[] = []
+      for (const deficitCarryforward of [0, 100_000.75, 600_000]) {
+        for (const lossRegister of [undefined, { row: null, overridden: false }]) {
+          vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+            nonDeductibleExpenses: 4_000,
+            nonTaxableIncome: 0,
+            deficitCarryforward,
+            ...(lossRegister ? { lossRegister } : {}),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          } as any)
+          const declaration = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID, { priorYearCheck: false })
+          files.push(sruOf(declaration).blanketterSru)
+        }
+      }
+      // Switched on without a row reads exactly as switched off.
+      expect(files[1]).toBe(files[0])
+      expect(files[3]).toBe(files[2])
+      expect(files[5]).toBe(files[4])
+      expect(files.join('\n----\n')).toMatchInlineSnapshot(`
+        "#BLANKETT INK2-2025P4
+        #IDENTITET 165560000000 20261130 110000
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7104 506000
+        #BLANKETTSLUT
+        #BLANKETT INK2R-2025P4
+        #IDENTITET 165560000000 20261130 110001
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7261 2000
+        #UPPGIFT 7281 610000
+        #UPPGIFT 7301 25000
+        #UPPGIFT 7302 442000
+        #UPPGIFT 7321 100000
+        #UPPGIFT 7365 15000
+        #UPPGIFT 7368 30000
+        #UPPGIFT 7410 700000
+        #UPPGIFT 7513 100000
+        #UPPGIFT 7417 5000
+        #UPPGIFT 7522 3000
+        #UPPGIFT 7525 100000
+        #UPPGIFT 7528 60000
+        #UPPGIFT 7450 442000
+        #BLANKETTSLUT
+        #BLANKETT INK2S-2025P4
+        #IDENTITET 165560000000 20261130 110002
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7650 442000
+        #UPPGIFT 7651 60000
+        #UPPGIFT 7653 4000
+        #UPPGIFT 7670 506000
+        #BLANKETTSLUT
+        #FIL_SLUT
+
+        ----
+        #BLANKETT INK2-2025P4
+        #IDENTITET 165560000000 20261130 110000
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7104 506000
+        #BLANKETTSLUT
+        #BLANKETT INK2R-2025P4
+        #IDENTITET 165560000000 20261130 110001
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7261 2000
+        #UPPGIFT 7281 610000
+        #UPPGIFT 7301 25000
+        #UPPGIFT 7302 442000
+        #UPPGIFT 7321 100000
+        #UPPGIFT 7365 15000
+        #UPPGIFT 7368 30000
+        #UPPGIFT 7410 700000
+        #UPPGIFT 7513 100000
+        #UPPGIFT 7417 5000
+        #UPPGIFT 7522 3000
+        #UPPGIFT 7525 100000
+        #UPPGIFT 7528 60000
+        #UPPGIFT 7450 442000
+        #BLANKETTSLUT
+        #BLANKETT INK2S-2025P4
+        #IDENTITET 165560000000 20261130 110002
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7650 442000
+        #UPPGIFT 7651 60000
+        #UPPGIFT 7653 4000
+        #UPPGIFT 7670 506000
+        #BLANKETTSLUT
+        #FIL_SLUT
+
+        ----
+        #BLANKETT INK2-2025P4
+        #IDENTITET 165560000000 20261130 110000
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7104 406000
+        #BLANKETTSLUT
+        #BLANKETT INK2R-2025P4
+        #IDENTITET 165560000000 20261130 110001
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7261 2000
+        #UPPGIFT 7281 610000
+        #UPPGIFT 7301 25000
+        #UPPGIFT 7302 442000
+        #UPPGIFT 7321 100000
+        #UPPGIFT 7365 15000
+        #UPPGIFT 7368 30000
+        #UPPGIFT 7410 700000
+        #UPPGIFT 7513 100000
+        #UPPGIFT 7417 5000
+        #UPPGIFT 7522 3000
+        #UPPGIFT 7525 100000
+        #UPPGIFT 7528 60000
+        #UPPGIFT 7450 442000
+        #BLANKETTSLUT
+        #BLANKETT INK2S-2025P4
+        #IDENTITET 165560000000 20261130 110002
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7650 442000
+        #UPPGIFT 7651 60000
+        #UPPGIFT 7653 4000
+        #UPPGIFT 7763 100000
+        #UPPGIFT 7670 406000
+        #BLANKETTSLUT
+        #FIL_SLUT
+
+        ----
+        #BLANKETT INK2-2025P4
+        #IDENTITET 165560000000 20261130 110000
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7104 406000
+        #BLANKETTSLUT
+        #BLANKETT INK2R-2025P4
+        #IDENTITET 165560000000 20261130 110001
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7261 2000
+        #UPPGIFT 7281 610000
+        #UPPGIFT 7301 25000
+        #UPPGIFT 7302 442000
+        #UPPGIFT 7321 100000
+        #UPPGIFT 7365 15000
+        #UPPGIFT 7368 30000
+        #UPPGIFT 7410 700000
+        #UPPGIFT 7513 100000
+        #UPPGIFT 7417 5000
+        #UPPGIFT 7522 3000
+        #UPPGIFT 7525 100000
+        #UPPGIFT 7528 60000
+        #UPPGIFT 7450 442000
+        #BLANKETTSLUT
+        #BLANKETT INK2S-2025P4
+        #IDENTITET 165560000000 20261130 110002
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7650 442000
+        #UPPGIFT 7651 60000
+        #UPPGIFT 7653 4000
+        #UPPGIFT 7763 100000
+        #UPPGIFT 7670 406000
+        #BLANKETTSLUT
+        #FIL_SLUT
+
+        ----
+        #BLANKETT INK2-2025P4
+        #IDENTITET 165560000000 20261130 110000
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7114 94000
+        #BLANKETTSLUT
+        #BLANKETT INK2R-2025P4
+        #IDENTITET 165560000000 20261130 110001
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7261 2000
+        #UPPGIFT 7281 610000
+        #UPPGIFT 7301 25000
+        #UPPGIFT 7302 442000
+        #UPPGIFT 7321 100000
+        #UPPGIFT 7365 15000
+        #UPPGIFT 7368 30000
+        #UPPGIFT 7410 700000
+        #UPPGIFT 7513 100000
+        #UPPGIFT 7417 5000
+        #UPPGIFT 7522 3000
+        #UPPGIFT 7525 100000
+        #UPPGIFT 7528 60000
+        #UPPGIFT 7450 442000
+        #BLANKETTSLUT
+        #BLANKETT INK2S-2025P4
+        #IDENTITET 165560000000 20261130 110002
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7650 442000
+        #UPPGIFT 7651 60000
+        #UPPGIFT 7653 4000
+        #UPPGIFT 7763 600000
+        #UPPGIFT 7770 94000
+        #BLANKETTSLUT
+        #FIL_SLUT
+
+        ----
+        #BLANKETT INK2-2025P4
+        #IDENTITET 165560000000 20261130 110000
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7114 94000
+        #BLANKETTSLUT
+        #BLANKETT INK2R-2025P4
+        #IDENTITET 165560000000 20261130 110001
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7261 2000
+        #UPPGIFT 7281 610000
+        #UPPGIFT 7301 25000
+        #UPPGIFT 7302 442000
+        #UPPGIFT 7321 100000
+        #UPPGIFT 7365 15000
+        #UPPGIFT 7368 30000
+        #UPPGIFT 7410 700000
+        #UPPGIFT 7513 100000
+        #UPPGIFT 7417 5000
+        #UPPGIFT 7522 3000
+        #UPPGIFT 7525 100000
+        #UPPGIFT 7528 60000
+        #UPPGIFT 7450 442000
+        #BLANKETTSLUT
+        #BLANKETT INK2S-2025P4
+        #IDENTITET 165560000000 20261130 110002
+        #NAMN Testbolaget AB
+        #UPPGIFT 7011 20250101
+        #UPPGIFT 7012 20251231
+        #UPPGIFT 7650 442000
+        #UPPGIFT 7651 60000
+        #UPPGIFT 7653 4000
+        #UPPGIFT 7763 600000
+        #UPPGIFT 7770 94000
+        #BLANKETTSLUT
+        #FIL_SLUT
+        "
+      `)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe('with an underskottsregister row (IL 40 kap.)', () => {
+    const register = (row: { broughtForward: number; amountBlockReduction: number; groupBlockReduction: number }, result?: { nonTaxableIncome?: number; overridden?: boolean }) => ({
       nonDeductibleExpenses: 4_000,
-      nonTaxableIncome: 0,
-      deficitCarryforward: 100_000 - amountBlockReduction,
+      nonTaxableIncome: result?.nonTaxableIncome ?? 0,
+      deficitCarryforward: row.broughtForward - row.amountBlockReduction - row.groupBlockReduction,
       lossRegister: {
         row: {
           taxLossCarryforwardId: 'tlc-1',
-          broughtForward: 100_000,
-          amountBlockReduction,
-          groupBlockReduction: 0,
-          deductible: 100_000 - amountBlockReduction,
+          ...row,
+          deductible: row.broughtForward - row.amountBlockReduction - row.groupBlockReduction,
           source: 'tax_assessment',
         },
-        overridden,
+        overridden: result?.overridden ?? false,
       },
     })
-    const blocked = (warnings: string[]) => warnings.filter((w) => w.startsWith('Underskottsregistret'))
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(register(false, 20_000) as any)
-    const netted = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
-    expect(netted.ink2s['7763']).toBe(80_000)
-    expect(netted.ink2s['7670']).toBe(426_000)
-    expect(blocked(netted.warnings)).toEqual([
-      'Underskottsregistret har spärrade belopp, så punkt 4.14 a visar underskottet netto (80000 kr). I deklarationen ska 4.14 a vara 100000 kr, 4.14 b 20000 kr och 4.14 c 0 kr (4.14 c även i punkt 1.2). Ange dem i Skatteverkets e-tjänst.',
-    ])
+    it('files the whole deficit on 4.14 a and the beloppsspärr on 4.14 b', async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(register({ broughtForward: 100_000, amountBlockReduction: 20_000, groupBlockReduction: 0 }) as any)
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+      // 506 000 - 100 000 + 20 000.
+      expect([result.ink2s['7763'], result.ink2s['7671'], result.ink2s['7672'], result.ink2s['7670']]).toEqual([100_000, 20_000, 0, 426_000])
+      expect([result.ink2['7104'], result.ink2['7114']]).toEqual([426_000, 0])
+      const sru = sruOf(result).blanketterSru
+      expect(sru).toContain('#UPPGIFT 7763 100000')
+      expect(sru).toContain('#UPPGIFT 7671 20000')
+      expect(sru).not.toContain('#UPPGIFT 7672')
+      expect(validateInk2BlanketterSru(sru).isValid).toBe(true)
+      expect(result.warnings.filter((w) => w.startsWith('Underskottsregistret'))).toEqual([])
+    })
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(register(false, 0) as any)
-    expect(blocked((await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)).warnings)).toEqual([])
+    it('audit case C: a koncernbidragsspärr keeps 950 000 on 4.14 c and on 1.2 while 4.15 is 150 000', async () => {
+      // The register computed the case (lib/bokslut/loss-carryforward,
+      // calculator.test.ts): brought forward 1 000 000, a result of 200 000
+      // with 150 000 of it received koncernbidrag. The fixture's result
+      // before 4.14 is 506 000; 306 000 of non-taxable income brings it to
+      // the case's 200 000.
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        register({ broughtForward: 1_000_000, amountBlockReduction: 0, groupBlockReduction: 950_000 }, { nonTaxableIncome: 306_000 }) as any,
+      )
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+      // 506 000 - 306 000 = 200 000 before 4.14; 200 000 - 1 000 000 + 950 000 = 150 000.
+      expect([result.ink2s['7763'], result.ink2s['7671'], result.ink2s['7672']]).toEqual([1_000_000, 0, 950_000])
+      expect([result.ink2s['7670'], result.ink2s['7770']]).toEqual([150_000, 0])
+      expect([result.ink2['7104'], result.ink2['7114']]).toEqual([150_000, 950_000])
+      const sru = sruOf(result).blanketterSru
+      expect(sru).toContain('#UPPGIFT 7672 950000')
+      expect(sru).toContain('#UPPGIFT 7104 150000')
+      expect(sru).toContain('#UPPGIFT 7114 950000')
+    })
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(register(true, 20_000) as any)
-    expect(blocked((await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)).warnings)).toEqual([])
+    it('audit case E: a year in deficit with 300 000 spärrat carries 350 000 on 1.2', async () => {
+      // 506 000 - 556 000 = -50 000 before 4.14.
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        register({ broughtForward: 300_000, amountBlockReduction: 0, groupBlockReduction: 300_000 }, { nonTaxableIncome: 556_000 }) as any,
+      )
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+      expect([result.ink2s['7763'], result.ink2s['7672'], result.ink2s['7770']]).toEqual([300_000, 300_000, 50_000])
+      expect([result.ink2['7104'], result.ink2['7114']]).toEqual([0, 350_000])
+    })
+
+    it('a manual 4.14 a that overrides the register is filed as typed, with no 4.14 b or c', async () => {
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { ...register({ broughtForward: 100_000, amountBlockReduction: 20_000, groupBlockReduction: 0 }, { overridden: true }), deficitCarryforward: 50_000 } as any,
+      )
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+      expect([result.ink2s['7763'], result.ink2s['7671'], result.ink2s['7672'], result.ink2s['7670']]).toEqual([50_000, 0, 0, 456_000])
+    })
   })
 })
 

@@ -1,4 +1,5 @@
 import { agentDisplayName, formatActorAttribution, type AttributionWords } from '@/lib/attribution/format-actor'
+import { AGENT_ACTOR_TYPES, committedActorKind, isImportedVoucher } from '@/lib/bookkeeping/voucher-actor'
 import { approvalDoorOf } from './approval-door'
 import type { DecisionReceipt } from './receipts'
 
@@ -178,24 +179,22 @@ function text(v: unknown): string | null {
   return typeof v === 'string' && v.trim() ? v.trim() : null
 }
 
+// The kind is the one reading of the actor columns (lib/bookkeeping/voucher-actor.ts);
+// an entry committed before they existed reads as an API key when its commit method says so.
 function whoFromActor(actorType: string | null | undefined, label: string | null | undefined, userId: string | null | undefined, commitMethod?: string | null): Who {
-  switch (actorType) {
-    case 'user':
+  switch (committedActorKind(actorType, commitMethod)) {
+    case 'person':
       return { kind: 'person', userId: userId ?? null }
-    case 'api_key':
-    case 'mcp_oauth':
-    case 'service_account':
-    case 'agent_chat':
-      return { kind: 'agent', actorType, label: text(label), userId: userId ?? null }
-    case 'cron':
+    case 'agent':
+      return {
+        kind: 'agent',
+        actorType: actorType && (AGENT_ACTOR_TYPES as readonly string[]).includes(actorType) ? actorType : 'api_key',
+        label: text(label),
+        userId: userId ?? null,
+      }
+    case 'rule':
     case 'system':
       return { kind: 'app' }
-    default:
-      // Entries committed before the actor columns existed: the same reading
-      // behandlingshistoriken makes (an API-key commit method, else a person).
-      return commitMethod === 'api_key'
-        ? { kind: 'agent', actorType: 'api_key', label: text(label), userId: userId ?? null }
-        : { kind: 'person', userId: userId ?? null }
   }
 }
 
@@ -204,7 +203,7 @@ function isBooked(status: string | null): boolean {
 }
 
 function isImported(entry: BookingWhyEntry): boolean {
-  return entry.source_type === 'import' || entry.commit_method === 'migration'
+  return isImportedVoucher(entry)
 }
 
 /**

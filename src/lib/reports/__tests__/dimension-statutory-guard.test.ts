@@ -27,6 +27,8 @@ const ALLOWED_PARSER_IMPORTERS = new Set([
   'app/api/reports/resultatrapport/route.ts',
   'app/api/reports/resultatrapport/xlsx/route.ts',
   'app/api/reports/resultatrapport/pdf/route.ts',
+  // The resultatrapport per month: the same report, one window per month.
+  'app/api/reports/resultatrapport/months/route.ts',
   'app/api/reports/income-statement/route.ts',
   'app/api/reports/income-statement/xlsx/route.ts',
   'app/api/reports/income-statement/pdf/route.ts',
@@ -114,6 +116,7 @@ const FILTERABLE_GENERATORS = [
   'generateGeneralLedger',
   'generateMonthlyBreakdown',
   'generateResultatrapport',
+  'generateResultatrapportMonths',
   'generateKpiReport',
 ]
 

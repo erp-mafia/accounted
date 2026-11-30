@@ -47,11 +47,7 @@ import type { EgetKapitalForandring } from '@/lib/bokslut/ixbrl/types'
 // ─── Kinds ─────────────────────────────────────────────────────────────────
 
 export {
-  EQUITY_MOVEMENT_KINDS,
-  USER_CLASSIFIABLE_KINDS,
-  equityMovementLabel,
   type EquityMovementKind,
-  type EquityMovementKindInfo,
 } from './equity-kinds'
 import { EQUITY_MOVEMENT_KINDS, equityMovementLabel, type EquityMovementKind } from './equity-kinds'
 

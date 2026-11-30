@@ -24,6 +24,7 @@ const STORED = {
   vat_number: null,
   iban: null,
   bic: null,
+  bank_name: null,
   archived_at: null,
 }
 
@@ -48,7 +49,7 @@ describe('gnubok_update_supplier', () => {
     expect(Object.keys(schema.properties)).toEqual(
       expect.arrayContaining([
         'supplier_id', 'name', 'address_line1', 'postal_code', 'city', 'country', 'org_number', 'vat_number',
-        'bankgiro', 'plusgiro', 'clearing_number', 'account_number', 'iban', 'bic', 'phone', 'email',
+        'bankgiro', 'plusgiro', 'clearing_number', 'account_number', 'iban', 'bic', 'bank_name', 'phone', 'email',
         'default_expense_account', 'default_payment_terms', 'notes', 'archived_at', 'dry_run', 'idempotency_key',
       ]),
     )
@@ -72,6 +73,20 @@ describe('gnubok_update_supplier', () => {
       bic: { from: null, to: 'ESSESESS' },
     })
     expect(result.preview.payment_details_changed).toBe(true)
+  })
+
+  it('stages a bank name, and an empty one as a clear', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { ...STORED, bank_name: 'Nordea Bank Abp' } }) // dry-run read
+    enqueue({ data: { id: 'op-1' } }) // pending_operations insert
+
+    await updateSupplier.execute(
+      { supplier_id: SUPPLIER_ID, bank_name: '' },
+      'company-1', 'user-1', supabase as never, { type: 'api_key', id: 'key-1' },
+    )
+    const insert = findCall('pending_operations', 'insert')?.[0] as { params: Record<string, unknown> }
+    expect(insert.params).toEqual({ supplier_id: SUPPLIER_ID, bank_name: null })
+    expect(suppliersUpdate.input.parse(insert.params)).toEqual(insert.params)
   })
 
   it('refuses an unknown supplier at staging, not at approval', async () => {

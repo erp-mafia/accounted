@@ -38,9 +38,6 @@ import { maskPayeeAccount } from '@/lib/payments/bank-account'
 import { maskIban } from './supplier-payment-batches'
 import { defineOperation, type OperationContext } from './types'
 
-/** The Betalningar page: where a person approves and signs with BankID. */
-export { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
-
 const ORDER_ID = z
   .string()
   .uuid()
@@ -472,9 +469,15 @@ const SKIP_REASON = z
     'in_payment_file',
     'already_in_payment',
     'auto_debit',
+    'payee_abroad_incomplete',
+    'abroad_over_reporting_limit',
+    'abroad_rate_missing',
   ])
   .describe(
-    'not_payable: not approved (or paid, credited...); nothing_remaining; credit_note; foreign_currency (only SEK); payee_missing / payee_invalid ' +
+    'not_payable: not approved (or paid, credited...); nothing_remaining; credit_note; foreign_currency (another currency than SEK, where ' +
+      'payments abroad are not open: availability cross_border false); payee_abroad_incomplete (a payment abroad: the supplier card lacks a ' +
+      'foreign IBAN, the BIC, the bank name or a whole postal address); abroad_over_reporting_limit (a payment abroad above 150 000 kr, paid in ' +
+      'the online bank); abroad_rate_missing (the invoice has no exchange rate); payee_missing / payee_invalid ' +
       '(the supplier card has no valid bankgiro, plusgiro or clearing + account); reference_missing; attest_required (the attest policy requires ' +
       'attest and it has not been given); payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks, not ' +
       'approved or rejected by a person: gnubok_confirm_supplier_payee stages the approval); not_found; in_payment_file (sits in an active ' +
@@ -665,7 +668,7 @@ export const paymentOrdersPrepare = defineOperation({
       'PAYMENT_ORDERS_INELIGIBLE: no invoice in the selection is payable; details.skipped names each reason.',
       'An invoice already in an open bank payment or an active betalfil is skipped (already_in_payment, in_payment_file), never paid twice.',
       'use_stated_payee_for pays the account the invoice states instead of the supplier card for the listed invoices; the database then marks the order\'s payee changed and a person confirms it at approval.',
-      'Only SEK; at most 100 invoices per call; execution_date may not be in the past.',
+      'SEK invoices; another currency only where availability says cross_border (paid abroad from the SEK account under the bank\'s exchange quote, one payment per BankID); at most 100 invoices per call; execution_date may not be in the past.',
       'Send supplier_invoice_ids or skattekonto, never both.',
       'One open payment to Skatteverket per execution_date: an unsigned one takes the amount as an addition (skattekonto.merged_into); a signed one refuses SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT, pick another day. VAT and AGI due the same day: source due_date. Paying one alone warns same_due_date_parts.',
       'source due_date never nets: a declaration asking for nothing (a refund in ruta 49, already paid) is left out and listed in skattekonto.combined.excluded.',
@@ -692,7 +695,7 @@ export const paymentOrdersPrepare = defineOperation({
       .min(1)
       .max(100)
       .optional()
-      .describe('The supplier invoices to pay (supplier_invoice_id), 1-100. Only SEK. Omit when skattekonto is sent.'),
+      .describe('The supplier invoices to pay (supplier_invoice_id), 1-100. SEK, or another currency where availability says cross_border. Omit when skattekonto is sent.'),
     skattekonto: SkattekontoPayment.optional().describe(
       'Instead of supplier_invoice_ids: one payment in to the skattekonto (bankgiro 5050-1055, the company\'s OCR number).',
     ),
@@ -1035,7 +1038,7 @@ export const paymentsAvailability = defineOperation({
     description:
       'Answers available (a payment provider serves this installation, the company is on a paid plan and it is not a sandbox), ' +
       'why not when it is false (reason: no_provider, not_in_pilot, subscription, sandbox), the provider, and the company\'s bank accounts with ' +
-      'payable true or a reason (account_disabled, not_sek, iban_missing, bank_unknown, bank_not_supported: the payment provider does not pay from this bank, Svea Bank today). signer_known says whether the calling ' +
+      'payable true or a reason (account_disabled, not_sek, iban_missing, bank_unknown, bank_not_supported: the payment provider does not pay from this bank, Svea Bank and Ålandsbanken today). signer_known says whether the calling ' +
       'person has a BankID login on file, so signing needs no typed personnummer. IBANs are masked.',
     useWhen: 'Before preparing a bank payment: pick a payable cash_account_id.',
     doNotUseFor: 'Payment files, which need no provider (GET /supplier-payment-batches/preview).',
@@ -1051,6 +1054,7 @@ export const paymentsAvailability = defineOperation({
           provider: 'open_payments',
           accounts: [{ cash_account_id: EXAMPLE_ACCOUNT_ID, name: 'Företagskonto', ledger_account: '1930', iban: 'SE35 **** 0003', bank_name: 'Swedbank', payable: true, reason: null }],
           signer_known: true,
+          cross_border: false,
         },
         meta: META,
       },
@@ -1073,6 +1077,9 @@ export const paymentsAvailability = defineOperation({
       }),
     ),
     signer_known: z.boolean(),
+    cross_border: z
+      .boolean()
+      .describe('Supplier invoices in another currency can be paid abroad from a SEK account under the bank\'s exchange quote; false: only SEK invoices.'),
   }),
   http: { method: 'GET', path: '/api/v1/companies/:companyId/payment-orders/availability' },
   mcp: {

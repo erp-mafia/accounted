@@ -24,7 +24,7 @@
  *
  * What the switch never stops: the MCP server, agent profiles and memory,
  * pending operations (a proposal the chat staged is still approved or
- * rejected under Att göra > Rutin, /pending) and categorisation.
+ * rejected under Att göra > Att godkänna, /pending) and categorisation.
  *
  * Server only: the variable is not public, so a browser bundle always reads
  * it as on. Client components read the layout's answer instead

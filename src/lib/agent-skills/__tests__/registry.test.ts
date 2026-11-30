@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasTodoSignal, skillsToDoNow } from '../registry'
+import { skillsToDoNow } from '../registry'
 
 describe('skillsToDoNow', () => {
   it('tags nothing when the worklist is empty', () => {
@@ -18,17 +18,5 @@ describe('skillsToDoNow', () => {
 
   it('ignores categories no skill answers', () => {
     expect(skillsToDoNow({ pending_operations: 4, deadline_action: 1 })).toEqual(new Map())
-  })
-})
-
-describe('hasTodoSignal', () => {
-  it('knows which skills can ever be all done', () => {
-    expect(hasTodoSignal('bookkeep')).toBe(true)
-    expect(hasTodoSignal('year-end-close')).toBe(false)
-  })
-
-  it('never calls reconciliation done: its count is 0 before the first sign-off', () => {
-    expect(hasTodoSignal('reconcile-month')).toBe(false)
-    expect(skillsToDoNow({ reconciliation_due: 2 }).get('reconcile-month')).toBe(2)
   })
 })

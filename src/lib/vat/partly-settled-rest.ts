@@ -20,8 +20,9 @@ import { VAT_ACCOUNTS, VAT_SETTLEMENT_NET_ACCOUNTS } from '@/lib/reports/vat-dec
  *   a fixed declaration account (VAT_ACCOUNTS). The sides do not matter here:
  *   the SQL reads them only for a verifikat with a sales or purchase base
  *   line outside 26xx, and a rest never has one. Output and input VAT that net
- *   to zero (an EU purchase on 2614/2645) have no 2650/1650 line, and posted
- *   alone they would move ruta 30 and ruta 48. A rest only on the company's
+ *   to zero (an EU purchase on 2614/2645) have no 2650/1650 line; posted
+ *   alone the SQL reads them as the moms clearing shape, but this door stays
+ *   with the net-account shape and offers reversing. A rest only on the company's
  *   own 26xx accounts routed to a ruta (vat_box) has no fixed declaration
  *   line, and posted alone it would count as business too.
  *

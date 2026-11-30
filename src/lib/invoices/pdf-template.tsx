@@ -70,27 +70,24 @@ import {
 // The template's public surface: the render entry point, the routes, the
 // editor and the tests import these from here.
 export { formatPdfCurrency } from '@/lib/invoices/pdf/format'
-export { resolvePdfPaidState, type PdfPaidState } from '@/lib/invoices/pdf/payment-area'
+export { resolvePdfPaidState } from '@/lib/invoices/pdf/payment-area'
 export { GRON_TEKNIK_BASE_NOTICE, localizeVatNotice } from '@/lib/invoices/pdf/labels'
 export {
   DRAFT_WATERMARK_COLOR,
   DRAFT_WATERMARK_FONT_SIZE_PT,
   DRAFT_WATERMARK_OPACITY,
   DRAFT_WATERMARK_ROTATION_DEG,
-  STATUS_STAMP_ROTATION_DEG,
   brandingFromCompanySettings,
   type InvoiceBranding,
 } from '@/lib/invoices/pdf/styles'
 export * from '@/lib/invoices/pdf/text-fit'
 export {
-  FOOTER_BOTTOM_PT,
   PAGE_MARGIN_PT,
   PAGE_PADDING_BOTTOM_PT,
   PAGE_PADDING_TOP_PT,
   PAYMENT_AREA_GAP_PT,
   PAYMENT_AREA_HEIGHT_PT,
   PAYMENT_QR_PT,
-  RUNNING_HEADER_HEIGHT_PT,
   USABLE_PAGE_HEIGHT_PT,
 } from '@/lib/invoices/pdf/geometry'
 

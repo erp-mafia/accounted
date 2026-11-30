@@ -405,6 +405,36 @@ describe('the operations', () => {
     expect(key.length).toBeLessThanOrEqual(128)
   })
 
+  it('getBankCapabilities says crossBorder when the connector says the bank takes payments abroad', async () => {
+    const fetchMock = fetchAnswering(200, {
+      bic: 'HANDSESS',
+      name: 'Handelsbanken',
+      decoupled: true,
+      redirect: false,
+      basket: { supported: true, maxPayments: 100 },
+      swedishGiro: true,
+      crossBorder: true,
+    })
+    expect((await provider(fetchMock).getBankCapabilities(CTX)).crossBorder).toBe(true)
+  })
+
+  it('createFxQuote asks the connector for a quote with the party and answers it in the port shape', async () => {
+    const fetchMock = fetchAnswering(200, {
+      fxQuoteId: 'Q-1',
+      fxRate: 11.0748,
+      fee: 1.5,
+      totalAmount: 1441.23,
+      sourceCurrency: 'SEK',
+      targetCurrency: 'EUR',
+      validTo: '2026-12-01T16:35:45Z',
+    })
+    const quote = await provider(fetchMock).createFxQuote(CTX, { sourceCurrency: 'SEK', targetCurrency: 'EUR', countryCode: 'DE', amount: 130, requestedExecutionDate: '2026-12-01' })
+    expect(quote).toEqual({ fxQuoteId: 'Q-1', fxRate: 11.0748, fee: 1.5, totalAmount: 1441.23, sourceCurrency: 'SEK', targetCurrency: 'EUR' })
+    expect(sentUrl(fetchMock)).toBe('https://connect.example.se/api/connect/payments/fx-quotes')
+    expect(sentBody(fetchMock)).toMatchObject({ sourceCurrency: 'SEK', targetCurrency: 'EUR', countryCode: 'DE', amount: 130, requestedExecutionDate: '2026-12-01' })
+    expect((sentBody(fetchMock) as { party: { debtorBic: string } }).party.debtorBic).toBeTruthy()
+  })
+
   it('getBankCapabilities asks for the debtor bank and keeps only what the port needs', async () => {
     const fetchMock = fetchAnswering(200, {
       bic: 'SWEDSESS',
@@ -415,7 +445,8 @@ describe('the operations', () => {
       swedishGiro: true,
     })
     const capabilities = await provider(fetchMock).getBankCapabilities(CTX)
-    expect(capabilities).toEqual({ decoupled: true, redirect: true, basket: { supported: true, maxPayments: 100 } })
+    // A connector before 2026-11-30 sends no crossBorder: no payments abroad there.
+    expect(capabilities).toEqual({ decoupled: true, redirect: true, basket: { supported: true, maxPayments: 100 }, crossBorder: false })
     expect(sentUrl(fetchMock)).toBe('https://connect.example.se/api/connect/payments/bank')
     expect(sentBody(fetchMock)).toEqual({ bic: 'SWEDSESS' })
   })
@@ -537,6 +568,16 @@ describe('toPaymentProviderError', () => {
     expect(providerWriteOutcome(toPaymentProviderError(call('CONNECTOR_PAYMENTS_REFUSED', { status: 422 }), 'createPayment'))).toBe('refused')
   })
 
+  it('carries a quote the provider never gives as its own code, never as try again', () => {
+    for (const providerCode of ['FX_PAIR_UNSUPPORTED', 'DESTINATION_COUNTRY_NOT_SUPPORTED']) {
+      expect(toPaymentProviderError(call('CONNECTOR_PAYMENTS_REFUSED', { status: 422, providerCode }), 'fxQuote')).toMatchObject({
+        code: providerCode,
+        retryable: false,
+        outcomeUnknown: false,
+      })
+    }
+  })
+
   it("names a refused create by the bank's own reason behind a FORMAT_ERROR", () => {
     // The detail as Connect relayed it for Swedbank on 2026-10-26.
     const detail = "FORMAT_ERROR: Invalid ocrRef; OCR_REF_INVALID: The provided OCR reference is invalid based on the creditor's OCR control requirements"
@@ -594,7 +635,7 @@ describe('toPaymentProviderError', () => {
 
   it('maps every operation of the contract to a write or a read', () => {
     const operations = Object.keys(PAYMENTS_OPERATIONS) as PaymentsOperation[]
-    expect(operations).toHaveLength(12)
+    expect(operations).toHaveLength(13)
     const unreachable = new ConnectorCallError('x', { code: CONNECTOR_UNREACHABLE_CODE, retryable: true })
     const writes = operations.filter((op) => toPaymentProviderError(unreachable, op).outcomeUnknown)
     expect(writes.sort()).toEqual(['cancelPayment', 'createBasket', 'createPayment', 'startSigning'])

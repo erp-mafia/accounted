@@ -3,7 +3,6 @@
 import { useCallback, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ArrowUturnLeftIcon } from '@/components/icons'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'

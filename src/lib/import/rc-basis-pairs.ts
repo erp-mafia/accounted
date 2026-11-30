@@ -1,4 +1,4 @@
-import { isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
+import { isBasisOffsetAccount, isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
 import type { RcBasisPairEvidence, RcBasisPairShape, SIEVoucher } from './types'
 
 /**
@@ -31,13 +31,6 @@ import type { RcBasisPairEvidence, RcBasisPairShape, SIEVoucher } from './types'
  */
 
 /**
- * The offset leg of a basis pair: BAS 4598, or a chart's own 4599. The family
- * rc-basis-reconcile and learned line patterns accept; no basis account ends
- * in 9x.
- */
-const OFFSET_ACCOUNT = /^4[45]9\d$/
-
-/**
  * BAS groups 44 and 45, purchases with reverse charge in Sweden and from
  * abroad, where a chart keeps any basis accounts of its own (a 4505 paired with
  * 4599). Such a leg is a candidate only: it counts where its momskod reports
@@ -54,7 +47,7 @@ const RC_OUTPUT_VAT_ACCOUNTS: ReadonlySet<string> = new Set(['2614', '2624', '26
  * offsets.
  */
 function isCostAccount(account: string): boolean {
-  return /^[456]\d{3}$/.test(account) && !isReverseChargeBasisAccount(account) && !OFFSET_ACCOUNT.test(account)
+  return /^[456]\d{3}$/.test(account) && !isReverseChargeBasisAccount(account) && !isBasisOffsetAccount(account)
 }
 
 /** Each account's net amount in the voucher, in öre, debit positive. */
@@ -76,7 +69,7 @@ function netInOre(voucher: SIEVoucher): Map<string, number> {
 function basisLegs(net: ReadonlyMap<string, number>, offset: number): string[] | null {
   const balancing = (isLeg: (account: string) => boolean) => {
     const legs = [...net].filter(([account, ore]) =>
-      Math.sign(ore) === -Math.sign(offset) && !OFFSET_ACCOUNT.test(account) && isLeg(account))
+      Math.sign(ore) === -Math.sign(offset) && !isBasisOffsetAccount(account) && isLeg(account))
     const total = legs.reduce((sum, [, ore]) => sum + ore, 0)
     return total + offset === 0 ? legs.map(([account]) => account) : null
   }
@@ -103,7 +96,7 @@ export function rcBasisPairsByAccount(vouchers: readonly SIEVoucher[]): Map<stri
     let rcOutput = 0
     const offsetAccounts: string[] = []
     for (const [account, ore] of net) {
-      if (OFFSET_ACCOUNT.test(account) && ore !== 0) {
+      if (isBasisOffsetAccount(account) && ore !== 0) {
         offset += ore
         offsetAccounts.push(account)
       } else if (RC_OUTPUT_VAT_ACCOUNTS.has(account)) {

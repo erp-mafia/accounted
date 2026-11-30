@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { fetchPayeeAlertMarkers, type PayeeAlertMarker } from '@/components/payments/payee-change-client'
 import { Button } from '@/components/ui/button'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
+import { PageHeaderBelow } from '@/components/ui/page-header'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { Checkbox } from '@/components/ui/checkbox'
 import { IntentLink } from '@/components/ui/intent-link'
@@ -85,6 +86,15 @@ import { SupplierInboxAddress } from '@/components/supplier-invoices/SupplierInb
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
 import {
+  attestWaitCount,
+  listAttestLine,
+  listTabCarriesAttestMark,
+  type ListAttest,
+} from '@/lib/supplier-invoices/list-attest-line'
+import { shortDate } from '@/lib/inkorg/dates'
+import { ReskontraTieSentence, useReskontraTie } from '@/components/reports/ReskontraTie'
+import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
+import {
   hasOpenBankPaymentOrder,
   openPaymentMarker,
   OPEN_PAYMENT_MARKER_LABEL_KEYS,
@@ -109,24 +119,36 @@ const PayViaBankDialog = dynamic(
 )
 
 // Rough client-side gate for the payment-file bulk selection: the statuses
-// mark-paid accepts, SEK only, something left to pay, not a credit note, not
-// debited by the supplier itself (crm#1463). The preview re-evaluates
-// server-side (payee, OCR, active batches), so this only decides which rows
-// get a checkbox.
-function isBatchSelectable(inv: SupplierInvoice): boolean {
+// mark-paid accepts, SEK only (another currency too where payments abroad
+// are open: Betala via banken pays it, the file skips it), something left to
+// pay, not a credit note, not debited by the supplier itself (crm#1463). The
+// preview re-evaluates server-side (payee, OCR, active batches), so this only
+// decides which rows get a checkbox.
+function isBatchSelectable(inv: SupplierInvoice, abroad = false): boolean {
   return (
     ['registered', 'approved', 'partially_paid', 'overdue'].includes(inv.status) &&
     !inv.is_credit_note &&
     !inv.auto_debit &&
-    inv.currency === 'SEK' &&
+    (inv.currency === 'SEK' || abroad) &&
     inv.remaining_amount > 0.005
   )
 }
 
-/** A list row: the invoice, its supplier, and the payment instruction that already covers it (GET /api/supplier-invoices). */
+/** A list row: the invoice, its supplier, the payment instruction that already covers it and its attest (GET /api/supplier-invoices?attest=1). */
 type ListInvoice = SupplierInvoice & {
   supplier?: { id: string; name: string }
   open_payment?: OpenPaymentInstruction | null
+  /** Who attested it or whom it waits for; absent where the company has no attest step (lib/supplier-invoices/list-attest.ts). */
+  attest?: ListAttest | null
+}
+
+/**
+ * The attest mark: an amber dot, on the Registrerade segment and before a
+ * row's "Väntar på" so the eye matches them. Decorative: the words beside it
+ * carry the meaning.
+ */
+function AttestMark() {
+  return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warning" />
 }
 
 // The toolbar shows the working views as segments, Att hantera first: the
@@ -235,6 +257,13 @@ export default function SupplierInvoicesPage() {
   // chip and offers no Attestera.
   const attestPolicyOn = useAttestPolicyOn()
   const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
+  // The register against 2440, in the top bar: read once the list is on
+  // screen, and nothing shows until it has arrived (lib/reports/reskontra-tie.ts).
+  const reskontraTie = useReskontraTie('supplier', {
+    enabled: !isLoading,
+    accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
+  })
+  const reskontraLine = reskontraTie ? <ReskontraTieSentence tie={reskontraTie} ledger="supplier" /> : null
   const [searchTerm, setSearchTerm] = useState('')
   // The list draws its first 100 rows and more on request, as the invoice
   // list does. It drew every row: 8 500 for the largest register in
@@ -285,6 +314,8 @@ export default function SupplierInvoicesPage() {
   // false (the default) hides every bank-payment control, so companies outside
   // the pilot see the list exactly as before.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
+  // Payments abroad open for the company (availability cross_border): an invoice in another currency gets a checkbox.
+  const [abroadPaymentsAvailable, setAbroadPaymentsAvailable] = useState(false)
   // The company's verification, when it stands between the company and a
   // bank payment (readiness verification_needed or _pending): one line in
   // the bulk bar beside the payment buttons, with the step that starts it.
@@ -311,7 +342,7 @@ export default function SupplierInvoicesPage() {
     const firstLoad = invoices.length === 0
     if (firstLoad) setIsLoading(true)
     const readList = async (status: 'unsettled' | 'all') => {
-      const res = await fetch(`/api/supplier-invoices?status=${status}`)
+      const res = await fetch(`/api/supplier-invoices?status=${status}&attest=1`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const { data } = await res.json()
       return (data || []) as ListInvoice[]
@@ -519,10 +550,12 @@ export default function SupplierInvoicesPage() {
     SEGMENT_TABS.map((tab) => [tab, invoices.filter(TAB_FILTER[tab]).length]),
   ) as Record<(typeof SEGMENT_TABS)[number], number>
   const outstandingCount = segmentCounts.outstanding
+  // The invoices that wait on their attest: the Registrerade segment carries their mark.
+  const attestWaiting = attestWaitCount(invoices)
 
   // An invoice with an open bank payment takes no new payment: no checkbox
   // (the server refuses it in both channels anyway).
-  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
+  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv, abroadPaymentsAvailable) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
   const selectableInvoices = filteredInvoices.filter(isRowSelectable)
   // The selection is the payable invoices of the current tab, filter and
   // search: a row they hide leaves it (useBulkSelection). Ranges walk the
@@ -556,6 +589,7 @@ export default function SupplierInvoicesPage() {
       .then((data) => {
         if (cancelled) return
         setBankPaymentsAvailable(data.available)
+        setAbroadPaymentsAvailable(data.available && data.cross_border === true)
         const inTheWay = data.readiness === 'verification_needed' || data.readiness === 'verification_pending'
         setVerificationInTheWay(inTheWay && data.verification ? data.verification : null)
       })
@@ -646,6 +680,30 @@ export default function SupplierInvoicesPage() {
   // The views that show the whole register when nothing is filtered.
   const showsWholeRegister = activeTab === 'all' || activeTab === 'outstanding'
 
+  // A row's attest in words (lib/supplier-invoices/list-attest.ts decides
+  // which): "Väntar på Kim", "Under gränsen", "Kim 3 nov.".
+  function attestText(attest: ListAttest): string {
+    switch (attest.kind) {
+      case 'waiting': {
+        const [first, ...rest] = attest.on
+        if (!first) return t('attest_waiting')
+        return rest.length === 0
+          ? t('attest_waiting_on', { name: first })
+          : t('attest_waiting_on_more', { name: first, more: rest.length })
+      }
+      case 'rejected':
+        return attest.by ? t('attest_rejected_by', { name: attest.by }) : t('attest_rejected')
+      case 'blocked':
+        return t('attest_blocked')
+      case 'below_threshold':
+        return t('attest_below_threshold')
+      case 'attested': {
+        const date = shortDate(attest.at, locale)
+        return attest.by ? t('attest_attested_by', { name: attest.by, date }) : t('attest_attested_at', { date })
+      }
+    }
+  }
+
   // "3 träffar bland betalda, krediterade och makulerade. Visa alla": under
   // the rows, or in their place when the tab has none. On Att hantera what
   // it leaves out is the settled invoices; another tab leaves out open ones
@@ -670,10 +728,19 @@ export default function SupplierInvoicesPage() {
           attests for payment; payments reconcile via bank matching, so there
           is deliberately no mark-as-paid button here. */}
       <div className="page-header flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <span className="flex items-center gap-2">
-          <h1 className="page-header-title">{t('title')}</h1>
-          <HelpPopover>{attests ? t('help_body') : t('help_body_no_attest')}</HelpPopover>
-        </span>
+        <div className="page-header-lead">
+          <span className="flex items-center gap-2">
+            <h1 className="page-header-title">{t('title')}</h1>
+            <HelpPopover>{attests ? t('help_body') : t('help_body_no_attest')}</HelpPopover>
+          </span>
+          {/* The facts line (design convention 2): in the bar from md up,
+              the first line under it on a phone (PageHeaderBelow). */}
+          {reskontraLine && (
+            <p data-below="" className="page-header-meta text-muted-foreground">
+              {reskontraLine}
+            </p>
+          )}
+        </div>
         {/* The two ways an invoice gets here: mailed in by the supplier,
             or registered by hand. */}
         <PageHeaderActions className="flex min-w-0 items-center gap-2">
@@ -691,6 +758,11 @@ export default function SupplierInvoicesPage() {
           )}
         </PageHeaderActions>
       </div>
+      {reskontraLine && (
+        <PageHeaderBelow>
+          <p>{reskontraLine}</p>
+        </PageHeaderBelow>
+      )}
 
       {/* Toolbar (V7 list toolbars): the view segments first, the remaining
           status views in the Status picker, then sök and Mer at the right
@@ -705,7 +777,15 @@ export default function SupplierInvoicesPage() {
             onChange={(next) => changeTab(next)}
             options={SEGMENT_TABS.map((tab) => ({
               value: tab,
-              label: t(TAB_LABEL_KEYS[tab]),
+              // Registrerade carries the attest mark its waiting rows carry.
+              label: listTabCarriesAttestMark(tab, attests, attestWaiting) ? (
+                <>
+                  <AttestMark />
+                  {t(TAB_LABEL_KEYS[tab])}
+                </>
+              ) : (
+                t(TAB_LABEL_KEYS[tab])
+              ),
               count: segmentCounts[tab],
             }))}
           />
@@ -948,6 +1028,25 @@ export default function SupplierInvoicesPage() {
                 const prevKey =
                   rowIndex > 0 ? rowGroupKeys.get(visibleInvoices[rowIndex - 1].id) ?? null : undefined
                 const showHeader = showGroupHeaders && groupKey !== null && groupKey !== prevKey
+                const numberLink = (
+                  <IntentLink
+                    href={`/supplier-invoices/${inv.id}`}
+                    className="hover:underline"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      rememberListContext()
+                    }}
+                  >
+                    {inv.supplier_invoice_number ?? (
+                      <span className="text-muted-foreground">{t('number_missing')}</span>
+                    )}
+                  </IntentLink>
+                )
+                // Who attested or whom it waits for, after the status: the
+                // list has no column to spare (lib/supplier-invoices/list-attest.ts).
+                // Only where the page itself shows an attest step, so the
+                // status label and the attest never disagree while it loads.
+                const attestLine = attests ? listAttestLine(inv.attest, inv.status) : null
                 return (
                   <Fragment key={inv.id}>
                     {showHeader && (
@@ -1012,18 +1111,18 @@ export default function SupplierInvoicesPage() {
                       )}
                     </td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>
-                      <IntentLink
-                        href={`/supplier-invoices/${inv.id}`}
-                        className="hover:underline"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          rememberListContext()
-                        }}
-                      >
-                        {inv.supplier_invoice_number ?? (
-                          <span className="text-muted-foreground">{t('number_missing')}</span>
-                        )}
-                      </IntentLink>
+                      {/* A moment's hover on the number shows the invoice's
+                          first page, so the row can be checked against it. */}
+                      {inv.document_id ? (
+                        <UnderlagHoverPreview
+                          documentId={inv.document_id}
+                          label={invoiceLabelById.get(inv.id) || t('number_missing')}
+                        >
+                          <span>{numberLink}</span>
+                        </UnderlagHoverPreview>
+                      ) : (
+                        numberLink
+                      )}
                       {/* A självfaktura: the number is the company's own (crm#1367). */}
                       {inv.is_self_billed && (
                         <Badge variant="outline" className="ml-2 font-normal">
@@ -1058,6 +1157,21 @@ export default function SupplierInvoicesPage() {
                           </Badge>
                         ) : (
                           <span className="text-xs text-muted-foreground">{chipLabel}</span>
+                        )}
+                        {attestLine && (
+                          <span
+                            className="ml-1 inline-flex min-w-0 max-w-36 items-center gap-1.5 text-xs text-muted-foreground"
+                            title={
+                              attestLine.attest.kind === 'waiting' && attestLine.attest.on.length > 1
+                                ? attestLine.attest.on.join(', ')
+                                : undefined
+                            }
+                          >
+                            {attestLine.waits && <AttestMark />}
+                            <span data-ph-mask="" className="min-w-0 truncate">
+                              {attestText(attestLine.attest)}
+                            </span>
+                          </span>
                         )}
                         {/* A standing "I banken" tick is its own mark on the
                             row (the bock in the trailing cell): no second chip. */}

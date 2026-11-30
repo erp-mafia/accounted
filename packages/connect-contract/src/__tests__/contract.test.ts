@@ -220,11 +220,11 @@ describe('payments family', () => {
     expect(PAYMENTS_SCOPE).toBe('payments')
     expect(CONNECTOR_HEADERS.contractVersion).toBe('X-Connect-Contract-Version')
     expect(CONNECTOR_HEADERS.connection).toBe('X-Connector-Connection')
-    expect(CONTRACT_VERSION).toBe('2026-10-17')
+    expect(CONTRACT_VERSION).toBe('2026-11-30')
   })
 
   it('lists every operation as a company POST with schemas, and the writes among them', () => {
-    expect(Object.keys(PAYMENTS_OPERATIONS)).toHaveLength(12)
+    expect(Object.keys(PAYMENTS_OPERATIONS)).toHaveLength(13)
     for (const [name, op] of Object.entries(PAYMENTS_OPERATIONS)) {
       expect(op.method, name).toBe('POST')
       expect(op.company, name).toBe(true)

@@ -10,6 +10,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { InboxIcon } from '@/components/icons'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker from '@/components/bookkeeping/InboxDocumentPicker'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
@@ -115,6 +116,7 @@ export default function TransactionBookingDialog({
 }: TransactionBookingDialogProps) {
   const t = useTranslations('tx_booking_dialog')
   const { toast } = useToast()
+  const documentSplit = useDocumentSplit()
   // The whole dialog takes a dropped file, not only the dashed box.
   const dropSurfaceRef = useRef<HTMLDivElement>(null)
   const [inboxPickerOpen, setInboxPickerOpen] = useState(false)
@@ -289,11 +291,8 @@ export default function TransactionBookingDialog({
         </DialogHeader>
 
         <div
-          className={
-            viewerDocId
-              ? 'grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
-              : 'flex flex-col gap-5'
-          }
+          {...(viewerDocId ? documentSplit.gridProps : {})}
+          className={viewerDocId ? cn('grid grid-cols-1 gap-6', DOCUMENT_SPLIT_GRID.lg) : 'flex flex-col gap-5'}
         >
           {/* The underlag: a section above the form while there is none (the
               upload zone and the inkorg pick, the whole dialog takes a drop),
@@ -306,7 +305,7 @@ export default function TransactionBookingDialog({
           <div
             className={
               viewerDocId
-                ? 'flex flex-col gap-3 lg:sticky lg:top-0 lg:h-[min(72vh,calc(100dvh-15rem))] lg:self-start'
+                ? 'relative flex flex-col gap-3 lg:sticky lg:top-0 lg:h-[min(72vh,calc(100dvh-15rem))] lg:self-start'
                 : 'flex flex-col gap-2'
             }
           >
@@ -342,6 +341,7 @@ export default function TransactionBookingDialog({
                 actions={pickFromInbox}
               />
             )}
+            {viewerDocId && <DocumentSplitDivider split={documentSplit} from="lg" gap={6} />}
           </div>
 
           {/* Booking form: its kontering lines and its own Granska step,

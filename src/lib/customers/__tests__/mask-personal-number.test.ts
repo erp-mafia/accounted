@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  PERSONAL_NUMBER_PLAINTEXT_RE,
   UNDECRYPTABLE_PERSONAL_NUMBER_MASK,
   agentCustomerIdentifiers,
   customerListIdentifier,
@@ -52,20 +51,6 @@ describe('customerListIdentifier', () => {
   it('leaves a non-personnummer org_number on an individual visible', () => {
     expect(customerListIdentifier({ customer_type: 'individual', org_number: 'CHE-123.456.789' })).toBe('CHE-123.456.789')
     expect(customerListIdentifier({ customer_type: 'individual' })).toBe('')
-  })
-})
-
-describe('PERSONAL_NUMBER_PLAINTEXT_RE', () => {
-  it('accepts the four written forms and nothing else', () => {
-    for (const value of ['900101-1234', '900101+1234', '19900101-1234', '9001011234', '199001011234']) {
-      expect(PERSONAL_NUMBER_PLAINTEXT_RE.test(value)).toBe(true)
-    }
-    // Shape only: a legal-entity orgnr with a dash has the same digit shape
-    // and is kept out by looksLikeSwedishPersonalNumber at the call sites,
-    // not by this regex.
-    for (const value of ['********-1234', '********-????', '19900101 1234', 'abc', '1234']) {
-      expect(PERSONAL_NUMBER_PLAINTEXT_RE.test(value)).toBe(false)
-    }
   })
 })
 

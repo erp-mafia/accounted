@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { StatusGlyph } from '@/components/ui/status-glyph'
 import { AccountNumber } from '@/components/ui/account-number'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
@@ -18,6 +19,7 @@ import { useReportData } from '@/lib/hooks/use-report-data'
 import { cn, formatAmount } from '@/lib/utils'
 import { formatLatestVouchers } from '@/lib/reports/latest-vouchers-format'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
+import type { ComputedResultCheck } from '@/lib/reports/computed-result-check'
 import type { BalansrapportReport, BalansrapportSection } from '@/types'
 
 /** Konto, Kontonamn, Ingående balans, Ingående saldo, Förändring, Utgående balans. */
@@ -26,7 +28,8 @@ const COLUMNS = 6
 export default function BalansrapportView({ periodId, dateRange, drilldown }: { periodId: string; dateRange: DateRangeValue; drilldown: AccountDrilldown }) {
   const t = useTranslations('reports')
   const reportQs = reportQuery(periodId, dateRange)
-  const { data, loading, error, refetch } = useReportData<BalansrapportReport>(
+  // The JSON door adds the check of Beräknat resultat against the resultatrapport.
+  const { data, loading, error, refetch } = useReportData<BalansrapportReport & { result_check?: ComputedResultCheck | null }>(
     `/api/reports/balansrapport?${reportQs}`,
     'Kunde inte hämta balansrapport',
   )
@@ -130,6 +133,14 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
             <span className="text-muted-foreground">Beräknat resultat (ej bokslutsjusterat)</span>
             <span className="tabular-nums">{formatAmount(data.beraknat_resultat)} kr</span>
           </div>
+          {data.result_check && (
+            <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground tabular-nums">
+              <StatusGlyph tone={data.result_check.agrees ? 'ok' : 'warning'} />
+              {data.result_check.agrees
+                ? t('balansrapport_result_agrees')
+                : t('balansrapport_result_differs', { amount: formatAmount(Math.abs(data.result_check.difference)) })}
+            </div>
+          )}
           <div className="flex justify-between items-center pt-2 border-t">
             <span className="text-sm font-medium">Balanscheck</span>
             {data.is_balanced ? (

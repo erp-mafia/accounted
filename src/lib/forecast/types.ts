@@ -10,9 +10,9 @@
 
 /** How the forecast knows a flow. */
 export type CashFlowKind =
-  /** A document or register says the money moves: an open invoice, a payment order, an approved salary run, a filed declaration, Skatteverket's own debit. */
+  /** A document or register says the money moves: an open invoice, a payment order, an approved salary run, the VAT of a period that has ended (filed or not), a filed AGI, Skatteverket's own debit. */
   | 'known'
-  /** Computed by rule from the books: VAT so far in an unfiled period, salary for a month without a run, a recurring invoice not yet created. */
+  /** Computed by rule from the books: VAT so far in the period still running, salary for a month without a run, a recurring invoice not yet created. */
   | 'derived'
   /** A forecast row someone wrote (a person, the API, an MCP client, a property management system). */
   | 'forecast'
@@ -59,7 +59,7 @@ export interface CashFlow {
   amount: number
   kind: CashFlowKind
   source: CashFlowSource
-  /** True for a figure the engine estimated rather than read (an unfiled period's VAT so far, a salary month without a run). */
+  /** True for a figure the engine estimated rather than read (the running VAT period so far, a salary month without a run). */
   estimate: boolean
   /** Customer, supplier or payee name, when there is one. */
   counterparty: string | null

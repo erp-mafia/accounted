@@ -17,7 +17,7 @@ Accounted har en [MCP](https://modelcontextprotocol.io)-server som exponerar hel
 https://app.accounted.se/api/extensions/ext/mcp-server/mcp?tool_namespace=accounted
 \`\`\`
 
-Det finns tre vägar in, beroende på vilken klient du använder. Alla tre når samma verktyg och samma godkännandemodell: läsverktyg svarar direkt, medan skrivverktyg (kontera, markera betald, skapa verifikat, bokslut) **lägger upp en pending operation** som du godkänner under **Att göra › Rutin** (**/pending**) i appen, eller i chatten om du bockade i **Godkänn** när du anslöt, innan något bokförs.
+Det finns tre vägar in, beroende på vilken klient du använder. Alla tre når samma verktyg och samma godkännandemodell: läsverktyg svarar direkt, medan skrivverktyg (kontera, markera betald, skapa verifikat, bokslut) **lägger upp en pending operation** som du godkänner under **Att göra › Att godkänna** (**/pending**) i appen, eller i chatten om du bockade i **Godkänn** när du anslöt, innan något bokförs.
 
 ## Väg A: claude.ai eller Claude Desktop (ett klick)
 
