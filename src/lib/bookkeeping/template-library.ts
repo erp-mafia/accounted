@@ -424,6 +424,17 @@ function fiktivRateFromBasis(
   return null
 }
 
+/** Whether two amounts are one to the öre, a rounding öre allowed (as fiktivRateFromBasis). */
+const sameToTheOre = (a: number, b: number) => Math.abs(Math.round(a * 100) - Math.round(b * 100)) <= 1
+
+/**
+ * Whether a fiktiv-moms rate books a leg of this amount back on the total, as
+ * applyTemplate books it (the total × the rate, on top).
+ */
+function fiktivRateBooksBack(rate: number, amount: number, total: number): boolean {
+  return rate > 0 && sameToTheOre(netVat(total, rate), amount)
+}
+
 /**
  * The rate each fiktiv-moms leg of a booking takes from its output account,
  * by row. An output leg (2614/2624/2634, 2615/2625/2635) takes its own
@@ -431,20 +442,28 @@ function fiktivRateFromBasis(
  * rate) takes the rate of the output leg it offsets: one on the other side
  * with the same amount, each output leg offset once, in row order. So both
  * legs of a pair keep one rate and the mall balances. Null for any other row
- * and for an input leg that offsets no output leg.
+ * and for an input leg that offsets no output leg. While such an input leg
+ * is left (part of the moms deducted, one line for two rates), an output leg
+ * left without a pair gets null too: its own rate alone would split it from
+ * the input leg its amount may belong with.
  */
 function fiktivRatesFromOutputAccounts(
   rows: ReadonlyArray<{ account: string; side: 'debit' | 'credit'; amount: number }>,
 ): Array<number | null> {
   const rates: Array<number | null> = rows.map((row) => fiktivOutputVatRate(row.account))
   const unpaired = rows.flatMap((_row, index) => (rates[index] === null ? [] : [index]))
+  let inputLeft = false
   rows.forEach((row, index) => {
     if (rates[index] !== null || !isReverseChargeVatAccount(row.account)) return
-    const at = unpaired.findIndex((o) => rows[o].side !== row.side && roundOre(rows[o].amount) === roundOre(row.amount))
-    if (at === -1) return
+    const at = unpaired.findIndex((o) => rows[o].side !== row.side && sameToTheOre(rows[o].amount, row.amount))
+    if (at === -1) {
+      inputLeft = true
+      return
+    }
     rates[index] = rates[unpaired[at]]
     unpaired.splice(at, 1)
   })
+  if (inputLeft) for (const o of unpaired) rates[o] = null
   return rates
 }
 
@@ -483,13 +502,15 @@ export function templateAccountNames(
  *     a line: read off the amounts, each moms line of a verifikat with two
  *     rates (a dagskassa at 6 % and 12 %) was measured against the whole total
  *     and missed. A fiktiv-moms leg takes the rate of the basis line it was
- *     self-assessed on when the booking has one (fiktivRateFromBasis), else
- *     the rate of its output account, which an input leg takes from the
- *     output leg it offsets (fiktivRatesFromOutputAccounts): read off the
- *     amounts instead, a pair on part of the total or typed with one amount
- *     on every line missed. Otherwise, on an account for no one rate (2641)
- *     and on a line that carries the whole total, the rate its amount
- *     implies against the total, snapped to the nearest standard rate
+ *     self-assessed on when the booking has one (fiktivRateFromBasis). Else
+ *     the rate its amount implies against the total, snapped, when that rate
+ *     books the leg back (fiktivRateBooksBack); when it does not (a verifikat
+ *     typed with one amount on every line, a pair on part of the total), the
+ *     rate of its output account, which an input leg takes from the output
+ *     leg it offsets (fiktivRatesFromOutputAccounts). Otherwise, on an
+ *     account for no one rate (2641) and on a line that carries the whole
+ *     total, the rate its amount implies against the total, snapped to the
+ *     nearest standard rate
  *   - the non-VAT line closest to the total → the settlement leg (the bank /
  *     counter account), ratio 1; on a tie the bank or cash line (BAS 19xx)
  *   - every other non-VAT line → a business (cost/revenue) line, ratio = amount/total,
@@ -569,14 +590,16 @@ export function deriveTemplateLinesFromBooking(
       // moves a moms balance (vilande to ordinary moms, onto the
       // skattekonto). It keeps the 0 % it snaps to, which books the whole total.
       const onBase = total - row.amount > 0.005
+      const read = snapVatRate(row.amount, total, isFiktiv)
       return {
         account: row.account,
         label: label(row.account),
         side: row.side,
         type: 'vat',
         vat_rate: (onBase ? templateLineVatRate({ account: row.account }) : undefined)
-          ?? (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) ?? fiktivAccountRates[index] : null)
-          ?? snapVatRate(row.amount, total, isFiktiv),
+          ?? (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) : null)
+          ?? (isFiktiv && !fiktivRateBooksBack(read, row.amount, total) ? fiktivAccountRates[index] : null)
+          ?? read,
       }
     }
     if (index === settlementIndex) {
