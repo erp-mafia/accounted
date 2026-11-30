@@ -699,6 +699,93 @@ describe('deriveAbsenceLineItems: sick_rate = annual_hourly', () => {
   })
 })
 
+describe('deriveAbsenceLineItems: short_leave_rate = annual_hourly', () => {
+  // 30 000 kr at 40 h a week: timlön 30 000 × 12 / (52 × 40) = 173,08; the
+  // daily rate is 30 000 / 21 = 1 428,57.
+  const hourly = policy({ short_leave_rate: 'annual_hourly' })
+  const amountOf = (result: ReturnType<typeof deriveAbsenceLineItems>, type: string) =>
+    result.lineItems.filter(li => li.item_type === type).reduce((sum, li) => roundOre(sum + li.amount), 0)
+
+  it('deducts VAB per absent hour: 24 h is 24 × 173,08, not three daily rates', () => {
+    const periodDays = weekdayRows('2026-07-06', '2026-07-08', 'vab')
+    const result = deriveAbsenceLineItems(baseInput({ periodDays, hoursPerWeek: 40, calculationPolicy: hourly }))
+    const vab = result.lineItems.find(li => li.item_type === 'vab')!
+    expect(vab.amount).toBe(-4153.92)
+    expect(vab.quantity).toBe(3)
+    // Per working day, as before: 3 × 1 428,57.
+    const plain = deriveAbsenceLineItems(baseInput({ periodDays, hoursPerWeek: 40 }))
+    expect(plain.lineItems.find(li => li.item_type === 'vab')!.amount).toBe(-4285.71)
+  })
+
+  it('deducts a partial VAB day by its hours', () => {
+    const result = deriveAbsenceLineItems(
+      baseInput({
+        periodDays: [{ absence_date: '2026-07-06', absence_type: 'vab', hours: 4 }],
+        hoursPerWeek: 40,
+        calculationPolicy: hourly,
+      }),
+    )
+    expect(result.lineItems.find(li => li.item_type === 'vab')!.amount).toBe(-692.32)
+  })
+
+  it('deducts tjänstledighet and föräldraledighet per hour under the per-day long-leave convention', () => {
+    const periodDays = [
+      ...weekdayRows('2026-07-06', '2026-07-07', 'unpaid_leave'),
+      { absence_date: '2026-07-09', absence_type: 'parental' as const, hours: 2 },
+    ]
+    const result = deriveAbsenceLineItems(baseInput({ periodDays, hoursPerWeek: 40, calculationPolicy: hourly }))
+    expect(amountOf(result, 'unpaid_leave')).toBe(-2769.28) // 16 h
+    expect(amountOf(result, 'parental_leave')).toBe(-346.16) // 2 h
+  })
+
+  it('keeps the VAB 120-date split and its vacation-basis flags, priced per hour', () => {
+    const periodDays = weekdayRows('2026-07-06', '2026-07-07', 'vab')
+    const result = deriveAbsenceLineItems(baseInput({ periodDays, hoursPerWeek: 40, vabDaysYtd: 119, calculationPolicy: hourly }))
+    const rows = result.lineItems.filter(li => li.item_type === 'vab')
+    expect(rows.map(li => li.amount)).toEqual([-1384.64, -1384.64])
+    expect(rows.map(li => li.is_vacation_basis)).toEqual([false, true])
+  })
+
+  it('prices a short leave per hour and a long one per calendar day under calendar_after_five_workdays', () => {
+    const both = policy({ short_leave_rate: 'annual_hourly', long_leave: 'calendar_after_five_workdays' })
+    const window = { periodStart: '2037-07-01', periodEnd: '2037-07-31', hoursPerWeek: 40, workdaysPerWeek: 5 }
+    // Two working days of tjänstledighet: 16 h × 173,08.
+    const short = deriveAbsenceLineItems(
+      baseInput({ ...window, periodDays: weekdayRows('2037-07-13', '2037-07-14', 'unpaid_leave'), calculationPolicy: both }),
+    )
+    expect(amountOf(short, 'unpaid_leave')).toBe(-2769.28)
+    // Twelve working days: the calendar rate, the same with or without the option.
+    const longDays = weekdayRows('2037-07-02', '2037-07-17', 'unpaid_leave')
+    const longHourly = deriveAbsenceLineItems(baseInput({ ...window, periodDays: longDays, calculationPolicy: both }))
+    const longPlain = deriveAbsenceLineItems(
+      baseInput({ ...window, periodDays: longDays, calculationPolicy: policy({ long_leave: 'calendar_after_five_workdays' }) }),
+    )
+    expect(amountOf(longHourly, 'unpaid_leave')).toBe(amountOf(longPlain, 'unpaid_leave'))
+  })
+
+  it('leaves sick days, karens and day 15+ to their own conventions', () => {
+    const lookback = weekdayRows('2026-06-01', '2026-06-30', 'sick').map(d => d.absence_date)
+    const periodDays = [{ absence_date: '2026-07-01', absence_type: 'sick' as const, hours: 8 }, ...weekdayRows('2026-07-06', '2026-07-08', 'sick')]
+    const withOption = deriveAbsenceLineItems(baseInput({ periodDays, lookbackSickDates: lookback, hoursPerWeek: 40, calculationPolicy: hourly }))
+    const plain = deriveAbsenceLineItems(baseInput({ periodDays, lookbackSickDates: lookback, hoursPerWeek: 40 }))
+    expect(withOption.lineItems).toEqual(plain.lineItems)
+  })
+
+  it('deducts nothing for an hourly-paid employee, as before', () => {
+    const result = deriveAbsenceLineItems(
+      baseInput({
+        monthlySalary: 0,
+        salaryType: 'hourly',
+        hourlyRate: 200,
+        periodDays: weekdayRows('2026-07-06', '2026-07-08', 'vab'),
+        hoursPerWeek: 40,
+        calculationPolicy: hourly,
+      }),
+    )
+    expect(amountOf(result, 'vab')).toBe(0)
+  })
+})
+
 describe('deriveAbsenceLineItems: long_leave = calendar_after_five_workdays', () => {
   const calendar = policy({ long_leave: 'calendar_after_five_workdays' })
 
