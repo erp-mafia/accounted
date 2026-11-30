@@ -13786,8 +13786,33 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   },
   DIVIDEND_STATUS_INVALID: {
     httpStatus: 409,
-    message_sv: 'Utdelningen har fel status för det här steget: ett beslut bokförs en gång och betalas ut efter att det bokförts.',
-    message_en: 'The dividend has the wrong status for this step: a decision is booked once and paid after it is booked.',
+    message_sv: 'Utdelningen har fel status för det här steget: ett beslut bokförs en gång, betalas ut efter att det bokförts och avbryts en gång.',
+    message_en: 'The dividend has the wrong status for this step: a decision is booked once, paid after it is booked and cancelled once.',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_ABOVE_BOARD_PROPOSAL: {
+    httpStatus: 409,
+    message_sv: 'Årsstämman beslutade en större utdelning än styrelsens förslag i årsredovisningen. Stämman får besluta om mer än styrelsen föreslagit eller godkänt bara om bolagsordningen kräver det eller en minoritet begärt det (18 kap. 1 och 11 §§ ABL).',
+    message_en: 'The annual general meeting decided a larger dividend than the board proposed in the annual report. The meeting may decide more than the board proposed or approved only under a duty in the articles or on a minority demand (ABL 18:1 and 18:11).',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_FOREIGN_HOLDER: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen går till en aktieägare med hemvist utomlands och ska beskattas med kupongskatt, 30 procent som bolaget håller inne vid utbetalningen (kupongskattelagen 5 och 14 §§). Accounted hanterar inte kupongskatt ännu, så utdelningen kan inte bokföras här.',
+    message_en: 'The dividend reaches a shareholder resident abroad and carries kupongskatt, 30 percent the company withholds at the payout (kupongskattelagen 5 and 14 §§). Accounted does not handle kupongskatt yet, so the dividend cannot be booked here.',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_PAID_NOT_CANCELLABLE: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen är utbetald och avbryts inte här. Ska ägarna betala tillbaka pengarna bokförs det som en återbetalning (17 kap. 6 § ABL). Registrerades utbetalningen av misstag, återför utbetalningens verifikat under Verifikationer först.',
+    message_en: 'The dividend has been paid out and is not cancelled here. If the owners pay the money back, book it as a repayment (ABL 17:6). If the payout was recorded by mistake, reverse its voucher under Verifikationer first.',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_CANCEL_CORRECTED: {
+    httpStatus: 409,
+    message_sv: 'Ett av utdelningens verifikat har rättats. Återför rättelsen under Verifikationer först, så kan utdelningen avbrytas.',
+    message_en: 'One of the dividend\'s vouchers has been corrected. Reverse the correction under Verifikationer first, then cancel the dividend.',
+    thrown_message_sv: true,
   },
   DIVIDEND_NO_HOLDERS: {
     httpStatus: 409,
@@ -13799,10 +13824,26 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utdelningen överstiger det fria egna kapitalet i den senaste balansräkningen med avdrag för senare värdeöverföringar och kan inte bokföras (17 kap. 3 § ABL).',
     message_en: 'The dividend exceeds the free equity on the last balance sheet less later value transfers and cannot be booked (ABL 17:3).',
   },
+  CAPITAL_EQUITY_UNCHECKED: {
+    httpStatus: 409,
+    message_sv: 'Det fria egna kapitalet kan inte kontrolleras: det finns ingen balansräkning före beslutet i bokföringen, varken ett tidigare räkenskapsår med bokföring eller ingående balanser. Lägg in den senast fastställda balansräkningen först (17 kap. 3 § ABL).',
+    message_en: 'Free equity cannot be checked: no balance sheet before the decision is in the books, neither an earlier fiscal year with bookkeeping nor opening balances. Enter the last adopted balance sheet first (ABL 17:3).',
+  },
   DIVIDEND_PAYOUT_ENTRY_INVALID: {
     httpStatus: 409,
     message_sv: 'Verifikatet är inte bokfört eller debiterar inte 2898 Outtagen vinstutdelning.',
     message_en: 'The voucher is not posted or does not debit 2898.',
+  },
+  DIVIDEND_PAYOUT_ALREADY_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Utbetalningen av utdelningen finns redan bokförd från banken. Koppla det verifikatet i stället för att bokföra en ny utbetalning.',
+    message_en: 'The dividend payout is already booked from the bank. Link that voucher instead of booking a new payout.',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_ENTRY_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet hör redan till en annan utdelning. Ett verifikat kan bara vara en utdelnings beslut eller utbetalning.',
+    message_en: 'The voucher already belongs to another dividend. A voucher can be the decision or the payout of one dividend only.',
   },
   DIVIDEND_RECIPIENTS_MISMATCH: {
     httpStatus: 409,
@@ -13817,8 +13858,8 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   },
   DIVIDEND_APPEND_ONLY: {
     httpStatus: 409,
-    message_sv: 'En utdelning tas aldrig bort; ett beslut som inte bokförts kan avbrytas.',
-    message_en: 'A dividend is never deleted; a decision not yet booked can be cancelled.',
+    message_sv: 'En utdelning tas aldrig bort; den avbryts, och en bokförd utdelning återförs med motverifikat.',
+    message_en: 'A dividend is never deleted; it is cancelled, and a booked one is reversed by storno.',
   },
   DIVIDEND_FROZEN: {
     httpStatus: 409,
@@ -13853,6 +13894,17 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The repayment is larger than what is left of the contribution.',
     thrown_message_sv: true,
   },
+  CONTRIBUTION_REPAYMENT_DECISION_MISSING: {
+    httpStatus: 409,
+    message_sv: 'Återbetalning av ett villkorat aktieägartillskott är en värdeöverföring som bolagsstämman beslutar om. Ange stämman och beslutsdagen.',
+    message_en: 'Repaying a conditional shareholder contribution is a value transfer the general meeting decides. Give the meeting and the decision day.',
+  },
+  CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: {
+    httpStatus: 409,
+    message_sv: 'Återbetalningen överstiger det fria egna kapitalet i den senast fastställda balansräkningen med avdrag för senare värdeöverföringar och kan inte bokföras (17 kap. 3 § ABL).',
+    message_en: 'The repayment exceeds the free equity on the last adopted balance sheet less later value transfers and cannot be booked (ABL 17:3).',
+    thrown_message_sv: true,
+  },
   CONTRIBUTION_RECORD_FAILED: {
     httpStatus: 500,
     message_sv: 'Verifikatet bokfördes men tillskottet kunde inte registreras. Kontakta supporten med verifikatets nummer.',
@@ -13877,6 +13929,12 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Kapitaländringen har fel status för det här steget.',
     message_en: 'The capital change has the wrong status for this step.',
+    thrown_message_sv: true,
+  },
+  CAPITAL_BOARD_APPROVAL_MISSING: {
+    httpStatus: 409,
+    message_sv: 'En nyemission som styrelsen beslutat under förutsättning av bolagsstämmans godkännande förs inte in i aktieboken förrän stämman har godkänt den (13 kap. 32 § ABL). Ange dagen för stämmans godkännande eller bemyndigande, eller registrera emissionen utan tilldelning och för in aktierna under Aktiebok efter godkännandet.',
+    message_en: 'A new issue the board decided subject to the general meeting\'s approval is not entered in the share register until the meeting approved it (ABL 13:32). Give the day of the meeting\'s approval or authorisation, or record the issue without allotment and enter the shares under Aktiebok after the approval.',
     thrown_message_sv: true,
   },
   CAPITAL_CHANGE_NOT_PAID: {
