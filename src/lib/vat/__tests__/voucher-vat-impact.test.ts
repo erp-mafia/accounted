@@ -68,6 +68,41 @@ describe('momsredovisningShapeOfLines: the SQL shape_flags over one verifikat', 
     expect(momsredovisningShapeOfLines(toLines(lines), AB)).toBe(expected)
   })
 
+  // Shape 3: only 26xx declaration accounts and 3740, every output VAT line
+  // in debit and every input VAT line in credit, one of them self-assessed: a
+  // momsredovisning that nets to zero. The cases
+  // tests/pg/vat-moms-clearing-shape.pg.test.ts pins on the SQL.
+  describe('a momsredovisning that nets to zero', () => {
+    const ZERO_NET: Line[] = [['2614', 165.34, 0], ['2645', 0, 165.34]]
+
+    it.each<[string, Line[]]>([
+      ['a zero-net momsredovisning of reverse-charge VAT', ZERO_NET],
+      ['one of import VAT', [['2615', 300, 0], ['2645', 0, 300]]],
+      ['one over several accounts, with öresutjämning', [['2611', 250.4, 0], ['2614', 40, 0], ['2641', 0, 250], ['2645', 0, 40], ['3740', 0, 0.4]]],
+    ])('takes %s for a momsredovisning', (_label, lines) => {
+      expect(momsredovisningShapeOfLines(toLines(lines), AB)).toBe('moms_clearing_shape')
+    })
+
+    it.each<[string, Line[]]>([
+      ['reverse-charge VAT booked on its own', [['2645', 25, 0], ['2614', 0, 25]]],
+      ['import VAT booked on its own', [['2645', 25, 0], ['2615', 0, 25]]],
+      ['a move between two output VAT accounts', [['2611', 100, 0], ['2621', 0, 100]]],
+      ['a move between two input VAT accounts', [['2641', 100, 0], ['2645', 0, 100]]],
+      ['a correction between ordinary output and input VAT', [['2611', 100, 0], ['2641', 0, 100]]],
+      ['a combined omföring with lines on both sides', [['2614', 100, 0], ['2621', 0, 100], ['2645', 100, 0], ['2641', 0, 100]]],
+      ['a clearing with a vilande account on a line', [['2614', 1000, 0], ['2645', 0, 400], ['2618', 0, 600]]],
+      ['a clearing with a cost on a line', [['2614', 100, 0], ['2645', 0, 90], ['6992', 0, 10]]],
+    ])('reads %s as an ordinary verifikat', (_label, lines) => {
+      expect(momsredovisningShapeOfLines(toLines(lines), AB)).toBeNull()
+    })
+
+    it('reads a storno the other way round', () => {
+      expect(momsredovisningShapeOfLines(toLines(flipped(ZERO_NET)), AB, { storno: true })).toBe('moms_clearing_shape')
+      expect(momsredovisningShapeOfLines(toLines(ZERO_NET), AB, { storno: true })).toBeNull()
+      expect(momsredovisningShapeOfLines(toLines(flipped(ZERO_NET)), AB)).toBeNull()
+    })
+  })
+
   it('reads 2012 as the skattekonto only where the SQL does (enskild firma)', () => {
     const lines: Line[] = [['2611', 300, 0], ['2012', 0, 300]]
     expect(momsredovisningShapeOfLines(toLines(lines), EF)).toBe('tax_account_shape')

@@ -113,6 +113,7 @@ interface EntryRow {
   committed_at: string | null
   created_at: string
   import_batch_id: string | null
+  reverses_id?: string | null
 }
 
 interface RattelseRow {
@@ -287,7 +288,7 @@ export async function withChangesAfterFiling(
     fetchAllRows<EntryRow>(({ from, to }) =>
       supabase
         .from('journal_entries')
-        .select('id, voucher_series, voucher_number, entry_date, source_type, status, committed_at, created_at, import_batch_id')
+        .select('id, voucher_series, voucher_number, entry_date, source_type, status, committed_at, created_at, import_batch_id, reverses_id')
         .eq('company_id', companyId)
         .in('status', ['posted', 'reversed'])
         .gte('entry_date', filing.period_start)
@@ -331,7 +332,7 @@ export async function withChangesAfterFiling(
             // Literal, not a shared constant: tests/schema/no-phantom-columns
             // checks selected columns against the schema and cannot see
             // through one.
-            .select('id, voucher_series, voucher_number, entry_date, source_type, status, committed_at, created_at, import_batch_id')
+            .select('id, voucher_series, voucher_number, entry_date, source_type, status, committed_at, created_at, import_batch_id, reverses_id')
             .eq('company_id', companyId)
             .in('id', chunk)
             .order('id')
@@ -439,7 +440,7 @@ export async function withChangesAfterFiling(
         // Moved out: the period's special entries no longer list it, so the
         // shape is judged on its own lines, as a staged voucher is.
         taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
-        const shaped = momsredovisningShapeOfLines(linesOf(entry.id), taxAccounts)
+        const shaped = momsredovisningShapeOfLines(linesOf(entry.id), taxAccounts, { storno: Boolean(entry.reverses_id) })
         if (entry.source_type === 'vat_settlement' || closingIds.has(entry.id) || shaped) continue
       }
       const change: RutorChange = {}
