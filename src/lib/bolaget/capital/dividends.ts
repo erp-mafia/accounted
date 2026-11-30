@@ -13,7 +13,8 @@
  *                    bank, or books the payout (D 2898 / K bank); refuses to
  *                    book one while an unlinked verifikat already pays the
  *                    dividend's amount out of 2898, unless asked to.
- *   cancelDividend   a decided dividend not yet booked.
+ *   cancelDividend   withdraws a decided dividend; a booked or paid one is
+ *                    undone by storno of its decision and payout verifikat.
  *   recordLedgerDividend
  *                    the one-time "who received" step for a dividend booked
  *                    before the aktiebok existed: recipients and amounts
@@ -38,7 +39,7 @@ import { loadShareRegisterData } from '../share-register'
 import { HOLDING_KINDS, type RegisterParty } from '../types'
 import { splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
-import { dividendDecisionLines, dividendPayoutLines, postCapitalEntry } from './postings'
+import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
 import { syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
 import {
   DIVIDEND_LIABILITY_ACCOUNT,
@@ -837,13 +838,169 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
 
 // ── Cancel ───────────────────────────────────────────────────────────
 
-export async function cancelDividend(ctx: OperationContext, dividendId: string): Promise<OperationOutcome<{ dividend_id: string; status: DividendStatus }>> {
-  const dividend = await loadDividend(ctx.supabase, ctx.companyId, dividendId)
+export interface CancelDividendInput {
+  dividend_id: string
+}
+
+export interface DividendCancelled {
+  dividend_id: string
+  status: DividendStatus
+  /** The storno of the decision verifikat; null when nothing was booked. */
+  decision_reversal_entry_id: string | null
+  /** The storno of the payout verifikat; null when nothing was paid. */
+  payout_reversal_entry_id: string | null
+}
+
+interface EntryState {
+  id: string
+  status: string
+  reversed_by_id: string | null
+  voucher_series: string | null
+  voucher_number: number | null
+  entry_date: string
+}
+
+async function entryStates(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<Map<string, EntryState>> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('id, status, reversed_by_id, voucher_series, voucher_number, entry_date')
+    .eq('company_id', companyId)
+    .in('id', ids)
+  if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+  return new Map(((data ?? []) as EntryState[]).map((e) => [e.id, e]))
+}
+
+/** Posted rättelser of a reversed verifikat: what it was replaced with, if anything. */
+async function postedCorrectionsOf(supabase: SupabaseClient, companyId: string, entryId: string): Promise<EntryState[]> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('id, status, reversed_by_id, voucher_series, voucher_number, entry_date')
+    .eq('company_id', companyId)
+    .eq('correction_of_id', entryId)
+    .eq('status', 'posted')
+  if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+  return (data ?? []) as EntryState[]
+}
+
+/**
+ * Cancel a dividend. A decided one is withdrawn. A booked or paid one from
+ * the register is undone the one way the law allows (BFL 5 kap. 5 §): the
+ * payout verifikat, if any, and the decision verifikat are reversed by
+ * storno through the engine, and the stornos are recorded on the row as it
+ * moves to cancelled (the guard allows exactly that write). A dividend
+ * recorded from the ledger ("who received") posted nothing of its own: its
+ * record is withdrawn and the verifikat stay as booked.
+ *
+ * A cancelled dividend leaves KU31, the K10 underlag and the fritt eget
+ * kapital check. Resumable: a verifikat reversed by an earlier attempt is
+ * taken with its storno; one already corrected by a rättelse is refused,
+ * since the rättelse would keep the dividend in the books.
+ */
+export async function cancelDividend(ctx: OperationContext, input: CancelDividendInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<DividendCancelled>> {
+  const dividend = await loadDividend(ctx.supabase, ctx.companyId, input.dividend_id)
   if (!dividend) return { ok: false, code: 'DIVIDEND_NOT_FOUND' }
-  if (dividend.status !== 'decided') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
-  const { error } = await ctx.supabase.from('dividends').update({ status: 'cancelled' }).eq('company_id', ctx.companyId).eq('id', dividend.id)
-  if (error) throw new Error(`dividends update failed: ${error.message}`)
-  return { ok: true, data: { dividend_id: dividend.id, status: 'cancelled' } }
+  if (dividend.status === 'cancelled') return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status } }
+  const year = Number(dividend.payment_date.slice(0, 4))
+  const cancelled: DividendCancelled = { dividend_id: dividend.id, status: 'cancelled', decision_reversal_entry_id: null, payout_reversal_entry_id: null }
+
+  if (dividend.status === 'decided' || dividend.origin === 'ledger') {
+    const warnings = dividend.origin === 'ledger' && dividend.status !== 'decided'
+      ? [warning(
+          'DIVIDEND_LEDGER_RECORD_WITHDRAWN',
+          'Uppgiften om vem som fick utdelningen tas bort. Verifikaten i bokföringen ändras inte, och utbetalningen kan registreras på nytt.',
+          'The record of who received the dividend is withdrawn. The vouchers in the ledger do not change, and the payout can be recorded again.',
+        )]
+      : []
+    if (dryRun) return { ok: true, dryRun: true, preview: { dividend_id: dividend.id, status: dividend.status, reversals: [], warnings: warnings.map((w) => w.message_sv) } }
+    const result = await ctx.supabase
+      .from('dividends')
+      .update({ status: 'cancelled' })
+      .eq('company_id', ctx.companyId)
+      .eq('id', dividend.id)
+      .eq('status', dividend.status)
+      .select('id')
+    if (!claimed(result)) return { ok: false, code: 'DIVIDEND_STATUS_INVALID' }
+    if (dividend.status !== 'decided') await syncKu31Deadline(ctx, year)
+    return { ok: true, data: cancelled, ...(warnings.length > 0 ? { warnings } : {}) }
+  }
+
+  // A claim whose verifikat is not written yet is a booking in progress.
+  if (!dividend.decision_entry_id || (dividend.status === 'paid' && !dividend.payout_entry_id)) {
+    return { ok: false, code: 'DIVIDEND_STATUS_INVALID', details: { status: dividend.status }, messageSv: 'Utdelningen bokförs just nu. Försök igen om en stund.' }
+  }
+  const targets: Array<{ role: 'payout' | 'decision'; entryId: string }> = [
+    ...(dividend.status === 'paid' && dividend.payout_entry_id ? [{ role: 'payout' as const, entryId: dividend.payout_entry_id }] : []),
+    { role: 'decision', entryId: dividend.decision_entry_id },
+  ]
+  const states = await entryStates(ctx.supabase, ctx.companyId, targets.map((t) => t.entryId))
+  for (const target of targets) {
+    const state = states.get(target.entryId)
+    if (!state || (state.status !== 'posted' && state.status !== 'reversed')) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID', details: { journal_entry_id: target.entryId } }
+    if (state.status === 'reversed') {
+      const corrections = await postedCorrectionsOf(ctx.supabase, ctx.companyId, target.entryId)
+      if (corrections.length > 0) {
+        return {
+          ok: false,
+          code: 'DIVIDEND_CANCEL_CORRECTED',
+          details: { journal_entry_id: target.entryId, corrections: corrections.map((c) => c.id) },
+          messageSv: `Verifikat ${formatVoucher(state)} har rättats med ${corrections.map((c) => formatVoucher(c)).join(', ')}. Återför rättelsen under Verifikationer först, så kan utdelningen avbrytas.`,
+        }
+      }
+    }
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        dividend_id: dividend.id,
+        status: dividend.status,
+        total_amount: dividend.total_amount,
+        reversals: targets.map((t) => {
+          const state = states.get(t.entryId)!
+          return { role: t.role, journal_entry_id: t.entryId, voucher: formatVoucher(state), entry_date: state.entry_date, already_reversed: state.status === 'reversed' }
+        }),
+        warnings: ['Utdelningen tas bort ur kontrolluppgiften KU31 och K10-underlaget.'],
+      },
+    }
+  }
+
+  const reversalOf = new Map<string, string>()
+  for (const target of targets) {
+    const state = states.get(target.entryId)!
+    if (state.status === 'reversed' && state.reversed_by_id) {
+      reversalOf.set(target.entryId, state.reversed_by_id)
+      continue
+    }
+    try {
+      const storno = await reverseCapitalEntry({ supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.userId, entryId: target.entryId })
+      reversalOf.set(target.entryId, storno.id)
+    } catch (error) {
+      if (!isAlreadyReversed(error)) {
+        if (reversalOf.size > 0) ctx.log.warn('[bolaget] dividend cancel stopped after a storno; calling again resumes', { companyId: ctx.companyId, dividendId: dividend.id })
+        throw error
+      }
+      const again = (await entryStates(ctx.supabase, ctx.companyId, [target.entryId])).get(target.entryId)
+      if (!again?.reversed_by_id) throw error
+      reversalOf.set(target.entryId, again.reversed_by_id)
+    }
+  }
+  const decisionReversal = reversalOf.get(dividend.decision_entry_id) ?? null
+  const payoutReversal = dividend.status === 'paid' && dividend.payout_entry_id ? reversalOf.get(dividend.payout_entry_id) ?? null : null
+  const result = await ctx.supabase
+    .from('dividends')
+    .update({ status: 'cancelled', decision_reversal_entry_id: decisionReversal, payout_reversal_entry_id: payoutReversal })
+    .eq('company_id', ctx.companyId)
+    .eq('id', dividend.id)
+    .eq('status', dividend.status)
+    .select('id')
+  if (result.error || !Array.isArray(result.data) || result.data.length === 0) {
+    ctx.log.error('[bolaget] dividend reversed but not marked cancelled', new Error(result.error?.message ?? 'no row moved'), { companyId: ctx.companyId, dividendId: dividend.id })
+    return { ok: false, code: 'DIVIDEND_UPDATE_FAILED', partialPostedIds: { ...(decisionReversal ? { decision_reversal_entry_id: decisionReversal } : {}), ...(payoutReversal ? { payout_reversal_entry_id: payoutReversal } : {}) } }
+  }
+  await syncKu31Deadline(ctx, year)
+  return { ok: true, data: { ...cancelled, decision_reversal_entry_id: decisionReversal, payout_reversal_entry_id: payoutReversal } }
 }
 
 // ── Who received (dividends booked before the aktiebok) ──────────────

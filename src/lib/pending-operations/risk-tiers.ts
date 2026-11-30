@@ -604,6 +604,7 @@ const RISK_TIERS = {
   create_dividend: 'medium',
   book_dividend: 'high',
   pay_dividend: 'high',
+  cancel_dividend: 'high',
   create_shareholder_contribution: 'high',
   create_capital_change: 'medium',
   book_capital_change: 'high',

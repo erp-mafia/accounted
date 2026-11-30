@@ -189,6 +189,56 @@ describe('dividends: one verifikat is one dividend\'s (20261130133144)', () => {
   })
 })
 
+describe('dividends: a booked or paid dividend is cancelled by storno (20261130133851)', () => {
+  async function booked(c: Company, paid: boolean) {
+    const decision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 2 })
+    const stornoDecision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 3 })
+    const stornoPayout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 4 })
+    const id = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET status = 'booked', source_account = '2098' WHERE id = $1`, [id])
+    await getPool().query(`UPDATE public.dividends SET decision_entry_id = $2 WHERE id = $1`, [id, decision])
+    if (paid) await getPool().query(`UPDATE public.dividends SET status = 'paid', paid_on = '2026-05-15', payout_entry_id = $2 WHERE id = $1`, [id, payout])
+    return { id, stornoDecision, stornoPayout }
+  }
+
+  it('cancels a booked dividend only with the storno of its decision recorded in the same write', async () => {
+    const c = await seedCompany()
+    const { id, stornoDecision } = await booked(c, false)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await expect(getPool().query(`UPDATE public.dividends SET decision_reversal_entry_id = $2 WHERE id = $1`, [id, stornoDecision])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled', decision_reversal_entry_id = $2 WHERE id = $1`, [id, stornoDecision])
+    // Written once, and a cancelled dividend stays cancelled.
+    await expect(getPool().query(`UPDATE public.dividends SET decision_reversal_entry_id = NULL WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_FROZEN/)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'booked' WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+  })
+
+  it('cancels a paid dividend only with the stornos of its decision and its payout', async () => {
+    const c = await seedCompany()
+    const { id, stornoDecision, stornoPayout } = await booked(c, true)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'cancelled', decision_reversal_entry_id = $2 WHERE id = $1`, [id, stornoDecision])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled', decision_reversal_entry_id = $2, payout_reversal_entry_id = $3 WHERE id = $1`, [id, stornoDecision, stornoPayout])
+    const row = await getPool().query(`SELECT status, decision_entry_id IS NOT NULL AS has_decision, payout_entry_id IS NOT NULL AS has_payout FROM public.dividends WHERE id = $1`, [id])
+    expect(row.rows[0]).toEqual({ status: 'cancelled', has_decision: true, has_payout: true })
+  })
+
+  it('withdraws a ledger record without a storno, and keeps the release of a failed claim', async () => {
+    const c = await seedCompany()
+    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const res = await getPool().query<{ id: string }>(
+      `INSERT INTO public.dividends (company_id, decided_on, decided_by, origin, total_amount, record_date, record_date_basis, payment_date, payout_entry_id)
+       VALUES ($1, '2026-05-01', 'arsstamma', 'ledger', 100000, '2026-05-01', 'decision_date', '2026-05-15', $2) RETURNING id`,
+      [c.companyId, payout],
+    )
+    await getPool().query(`UPDATE public.dividends SET status = 'paid', paid_on = '2026-05-15' WHERE id = $1`, [res.rows[0]!.id])
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [res.rows[0]!.id])
+
+    const id = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET status = 'booked', source_account = '2098' WHERE id = $1`, [id])
+    await getPool().query(`UPDATE public.dividends SET status = 'decided' WHERE id = $1`, [id])
+  })
+})
+
 describe('tillskott and capital changes: frozen once booked', () => {
   it('keeps a booked tillskott as booked and never deletes it', async () => {
     const holder = await party(a, 'Frusen Tillskott')
@@ -248,7 +298,7 @@ describe('KU31', () => {
 
 describe('checks expanded by the migration', () => {
   it('accepts the capital pending operation types', async () => {
-    for (const type of ['create_dividend', 'book_dividend', 'pay_dividend', 'create_shareholder_contribution', 'create_capital_change', 'book_capital_change']) {
+    for (const type of ['create_dividend', 'book_dividend', 'pay_dividend', 'cancel_dividend', 'create_shareholder_contribution', 'create_capital_change', 'book_capital_change']) {
       const client = await getPool().connect()
       try {
         await client.query('BEGIN')

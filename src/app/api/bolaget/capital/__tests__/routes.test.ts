@@ -27,7 +27,7 @@ vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: v
 import { requireAuth } from '@/lib/auth/require-auth'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
-import { bookDividend, createDividend, dividendPayoutCandidates, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
 import { generateKu31File, loadKu31Status, saveKu31Settings } from '@/lib/bolaget/capital/ku31'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
@@ -37,6 +37,7 @@ import { POST as postBook } from '../dividends/[id]/book/route'
 import { POST as postPay } from '../dividends/[id]/pay/route'
 import { POST as postLedger } from '../dividends/ledger/route'
 import { GET as getPayouts } from '../dividends/[id]/payouts/route'
+import { POST as postCancel } from '../dividends/[id]/cancel/route'
 import { GET as getKu31, PUT as putKu31 } from '../ku31/[year]/route'
 import { GET as getKu31File } from '../ku31/[year]/file/route'
 import { POST as postContribution } from '../contributions/route'
@@ -156,6 +157,41 @@ describe('POST /api/bolaget/capital/dividends/{id}/book and /pay', () => {
     vi.mocked(payDividend).mockResolvedValueOnce({ ok: true, data: { dividend_id: DIVIDEND, status: 'paid', payout_entry_id: ENTRY, paid_on: '2026-05-15', linked: true } })
     expect((await postPay(req(`/api/bolaget/capital/dividends/${DIVIDEND}/pay`, { journal_entry_id: ENTRY }), idParams(DIVIDEND))).status).toBe(200)
     expect(vi.mocked(payDividend).mock.calls[0]![1]).toEqual({ journal_entry_id: ENTRY, dividend_id: DIVIDEND })
+  })
+})
+
+describe('POST /api/bolaget/capital/dividends/{id}/cancel', () => {
+  const url = `/api/bolaget/capital/dividends/${DIVIDEND}/cancel`
+
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await postCancel(req(url, {}), idParams(DIVIDEND))).status).toBe(401)
+    expect(cancelDividend).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a malformed id and a dividend not found', async () => {
+    expect((await postCancel(req('/api/bolaget/capital/dividends/nope/cancel', {}), idParams('nope'))).status).toBe(404)
+    vi.mocked(cancelDividend).mockResolvedValueOnce({ ok: false, code: 'DIVIDEND_NOT_FOUND' })
+    expect((await postCancel(req(url, {}), idParams(DIVIDEND))).status).toBe(404)
+  })
+
+  it('previews the stornos with dry_run and cancels with the id from the path', async () => {
+    vi.mocked(cancelDividend).mockResolvedValueOnce({ ok: true, dryRun: true, preview: { reversals: [{ journal_entry_id: ENTRY }] } })
+    const preview = await postCancel(req(`${url}?dry_run=true`, {}), idParams(DIVIDEND))
+    expect(preview.status).toBe(200)
+    expect((await preview.json()).data.reversals).toEqual([{ journal_entry_id: ENTRY }])
+    expect(vi.mocked(cancelDividend).mock.calls[0]!.slice(1)).toEqual([{ dividend_id: DIVIDEND }, { dryRun: true }])
+    vi.mocked(cancelDividend).mockResolvedValueOnce({ ok: true, data: { dividend_id: DIVIDEND, status: 'cancelled', decision_reversal_entry_id: ENTRY, payout_reversal_entry_id: null } })
+    const res = await postCancel(req(url, {}), idParams(DIVIDEND))
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({ status: 'cancelled', decision_reversal_entry_id: ENTRY })
+  })
+
+  it('maps a rättelse in the way to 409', async () => {
+    vi.mocked(cancelDividend).mockResolvedValueOnce({ ok: false, code: 'DIVIDEND_CANCEL_CORRECTED', messageSv: 'Verifikat A7 har rättats.' })
+    const res = await postCancel(req(url, {}), idParams(DIVIDEND))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('DIVIDEND_CANCEL_CORRECTED')
   })
 })
 

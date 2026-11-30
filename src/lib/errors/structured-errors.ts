@@ -13779,8 +13779,15 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   },
   DIVIDEND_STATUS_INVALID: {
     httpStatus: 409,
-    message_sv: 'Utdelningen har fel status för det här steget: ett beslut bokförs en gång och betalas ut efter att det bokförts.',
-    message_en: 'The dividend has the wrong status for this step: a decision is booked once and paid after it is booked.',
+    message_sv: 'Utdelningen har fel status för det här steget: ett beslut bokförs en gång, betalas ut efter att det bokförts och avbryts en gång.',
+    message_en: 'The dividend has the wrong status for this step: a decision is booked once, paid after it is booked and cancelled once.',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_CANCEL_CORRECTED: {
+    httpStatus: 409,
+    message_sv: 'Ett av utdelningens verifikat har rättats. Återför rättelsen under Verifikationer först, så kan utdelningen avbrytas.',
+    message_en: 'One of the dividend\'s vouchers has been corrected. Reverse the correction under Verifikationer first, then cancel the dividend.',
+    thrown_message_sv: true,
   },
   DIVIDEND_NO_HOLDERS: {
     httpStatus: 409,
@@ -13826,8 +13833,8 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
   },
   DIVIDEND_APPEND_ONLY: {
     httpStatus: 409,
-    message_sv: 'En utdelning tas aldrig bort; ett beslut som inte bokförts kan avbrytas.',
-    message_en: 'A dividend is never deleted; a decision not yet booked can be cancelled.',
+    message_sv: 'En utdelning tas aldrig bort; den avbryts, och en bokförd utdelning återförs med motverifikat.',
+    message_en: 'A dividend is never deleted; it is cancelled, and a booked one is reversed by storno.',
   },
   DIVIDEND_FROZEN: {
     httpStatus: 409,

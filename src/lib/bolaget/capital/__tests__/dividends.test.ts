@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
-vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: vi.fn() } }))
+vi.mock('@/lib/posting/port', () => ({ postingPort: { postJournalEntry: vi.fn(), reverseJournalEntry: vi.fn() } }))
 vi.mock('@/lib/bookkeeping/engine', () => ({ findFiscalPeriod: vi.fn() }))
 vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: vi.fn() }))
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
@@ -387,11 +387,89 @@ describe('listLedgerDividendPayouts', () => {
 })
 
 describe('cancelDividend', () => {
-  it('cancels a decided dividend only', async () => {
-    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'update') ? { data: null } : { data: decidedRow() }))
-    expect(await cancelDividend(ctx, DIVIDEND)).toMatchObject({ ok: true, data: { status: 'cancelled' } })
-    mock.setTable('dividends', { data: decidedRow({ status: 'paid', paid_on: '2026-05-15' }) })
-    expect(await cancelDividend(ctx, DIVIDEND)).toMatchObject({ ok: false, code: 'DIVIDEND_STATUS_INVALID' })
+  const entries = (rows: unknown[]) => mock.setTable('journal_entries', (chain) => (chain.some((c) => c.method === 'eq' && c.args[0] === 'correction_of_id') ? { data: [] } : { data: rows }))
+  const posted = (id: string, voucher_number: number, entry_date: string) => ({ id, status: 'posted', reversed_by_id: null, voucher_series: 'A', voucher_number, entry_date })
+
+  it('withdraws a decided dividend, nothing booked', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow()))
+    expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: true, data: { status: 'cancelled', decision_reversal_entry_id: null } })
+    expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'cancelled' }])
+    expect(postingPort.reverseJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('reverses a booked dividend\'s decision verifikat by storno and records it as the row is cancelled', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098' })))
+    entries([posted('je-0', 7, '2026-05-01')])
+    vi.mocked(postingPort.reverseJournalEntry).mockResolvedValue({ id: 'je-storno' } as never)
+    const outcome = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { status: 'cancelled', decision_reversal_entry_id: 'je-storno', payout_reversal_entry_id: null } })
+    expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls.map((c) => c[0].entryId)).toEqual(['je-0'])
+    expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls[0]![0]).toMatchObject({ role: 'reversal', entryId: 'je-0' })
+    expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'cancelled', decision_reversal_entry_id: 'je-storno', payout_reversal_entry_id: null }])
+    expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
+  })
+
+  it('reverses a paid dividend\'s payout and decision, and previews both without writing', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'paid', decision_entry_id: 'je-0', payout_entry_id: 'je-1', paid_on: '2026-05-15', source_account: '2098' })))
+    entries([posted('je-0', 7, '2026-05-01'), posted('je-1', 9, '2026-05-15')])
+    const preview = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })
+    expect(preview.ok && preview.dryRun && preview.preview.reversals).toEqual([
+      { role: 'payout', journal_entry_id: 'je-1', voucher: 'A9', entry_date: '2026-05-15', already_reversed: false },
+      { role: 'decision', journal_entry_id: 'je-0', voucher: 'A7', entry_date: '2026-05-01', already_reversed: false },
+    ])
+    expect(postingPort.reverseJournalEntry).not.toHaveBeenCalled()
+    expect(mock.payloads('dividends', 'update')).toEqual([])
+
+    vi.mocked(postingPort.reverseJournalEntry).mockImplementation(async ({ entryId }) => ({ id: `storno-${entryId}` }) as never)
+    const outcome = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { decision_reversal_entry_id: 'storno-je-0', payout_reversal_entry_id: 'storno-je-1' } })
+    expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls.map((c) => c[0].entryId)).toEqual(['je-1', 'je-0'])
+  })
+
+  it('resumes: a verifikat an earlier attempt reversed is taken with its storno', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'paid', decision_entry_id: 'je-0', payout_entry_id: 'je-1', paid_on: '2026-05-15', source_account: '2098' })))
+    entries([posted('je-0', 7, '2026-05-01'), { ...posted('je-1', 9, '2026-05-15'), status: 'reversed', reversed_by_id: 'je-s1' }])
+    vi.mocked(postingPort.reverseJournalEntry).mockResolvedValue({ id: 'je-s0' } as never)
+    expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: true, data: { decision_reversal_entry_id: 'je-s0', payout_reversal_entry_id: 'je-s1' } })
+    expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls.map((c) => c[0].entryId)).toEqual(['je-0'])
+  })
+
+  it('refuses when a verifikat was corrected by a rättelse, which would keep the dividend in the books', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098' })))
+    mock.setTable('journal_entries', (chain) =>
+      chain.some((c) => c.method === 'eq' && c.args[0] === 'correction_of_id')
+        ? { data: [posted('je-rattelse', 8, '2026-05-02')] }
+        : { data: [{ ...posted('je-0', 7, '2026-05-01'), status: 'reversed', reversed_by_id: 'je-s0' }] },
+    )
+    expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_CANCEL_CORRECTED' })
+    expect(mock.payloads('dividends', 'update')).toEqual([])
+  })
+
+  it('lets a locked period refuse the storno: nothing is marked', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098' })))
+    entries([posted('je-0', 7, '2026-05-01')])
+    const locked = Object.assign(new Error('Perioden är låst'), { code: 'PERIOD_LOCKED' })
+    vi.mocked(postingPort.reverseJournalEntry).mockRejectedValue(locked)
+    await expect(cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).rejects.toBe(locked)
+    expect(mock.payloads('dividends', 'update')).toEqual([])
+  })
+
+  it('refuses a booking in progress (no verifikat written yet) and a cancelled dividend', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'booked', decision_entry_id: null })))
+    expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_STATUS_INVALID' })
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'cancelled' })))
+    expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_STATUS_INVALID' })
+    mock.setTable('dividends', dividendsTable(null))
+    expect(await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_NOT_FOUND' })
+  })
+
+  it('withdraws a ledger record ("who received") without touching its verifikat', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ origin: 'ledger', status: 'paid', payout_entry_id: 'je-bank', paid_on: '2026-04-30' })))
+    const outcome = await cancelDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { status: 'cancelled' } })
+    expect(outcome.ok && !outcome.dryRun && outcome.warnings?.map((w) => w.code)).toEqual(['DIVIDEND_LEDGER_RECORD_WITHDRAWN'])
+    expect(postingPort.reverseJournalEntry).not.toHaveBeenCalled()
+    expect(mock.payloads('dividends', 'update')).toEqual([{ status: 'cancelled' }])
   })
 })
 

@@ -423,6 +423,67 @@ Example response `200`:
 
 ---
 
+### `POST /api/v1/companies/{companyId}/dividends/{id}/cancel`
+
+**Cancel a dividend: withdraw a decided one, or undo a booked or paid one by storno of its decision and payout verifikat.**
+`scope:bookkeeping:write · risk:high · idempotent · dry-run`
+
+A decided dividend is withdrawn. A booked or paid one is undone the one way the law allows (BFL 5 kap. 5 §): its payout verifikat, if any, and its decision verifikat are reversed by storno through the engine, on their own dates, and the stornos are recorded as the dividend moves to cancelled. A dividend recorded from the ledger ("who received") posted nothing of its own: its record is withdrawn and the verifikat stay. A cancelled dividend leaves KU31, the K10 underlag and the fritt eget kapital check. Dry-runnable: the preview names the verifikat to reverse.
+
+**Use when:** A dividend was recorded or booked by mistake, or the stämma decision fell away.
+**Do not use for:** Changing the amount of a dividend: cancel it and record the decision again.
+
+**Pitfalls:**
+- A locked or closed period refuses the storno; the verifikat date decides the period.
+- DIVIDEND_CANCEL_CORRECTED: a verifikat was corrected by a rättelse; reverse the rättelse first.
+- Calling again after a failure resumes: a verifikat already reversed is taken with its storno.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Response `200`:
+```ts
+{
+  data: {
+    dividend_id: string,
+    status: "decided" | "booked" | "paid" | "cancelled",
+    decision_reversal_entry_id: string | null,
+    payout_reversal_entry_id: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "dividend_id": "4d1e…",
+    "status": "cancelled",
+    "decision_reversal_entry_id": "9f0a…",
+    "payout_reversal_entry_id": null
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/dividends/{id}/pay`
 
 **Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.**

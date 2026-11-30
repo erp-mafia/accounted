@@ -13,6 +13,9 @@
  *   Fondemission, registration (12:10): D the fund (2091, 2097, 2086, 2085) / K 2081
  *   Minskning, registration (20:20):   D 2081 / K 2091 (loss cover, free fund) or 2890 (repayment)
  *
+ * A capital verifikat is undone the one way the law allows, by storno
+ * (reverseCapitalEntry, the engine's reverseEntry through the port).
+ *
  * Accounts are strings; amounts are rounded to the öre and every builder
  * answers balanced lines (capital-postings.test.ts).
  */
@@ -24,6 +27,10 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { CreateJournalEntryLineInput, JournalEntry } from '@/types'
+import { CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
+import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
+import { linkBasisColumns } from '@/lib/links/stamp'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   CONTRIBUTION_ACCOUNT,
   DIVIDEND_LIABILITY_ACCOUNT,
@@ -152,5 +159,26 @@ export async function postCapitalEntry(args: PostCapitalEntryArgs): Promise<Jour
       source_type: 'manual',
       lines: args.lines,
     },
+  })
+}
+
+/** A storno refused because the verifikat is reversed already (by a concurrent call or an earlier attempt). */
+export function isAlreadyReversed(err: unknown): boolean {
+  return err instanceof EntryAlreadyReversedError || (err instanceof CannotReverseNonPostedError && err.currentStatus === 'reversed')
+}
+
+/**
+ * Storno one capital verifikat (BFL 5 kap. 5 §) through the posting port:
+ * the engine's reverseEntry, on the original's date in its own period. A
+ * locked or closed period refuses it with the engine's own error.
+ */
+export async function reverseCapitalEntry(args: { supabase: SupabaseClient; companyId: string; userId: string; entryId: string }): Promise<JournalEntry> {
+  return postingPort.reverseJournalEntry({
+    supabase: args.supabase,
+    companyId: args.companyId,
+    userId: args.userId,
+    entryId: args.entryId,
+    event: () => voucherStornoBusinessEvent({ entryId: args.entryId, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns('user_created') }),
+    role: 'reversal',
   })
 }

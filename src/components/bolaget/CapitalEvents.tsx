@@ -11,7 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
@@ -106,6 +106,8 @@ export function CapitalEvents() {
   const [changeBook, setChangeBook] = useState<{ change: PageData['capital_changes'][number]; form: FormState } | null>(null)
   const [ledger, setLedger] = useState<{ payouts: LedgerPayout[]; form: FormState; rows: FormState[] } | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  // Cancelling a booked or paid dividend: the stornos it posts, previewed before it is confirmed.
+  const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }>; warnings: string[] } | null>(null)
 
   const fail = useCallback(
     (title: string, body: unknown) => toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' }),
@@ -234,6 +236,26 @@ export function CapitalEvents() {
   async function cancelDividend(dividendId: string) {
     const result = await post(`/api/bolaget/capital/dividends/${dividendId}/cancel`, {}, false, t('cancel_failed'))
     if (result.ok) done(t('cancel_saved'))
+  }
+
+  /** A booked or paid dividend is undone by storno: say which verifikat get one before it posts (convention 10). */
+  async function openCancel(d: PageData['dividends'][number]) {
+    const result = await post(`/api/bolaget/capital/dividends/${d.dividend_id}/cancel`, {}, true, t('cancel_failed'))
+    if (!result.ok) return
+    const data = result.data ?? {}
+    setCancelling({
+      dividend: d,
+      reversals: (data.reversals as Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> | undefined) ?? [],
+      warnings: (data.warnings as string[] | undefined) ?? [],
+    })
+  }
+
+  async function confirmCancel() {
+    if (!cancelling) return
+    const result = await post(`/api/bolaget/capital/dividends/${cancelling.dividend.dividend_id}/cancel`, {}, false, t('cancel_failed'))
+    if (!result.ok) return
+    setCancelling(null)
+    done(t('cancel_saved'), result.warnings)
   }
 
   // ── KU31 ───────────────────────────────────────────────────────────
@@ -614,10 +636,17 @@ export function CapitalEvents() {
                         </Button>
                       </span>
                     )}
-                    {canWrite && d.status === 'booked' && (
-                      <Button variant="row" onClick={() => void openPay(d)}>
-                        {t('pay_action')}
-                      </Button>
+                    {canWrite && (d.status === 'booked' || d.status === 'paid') && (
+                      <span className="flex justify-end">
+                        {d.status === 'booked' && (
+                          <Button variant="row" onClick={() => void openPay(d)}>
+                            {t('pay_action')}
+                          </Button>
+                        )}
+                        <Button variant="row" onClick={() => void openCancel(d)}>
+                          {t('cancel_action')}
+                        </Button>
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -962,6 +991,40 @@ export function CapitalEvents() {
             </div>
           )}
           {confirmFooter(() => setAction(null), (d) => void submitAction(d), action?.kind === 'pay' ? (linking ? t('pay_link_confirm') : t('pay_confirm')) : t('book_confirm'))}
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel a booked or paid dividend: the stornos it posts. */}
+      <Dialog open={Boolean(cancelling)} onOpenChange={(open) => (open ? null : setCancelling(null))}>
+        <DialogContent size="confirm">
+          <DialogHeader>
+            <DialogTitle>{t('cancel_title')}</DialogTitle>
+          </DialogHeader>
+          {cancelling && (
+            <div className="space-y-3 text-[13px]">
+              {cancelling.reversals.length > 0 ? (
+                <ul className="space-y-1">
+                  {cancelling.reversals.map((r) => (
+                    <li key={`${r.role}-${r.voucher}`} className="tabular-nums">
+                      {t(r.role === 'payout' ? 'cancel_reverses_payout' : 'cancel_reverses_decision', { voucher: r.voucher, date: formatDate(r.entry_date) })}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{t('cancel_ledger_record')}</p>
+              )}
+              <p className="text-muted-foreground">{t('cancel_leaves_ku31')}</p>
+            </div>
+          )}
+          <DialogFooter>
+            <DialogConsequence>{t('cancel_consequence')}</DialogConsequence>
+            <Button variant="ghost" onClick={() => setCancelling(null)} disabled={busy}>
+              {tCommon('close')}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmCancel()} loading={busy}>
+              {t('cancel_confirm')}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

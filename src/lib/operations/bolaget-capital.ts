@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
-import { bookDividend, createDividend, payDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, cancelDividend, createDividend, payDividend } from '@/lib/bolaget/capital/dividends'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
 import { loadKu31Status } from '@/lib/bolaget/capital/ku31'
@@ -381,6 +381,45 @@ export const dividendsPay = defineOperation({
   run: (ctx, input, { dryRun }) => gated(ctx, () => payDividend(ctx, input, { dryRun })),
 })
 
+export const dividendsCancel = defineOperation({
+  id: 'dividends.cancel',
+  kind: 'write',
+  scope: 'bookkeeping:write',
+  risk: 'high',
+  reversible: false,
+  docs: {
+    summary: 'Cancel a dividend: withdraw a decided one, or undo a booked or paid one by storno of its decision and payout verifikat.',
+    description:
+      'A decided dividend is withdrawn. A booked or paid one is undone the one way the law allows (BFL 5 kap. 5 §): its payout verifikat, if any, and its decision verifikat are reversed by storno through the engine, on their own dates, and the stornos are recorded as the dividend moves to cancelled. A dividend recorded from the ledger ("who received") posted nothing of its own: its record is withdrawn and the verifikat stay. A cancelled dividend leaves KU31, the K10 underlag and the fritt eget kapital check. Dry-runnable: the preview names the verifikat to reverse.',
+    useWhen: 'A dividend was recorded or booked by mistake, or the stämma decision fell away.',
+    doNotUseFor: 'Changing the amount of a dividend: cancel it and record the decision again.',
+    pitfalls: [
+      'A locked or closed period refuses the storno; the verifikat date decides the period.',
+      'DIVIDEND_CANCEL_CORRECTED: a verifikat was corrected by a rättelse; reverse the rättelse first.',
+      'Calling again after a failure resumes: a verifikat already reversed is taken with its storno.',
+    ],
+    example: { request: { dividend_id: '4d1e…' }, response: { data: { dividend_id: '4d1e…', status: 'cancelled', decision_reversal_entry_id: '9f0a…', payout_reversal_entry_id: null }, meta: META } },
+  },
+  input: z.object({ dividend_id: UUID }).strict(),
+  output: z.object({
+    dividend_id: z.string(),
+    status: z.enum(['decided', 'booked', 'paid', 'cancelled']),
+    decision_reversal_entry_id: z.string().nullable(),
+    payout_reversal_entry_id: z.string().nullable(),
+  }),
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_CANCEL_CORRECTED', 'DIVIDEND_PAYOUT_ENTRY_INVALID'],
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/cancel', pathParams: { id: 'dividend_id' } },
+  mcp: {
+    name: 'gnubok_cancel_dividend',
+    title: 'Cancel Dividend',
+    description: 'Stage the cancellation of a dividend: a decided one is withdrawn; a booked or paid one is reversed by storno of its decision and payout verifikat and leaves KU31 and K10.',
+    visibility: 'search',
+    keywords: ['avbryt utdelning', 'makulera utdelning', 'återför utdelning', 'storno utdelning', 'felaktig utdelning'],
+    stage: { pendingType: 'cancel_dividend', title: () => 'Avbryt utdelning' },
+  },
+  run: (ctx, input, { dryRun }) => gated(ctx, () => cancelDividend(ctx, input, { dryRun })),
+})
+
 export const shareholderContributionsCreate = defineOperation({
   id: 'shareholder-contributions.create',
   kind: 'write',
@@ -564,6 +603,7 @@ export const BOLAGET_CAPITAL_OPERATIONS = [
   dividendsCreate,
   dividendsBook,
   dividendsPay,
+  dividendsCancel,
   shareholderContributionsCreate,
   capitalChangesCreate,
   capitalChangesBook,
