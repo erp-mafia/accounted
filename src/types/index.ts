@@ -286,6 +286,10 @@ export interface UserUiState {
   // person pinned, in the order they were added. Per person, not per company:
   // the sidebar draws only the ones the open company's menu shows.
   nav_favorites?: string[]
+  // The area sidebar hidden by this person (components/dashboard/
+  // use-nav-side-hidden), so the page takes the panel's whole width; the
+  // rail stays. Per person, for every company and device.
+  nav_side_hidden?: boolean
   // Row density of the verifikat list (components/bookkeeping/
   // JournalEntryList). Per person, for every company and device: a sign-out
   // empties the browser's storage, so it is kept here.
@@ -1200,6 +1204,12 @@ export interface Transaction {
   billing_country?: string | null
   card_country?: string | null
 
+  // A row of a sale Stripe made as the seller to the end customer (Stripe
+  // Managed Payments, migration 20261129163917): the sale, Stripe's fee, the
+  // tax Stripe withheld and pays on itself, and a refund of the sale. False
+  // on every other row. How such a row is booked is not decided by Accounted.
+  stripe_managed_payments?: boolean
+
   // Notes
   notes: string | null
 
@@ -1835,7 +1845,7 @@ export interface Invoice {
   total: number
   total_sek: number | null
 
-  /** Per-invoice öresavrundning override (display-only). null = inherit company_settings.ore_rounding. */
+  /** Per-invoice öresavrundning override: the printed Att betala and the issue verifikat's 1510 and 3740. null = inherit company_settings.ore_rounding. */
   ore_rounding: boolean | null
 
   // VAT
@@ -2799,6 +2809,9 @@ export interface CategorizationTemplate {
   // A person set the rule to ask for a review on every booking (migration
   // 20261030131517): the row's one click and the Inkorg's open the review.
   always_review?: boolean
+  // How many times what the rule books has changed, from 1 (migration
+  // 20261128110000, raised by a trigger only). Absent before it ran.
+  version?: number
   created_at: string
   updated_at: string
 }
@@ -4743,6 +4756,12 @@ export interface RawTransaction {
    */
   billing_country?: string | null
   card_country?: string | null
+  /**
+   * A row of a sale Stripe made as the seller to the end customer (Stripe
+   * Managed Payments), as the sale's PaymentIntent states it. Only the
+   * Stripe feed sets it.
+   */
+  stripe_managed_payments?: boolean
   /** The amount in the currency the payment was made in, when that differs from the account currency. */
   instructed_amount?: number | null
   /** The currency of instructed_amount. */

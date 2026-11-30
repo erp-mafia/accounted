@@ -237,6 +237,7 @@ export const V1_HANDLE_COVERAGE: Readonly<Record<string, HandleDeclaration>> = O
   'reconciliation.accounts.signoff.reopen': RSO,
   'voucher-gap-explanations.create': { type: 'voucher_gap_explanation' },
   'portfolio.overview': { type: 'team', at: 'team' },
+  'byra-tasks.week': { type: 'team', at: 'team' },
 })
 
 export function handleDeclarationFor(operation: string): HandleDeclaration | undefined {

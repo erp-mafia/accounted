@@ -719,6 +719,35 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
         'Fix the invoice if it is wrong, reverse the carry with reversal_date equal to its entry_date, then stage the kontantmetod cut-off again.',
     },
   },
+  // A verifikat a register names is corrected through the register's own
+  // flow while that flow can (lib/core/bookkeeping/own-correction-flow.ts).
+  OPENING_BALANCE_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet är årets ingående balans och rättas med Korrigera ingående balanser på verifikatet.',
+    message_en: "This voucher is the year's opening balance and is corrected with Correct opening balances on the voucher.",
+    remediation: {
+      description: 'details.fiscalPeriodId is the year. Correct its opening balance with gnubok_correct_opening_balances. Nothing was written.',
+      tool: 'gnubok_correct_opening_balances',
+    },
+  },
+  SALARY_RUN_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet hör till en bokförd lönekörning och rättas med Korrigera lönekörning på lönekörningen.',
+    message_en: 'This voucher belongs to a booked payroll run and is corrected with Correct payroll run on the run.',
+    remediation: {
+      description: 'details.salaryRunId is the run. Correct it with gnubok_correct_salary_run, which reverses its vouchers together. Nothing was written.',
+      tool: 'gnubok_correct_salary_run',
+    },
+  },
+  DEPRECIATION_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet är en avskrivning från anläggningsregistret. Återför det, rätta tillgången om den är fel och bokför avskrivningen igen under Bokslut.',
+    message_en: 'This voucher is a depreciation from the fixed asset register. Reverse it, correct the asset if it is wrong, and book the depreciation again under Year-end.',
+    remediation: {
+      description: 'details.assetId is the asset. Reverse the voucher (gnubok_reverse_journal_entry), which frees the year in the register, then gnubok_post_annual_depreciation. Nothing was written.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
   KONTANTMETOD_CARRY_CANCEL_REFUSED: {
     httpStatus: 409,
     message_sv:
@@ -2708,7 +2737,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kopplingen bokför ingenting, och för de här två dokumenten skulle en vanlig kreditering ha bokfört ett verifikat. Bokför krediteringen i bokföringen först.',
     message_en: 'The link books nothing, and for these two documents an ordinary credit would have booked a verifikat. Make the entries in the bookkeeping first.',
     remediation: {
-      description: 'details.reason: accrual_method (faktureringsmetoden: a credit always reverses the invoice in the ledger), original_paid_or_booked (the invoice has a verifikat or a payment), credit_note_booked (the credit note has a verifikat), rot_rut (part of the claim is on Skatteverket) or customer_loss_decision (the invoice has a kundförlust decision whose reserve is released by a verifikat). Nothing is booked for you here.',
+      description: 'details.reason: accrual_method (faktureringsmetoden: a credit always reverses the invoice in the ledger), original_paid_or_booked (the invoice has a verifikat or a payment), credit_note_booked (the credit note has a verifikat), rot_rut (part of the claim is on Skatteverket) or customer_loss_decision (the invoice has a kundförlust decision whose reserve is released by a verifikat). Nothing is booked for you here. original_paid_or_booked under kontantmetoden: when a posted verifikat already refunded the credit and took the sale back, send it as journal_entry_id.',
+    },
+  },
+  INVOICE_CREDIT_LINK_VOUCHER_UNSUITABLE: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet kan inte vara kreditfakturans: det måste vara bokfört i samma räkenskapsår som kreditfakturan, inte höra till något annat dokument, betala tillbaka hela krediten från ett 19-konto och bara ta tillbaka försäljningen. Det gäller bara kontantmetoden och en betald faktura.',
+    message_en: 'The verifikat cannot be this credit note\'s: it must be posted in the credit note\'s räkenskapsår, belong to no other document, pay the whole credit back from a 19xx account and do nothing but take the sale back. Only under kontantmetoden, for a paid invoice.',
+    remediation: {
+      description: 'details.reason: not_found, not_posted (cancelled, reversed, a storno or an ingående balans), future_date, other_fiscal_year (the credit note is dated in another räkenskapsår), accrual_method (only kontantmetoden books a credit at its refund), original_not_paid (nothing was paid: link without journal_entry_id), foreign_currency, in_use (another document\'s payment or verifikat), not_a_refund (what left 19xx is not the whole credit, or it touches 151x) or no_sale_reversal (it does more than take back the sale). Nothing was written.',
     },
   },
   INVOICE_CREDIT_LINK_AMOUNT_MISMATCH: {
@@ -3222,9 +3259,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_NOTE_NOT_ISSUABLE: {
     httpStatus: 400,
     message_sv:
-      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Ta bort utkastet och kreditera originalfakturan.',
+      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Finns krediten inte i bokföringen än: ta bort utkastet och kreditera originalfakturan. Finns den redan där krediteras originalet inte igen, för då bokförs krediten två gånger.',
     message_en:
-      'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. Delete the draft and credit the original invoice.',
+      'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. If the credit is not in the books yet, delete the draft and credit the original invoice. If it already is, do not credit the original again: that books the credit twice.',
+    remediation: {
+      description:
+        'Delete and credit only for a credit that is not in the books yet; a credit already in the books is never credited again (that books a second reversal). Under kontantmetoden it is linked instead: POST /invoices/{id}/link-credit-note (gnubok_link_credit_note_to_invoice), with journal_entry_id when a posted verifikat already refunded the credit of a paid invoice. Under faktureringsmetoden the link refuses it (accrual_method) and there is no other door: leave the draft and ask the user to contact support.',
+    },
   },
   INVOICE_SEND_CREDIT_NOTE_DRAFT: {
     httpStatus: 409,
@@ -6926,6 +6967,17 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikationen kommer inte från en SIE-import och kan inte matchas mot filnamn.',
     message_en: 'The journal entry did not come from a SIE import and cannot be matched by filename.',
   },
+  // The file's bytes are already underlag on another verifikat
+  // (underlagHeldElsewhere, lib/documents/underlag-import.ts). The route names
+  // both verifikat (underlagHeldElsewhereMessages); this is its unnamed text.
+  UNDERLAG_ALREADY_ELSEWHERE: {
+    httpStatus: 409,
+    message_sv:
+      'Filen är redan underlag på en annan verifikation och kopplas därför inte till den här verifikationen. Hör filen till båda, öppna verifikationen och lägg till filen med Lägg till underlag.',
+    message_en:
+      'The file is already underlag on another verifikat, so it was not attached to this verifikat. If it belongs to both, open the verifikat and add the file with Add document.',
+    thrown_message_sv: true,
+  },
   // Documents, transaction underlag and the invoice inbox as operations
   // (lib/operations/documents.ts, lib/operations/inbox-items.ts).
   DOC_DELETE_LINKED: {
@@ -8038,6 +8090,13 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_en:
       'The supplier invoice is part of a payment batch and cannot be deleted: the batch rows document the payment instruction, even if the batch was cancelled.',
   },
+  SI_DELETE_HAS_MATCH_HISTORY: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan kan inte tas bort: bankmatchningen har föreslagit eller kopplat en banktransaktion till den, och den historiken sparas och kan inte ändras. Hör av dig till supporten om fakturan är en dubblett eller felregistrerad.',
+    message_en:
+      'The supplier invoice cannot be deleted: bank matching has suggested or linked a bank transaction for it, and that history is kept and cannot be changed. Contact support if the invoice is a duplicate or was registered by mistake.',
+  },
   // ── API parity wave 4: supplier-invoice actions, inbox matches, Skatteverket helpers ──
   SI_DELETE_CREDIT_NOTE: {
     httpStatus: 400,
@@ -8126,6 +8185,67 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
         'Call uncredit again with the original invoice id in details.credited_invoice_id. Not when details.credit_note_status is reversed: that credit is already undone, and uncredit on the original would undo a newer credit instead. When credited_invoice_id is null, ask the person what to do: uncredit finds a credit note only through that link, so calling it on an original picked by hand would restore that invoice and leave this credit note in place. An original that is not credited answers changed=false: nothing is left to undo.',
       tool: 'gnubok_uncredit_supplier_invoice',
     },
+  },
+  // Byt leverantör (lib/supplier-invoices/change-supplier.ts): an invoice
+  // registered on the wrong supplier moves to the right one while nothing has
+  // been decided on it. Each refusal names what has, and the way that is left.
+  SI_CHANGE_SUPPLIER_CREDIT_NOTE: {
+    httpStatus: 409,
+    message_sv: 'En kreditfaktura byter inte leverantör: den följer fakturan den krediterar.',
+    message_en: 'A credit note does not change supplier: it follows the invoice it credits.',
+  },
+  SI_CHANGE_SUPPLIER_NOT_UNPAID: {
+    httpStatus: 409,
+    message_sv: 'Bara en obetald faktura kan byta leverantör. En betald, delbetald eller krediterad faktura rättas med kreditfaktura.',
+    message_en:
+      'Only an unpaid supplier invoice can change supplier. A paid, part-paid or credited one is corrected with a credit note (details.reason payments: a payment is recorded on it).',
+  },
+  SI_CHANGE_SUPPLIER_ATTESTED: {
+    httpStatus: 409,
+    message_sv: `Fakturan är attesterad, och attesten gällde den leverantören. Kreditera fakturan och registrera underlaget igen på rätt leverantör.`,
+    message_en: `The invoice is attested, and the attest was given for that supplier (details.reason approval_in_round: an approval of the current round, the attest mark not yet set). Credit the invoice and register its underlag again on the right supplier.`,
+    remediation: {
+      description: 'An attest is never moved to another payee. Credit the invoice (gnubok_credit_supplier_invoice), then register its inbox item again on the right supplier.',
+      tool: 'gnubok_credit_supplier_invoice',
+    },
+  },
+  SI_CHANGE_SUPPLIER_PAYMENT_UNDER_WAY: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är på väg att betalas till den nuvarande leverantören (betalfil, bankbetalning eller inlagd i banken). Ta tillbaka betalningen först.',
+    message_en:
+      'A payment of the invoice to its current supplier is under way (details.reason: payment_file, bank_payment or the "inlagd i banken" mark). Withdraw that payment first.',
+  },
+  SI_CHANGE_SUPPLIER_OTHER_KIND: {
+    httpStatus: 409,
+    message_sv: `Den nya leverantören är av ett annat slag (svensk, EU eller utanför EU), och då bokförs momsen på ett annat sätt. Kreditera fakturan och registrera underlaget igen på rätt leverantör.`,
+    message_en: `The new supplier is of another kind (details.from_kind, details.to_kind): the moms is booked another way, which changes the verifikat's lines. Credit the invoice and register its underlag again on the right supplier.`,
+  },
+  SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER: {
+    httpStatus: 409,
+    message_sv: 'Den nya leverantören har redan en faktura med samma nummer.',
+    message_en: 'The new supplier already holds a live invoice with this number (details.existing).',
+  },
+  SI_CHANGE_SUPPLIER_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: `Verifikationen ligger i en stängd eller låst period, och där rättas den bara med en ny verifikation. Kreditera fakturan och registrera underlaget igen på rätt leverantör.`,
+    message_en: `The registration verifikat lies in a closed or locked period, or behind the lock date: its text can no longer be corrected inside it. Credit the invoice and register its underlag again on the right supplier.`,
+    remediation: {
+      description: 'Past a lock only a new verifikat corrects the books: credit the invoice (gnubok_credit_supplier_invoice), then register its inbox item again on the right supplier.',
+      tool: 'gnubok_credit_supplier_invoice',
+    },
+  },
+  SI_CHANGE_SUPPLIER_CONFLICT: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades medan leverantören byttes. Ladda om fakturan och försök igen.',
+    message_en: 'The invoice changed while the supplier was being changed (a payment, an attest or a booking landed). Read it again and retry.',
+  },
+  // The change was refused after the invoice moved, and moving it back failed.
+  SI_CHANGE_SUPPLIER_PARTIAL: {
+    httpStatus: 500,
+    message_sv:
+      'Fakturan flyttades till en annan leverantör, men bytet kunde varken slutföras eller ångras. Ladda om fakturan och kontakta supporten innan du ändrar något mer på den.',
+    message_en:
+      'The invoice moved to another supplier, but the change could neither be finished nor undone (details: supplier_id where it stands now, previous_supplier_id, refused what stopped the change, journal_entry_id when it is booked). Do not retry, a retry changes nothing. Reload the invoice and resolve what details.refused names, or hand over to the user, before any other change to it.',
   },
   // The credit released the invoice's underlag and it was registered again
   // (lib/supplier-invoices/released-underlag.ts): undone, the credit would

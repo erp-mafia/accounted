@@ -1835,7 +1835,8 @@ describe('POST /api/supplier-invoices: unified registration guards', () => {
     expect(status).toBe(500)
     expect(responseBody.error.code).toBe('SI_CREATE_FAILED')
     expect(findCalls('journal_entries', 'eq')).toContainEqual(['source_type', 'supplier_invoice_registered'])
-    expect(findCall('supplier_invoice_items', 'delete')).toBeDefined()
+    // One statement: the rows go with the invoice (ON DELETE CASCADE).
+    expect(findCall('supplier_invoice_items', 'delete')).toBeUndefined()
     expect(findCall('supplier_invoices', 'delete')).toBeDefined()
     expect(mockReverseEntry).not.toHaveBeenCalled()
   })

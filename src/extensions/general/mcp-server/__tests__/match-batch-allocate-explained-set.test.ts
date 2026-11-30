@@ -30,6 +30,10 @@ vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({
   planSaleBeforeSettlementById: vi.fn(async () => ({ ok: true, required: false })),
   planSalesBeforeBatchSettlement: vi.fn(async () => ({ ok: true, plans: [] })),
 }))
+// The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts, tested
+// there) reads the filing record at staging: stubbed, so the queued reads stay
+// the tool's own.
+vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const { mockDetectSet } = vi.hoisted(() => ({ mockDetectSet: vi.fn() }))
