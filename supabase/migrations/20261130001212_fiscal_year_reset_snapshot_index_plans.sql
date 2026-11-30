@@ -162,7 +162,7 @@ BEGIN
   -- execution agree (mirrors the delete_last_voucher reference check,
   -- 20260528120600). One EXISTS per reference column, so each is an
   -- equality on the year's entry id and never a join filter that compares
-  -- every other-year entry with every entry of the year (20261128150000).
+  -- every other-year entry with every entry of the year (20261130001212).
   SELECT count(*) INTO v_xref
     FROM public.journal_entries outside
    WHERE outside.company_id = p_company_id
@@ -268,7 +268,7 @@ BEGIN
      AND fiscal_period_id = p_period_id;
 
   -- A UNION of the two links, each through its own index; an OR of the two
-  -- subqueries read every attachment of every company (20261128150000).
+  -- subqueries read every attachment of every company (20261130001212).
   SELECT count(*) INTO v_docs
     FROM (
       SELECT da.id
