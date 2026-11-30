@@ -331,7 +331,7 @@ interface AutogiroInvoiceRow {
 }
 
 /** Issued statuses that still ask for money. */
-const LIVE_DEBIT_STATUSES: DebitStatus[] = ['sent', 'debited']
+export const LIVE_DEBIT_STATUSES: DebitStatus[] = ['sent', 'debited']
 
 /** Ids per `.in()` lookup. */
 const ID_CHUNK = 100

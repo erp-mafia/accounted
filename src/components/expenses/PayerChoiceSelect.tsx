@@ -7,7 +7,7 @@ import { PAYER_ORDER, type PayerChoice } from '@/lib/expenses/payer'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import type { AccountingMethod } from '@/types'
 
-export type { ExpensePayer, PayerChoice } from '@/lib/expenses/payer'
+export type { PayerChoice } from '@/lib/expenses/payer'
 
 /**
  * The "Vem betalade?" control, shared by the Underlag pane and the

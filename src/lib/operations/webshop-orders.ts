@@ -33,6 +33,7 @@ const BOOKING_STATUSES = [
   'marked_booked',
   'voided',
   'invoiced',
+  'hidden',
   'in_transactions',
   'cancelled',
   'unpaid',
@@ -174,19 +175,20 @@ export const webshopOrdersList = defineOperation({
   docs: {
     summary: 'The order and refund rows synced from the company\'s webshops, newest first.',
     description:
-      'Lists the rows the Shopify, WooCommerce and Zettle syncs store: one per paid order and one per refund (a negative row under its order), with amounts, the VAT split per rate, the country, the payment method and where each row stands (booking_status: to_book, booked, marked_booked, voided, invoiced, in_transactions, cancelled, unpaid). Filter by booked or unbooked, platform, row type, order date and country. Paginated with limit and offset; total is the full count. Read-only.',
+      'Lists the rows the Shopify, WooCommerce and Zettle syncs store: one per paid order and one per refund (a negative row under its order), with amounts, the VAT split per rate, the country, the payment method and where each row stands (booking_status: to_book, booked, marked_booked, voided, invoiced, hidden, in_transactions, cancelled, unpaid). Filter by booked or unbooked, platform, row type, order date and country. Paginated with limit and offset; total is the full count. Read-only.',
     useWhen: 'To find the orders to book, or to see which orders a period holds per country.',
     doNotUseFor: 'One order with its line items and suggested booking (GET /webshop-orders/{orderId}).',
     pitfalls: [
       COUNTRY_PITFALL,
       'booked=unbooked also returns unpaid, invoiced and cancelled rows. A to_book row can be booked. A cancelled row (the store cancelled the order, platform_status cancelled) with refunded_total 0 is left out of the day booking and books only one at a time, when the customer paid and kept no refund; otherwise a person voids it on the Orders page.',
       'voided: marked makulerad on the Orders page after the store cancelled the order. Nothing is booked, and booked=booked leaves it out.',
+      'hidden: a person hid the open row on the Orders page (Dölj, for a test order or one that is never booked). Nothing is booked or marked; booked=unbooked and the day booking leave it out, and booking it is refused (WEBSHOP_ORDER_HIDDEN) until a person shows it again there.',
       'An order whose verifikat a storno reversed (no rättelse in its place) reads as never booked (booking_status to_book, or cancelled when the store cancelled it) and unbooked while journal_entry_id still names the reversed verifikat; booking it again moves journal_entry_id to the new verifikat, which lands in the reversed one\'s series and fiscal year.',
     ],
     example: { request: { booked: 'unbooked', country: 'DK' }, response: { data: { orders: [EXAMPLE_ORDER], total: 1 }, meta: META } },
   },
   input: z.object({
-    booked: z.enum(['booked', 'unbooked']).optional().describe('booked: booked here or marked as booked outside; unbooked: neither booked nor marked. A voided row is in neither.'),
+    booked: z.enum(['booked', 'unbooked']).optional().describe('booked: booked here or marked as booked outside; unbooked: neither booked nor marked, and not hidden. A voided or hidden row is in neither.'),
     platform: z.enum(['woocommerce', 'shopify', 'zettle', 'kustom']).optional(),
     row_type: z.enum(['order', 'refund']).optional(),
     from: isoDateSchema.optional().describe('First order date, inclusive.'),
@@ -342,7 +344,7 @@ export const webshopOrdersBook = defineOperation({
   docs: {
     summary: 'Book one webshop order or refund with your own lines, linked to the order with its orderunderlag.',
     description:
-      'Posts one verifikat for the order row through the bookkeeping engine (source_type webshop_order, linked to the order) with the lines you send, exactly as the Orders page books it: the order stops showing as unbooked, and the orderunderlag (line items, VAT, country, payment method) is archived on the verifikat. entry_date defaults to the paid date (else the order date), fiscal_period_id to the open period covering it, description to the Orders page\'s. With transaction_id, the bank row that paid the order is linked to the verifikat once it is posted, in the same call. Refused when the order is booked, invoiced, marked as booked, unpaid or already in the transactions feed. Dry-runnable.',
+      'Posts one verifikat for the order row through the bookkeeping engine (source_type webshop_order, linked to the order) with the lines you send, exactly as the Orders page books it: the order stops showing as unbooked, and the orderunderlag (line items, VAT, country, payment method) is archived on the verifikat. entry_date defaults to the paid date (else the order date), fiscal_period_id to the open period covering it, description to the Orders page\'s. With transaction_id, the bank row that paid the order is linked to the verifikat once it is posted, in the same call. Refused when the order is booked, invoiced, marked as booked, hidden, unpaid or already in the transactions feed. Dry-runnable.',
     useWhen: 'An order has booking_status to_book and you know its accounts, e.g. OSS or VOEC accounts picked from its country and VAT rate.',
     doNotUseFor: 'Orders that should become a customer invoice, booking a payout from the payment provider (book that against the clearing account from the bank row), or correcting a booked order (storno).',
     pitfalls: [
@@ -412,6 +414,7 @@ export const webshopOrdersBook = defineOperation({
     'WEBSHOP_ORDER_ALREADY_INVOICED',
     'WEBSHOP_ORDER_MANUALLY_BOOKED',
     'WEBSHOP_ORDER_VOIDED',
+    'WEBSHOP_ORDER_HIDDEN',
     'WEBSHOP_ORDER_REFUND_PARENT_INVOICED',
     'WEBSHOP_ORDER_REFUND_PARENT_VOIDED',
     'WEBSHOP_ORDER_NOT_PAID',

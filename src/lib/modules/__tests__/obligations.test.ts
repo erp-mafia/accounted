@@ -177,6 +177,20 @@ describe('probePackageObligations', () => {
     ])
   })
 
+  it('counts an unbooked webshop order as open work, but not one a person hid', async () => {
+    // The table answers like Postgres would: the one unbooked order is hidden.
+    const orders = (hidden: boolean): TableMockResolver => (chain) => {
+      const shownOnly = chain.some((c) => c.method === 'is' && c.args[0] === 'hidden_at' && c.args[1] === null)
+      return { data: hidden && shownOnly ? [] : [{ id: 'o1' }] }
+    }
+    const shown = supabaseWith({ webshop_orders: orders(false) })
+    expect(await probePackageObligations(shown.supabase, COMPANY_ID, 'pos-and-webshop', { today: TODAY })).toEqual([
+      'unbooked_webshop_orders',
+    ])
+    const hidden = supabaseWith({ webshop_orders: orders(true) })
+    expect(await probePackageObligations(hidden.supabase, COMPANY_ID, 'pos-and-webshop', { today: TODAY })).toEqual([])
+  })
+
   it('keeps Kundfakturor open while a ROT/RUT begäran awaits its payout, not once it is settled, rejected or cancelled', async () => {
     // The table answers like Postgres would: only the rows the probe's own filters keep.
     const requests = (rows: Array<{ id: string; status: string; settlement_journal_entry_id: string | null }>): TableMockResolver =>

@@ -485,3 +485,63 @@ describe('bulk booking dry run (what staging runs)', () => {
     }
   })
 })
+
+describe('bulk booking from a booking template', () => {
+  const TPL = '44444444-4444-4444-8444-444444444444'
+  const templateRow = (lines: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({
+    id: TPL,
+    name: 'Bankavgift',
+    lines,
+    is_active: true,
+    is_system: false,
+    company_id: 'company-1',
+    team_id: null,
+    ...extra,
+  })
+  const labelled: Array<Record<string, unknown>> = [
+    { account: '6570', label: 'Bankavgift', side: 'debit', type: 'business', ratio: 1 },
+    { account: '1930', label: 'Bank', side: 'credit', type: 'settlement', ratio: 1 },
+  ]
+  const body: Partial<BulkBookInput> = { template_id: TPL, mode: 'sum_per_account', entry_description: 'Bankavgift' }
+  // The chart check that stops the dry run once the lines are computed.
+  const chartWithInactive6570 = {
+    data: [
+      { account_number: '1930', is_active: true },
+      { account_number: '6570', is_active: false },
+    ],
+    error: null,
+  }
+
+  it('refuses a per-line template: it has no shares to split the rows by', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [transferOut], error: null })
+    enqueue({ data: [], error: null }) // posted verifikat booked from the row: none
+    enqueue({ data: templateRow(labelled, { amount_mode: 'per_line' }), error: null })
+
+    expect(await run(supabase, body)).toEqual({ ok: false, code: 'BULK_BOOK_TEMPLATE_PER_LINE' })
+  })
+
+  it('reads no account names when every line has its own text', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [transferOut], error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: templateRow(labelled, { amount_mode: 'ratio' }), error: null })
+    enqueue(chartWithInactive6570)
+
+    expect(await run(supabase, body)).toMatchObject({ ok: false, code: 'BULK_BOOK_INVALID_ACCOUNT' })
+    expect(findCalls('chart_of_accounts', 'select')).toEqual([['account_number, is_active']])
+  })
+
+  it('reads the chart names of the lines saved without text, and only those', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [transferOut], error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: templateRow([{ ...labelled[0], label: '' }, labelled[1]]), error: null })
+    enqueue({ data: [{ account_number: '6570', account_name: 'Bankkostnader' }], error: null }) // names
+    enqueue(chartWithInactive6570)
+
+    expect(await run(supabase, body)).toMatchObject({ ok: false, code: 'BULK_BOOK_INVALID_ACCOUNT' })
+    expect(findCalls('chart_of_accounts', 'select')).toEqual([['account_number, account_name'], ['account_number, is_active']])
+    expect(findCalls('chart_of_accounts', 'in')[0]).toEqual(['account_number', ['6570']])
+  })
+})

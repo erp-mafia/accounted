@@ -301,7 +301,7 @@ export async function switchStatesForCompanies(
 }
 
 // The deep link lives in ./switch-link (dependency-free, read in the browser too).
-export { BANK_FILE_IMPORT_PATH, SWITCH_DEEP_LINK_PARAM, switchDeepLink, switchLinkFor } from './switch-link'
+export { BANK_FILE_IMPORT_PATH, switchDeepLink, switchLinkFor } from './switch-link'
 
 // ---------------------------------------------------------------------------
 // The counter: bank_switch_progress() totals across companies (service role)

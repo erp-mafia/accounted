@@ -1,5 +1,4 @@
-import { Invoice, Deadline } from '@/types'
-import { isInvoiceOverdue as isCustomerInvoiceOverdue } from '@/lib/invoices/overdue'
+import { Deadline } from '@/types'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { isOpenDeadline } from '@/lib/deadlines/open'
 
@@ -20,13 +19,6 @@ export function formatDateISO(date: Date): string {
 // Get start of day
 export function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate())
-}
-
-// Check if invoice is overdue
-// The one overdue rule (lib/invoices/overdue.ts): an owed invoice past its
-// due date with an open remainder, whatever its stored status.
-export function isInvoiceOverdue(invoice: Invoice): boolean {
-  return isCustomerInvoiceOverdue(invoice)
 }
 
 // Check if deadline is overdue

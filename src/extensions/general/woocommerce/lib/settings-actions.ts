@@ -33,8 +33,6 @@ export const WOO_SYNC_TIMEOUT_MS = 310_000
 export type WooRequestResult<T> = PanelRequestResult<T>
 export type WooRequestOptions = PanelRequestOptions
 
-export { serverErrorMessage } from '@/lib/browser/panel-request'
-
 /** Call one of the panel's endpoints and report exactly why it failed. */
 export function wooRequest<T>(options: WooRequestOptions): Promise<WooRequestResult<T>> {
   return panelRequest<T>({ timeoutMs: WOO_ACTION_TIMEOUT_MS, ...options })

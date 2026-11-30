@@ -58,7 +58,6 @@ import type {
 // (client-safe, so the review dialog can preview it); their callers import
 // them from here.
 export {
-  SI_FX_RATE_MISSING,
   SupplierInvoiceFxRateMissingError,
   toSekOrThrow,
 } from './supplier-invoice-registration-lines'

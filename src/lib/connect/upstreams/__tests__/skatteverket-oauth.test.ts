@@ -11,16 +11,12 @@ import {
   buildSkvAuthorizeUrl,
   exchangeSkvCode,
   refreshSkvToken,
-  SKV_API_BASES,
-  skvGatewayHeaders,
 } from '../skatteverket-oauth'
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('SKATTEVERKET_OAUTH2_CLIENT_ID', 'oauth-client')
   vi.stubEnv('SKATTEVERKET_OAUTH2_CLIENT_SECRET', 'oauth-secret')
-  vi.stubEnv('SKATTEVERKET_APIGW_CLIENT_ID', 'gw-client')
-  vi.stubEnv('SKATTEVERKET_APIGW_CLIENT_SECRET', 'gw-secret')
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -62,17 +58,5 @@ describe('token exchanges send the client secret and return tokens verbatim', ()
   it('throws on a non-ok token response', async () => {
     fetchWithTimeout.mockResolvedValue(tokenResponse({ error: 'invalid_grant' }, false, 400))
     await expect(exchangeSkvCode('c', 'https://x/cb')).rejects.toThrow(/token exchange failed \(400\)/)
-  })
-})
-
-describe('data API allowlist + gateway headers', () => {
-  it('exposes exactly the four backing services', () => {
-    expect(Object.keys(SKV_API_BASES).sort()).toEqual(['agd-inlamning', 'agd-period', 'moms', 'skattekonto'])
-  })
-  it('adds Arcim gateway client credentials + a correlation id', () => {
-    const h = skvGatewayHeaders()
-    expect(h.Client_Id).toBe('gw-client')
-    expect(h.Client_Secret).toBe('gw-secret')
-    expect(h.skv_client_correlation_id).toMatch(/[0-9a-f-]{36}/)
   })
 })

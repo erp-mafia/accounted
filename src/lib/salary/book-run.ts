@@ -62,6 +62,7 @@ import {
 } from '@/lib/salary/salary-entries'
 import { syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
 import { loadMonthAvgifterContext, type MonthContextRun } from '@/lib/salary/extra-runs'
+import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { runRemeasuresVacationLiability } from '@/lib/salary/vacation-liability-method'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { validateRunForApproval, type ApprovalRosterRow } from '@/lib/salary/approve-run'
@@ -405,6 +406,23 @@ async function stampPersonnelCategories(
   return { ok: true, data: null }
 }
 
+/**
+ * The payslip's semestersaldo, refreshed now that the run is booked: an
+ * earlier month booked since the approval is counted. Non-fatal, display
+ * only, like the ledger sync before it.
+ */
+async function refreshPayslipVacationBalances(
+  supabase: SupabaseClient,
+  companyId: string,
+  salaryRunId: string,
+  log: BookRunArgs['log'],
+): Promise<void> {
+  const snapshot = await snapshotRunVacationBalances(supabase, { companyId, salaryRunId })
+  if (!snapshot.ok) {
+    log.warn('vacation balance snapshot failed after booking', { salaryRunId, message: snapshot.message })
+  }
+}
+
 async function bookClaimedRun(
   supabase: SupabaseClient,
   args: BookRunArgs,
@@ -459,6 +477,7 @@ async function bookClaimedRun(
     if (!nollSync.ok) {
       log.warn('vacation ledger sync failed after nollkörning booking', { message: nollSync.message })
     }
+    await refreshPayslipVacationBalances(supabase, companyId, salaryRunId, log)
 
     log.info('salary run booked as nollkörning (no journal entries)', { salaryRunId })
     return {
@@ -521,6 +540,7 @@ async function bookClaimedRun(
   if (!ledgerSync.ok) {
     log.warn('vacation ledger sync failed after booking', { message: ledgerSync.message })
   }
+  await refreshPayslipVacationBalances(supabase, companyId, salaryRunId, log)
 
   const voucherNumber = (vouchers.salaryEntry as { voucher_number?: string | number | null } | null)?.voucher_number
   return {

@@ -574,3 +574,38 @@ describe('buildPayslipData: text rows (lib/salary/text-rows.ts)', () => {
     expect(lineItems.map((li) => li.description)).toEqual(['Text', 'Grundlön'])
   })
 })
+
+describe('buildPayslipData: semestersaldo frozen with the run', () => {
+  const balance = { vacation_year_start: '2026-01-01', paid_days: 18, paid_days_off: 18, saved_days: 4, unpaid_days: 0 }
+  const company = { name: 'Bolaget AB', org_number: '5560000000' }
+
+  it('prints the balance stored on the row of an approved, paid or booked run', () => {
+    for (const status of ['approved', 'paid', 'booked']) {
+      const data = buildPayslipData({ run: { ...run, status }, sre: sre({ vacation_balance: balance }), employee, company, audience: EMPLOYER })
+      expect(data.vacationBalance).toEqual(balance)
+    }
+  })
+
+  it('prints none for a draft or a run in review: the balance is frozen at approval', () => {
+    for (const status of ['draft', 'review']) {
+      const data = buildPayslipData({ run: { ...run, status }, sre: sre({ vacation_balance: balance }), employee, company, audience: EMPLOYER })
+      expect(data.vacationBalance).toBeNull()
+    }
+  })
+
+  it('prints none for a row without a balance (approved before it was recorded, or no paid days)', () => {
+    const data = buildPayslipData({ run: { ...run, status: 'booked' }, sre: sre(), employee, company, audience: EMPLOYER })
+    expect(data.vacationBalance).toBeNull()
+  })
+
+  it('prints the same balance on the employee copy', () => {
+    const data = buildPayslipData({
+      run: { ...run, status: 'approved' },
+      sre: sre({ vacation_balance: balance }),
+      employee,
+      company,
+      audience: { kind: 'employee', settings: { salary_payslip_show_employer_cost: false } },
+    })
+    expect(data.vacationBalance).toEqual(balance)
+  })
+})

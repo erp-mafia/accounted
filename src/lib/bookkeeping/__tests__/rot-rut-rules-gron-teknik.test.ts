@@ -9,7 +9,6 @@ import {
   GRON_TEKNIK_MAX,
   GRON_TEKNIK_WORK_TYPES,
   HOUSEWORK_TYPE_VALUES,
-  HUS_DEDUCTION_TYPES,
   ROT_MAX,
   ROT_PERCENT,
   RUT_MAX,
@@ -64,7 +63,6 @@ describe('grön teknik constants', () => {
       ['INSTALLATION_LADDPUNKT', 0.5],
     ])
     expect(DEDUCTION_TYPES).toEqual(['rot', 'rut', 'gron_teknik'])
-    expect(HUS_DEDUCTION_TYPES).toEqual(['rot', 'rut'])
   })
 
   it('labels every kind, and ROT/RUT exactly as before', () => {

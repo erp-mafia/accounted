@@ -85,7 +85,11 @@ import { VOUCHER_LINE_VAT_KINDS, VOUCHER_LINE_VAT_RATES } from '@/lib/bookkeepin
 import { MAX_INVOICE_EMAIL_COPY_RECIPIENTS } from '@/lib/invoices/email-recipients'
 import { INVOICE_POSTING_ACCOUNT_REGEX, isInvoiceLinePostingAccount } from '@/lib/invoices/posting-account'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
+import {
+  ACCRUAL_LINE_REFUSAL_MESSAGES,
+  invoiceLineAccrualRefusals,
+  supplierLineAccrualRefusals,
+} from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
 import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
 import {
@@ -535,12 +539,6 @@ export const AccountTypeSchema = z.enum([
 
 export const NormalBalanceSchema = z.enum(['debit', 'credit'])
 
-export const MappingRuleTypeSchema = z.enum([
-  'mcc_code', 'merchant_name', 'description_pattern', 'amount_threshold', 'combined',
-])
-
-export const RiskLevelSchema = z.enum(['NONE', 'LOW', 'MEDIUM', 'HIGH', 'VERY_HIGH'])
-
 export const DeadlineTypeSchema = z.enum([
   'delivery', 'invoicing', 'report', 'tax', 'other',
 ])
@@ -690,29 +688,13 @@ export const CreateInvoiceItemSchema = z
     validateAccrualPeriod(item, ctx)
     const hasAccrual = Boolean(item.accrual_period_start || item.accrual_period_end)
     if (hasAccrual) {
-      if (item.line_type === 'text') {
+      // Text rows, skattereduktion rows and rows with no positive net (after
+      // the line discount) cannot be periodiserade.
+      for (const refusal of invoiceLineAccrualRefusals(item)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['accrual_period_start'],
-          message: 'Textrader kan inte periodiseras',
-        })
-      }
-      if (item.deduction_type) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['accrual_period_start'],
-          message:
-            item.deduction_type === 'gron_teknik'
-              ? 'Rader med grön teknik kan inte periodiseras'
-              : 'ROT/RUT-rader kan inte periodiseras',
-        })
-      }
-      // Net of any line discount: a 100 % rebated row has nothing to defer.
-      if (computeLineNet(item.quantity, item.unit_price, item.discount_percent) <= 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['accrual_period_start'],
-          message: 'Endast rader med positivt belopp kan periodiseras',
+          message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
         })
       }
     }
@@ -1563,6 +1545,14 @@ export const UncreditInvoiceSchema = z.object({
   attest_not_delivered: z.boolean().optional(),
 })
 
+/**
+ * POST /api/invoices/[id]/due-date: a new due date on a sent invoice not yet
+ * paid (lib/invoices/due-date-change.ts). Any real calendar date.
+ */
+export const ChangeInvoiceDueDateSchema = z.object({
+  due_date: saneIsoDate,
+})
+
 /** POST /api/invoices/preview-email: the preview draft plus this send's own texts. */
 export const InvoiceEmailPreviewSchema = InvoicePreviewSchema.extend(InvoiceEmailOverrideShape)
 
@@ -2038,14 +2028,11 @@ export const CreateSupplierInvoiceItemSchema = z.object({
 ).superRefine((item, ctx) => {
   validateAccrualPeriod(item, ctx)
   if (item.accrual_period_start || item.accrual_period_end) {
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-    if (lineTotal <= 0) {
+    for (const refusal of supplierLineAccrualRefusals(item)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['accrual_period_start'],
-        message: 'Endast rader med positivt belopp kan periodiseras',
+        message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
       })
     }
   }
@@ -2963,6 +2950,8 @@ export const WebshopOrdersListQuerySchema = z.object({
   row_type: z.enum(['order', 'refund']).optional(),
   paid: z.enum(['paid', 'unpaid']).optional(),
   booked: z.enum(['booked', 'unbooked']).optional(),
+  /** only: the hidden rows (the Dolda tab); without it, hidden rows are left out. */
+  hidden: z.enum(['only']).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 })
@@ -3081,6 +3070,11 @@ export const MarkWebshopOrderBookedSchema = z
     message: 'A voided order links no journal entry',
     path: ['journal_entry_id'],
   })
+
+/** Hide an open webshop order row from the Orders page (Dölj), or show it again. */
+export const SetWebshopOrderHiddenSchema = z.object({
+  hidden: z.boolean(),
+})
 
 /** {"<payment_method>": {mode:'book', account:'1930'} | {mode:'invoice'}} */
 /**
@@ -4795,15 +4789,6 @@ export const AccountBalancesQuerySchema = z.object({
 export const ValidateVatNumberSchema = z.object({
   vat_number: z.string().min(4, 'VAT number must be at least 4 characters'),
   customer_id: uuid.optional(),
-})
-
-// ============================================================
-// Pagination schemas
-// ============================================================
-
-export const PaginationQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  offset: z.coerce.number().int().nonnegative().default(0),
 })
 
 // ============================================================
