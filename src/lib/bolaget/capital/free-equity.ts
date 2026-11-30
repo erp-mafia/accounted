@@ -8,8 +8,10 @@
  *
  * The fritt eget kapital is read from the statutory balance sheet mapping
  * the årsredovisning itself uses (mapTrialBalancesToK2: överkursfond,
- * balanserat resultat and årets resultat), so a dividend and the annual
- * report never disagree on the figure.
+ * balanserat resultat and årets resultat), with a year not closed yet read
+ * the way the årsredovisning reads it (currentYearOpen: årets resultat from
+ * the result accounts), so a dividend and the annual report never disagree
+ * on the figure.
  *
  * What it cannot know it says: no earlier fiscal year in the books, or an
  * empty one, answers 'unavailable' (the caller warns, it does not block);
@@ -41,13 +43,15 @@ export interface FreeEquityCheck {
 interface PeriodRow {
   id: string
   period_end: string
+  is_closed: boolean | null
+  closing_entry_id: string | null
 }
 
 /** The fiscal year whose balance sheet a decision on `decidedOn` rests on: the last one ending before it. */
 async function lastBalanceSheetPeriod(supabase: SupabaseClient, companyId: string, decidedOn: string): Promise<PeriodRow | null> {
   const { data, error } = await supabase
     .from('fiscal_periods')
-    .select('id, period_end')
+    .select('id, period_end, is_closed, closing_entry_id')
     .eq('company_id', companyId)
     .lt('period_end', decidedOn)
     .order('period_end', { ascending: false })
@@ -56,14 +60,20 @@ async function lastBalanceSheetPeriod(supabase: SupabaseClient, companyId: strin
   return ((data ?? []) as PeriodRow[])[0] ?? null
 }
 
-/** Fritt eget kapital on the balance sheet of a fiscal year, or null when the year holds no bookkeeping. */
-export async function freeEquityOnBalanceSheet(supabase: SupabaseClient, companyId: string, fiscalPeriodId: string): Promise<number | null> {
+/**
+ * Fritt eget kapital on the balance sheet of a fiscal year, or null when the
+ * year holds no bookkeeping. A year without its closing entry is read as the
+ * årsredovisning previews it (build-data.ts): årets resultat as the result
+ * accounts stand.
+ */
+export async function freeEquityOnBalanceSheet(supabase: SupabaseClient, companyId: string, period: Pick<PeriodRow, 'id' | 'is_closed' | 'closing_entry_id'>): Promise<number | null> {
   const [full, preClosing] = await Promise.all([
-    generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
-    generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'exclude-final' }),
+    generateTrialBalance(supabase, companyId, period.id, { closingEntry: 'include' }),
+    generateTrialBalance(supabase, companyId, period.id, { closingEntry: 'exclude-final' }),
   ])
   if (full.rows.length === 0 && preClosing.rows.length === 0) return null
-  const mapping = mapTrialBalancesToK2({ full: full.rows, preClosing: preClosing.rows }, null, { legalForm: 'aktiebolag' })
+  const currentYearOpen = period.is_closed !== true && !period.closing_entry_id
+  const mapping = mapTrialBalancesToK2({ full: full.rows, preClosing: preClosing.rows }, null, { legalForm: 'aktiebolag', currentYearOpen })
   return roundOre(mapping.totals.frittEgetKapital.current)
 }
 
@@ -123,7 +133,7 @@ export async function checkFreeEquity(
   }
   if (!period) return unavailable
   const [free, adopted, later] = await Promise.all([
-    freeEquityOnBalanceSheet(supabase, companyId, period.id),
+    freeEquityOnBalanceSheet(supabase, companyId, period),
     adoptedOn(supabase, companyId, period.id),
     laterTransfers(supabase, companyId, period.period_end, excludeDividendId),
   ])
