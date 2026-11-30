@@ -164,10 +164,11 @@ function bookedSales(
     sumOre(legs.filter((leg) => kind === undefined || leg.kind === kind).map((leg) => leg.amount as number));
   if (!isZeroOre(sumOf()) || !equalOre(sumOf('receivable'), total)) return null;
   const vatLegs = legs.filter((leg) => leg.kind === 'vat');
-  if (vatLegs.length === 0) return null;
 
-  // The VAT is the credit on the VAT legs (summed as credits: never -0).
+  // The VAT is the credit on the VAT legs. Legs that net to nothing are a sale
+  // with no utgående moms, read no more than one without the legs.
   const vat = sumOre(vatLegs.map((leg) => -(leg.amount as number)));
+  if (isZeroOre(vat)) return null;
   const rates = new Set(vatLegs.map((leg) => SALE_VAT_RATE[bookingVatRole(leg.account)]));
   const rate = rates.size === 1 ? [...rates][0] : undefined;
   const revenue = new Map<string, { net: number; name: string }>();

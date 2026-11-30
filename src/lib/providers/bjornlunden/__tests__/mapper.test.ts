@@ -161,6 +161,15 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
     const dto = mapBLToSalesInvoice(detail([leg('1510', 1250), leg('3308', -1250, 'Försäljning tjänster till annat EU-land')]))
     expect(dto.lines).toEqual([])
     expect(dto.taxTotal).toBeUndefined()
+
+    // Utgående moms booked and reversed nets to none: the same sale.
+    const rebookedAsExport = mapBLToSalesInvoice(detail([
+      leg('1510', 1250), leg('3010', -1000), leg('2610', -250),
+      leg('1510', -1250), leg('3010', 1000), leg('2610', 250),
+      leg('1510', 1000), leg('3105', -1000),
+    ], { amountInLocalCurrency: 1000.0, amount: 1000.0 }))
+    expect(rebookedAsExport.lines).toEqual([])
+    expect(rebookedAsExport.taxTotal).toBeUndefined()
   })
 
   it('takes nothing from a ledger with a leg that is not the sale', () => {
