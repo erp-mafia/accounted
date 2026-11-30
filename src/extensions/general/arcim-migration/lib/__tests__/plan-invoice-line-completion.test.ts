@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { SalesInvoiceDto } from '@/lib/providers/dto'
 import { mapBLToSalesInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { planInvoiceLineCompletion, type CandidateRow } from '../complete-invoice-lines'
+import { nameVoucherRows } from '../voucher-row-names'
 
 /**
  * The per-invoice planner the hourly completion worker runs on every joined,
@@ -219,5 +220,45 @@ describe('planInvoiceLineCompletion: a Björn Lundén invoice', () => {
       vat_rate: 25,
       vat_treatment: 'standard_25',
     })
+  })
+
+  /**
+   * The same invoice as BL's detail form answers for it in production: each
+   * leg with its account and its amount, and neither `accountName` nor `text`.
+   * The first invoice the pass filled got a row with an empty description,
+   * and an invoice's rows are written at most once.
+   */
+  const unnamed = { ...detail, ledgerEntries: detail.ledgerEntries.map(({ entityId, accountId, amount }) => ({ entityId, accountId, amount })) }
+
+  it('never plans a row without a text: one BL names nothing for says its account', () => {
+    const plan = planned(stored, mapBLToSalesInvoice(unnamed))
+
+    expect(plan.items).toMatchObject([{ description: '3010', line_total: 10000.4, vat_rate: 25, vat_amount: 2500.1 }])
+  })
+
+  it('plans the row under the company\'s own name for the account, once it is named from the chart', async () => {
+    const chart = async () => new Map([['3010', 'Arvoden, löpande uppdrag']])
+
+    const plan = planned(stored, await nameVoucherRows(mapBLToSalesInvoice(unnamed), chart))
+
+    expect(plan.items).toEqual([{
+      sort_order: 1,
+      description: 'Arvoden, löpande uppdrag',
+      quantity: 1,
+      unit: 'st',
+      unit_price: 10000.4,
+      line_total: 10000.4,
+      vat_rate: 25,
+      vat_amount: 2500.1,
+      line_type: 'product',
+    }])
+  })
+
+  it('keeps the name BL sent when it sends one, whatever the chart says', async () => {
+    const chart = async () => new Map([['3010', 'Arvoden, löpande uppdrag']])
+
+    const plan = planned(stored, await nameVoucherRows(mapBLToSalesInvoice(detail), chart))
+
+    expect(plan.items).toMatchObject([{ description: 'Försäljning tjänster' }])
   })
 })

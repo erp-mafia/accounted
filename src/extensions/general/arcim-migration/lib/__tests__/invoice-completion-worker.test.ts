@@ -21,6 +21,7 @@ import { BokioApiError } from '@/lib/providers/bokio/client'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { fetchCompanyInfoDirect, fetchInvoiceCompletionDetail, fetchInvoiceCompletionPage } from '@/lib/providers/provider-data-fetcher'
+import { mapBLToSalesInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { completeInvoiceCompletionWork, runInvoiceCompletion, type InvoiceCompletionWork } from '../invoice-completion-worker'
 const detail = vi.mocked(fetchInvoiceCompletionDetail)
 const page = vi.mocked(fetchInvoiceCompletionPage)
@@ -54,7 +55,11 @@ function untilAborted<T>(): Promise<T> {
 }
 function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceCompletionWork) {
   const receipts = new Map<string, { status: string; headerUpdated: boolean; eventId: string | null }>()
-  const state = { blockWins: true, loseReply: false, concurrent: false, discoveryMs: 0, slowCandidates: false, gaveUp: false }
+  const state = { blockWins: true, loseReply: false, concurrent: false, discoveryMs: 0, slowCandidates: false, gaveUp: false,
+    // The company's chart, account number to name; unreadable with `chartError`, unanswered until aborted with `slowChart`.
+    chart: {} as Record<string, string>, chartError: null as string | null, slowChart: false }
+  /** Each read of the chart, as asked: the company and the accounts. */
+  const chartReads: { companyId: unknown; accounts: string[] }[] = []
   const rpc = vi.fn((name: string, args: Record<string, unknown>) => {
     let signal: AbortSignal | undefined
     const builder = {
@@ -89,13 +94,26 @@ function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceComplet
     }
     return builder
   })
-  const from = vi.fn(() => {
+  const from = vi.fn((table: string) => {
     const builder: Record<string, unknown> = {}
-    for (const method of ['select', 'eq', 'in', 'abortSignal']) builder[method] = () => builder
-    builder.then = (resolve: (v: unknown) => unknown) => resolve({ data: [...receipts].map(([invoice_id, receipt]) => ({ invoice_id, receipt })), error: null })
+    const filters: Record<string, unknown> = {}
+    let signal: AbortSignal | undefined
+    builder.select = () => builder
+    builder.eq = (column: string, value: unknown) => { filters[column] = value; return builder }
+    builder.in = (column: string, values: unknown) => { filters[column] = values; return builder }
+    builder.abortSignal = (s: AbortSignal) => { signal = s; return builder }
+    builder.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+      if (table !== 'chart_of_accounts') return resolve({ data: [...receipts].map(([invoice_id, receipt]) => ({ invoice_id, receipt })), error: null })
+      const accounts = filters.account_number as string[]
+      chartReads.push({ companyId: filters.company_id, accounts })
+      if (state.slowChart) return new Promise((_resolve, fail) => signal!.addEventListener('abort', () => fail(signal!.reason), { once: true })).then(resolve, reject)
+      if (state.chartError) return resolve({ data: null, error: { message: state.chartError } })
+      return resolve({ data: accounts.filter(account => account in state.chart)
+        .map(account => ({ account_number: account, account_name: state.chart[account] })), error: null })
+    }
     return builder
   })
-  return { supabase: { rpc, from } as unknown as SupabaseClient, receipts, state, rpc }
+  return { supabase: { rpc, from } as unknown as SupabaseClient, receipts, state, rpc, chartReads }
 }
 beforeEach(() => {
   vi.resetAllMocks(); vi.useFakeTimers()
@@ -197,6 +215,118 @@ describe('resumable invoice completion', () => {
   })
 })
 
+
+describe('a row read off the invoice\'s own voucher (Björn Lundén)', () => {
+  /**
+   * BL's detail form as it answers in production: each leg of the invoice's
+   * verifikat with its account and its amount, and neither `accountName` nor
+   * `text`. The first invoice the pass filled got a row with an empty
+   * description, and complete_invoice_rows writes an invoice's rows once.
+   */
+  const blDetail = (legs: Record<string, unknown>[]) => mapBLToSalesInvoice({
+    entityId: 1, invoiceNumber: 1, invoiceDate: '2026-09-01', dueDate: '2026-10-01', currency: 'SEK',
+    amount: 1250, amountInLocalCurrency: 1250, amountPaidInLocalCurrency: 1250, paid: true, preliminary: false, status: [2],
+    ledgerEntries: legs,
+  })
+  const unnamed = () => blDetail([
+    { entityId: 1, accountId: '1510', amount: 1250 },
+    { entityId: 2, accountId: '3011', amount: -1000 },
+    { entityId: 3, accountId: '2610', amount: -250 },
+  ])
+  function blWork() {
+    const { work, rows } = fixture()
+    work.provider = 'bjornlunden'
+    resolve.mockResolvedValue({ consent: { provider: 'bjornlunden' }, accessToken: 'synthetic-token', providerCompanyId: 'synthetic-account', credentialRevision: 'request-revision' })
+    return { work, db: database(rows.slice(0, 1), work) }
+  }
+  /** The rows each finish_invoice_completion call was asked to write; an outcome without rows shows as undefined. */
+  const written = (db: ReturnType<typeof database>) =>
+    db.rpc.mock.calls.filter(([name]) => name === 'finish_invoice_completion').map(([, args]) => args.p_rows as Record<string, unknown>[])
+  const retrySeconds = (db: ReturnType<typeof database>) =>
+    db.rpc.mock.calls.find(([name]) => name === 'release_invoice_completion_work')?.[1]?.p_retry_seconds
+
+  it('names the row by the company\'s own name for the account before the one write', async () => {
+    const { work, db } = blWork()
+    db.state.chart = { '3011': 'Arvoden, löpande uppdrag' }
+    detail.mockResolvedValueOnce(unnamed())
+
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000))
+      .toMatchObject({ completed: 1, historyAppended: 1, companiesFailed: 0 })
+    // Exactly the columns complete_invoice_rows takes: no account, no marker.
+    expect(written(db)).toEqual([[{
+      sort_order: 1, description: 'Arvoden, löpande uppdrag', quantity: 1, unit: 'st',
+      unit_price: 1000, line_total: 1000, vat_rate: 25, vat_amount: 250, line_type: 'product',
+    }]])
+    expect(db.chartReads).toEqual([{ companyId: work.company_id, accounts: ['3011'] }])
+  })
+
+  it('keeps the name BL sent when it sends one, and reads no chart for it', async () => {
+    const { work, db } = blWork()
+    db.state.chart = { '3011': 'Arvoden, löpande uppdrag' }
+    detail.mockResolvedValueOnce(blDetail([
+      { entityId: 1, accountId: '1510', accountName: 'Kundfordringar', amount: 1250, text: '' },
+      { entityId: 2, accountId: '3011', accountName: 'Försäljning tjänster', amount: -1000, text: '' },
+      { entityId: 3, accountId: '2610', accountName: 'Utgående moms 25 %', amount: -250, text: '' },
+    ]))
+
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)).toMatchObject({ completed: 1 })
+    expect(written(db)).toMatchObject([[{ description: 'Försäljning tjänster' }]])
+    expect(db.chartReads).toEqual([])
+  })
+
+  it('never writes the row blank: an account the chart has no name for says its number', async () => {
+    const { work, db } = blWork()
+    detail.mockResolvedValueOnce(unnamed())
+
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)).toMatchObject({ completed: 1 })
+    expect(written(db)).toMatchObject([[{ description: '3011', line_total: 1000 }]])
+  })
+
+  it('writes nothing when the chart cannot be read: the company fails for an hour and the invoice is tried again', async () => {
+    const { work, db } = blWork()
+    db.state.chart = { '3011': 'Arvoden, löpande uppdrag' }
+    db.state.chartError = 'connection refused'
+    detail.mockResolvedValue(unnamed())
+    logError.mockClear()
+
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000))
+      .toMatchObject({ completed: 0, failed: 0, companiesFailed: 1, deferred: 1 })
+    // Neither rows nor an outcome: the invoice keeps its place in the queue.
+    expect(written(db)).toEqual([])
+    expect(db.receipts.size).toBe(0)
+    expect(retrySeconds(db)).toBe(3600)
+    expect(logError).toHaveBeenCalledWith('invoice completion company interrupted', expect.objectContaining({
+      companyId: work.company_id, stage: 'account-names', error: expect.stringContaining('connection refused'),
+    }))
+
+    db.state.chartError = null
+    expect(await completeInvoiceCompletionWork(db.supabase, { ...work, worker_id: randomUUID() }, Date.now() + 120_000))
+      .toMatchObject({ completed: 1, companiesFailed: 0 })
+    expect(written(db)).toMatchObject([[{ description: 'Arvoden, löpande uppdrag' }]])
+  })
+
+  it('yields, with nothing written, when the chart does not answer within the query budget', async () => {
+    const { work, db } = blWork()
+    db.state.slowChart = true
+    detail.mockResolvedValueOnce(unnamed())
+
+    const run = completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(await run).toMatchObject({ completed: 0, companiesFailed: 0, deferred: 1, budgetReachedAt: 'account-names' })
+    expect(written(db)).toEqual([])
+  })
+
+  it('leaves a row another provider sent as its own as it is, an empty description included, and reads no chart', async () => {
+    const { work, rows } = fixture(); const db = database(rows.slice(0, 1), work)
+    db.state.chart = { '3001': 'Försäljning verkstad' }
+    const sent = invoice('1')
+    detail.mockResolvedValueOnce({ ...sent, lines: [{ ...sent.lines[0], description: undefined, accountNumber: '3001' }] })
+
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)).toMatchObject({ completed: 1 })
+    expect(written(db)).toMatchObject([[{ description: '', line_total: 1000 }]])
+    expect(db.chartReads).toEqual([])
+  })
+})
 
 describe('Fortnox completion recovery', () => {
   it('records one definitive failure for the revision that failed', async () => {

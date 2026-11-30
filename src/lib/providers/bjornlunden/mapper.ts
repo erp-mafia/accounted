@@ -174,7 +174,9 @@ function sumLegs(legs: VoucherLeg[], kind?: VoucherLeg['kind']): number {
 /**
  * Each row account once, at its net over all its legs as `side` signs it (a
  * leg reversed and booked again counts once), named by the account, else by
- * its legs' text.
+ * its legs' text. BL's detail form can send neither: the name is then empty
+ * here, and the row, marked `voucherRow`, is named by its account where the
+ * company's chart is at hand (the importer's nameVoucherRows).
  */
 function rowsByAccount(legs: VoucherLeg[], side: 1 | -1): { account: string; net: number; name: string }[] {
   const rows = new Map<string, { net: number; name: string }>();
@@ -242,6 +244,7 @@ function bookedSales(
     lineExtensionAmount: amount(row.net, currency),
     taxPercent: rate,
     accountNumber: row.account,
+    voucherRow: true,
   }));
   const rowsVat = rate === undefined ? null
     : sumOre(lines.map((line) => lineVatFromPercent(line.lineExtensionAmount.value, rate) ?? 0));
@@ -330,6 +333,7 @@ function bookedPurchase(
       taxPercent: split.rate,
       taxAmount: amount(split.lineVat[idx], currency),
       accountNumber: row.account,
+      voucherRow: true,
     })) : [],
     vat,
   };
