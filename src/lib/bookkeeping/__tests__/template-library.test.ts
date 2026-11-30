@@ -441,6 +441,79 @@ describe('deriveTemplateLinesFromBooking', () => {
     expect(vatRates(lines)).toEqual([['2645', 0.12], ['2624', 0.12]])
   })
 
+  // Without a basis line the fiktiv pair's rate was read off the amounts
+  // against the whole total. The output account is for one rate: 2614, 2624
+  // and 2634 are 25, 12 and 6 % (rutor 30-32), the import accounts 2615, 2625
+  // and 2635 the same (rutor 60-62). The input leg it offsets takes that rate.
+  const applied = (lines: BookingTemplateLibraryLine[], total: number) =>
+    applyTemplate(lines, total).map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+
+  it('gives a reverse-charge pair saved without a basis line its output account\'s rate', () => {
+    // An EU service at 25 % on 600 of a 1000 payment; the other 400 has no
+    // moms. Against the whole total the pair read 15 %, snapped to 12 %.
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '6540', debit_amount: '600', credit_amount: '' },
+      { account_number: '2645', debit_amount: '150', credit_amount: '' },
+      { account_number: '2614', debit_amount: '', credit_amount: '150' },
+      { account_number: '6550', debit_amount: '400', credit_amount: '' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000' },
+    ])
+    expect(vatRates(lines)).toEqual([['2645', 0.25], ['2614', 0.25]])
+  })
+
+  it('reads a reverse-charge pair\'s rate off its output account when every line carries the same amount', () => {
+    // A verifikat typed with 1 kr on each line, only to save its accounts:
+    // the pair read 100 %, snapped to 25 % whatever the account.
+    const cases = [
+      ['2614', '2645', 0.25, '250.00'], ['2624', '2645', 0.12, '120.00'], ['2634', '2645', 0.06, '60.00'],
+      ['2624', '2647', 0.12, '120.00'],
+      ['2615', '2645', 0.25, '250.00'], ['2625', '2645', 0.12, '120.00'], ['2635', '2645', 0.06, '60.00'],
+    ] as const
+    for (const [output, input, rate, vat] of cases) {
+      const lines = deriveTemplateLinesFromBooking([
+        { account_number: '4010', debit_amount: '1', credit_amount: '' },
+        { account_number: input, debit_amount: '1', credit_amount: '' },
+        { account_number: output, debit_amount: '', credit_amount: '1' },
+        { account_number: '2440', debit_amount: '', credit_amount: '1' },
+      ])
+      expect(vatRates(lines)).toEqual([[input, rate], [output, rate]])
+      // Applied, both legs book the rate on top of the total.
+      expect(applied(lines, 1000)).toEqual([
+        ['4010', '1000.00', ''],
+        [input, vat, ''],
+        [output, '', vat],
+        ['2440', '', '1000.00'],
+      ])
+    }
+  })
+
+  it('pairs each input leg with one output leg, so two rates keep both pairs whole', () => {
+    // Two pairs of one amount: each 2645 line offsets one output leg, so
+    // neither takes the other pair's rate and the mall still balances.
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '6540', debit_amount: '1', credit_amount: '' },
+      { account_number: '2645', debit_amount: '1', credit_amount: '' },
+      { account_number: '2614', debit_amount: '', credit_amount: '1' },
+      { account_number: '4010', debit_amount: '1', credit_amount: '' },
+      { account_number: '2645', debit_amount: '1', credit_amount: '' },
+      { account_number: '2624', debit_amount: '', credit_amount: '1' },
+      { account_number: '1930', debit_amount: '', credit_amount: '2' },
+    ])
+    expect(vatRates(lines)).toEqual([['2645', 0.25], ['2614', 0.25], ['2645', 0.12], ['2624', 0.12]])
+  })
+
+  it('keeps reading an input leg that offsets no output leg of its amount off the amounts', () => {
+    // Half of the fiktiv moms deductible: 2645 carries 75 of the 150 on 2614,
+    // so it is no output leg's pair and keeps the rate its amount implies.
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '6540', debit_amount: '1075', credit_amount: '' },
+      { account_number: '2645', debit_amount: '75', credit_amount: '' },
+      { account_number: '2614', debit_amount: '', credit_amount: '150' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000' },
+    ])
+    expect(vatRates(lines)).toEqual([['2645', 0.06], ['2614', 0.25]])
+  })
+
   // crm#1321: a card or Swish payout, 1930 D / 1580 K at the same amount. The
   // equal-amount tie went to the credit leg and tagged the receivable
   // "Betalning", which the bank dialog then rewrote to 1930.

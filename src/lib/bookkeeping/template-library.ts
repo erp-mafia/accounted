@@ -3,6 +3,7 @@ import type { BookingTemplateAmountMode, BookingTemplateLibrary, BookingTemplate
 import type { BookingTemplate } from '@/lib/bookkeeping/booking-templates'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import {
+  fiktivOutputVatRate,
   getVatRate,
   isReverseChargeBasisLeg,
   isReverseChargeVatAccount,
@@ -424,6 +425,30 @@ function fiktivRateFromBasis(
 }
 
 /**
+ * The rate each fiktiv-moms leg of a booking takes from its output account,
+ * by row. An output leg (2614/2624/2634, 2615/2625/2635) takes its own
+ * account's rate (fiktivOutputVatRate). An input leg (2645/2647, for no one
+ * rate) takes the rate of the output leg it offsets: one on the other side
+ * with the same amount, each output leg offset once, in row order. So both
+ * legs of a pair keep one rate and the mall balances. Null for any other row
+ * and for an input leg that offsets no output leg.
+ */
+function fiktivRatesFromOutputAccounts(
+  rows: ReadonlyArray<{ account: string; side: 'debit' | 'credit'; amount: number }>,
+): Array<number | null> {
+  const rates: Array<number | null> = rows.map((row) => fiktivOutputVatRate(row.account))
+  const unpaired = rows.flatMap((_row, index) => (rates[index] === null ? [] : [index]))
+  rows.forEach((row, index) => {
+    if (rates[index] !== null || !isReverseChargeVatAccount(row.account)) return
+    const at = unpaired.findIndex((o) => rows[o].side !== row.side && roundOre(rows[o].amount) === roundOre(row.amount))
+    if (at === -1) return
+    rates[index] = rates[unpaired[at]]
+    unpaired.splice(at, 1)
+  })
+  return rates
+}
+
+/**
  * Account number to name for the labels of a template derived from a booking:
  * the company's own chart first, the BAS catalogue for a standard account the
  * company has not activated yet. A company's own account (one that is not in
@@ -458,10 +483,13 @@ export function templateAccountNames(
  *     a line: read off the amounts, each moms line of a verifikat with two
  *     rates (a dagskassa at 6 % and 12 %) was measured against the whole total
  *     and missed. A fiktiv-moms leg takes the rate of the basis line it was
- *     self-assessed on when the booking has one (fiktivRateFromBasis);
- *     otherwise, on an account for no one rate (2641) and on a line that
- *     carries the whole total, the rate its amount implies against the total,
- *     snapped to the nearest standard rate
+ *     self-assessed on when the booking has one (fiktivRateFromBasis), else
+ *     the rate of its output account, which an input leg takes from the
+ *     output leg it offsets (fiktivRatesFromOutputAccounts): read off the
+ *     amounts instead, a pair on part of the total or typed with one amount
+ *     on every line missed. Otherwise, on an account for no one rate (2641)
+ *     and on a line that carries the whole total, the rate its amount
+ *     implies against the total, snapped to the nearest standard rate
  *   - the non-VAT line closest to the total → the settlement leg (the bank /
  *     counter account), ratio 1; on a tie the bank or cash line (BAS 19xx)
  *   - every other non-VAT line → a business (cost/revenue) line, ratio = amount/total,
@@ -532,6 +560,7 @@ export function deriveTemplateLinesFromBooking(
   })
 
   const label = (account: string) => accountNames[account]?.trim() || account
+  const fiktivAccountRates = fiktivRatesFromOutputAccounts(parsed)
 
   return parsed.map((row, index) => {
     if (isVat(row.account)) {
@@ -546,7 +575,7 @@ export function deriveTemplateLinesFromBooking(
         side: row.side,
         type: 'vat',
         vat_rate: (onBase ? templateLineVatRate({ account: row.account }) : undefined)
-          ?? (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) : null)
+          ?? (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) ?? fiktivAccountRates[index] : null)
           ?? snapVatRate(row.amount, total, isFiktiv),
       }
     }
