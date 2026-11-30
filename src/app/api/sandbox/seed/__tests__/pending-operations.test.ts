@@ -99,6 +99,27 @@ describe('sandbox pending-operation seed data', () => {
     expect(roundOre(debit)).toBe(roundOre(credit))
   })
 
+  it('states the invoice fields the review template reads, so net, VAT and total are not dashes', () => {
+    const supplierInvoice = buildSandboxPendingOperations(input).find(
+      (op) => op.operation_type === 'create_supplier_invoice_from_inbox',
+    )!
+    const params = supplierInvoice.params as { subtotal: number; vat_amount: number; total: number }
+    const preview = supplierInvoice.preview_data as Record<string, unknown>
+
+    expect(preview).toMatchObject({
+      supplier_name: 'Demokafé',
+      invoice_date: '2026-07-25',
+      due_date: '2026-08-06',
+      subtotal: params.subtotal,
+      vat_amount: params.vat_amount,
+      total: params.total,
+    })
+    expect(preview.items_preview).toEqual([
+      expect.objectContaining({ account_number: '6072', line_total: params.subtotal }),
+    ])
+    expect(supplierInvoice.title).not.toMatch(/nytt underlag/)
+  })
+
   it('stages the representation lunch on 6072 with syfte and deltagare as a note (accounted#80, crm#1342)', () => {
     const supplierInvoice = buildSandboxPendingOperations(input).find(
       (op) => op.operation_type === 'create_supplier_invoice_from_inbox',

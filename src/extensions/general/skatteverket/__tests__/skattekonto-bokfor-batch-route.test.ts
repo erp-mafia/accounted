@@ -16,6 +16,7 @@ import { bokforSkattekontoTransactionsBatch } from '../lib/skattekonto-booking'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import type { SkattekontoBatchResult } from '@/types/skatteverket'
 import { testRoutes } from '@/tests/helpers'
+import { skattekontoNotInBooksRefusal } from '@/lib/company/skattekonto-in-books'
 
 const ROUTE_PATH = '/skattekonto/transaktioner/bokfor-batch'
 const UUID_A = '11111111-1111-4111-8111-111111111111'
@@ -272,5 +273,33 @@ describe('commitBookSkattekontoRows (approved MCP op): ledger-twin override', ()
     expect(vi.mocked(bokforSkattekontoTransactionsBatch)).toHaveBeenCalledWith(
       {}, 'company-1', 'user-1', [UUID_A], { allowDuplicateIds: [UUID_A] },
     )
+  })
+})
+
+describe('a skattekonto kept outside the books', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
+    vi.mocked(bokforSkattekontoTransactionsBatch).mockRejectedValue(skattekontoNotInBooksRefusal())
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('refuses the batch with 409 SKATTEKONTO_NOT_IN_BOOKS in the { error, code } shape', async () => {
+    const res = await findRoute().handler(makeRequest({ ids: [UUID_A] }), makeContext())
+    expect(res.status).toBe(409)
+    const json = (await res.json()) as { error: string; code: string }
+    expect(json.code).toBe('SKATTEKONTO_NOT_IN_BOOKS')
+    expect(json.error).toMatch(/förs inte i bokföringen/)
+  })
+
+  it('answers an approved op with the refusal, not an internal failure', async () => {
+    const commit = (skatteverketExtension.services as {
+      commitBookSkattekontoRows: (s: unknown, u: string, c: string, p: Record<string, unknown>) => Promise<unknown>
+    }).commitBookSkattekontoRows
+    const outcome = await commit({}, 'user-1', 'company-1', { ids: [UUID_A] })
+    expect(outcome).toMatchObject({ ok: false, code: 'SKATTEKONTO_NOT_IN_BOOKS', http_status: 409, recoverable: false })
   })
 })

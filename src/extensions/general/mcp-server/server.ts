@@ -891,6 +891,7 @@ import {
   templateTouchesSkattekonto,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
+import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
@@ -4278,7 +4279,7 @@ function directCallAdvice(requestedToolName: string, target: McpTool, keyScopes:
   }
   const lacks = `This API key lacks the ${required} scope, so ${requestedToolName} is not in your tools/list and a direct call is refused too.`
   return required === 'pending_operations:approve'
-    ? `${lacks} Do not retry: the user approves or rejects pending operations in the web app at /pending (Att göra > Rutin). To take back a proposal you staged yourself, use ${WITHDRAW_TOOL_NAME} through gnubok_stage_tool.`
+    ? `${lacks} Do not retry: the user approves or rejects pending operations in the web app at /pending (Att göra > Att godkänna). To take back a proposal you staged yourself, use ${WITHDRAW_TOOL_NAME} through gnubok_stage_tool.`
     : `${lacks} Do not retry: ask the user to do this in the web app, or to connect again with a key that carries ${required}.`
 }
 
@@ -13635,6 +13636,7 @@ export const tools: McpTool[] = [
           pattern: '^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$',
           description: 'BIC/SWIFT code (8 or 11 chars).',
         },
+        bank_name: { type: 'string', maxLength: 140, description: 'Name of the bank holding the IBAN account.' },
         default_expense_account: {
           type: 'string',
           maxLength: 10,
@@ -18153,6 +18155,8 @@ export const tools: McpTool[] = [
       if (voucherSeries !== undefined && (typeof voucherSeries !== 'string' || !/^[A-Z]$/.test(voucherSeries))) {
         throw badArgument('voucher_series', 'voucher_series must be one letter A-Z')
       }
+      // A skattekonto kept outside the books is never booked from.
+      await assertSkattekontoInBooks(supabase, companyId)
 
       const { data: row } = await supabase
         .from('skattekonto_transactions')
@@ -18346,6 +18350,8 @@ export const tools: McpTool[] = [
       if (voucherSeries !== undefined && (typeof voucherSeries !== 'string' || !/^[A-Z]$/.test(voucherSeries))) {
         throw badArgument('voucher_series', 'voucher_series must be one letter A-Z')
       }
+      // A skattekonto kept outside the books is never booked from.
+      await assertSkattekontoInBooks(supabase, companyId)
 
       const { data: rows } = await supabase
         .from('skattekonto_transactions')
@@ -29758,7 +29764,7 @@ export const tools: McpTool[] = [
     outputSchema: paginatedSchema('operations', { type: 'object' }, {
       can_approve: {
         type: 'boolean',
-        description: 'Whether this key can approve or reject (pending_operations:approve). false: the user reviews in Accounted under Att göra > Rutin (/pending).',
+        description: 'Whether this key can approve or reject (pending_operations:approve). false: the user reviews in Accounted under Att göra > Att godkänna (/pending).',
       },
     }),
     annotations: ANNOTATIONS_READ_ONLY,
@@ -30294,7 +30300,7 @@ export const tools: McpTool[] = [
       const notYours = () =>
         codedRefusal(
           'FORBIDDEN',
-          `Operation ${operationId} was not staged by this connection, so it cannot withdraw it. Only the user can settle it, in the web app at /pending (Att göra > Rutin).`,
+          `Operation ${operationId} was not staged by this connection, so it cannot withdraw it. Only the user can settle it, in the web app at /pending (Att göra > Att godkänna).`,
         )
       // Ownership is the credential: a caller without one staged nothing here.
       if (actor?.type !== 'api_key' || !actor.id) throw notYours()

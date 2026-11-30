@@ -68,6 +68,60 @@ beforeEach(() => {
   ctx = { supabase: db.supabase as never, companyId: COMPANY, userId: 'user-1', log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never }
 })
 
+describe('preparePaymentOrders: a payment abroad', () => {
+  const ABROAD_CARD = {
+    ...SUPPLIER,
+    id: 'sup-2',
+    name: 'Beispiel GmbH',
+    bankgiro: null,
+    iban: 'DE89370400440532013000',
+    bic: 'COBADEFFXXX',
+    bank_name: 'Commerzbank',
+    address_line1: 'Hauptstrasse 1',
+    address_line2: null,
+    postal_code: '10115',
+    city: 'Berlin',
+    country: 'DE',
+  }
+  const eur = invoice('e', { supplier_id: 'sup-2', currency: 'EUR', remaining_amount: 130, exchange_rate: 11.3, payment_reference: 'RF18539007547034' })
+
+  it('drafts an invoice in another currency to the IBAN abroad where the pilot names the company', async () => {
+    vi.stubEnv('OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS', COMPANY)
+    db.setTable('suppliers', { data: [ABROAD_CARD] })
+    db.setTable('supplier_invoices', { data: [eur] })
+    db.setTable('rpc:create_payment_orders', { data: { ok: true, orders: [{ id: 'order-e', supplier_invoice_id: 'e' }] } })
+
+    const result = await preparePaymentOrders(ctx, { supplierInvoiceIds: ['e'], cashAccountId: 'acct-1', today: '2026-09-30' })
+
+    expect(result.ok).toBe(true)
+    const [args] = db.findCall('rpc:create_payment_orders', 'rpc') as [{ p_orders: Array<Record<string, unknown>> }]
+    expect(args.p_orders[0]).toMatchObject({
+      supplier_invoice_id: 'e',
+      amount: 130,
+      currency: 'EUR',
+      payee_type: 'iban',
+      payee_iban: 'DE89370400440532013000',
+      payee_bic: 'COBADEFFXXX',
+      payee_bankgiro: null,
+      payee_source: 'supplier',
+      reference_type: 'message',
+      reference: 'RF18539007547034',
+    })
+    vi.unstubAllEnvs()
+  })
+
+  it('leaves it foreign_currency outside the pilot', async () => {
+    vi.stubEnv('OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS', '')
+    db.setTable('suppliers', { data: [ABROAD_CARD] })
+    db.setTable('supplier_invoices', { data: [eur] })
+
+    const result = await preparePaymentOrders(ctx, { supplierInvoiceIds: ['e'], cashAccountId: 'acct-1', today: '2026-09-30' })
+
+    expect(result).toMatchObject({ ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { skipped: [{ supplier_invoice_id: 'e', reason: 'foreign_currency' }] } })
+    vi.unstubAllEnvs()
+  })
+})
+
 describe('preparePaymentOrders', () => {
   it('builds one draft per payable invoice with the payment-file rules and skips the rest', async () => {
     db.setTable('supplier_invoices', {

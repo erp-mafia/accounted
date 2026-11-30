@@ -10,6 +10,9 @@ export const ROW_ACTIONS_TD = cn(TD_CLASS, 'whitespace-nowrap py-2 text-right')
 /** A row's own name or date when it opens the row's detail: body text, underlined on hover. */
 export const NAME_LINK_CLASS = 'text-left text-strong underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none'
 
+/** The heading of a preview inside a dialog: a 12px/500 muted label over a plain section, no box. */
+export const PREVIEW_LABEL_CLASS = 'text-[12px] font-medium leading-4 text-muted-foreground'
+
 /** The Summa row that closes a register table. */
 export const SUM_ROW_CLASS = 'font-medium text-strong'
 

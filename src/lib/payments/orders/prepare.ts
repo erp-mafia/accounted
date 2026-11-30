@@ -16,11 +16,13 @@
 
 import { randomUUID } from 'node:crypto'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { evaluateInvoiceForBatch, type BatchExclusionReason } from '@/lib/payments/batch-eligibility'
+import { evaluateForeignInvoiceForBank, evaluateInvoiceForBatch, type BatchExclusionReason } from '@/lib/payments/batch-eligibility'
 import { holdFor, loadPayeeHolds } from '@/lib/payments/payee-alerts'
 import { openPaymentsDoor } from './switched-on'
 import { executionDateFor } from '@/lib/payments/bank-days'
-import { formatPayeeLabel, type SupplierPayee } from '@/lib/payments/supplier-payee'
+import { formatForeignPayeeLabel, formatPayeeLabel, type SupplierPayee } from '@/lib/payments/supplier-payee'
+import { crossBorderPaymentsAdmitted } from './pilot'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
@@ -83,6 +85,8 @@ interface InvoiceRow {
   payee_clearing: string | null
   payee_account: string | null
   payee_iban: string | null
+  /** The invoice's own rate (SEK per unit): a payment abroad is sized in kronor by it. */
+  exchange_rate: number | null
 }
 
 interface SupplierRow {
@@ -94,6 +98,14 @@ interface SupplierRow {
   clearing_number: string | null
   account_number: string | null
   iban: string | null
+  // What a payment abroad needs of the card (resolveForeignPayee).
+  bic: string | null
+  bank_name: string | null
+  address_line1: string | null
+  address_line2: string | null
+  postal_code: string | null
+  city: string | null
+  country: string | null
 }
 
 function payeeColumns(payee: SupplierPayee) {
@@ -142,7 +154,7 @@ export async function preparePaymentOrders(
   const { data: invoiceData, error: invoiceError } = await supabase
     .from('supplier_invoices')
     .select(
-      'id, supplier_id, status, approved_at, due_date, remaining_amount, currency, is_credit_note, auto_debit, payment_reference, supplier_invoice_number, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban',
+      'id, supplier_id, status, approved_at, due_date, remaining_amount, currency, exchange_rate, is_credit_note, auto_debit, payment_reference, supplier_invoice_number, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban',
     )
     .eq('company_id', companyId)
     .in('id', ids)
@@ -153,7 +165,7 @@ export async function preparePaymentOrders(
   const { data: supplierData, error: supplierError } = supplierIds.length
     ? await supabase
         .from('suppliers')
-        .select('id, name, bankgiro, plusgiro, bank_account, clearing_number, account_number, iban')
+        .select('id, name, bankgiro, plusgiro, bank_account, clearing_number, account_number, iban, bic, bank_name, address_line1, address_line2, postal_code, city, country')
         .eq('company_id', companyId)
         .in('id', supplierIds)
     : { data: [], error: null }
@@ -200,6 +212,10 @@ export async function preparePaymentOrders(
     invoices.some((invoice) => !invoice.approved_at) ? PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId) : true,
   ])
   const useStated = new Set(input.useStatedPayeeFor ?? [])
+  // Payments abroad: an invoice in another currency is paid from the SEK
+  // account under the provider's exchange quote, for the companies the
+  // cross-border pilot names; elsewhere it stays foreign_currency.
+  const crossBorder = crossBorderPaymentsAdmitted(companyId)
   const skipped: PreparePaymentOrdersResult['skipped'] = []
   const warnings: PreparedOrderWarning[] = []
   const payloads: Record<string, unknown>[] = []
@@ -222,6 +238,56 @@ export async function preparePaymentOrders(
     }
     if (inOpenOrder.has(id)) {
       skipped.push({ supplier_invoice_id: id, reason: 'already_in_payment' })
+      continue
+    }
+    if (crossBorder && !isKronorCurrency(invoice.currency)) {
+      const foreign = evaluateForeignInvoiceForBank(
+        { ...invoice, remaining_amount: Number(invoice.remaining_amount), payee_hold: holdFor(payeeHolds, id) },
+        supplier,
+        { today: input.today, attestBlocked, companyAttests },
+      )
+      if (!foreign.eligible) {
+        skipped.push({ supplier_invoice_id: id, reason: foreign.reason })
+        continue
+      }
+      if (foreign.warnings.includes('unattested')) warnings.push({ supplier_invoice_id: id, code: 'unattested' })
+      alternatives.set(id, null)
+      const wanted = input.executionDate ?? foreign.defaults.payment_date
+      const executionDate = executionDateFor(wanted, input.today)
+      if (executionDate !== wanted) warnings.push({ supplier_invoice_id: id, code: 'date_moved', from: wanted, to: executionDate })
+      payloads.push({
+        supplier_invoice_id: id,
+        amount: foreign.defaults.amount,
+        currency: invoice.currency,
+        requested_execution_date: executionDate,
+        cash_account_id: input.cashAccountId,
+        debtor_snapshot: debtor.debtor,
+        payee_type: 'iban',
+        payee_bankgiro: null,
+        payee_plusgiro: null,
+        payee_clearing: null,
+        payee_account: null,
+        payee_iban: foreign.payee.iban,
+        payee_bic: foreign.payee.bic,
+        payee_name: supplier.name,
+        payee_source: 'supplier',
+        reference_type: 'message',
+        reference: foreign.message,
+        idempotency_key: randomUUID(),
+      })
+      previewLines.push({
+        supplier_invoice_id: id,
+        supplier_name: supplier.name,
+        supplier_invoice_number: invoice.supplier_invoice_number,
+        amount: foreign.defaults.amount,
+        currency: invoice.currency,
+        requested_execution_date: executionDate,
+        date_moved_from: executionDate !== wanted ? wanted : null,
+        payee: { type: 'iban', label: formatForeignPayeeLabel(foreign.payee), source: 'supplier' },
+        reference: { type: 'message', value: foreign.message },
+        warnings: foreign.warnings,
+        alternative_payee: null,
+      })
       continue
     }
     const evaluation = evaluateInvoiceForBatch(

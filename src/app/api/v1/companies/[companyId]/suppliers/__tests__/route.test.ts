@@ -111,6 +111,7 @@ const SAMPLE_SUPPLIER = {
   bank_account: null,
   iban: null,
   bic: null,
+  bank_name: null,
   default_expense_account: '5410',
   default_payment_terms: 30,
   default_currency: 'SEK',
@@ -271,6 +272,55 @@ describe('POST /api/v1/companies/:companyId/suppliers', () => {
     expect(res.status).toBe(201)
     const body = await res.json()
     expect(body.data.name).toBe('Office Depot AB')
+  })
+
+  it('stores and returns the bank name of a supplier paid abroad', async () => {
+    const stored = { ...SAMPLE_SUPPLIER, supplier_type: 'eu_business', country: 'DE', iban: 'DE89370400440532013000', bic: 'COBADEFFXXX', bank_name: 'Commerzbank AG' }
+    const client = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      suppliers: { data: stored, error: null },
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(client.supabase)
+
+    const res = await createSupplier(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Muster GmbH',
+          supplier_type: 'eu_business',
+          country: 'DE',
+          iban: 'DE89370400440532013000',
+          bic: 'COBADEFFXXX',
+          bank_name: '  Commerzbank AG ',
+        }),
+      }),
+      companyParams(COMPANY_ID),
+    )
+
+    expect(res.status).toBe(201)
+    expect(client.findCall('suppliers', 'insert')?.[0]).toMatchObject({ bank_name: 'Commerzbank AG' })
+    expect((await res.json()).data.bank_name).toBe('Commerzbank AG')
+  })
+
+  it('returns 400 VALIDATION_ERROR for a bank name over 140 characters', async () => {
+    const client = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(client.supabase)
+
+    const res = await createSupplier(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers`, {
+        method: 'POST',
+        body: JSON.stringify({ name: 'Muster GmbH', bank_name: 'B'.repeat(141) }),
+      }),
+      companyParams(COMPANY_ID),
+    )
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(client.findCall('suppliers', 'insert')).toBeUndefined()
   })
 
   it('returns 409 SUPPLIER_DUPLICATE_ORG_NUMBER on a 23505', async () => {

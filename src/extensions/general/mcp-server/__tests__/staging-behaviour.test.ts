@@ -184,6 +184,7 @@ registerPaymentInitiationProvider({
   getBankCapabilities: noBank,
   getCompanyVerification: noBank,
   startCompanyVerification: noBank,
+  createFxQuote: noBank,
 } as PaymentInitiationProvider)
 
 type Tool = (typeof tools)[number]

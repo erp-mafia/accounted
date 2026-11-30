@@ -412,9 +412,10 @@ export function StockCountRegister() {
     c.status === 'draft' && c.signing_request_id ? t('status_signing') : t(`status_${c.status}`)
 
   // Without a started year the page shows the way to one, not a grey button.
-  const headerAction = !canWrite || form || !period ? null : count?.status === 'signed' ? (
+  // Without a count the empty state carries "Ny inventering" (convention 17).
+  const headerAction = !canWrite || form || !period || !count ? null : count.status === 'signed' ? (
     <Button size="toolbar" onClick={() => setConfirmBook(true)}>{t('book')}</Button>
-  ) : count?.status === 'draft' && !pendingSigning ? (
+  ) : count.status === 'draft' && !pendingSigning ? (
     <Button size="toolbar" onClick={() => setSignOpen(true)} disabled={count.rows.length === 0}>{t('sign')}</Button>
   ) : (
     <Button size="toolbar" variant="outline" onClick={startNew}><PlusIcon className="h-4 w-4" aria-hidden />{t('new')}</Button>

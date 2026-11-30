@@ -92,6 +92,12 @@ describe('gnubok_create_supplier: input validation', () => {
     ).rejects.toThrow(/bic/i)
   })
 
+  it('rejects a bank name over 140 characters', async () => {
+    await expect(
+      tool().execute({ name: 'Acme', bank_name: 'B'.repeat(141) }, 'company-1', 'user-1', noopSupabase),
+    ).rejects.toThrow(/bank_name/i)
+  })
+
   it('rejects bankgiro with invalid Luhn check digit', async () => {
     await expect(
       tool().execute({ name: 'Acme', bankgiro: '1234567' }, 'company-1', 'user-1', noopSupabase),
@@ -196,5 +202,27 @@ describe('gnubok_create_supplier: staging behaviour', () => {
     expect(result.preview?.iban).toBe('SE3550000000054910000003')
     expect(result.preview?.bic).toBe('NDEASESS')
     expect(result.preview?.bankgiro).toBe('5050-1055')
+  })
+
+  it('stages the bank name of a foreign supplier, trimmed, beside its IBAN and BIC', async () => {
+    const schema = tool().inputSchema as { properties: Record<string, { type?: string; maxLength?: number }> }
+    expect(schema.properties.bank_name).toMatchObject({ type: 'string', maxLength: 140 })
+
+    const result = await tool().execute(
+      {
+        name: 'Muster GmbH',
+        supplier_type: 'eu_business',
+        country: 'DE',
+        iban: 'DE89370400440532013000',
+        bic: 'COBADEFFXXX',
+        bank_name: ' Commerzbank AG ',
+        dry_run: true,
+      },
+      'company-1',
+      'user-1',
+      noopSupabase,
+    ) as { preview?: { bank_name?: string | null }; dry_run?: boolean }
+    expect(result.dry_run).toBe(true)
+    expect(result.preview?.bank_name).toBe('Commerzbank AG')
   })
 })

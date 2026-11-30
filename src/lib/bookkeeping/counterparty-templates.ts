@@ -7,6 +7,7 @@ import {
   bankRowVatLines,
   generateReverseChargePurchaseLines,
   DEFAULT_REVERSE_CHARGE_KIND,
+  isBasisOffsetAccount,
   isImportBasisAccount,
   isReverseChargeBasisAccount,
   isReverseChargeVatAccount,
@@ -960,8 +961,7 @@ export function patternReplayPlan(pattern: readonly LinePatternEntry[]): Pattern
       e.side !== basis.side &&
       e.ratio !== undefined &&
       Math.abs(e.ratio - basisRatio) <= 0.0002 &&
-      // 4598 (BAS) or a company's own 4599; no basis account ends in 9x.
-      /^4[45]9\d$/.test(e.account),
+      isBasisOffsetAccount(e.account),
     )
     if (!offset) continue
     const entries = pattern.filter((e) => e !== basis && e !== offset)

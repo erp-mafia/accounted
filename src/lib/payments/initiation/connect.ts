@@ -368,6 +368,20 @@ export function createConnectPaymentsProvider(upstream: ConnectorUpstream, deps:
         decoupled: bank.decoupled,
         redirect: bank.redirect,
         basket: { supported: bank.basket.supported, maxPayments: bank.basket.maxPayments },
+        // Absent from a connector on a contract before 2026-11-30: no payments abroad there.
+        crossBorder: bank.crossBorder === true,
+      }
+    },
+
+    async createFxQuote(ctx, request) {
+      const quote = await call('fxQuote', ctx.companyId, { party: toConnectorParty(ctx), ...request })
+      return {
+        fxQuoteId: quote.fxQuoteId,
+        fxRate: quote.fxRate,
+        fee: quote.fee,
+        totalAmount: quote.totalAmount,
+        sourceCurrency: quote.sourceCurrency,
+        targetCurrency: quote.targetCurrency,
       }
     },
 
