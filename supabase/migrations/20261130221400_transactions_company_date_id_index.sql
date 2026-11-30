@@ -6,23 +6,24 @@
 -- its parts with it.
 --
 -- No index holds a company's rows in date order: (company_id) has no date,
--- (company_id, date) covers only rows with no verifikat, and (date) covers
--- every company. To return a page without sorting the whole company first
--- the planner walks (date) backwards across all companies and throws away
--- every row that is not this company's, joining the links and parts for each
--- row it keeps. For a company whose rows are a small share of a busy period
--- that is tens of thousands of other companies' rows read to find 200, on
--- every page and every change of filter.
+-- (company_id, date) covers only rows with no journal_entry_id, and (date)
+-- covers every company. To return a page without sorting the whole company
+-- first the planner walks (date) backwards across all companies and throws
+-- away every row that is not this company's, joining the links and parts for
+-- each row it keeps. For a company whose rows are a small share of a busy
+-- period that is tens of thousands of other companies' rows read to find
+-- 200, on every page and every refetch.
 --
 -- This index holds one company's rows in exactly the order the page asks for,
 -- so a page is its first 200 entries and a date range is a slice of it. The
 -- ascending order by date is the same index read backwards, with a sort
 -- inside each day only.
 --
--- It also serves the reads that ask for a company's rows in a date range
--- without an order, such as the booking duplicate check
--- (lib/transactions/booking-duplicate-detection.ts), which today pick
--- between (company_id) and (date).
+-- It also serves the reads that take a company's rows in a date range and
+-- order them some other way, such as the booking duplicate check
+-- (lib/transactions/booking-duplicate-detection.ts, by id): the range is one
+-- slice of this index, where it was the intersection of (company_id) and
+-- (date).
 --
 -- Its leading column makes idx_transactions_company_id redundant for
 -- lookups; dropping that one is left to a later change.
