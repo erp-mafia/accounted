@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import type { ReactNode } from 'react'
+import { cache, type ReactNode } from 'react'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
@@ -46,7 +46,11 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { InitialSetupState, MomsPeriod, OnboardingProgress, UserUiState } from '@/types'
-import { getDashboardAuthContext } from './request-context'
+import { LeftAfterKnownLine } from '@/components/dashboard/LeftAfterKnownLine'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { loadLeftAfterKnownPayments, type LeftAfterKnownPayments } from '@/lib/forecast/known-left'
+import { createLogger } from '@/lib/logger'
+import { getDashboardAuthContext, getDashboardCompanyRole } from './request-context'
 
 /**
  * Hem's streamed sections. Each is an async server component rendered behind
@@ -109,6 +113,38 @@ const HEM_NOTICE_SLOT_SKIPS: ReadonlySet<Notice['category']> = new Set([
   'bank_switch_needed',
   'bank_connection_expiring',
 ])
+
+const log = createLogger('hem')
+
+/**
+ * What is left in the bank after the known payments, read once per request:
+ * PageHeader writes its facts line twice (in the bar, and under it on a
+ * phone). Nothing for a role that does not see the bank (an invoicer, who is
+ * sent off Hem before this anyway), without a balance to start from, or when
+ * the read fails: Hem never shows a figure with a part missing.
+ */
+const readLeftAfterKnownPayments = cache(async (companyId: string, today: string): Promise<LeftAfterKnownPayments | null> => {
+  const role = await getDashboardCompanyRole()
+  if (!role || isInvoicerRole(role)) return null
+  const { supabase } = await getDashboardAuthContext()
+  try {
+    return await loadLeftAfterKnownPayments(supabase, companyId, today)
+  } catch (err) {
+    log.warn('left after known payments unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  }
+})
+
+/**
+ * Hem's facts line in the top bar: what is left after the known payments,
+ * with its breakdown (lib/forecast/known-left.ts). Streamed behind its own
+ * Suspense with no fallback, so the bar paints at once and the line appears
+ * when it is ready, or not at all.
+ */
+export async function HemLeftAfterKnownSection({ companyId, now }: { companyId: string; now: Date }) {
+  const left = await readLeftAfterKnownPayments(companyId, todayIsoStockholm(now))
+  return left ? <LeftAfterKnownLine left={left} /> : null
+}
 
 export async function HemChecklistSection({
   companyId,

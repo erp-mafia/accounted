@@ -15,7 +15,7 @@ import { RawText } from '@/components/wiki/wiki-parts'
 import { cn, formatCurrency } from '@/lib/utils'
 import type { PictureActivity, PictureAgentCard, PictureCheckLine, PictureChecks, PictureCheckStatus } from '@/lib/agent-context/agent-picture'
 import { checkDoesNotApply, orderedCheckLines } from '@/lib/agent-context/agent-picture-view'
-import { PICTURE_ROWS, isPictureRow, type PictureRow } from '@/lib/agent-context/wiki-views'
+import { isPictureRow, type PictureRow } from '@/lib/agent-context/wiki-views'
 import { AgentPanel, type AgentPanelCalls } from './AgentPanel'
 import type { PictureWords } from './agent-card-text'
 
@@ -33,7 +33,7 @@ function FoldersSkeleton() {
 const KnowledgeFolders = dynamic(() => import('@/components/skills/KnowledgeFolders').then((m) => m.KnowledgeFolders), { loading: () => <FoldersSkeleton /> })
 
 /** What a row of the company's card opens: the rows are named where their addresses are (lib/agent-context/wiki-views.ts). */
-export { PICTURE_ROWS as PICTURE_VIEWS, isPictureRow as isPictureView }
+export { isPictureRow as isPictureView }
 export type PictureView = PictureRow
 type SheetView = Exclude<PictureView, 'context'>
 

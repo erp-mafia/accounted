@@ -25,19 +25,27 @@ const UNAVAILABLE_ERROR_TYPES = new Set(['overloaded_error', 'api_error', 'rate_
 // Class names, for errors that carry no status: the Anthropic SDK's
 // connection errors, the AWS-shaped Bedrock exceptions, and a call our own
 // time limit ended (lib/ai/call-limit.ts): a call that gave no answer in time
-// says nothing about the document.
-const UNAVAILABLE_ERROR_NAMES = new Set([
-  'AiCallTimeoutError',
-  'APIConnectionError',
-  'APIConnectionTimeoutError',
-  'RateLimitError',
-  'InternalServerError',
-  'ThrottlingException',
-  'ServiceUnavailableException',
-  'InternalServerException',
-  'ModelNotReadyException',
-  'ModelTimeoutException',
-])
+// says nothing about the document. Compared without case: inside a stream
+// Bedrock names its exception events in camelCase, and the SDK throws an
+// event it does not model under that name (serviceUnavailableException).
+const UNAVAILABLE_ERROR_NAMES = new Set(
+  [
+    'AiCallTimeoutError',
+    'APIConnectionError',
+    'APIConnectionTimeoutError',
+    'RateLimitError',
+    'InternalServerError',
+    'ThrottlingException',
+    'ServiceUnavailableException',
+    'InternalServerException',
+    'ModelNotReadyException',
+    'ModelTimeoutException',
+  ].map((name) => name.toLowerCase()),
+)
+
+function isUnavailableName(name: unknown): boolean {
+  return typeof name === 'string' && UNAVAILABLE_ERROR_NAMES.has(name.toLowerCase())
+}
 
 // Socket and DNS failures from Node and undici, usually on a fetch error's cause.
 const NETWORK_ERROR_CODES = new Set([
@@ -89,9 +97,7 @@ function looksUnavailable(err: unknown, depth: number): boolean {
   if (type && UNAVAILABLE_ERROR_TYPES.has(type)) return true
   if (typeof err.code === 'string' && NETWORK_ERROR_CODES.has(err.code)) return true
   const ctorName = typeof err.constructor === 'function' ? err.constructor.name : null
-  if ((typeof err.name === 'string' && UNAVAILABLE_ERROR_NAMES.has(err.name)) || (ctorName && UNAVAILABLE_ERROR_NAMES.has(ctorName))) {
-    return true
-  }
+  if (isUnavailableName(err.name) || isUnavailableName(ctorName)) return true
   if (typeof err.message === 'string' && UNAVAILABLE_MESSAGE.test(err.message)) return true
   // The AI SDK wraps its own retries in a RetryError whose lastError is the call's.
   if ('lastError' in err && looksUnavailable(err.lastError, depth + 1)) return true

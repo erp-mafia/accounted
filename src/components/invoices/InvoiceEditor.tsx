@@ -127,8 +127,12 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
-import { DEFAULT_DEFERRED_REVENUE_ACCOUNT } from '@/lib/bookkeeping/accruals/account-suggestions'
+import {
+  DEFAULT_DEFERRED_REVENUE_ACCOUNT,
+  type AccrualPanelValue,
+} from '@/lib/bookkeeping/accruals/account-suggestions'
 import { countCalendarMonths, invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
+import { accrualCopyTargets, invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
 import {
   cashAccountPayee,
   invoicePayeeAccountLabel as payeeAccountLabel,
@@ -2361,6 +2365,20 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         DEFAULT_DEFERRED_REVENUE_ACCOUNT,
         { shouldDirty: true },
       )
+    }
+  }
+
+  // "Använd på alla rader": the other rows that can carry a periodisering
+  // (not text, skattereduktion or zero rows) take this row's period and
+  // account. Their strips stay shut; each row's badge shows the months.
+  const acceptsAccrual = (item: FormData['items'][number] | undefined) =>
+    item != null && invoiceLineAccrualRefusals(item).length === 0
+
+  function applyAccrualToAllRows(sourceIndex: number, value: AccrualPanelValue) {
+    for (const index of accrualCopyTargets(getValues('items'), sourceIndex, acceptsAccrual)) {
+      setValue(`items.${index}.accrual_period_start`, value.start, { shouldDirty: true })
+      setValue(`items.${index}.accrual_period_end`, value.end, { shouldDirty: true })
+      setValue(`items.${index}.accrual_balance_account`, value.balanceAccount, { shouldDirty: true })
     }
   }
 
@@ -5178,6 +5196,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                     setValue(`items.${index}.accrual_balance_account`, next.balanceAccount, { shouldDirty: true })
                                   }}
                                   onRemove={() => toggleAccrual(index)}
+                                  onApplyToAll={
+                                    accrualCopyTargets(watchItems, index, acceptsAccrual).length > 0
+                                      ? (value) => applyAccrualToAllRows(index, value)
+                                      : undefined
+                                  }
                                 />
                                 {errors.items?.[index]?.accrual_period_end && (
                                   <p className="mt-1 text-sm text-destructive">

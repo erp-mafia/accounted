@@ -17,7 +17,7 @@ vi.mock('@/lib/branding/resolve', () => ({
   clearBrandCache: (...args: unknown[]) => clearBrandCacheMock(...args),
 }))
 
-let brandRow: { id: string; logo_url?: string | null } | null = null
+let brandRow: { id: string; logo_url?: string | null; favicon_url?: string | null } | null = null
 let updateError: { message: string } | null = null
 
 const updateEqMock = vi.fn(async () => ({ error: updateError }))
@@ -51,6 +51,10 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { POST, DELETE } from '../route'
+
+// The public URL of the team's folder, as brands.logo_url and favicon_url
+// store it.
+const FOLDER_URL = 'https://project.supabase.co/storage/v1/object/public/logos/byra/team-1'
 
 function authed() {
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, error: null })
@@ -155,6 +159,30 @@ describe('POST /api/byra/brand/logo', () => {
     expect(clearBrandCacheMock).toHaveBeenCalled()
   })
 
+  it('keeps the tab icon the brand points to in the same folder', async () => {
+    authed()
+    ownerMembership()
+    brandRow = { id: 'brand-1', logo_url: null, favicon_url: `${FOLDER_URL}/favicon-1700000000.png` }
+    storageListMock.mockResolvedValueOnce({
+      data: [{ name: 'logo-old.png' }, { name: 'favicon-1700000000.png' }],
+    })
+    const res = await POST(uploadRequest())
+
+    expect(res.status).toBe(200)
+    expect(storageRemoveMock).toHaveBeenCalledWith(['byra/team-1/logo-old.png'])
+  })
+
+  it('removes nothing when the folder holds only the tab icon', async () => {
+    authed()
+    ownerMembership()
+    brandRow = { id: 'brand-1', logo_url: null, favicon_url: `${FOLDER_URL}/favicon.png` }
+    storageListMock.mockResolvedValueOnce({ data: [{ name: 'favicon.png' }] })
+    const res = await POST(uploadRequest())
+
+    expect(res.status).toBe(200)
+    expect(storageRemoveMock).not.toHaveBeenCalled()
+  })
+
   it('returns 500 when the brands update fails', async () => {
     authed()
     ownerMembership()
@@ -185,6 +213,23 @@ describe('DELETE /api/byra/brand/logo', () => {
     expect(storageRemoveMock).toHaveBeenCalledWith(['byra/team-1/logo-old.png'])
     expect(updateMock).toHaveBeenCalledWith({ logo_url: null })
     expect(clearBrandCacheMock).toHaveBeenCalled()
+  })
+
+  it('keeps the tab icon the brand points to when the logo goes', async () => {
+    authed()
+    ownerMembership()
+    brandRow = {
+      id: 'brand-1',
+      logo_url: `${FOLDER_URL}/logo-old.png`,
+      favicon_url: `${FOLDER_URL}/favicon-1700000000.png`,
+    }
+    storageListMock.mockResolvedValueOnce({
+      data: [{ name: 'logo-old.png' }, { name: 'favicon-1700000000.png' }],
+    })
+    const res = await DELETE()
+
+    expect(res.status).toBe(200)
+    expect(storageRemoveMock).toHaveBeenCalledWith(['byra/team-1/logo-old.png'])
   })
 
   it('refuses an SVG even when declared as image/png (magic bytes decide)', async () => {

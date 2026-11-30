@@ -113,6 +113,8 @@ interface TransaktionerEnvelope {
     skattekonto_account?: string
     /** The date of the ingående balans on that account: an unbooked row before it is carried by it. */
     opening_balance_date?: string | null
+    /** false: the company keeps its skattekonto outside the books, so no row is work here. */
+    in_books?: boolean
   }
 }
 
@@ -162,6 +164,10 @@ export default function SkattekontoPage() {
   const skattekontoAccount = isSkattekontoLedgerAccount(tx?.skattekonto_account)
     ? tx.skattekonto_account
     : SKATTEKONTO_ACCOUNT_DEFAULT
+  // The company keeps its skattekonto outside the books
+  // (lib/company/skattekonto-in-books.ts): the rows are shown as they
+  // stand at Skatteverket, with nothing to book, match or ignore.
+  const inBooks = tx?.in_books !== false
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   // Row whose inline booking dialog is open (null = closed).
@@ -646,9 +652,11 @@ export default function SkattekontoPage() {
   // and the Ignorerade band is already ignored, so neither gets a checkbox.
   const selectableIds = useMemo(
     () =>
-      [...(tx?.upcoming ?? []), ...(tx?.overdue ?? []), ...(tx?.booked ?? [])]
-        .filter((r) => !r.journal_entry_id)
-        .map((r) => r.id),
+      tx?.in_books === false
+        ? []
+        : [...(tx?.upcoming ?? []), ...(tx?.overdue ?? []), ...(tx?.booked ?? [])]
+            .filter((r) => !r.journal_entry_id)
+            .map((r) => r.id),
     [tx],
   )
   const selection = useBulkSelection(selectableIds)
@@ -954,6 +962,15 @@ export default function SkattekontoPage() {
         )}
       </BulkSelectionBar>
 
+      {!inBooks && (
+        <p className="px-1 text-xs leading-5 text-muted-foreground">
+          {t('not_in_books_notice')}{' '}
+          <Link href="/settings/skatteverket" className={QUIET_LINK_CLASS}>
+            {t('not_in_books_settings_link')}
+          </Link>
+        </p>
+      )}
+
       {/* One dry table with band rows (concept): Kommande, Förfallna, Genomförda */}
       <SkattekontoTable
         tx={tx}
@@ -1154,6 +1171,7 @@ function SkattekontoTable({
   // account are carried by it: no work, so the band count leaves them out
   // and the row says so (isOpenSkattekontoRow, the reading Att göra counts).
   const openingDate = tx?.opening_balance_date ?? null
+  const inBooks = tx?.in_books !== false
 
   const allSections: TableSection[] = [
     { key: 'upcoming', label: t('band_upcoming'), rows: tx?.upcoming ?? [] },
@@ -1217,7 +1235,7 @@ function SkattekontoTable({
                   className="px-4 py-2 text-xs font-semibold text-muted-foreground"
                 >
                   {section.label}
-                  {section.key === 'booked' && section.rows.some((r) => isOpenSkattekontoRow(r, openingDate)) && (
+                  {inBooks && section.key === 'booked' && section.rows.some((r) => isOpenSkattekontoRow(r, openingDate)) && (
                     <span className="ml-2 font-normal normal-case tracking-normal">
                       · {t('band_not_booked_count', { count: section.rows.filter((r) => isOpenSkattekontoRow(r, openingDate)).length })}
                     </span>
@@ -1237,6 +1255,7 @@ function SkattekontoTable({
                   onUnignore={onUnignore}
                   showInterestDate={section.interestDateRowIds.has(row.id)}
                   inOpeningBalance={section.key === 'booked' && isSkattekontoRowBeforeHistory(row, openingDate)}
+                  inBooks={inBooks}
                 />
               ))}
             </Fragment>
@@ -1258,6 +1277,7 @@ function SkattekontoRow({
   onUnignore,
   showInterestDate,
   inOpeningBalance,
+  inBooks,
 }: {
   row: SkattekontoTransactionWithSuggestion
   section: TableSection['key']
@@ -1270,6 +1290,8 @@ function SkattekontoRow({
   showInterestDate: boolean
   /** Unbooked but dated before the ingående balans, which carries it. */
   inOpeningBalance: boolean
+  /** false: the skattekonto is kept outside the books; the row is shown, never worked. */
+  inBooks: boolean
 }) {
   const t = useTranslations('skattekonto')
   // Whether shift was held on the checkbox click, for range selection.
@@ -1278,7 +1300,7 @@ function SkattekontoRow({
   const isBooked = !!row.journal_entry_id
   const isIgnoredSection = section === 'ignored'
   const { canWrite, lockedTitle } = useViewerLock()
-  const selectable = canWrite && !isBooked && !isIgnoredSection
+  const selectable = inBooks && canWrite && !isBooked && !isIgnoredSection
   const displayDate = rowDisplayDate(row, section)
 
   return (
@@ -1321,7 +1343,7 @@ function SkattekontoRow({
           )}
           {/* Chips mark exceptions: only a *genomförd* row that is still
               unbooked deviates; upcoming rows are unbooked by nature. */}
-          {section === 'booked' && !isBooked && (
+          {inBooks && section === 'booked' && !isBooked && (
             row.match_suggestion ? (
               /* data-ph-mask: the voucher reference is user data */
               <Badge variant="warning" className="font-normal" data-ph-mask="">
@@ -1378,7 +1400,7 @@ function SkattekontoRow({
             </Link>
             <OpenInNewTab href={`/bookkeeping/${row.journal_entry_id}`} />
           </span>
-        ) : (
+        ) : !inBooks ? null : (
           <span className={cn('inline-flex items-center gap-3', HOVER_REVEAL_CLASS)}>
             <button
               type="button"

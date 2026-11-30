@@ -36,6 +36,10 @@ vi.mock('@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator', () => ({
 vi.mock('@/lib/bokslut/reserves/overavskrivningar-calculator', () => ({
   calculateOveravskrivningar: vi.fn(),
 }))
+vi.mock('@/lib/reports/ink2/prior-year-deficit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reports/ink2/prior-year-deficit')>()),
+  priorYearDeficit: vi.fn(async () => null),
+}))
 vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (importOriginal) => {
   const actual = await importOriginal<
     typeof import('@/lib/bokslut/reserves/periodiseringsfond-service')
@@ -53,6 +57,7 @@ import {
   listExistingPeriodiseringsfonder,
   SchablonintaktRateNotConfiguredError,
 } from '@/lib/bokslut/reserves/periodiseringsfond-service'
+import { priorYearDeficit } from '@/lib/reports/ink2/prior-year-deficit'
 import { bookedTaxCorrection, buildDispositionsProposal, dividendConfirmationWarning } from '../dispositions-proposal-builder'
 import type { TaxAdjustmentItem, TaxAdjustmentSnapshot } from '../types'
 
@@ -133,6 +138,41 @@ beforeEach(() => {
   })
   vi.mocked(calculateSarskildLoneskatt).mockResolvedValue(null)
   vi.mocked(calculateBolagsskatt).mockReturnValue(bolagsskattProposal)
+})
+
+describe('buildDispositionsProposal: the prior-year deficit reminder (INK2S 4.14 a)', () => {
+  const lastYear = { fiscalPeriodName: 'Räkenskapsår 2025', deficit: 84_000 }
+  const reminded = (warnings: readonly string[] | undefined) => (warnings ?? []).some((w) => w.includes('underskott på 84000 kr'))
+  const snapshot = (lossRegister?: TaxAdjustmentSnapshot['lossRegister']): TaxAdjustmentSnapshot => ({
+    items: [],
+    nonDeductibleExpenses: 0,
+    nonTaxableIncome: 0,
+    deficitCarryforward: 0,
+    ...(lossRegister ? { lossRegister } : {}),
+  })
+
+  it('reminds when 4.14 a is empty, with the register switched off or switched on without a row for the year', async () => {
+    vi.mocked(priorYearDeficit).mockResolvedValue(lastYear)
+    const supabase = supabaseFor({ period_start: '2026-01-01', period_end: '2026-12-31' })
+    for (const taxAdjustments of [snapshot(), snapshot({ row: null, overridden: false })]) {
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(taxAdjustments)
+      const proposal = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+      expect(reminded((proposal as { warnings?: string[] }).warnings)).toBe(true)
+    }
+  })
+
+  it('stays quiet when the register has a row for the year', async () => {
+    vi.mocked(priorYearDeficit).mockResolvedValue(lastYear)
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(
+      snapshot({
+        row: { taxLossCarryforwardId: 'tlc-1', broughtForward: 0, amountBlockReduction: 0, groupBlockReduction: 0, deductible: 0, source: 'manual' },
+        overridden: false,
+      }),
+    )
+    const proposal = await buildDispositionsProposal(supabaseFor({ period_start: '2026-01-01', period_end: '2026-12-31' }), 'company-1', 'period-1')
+    expect(reminded((proposal as { warnings?: string[] }).warnings)).toBe(false)
+    expect(priorYearDeficit).not.toHaveBeenCalled()
+  })
 })
 
 describe('buildDispositionsProposal: schablonintäkt rate resolution', () => {

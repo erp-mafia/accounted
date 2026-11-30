@@ -74,6 +74,7 @@ import {
   findOrderForDebit,
   isDebitLinkableOrder,
   isDebitSettleableOrder,
+  orderDebitAmount,
   type DebitLinkBasis,
   type DebitMatchBasis,
 } from './debit-match'
@@ -832,8 +833,8 @@ async function unbookedDebitFor(
     .select('*')
     .eq('company_id', order.company_id)
     .eq('cash_account_id', order.cash_account_id)
-    .eq('currency', order.currency)
-    .eq('amount', -Number(order.amount))
+    .eq('currency', orderDebitAmount(order).currency)
+    .eq('amount', -orderDebitAmount(order).amount)
     .is('supplier_invoice_id', null)
     .in('import_source', [...DEBIT_FEEDS])
     .gte('date', addDaysIso(order.requested_execution_date, -(DEBIT_WINDOW_DAYS_BEFORE + DEBIT_READ_SLACK_DAYS)))
@@ -941,8 +942,8 @@ async function linkableDebitFor(
     .select('*')
     .eq('company_id', order.company_id)
     .eq('cash_account_id', order.cash_account_id)
-    .eq('currency', order.currency)
-    .eq('amount', -Number(order.amount))
+    .eq('currency', orderDebitAmount(order).currency)
+    .eq('amount', -orderDebitAmount(order).amount)
     .is('supplier_invoice_id', null)
     .eq('is_ignored', false)
     .in('import_source', [...DEBIT_FEEDS])

@@ -117,6 +117,16 @@ describe('resolveDebtor', () => {
     expect(resolveDebtor({ ...svea, enabled: false }, { bank_name: 'Svea Bank', bic: 'SVEASESS' })).toEqual({ ok: false, reason: 'account_disabled' })
   })
 
+  it('refuses an account at Ålandsbanken by its connection\'s BIC: payments from it are refused at the bank after approval (crm#2361)', () => {
+    // The connection's BIC decides, whatever the IBAN's bank code (the IBAN Registry's example IBAN here).
+    const aland = { ...account, iban: 'SE4550000000058398257466' }
+    expect(resolveDebtor(aland, { bank_name: 'Ålandsbanken', bic: 'AABASESS', affiliated_aspsp_id: null, psu_type: 'business' })).toEqual({
+      ok: false,
+      reason: 'bank_not_supported',
+    })
+    expect(resolveDebtor(aland, { bank_name: 'Ålandsbanken', bic: 'AABASESSXXX' })).toEqual({ ok: false, reason: 'bank_not_supported' })
+  })
+
   it('refuses a Svea Bank account by its IBAN when the connection stores no BIC (crm#2071)', () => {
     // Enable Banking connections store no BIC, and no Svea BIC is derived from the tables.
     const svea = { ...account, iban: 'SE4496600000000012345678' }

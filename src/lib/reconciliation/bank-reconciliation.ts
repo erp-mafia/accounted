@@ -39,7 +39,6 @@ const log = createLogger('reconciliation.bank')
 // of re-implementing it. Re-exported here unchanged: this module stayed its
 // public home for bank reconciliation and its importers.
 export { ledgerLineAmountIn }
-export type { LedgerLineAmount }
 
 // ============================================================
 // Types

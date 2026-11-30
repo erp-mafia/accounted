@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import { ChevronDownIcon, ChevronRightIcon, ExclamationCircleIcon } from '@/components/icons'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -11,15 +11,6 @@ import {
   type ReportSourceLine,
   type ReportSourceFetcher,
 } from '@/lib/reports/source-lines'
-
-interface ReportRowExpansionProps {
-  /** Lazy fetcher invoked the first time the row is expanded. */
-  fetcher: ReportSourceFetcher
-  /** Column span used by the inline expansion `<tr>`. */
-  colSpan: number
-  /** Stable id used as the toggle's aria-controls reference. */
-  rowId: string
-}
 
 interface UseSourceLinesResult {
   lines: ReportSourceLine[] | null
@@ -56,67 +47,6 @@ export function useSourceLines(fetcher: ReportSourceFetcher): UseSourceLinesResu
   const load = useCallback(() => loader.load(), [loader])
 
   return { lines, loading, error, load }
-}
-
-/**
- * Drilldown affordance for aggregated report rows.
- *
- * Renders two cells (the chevron-toggle is placed in the calling row; the
- * expansion itself is rendered as a sibling `<tr>` only when expanded).
- * The caller is responsible for placing `<ReportRowExpansion.Toggle>` inside
- * the aggregated row and `<ReportRowExpansion.Panel>` immediately below.
- *
- * Usage:
- *   const expansion = useReportRowExpansion(fetcher, rowId)
- *   <tr><td>{expansion.toggle}</td>...</tr>
- *   {expansion.panel(6)}
- *
- * Or use the all-in-one component below where the caller owns the
- * surrounding `<tr>` and just plugs the expansion in.
- */
-export function ReportRowExpansion({
-  fetcher,
-  colSpan,
-  rowId,
-}: ReportRowExpansionProps) {
-  const [expanded, setExpanded] = useState(false)
-  const { lines, loading, error, load } = useSourceLines(fetcher)
-
-  const toggle = useCallback(() => {
-    const next = !expanded
-    setExpanded(next)
-    if (next) load()
-  }, [expanded, load])
-
-  return (
-    <>
-      <td className="py-2 w-8">
-        <button
-          type="button"
-          onClick={toggle}
-          aria-expanded={expanded}
-          aria-controls={`expansion-${rowId}`}
-          aria-label={expanded ? 'Dölj verifikat' : 'Visa verifikat'}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
-        >
-          {expanded ? (
-            <ChevronDownIcon className="h-4 w-4" />
-          ) : (
-            <ChevronRightIcon className="h-4 w-4" />
-          )}
-        </button>
-      </td>
-      {expanded && (
-        <ExpansionPanel
-          colSpan={colSpan}
-          loading={loading}
-          error={error}
-          lines={lines}
-          rowId={rowId}
-        />
-      )}
-    </>
-  )
 }
 
 /**
@@ -180,30 +110,6 @@ function RowExpansionToggle({
         <ChevronRightIcon className="h-4 w-4" />
       )}
     </button>
-  )
-}
-
-/**
- * Body of the expansion when the wrapping `<td>` colSpan is provided:
- * renders inline (used by ReportRowExpansion).
- */
-function ExpansionPanel({
-  colSpan,
-  loading,
-  error,
-  lines,
-  rowId,
-}: {
-  colSpan: number
-  loading: boolean
-  error: string | null
-  lines: ReportSourceLine[] | null
-  rowId: string
-}) {
-  return (
-    <td colSpan={colSpan} id={`expansion-${rowId}`} className="bg-muted/20 p-0">
-      <ExpansionContent loading={loading} error={error} lines={lines} />
-    </td>
   )
 }
 
@@ -315,4 +221,3 @@ function ExpansionContent({
     </div>
   )
 }
-

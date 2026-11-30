@@ -1,4 +1,4 @@
-import { BookingTemplateLineSchema, BookingTemplateCategorySchema, BookingTemplateEntityTypeSchema } from '@/lib/bookkeeping/booking-template-schemas'
+import { BookingTemplateLineSchema, BookingTemplateCategorySchema, BookingTemplateEntityTypeSchema, BookingTemplateAmountModeSchema } from '@/lib/bookkeeping/booking-template-schemas'
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { z } from 'zod'
@@ -13,6 +13,7 @@ const UpdateBookingTemplateSchema = z.object({
   category: BookingTemplateCategorySchema.optional(),
   entity_type: BookingTemplateEntityTypeSchema.optional(),
   lines: z.array(BookingTemplateLineSchema).min(2).optional(),
+  amount_mode: BookingTemplateAmountModeSchema.optional(),
 })
 
 /**

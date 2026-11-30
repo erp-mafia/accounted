@@ -17,8 +17,6 @@ export const ZETTLE_SYNC_TIMEOUT_MS = 310_000
 export type ZettleRequestResult<T> = PanelRequestResult<T>
 export type ZettleRequestOptions = PanelRequestOptions
 
-export { serverErrorMessage } from '@/lib/browser/panel-request'
-
 export function zettleRequest<T>(options: ZettleRequestOptions): Promise<ZettleRequestResult<T>> {
   return panelRequest<T>({ timeoutMs: ZETTLE_ACTION_TIMEOUT_MS, ...options })
 }

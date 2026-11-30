@@ -1,6 +1,6 @@
 /**
  * pg-real tests for 20261030020000_bolaget_capital.sql (and the VALIDATE in
- * 20261030020100): RLS keeps the capital registers to their company, a
+ * 20261030020100) and the capital migrations after it: RLS keeps the capital registers to their company, a
  * viewer only reads, a booked dividend keeps its figures and its split per
  * holder, the status only moves forward (a booking's claim is released
  * only while no verifikat is written), nothing is deleted, booked
@@ -168,6 +168,77 @@ describe('dividends: frozen once booked', () => {
   })
 })
 
+describe('dividends: one verifikat is one dividend\'s (20261130161000)', () => {
+  it('refuses a second dividend naming the same payout or decision verifikat, unless the first is cancelled', async () => {
+    const c = await seedCompany()
+    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const decision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 2 })
+    const first = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET payout_entry_id = $2, decision_entry_id = $3 WHERE id = $1`, [first, payout, decision])
+    const second = await dividend(c)
+    await expect(getPool().query(`UPDATE public.dividends SET payout_entry_id = $2 WHERE id = $1`, [second, payout])).rejects.toMatchObject({ code: '23505' })
+    await expect(getPool().query(`UPDATE public.dividends SET decision_entry_id = $2 WHERE id = $1`, [second, decision])).rejects.toMatchObject({ code: '23505' })
+    await expect(getPool().query(
+      `INSERT INTO public.dividends (company_id, decided_on, decided_by, origin, total_amount, record_date, record_date_basis, payment_date, payout_entry_id)
+       VALUES ($1, '2026-05-01', 'arsstamma', 'ledger', 100000, '2026-05-01', 'decision_date', '2026-05-15', $2)`,
+      [c.companyId, payout],
+    )).rejects.toMatchObject({ code: '23505' })
+    // The first one cancelled (still decided here), its verifikat can be named again.
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [first])
+    await getPool().query(`UPDATE public.dividends SET payout_entry_id = $2, decision_entry_id = $3 WHERE id = $1`, [second, payout, decision])
+  })
+})
+
+describe('dividends: a booked or paid dividend is cancelled by storno (20261130161100)', () => {
+  async function booked(c: Company, paid: boolean) {
+    const decision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 2 })
+    const stornoDecision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 3 })
+    const stornoPayout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 4 })
+    const id = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET status = 'booked', source_account = '2098' WHERE id = $1`, [id])
+    await getPool().query(`UPDATE public.dividends SET decision_entry_id = $2 WHERE id = $1`, [id, decision])
+    if (paid) await getPool().query(`UPDATE public.dividends SET status = 'paid', paid_on = '2026-05-15', payout_entry_id = $2 WHERE id = $1`, [id, payout])
+    return { id, stornoDecision, stornoPayout }
+  }
+
+  it('cancels a booked dividend only with the storno of its decision recorded in the same write', async () => {
+    const c = await seedCompany()
+    const { id, stornoDecision } = await booked(c, false)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await expect(getPool().query(`UPDATE public.dividends SET decision_reversal_entry_id = $2 WHERE id = $1`, [id, stornoDecision])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled', decision_reversal_entry_id = $2 WHERE id = $1`, [id, stornoDecision])
+    // Written once, and a cancelled dividend stays cancelled.
+    await expect(getPool().query(`UPDATE public.dividends SET decision_reversal_entry_id = NULL WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_FROZEN/)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'booked' WHERE id = $1`, [id])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+  })
+
+  it('cancels a paid dividend only with the stornos of its decision and its payout', async () => {
+    const c = await seedCompany()
+    const { id, stornoDecision, stornoPayout } = await booked(c, true)
+    await expect(getPool().query(`UPDATE public.dividends SET status = 'cancelled', decision_reversal_entry_id = $2 WHERE id = $1`, [id, stornoDecision])).rejects.toThrow(/DIVIDEND_STATUS_INVALID/)
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled', decision_reversal_entry_id = $2, payout_reversal_entry_id = $3 WHERE id = $1`, [id, stornoDecision, stornoPayout])
+    const row = await getPool().query(`SELECT status, decision_entry_id IS NOT NULL AS has_decision, payout_entry_id IS NOT NULL AS has_payout FROM public.dividends WHERE id = $1`, [id])
+    expect(row.rows[0]).toEqual({ status: 'cancelled', has_decision: true, has_payout: true })
+  })
+
+  it('withdraws a ledger record without a storno, and keeps the release of a failed claim', async () => {
+    const c = await seedCompany()
+    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const res = await getPool().query<{ id: string }>(
+      `INSERT INTO public.dividends (company_id, decided_on, decided_by, origin, total_amount, record_date, record_date_basis, payment_date, payout_entry_id)
+       VALUES ($1, '2026-05-01', 'arsstamma', 'ledger', 100000, '2026-05-01', 'decision_date', '2026-05-15', $2) RETURNING id`,
+      [c.companyId, payout],
+    )
+    await getPool().query(`UPDATE public.dividends SET status = 'paid', paid_on = '2026-05-15' WHERE id = $1`, [res.rows[0]!.id])
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [res.rows[0]!.id])
+
+    const id = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET status = 'booked', source_account = '2098' WHERE id = $1`, [id])
+    await getPool().query(`UPDATE public.dividends SET status = 'decided' WHERE id = $1`, [id])
+  })
+})
+
 describe('tillskott and capital changes: frozen once booked', () => {
   it('keeps a booked tillskott as booked and never deletes it', async () => {
     const holder = await party(a, 'Frusen Tillskott')
@@ -203,6 +274,64 @@ describe('tillskott and capital changes: frozen once booked', () => {
   })
 })
 
+describe('capital_changes: the överkurs split (20261130161200)', () => {
+  it('keeps the bunden part within the överkurs, and frozen once the payment is booked', async () => {
+    const c = await seedCompany()
+    await expect(getPool().query(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount, premium_bound_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500, 97500.01)`,
+      [c.companyId],
+    )).rejects.toMatchObject({ code: '23514' })
+    const res = await getPool().query<{ id: string; premium_bound_amount: string }>(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500) RETURNING id, premium_bound_amount`,
+      [c.companyId],
+    )
+    expect(Number(res.rows[0]!.premium_bound_amount)).toBe(0)
+    const id = res.rows[0]!.id
+    await getPool().query(`UPDATE public.capital_changes SET premium_bound_amount = 40000 WHERE id = $1`, [id])
+    const payment = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    await getPool().query(`UPDATE public.capital_changes SET payment_entry_id = $2 WHERE id = $1`, [id, payment])
+    await expect(getPool().query(`UPDATE public.capital_changes SET premium_bound_amount = 0 WHERE id = $1`, [id])).rejects.toThrow(/CAPITAL_CHANGE_FROZEN/)
+  })
+})
+
+describe('capital_changes: a booking claims its step (20261130161300)', () => {
+  it('lets one conditional claim win, takes only the two steps, and clears with the verifikat', async () => {
+    const c = await seedCompany()
+    const res = await getPool().query<{ id: string }>(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500) RETURNING id`,
+      [c.companyId],
+    )
+    const id = res.rows[0]!.id
+    const claim = `UPDATE public.capital_changes SET booking_claim = 'payment'
+                    WHERE id = $1 AND status = 'decided' AND booking_claim IS NULL AND payment_entry_id IS NULL`
+    expect((await getPool().query(claim, [id])).rowCount).toBe(1)
+    expect((await getPool().query(claim, [id])).rowCount).toBe(0)
+    await expect(getPool().query(`UPDATE public.capital_changes SET booking_claim = 'storno' WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' })
+    const payment = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    await getPool().query(`UPDATE public.capital_changes SET payment_entry_id = $2, booking_claim = NULL WHERE id = $1`, [id, payment])
+    expect((await getPool().query(claim, [id])).rowCount).toBe(0)
+  })
+})
+
+describe('capital_changes: the stämma\'s approval of a board decision (20261130161400)', () => {
+  it('holds an approval day only for a nyemission the board decided', async () => {
+    const c = await seedCompany()
+    await getPool().query(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount, stamma_approved_on)
+       VALUES ($1, 'nyemission', '2026-09-01', 'styrelse', 100, 2500, 1000, 97500, '2026-09-20')`,
+      [c.companyId],
+    )
+    await expect(getPool().query(
+      `INSERT INTO public.capital_changes (company_id, kind, decided_on, decided_by, share_count, share_capital_amount, price_per_share, premium_amount, stamma_approved_on)
+       VALUES ($1, 'nyemission', '2026-09-01', 'extra_stamma', 100, 2500, 1000, 97500, '2026-09-20')`,
+      [c.companyId],
+    )).rejects.toMatchObject({ code: '23514' })
+  })
+})
+
 describe('KU31', () => {
   it('holds one answer per year and one specification number per recipient and year', async () => {
     await expect(getPool().query(`INSERT INTO public.ku31_filings (company_id, income_year) VALUES ($1, 2026)`, [a.companyId])).rejects.toMatchObject({ code: '23505' })
@@ -227,7 +356,7 @@ describe('KU31', () => {
 
 describe('checks expanded by the migration', () => {
   it('accepts the capital pending operation types', async () => {
-    for (const type of ['create_dividend', 'book_dividend', 'pay_dividend', 'create_shareholder_contribution', 'create_capital_change', 'book_capital_change']) {
+    for (const type of ['create_dividend', 'book_dividend', 'pay_dividend', 'cancel_dividend', 'create_shareholder_contribution', 'create_capital_change', 'book_capital_change']) {
       const client = await getPool().connect()
       try {
         await client.query('BEGIN')

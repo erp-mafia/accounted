@@ -15,7 +15,7 @@ export const GET = withRouteContext(
 
     const { data, error } = await supabase
       .from('booking_template_library')
-      .select('name, description, category, entity_type, lines')
+      .select('name, description, category, entity_type, lines, amount_mode')
       .eq('company_id', companyId)
       .eq('is_active', true)
       .eq('is_system', false)

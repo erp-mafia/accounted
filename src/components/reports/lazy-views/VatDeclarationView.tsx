@@ -60,7 +60,7 @@ import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
 import { cn, formatAmount, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
+import { passedVatDeclarationChecks, runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
 import { rcInputTotalsFromDeclaration } from '@/lib/reports/vat-declaration'
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
 import {
@@ -1186,6 +1186,14 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const checks =
     reviewInputs && reviewsSettled ? applyVatCheckReviews(rawChecks, checkReviews.reviews, reviewInputs) : rawChecks
   const checksBlocked = isFilingBlocked(checks)
+  // The checks that had something to check and found nothing, said as such
+  // instead of only the failures.
+  const passedChecks = data
+    ? passedVatDeclarationChecks(data.rutor, checks, {
+        ledger: data.revenueAccountsWithoutRuta !== undefined && data.vatAccountsWithoutRuta !== undefined,
+        rcBasisScanned: rcBasisScan.status === 'scanned',
+      })
+    : []
   const errorCount = checks.filter((c) => c.status === 'ERROR').length
   const warningCount = checks.filter((c) => c.status === 'WARNING' && !c.review).length
   // The per-verifikat gaps are advisory (the period matches per momssats):
@@ -1498,6 +1506,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
               reviewInputs={reviewInputs}
               rcBasisAdvisory={rcBasisAdvisory}
               onReviewsChanged={() => setReviewsRefreshKey((k) => k + 1)}
+              passed={passedChecks}
             />
             </section>
           )}

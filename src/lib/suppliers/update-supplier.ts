@@ -18,7 +18,7 @@ import { refuseUnknownSupplierDimensions, tolerateMissingDefaultDimensions } fro
 
 /** The supplier record every door reads back. */
 export const SUPPLIER_COLUMNS =
-  'id, name, supplier_type, email, phone, address_line1, address_line2, postal_code, city, country, org_number, vat_number, bankgiro, plusgiro, bank_account, clearing_number, account_number, iban, bic, default_expense_account, default_payment_terms, default_currency, self_billing_agreement_ref, auto_debit, default_dimensions, notes, party_id, archived_at, created_at, updated_at'
+  'id, name, supplier_type, email, phone, address_line1, address_line2, postal_code, city, country, org_number, vat_number, bankgiro, plusgiro, bank_account, clearing_number, account_number, iban, bic, bank_name, default_expense_account, default_payment_terms, default_currency, self_billing_agreement_ref, auto_debit, default_dimensions, notes, party_id, archived_at, created_at, updated_at'
 
 export const SupplierRecordSchema = z.object({
   id: z.string().uuid(),
@@ -41,6 +41,8 @@ export const SupplierRecordSchema = z.object({
   account_number: z.string().nullable(),
   iban: z.string().nullable(),
   bic: z.string().nullable(),
+  /** Name of the bank holding the account; a payment abroad names it beside the BIC. */
+  bank_name: z.string().nullable(),
   default_expense_account: z.string().nullable(),
   default_payment_terms: z.number(),
   default_currency: z.string(),
@@ -82,6 +84,7 @@ export const WRITABLE_FIELDS = [
   'account_number',
   'iban',
   'bic',
+  'bank_name',
   'default_expense_account',
   'default_payment_terms',
   'default_currency',
@@ -123,6 +126,7 @@ const IDENTIFYING_FIELDS: ReadonlySet<string> = new Set([
   'account_number',
   'iban',
   'bic',
+  'bank_name',
 ])
 
 /**

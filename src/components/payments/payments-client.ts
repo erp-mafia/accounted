@@ -39,6 +39,8 @@ export interface PaymentsAvailability {
   accounts: PayableAccount[]
   /** The person has a BankID login on file, so signing needs no typed personnummer. */
   signer_known: boolean
+  /** Supplier invoices in another currency can be paid abroad from a SEK account. Absent from servers before it. */
+  cross_border?: boolean
   /** Where the company's verification stands; null when payments are not open or it could not be read. Absent from servers before it. */
   verification?: CompanyVerification | null
   /** What stands between the company and a signed payment (lib/payments/orders/readiness). Absent from servers before it. */
@@ -76,6 +78,9 @@ export interface PaymentOrder {
   status: PaymentOrderStatus
   amount: number
   currency: string
+  /** A payment abroad: what the bank debit moves in kronor under its quote, the fee included; null otherwise. Absent from servers before it. */
+  fx_total_amount?: number | null
+  fx_fee?: number | null
   requested_execution_date: string
   cash_account_id: string
   payee_type: PayeeType

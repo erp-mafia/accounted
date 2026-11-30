@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { PACK_CATEGORIES, PACK_ENTITY_TYPES } from '@/lib/packs/schema'
+import type { BookingTemplateAmountMode } from '@/types'
 
 /**
  * Request-body schemas shared by the booking-template routes
@@ -12,10 +13,13 @@ import { PACK_CATEGORIES, PACK_ENTITY_TYPES } from '@/lib/packs/schema'
  * on a line, which the pack validator rejects. A line may also carry a
  * dimensions bag, held to the journal lines' own rule (DimensionsBagSchema);
  * only a cost/revenue line's bag is booked (applyTemplate).
+ *
+ * A line's text is optional: missing, null or empty is stored as '' and the
+ * line books and shows its account's name (templateLineLabel).
  */
 export const BookingTemplateLineSchema = z.object({
   account: z.string().regex(/^\d{4}$/),
-  label: z.string().min(1),
+  label: z.string().nullish().transform((label) => label ?? ''),
   side: z.enum(['debit', 'credit']),
   type: z.enum(['business', 'vat', 'settlement']),
   ratio: z.number().min(0).max(10).optional(),
@@ -26,3 +30,6 @@ export const BookingTemplateLineSchema = z.object({
 export const BookingTemplateCategorySchema = z.enum(PACK_CATEGORIES)
 
 export const BookingTemplateEntityTypeSchema = z.enum(PACK_ENTITY_TYPES)
+
+/** The booking_template_library.amount_mode CHECK (migration 20261130037000). */
+export const BookingTemplateAmountModeSchema = z.enum(['ratio', 'per_line'] as const satisfies readonly BookingTemplateAmountMode[])

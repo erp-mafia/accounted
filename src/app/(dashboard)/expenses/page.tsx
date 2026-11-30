@@ -52,7 +52,7 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useAccounts, useBookingTemplates, useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import type { BookingTemplateWithUsage } from '@/lib/reference-data/fetchers'
 import { TemplateForm } from '@/components/settings/TemplateForm'
-import { applyTemplate, deriveTemplateLinesFromBooking } from '@/lib/bookkeeping/template-library'
+import { deriveTemplateLinesFromBooking, templateFormLines } from '@/lib/bookkeeping/template-library'
 import { BOOKING_TEMPLATES, findMatchingTemplates } from '@/lib/bookkeeping/booking-templates'
 import { useProposalPreview } from '@/lib/hooks/use-proposal-preview'
 import { isInboxItemUnbooked } from '@/lib/documents/inbox-item-state'
@@ -586,7 +586,8 @@ export default function ExpenseClaimsPage() {
         setBookingRows(null)
       } else {
         setBookingRows(
-          applyTemplate(tpl.lines, parsedAmount)
+          // A per-line template's rows come without amounts, to be typed.
+          templateFormLines(tpl, parsedAmount)
             .filter((l) => !/^(15|19|24)/.test(l.account_number) && l.account_number !== liabilityAccount)
             .map((l) => ({
               key: nextRowKey(),

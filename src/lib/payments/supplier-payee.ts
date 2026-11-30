@@ -14,7 +14,9 @@
  */
 
 import { validateBankgiroNumber, validatePlusgiroNumber, validateOcrReference } from '@/lib/bankgiro/luhn'
+import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
 import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
+import { isValidBic, isValidIban } from '@/lib/payments/payment-details'
 
 export type SupplierPayee =
   | { type: 'bankgiro'; bankgiro: string }
@@ -86,6 +88,83 @@ export function resolveSupplierPayee(supplier: SupplierPayeeSource): PayeeResolu
   }
 
   return { ok: false, reason: 'payee_missing' }
+}
+
+/**
+ * What a payment abroad needs of the supplier card: the account (an IBAN
+ * outside Sweden), its bank (BIC and name) and the supplier's postal address,
+ * all of which the provider's cross-border product requires.
+ */
+export interface ForeignPayeeSource {
+  iban: string | null
+  bic?: string | null
+  bank_name?: string | null
+  address_line1?: string | null
+  address_line2?: string | null
+  postal_code?: string | null
+  city?: string | null
+  /** ISO 3166 alpha-2; a legacy card may hold a country name, which does not count. */
+  country?: string | null
+}
+
+export interface ForeignPayee {
+  iban: string
+  bic: string
+  bankName: string
+  address: { street: string; postalCode: string; city: string; country: string }
+}
+
+/** The parts of the supplier card a payment abroad still lacks. */
+export type ForeignPayeeGap = 'iban' | 'bic' | 'bank_name' | 'address'
+
+export type ForeignPayeeResolution = { ok: true; payee: ForeignPayee } | { ok: false; reason: 'payee_abroad_incomplete'; missing: ForeignPayeeGap[] }
+
+/** A card field as one line of text: trimmed, inner whitespace collapsed. */
+function cardText(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The payee of a payment abroad from the supplier card, or what is missing.
+ * The IBAN must be valid and not Swedish (a Swedish account is paid in
+ * kronor), the BIC valid, and the bank name and a whole postal address
+ * (street, postal code, city, ISO country) present. Nothing is guessed.
+ */
+export function resolveForeignPayee(supplier: ForeignPayeeSource): ForeignPayeeResolution {
+  const missing: ForeignPayeeGap[] = []
+  const iban = normalizeIban(supplier.iban)
+  if (!iban || !isValidIban(iban) || iban.startsWith('SE')) missing.push('iban')
+  const bic = cardText(supplier.bic).replace(/\s/g, '').toUpperCase()
+  if (!isValidBic(bic)) missing.push('bic')
+  const bankName = cardText(supplier.bank_name)
+  if (!bankName) missing.push('bank_name')
+  const street = [cardText(supplier.address_line1), cardText(supplier.address_line2)].filter(Boolean).join(', ')
+  const postalCode = cardText(supplier.postal_code)
+  const city = cardText(supplier.city)
+  const country = cardText(supplier.country).toUpperCase()
+  if (!street || !postalCode || !city || !/^[A-Z]{2}$/.test(country)) missing.push('address')
+  if (missing.length > 0 || !iban) return { ok: false, reason: 'payee_abroad_incomplete', missing }
+  return { ok: true, payee: { iban, bic, bankName, address: { street, postalCode, city, country } } }
+}
+
+/** The longest message a payment abroad carries to the payee (the provider's unstructured remittance). */
+export const FOREIGN_MESSAGE_MAX = 140
+
+/**
+ * The message a payment abroad carries: the invoice's payment reference as
+ * the supplier wrote it (an RF creditor reference, or their own), else the
+ * supplier's invoice number; trimmed, at most FOREIGN_MESSAGE_MAX
+ * characters. A Swedish OCR has no meaning abroad, so nothing is checked
+ * against Luhn. Empty when the invoice states neither.
+ */
+export function foreignPaymentMessage(invoice: PaymentReferenceSource): string {
+  const text = cardText(invoice.payment_reference) || cardText(invoice.supplier_invoice_number)
+  return [...text.normalize('NFC')].slice(0, FOREIGN_MESSAGE_MAX).join('').trimEnd()
+}
+
+/** A foreign payee for previews: the IBAN in groups of four and the BIC. */
+export function formatForeignPayeeLabel(payee: Pick<ForeignPayee, 'iban' | 'bic'>): string {
+  return `${payee.iban.replace(/(.{4})/g, '$1 ').trim()} (${payee.bic})`
 }
 
 /** Human-readable payee label for previews and batch views: "BG 5050-1055". */

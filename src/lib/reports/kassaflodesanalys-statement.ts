@@ -57,15 +57,12 @@ import type {
 
 export { KASSAFLODESANALYS_LAYOUT } from './kassaflodesanalys-layout'
 export type {
-  KassaflodesanalysAmounts,
-  KassaflodesanalysJusteringar,
   KassaflodesanalysLayoutRow,
   KassaflodesanalysLineKey,
   KassaflodesanalysPreviousStatus,
   KassaflodesanalysSection,
   KassaflodesanalysStatement,
   KassaflodesanalysYear,
-  LikvidaMedelComposition,
   LikvidaMedelDefinition,
 } from './kassaflodesanalys-layout'
 

@@ -140,27 +140,6 @@ export function groupRows<T extends NeedRowFacts>(rows: readonly T[]): Array<{ g
   )
 }
 
-/** A group's line: the first `keep` names and how many more there are. */
-export function groupNames(names: readonly string[], keep = 3): { shown: string[]; more: number } {
-  const clean = names.map((name) => name.trim()).filter(Boolean)
-  return { shown: clean.slice(0, keep), more: Math.max(0, clean.length - keep) }
-}
-
-/**
- * The names of a group's rows for its line on Hem. A count follows a name
- * where the group's title does not already say that number: in a group of
- * several rows, and in a group whose title counts differently (a backlog of
- * 587 vouchers is one thing to the headline).
- */
-export function groupNameParts(
-  rows: ReadonlyArray<NeedRowFacts & { count?: number }>,
-): string[] {
-  const titleCount = countThings(rows)
-  return rows.map((row) =>
-    row.count !== undefined && row.count > 1 && (rows.length > 1 || row.count !== titleCount) ? `${row.name} (${row.count})` : row.name,
-  )
-}
-
 /** How many rows of a group the list shows before "Visa alla N". */
 export const GROUP_ROWS_SHOWN = 10
 
