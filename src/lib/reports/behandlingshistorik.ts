@@ -78,15 +78,10 @@ import {
 } from '@/lib/reports/behandlingshistorik-types'
 
 export {
-  BEHANDLINGSHISTORIK_CATEGORIES,
-  BEHANDLINGSHISTORIK_CATEGORY_LABELS,
-  type BehandlingshistorikActor,
-  type BehandlingshistorikActorType,
   type BehandlingshistorikCategory,
   type BehandlingshistorikEvent,
   type BehandlingshistorikReport,
   type BehandlingshistorikSource,
-  type BehandlingshistorikVerifiedPrincipal,
 } from '@/lib/reports/behandlingshistorik-types'
 
 export interface BehandlingshistorikParams {

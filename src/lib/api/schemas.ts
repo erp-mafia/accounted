@@ -539,12 +539,6 @@ export const AccountTypeSchema = z.enum([
 
 export const NormalBalanceSchema = z.enum(['debit', 'credit'])
 
-export const MappingRuleTypeSchema = z.enum([
-  'mcc_code', 'merchant_name', 'description_pattern', 'amount_threshold', 'combined',
-])
-
-export const RiskLevelSchema = z.enum(['NONE', 'LOW', 'MEDIUM', 'HIGH', 'VERY_HIGH'])
-
 export const DeadlineTypeSchema = z.enum([
   'delivery', 'invoicing', 'report', 'tax', 'other',
 ])
@@ -4795,15 +4789,6 @@ export const AccountBalancesQuerySchema = z.object({
 export const ValidateVatNumberSchema = z.object({
   vat_number: z.string().min(4, 'VAT number must be at least 4 characters'),
   customer_id: uuid.optional(),
-})
-
-// ============================================================
-// Pagination schemas
-// ============================================================
-
-export const PaginationQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  offset: z.coerce.number().int().nonnegative().default(0),
 })
 
 // ============================================================

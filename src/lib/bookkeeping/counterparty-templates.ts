@@ -362,7 +362,6 @@ export function resolveSource(
 // ── Display and Counterparty Template ID Convention ──────────
 
 export {
-  COUNTERPARTY_PREFIX,
   formatCounterpartyName,
   isCounterpartyTemplateId,
   toCounterpartyTemplateId,

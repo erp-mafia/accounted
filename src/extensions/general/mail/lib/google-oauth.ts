@@ -178,5 +178,4 @@ export async function refreshAccessToken(
 export {
   revokeGoogleToken,
   type GoogleRevocationOutcome,
-  type GoogleRevocationResult,
 } from '@/lib/auth/google-revoke'
