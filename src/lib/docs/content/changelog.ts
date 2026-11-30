@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Invoices: ROT/RUT with the personnummer on the customer card (2026-11)
+
+- **New: \`deduction_personnummer\` may be left out when the customer card has one** (2026-11-30). \`POST /invoices\`, each invoice of \`POST /invoices/bulk-create\` and \`PATCH /invoices/{id}\` with ROT, RUT or grön teknik lines take the personnummer on the customer card when the request has none and the customer is an individual whose card holds a valid one, as the app and the MCP tools already did. A personnummer you send still wins, and on \`PATCH\` the one stored on the draft is kept. The response shows its last four digits in \`deduction_personnummer_last4\`, as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). Without a valid one on an individual's card, the answer is \`400 INVOICE_CREATE_ROT_RUT_VALIDATION\` as before. Additive; the API version date is unchanged.
+
 ### Inbox items: the mails the inbox address received (2026-11)
 
 - **New: \`GET /inbox-items/inbound-mail\`** (scope \`documents:read\`, 2026-11-30), the rows of the Inkorg's Inkomna mejl panel: one per mail and inbox received in the last \`days\` (default 30, at most 365), newest first, at most 200 with \`has_more\`. Each row has the mail's \`outcome\` and, per attachment, \`filed\`, \`duplicate\` (the file was already in the inbox and no new item was filed; \`inbox_item_id\` is the item that holds it), \`rejected\`, \`failed\` or \`ignored\`. No sender, subject or full address is kept. Also the MCP tool \`gnubok_list_inbound_mail\`. Additive; the API version date is unchanged.

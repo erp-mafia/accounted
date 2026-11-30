@@ -50,6 +50,7 @@ vi.mock('@/lib/currency/riksbanken', async () => {
 })
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnummer'
 import { GET as listInvoices, POST as createInvoice } from '../route'
 import { GET as getInvoice, PATCH as updateInvoice } from '../[id]/route'
 
@@ -1498,6 +1499,104 @@ describe('POST /api/v1/companies/:companyId/invoices', () => {
     expect(body.data.preview.deduction_personnummer_last4).toBe('2388')
     expect(body.data.preview.deduction_personnummer_encrypted).toBeUndefined()
     expect(body.data.preview.items[0].deduction_amount).toBe(1250)
+  })
+
+  // ── ROT/RUT personnummer from the customer card ─────────────────
+  // The customers mock honours select(), so the card's personal_number only
+  // reaches the builder when the route reads it.
+
+  const RUT_LINE = {
+    description: 'Städning',
+    quantity: 4,
+    unit: 'tim',
+    unit_price: 500,
+    deduction_type: 'rut',
+    labor_hours: 4,
+    work_type: 'STAD',
+  }
+
+  function individualWithCard(personalNumber: string | null) {
+    return {
+      id: CUSTOMER_ID,
+      name: 'Privatkund',
+      customer_type: 'individual',
+      vat_number: null,
+      vat_number_validated: false,
+      country: 'SE',
+      personal_number: personalNumber,
+    }
+  }
+
+  async function createRutWithoutPersonnummer(customer: Record<string, unknown>, query = '') {
+    withInvoiceWriteScope()
+    const inserts: InsertCapture[] = []
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase(
+        {
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          customers: { data: customer, error: null },
+          invoices: { data: { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', customer_id: CUSTOMER_ID, status: 'draft' }, error: null },
+          invoice_items: { data: null, error: null },
+        },
+        inserts,
+      ),
+    )
+    const res = await createInvoice(
+      makePostInvoice(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices${query}`, {
+        customer_id: CUSTOMER_ID,
+        invoice_date: '2026-05-12',
+        due_date: '2026-06-11',
+        currency: 'SEK',
+        deduction_housing_designation: 'Almgren 1:23',
+        items: [RUT_LINE],
+      }),
+      companyParams(COMPANY_ID),
+    )
+    return { res, invoice: inserts.find((capture) => capture.table === 'invoices')?.payload as Record<string, unknown> | undefined }
+  }
+
+  it('takes the personnummer from an individual\'s customer card when the request has none', async () => {
+    const { res, invoice } = await createRutWithoutPersonnummer(individualWithCard(encryptPersonnummer(VALID_PNR)))
+
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
+    expect(invoice!.deduction_total).toBe(1250)
+    expect(invoice!.deduction_personnummer_last4).toBe('2388')
+    expect(decryptPersonnummer(invoice!.deduction_personnummer_encrypted as string)).toBe(VALID_PNR)
+  })
+
+  it('previews the card\'s personnummer as its last four digits only (dry run)', async () => {
+    const { res, invoice } = await createRutWithoutPersonnummer(
+      individualWithCard(encryptPersonnummer(VALID_PNR)),
+      '?dry_run=true',
+    )
+
+    expect(res.status).toBe(200)
+    const text = await res.text()
+    expect(text).not.toContain(VALID_PNR.slice(2))
+    const body = JSON.parse(text)
+    expect(body.data.preview.deduction_total).toBe(1250)
+    expect(body.data.preview.deduction_personnummer_last4).toBe('2388')
+    expect(body.data.preview.deduction_personnummer_encrypted).toBeUndefined()
+    expect(invoice).toBeUndefined()
+  })
+
+  it('still asks for a personnummer when the card has none (400 INVOICE_CREATE_ROT_RUT_VALIDATION)', async () => {
+    const { res, invoice } = await createRutWithoutPersonnummer(individualWithCard(null))
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+    expect(invoice).toBeUndefined()
+  })
+
+  it('never claims on a personnummer stored on a business customer', async () => {
+    const { res, invoice } = await createRutWithoutPersonnummer({
+      ...individualWithCard(encryptPersonnummer(VALID_PNR)),
+      customer_type: 'swedish_business',
+    })
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+    expect(invoice).toBeUndefined()
   })
 
   it('persists article_id + revenue_account on line items (validated against the chart)', async () => {

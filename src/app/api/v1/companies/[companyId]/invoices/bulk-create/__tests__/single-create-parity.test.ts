@@ -42,6 +42,7 @@ vi.mock('@/lib/currency/riksbanken', async () => {
 })
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnummer'
 import { POST as createInvoice } from '../../route'
 import { POST as bulkCreate } from '../route'
 
@@ -326,5 +327,50 @@ describe('bulk-create takes Märkning from the customer card as POST /invoices d
     const { single, bulk } = await writesOf({ ...body, invoice_marking: 'Projekt Norr' }, withMarking)
     expect((single.header[0] as Record<string, unknown>).invoice_marking).toBe('Projekt Norr')
     expect(bulk.header).toEqual(single.header)
+  })
+})
+
+describe('bulk-create takes the ROT/RUT personnummer from the customer card as POST /invoices does', () => {
+  const individualWithCard = {
+    ...TABLES,
+    customers: {
+      ...(TABLES.customers as Record<string, unknown>),
+      name: 'Privatkund',
+      customer_type: 'individual',
+      vat_number: null,
+      vat_number_validated: false,
+      personal_number: encryptPersonnummer('198406012388'),
+    },
+  }
+
+  it('claims on the card\'s personnummer when the request has none', async () => {
+    const { single, bulk } = await writesOf(
+      {
+        customer_id: CUSTOMER_ID,
+        invoice_date: '2026-05-12',
+        due_date: '2026-06-11',
+        currency: 'SEK',
+        deduction_housing_designation: 'Almgren 1:23',
+        items: [
+          {
+            description: 'Takarbete',
+            quantity: 10,
+            unit: 'tim',
+            unit_price: 1000,
+            deduction_type: 'rot',
+            labor_hours: 10,
+            work_type: 'BYGG',
+          },
+        ],
+      },
+      individualWithCard,
+    )
+
+    for (const header of [...single.header, ...bulk.header] as Array<Record<string, unknown>>) {
+      expect(header).toMatchObject({ deduction_total: 3750, deduction_personnummer_last4: '2388' })
+      expect(decryptPersonnummer(header.deduction_personnummer_encrypted as string)).toBe('198406012388')
+    }
+    expect(bulk.header).toHaveLength(1)
+    expect(bulk.items).toEqual(single.items)
   })
 })

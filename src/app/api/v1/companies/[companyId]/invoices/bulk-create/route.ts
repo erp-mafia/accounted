@@ -243,7 +243,7 @@ async function createOneInvoice(
   // required key, so a column dropped from this literal no longer compiles.
   const { data: customer } = await supabase
     .from('customers')
-    .select('id, customer_type, vat_number, vat_number_validated, country, invoice_reference, invoice_marking')
+    .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, invoice_reference, invoice_marking')
     .eq('company_id', companyId)
     .eq('id', input.customer_id)
     .maybeSingle()
@@ -264,9 +264,9 @@ async function createOneInvoice(
   const build = await buildInvoiceWriteData({
     supabase,
     companyId,
-    // personal_number is withheld (PII), as on POST /invoices: a v1 caller
-    // sends deduction_personnummer for a ROT/RUT line.
-    customer: { ...customer, personal_number: null },
+    // Without deduction_personnummer, a ROT/RUT line takes the personnummer
+    // on an individual's customer card, as on POST /invoices.
+    customer,
     documentType,
     // Er referens and Märkning: the request's, else the customer card's
     // Fakturareferens (crm#1200) and Märkning (crm#1477), as on POST /invoices.
