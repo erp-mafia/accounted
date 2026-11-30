@@ -554,6 +554,29 @@ describe('deriveTemplateLinesFromBooking', () => {
     expect(vatRates(lines)).toEqual([['2645', 0.12], ['2624', 0.12]])
   })
 
+  it('decides a pair\'s rate once, so legs a rounding öre apart keep one rate', () => {
+    // 12 % on 1000 with the legs an öre apart: the reading books 2614 back
+    // and 2645 is an öre further off. Decided leg by leg, 2645 took 25 % and
+    // the mall booked 1250 against 1120.
+    const straddling = deriveTemplateLinesFromBooking([
+      { account_number: '6540', debit_amount: '1000', credit_amount: '' },
+      { account_number: '2645', debit_amount: '120.02', credit_amount: '' },
+      { account_number: '2614', debit_amount: '', credit_amount: '120.01' },
+      { account_number: '3740', debit_amount: '', credit_amount: '0.01' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000' },
+    ])
+    expect(vatRates(straddling)).toEqual([['2645', 0.12], ['2614', 0.12]])
+    const mirrored = deriveTemplateLinesFromBooking([
+      { account_number: '6540', debit_amount: '1000', credit_amount: '' },
+      { account_number: '3740', debit_amount: '0.01', credit_amount: '' },
+      { account_number: '2645', debit_amount: '120.01', credit_amount: '' },
+      { account_number: '2614', debit_amount: '', credit_amount: '120.02' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000' },
+    ])
+    const [input, output] = mirrored.filter((l) => l.type === 'vat')
+    expect(input.vat_rate).toBe(output.vat_rate)
+  })
+
   it('leaves an output leg beside an input leg it does not match to the amounts, as before', () => {
     // Half of the fiktiv moms deductible (2645 carries 75 of the 150 on
     // 2614), and one 2645 line for two output legs: no input leg offsets one

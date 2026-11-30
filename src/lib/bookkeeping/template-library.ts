@@ -408,8 +408,8 @@ function snapVatRate(vatAmount: number, total: number, isReverseCharge: boolean)
  * and its siblings) whose amount at the account's own rate is the leg's
  * amount, to the öre. A split verifikat books the fiktiv moms on one cost
  * line's share, which the whole total misreads (150 on a 600 share of 1000
- * snapped to 12 %). Null without such a line: the caller snaps against the
- * total.
+ * snapped to 12 %). Null without such a line: fiktivLegRates goes on to the
+ * amounts and the output account.
  */
 function fiktivRateFromBasis(
   vatAmount: number,
@@ -424,47 +424,50 @@ function fiktivRateFromBasis(
   return null
 }
 
-/** Whether two amounts are one to the öre, a rounding öre allowed (as fiktivRateFromBasis). */
-const sameToTheOre = (a: number, b: number) => Math.abs(Math.round(a * 100) - Math.round(b * 100)) <= 1
+/** Whether two amounts differ by at most a rounding öre, as fiktivRateFromBasis allows. */
+const withinAnOre = (a: number, b: number) => Math.abs(roundOre(a - b)) <= 0.01
 
 /**
- * Whether a fiktiv-moms rate books a leg of this amount back on the total, as
- * applyTemplate books it (the total × the rate, on top).
+ * The rate of each fiktiv-moms leg of a booking, by row; null for any other
+ * row. A leg's own rate is the one of the basis line it was self-assessed on
+ * (fiktivRateFromBasis); else the rate its amount implies against the total,
+ * snapped, when applyTemplate books the leg back at that rate (the total ×
+ * the rate, on top); else its output account's (fiktivOutputVatRate:
+ * 2614/2624/2634, 2615/2625/2635), else that snapped rate. An input leg
+ * (2645/2647, for no one rate) that offsets an output leg (on the other
+ * side, the same amount within a rounding öre, each output leg once, in row
+ * order) takes that leg's rate, so a pair keeps one rate and the mall
+ * balances. While an input leg offsets none (part of the moms deducted, one
+ * line for two rates), an output leg left without a pair keeps the snapped
+ * rate: its account's rate alone would split it from the input leg it may
+ * belong with.
  */
-function fiktivRateBooksBack(rate: number, amount: number, total: number): boolean {
-  return rate > 0 && sameToTheOre(netVat(total, rate), amount)
-}
-
-/**
- * The rate each fiktiv-moms leg of a booking takes from its output account,
- * by row. An output leg (2614/2624/2634, 2615/2625/2635) takes its own
- * account's rate (fiktivOutputVatRate). An input leg (2645/2647, for no one
- * rate) takes the rate of the output leg it offsets: one on the other side
- * with the same amount, each output leg offset once, in row order. So both
- * legs of a pair keep one rate and the mall balances. Null for any other row
- * and for an input leg that offsets no output leg. While such an input leg
- * is left (part of the moms deducted, one line for two rates), an output leg
- * left without a pair gets null too: its own rate alone would split it from
- * the input leg its amount may belong with.
- */
-function fiktivRatesFromOutputAccounts(
+function fiktivLegRates(
   rows: ReadonlyArray<{ account: string; side: 'debit' | 'credit'; amount: number }>,
+  total: number,
 ): Array<number | null> {
-  const rates: Array<number | null> = rows.map((row) => fiktivOutputVatRate(row.account))
-  const unpaired = rows.flatMap((_row, index) => (rates[index] === null ? [] : [index]))
+  const offsets: Array<number | null> = rows.map(() => null)
+  const unpaired = rows.flatMap((row, index) => (fiktivOutputVatRate(row.account) === null ? [] : [index]))
   let inputLeft = false
   rows.forEach((row, index) => {
-    if (rates[index] !== null || !isReverseChargeVatAccount(row.account)) return
-    const at = unpaired.findIndex((o) => rows[o].side !== row.side && sameToTheOre(rows[o].amount, row.amount))
+    if (!isReverseChargeVatAccount(row.account) || fiktivOutputVatRate(row.account) !== null) return
+    const at = unpaired.findIndex((o) => rows[o].side !== row.side && withinAnOre(rows[o].amount, row.amount))
     if (at === -1) {
       inputLeft = true
       return
     }
-    rates[index] = rates[unpaired[at]]
+    offsets[index] = unpaired[at]
     unpaired.splice(at, 1)
   })
-  if (inputLeft) for (const o of unpaired) rates[o] = null
-  return rates
+  const ownRate = (index: number): number => {
+    const { account, amount } = rows[index]
+    const snapped = snapVatRate(amount, total, true)
+    const booksBack = snapped > 0 && withinAnOre(netVat(total, snapped), amount)
+    const accountRate = inputLeft && unpaired.includes(index) ? null : fiktivOutputVatRate(account)
+    return fiktivRateFromBasis(amount, rows) ?? (booksBack ? snapped : accountRate ?? snapped)
+  }
+  return rows.map((row, index) =>
+    isReverseChargeVatAccount(row.account) ? ownRate(offsets[index] ?? index) : null)
 }
 
 /**
@@ -502,15 +505,13 @@ export function templateAccountNames(
  *     a line: read off the amounts, each moms line of a verifikat with two
  *     rates (a dagskassa at 6 % and 12 %) was measured against the whole total
  *     and missed. A fiktiv-moms leg takes the rate of the basis line it was
- *     self-assessed on when the booking has one (fiktivRateFromBasis). Else
- *     the rate its amount implies against the total, snapped, when that rate
- *     books the leg back (fiktivRateBooksBack); when it does not (a verifikat
- *     typed with one amount on every line, a pair on part of the total), the
- *     rate of its output account, which an input leg takes from the output
- *     leg it offsets (fiktivRatesFromOutputAccounts). Otherwise, on an
- *     account for no one rate (2641) and on a line that carries the whole
- *     total, the rate its amount implies against the total, snapped to the
- *     nearest standard rate
+ *     self-assessed on when the booking has one, else the rate its amount
+ *     implies when that books the leg back, else its output account's rate,
+ *     and an input leg the rate of the output leg it offsets
+ *     (fiktivLegRates): read off the amounts alone, a verifikat typed with
+ *     one amount on every line missed. Otherwise, on an account for no one
+ *     rate (2641) and on a line that carries the whole total, the rate its
+ *     amount implies against the total, snapped to the nearest standard rate
  *   - the non-VAT line closest to the total → the settlement leg (the bank /
  *     counter account), ratio 1; on a tie the bank or cash line (BAS 19xx)
  *   - every other non-VAT line → a business (cost/revenue) line, ratio = amount/total,
@@ -581,7 +582,7 @@ export function deriveTemplateLinesFromBooking(
   })
 
   const label = (account: string) => accountNames[account]?.trim() || account
-  const fiktivAccountRates = fiktivRatesFromOutputAccounts(parsed)
+  const fiktivRates = fiktivLegRates(parsed, total)
 
   return parsed.map((row, index) => {
     if (isVat(row.account)) {
@@ -590,16 +591,14 @@ export function deriveTemplateLinesFromBooking(
       // moves a moms balance (vilande to ordinary moms, onto the
       // skattekonto). It keeps the 0 % it snaps to, which books the whole total.
       const onBase = total - row.amount > 0.005
-      const read = snapVatRate(row.amount, total, isFiktiv)
       return {
         account: row.account,
         label: label(row.account),
         side: row.side,
         type: 'vat',
         vat_rate: (onBase ? templateLineVatRate({ account: row.account }) : undefined)
-          ?? (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) : null)
-          ?? (isFiktiv && !fiktivRateBooksBack(read, row.amount, total) ? fiktivAccountRates[index] : null)
-          ?? read,
+          ?? (isFiktiv ? fiktivRates[index] : null)
+          ?? snapVatRate(row.amount, total, isFiktiv),
       }
     }
     if (index === settlementIndex) {
