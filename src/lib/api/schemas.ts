@@ -85,7 +85,11 @@ import { VOUCHER_LINE_VAT_KINDS, VOUCHER_LINE_VAT_RATES } from '@/lib/bookkeepin
 import { MAX_INVOICE_EMAIL_COPY_RECIPIENTS } from '@/lib/invoices/email-recipients'
 import { INVOICE_POSTING_ACCOUNT_REGEX, isInvoiceLinePostingAccount } from '@/lib/invoices/posting-account'
 import { netVat } from '@/lib/bookkeeping/gross-split'
-import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
+import {
+  ACCRUAL_LINE_REFUSAL_MESSAGES,
+  invoiceLineAccrualRefusals,
+  supplierLineAccrualRefusals,
+} from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
 import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
 import {
@@ -690,29 +694,13 @@ export const CreateInvoiceItemSchema = z
     validateAccrualPeriod(item, ctx)
     const hasAccrual = Boolean(item.accrual_period_start || item.accrual_period_end)
     if (hasAccrual) {
-      if (item.line_type === 'text') {
+      // Text rows, skattereduktion rows and rows with no positive net (after
+      // the line discount) cannot be periodiserade.
+      for (const refusal of invoiceLineAccrualRefusals(item)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['accrual_period_start'],
-          message: 'Textrader kan inte periodiseras',
-        })
-      }
-      if (item.deduction_type) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['accrual_period_start'],
-          message:
-            item.deduction_type === 'gron_teknik'
-              ? 'Rader med grön teknik kan inte periodiseras'
-              : 'ROT/RUT-rader kan inte periodiseras',
-        })
-      }
-      // Net of any line discount: a 100 % rebated row has nothing to defer.
-      if (computeLineNet(item.quantity, item.unit_price, item.discount_percent) <= 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['accrual_period_start'],
-          message: 'Endast rader med positivt belopp kan periodiseras',
+          message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
         })
       }
     }
@@ -2038,14 +2026,11 @@ export const CreateSupplierInvoiceItemSchema = z.object({
 ).superRefine((item, ctx) => {
   validateAccrualPeriod(item, ctx)
   if (item.accrual_period_start || item.accrual_period_end) {
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-    if (lineTotal <= 0) {
+    for (const refusal of supplierLineAccrualRefusals(item)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['accrual_period_start'],
-        message: 'Endast rader med positivt belopp kan periodiseras',
+        message: ACCRUAL_LINE_REFUSAL_MESSAGES[refusal],
       })
     }
   }
