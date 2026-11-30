@@ -42,13 +42,6 @@ export function RuleTestRunValue({ state, run }: { state: RuleTestRunState; run:
   const t = useTranslations('rules')
   const tCommon = useTranslations('common')
 
-  if (state.kind === 'idle' || state.kind === 'running') {
-    return (
-      <Button variant="link" loading={state.kind === 'running'} onClick={() => void run()}>
-        {t('dry_run_action')}
-      </Button>
-    )
-  }
   if (state.kind === 'failed') {
     return (
       <span className="text-muted-foreground">
@@ -57,6 +50,13 @@ export function RuleTestRunValue({ state, run }: { state: RuleTestRunState; run:
           {tCommon('retry')}
         </Button>
       </span>
+    )
+  }
+  if (state.kind !== 'done') {
+    return (
+      <Button variant="link" loading={state.kind === 'running'} onClick={() => void run()}>
+        {t('dry_run_action')}
+      </Button>
     )
   }
 
