@@ -101,6 +101,9 @@ const K10YearOut = z.object({
       warnings: z.array(WARNING),
     }),
   ),
+  unlinked_dividend_payouts: z
+    .array(z.object({ journal_entry_id: z.string(), voucher: z.string(), entry_date: z.string(), description: z.string(), amount: z.number() }))
+    .describe('Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr in K10 until they are entered in Accounted (Kapital och utdelning, a dividend already booked).'),
   company_holders: z.array(z.object({ party_id: z.string(), name: z.string(), shares: z.number().int() })),
 })
 
@@ -142,6 +145,7 @@ function k10ForDoors(view: K10YearView) {
       result: o.result,
       warnings: o.warnings,
     })),
+    unlinked_dividend_payouts: view.unlinked_dividend_payouts,
     company_holders: view.company_holders,
   }
 }
@@ -238,6 +242,7 @@ export const k10Get = defineOperation({
     pitfalls: [
       'The owner files K10; this is the underlag. Figures the books do not hold (sparat utdelningsutrymme, an omkostnadsbelopp from before the aktiebok) are entered with PUT /k10/{year}/owners/{party_id}.',
       'supported false: the year\'s inkomstbasbelopp or statslåneränta is not in Accounted yet, or the year is before the 2026 rules.',
+      'unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered.',
     ],
     example: { response: { data: { income_year: 2026, supported: true, owners: [{ party_id: '9c1e…', name: 'Anna Ek', result: { total_limit: 750000, saved_space_carried_forward: 650000 } }] }, meta: META } },
   },

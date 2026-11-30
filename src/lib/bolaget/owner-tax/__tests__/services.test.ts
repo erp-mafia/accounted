@@ -9,7 +9,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 vi.mock('@/lib/bolaget/share-register', () => ({ loadShareRegisterData: vi.fn() }))
-vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/dividends', () => ({ loadDividends: vi.fn(), loadDistributions: vi.fn(), listLedgerDividendPayouts: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ loadContributions: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({
   loadKu31Settings: vi.fn(),
@@ -36,13 +36,13 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
-const { loadDividends, loadDistributions } = await import('@/lib/bolaget/capital/dividends')
+const { loadDividends, loadDistributions, listLedgerDividendPayouts } = await import('@/lib/bolaget/capital/dividends')
 const { loadContributions } = await import('@/lib/bolaget/capital/contributions')
 const { loadKu31Settings, famansDerivationFor, companyIdentity } = await import('@/lib/bolaget/capital/ku31')
 const { loadRegisterParties, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { loadPayrollCashPay } = await import('../payroll')
 const { loadInsiderTimeline } = await import('../insiders')
-const { loadK10Year, saveK10Inputs } = await import('../k10')
+const { loadK10Year, saveK10Inputs, k10PdfBlockedReason } = await import('../k10')
 const { createOwnerLoan, updateOwnerLoan, setLoanInterest } = await import('../loans')
 const { loadKu20Status } = await import('../ku20')
 
@@ -111,6 +111,7 @@ beforeEach(() => {
   ] as never)
   vi.mocked(loadDistributions).mockResolvedValue(new Map([['div-1', [{ party_id: ANNA, share_count: 600, amount: 60_000, by_class: [] }, { party_id: HOLDING, share_count: 400, amount: 40_000, by_class: [] }]]]))
   vi.mocked(loadContributions).mockResolvedValue([])
+  vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
   vi.mocked(loadKu31Settings).mockResolvedValue({ famansforetag: true } as never)
   vi.mocked(famansDerivationFor).mockResolvedValue({ derived: true, top_four_votes_pct: 100, holders: 2 })
   vi.mocked(loadRegisterParties).mockImplementation(async (_c, ids) => new Map(ids.filter((id) => PARTIES.has(id)).map((id) => [id, PARTIES.get(id)!])) as never)
@@ -245,6 +246,16 @@ describe('loadK10Year', () => {
     // 2025-07-02 to 2025-12-31 is 183 of 365 days: 3 650 000 x 183 / 365 = 1 830 000.
     expect(anna.result.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(1_830_000)
     expect(anna.warnings.map((w) => w.code)).toContain('K10_PAYROLL_SPREAD')
+  })
+
+  it('names the year\'s payouts on 2898 without recipients: they count 0 kr and the PDF waits', async () => {
+    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000 }])
+    const view = await loadK10Year(ctx, 2026)
+    expect(vi.mocked(listLedgerDividendPayouts).mock.calls[0]!.slice(1)).toEqual([COMPANY, 2026])
+    expect(view.unlinked_dividend_payouts).toHaveLength(1)
+    expect(k10PdfBlockedReason(view)).toContain('A12 2026-05-20 (100 000 kr)')
+    vi.mocked(listLedgerDividendPayouts).mockResolvedValue([])
+    expect(k10PdfBlockedReason(await loadK10Year(ctx, 2026))).toBeNull()
   })
 
   it('has no underlag before the 2026 rules', async () => {

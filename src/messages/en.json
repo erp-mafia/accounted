@@ -21103,6 +21103,8 @@
     "famans_confirmed": "Confirmed under Capital and dividends.",
     "famans_derived": "From the share register, not confirmed.",
     "payroll_line": "Payroll base {year}: {amount} ({runs} payroll runs).",
+    "k10_payouts_unlinked": "Dividends on 2898 in {year} have no recipients and count as 0 kr in K10: {list}. The K10 underlag can be printed once the recipients are entered under Capital and dividends, More, Dividend already booked.",
+    "k10_payouts_action": "Who received the dividend",
     "k10_empty_title": "No owners to compute",
     "k10_empty_body": "The underlag is computed for natural persons who held shares at the start of the year in the share register or received a dividend in the year.",
     "col_owner": "Owner",

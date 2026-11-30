@@ -13910,6 +13910,12 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
     message_sv: 'Personen ägde inga aktier vid årets ingång och fick ingen utdelning under året.',
     message_en: 'The person held no shares at the start of the year and received no dividend in it.',
   },
+  K10_DIVIDENDS_UNLINKED: {
+    httpStatus: 409,
+    message_sv: 'Utdelning som bokförts på 2898 under året saknar mottagare. Ange vem som fick utdelningen under Kapital och utdelning.',
+    message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital and dividends.',
+    thrown_message_sv: true,
+  },
   K10_SPOUSE_INVALID: {
     httpStatus: 400,
     message_sv: 'Maken eller makan ska vara en annan delägare i bolaget som ägde aktier vid årets ingång och inte redan är angiven som gift med någon annan.',

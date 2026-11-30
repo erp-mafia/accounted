@@ -413,6 +413,8 @@ export function OwnerTax() {
     value: state[key] ?? '',
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => set({ ...state, [key]: e.target.value }),
   })
+  // A dividend booked on 2898 without recipients counts 0 kr: the K10 PDF waits until they are entered.
+  const pdfBlocked = k10.unlinked_dividend_payouts.length > 0
   const dirLabel = (l: OwnerLoanView) => (l.kind === 'security' ? t('kind_security') : l.direction === 'lends' ? t('direction_lends') : t('direction_borrows'))
 
   return (
@@ -434,6 +436,14 @@ export function OwnerTax() {
               {k10.famansforetag.value ? t('famans_yes') : t('famans_no')} {k10.famansforetag.confirmed ? t('famans_confirmed') : t('famans_derived')}{' '}
               {t('payroll_line', { year: k10.payroll.year, amount: formatCurrency(k10.payroll.total), runs: k10.payroll.runs })}
             </p>
+            {pdfBlocked ? (
+              <AttnLine action={{ label: t('k10_payouts_action'), href: '/bolaget/kapital' }}>
+                {t('k10_payouts_unlinked', {
+                  year: k10.income_year,
+                  list: k10.unlinked_dividend_payouts.map((p) => `${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`).join(', '),
+                })}
+              </AttnLine>
+            ) : null}
             {k10.owners.length === 0 ? (
               <EmptyState title={t('k10_empty_title')} description={t('k10_empty_body')} />
             ) : (
@@ -473,9 +483,11 @@ export function OwnerTax() {
                               {t('edit_inputs')}
                             </Button>
                           ) : null}
-                          <Button variant="row" asChild>
-                            <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${o.party_id}/pdf`}>{t('pdf')}</a>
-                          </Button>
+                          {pdfBlocked ? null : (
+                            <Button variant="row" asChild>
+                              <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${o.party_id}/pdf`}>{t('pdf')}</a>
+                            </Button>
+                          )}
                         </span>
                       </td>
                     </tr>
@@ -690,7 +702,7 @@ export function OwnerTax() {
                 {t('edit_inputs')}
               </Button>
             ) : null}
-            {owner ? (
+            {owner && !pdfBlocked ? (
               <Button asChild>
                 <a href={`/api/bolaget/owner-tax/k10/${k10.income_year}/owners/${owner.party_id}/pdf`}>{t('pdf')}</a>
               </Button>

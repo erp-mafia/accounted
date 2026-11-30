@@ -83,6 +83,7 @@ describe('Bolaget owner tax operations', () => {
           warnings: [],
         },
       ],
+      unlinked_dividend_payouts: [],
       company_holders: [],
     })
     const outcome = await k10Get.run(ctx, k10Get.input.parse({ income_year: '2026' }), { dryRun: false })

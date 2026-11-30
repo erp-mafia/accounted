@@ -7,7 +7,9 @@
  *     start of the beskattningsår);
  *   - dividend received in the year: the dividend register's split per
  *     holder, booked or paid, with a betalningsdag in the year (the rule
- *     KU31 uses);
+ *     KU31 uses); a payout booked on 2898 in the year that no dividend in
+ *     the register is linked to has no recipient, so the year names it and
+ *     the PDF waits until it is linked;
  *   - löneunderlag: the payroll's cash pay the year before (payroll.ts),
  *     for a share held only part of that year the pay paid from the day
  *     the aktiebok says it was acquired (IL 57:16 a, holding-periods.ts);
@@ -26,7 +28,7 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { loadContributions } from '../capital/contributions'
-import { loadDistributions, loadDividends } from '../capital/dividends'
+import { listLedgerDividendPayouts, loadDistributions, loadDividends, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisterParties } from '../people'
@@ -98,6 +100,8 @@ export interface K10YearView {
   total_shares_at_start: number
   payroll: { year: number; total: number; runs: number; opening_balance_amount: number; employees: number }
   owners: K10OwnerView[]
+  /** Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr until they are linked. */
+  unlinked_dividend_payouts: LedgerPayout[]
   /** Company holders at the start of the year: no K10 for them. */
   company_holders: Array<{ party_id: string; name: string; shares: number }>
 }
@@ -168,13 +172,14 @@ function payrollDetail(payroll: PayrollYear): string {
 export async function loadK10Year(ctx: OperationContext, year: number): Promise<K10YearView> {
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
-  const [register, dividends, inputs, payroll, contributions, ku31] = await Promise.all([
+  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts] = await Promise.all([
     loadShareRegisterData(ctx, startDate),
     loadDividends(ctx.supabase, ctx.companyId),
     loadK10Inputs(ctx, year),
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
+    listLedgerDividendPayouts(ctx.supabase, ctx.companyId, year),
   ])
 
   const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && Number(d.payment_date.slice(0, 4)) === year)
@@ -318,8 +323,17 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     total_shares_at_start: totalShares,
     payroll: { year: payroll.year, total: payroll.total, runs: payroll.runs, opening_balance_amount: payroll.opening_balance_amount, employees: payroll.employees.length },
     owners,
+    unlinked_dividend_payouts: unlinkedPayouts,
     company_holders: companyHolders,
   }
+}
+
+/** Why the year's K10 PDF waits, in Swedish; null when it does not. */
+export function k10PdfBlockedReason(view: Pick<K10YearView, 'income_year' | 'unlinked_dividend_payouts'>): string | null {
+  const payouts = view.unlinked_dividend_payouts
+  if (payouts.length === 0) return null
+  const list = payouts.map((p) => `${p.voucher} ${p.entry_date} (${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2 }).format(p.amount).replace(/\u00a0/g, ' ')} kr)`).join(', ')
+  return `Utdelning på 2898 under ${view.income_year} saknar mottagare: ${list}. Ange vem som fick utdelningen under Kapital och utdelning innan K10-underlaget skrivs ut.`
 }
 
 // ── The owner's inputs ───────────────────────────────────────────────

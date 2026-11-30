@@ -13,7 +13,11 @@ vi.mock('@/lib/bolaget/session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bolaget/session')>()),
   companyForPdf: vi.fn().mockResolvedValue({ name: 'Exempel AB', org_number: '5560000000' }),
 }))
-vi.mock('@/lib/bolaget/owner-tax/k10', () => ({ loadK10Year: vi.fn(), saveK10Inputs: vi.fn() }))
+vi.mock('@/lib/bolaget/owner-tax/k10', async (importOriginal) => ({
+  k10PdfBlockedReason: (await importOriginal<typeof import('@/lib/bolaget/owner-tax/k10')>()).k10PdfBlockedReason,
+  loadK10Year: vi.fn(),
+  saveK10Inputs: vi.fn(),
+}))
 vi.mock('@/lib/bolaget/owner-tax/ku20', () => ({ loadKu20Status: vi.fn(), generateKu20File: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans', () => ({ createOwnerLoan: vi.fn(), updateOwnerLoan: vi.fn(), setLoanInterest: vi.fn() }))
 vi.mock('@/lib/bolaget/owner-tax/loans-view', () => ({ loadOwnerLoansView: vi.fn(), loadBoardLoansNote: vi.fn(), specialList: vi.fn().mockReturnValue([]) }))
@@ -58,6 +62,7 @@ const K10_VIEW = {
   income_year: 2026,
   supported: true,
   owners: [{ party_id: ANNA, name: 'Anna Ek', result: { lines: [] } }],
+  unlinked_dividend_payouts: [],
 }
 
 beforeEach(() => {
@@ -165,6 +170,19 @@ describe('GET /api/bolaget/owner-tax/k10/{year}/owners/{partyId}/pdf', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('application/pdf')
     expect(vi.mocked(renderK10UnderlagPdf).mock.calls[0]![0]).toMatchObject({ owner: { party_id: ANNA } })
+  })
+
+  it('waits while a dividend booked on 2898 in the year has no recipients, and names it', async () => {
+    vi.mocked(loadK10Year).mockResolvedValue({
+      ...K10_VIEW,
+      unlinked_dividend_payouts: [{ journal_entry_id: 'je-1', voucher: 'A12', entry_date: '2026-05-20', description: 'Utdelning', amount: 100_000 }],
+    } as never)
+    const res = await getK10Pdf(req('/x', undefined, 'GET'), ownerParams('2026', ANNA))
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('K10_DIVIDENDS_UNLINKED')
+    expect(body.error.message).toContain('A12 2026-05-20')
+    expect(renderK10UnderlagPdf).not.toHaveBeenCalled()
   })
 })
 

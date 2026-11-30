@@ -21103,6 +21103,8 @@
     "famans_confirmed": "Bekräftat under Kapital och utdelning.",
     "famans_derived": "Enligt aktieboken, inte bekräftat.",
     "payroll_line": "Löneunderlag {year}: {amount} ({runs} lönekörningar).",
+    "k10_payouts_unlinked": "Utdelning på 2898 under {year} saknar mottagare och räknas som 0 kr i K10: {list}. K10-underlaget kan skrivas ut när mottagarna är angivna under Kapital och utdelning, Mer, Utdelning som redan är bokförd.",
+    "k10_payouts_action": "Vem fick utdelningen",
     "k10_empty_title": "Inga delägare att räkna på",
     "k10_empty_body": "Underlaget räknas för fysiska personer som ägde aktier vid årets ingång enligt aktieboken eller fick utdelning under året.",
     "col_owner": "Delägare",
