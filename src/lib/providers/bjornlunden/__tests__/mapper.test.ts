@@ -262,6 +262,71 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
   })
 })
 
+describe('mapBLToSupplierInvoice: the rows of the invoice\'s own voucher (ledgerEntries)', () => {
+  // The detail form (GET /supplierinvoice/byId/{id}) as BL's published schema
+  // has it: `ledgerEntries` are the verifikat's rows, debit positive.
+  const leg = (accountId: string, amount: number, accountName = '') => ({ entityId: 1, accountId, accountName, amount, text: '' })
+  const detail = (ledgerEntries: unknown[], total = 1250, over: Record<string, unknown> = {}) =>
+    supplierInvoiceRaw({ amountInLocalCurrency: total, amountRemainingInLocalCurrency: total, ledgerEntries, ...over })
+  const nothing = (dto: ReturnType<typeof mapBLToSupplierInvoice>) => ({ lines: dto.lines, vat: dto.taxTotal })
+  const none = { lines: [], vat: undefined }
+
+  it('reads the cost legs as rows and the ingående moms legs as the VAT', () => {
+    const dto = mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000, 'Redovisningstjänster')]))
+    expect(dto.lines).toEqual([{
+      id: '1', description: 'Redovisningstjänster', lineExtensionAmount: { value: 1000, currencyCode: 'SEK' },
+      taxPercent: 0.25, taxAmount: { value: 250, currencyCode: 'SEK' }, accountNumber: '6530',
+    }])
+    expect(dto.taxTotal?.taxAmount.value).toBe(250)
+    expect(dto.legalMonetaryTotal.lineExtensionAmount?.value).toBe(1000)
+  })
+
+  it('holds several rows to one rate, to the öre per row', () => {
+    const dto = mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('5410', 600), leg('6110', 400)]))
+    expect(dto.lines).toMatchObject([
+      { accountNumber: '5410', lineExtensionAmount: { value: 600 }, taxPercent: 0.25 },
+      { accountNumber: '6110', lineExtensionAmount: { value: 400 }, taxPercent: 0.25 },
+    ])
+    expect(dto.lines.every((line) => line.taxAmount === undefined)).toBe(true)
+  })
+
+  it('reads a kreditfaktura with its signs', () => {
+    const dto = mapBLToSupplierInvoice(detail([leg('2440', 1250), leg('2641', -250), leg('5410', -1000)], -1250))
+    expect(dto.invoiceTypeCode).toBe('381')
+    expect(dto.lines).toMatchObject([{ lineExtensionAmount: { value: -1000 }, taxPercent: 0.25, taxAmount: { value: -250 } }])
+    expect(dto.taxTotal?.taxAmount.value).toBe(-250)
+  })
+
+  it('keeps the VAT but no rows when no legal rate gives the rows the VAT booked', () => {
+    // A car lease with half its VAT deducted, beside a row with none.
+    const dto = mapBLToSupplierInvoice(detail(
+      [leg('2441', -3516), leg('2641', 359.06), leg('3740', 0.45), leg('5615', 3096.49), leg('6991', 60)], 3516,
+    ))
+    expect(dto.lines).toEqual([])
+    expect(dto.taxTotal?.taxAmount.value).toBe(359.06)
+  })
+
+  it('takes nothing from a ledger with a leg that is not the purchase', () => {
+    // The skattekonto, the bank, a periodisering, an accrual, a reverse-charge pair.
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('1630', 1250), leg('2440', -1250)])))).toEqual(none)
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('1930', 1250), leg('2440', -1250)])))).toEqual(none)
+    expect(nothing(mapBLToSupplierInvoice(detail(
+      [leg('1720', -4492), leg('2441', -3566), leg('2641', 364.12), leg('3740', -0.2), leg('5615', 3142.08), leg('5615', 4492), leg('6991', 60)], 3566,
+    )))).toEqual(none)
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('2441', -1250), leg('2641', 250), leg('2990', 1000)])))).toEqual(none)
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('5420', 1250), leg('2645', 312.5), leg('2614', -312.5)])))).toEqual(none)
+    // The payment on the same ledger.
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000), leg('2440', 1250), leg('1930', -1250)])))).toEqual(none)
+  })
+
+  it('takes nothing from a foreign invoice\'s ledger, and reads a payload that states its VAT as before', () => {
+    expect(nothing(mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000)], 1250, { currency: 'EUR' })))).toEqual(none)
+    const stated = mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000)], 1250, { vatAmount: 250 }))
+    expect(stated.lines).toEqual([])
+    expect(stated.taxTotal?.taxAmount.value).toBe(250)
+  })
+})
+
 describe('mapBLToSupplierInvoice', () => {
   it('balance comes from amountRemainingInLocalCurrency', () => {
     const dto = mapBLToSupplierInvoice(
