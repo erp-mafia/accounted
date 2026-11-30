@@ -163,6 +163,8 @@ const PAYLOAD_FIELDS: Partial<Record<DecisionKind, Array<{ key: string; type: Fi
 
 const BOARD_ROLES = ['styrelseledamot', 'styrelseordforande', 'styrelsesuppleant'] as const
 const AUDITOR_ROLES = ['revisor', 'huvudansvarig_revisor', 'revisorssuppleant'] as const
+// The one role the board's own choice fills (ABL 8:17 the chair, 8:27 the VD).
+const APPOINTMENT_ROLES = ['styrelseordforande', 'vd'] as const
 const NEW = '__new'
 
 /** The payload with the scalar fields as the API wants them: numbers, dates, nulls. */
@@ -177,6 +179,11 @@ function cleanPayload(kind: DecisionKind, draft: Payload): Payload {
   }
   if (kind === 'val_styrelse') out.members = ((draft.members as Payload[] | undefined) ?? []).filter((m) => String(m.name ?? '').trim())
   if (kind === 'val_revisor') out.auditors = ((draft.auditors as Payload[] | undefined) ?? []).filter((m) => String(m.name ?? '').trim())
+  if (kind === 'val_ordforande_vd') {
+    out.name = String(draft.name ?? '').trim()
+    out.role = draft.role ?? APPOINTMENT_ROLES[0]
+    out.party_id = draft.party_id ?? null
+  }
   return out
 }
 
@@ -1109,6 +1116,37 @@ export function MeetingsRegister() {
                   )}
                 </div>
               ))}
+              {decisionForm.kind === 'val_ordforande_vd' && (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="md-appointee">{t('payload_appointee')}</Label>
+                    <Input
+                      id="md-appointee"
+                      value={String(decisionForm.payload.name ?? '')}
+                      maxLength={200}
+                      placeholder={t('field_name')}
+                      data-ph-mask=""
+                      list="meeting-appointees"
+                      onChange={(e) => setDecisionForm({ ...decisionForm, payload: { ...decisionForm.payload, name: e.target.value, party_id: null } })}
+                    />
+                    <datalist id="meeting-appointees">
+                      {peopleOptions.map((p) => (
+                        <option key={p.party_id} value={p.name} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="md-appointee-role">{t('payload_appointee_role')}</Label>
+                    <SettingsSelect id="md-appointee-role" value={String(decisionForm.payload.role ?? APPOINTMENT_ROLES[0])} onChange={(e) => setPayload('role', e.target.value)}>
+                      {APPOINTMENT_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {tRoles(`role_${r}`)}
+                        </option>
+                      ))}
+                    </SettingsSelect>
+                  </div>
+                </>
+              )}
               {listKey && (
                 <div className="space-y-2 sm:col-span-2">
                   <Label>{t(`list_${listKey}`)}</Label>

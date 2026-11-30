@@ -373,7 +373,7 @@ export async function afterMeetingChange(ctx: OperationContext, meetingId: strin
   if (agm) warnings.push(agm)
   try {
     const roles = await loadRoles(ctx, meeting.meeting_date)
-    await syncMeetingDeadlines(ctx, meeting, decisions, changesRoles(registerEffectsFrom(roles, decisions, meeting.meeting_date)))
+    await syncMeetingDeadlines(ctx, meeting, decisions, changesRoles(registerEffectsFrom(roles, decisions, meeting)))
   } catch (error) {
     ctx.log.warn('[bolaget] meeting deadlines not synced', { companyId: ctx.companyId, meetingId, error: String(error) })
   }
@@ -869,7 +869,7 @@ export async function holdMeeting(ctx: OperationContext, id: string, { dryRun }:
     if (meeting.meeting_date > todayIsoStockholm()) throw new MeetingError('CORPORATE_MEETING_IN_FUTURE')
     const decisions = await loadDecisionRecords(ctx.supabase, ctx.companyId, meeting.id)
     const roles = await loadRoles(ctx, meeting.meeting_date)
-    const effects = registerEffectsFrom(roles, decisions, meeting.meeting_date)
+    const effects = registerEffectsFrom(roles, decisions, meeting)
     const held = { ...meeting, status: 'held' as const }
     const agm = agmFields(held, decisions, (d) => decisionText(d, plainTextContext(held)))
     if (dryRun) {

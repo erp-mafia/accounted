@@ -148,7 +148,7 @@ describe('elections change the roles', () => {
         payload: { members: [{ party_id: ANNA, name: 'Anna Ek', role: 'styrelseledamot' }, { name: 'Dora Ny', role: 'styrelsesuppleant' }] },
       },
     ]
-    const effects = planRoleEffects(decisions, roles, '2027-05-10')
+    const effects = planRoleEffects(decisions, roles, '2027-05-10', 'bolagsstamma')
     expect(effects).toEqual([
       expect.objectContaining({ action: 'keep', role: 'styrelseledamot', party_id: ANNA, company_role_id: 'r1' }),
       expect.objectContaining({ action: 'add', role: 'styrelsesuppleant', party_id: null, name: 'Dora Ny', date: '2027-05-10' }),
@@ -162,12 +162,13 @@ describe('elections change the roles', () => {
       [{ id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ name: 'anna ek', role: 'styrelseledamot' }, { name: 'Bo Ek', role: 'styrelsesuppleant' }] } }],
       roles,
       '2027-05-10',
+      'bolagsstamma',
     )
     expect(effects.every((e) => e.action === 'keep')).toBe(true)
   })
 
   it('changes nothing for a rejected or tabled election', () => {
-    expect(planRoleEffects([{ id: 'd1', kind: 'val_styrelse', outcome: 'avslagen', payload: { members: [] } }], roles, '2027-05-10')).toEqual([])
+    expect(planRoleEffects([{ id: 'd1', kind: 'val_styrelse', outcome: 'avslagen', payload: { members: [] } }], roles, '2027-05-10', 'bolagsstamma')).toEqual([])
   })
 
   it('replaces the revisor on a new auditor election', () => {
@@ -175,11 +176,130 @@ describe('elections change the roles', () => {
       [{ id: 'd2', kind: 'val_revisor', outcome: 'bifallen', payload: { auditors: [{ name: 'Ny Revision AB', kind: 'company', org_number: '5560000000', role: 'revisor' }] } }],
       roles,
       '2027-05-10',
+      'bolagsstamma',
     )
     expect(effects.map((e) => [e.action, e.name, e.role])).toEqual([
       ['add', 'Ny Revision AB', 'revisor'],
       ['end', 'Exempel Revision AB', 'revisor'],
     ])
+  })
+})
+
+describe('who an election reaches', () => {
+  const A = '00000000-0000-4000-8000-00000000000a'
+  const B = '00000000-0000-4000-8000-00000000000b'
+  const C = '00000000-0000-4000-8000-00000000000c'
+  const R = '00000000-0000-4000-8000-00000000000d'
+  const board: RoleShape[] = [
+    { id: 'rA', party_id: A, role: 'styrelseordforande', valid_from: '2024-01-01', valid_to: null, name: 'Anna' },
+    { id: 'rB', party_id: B, role: 'styrelseledamot', valid_from: '2024-01-01', valid_to: null, name: 'Bo' },
+    { id: 'rC', party_id: C, role: 'styrelsesuppleant', valid_from: '2024-01-01', valid_to: null, name: 'Cia' },
+    { id: 'rR', party_id: R, role: 'revisor', valid_from: '2024-01-01', valid_to: null, name: 'Rev AB' },
+  ]
+  const actions = (effects: ReturnType<typeof planRoleEffects>) => effects.map((e) => [e.action, e.role, e.name, e.date])
+
+  it('a board meeting cannot elect the board: its val_styrelse ends nobody', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: B, name: 'Bo', role: 'styrelseordforande' }] } }],
+      board,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(effects).toEqual([])
+  })
+
+  it('a stämma election that leaves the chair to the board keeps the chair row', () => {
+    const effects = planRoleEffects(
+      [{
+        id: 'd1',
+        kind: 'val_styrelse',
+        outcome: 'bifallen',
+        payload: { members: [
+          { party_id: A, name: 'Anna', role: 'styrelseledamot' },
+          { party_id: B, name: 'Bo', role: 'styrelseledamot' },
+          { party_id: C, name: 'Cia', role: 'styrelsesuppleant' },
+        ] },
+      }],
+      board,
+      '2027-05-20',
+      'bolagsstamma',
+    )
+    expect(actions(effects)).toEqual([
+      ['keep', 'styrelseordforande', 'Anna', '2027-05-20'],
+      ['keep', 'styrelseledamot', 'Bo', '2027-05-20'],
+      ['keep', 'styrelsesuppleant', 'Cia', '2027-05-20'],
+    ])
+    expect(boardAfterElection(effects)).toEqual({ members: 2, suppleants: 1 })
+  })
+
+  it('a chair the stämma does not re-elect at all leaves the board', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_styrelse', outcome: 'bifallen', payload: { members: [{ party_id: B, name: 'Bo', role: 'styrelseledamot' }, { party_id: C, name: 'Cia', role: 'styrelsesuppleant' }] } }],
+      board,
+      '2027-05-20',
+      'bolagsstamma',
+    )
+    expect(actions(effects)).toContainEqual(['end', 'styrelseordforande', 'Anna', '2027-05-19'])
+  })
+
+  it('an election that names nobody changes nothing and says so', () => {
+    const decisions = [{ id: 'd1', kind: 'val_styrelse' as const, outcome: 'bifallen' as const, payload: { members: [] } }]
+    expect(planRoleEffects(decisions, board, '2027-05-20', 'bolagsstamma')).toEqual([])
+    expect(meetingWarnings(stamma(), decisions, { boardSize: 2, boardAfter: null }).map((w) => w.code)).toContain('BOARD_ELECTION_EMPTY')
+  })
+
+  it('the board electing its chair moves only the chair: the old chair stays a ledamot', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_ordforande_vd', outcome: 'bifallen', payload: { party_id: B, name: 'Bo', role: 'styrelseordforande' } }],
+      board,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(actions(effects)).toEqual([
+      ['end', 'styrelseordforande', 'Anna', '2027-05-19'],
+      ['add', 'styrelseledamot', 'Anna', '2027-05-20'],
+      ['end', 'styrelseledamot', 'Bo', '2027-05-19'],
+      ['add', 'styrelseordforande', 'Bo', '2027-05-20'],
+    ])
+    expect(effects.every((e) => e.decision_kind === 'val_ordforande_vd')).toBe(true)
+    expect(boardAfterElection(effects)).toBeNull()
+  })
+
+  it('re-electing the sitting chair keeps the row', () => {
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_ordforande_vd', outcome: 'bifallen', payload: { party_id: A, name: 'Anna', role: 'styrelseordforande' } }],
+      board,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(actions(effects)).toEqual([['keep', 'styrelseordforande', 'Anna', '2027-05-20']])
+  })
+
+  it('a chair who is not a sitting ledamot is not added, and the warning says why', () => {
+    const decisions = [{ id: 'd1', kind: 'val_ordforande_vd' as const, outcome: 'bifallen' as const, payload: { party_id: C, name: 'Cia', role: 'styrelseordforande' } }]
+    const effects = planRoleEffects(decisions, board, '2027-05-20', 'styrelse')
+    expect(effects).toEqual([])
+    expect(meetingWarnings(stamma({ kind: 'styrelsemote', organ: 'styrelse' }), decisions, { boardSize: 2, boardAfter: null, effects }).map((w) => w.code)).toContain('CHAIR_NOT_BOARD_MEMBER')
+  })
+
+  it('the board appointing a VD replaces the VD in office and nothing else', () => {
+    const withVd: RoleShape[] = [...board, { id: 'rV', party_id: C, role: 'vd', valid_from: '2024-01-01', valid_to: null, name: 'Cia' }]
+    const effects = planRoleEffects(
+      [{ id: 'd1', kind: 'val_ordforande_vd', outcome: 'bifallen', payload: { party_id: B, name: 'Bo', role: 'vd' } }],
+      withVd,
+      '2027-05-20',
+      'styrelse',
+    )
+    expect(actions(effects)).toEqual([
+      ['end', 'vd', 'Cia', '2027-05-19'],
+      ['add', 'vd', 'Bo', '2027-05-20'],
+    ])
+  })
+
+  it('a stämma cannot appoint the VD', () => {
+    const decisions = [{ id: 'd1', kind: 'val_ordforande_vd' as const, outcome: 'bifallen' as const, payload: { party_id: B, name: 'Bo', role: 'vd' } }]
+    expect(planRoleEffects(decisions, board, '2027-05-20', 'bolagsstamma')).toEqual([])
+    expect(meetingWarnings(stamma(), decisions, { boardSize: 2, boardAfter: null }).map((w) => w.code)).toContain('BOARD_DECISION_AT_STAMMA')
   })
 })
 

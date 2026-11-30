@@ -15,9 +15,11 @@
  *   - 8:24: board minutes signed by the protokollförare, justerade by the
  *     chair (unless the chair kept them) and, when the board has several
  *     members, by a member the board chooses. 8:26: kept in numerical order.
- *   - 8:8, 9:8: the stämma elects the board and the revisor. 8:43-44: a
- *     change is reported to Bolagsverket at once; 8:13: a board change takes
- *     effect when the notice reaches Bolagsverket.
+ *   - 8:8, 9:8: the stämma elects the board and the revisor. 8:17: the
+ *     board chooses its chair unless the bolagsordning or the stämma does;
+ *     8:27: the board appoints the VD. 8:43-44: a change is reported to
+ *     Bolagsverket at once; 8:13: a board change takes effect when the
+ *     notice reaches Bolagsverket.
  *   - Per capsulam: ABL has no rule for a stämma decision without a meeting
  *     (7:1, decisions are made at a stämma; 7:4 a is postal voting). Bolagsverket
  *     accepts a decision every shareholder signed; this module asks for every
@@ -174,6 +176,8 @@ export function minutesSigners(meeting: MeetingShape, boardInOffice: ReadonlyArr
 export interface RoleEffect {
   action: 'add' | 'end' | 'keep'
   decision_id: string
+  /** The kind of the decision behind the effect. */
+  decision_kind: DecisionKind
   role: CompanyRoleKind
   party_id: string | null
   name: string
@@ -188,60 +192,121 @@ function sameName(a: string | null | undefined, b: string | null | undefined): b
   return Boolean(a && b && a.trim().toLocaleLowerCase('sv') === b.trim().toLocaleLowerCase('sv'))
 }
 
+function samePerson(row: RoleShape, ref: { party_id: string | null; name: string }): boolean {
+  return ref.party_id ? row.party_id === ref.party_id : sameName(row.name, ref.name)
+}
+
 /**
- * What adopted elections change in the roles on the meeting day: who is
+ * What adopted decisions change in the roles on the meeting day: who is
  * added from that day, whose role ends the day before, and who simply
- * continues (re-elected). A rejected or tabled election changes nothing. A
- * board election replaces the board (ledamöter, ordförande, suppleanter); an
- * auditor election replaces the revisorer.
+ * continues (re-elected). A rejected or tabled decision changes nothing.
+ *
+ *   - val_styrelse (ABL 8:8) at a bolagsstämma replaces the board's
+ *     ledamöter and suppleanter. The chair is the stämma's only when the
+ *     election names one; otherwise the board chooses it (8:17), so a
+ *     re-elected chair keeps the chair row and only a chair who is not
+ *     re-elected at all leaves it. An election that names nobody changes
+ *     nothing (a board cannot be empty, 8:1), and a board meeting or a
+ *     board decision per capsulam cannot elect the board.
+ *   - val_revisor (9:8) at a bolagsstämma replaces the revisorer; one that
+ *     names nobody changes nothing unless it says the company has none.
+ *   - val_ordforande_vd changes one role and nothing else: the chair (8:17,
+ *     by the board or the stämma) moves to a sitting ledamot, the previous
+ *     chair stays a ledamot; the VD (8:27, by the board) replaces the VD in
+ *     office. A chair who is not a sitting ledamot is not added.
  */
-export function planRoleEffects(decisions: readonly DecisionShape[], roles: readonly RoleShape[], meetingDate: string): RoleEffect[] {
+export function planRoleEffects(
+  decisions: readonly DecisionShape[],
+  roles: readonly RoleShape[],
+  meetingDate: string,
+  organ: MeetingOrgan,
+): RoleEffect[] {
   const effects: RoleEffect[] = []
   const lastDay = addDaysIso(meetingDate, -1)
   const active = roles.filter((r) => activeOn(r, meetingDate))
+  const endDay = (r: RoleShape) => (r.valid_from && r.valid_from > lastDay ? r.valid_from : lastDay)
 
   const plan = (
-    decisionId: string,
+    decision: DecisionShape,
     scope: readonly CompanyRoleKind[],
     elected: Array<{ party_id: string | null; name: string; role: CompanyRoleKind; kind: 'person' | 'company'; org_number: string | null }>,
+    /** The roles a holder may sit in and still count as elected to the role (the chair as a ledamot). */
+    counts: (electedRole: CompanyRoleKind) => readonly CompanyRoleKind[],
   ) => {
     const matched = new Set<string>()
+    const base = { decision_id: decision.id, decision_kind: decision.kind }
     for (const e of elected) {
-      const holder = active.find(
-        (r) => r.role === e.role && !matched.has(r.id) && (e.party_id ? r.party_id === e.party_id : sameName(r.name, e.name)),
-      )
+      const holder =
+        active.find((r) => r.role === e.role && !matched.has(r.id) && samePerson(r, e)) ??
+        active.find((r) => counts(e.role).includes(r.role) && !matched.has(r.id) && samePerson(r, e))
       if (holder) {
         matched.add(holder.id)
-        effects.push({ action: 'keep', decision_id: decisionId, role: e.role, party_id: holder.party_id, name: e.name, kind: e.kind, org_number: e.org_number, date: meetingDate, company_role_id: holder.id })
+        effects.push({ ...base, action: 'keep', role: holder.role, party_id: holder.party_id, name: e.name, kind: e.kind, org_number: e.org_number, date: meetingDate, company_role_id: holder.id })
       } else {
-        effects.push({ action: 'add', decision_id: decisionId, role: e.role, party_id: e.party_id, name: e.name, kind: e.kind, org_number: e.org_number, date: meetingDate, company_role_id: null })
+        effects.push({ ...base, action: 'add', role: e.role, party_id: e.party_id, name: e.name, kind: e.kind, org_number: e.org_number, date: meetingDate, company_role_id: null })
       }
     }
     for (const r of active) {
       if (!scope.includes(r.role) || matched.has(r.id)) continue
-      const end = r.valid_from && r.valid_from > lastDay ? r.valid_from : lastDay
-      effects.push({ action: 'end', decision_id: decisionId, role: r.role, party_id: r.party_id, name: r.name ?? '', kind: 'person', org_number: null, date: end, company_role_id: r.id })
+      effects.push({ ...base, action: 'end', role: r.role, party_id: r.party_id, name: r.name ?? '', kind: 'person', org_number: null, date: endDay(r), company_role_id: r.id })
     }
   }
 
   for (const d of decisions) {
     if (d.outcome !== 'bifallen') continue
     if (d.kind === 'val_styrelse') {
+      if (organ !== 'bolagsstamma') continue
       const parsed = parseDecisionPayload('val_styrelse', d.payload)
-      if (!parsed.ok) continue
+      if (!parsed.ok || parsed.payload.members.length === 0) continue
+      const namesChair = parsed.payload.members.some((m) => m.role === 'styrelseordforande')
       plan(
-        d.id,
+        d,
         BOARD_ELECTION_ROLES,
         parsed.payload.members.map((m) => ({ party_id: m.party_id ?? null, name: m.name, role: m.role, kind: 'person' as const, org_number: null })),
+        (role) => (role === 'styrelseledamot' && !namesChair ? ['styrelseordforande'] : []),
       )
     } else if (d.kind === 'val_revisor') {
+      if (organ !== 'bolagsstamma') continue
       const parsed = parseDecisionPayload('val_revisor', d.payload)
-      if (!parsed.ok) continue
+      if (!parsed.ok || (parsed.payload.auditors.length === 0 && !parsed.payload.no_auditor)) continue
       plan(
-        d.id,
+        d,
         AUDITOR_ELECTION_ROLES,
         parsed.payload.auditors.map((a) => ({ party_id: a.party_id ?? null, name: a.name, role: a.role, kind: a.kind, org_number: a.org_number ?? null })),
+        () => [],
       )
+    } else if (d.kind === 'val_ordforande_vd') {
+      const parsed = parseDecisionPayload('val_ordforande_vd', d.payload)
+      if (!parsed.ok) continue
+      const p = parsed.payload
+      const who = { party_id: p.party_id ?? null, name: p.name }
+      const base = { decision_id: d.id, decision_kind: d.kind, kind: 'person' as const, org_number: null }
+      if (p.role === 'vd') {
+        if (organ !== 'styrelse') continue
+        const current = active.find((r) => r.role === 'vd' && samePerson(r, who))
+        if (current) {
+          effects.push({ ...base, action: 'keep', role: 'vd', party_id: current.party_id, name: p.name, date: meetingDate, company_role_id: current.id })
+          continue
+        }
+        for (const r of active.filter((x) => x.role === 'vd')) {
+          effects.push({ ...base, action: 'end', role: 'vd', party_id: r.party_id, name: r.name ?? '', date: endDay(r), company_role_id: r.id })
+        }
+        effects.push({ ...base, action: 'add', role: 'vd', party_id: who.party_id, name: p.name, date: meetingDate, company_role_id: null })
+        continue
+      }
+      const chair = active.find((r) => r.role === 'styrelseordforande' && samePerson(r, who))
+      if (chair) {
+        effects.push({ ...base, action: 'keep', role: 'styrelseordforande', party_id: chair.party_id, name: p.name, date: meetingDate, company_role_id: chair.id })
+        continue
+      }
+      const seat = active.find((r) => r.role === 'styrelseledamot' && samePerson(r, who))
+      if (!seat) continue
+      for (const r of active.filter((x) => x.role === 'styrelseordforande')) {
+        effects.push({ ...base, action: 'end', role: 'styrelseordforande', party_id: r.party_id, name: r.name ?? '', date: endDay(r), company_role_id: r.id })
+        effects.push({ ...base, action: 'add', role: 'styrelseledamot', party_id: r.party_id, name: r.name ?? '', date: meetingDate, company_role_id: null })
+      }
+      effects.push({ ...base, action: 'end', role: 'styrelseledamot', party_id: seat.party_id, name: seat.name ?? p.name, date: endDay(seat), company_role_id: seat.id })
+      effects.push({ ...base, action: 'add', role: 'styrelseordforande', party_id: seat.party_id, name: p.name, date: meetingDate, company_role_id: null })
     }
   }
   return effects
@@ -331,7 +396,7 @@ export function meetingDeadlines(
   if (held && (registerChanges.roles || amendsBolagsordning)) {
     const heldOn = meeting.held_at ? meeting.held_at.slice(0, 10) : meeting.meeting_date
     const what = [
-      registerChanges.roles ? 'styrelsen eller revisorn' : null,
+      registerChanges.roles ? 'styrelsen, verkställande direktören eller revisorn' : null,
       amendsBolagsordning ? 'bolagsordningen' : null,
     ].filter(Boolean).join(' och ')
     out.push({
@@ -370,7 +435,12 @@ export function dividendPerShare(total: number, shares: number): { per_share: nu
 export function meetingWarnings(
   meeting: MeetingShape,
   decisions: readonly DecisionShape[],
-  context: { boardSize: number; boardAfter: { members: number; suppleants: number } | null },
+  context: {
+    boardSize: number
+    boardAfter: { members: number; suppleants: number } | null
+    /** The planned and kept effects (planRoleEffects): a decision with none changes nothing. */
+    effects?: readonly RoleEffect[]
+  },
 ): MeetingWarning[] {
   const out: MeetingWarning[] = []
   const justering = justerareState(meeting, context.boardSize)
@@ -427,6 +497,32 @@ export function meetingWarnings(
         })
       }
     }
+    if (d.kind === 'val_styrelse' && meeting.organ === 'bolagsstamma') {
+      const parsed = parseDecisionPayload('val_styrelse', d.payload)
+      if (parsed.ok && parsed.payload.members.length === 0) {
+        out.push({
+          code: 'BOARD_ELECTION_EMPTY',
+          message_sv: 'Valet av styrelse namnger ingen ledamot. Styrelsen ändras inte när protokollet justeras; ange vilka som valdes.',
+          message_en: 'The board election names no member. The board does not change when the minutes are signed; enter who was elected.',
+        })
+      }
+    }
+    if (d.kind === 'val_ordforande_vd') {
+      const parsed = parseDecisionPayload('val_ordforande_vd', d.payload)
+      if (parsed.ok && parsed.payload.role === 'vd' && meeting.organ === 'bolagsstamma') {
+        out.push({
+          code: 'BOARD_DECISION_AT_STAMMA',
+          message_sv: 'Verkställande direktör utses av styrelsen, inte av bolagsstämman (8 kap. 27 § aktiebolagslagen). Rollerna ändras inte av det här beslutet.',
+          message_en: 'The board appoints the managing director, not the shareholders\' meeting (ABL 8:27). This decision does not change the roles.',
+        })
+      } else if (parsed.ok && parsed.payload.role === 'styrelseordforande' && context.effects && !context.effects.some((e) => e.decision_id === d.id)) {
+        out.push({
+          code: 'CHAIR_NOT_BOARD_MEMBER',
+          message_sv: `${parsed.payload.name} är inte styrelseledamot på mötesdagen. Ordföranden väljs bland ledamöterna (8 kap. 17 § aktiebolagslagen); justera först protokollet där ledamoten valdes.`,
+          message_en: `${parsed.payload.name} is not a board member on the meeting day. The chair is chosen among the members (ABL 8:17); sign the minutes that elected the member first.`,
+        })
+      }
+    }
     if ((d.kind === 'val_styrelse' || d.kind === 'val_revisor' || d.kind === 'andrad_bolagsordning' || d.kind === 'ansvarsfrihet' || d.kind === 'faststallande_rr_br' || d.kind === 'resultatdisposition') && meeting.organ === 'styrelse') {
       out.push({
         code: 'STAMMA_DECISION_AT_BOARD',
@@ -446,9 +542,9 @@ export function meetingWarnings(
   return out.filter((w) => (seen.has(w.code) ? false : (seen.add(w.code), true)))
 }
 
-/** Board size after the adopted elections take effect (null when nothing is elected). */
+/** Board size after an adopted board election takes effect (null when no board is elected). */
 export function boardAfterElection(effects: readonly RoleEffect[]): { members: number; suppleants: number } | null {
-  const board = effects.filter((e) => e.action !== 'end' && (BOARD_ELECTION_ROLES as readonly string[]).includes(e.role))
+  const board = effects.filter((e) => e.decision_kind === 'val_styrelse' && e.action !== 'end' && (BOARD_ELECTION_ROLES as readonly string[]).includes(e.role))
   if (board.length === 0) return null
   const members = new Set(board.filter((e) => e.role !== 'styrelsesuppleant').map((e) => e.party_id ?? e.name.toLowerCase())).size
   const suppleants = board.filter((e) => e.role === 'styrelsesuppleant').length

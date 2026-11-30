@@ -1,6 +1,8 @@
 /**
- * Decisions take effect in the registers: an adopted val_styrelse or
- * val_revisor ends and adds roles (company_roles) through the roles service,
+ * Decisions take effect in the registers: an adopted val_styrelse,
+ * val_revisor or val_ordforande_vd ends and adds roles (company_roles)
+ * through the roles service, for the body that decides it (rules.ts
+ * planRoleEffects),
  * each row carrying the decision (source 'decision', decision_id; an ended
  * row details.ended_by_decision_id).
  *
@@ -23,7 +25,7 @@ import type { OperationContext, OperationWarning } from '@/lib/operations/types'
 import { addCompanyRole, endCompanyRole, loadRoles, type RolesView } from '../roles'
 import { ROLE_LABELS_SV } from '../types'
 import { changingEffects, planRoleEffects, type DecisionShape, type RoleEffect, type RoleShape } from './rules'
-import { MEETING_KIND_LABELS_SV, ROLE_DECISION_KINDS, type MeetingKind } from './types'
+import { MEETING_KIND_LABELS_SV, ROLE_DECISION_KINDS, type MeetingKind, type MeetingOrgan } from './types'
 
 /** The refusal when a member signs minutes that change the roles. */
 export const REGISTER_EFFECTS_ADMIN_MESSAGE_SV =
@@ -53,8 +55,8 @@ export function roleShapes(roles: RolesView): RoleShape[] {
 }
 
 /** The planned and applied effects of a meeting's decisions on the roles. */
-export function registerEffectsFrom(roles: RolesView, decisions: readonly DecisionShape[], meetingDate: string): RegisterEffectsView {
-  const all = planRoleEffects(decisions, roleShapes(roles), meetingDate)
+export function registerEffectsFrom(roles: RolesView, decisions: readonly DecisionShape[], meeting: { meeting_date: string; organ: MeetingOrgan }): RegisterEffectsView {
+  const all = planRoleEffects(decisions, roleShapes(roles), meeting.meeting_date, meeting.organ)
   const ids = new Set(decisions.map((d) => d.id))
   const added: AppliedRole[] = []
   const ended: AppliedRole[] = []
@@ -89,12 +91,12 @@ export function hasRoleDecisions(decisions: readonly DecisionShape[]): boolean {
  */
 export async function registerEffectsRefusal(
   ctx: OperationContext,
-  meeting: { meeting_date: string },
+  meeting: { meeting_date: string; organ: MeetingOrgan },
   decisions: readonly DecisionShape[],
 ): Promise<Extract<ApplyOutcome, { ok: false }> | null> {
   if (!hasRoleDecisions(decisions)) return null
   const roles = await loadRoles(ctx, meeting.meeting_date)
-  if (registerEffectsFrom(roles, decisions, meeting.meeting_date).planned.length === 0) return null
+  if (registerEffectsFrom(roles, decisions, meeting).planned.length === 0) return null
   return requireCompanyAdmin(ctx, REGISTER_EFFECTS_ADMIN_MESSAGE_SV)
 }
 
@@ -106,12 +108,12 @@ export async function registerEffectsRefusal(
  */
 export async function applyRegisterEffects(
   ctx: OperationContext,
-  meeting: { id: string; kind: MeetingKind; meeting_date: string },
+  meeting: { id: string; kind: MeetingKind; organ: MeetingOrgan; meeting_date: string },
   decisions: readonly DecisionShape[],
 ): Promise<ApplyOutcome> {
   if (!hasRoleDecisions(decisions)) return { ok: true, added: [], ended: [], warnings: [] }
   const roles = await loadRoles(ctx, meeting.meeting_date)
-  const plan = registerEffectsFrom(roles, decisions, meeting.meeting_date).planned
+  const plan = registerEffectsFrom(roles, decisions, meeting).planned
   if (plan.length > 0) {
     const refused = await requireCompanyAdmin(ctx, REGISTER_EFFECTS_ADMIN_MESSAGE_SV)
     if (refused) return refused
