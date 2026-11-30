@@ -22,6 +22,7 @@ import { openPaymentsDoor } from './switched-on'
 import { executionDateFor } from '@/lib/payments/bank-days'
 import { formatForeignPayeeLabel, formatPayeeLabel, type SupplierPayee } from '@/lib/payments/supplier-payee'
 import { crossBorderPaymentsAdmitted } from './pilot'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
@@ -239,7 +240,7 @@ export async function preparePaymentOrders(
       skipped.push({ supplier_invoice_id: id, reason: 'already_in_payment' })
       continue
     }
-    if (crossBorder && invoice.currency !== 'SEK') {
+    if (crossBorder && !isKronorCurrency(invoice.currency)) {
       const foreign = evaluateForeignInvoiceForBank(
         { ...invoice, remaining_amount: Number(invoice.remaining_amount), payee_hold: holdFor(payeeHolds, id) },
         supplier,
