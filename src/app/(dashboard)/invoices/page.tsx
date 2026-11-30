@@ -1042,6 +1042,13 @@ export default function InvoicesPage() {
     }
   }
 
+  // No quote at all, in any year: the first-time EmptyState below stands
+  // alone, with no toolbar, as there is nothing to filter (design.md
+  // convention 17). A view or a search without hits keeps the toolbar, so
+  // the filter can be cleared. The same test as that EmptyState's.
+  const noQuotesYet =
+    isQuotesList && !isLoading && !loadFailed && !searchTerm && invoices.length === 0 && !registerFacts?.anyRow
+
   // The toolbar's views: segments first, the rest behind the Status picker.
   const segmentTabs: readonly ListTab[] = isQuotesList
     ? QUOTE_LIST_SEGMENT_TABS
@@ -1180,7 +1187,7 @@ export default function InvoicesPage() {
           Alla last), the remaining status views in the Status picker, then
           the filters; sök and Mer at the right end. The year is the
           sidebar's. A view has one door: segment or picker, never both. */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn('flex flex-wrap items-center gap-2', noQuotesYet && 'hidden')}>
         {/* The segments scroll sideways on a phone instead of pushing the page wide. */}
         <div className="max-w-full overflow-x-auto rounded-lg">
           <SegmentedControl<ListTab>
