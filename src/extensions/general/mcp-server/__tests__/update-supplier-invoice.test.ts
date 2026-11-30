@@ -152,6 +152,9 @@ describe('gnubok_update_supplier_invoice: staging', () => {
         requested_execution_date: '2999-10-03',
       }),
     ])
+    // The person approving in the app reads it on the approval card too.
+    const insert = mock.findCall('pending_operations', 'insert')?.[0] as { preview_data: Record<string, unknown> }
+    expect(insert.preview_data.compliance_warning).toContain('betalningsdag 2999-10-03')
     // Said, not done: no payment is moved or cancelled.
     for (const method of ['insert', 'update', 'delete']) expect(mock.findCalls('payment_orders', method)).toEqual([])
   })

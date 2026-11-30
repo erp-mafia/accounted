@@ -235,11 +235,13 @@ describe('the "Inlagd i banken" tick as a payment under way (crm#1824)', () => {
 })
 
 describe('paymentDayApartFromDueDate: a bank payment keeps its day when the due date moves', () => {
-  it('answers the payment day of every open order that is not executed, when it is not the due date', () => {
+  it('answers the payment day of an order still to pay, when it is not the due date', () => {
+    // Paid already or never will: the day no longer matters.
+    const final = ['executed', 'cancelled', 'rejected', 'failed']
     for (const status of PAYMENT_ORDER_STATUSES) {
       const order = { status, requested_execution_date: '2026-07-20' }
-      expect(paymentDayApartFromDueDate(order, '2026-06-30')).toBe(status === 'executed' ? null : '2026-07-20')
-      expect(paymentDayApartFromDueDate(order, '2026-07-20')).toBeNull()
+      expect(paymentDayApartFromDueDate(order, '2026-06-30'), status).toBe(final.includes(status) ? null : '2026-07-20')
+      expect(paymentDayApartFromDueDate(order, '2026-07-20'), status).toBeNull()
     }
   })
 })

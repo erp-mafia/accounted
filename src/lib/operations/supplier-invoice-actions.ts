@@ -308,6 +308,15 @@ export const supplierInvoicesUpdate = defineOperation({
         const number = preview?.supplier_invoice_number ?? (preview?.arrival_number != null ? `ankomst ${String(preview.arrival_number)}` : '')
         return `Ändra leverantörsfaktura ${String(number)}`.trim()
       },
+      // The approver reads what the agent reads: an open bank payment that
+      // keeps its own day, or a check of it that could not run
+      // (preview.warnings), goes on the approval card.
+      extras: (_input, preview) => {
+        const notes = (Array.isArray(preview.warnings) ? preview.warnings : [])
+          .map((warning: unknown) => (warning as { message_sv?: unknown } | null)?.message_sv)
+          .filter((note): note is string => typeof note === 'string')
+        return notes.length > 0 ? { complianceNote: notes.join(' ') } : {}
+      },
     },
   },
   run: async (ctx, { supplier_invoice_id, ...patch }, { dryRun }) => {

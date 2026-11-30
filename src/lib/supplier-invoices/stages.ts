@@ -11,7 +11,7 @@
  */
 
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
+import { FINAL_PAYMENT_ORDER_STATUSES, paymentOrderWaitsFor, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import { companyAttestsSupplierInvoices, isOverduePayable } from './lifecycle'
 import { isSupplierInvoiceAttested } from './reported-status'
 
@@ -184,15 +184,16 @@ export function bankEnteredHolds(invoice: BankEnteredFacts, today: string): bool
  * The payment day of an open bank payment order when it is not the invoice's
  * due date `dueDate`, else null. The order keeps the day it was made with: a
  * new due date does not move it, and moving it is a cancel and a new payment.
- * An executed order has paid already, so its day no longer matters. One
- * reading for the due date dialog and the answer of every door that changes
- * the due date (update-header.ts).
+ * An order in a final status has paid already or never will (executed,
+ * cancelled, rejected, failed), so its day no longer matters. One reading for
+ * the due date dialog and the answer of every door that changes the due date
+ * (update-header.ts).
  */
 export function paymentDayApartFromDueDate(
   order: Pick<NonNullable<OpenPaymentInstruction['payment_order']>, 'status' | 'requested_execution_date'>,
   dueDate: string,
 ): string | null {
-  if (order.status === 'executed') return null
+  if (FINAL_PAYMENT_ORDER_STATUSES.has(order.status as PaymentOrderStatus)) return null
   return order.requested_execution_date !== dueDate ? order.requested_execution_date : null
 }
 
