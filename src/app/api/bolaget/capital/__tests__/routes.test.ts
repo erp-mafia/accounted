@@ -303,7 +303,7 @@ describe('POST /api/bolaget/capital/contributions and /changes', () => {
     expect(res.status).toBe(201)
     expect(vi.mocked(createShareholderContribution).mock.calls[0]![1]).toMatchObject({ holder: { party_id: null, name: 'Anna Ek' }, amount: 50000, conditional: true })
 
-    vi.mocked(createCapitalChange).mockResolvedValueOnce({ ok: true, data: { capital_change_id: CHANGE, kind: 'nyemission', share_capital_amount: 2500, premium_amount: 97500, share_register_event_ids: [] }, created: true })
+    vi.mocked(createCapitalChange).mockResolvedValueOnce({ ok: true, data: { capital_change_id: CHANGE, kind: 'nyemission', share_capital_amount: 2500, premium_amount: 97500, premium_bound_amount: 0, share_register_event_ids: [] }, created: true })
     const change = await postChange(req('/api/bolaget/capital/changes', { kind: 'nyemission', decided_on: '2026-09-01', decided_by: 'extra_stamma', share_count: 100, price_per_share: 1000 }), noParams)
     expect(change.status).toBe(201)
   })
