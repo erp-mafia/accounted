@@ -1,10 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  absenceDatesToRegister,
-  absenceIncludesWeekendsByDefault,
   calendarOpeningMonth,
   countAbsenceDatesInWindow,
-  isWeekendIso,
   payslipCalendarWindow,
 } from '../payslip-calendar'
 import { runDeviationWindow } from '../deviation-period'
@@ -130,44 +127,5 @@ describe('countAbsenceDatesInWindow', () => {
       vab: 0,
       parental: 0,
     })
-  })
-})
-
-describe('absence dates the calendar registers', () => {
-  // October 2026 starts on a Thursday: the 3rd, 4th, 10th, 11th, 17th, 18th,
-  // 24th, 25th and 31st are Saturdays and Sundays.
-  const october = Array.from({ length: 31 }, (_, i) => `2026-10-${String(i + 1).padStart(2, '0')}`)
-  const monthlyFiveDays = { hourly: false, workdaysPerWeek: 5 }
-
-  it('reads Saturday and Sunday from the date itself', () => {
-    expect(isWeekendIso('2026-10-02')).toBe(false)
-    expect(isWeekendIso('2026-10-03')).toBe(true)
-    expect(isWeekendIso('2026-10-04')).toBe(true)
-    expect(isWeekendIso('2026-10-05')).toBe(false)
-  })
-
-  it('leaves the weekends out of a month selected end to end on a monthly five-day week', () => {
-    const dates = absenceDatesToRegister(october, absenceIncludesWeekendsByDefault(october, monthlyFiveDays))
-    expect(dates).toHaveLength(22)
-    expect(dates.some(isWeekendIso)).toBe(false)
-    // No schedule on record reads as the five-day week the calculation assumes.
-    expect(absenceIncludesWeekendsByDefault(october, { hourly: false, workdaysPerWeek: null })).toBe(false)
-  })
-
-  it('keeps them when asked for', () => {
-    expect(absenceDatesToRegister(october, true)).toEqual(october)
-  })
-
-  it('registers a weekend day picked on its own', () => {
-    const saturday = ['2026-10-03']
-    const byDefault = absenceIncludesWeekendsByDefault(saturday, monthlyFiveDays)
-    expect(byDefault).toBe(true)
-    expect(absenceDatesToRegister(saturday, byDefault)).toEqual(saturday)
-  })
-
-  it('keeps every selected day for hourly pay and other schedules, which may work weekends', () => {
-    expect(absenceIncludesWeekendsByDefault(october, { hourly: true, workdaysPerWeek: 5 })).toBe(true)
-    expect(absenceIncludesWeekendsByDefault(october, { hourly: false, workdaysPerWeek: 3 })).toBe(true)
-    expect(absenceIncludesWeekendsByDefault(october, { hourly: false, workdaysPerWeek: 6 })).toBe(true)
   })
 })

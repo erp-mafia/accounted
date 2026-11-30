@@ -13672,8 +13672,6 @@
     "save": "Save",
     "bulk_absence_title": "Absence",
     "bulk_absence_desc": "{count, plural, one {# day} other {# days}} will be marked as absence. Sick pay calculation (sjuklön), karensavdrag and AGI reporting are derived automatically.",
-    "include_weekends": "Include {count, plural, one {# Saturday or Sunday} other {# Saturdays and Sundays}}",
-    "include_weekends_hint": "Tick this if the employee works weekends, or if the leave runs through the weekend and is deducted per calendar day.",
     "type_label": "Type",
     "conflicts_absence": "{count, plural, one {# day was skipped} other {# days were skipped}} — combined with existing worked time it would have exceeded 24 hours.",
     "inspector_desc": "Overview of worked time and absence on this day.",

@@ -13672,8 +13672,6 @@
     "save": "Spara",
     "bulk_absence_title": "Frånvaro",
     "bulk_absence_desc": "{count, plural, one {# dag} other {# dagar}} markeras som frånvaro. Sjuklöneberäkning, karensavdrag och AGI-rapportering härleds automatiskt.",
-    "include_weekends": "Ta med {count, plural, one {# lördag eller söndag} other {# lördagar och söndagar}}",
-    "include_weekends_hint": "Kryssa i om den anställda arbetar på helger, eller om ledigheten löper över helgen och dras per kalenderdag.",
     "type_label": "Typ",
     "conflicts_absence": "{count, plural, one {# dag utelämnades} other {# dagar utelämnades}} — kombinationen med befintlig arbetad tid hade överstigit 24 timmar.",
     "inspector_desc": "Översikt av arbetad tid och frånvaro på den här dagen.",
