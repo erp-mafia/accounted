@@ -31,7 +31,6 @@ import {
 import {
   BANK_CHECKED_ACTIONS,
   LEDGER_ONLY_CASE_ACTIONS,
-  MAX_PAUSE_DAYS,
   MESSAGE_REQUIRED_ACTIONS,
   MIN_ACTION_MESSAGE,
   pauseUntilWindow,
@@ -109,7 +108,7 @@ const ACTION_PATHS: Record<CollectionsAction, CollectionsPath> = {
   decline_legal_action: 'case_legal_action_decision',
 }
 
-export { MAX_PAUSE_DAYS, MIN_ACTION_MESSAGE }
+export { MIN_ACTION_MESSAGE }
 
 
 /** What an escalation of a case is decided on: what the books say is still owed, and the bank. */

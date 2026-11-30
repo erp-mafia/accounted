@@ -105,7 +105,7 @@ export interface INK2Rutor {
   '7011': string  // Räkenskapsår fr.o.m. (YYYYMMDD)
   '7012': string  // Räkenskapsår t.o.m. (YYYYMMDD)
   '7104': number  // 1.1 Överskott av näringsverksamhet
-  '7114': number  // 1.2 Underskott av näringsverksamhet
+  '7114': number  // 1.2 Underskott av näringsverksamhet (INK2S 4.16 plus 4.14c)
   '7132': number  // 1.4 Underlag för särskild löneskatt på pensionskostnader
   '7133': number  // 1.5 Negativt underlag för särskild löneskatt på pensionskostnader
 }
@@ -127,6 +127,8 @@ export interface INK2SRutor {
   '7654': number  // 4.6a Schablonintäkt på periodiseringsfonder vid beskattningsårets ingång
   '7673': number  // 4.6d Uppräknat belopp vid återföring av periodiseringsfond
   '7763': number  // 4.14a Outnyttjat underskott från föregående beskattningsår
+  '7671': number  // 4.14b Reduktion av outnyttjat underskott: beloppsspärr, ackord eller konkurs
+  '7672': number  // 4.14c Reduktion av outnyttjat underskott: koncernbidragsspärr m.m. (även i punkt 1.2, INK2 7114)
   '7666': number  // 4.9 (+) Skattemässig justering för avskrivning på byggnader och annan fast egendom
   '7765': number  // 4.9 (-) Skattemässig justering för avskrivning på byggnader och annan fast egendom
   '7670': number  // 4.15 Överskott, flyttas till punkt 1.1 (INK2 7104)
@@ -179,6 +181,40 @@ export function ink2sSplitAdjustmentRows(
   ] as const)
     .filter(([field]) => ink2s[field] > 0)
     .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
+}
+
+/**
+ * INK2S 4.14 a-c as the form names them (Skatteverket's labels, Swedish in
+ * every locale): the deficit brought forward and the two reductions, 4.14 c
+ * also on 1.2; only the rows with an amount.
+ */
+export function ink2sDeficitRows(
+  ink2s: Pick<INK2SRutor, '7763' | '7671' | '7672'>,
+): { field: '7763' | '7671' | '7672'; code: string; label: string; amount: number }[] {
+  return ([
+    ['7763', '4.14a', 'Outnyttjat underskott från föregående beskattningsår'],
+    ['7671', '4.14b', 'Reduktion med hänsyn till beloppsspärr, ackord eller konkurs'],
+    ['7672', '4.14c', 'Reduktion med hänsyn till koncernbidragsspärr m.m. (även i punkt 1.2)'],
+  ] as const)
+    .filter(([field]) => ink2s[field] > 0)
+    .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
+}
+
+/**
+ * INK2 page 1, points 1.1 and 1.2, as the form names them: 1.1 the 4.15
+ * överskott, 1.2 the 4.16 underskott plus 4.14 c, so a year with a
+ * koncernbidragsspärr can carry both. With neither, 1.2 at zero.
+ */
+export function ink2ResultRows(
+  ink2: Pick<INK2Rutor, '7104' | '7114'>,
+): { field: '7104' | '7114'; label: string; amount: number }[] {
+  const rows = ([
+    ['7104', 'Överskott (punkt 1.1)'],
+    ['7114', 'Underskott (punkt 1.2)'],
+  ] as const)
+    .filter(([field]) => ink2[field] > 0)
+    .map(([field, label]) => ({ field, label, amount: ink2[field] }))
+  return rows.length > 0 ? rows : [{ field: '7114', label: 'Underskott (punkt 1.2)', amount: 0 }]
 }
 
 /**

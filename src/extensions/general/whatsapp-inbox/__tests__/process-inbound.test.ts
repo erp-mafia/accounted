@@ -240,6 +240,39 @@ describe('processInboundMessage (media intake)', () => {
     expect(sendTextMock).not.toHaveBeenCalled()
   })
 
+  it('names a photo sent without a file name by its Swedish arrival time and its own id, so no two share a name', async () => {
+    async function ingestedName(row: Record<string, unknown>): Promise<string> {
+      uploadAndExtractMock.mockClear()
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: makeRow(row) }) // load row
+      enqueue({ data: { id: row.id } }) // claim
+      enqueue({ data: makeLink() }) // load link
+      enqueue({ data: makeConversation() }) // load conversation
+      enqueue({ data: [{ company_id: 'company-1' }] }) // sole membership
+      enqueue({ data: [] }) // drain: nothing expired
+      enqueue({ data: [] }) // drain: nothing parked
+      enqueue({ data: null }) // sha256 dup check: none
+      enqueue({ data: null }) // item channel_context load
+      enqueue({ data: null }) // item channel_context update
+      enqueue({ data: null }) // final markStatus done
+      await processInboundMessage(supabase as unknown as SupabaseClient, row.id as string)
+      return (uploadAndExtractMock.mock.calls[0][3] as { name: string }).name
+    }
+
+    // Two photos of one album, the same second (23:59:30 in Stockholm, 22:59:30 UTC in winter).
+    const first = await ingestedName({ id: '3f9a0c1e-0000-4000-8000-000000000001', created_at: '2026-11-26T22:59:30.120Z' })
+    const second = await ingestedName({ id: 'b7d24e90-0000-4000-8000-000000000002', created_at: '2026-11-26T22:59:30.480Z' })
+    expect(first).toBe('whatsapp-2026-11-26-235930-3f9a.jpg')
+    expect(second).toBe('whatsapp-2026-11-26-235930-b7d2.jpg')
+
+    // The Swedish day, not the UTC one: 00:10 in Stockholm is still the 26th in UTC.
+    expect(await ingestedName({ id: 'c0ffee00-0000-4000-8000-000000000003', created_at: '2026-11-26T23:10:00Z' }))
+      .toBe('whatsapp-2026-11-27-001000-c0ff.jpg')
+
+    // A file name the sender's WhatsApp sent (a document) is kept as it is.
+    expect(await ingestedName({ id: 'msg-9', media_filename: 'faktura-123.jpg' })).toBe('faktura-123.jpg')
+  })
+
   it('drains receipts parked behind an unaskable company question when the sender resolves as single', async () => {
     const kick = createQueuedMockSupabase()
     kickClient.current = kick.supabase

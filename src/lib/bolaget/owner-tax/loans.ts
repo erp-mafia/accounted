@@ -133,12 +133,16 @@ export async function assessLoans(
   })
 }
 
-/** The fåmansföretag answer of a year: the one confirmed for KU31, else what the aktiebok suggests. */
-export async function famansForYear(ctx: OperationContext, year: number): Promise<{ famansforetag: boolean; confirmed: boolean }> {
+/**
+ * The fåmansföretag answer of a year: the one confirmed for KU31, else what
+ * the aktiebok suggests. Null when nothing is confirmed and the aktiebok
+ * holds no shares: an empty aktiebok tells neither answer.
+ */
+export async function famansForYear(ctx: OperationContext, year: number): Promise<{ famansforetag: boolean | null; confirmed: boolean }> {
   const settings = await loadKu31Settings(ctx, year)
   if (settings?.famansforetag !== null && settings?.famansforetag !== undefined) return { famansforetag: settings.famansforetag, confirmed: true }
   const derived = await famansDerivationFor(ctx, year)
-  return { famansforetag: derived.derived, confirmed: false }
+  return { famansforetag: derived.holders > 0 ? derived.derived : null, confirmed: false }
 }
 
 function warning(code: string, sv: string, en: string): OperationWarning {
@@ -461,7 +465,12 @@ export interface LoanInterestSaved {
   tax_withheld: number
 }
 
-/** Preliminary tax a fåmansföretag withholds on interest to a delägare (SFL 10:15). */
+/**
+ * Preliminary tax withheld on interest paid in money that a kontrolluppgift
+ * is given for (SFL 10:15, 11:25): interest a company pays to any natural
+ * person (SFL 17:1-3), whether or not they own shares. Not withheld for a
+ * person with limited tax liability in Sweden (SFL 10:16).
+ */
 export const OWNER_INTEREST_WITHHOLDING = 0.3
 
 export async function setLoanInterest(ctx: OperationContext, input: LoanInterestInput, { dryRun }: { dryRun: boolean }): Promise<OperationOutcome<LoanInterestSaved>> {
@@ -476,13 +485,12 @@ export async function setLoanInterest(ctx: OperationContext, input: LoanInterest
     const warnings: OperationWarning[] = []
     if (loan.direction === 'borrows' && interest > 0) {
       const party = (await loadRegisterParties(ctx.companyId, [loan.party_id])).get(loan.party_id)
-      const famans = await famansForYear(ctx, input.income_year)
       const expected = roundOre(interest * OWNER_INTEREST_WITHHOLDING)
-      if (party?.kind === 'person' && famans.famansforetag && tax !== expected) {
+      if (party?.kind !== 'company' && tax !== expected) {
         warnings.push(warning(
           'KU20_WITHHOLDING_EXPECTED',
-          `Ett fåmansföretag gör skatteavdrag med 30 % på ränta till en delägare (${expected} kr på ${interest} kr). Kontrollera den avdragna skatten.`,
-          `A close company withholds 30 % tax on interest to a shareholder (${expected} kr on ${interest} kr). Check the tax withheld.`,
+          `Bolaget gör skatteavdrag med 30 % på ränta till en fysisk person (${expected} kr på ${interest} kr) och lämnar kontrolluppgift KU20 (10 kap. 15 § och 11 kap. 25 § SFL), om långivaren inte är begränsat skattskyldig. Kontrollera den avdragna skatten.`,
+          `The company withholds 30 % tax on interest to a natural person (${expected} kr on ${interest} kr) and files a KU20 (SFL 10:15 and 11:25), unless the lender has limited tax liability in Sweden. Check the tax withheld.`,
         ))
       }
     }

@@ -548,4 +548,41 @@ describe('POST /api/user/ui-state', () => {
     const res = await POST(request({ nav_favorites: [`/${'a'.repeat(200)}`] }))
     expect(res.status).toBe(400)
   })
+
+  it('stores the underlag width beside the existing keys, and replaces it on the next drag', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const first = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: 0.55 })),
+    )
+    expect(first.status).toBe(200)
+    expect(first.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.55 })
+
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const second = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: 0.4 })),
+    )
+    expect(second.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.4 })
+  })
+
+  it('goes back to the automatic layout when the underlag width is cleared', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const res = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: null })),
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: null })
+  })
+
+  it('returns 400 when the underlag width is outside 30 to 70 percent', async () => {
+    expect((await POST(request({ document_split: 0.2 }))).status).toBe(400)
+    expect((await POST(request({ document_split: 0.8 }))).status).toBe(400)
+  })
+
+  it('returns 400 when the underlag width is not a number', async () => {
+    const res = await POST(request({ document_split: '0.5' }))
+    expect(res.status).toBe(400)
+  })
 })

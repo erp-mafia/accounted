@@ -1,4 +1,4 @@
-import { VAT_RUTA_LABELS, type VatDeclarationRutor } from '@/types'
+import { type VatDeclarationRutor } from '@/types'
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
 import { formatOrgNumberDisplay, orgNumberKey } from '@/lib/invariants/org-number'
 
@@ -140,4 +140,4 @@ export function buildESkdFile(rutor: VatDeclarationRutor, input: ESkdFileInput):
 }
 
 // Re-exported for tests and any caller that needs the tag mapping directly.
-export { RUTA_TO_ESKD_TAG, VAT_RUTA_LABELS }
+export { RUTA_TO_ESKD_TAG }

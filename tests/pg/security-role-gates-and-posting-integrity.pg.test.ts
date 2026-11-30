@@ -4,7 +4,6 @@ import { getPool, withUserContext } from './setup'
 import {
   insertAuthUser,
   insertBalancedLines,
-  insertCompany,
   insertCompanyMember,
   insertDraftJournalEntry,
   insertPostedJournalEntry,

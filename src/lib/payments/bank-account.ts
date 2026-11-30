@@ -52,7 +52,6 @@ export { isValidClearing, normalizeBankNumber, resolveDomesticBankAccount }
 export type {
   DomesticAccountProblem,
   DomesticBankAccountParts,
-  DomesticBankAccountResolution,
 } from '@/lib/bankgiro/domestic-account'
 
 /**

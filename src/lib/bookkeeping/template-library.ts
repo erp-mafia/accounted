@@ -1,10 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { BookingTemplateLibrary, BookingTemplateLibraryLine, VatTreatment } from '@/types'
+import type { BookingTemplateAmountMode, BookingTemplateLibrary, BookingTemplateLibraryLine, VatTreatment } from '@/types'
 import type { BookingTemplate } from '@/lib/bookkeeping/booking-templates'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import {
+  fiktivOutputVatRate,
+  getVatRate,
   isReverseChargeBasisLeg,
   isReverseChargeVatAccount,
+  outputVatTreatmentOfAccount,
   RC_BASIS_OFFSET_ACCOUNT,
 } from '@/lib/bookkeeping/vat-entries'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
@@ -61,6 +64,129 @@ export async function libraryLinesForCompanySkattekonto(
     : lines
 }
 
+/** Looks up an account's name in the company's chart; undefined when it has none. */
+export type TemplateAccountName = (account: string) => string | undefined
+
+/**
+ * Whether a template takes an amount typed on each line when it is used
+ * (amount_mode 'per_line') instead of one total split by the lines' shares.
+ * A row without the column, and every system template, is a ratio template.
+ */
+export function isPerLineTemplate(template: { amount_mode?: BookingTemplateAmountMode | null }): boolean {
+  return template.amount_mode === 'per_line'
+}
+
+/**
+ * A template line's text as it is booked and shown: its own label, or the
+ * account's name from the company's chart when the line was saved without
+ * one; empty when neither is known.
+ */
+export function templateLineLabel(
+  line: Pick<BookingTemplateLibraryLine, 'account' | 'label'>,
+  accountName?: TemplateAccountName,
+): string {
+  const own = String(line.label ?? '')
+  return own.trim() ? own : accountName?.(line.account)?.trim() || ''
+}
+
+/**
+ * The momssats a template's moms line books at: the rate set on the line, or,
+ * when it has none, the rate its account is for (2611 is 25 %, 2621 12 %,
+ * 2631 6 %, read by outputVatTreatmentOfAccount). Undefined for an account
+ * that is for no one rate, such as 2641.
+ */
+export function templateLineVatRate(line: Pick<BookingTemplateLibraryLine, 'account' | 'vat_rate'>): number | undefined {
+  if (typeof line.vat_rate === 'number') return line.vat_rate
+  const treatment = outputVatTreatmentOfAccount(line.account)
+  return treatment ? getVatRate(treatment) : undefined
+}
+
+/** The rate the template editor starts a moms line on when its account is for no one rate. */
+export const DEFAULT_TEMPLATE_VAT_RATE = 0.25
+
+/**
+ * Another account on a line in the template editor. A moms line whose rate
+ * follows its account (none set, or exactly the old account's own rate)
+ * follows the new one, so 2611 at 25 % changed to 2621 is 12 %; a rate that
+ * differs from the old account's was chosen and stays.
+ */
+export function withTemplateLineAccount(
+  line: BookingTemplateLibraryLine,
+  account: string,
+): BookingTemplateLibraryLine {
+  if (line.type !== 'vat') return { ...line, account }
+  const followsAccount = line.vat_rate === undefined || line.vat_rate === templateLineVatRate({ account: line.account })
+  if (!followsAccount) return { ...line, account }
+  const { vat_rate: _followedRate, ...rest } = line
+  return { ...rest, account }
+}
+
+/**
+ * The lines as the template editor saves them: a moms line without a rate
+ * gets the one its account is for, else DEFAULT_TEMPLATE_VAT_RATE, which is
+ * what the editor showed; a per-line template's lines carry no shares, since
+ * its amounts are typed on each line when it is used.
+ */
+export function templateLinesToSave(
+  lines: readonly BookingTemplateLibraryLine[],
+  mode: BookingTemplateAmountMode,
+): BookingTemplateLibraryLine[] {
+  return lines.map((line) => {
+    const rated: BookingTemplateLibraryLine =
+      line.type === 'vat' && line.vat_rate === undefined
+        ? { ...line, vat_rate: templateLineVatRate(line) ?? DEFAULT_TEMPLATE_VAT_RATE }
+        : line
+    if (mode !== 'per_line') return rated
+    const { ratio: _ratio, ...withoutShare } = rated
+    return withoutShare
+  })
+}
+
+/** One template line as a form line with the amount on its side; a business line keeps its dimensions bag. */
+function templateFormLine(
+  line: BookingTemplateLibraryLine,
+  amountInput: string,
+  accountName: TemplateAccountName | undefined,
+): FormLine {
+  const formLine: FormLine = {
+    account_number: line.account,
+    debit_amount: line.side === 'debit' ? amountInput : '',
+    credit_amount: line.side === 'credit' ? amountInput : '',
+    line_description: templateLineLabel(line, accountName),
+  }
+  const dimensions = line.type === 'business' ? mergeDimensionBags(null, line.dimensions) : undefined
+  return dimensions ? { ...formLine, dimensions } : formLine
+}
+
+/**
+ * A per-line template's lines as form lines: every line with its account,
+ * text and dimensions and no amount, to be typed line by line. Lines left
+ * without an amount are not booked (checkTemplateLines), and the verifikat
+ * books only once debit and credit agree. One form line per template line,
+ * in order.
+ */
+export function perLineTemplateFormLines(
+  lines: readonly BookingTemplateLibraryLine[],
+  accountName?: TemplateAccountName,
+): FormLine[] {
+  return lines.map((line) => templateFormLine(line, '', accountName))
+}
+
+/**
+ * The form lines a library template starts a verifikat with: a per-line
+ * template's lines without amounts (perLineTemplateFormLines), a ratio
+ * template's lines computed from the total (applyTemplate).
+ */
+export function templateFormLines(
+  template: Pick<BookingTemplateLibrary, 'lines' | 'amount_mode'>,
+  totalAmount: number,
+  accountName?: TemplateAccountName,
+): FormLine[] {
+  return isPerLineTemplate(template)
+    ? perLineTemplateFormLines(template.lines, accountName)
+    : applyTemplate(template.lines, totalAmount, accountName)
+}
+
 /**
  * Convert a template's line pattern + total amount into form lines
  * ready for the JournalEntryForm.
@@ -79,24 +205,30 @@ export async function libraryLinesForCompanySkattekonto(
  *   5. Business lines: the line's dimensions bag, when it has one, is copied
  *      onto the form line. A settlement or VAT line never gets one.
  *
+ * A VAT line's rate is the one set on it, else the rate its account is for
+ * (templateLineVatRate). A line's text is its label, else the account's name
+ * (templateLineLabel, from `accountName` when the caller has the chart).
+ *
  * For simple two-line templates (no VAT), the ratio is typically 1.0
  * on both sides and totalAmount is used directly.
  */
 export function applyTemplate(
   lines: BookingTemplateLibraryLine[],
   totalAmount: number,
+  accountName?: TemplateAccountName,
 ): FormLine[] {
   const result: FormLine[] = []
 
   for (const line of lines) {
     let amount = 0
+    const vatRate = line.type === 'vat' ? templateLineVatRate(line) : undefined
 
-    if (line.type === 'vat' && line.vat_rate) {
+    if (line.type === 'vat' && vatRate) {
       amount = isReverseChargeVatAccount(line.account)
         ? // Self-assessed VAT on top of the base (the total)
-          netVat(totalAmount, line.vat_rate)
+          netVat(totalAmount, vatRate)
         : // VAT extracted from the total inclusive amount
-          grossVat(totalAmount, line.vat_rate)
+          grossVat(totalAmount, vatRate)
     } else if (line.type === 'settlement') {
       amount = roundOre(totalAmount * (line.ratio ?? 1))
     } else {
@@ -104,14 +236,7 @@ export function applyTemplate(
       amount = roundOre(totalAmount * (line.ratio ?? 1))
     }
 
-    const formLine: FormLine = {
-      account_number: line.account,
-      debit_amount: line.side === 'debit' ? formatAmountInput(amount, '.') : '',
-      credit_amount: line.side === 'credit' ? formatAmountInput(amount, '.') : '',
-      line_description: line.label,
-    }
-    const dimensions = line.type === 'business' ? mergeDimensionBags(null, line.dimensions) : undefined
-    result.push(dimensions ? { ...formLine, dimensions } : formLine)
+    result.push(templateFormLine(line, formatAmountInput(amount, '.'), accountName))
   }
 
   return result
@@ -159,6 +284,9 @@ export function convertLibraryToBookingTemplate(
   lib: BookingTemplateLibrary,
 ): BookingTemplate | null {
   if (!Array.isArray(lib.lines)) return null
+  // A per-line template has no total to take from a bank row: it is used
+  // through the journal-entry form, where each line gets its own amount.
+  if (isPerLineTemplate(lib)) return null
 
   const business = lib.lines.filter((l) => l.type === 'business')
   const settlement = lib.lines.filter((l) => l.type === 'settlement')
@@ -175,13 +303,14 @@ export function convertLibraryToBookingTemplate(
   let vatTreatment: VatTreatment | null = null
   let vatRate = 0
   if (vat.length > 0) {
-    const inputVat = vat.find((v) => v.side === 'debit' && v.vat_rate)
-      ?? vat.find((v) => v.vat_rate)
-    if (inputVat?.vat_rate) {
-      const treatment = treatmentForRate(inputVat.vat_rate)
+    const rated = vat.map((v) => ({ side: v.side, rate: templateLineVatRate(v) }))
+    const inputVat = rated.find((v) => v.side === 'debit' && v.rate)
+      ?? rated.find((v) => v.rate)
+    if (inputVat?.rate) {
+      const treatment = treatmentForRate(inputVat.rate)
       if (treatment) {
         vatTreatment = treatment
-        vatRate = inputVat.vat_rate
+        vatRate = inputVat.rate
       }
     }
     // Reverse-charge is recognised by the presence of 2614/2624/2634 (fictitious output VAT)
@@ -279,8 +408,8 @@ function snapVatRate(vatAmount: number, total: number, isReverseCharge: boolean)
  * and its siblings) whose amount at the account's own rate is the leg's
  * amount, to the öre. A split verifikat books the fiktiv moms on one cost
  * line's share, which the whole total misreads (150 on a 600 share of 1000
- * snapped to 12 %). Null without such a line: the caller snaps against the
- * total.
+ * snapped to 12 %). Null without such a line: fiktivLegRates goes on to the
+ * amounts and the output account.
  */
 function fiktivRateFromBasis(
   vatAmount: number,
@@ -293,6 +422,52 @@ function fiktivRateFromBasis(
     }
   }
   return null
+}
+
+/** Whether two amounts differ by at most a rounding öre, as fiktivRateFromBasis allows. */
+const withinAnOre = (a: number, b: number) => Math.abs(roundOre(a - b)) <= 0.01
+
+/**
+ * The rate of each fiktiv-moms leg of a booking, by row; null for any other
+ * row. A leg's own rate is the one of the basis line it was self-assessed on
+ * (fiktivRateFromBasis); else the rate its amount implies against the total,
+ * snapped, when applyTemplate books the leg back at that rate (the total ×
+ * the rate, on top); else its output account's (fiktivOutputVatRate:
+ * 2614/2624/2634, 2615/2625/2635), else that snapped rate. An input leg
+ * (2645/2647, for no one rate) that offsets an output leg (on the other
+ * side, the same amount within a rounding öre, each output leg once, in row
+ * order) takes that leg's rate, so a pair keeps one rate and the mall
+ * balances. While an input leg offsets none (part of the moms deducted, one
+ * line for two rates), an output leg left without a pair keeps the snapped
+ * rate: its account's rate alone would split it from the input leg it may
+ * belong with.
+ */
+function fiktivLegRates(
+  rows: ReadonlyArray<{ account: string; side: 'debit' | 'credit'; amount: number }>,
+  total: number,
+): Array<number | null> {
+  const offsets: Array<number | null> = rows.map(() => null)
+  const unpaired = rows.flatMap((row, index) => (fiktivOutputVatRate(row.account) === null ? [] : [index]))
+  let inputLeft = false
+  rows.forEach((row, index) => {
+    if (!isReverseChargeVatAccount(row.account) || fiktivOutputVatRate(row.account) !== null) return
+    const at = unpaired.findIndex((o) => rows[o].side !== row.side && withinAnOre(rows[o].amount, row.amount))
+    if (at === -1) {
+      inputLeft = true
+      return
+    }
+    offsets[index] = unpaired[at]
+    unpaired.splice(at, 1)
+  })
+  const ownRate = (index: number): number => {
+    const { account, amount } = rows[index]
+    const snapped = snapVatRate(amount, total, true)
+    const booksBack = snapped > 0 && withinAnOre(netVat(total, snapped), amount)
+    const accountRate = inputLeft && unpaired.includes(index) ? null : fiktivOutputVatRate(account)
+    return fiktivRateFromBasis(amount, rows) ?? (booksBack ? snapped : accountRate ?? snapped)
+  }
+  return rows.map((row, index) =>
+    isReverseChargeVatAccount(row.account) ? ownRate(offsets[index] ?? index) : null)
 }
 
 /**
@@ -324,9 +499,19 @@ export function templateAccountNames(
  *     excluding fiktiv-moms legs (reverse charge/import) and a 45xx/4598 basis
  *     pair: they net to zero and are no part of the payment, so counting them
  *     would inflate the total and shrink every derived business ratio
- *   - a 26xx line → a VAT line, its rate snapped to the nearest standard rate;
- *     a fiktiv-moms leg takes the rate of the basis line it was self-assessed
- *     on when the booking has one (fiktivRateFromBasis), else the total's
+ *   - a 26xx line → a VAT line. Moms on a base (less than the total) on an
+ *     account for one rate (2611 is 25 %, 2621 12 %, 2631 6 %:
+ *     templateLineVatRate) takes that rate, as the template editor saves such
+ *     a line: read off the amounts, each moms line of a verifikat with two
+ *     rates (a dagskassa at 6 % and 12 %) was measured against the whole total
+ *     and missed. A fiktiv-moms leg takes the rate of the basis line it was
+ *     self-assessed on when the booking has one, else the rate its amount
+ *     implies when that books the leg back, else its output account's rate,
+ *     and an input leg the rate of the output leg it offsets
+ *     (fiktivLegRates): read off the amounts alone, a verifikat typed with
+ *     one amount on every line missed. Otherwise, on an account for no one
+ *     rate (2641) and on a line that carries the whole total, the rate its
+ *     amount implies against the total, snapped to the nearest standard rate
  *   - the non-VAT line closest to the total → the settlement leg (the bank /
  *     counter account), ratio 1; on a tie the bank or cash line (BAS 19xx)
  *   - every other non-VAT line → a business (cost/revenue) line, ratio = amount/total,
@@ -397,16 +582,22 @@ export function deriveTemplateLinesFromBooking(
   })
 
   const label = (account: string) => accountNames[account]?.trim() || account
+  const fiktivRates = fiktivLegRates(parsed, total)
 
   return parsed.map((row, index) => {
     if (isVat(row.account)) {
       const isFiktiv = isReverseChargeVatAccount(row.account)
+      // A moms line that carries the whole total is no moms on a base: it
+      // moves a moms balance (vilande to ordinary moms, onto the
+      // skattekonto). It keeps the 0 % it snaps to, which books the whole total.
+      const onBase = total - row.amount > 0.005
       return {
         account: row.account,
         label: label(row.account),
         side: row.side,
         type: 'vat',
-        vat_rate: (isFiktiv ? fiktivRateFromBasis(row.amount, parsed) : null)
+        vat_rate: (onBase ? templateLineVatRate({ account: row.account }) : undefined)
+          ?? (isFiktiv ? fiktivRates[index] : null)
           ?? snapVatRate(row.amount, total, isFiktiv),
       }
     }

@@ -15,7 +15,7 @@
  * snapshot or an answer.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { looksLikeSwedishPersonalNumber } from '@/lib/invariants/personal-number-shape'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -27,7 +27,7 @@ import { changesRoles, registerEffectsFrom } from './effects'
 import { MeetingError, meetingFailure } from './errors'
 import { decisionText } from './minutes-text'
 import { parseDecisionPayload } from './payloads'
-import { justerareState, meetingDeadlines, type MeetingShape } from './rules'
+import { arsstammaLastDay, justerareState, meetingDeadlines, type MeetingShape } from './rules'
 import { buildArsstammaTemplate, buildProceduralTemplate, loadArsstammaTemplateInput, loadFiscalPeriod, type DecisionDraft } from './template'
 import {
   DECISION_KIND_LABELS_SV,
@@ -373,7 +373,7 @@ export async function afterMeetingChange(ctx: OperationContext, meetingId: strin
   if (agm) warnings.push(agm)
   try {
     const roles = await loadRoles(ctx, meeting.meeting_date)
-    await syncMeetingDeadlines(ctx, meeting, decisions, changesRoles(registerEffectsFrom(roles, decisions, meeting.meeting_date)))
+    await syncMeetingDeadlines(ctx, meeting, decisions, changesRoles(registerEffectsFrom(roles, decisions, meeting)))
   } catch (error) {
     ctx.log.warn('[bolaget] meeting deadlines not synced', { companyId: ctx.companyId, meetingId, error: String(error) })
   }
@@ -423,7 +423,7 @@ function arsstammaDateWarnings(meetingDate: string, periodEnd: string): Operatio
   if (meetingDate <= periodEnd) {
     return [{ code: 'ARSSTAMMA_BEFORE_YEAR_END', message_sv: 'Årsstämman ligger före räkenskapsårets slut.', message_en: 'The AGM is dated before the end of the fiscal year.' }]
   }
-  if (meetingDate > addMonthsIso(periodEnd, 6)) {
+  if (meetingDate > arsstammaLastDay(periodEnd)) {
     return [{
       code: 'ARSSTAMMA_LATE',
       message_sv: 'Årsstämman ska hållas inom sex månader från räkenskapsårets utgång (7 kap. 10 § aktiebolagslagen).',
@@ -869,7 +869,7 @@ export async function holdMeeting(ctx: OperationContext, id: string, { dryRun }:
     if (meeting.meeting_date > todayIsoStockholm()) throw new MeetingError('CORPORATE_MEETING_IN_FUTURE')
     const decisions = await loadDecisionRecords(ctx.supabase, ctx.companyId, meeting.id)
     const roles = await loadRoles(ctx, meeting.meeting_date)
-    const effects = registerEffectsFrom(roles, decisions, meeting.meeting_date)
+    const effects = registerEffectsFrom(roles, decisions, meeting)
     const held = { ...meeting, status: 'held' as const }
     const agm = agmFields(held, decisions, (d) => decisionText(d, plainTextContext(held)))
     if (dryRun) {

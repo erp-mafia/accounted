@@ -61,6 +61,8 @@ import {
   type SalaryRunRow,
 } from '@/lib/salary/salary-entries'
 import { syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
+import { loadMonthAvgifterContext, type MonthContextRun } from '@/lib/salary/extra-runs'
+import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { runRemeasuresVacationLiability } from '@/lib/salary/vacation-liability-method'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { validateRunForApproval, type ApprovalRosterRow } from '@/lib/salary/approve-run'
@@ -404,6 +406,23 @@ async function stampPersonnelCategories(
   return { ok: true, data: null }
 }
 
+/**
+ * The payslip's semestersaldo, refreshed now that the run is booked: an
+ * earlier month booked since the approval is counted. Non-fatal, display
+ * only, like the ledger sync before it.
+ */
+async function refreshPayslipVacationBalances(
+  supabase: SupabaseClient,
+  companyId: string,
+  salaryRunId: string,
+  log: BookRunArgs['log'],
+): Promise<void> {
+  const snapshot = await snapshotRunVacationBalances(supabase, { companyId, salaryRunId })
+  if (!snapshot.ok) {
+    log.warn('vacation balance snapshot failed after booking', { salaryRunId, message: snapshot.message })
+  }
+}
+
 async function bookClaimedRun(
   supabase: SupabaseClient,
   args: BookRunArgs,
@@ -458,6 +477,7 @@ async function bookClaimedRun(
     if (!nollSync.ok) {
       log.warn('vacation ledger sync failed after nollkörning booking', { message: nollSync.message })
     }
+    await refreshPayslipVacationBalances(supabase, companyId, salaryRunId, log)
 
     log.info('salary run booked as nollkörning (no journal entries)', { salaryRunId })
     return {
@@ -469,12 +489,13 @@ async function bookClaimedRun(
   // Rows -> engine input through the same mapper the journal preview route
   // uses (overrides, F-skatt avgifter rules, dimensions all live there), so
   // the voucher the user approved on screen is the voucher that posts.
-  const vouchers = await createSalaryRunEntries(
-    supabase,
-    companyId,
-    userId,
-    salaryRunDataFromRows(run as unknown as SalaryRunRow, roster),
-  )
+  const runData = salaryRunDataFromRows(run as unknown as SalaryRunRow, roster)
+  // A month with several runs: 2731 takes this run's share of the month's
+  // declared avgift (loadMonthAvgifterContext). Unread, nothing is posted.
+  const month = await loadMonthAvgifterContext(supabase, companyId, run as unknown as MonthContextRun)
+  if (!month.ok) return { ok: false, code: 'SALARY_RUN_BOOK_FAILED', dbError: month.error }
+  if (month.context) runData.month_avgifter = month.context
+  const vouchers = await createSalaryRunEntries(supabase, companyId, userId, runData)
 
   const flipped = await markClaimedRunBooked(supabase, args, claimId, vouchers)
   if (!flipped.ok) return flipped
@@ -519,6 +540,7 @@ async function bookClaimedRun(
   if (!ledgerSync.ok) {
     log.warn('vacation ledger sync failed after booking', { message: ledgerSync.message })
   }
+  await refreshPayslipVacationBalances(supabase, companyId, salaryRunId, log)
 
   const voucherNumber = (vouchers.salaryEntry as { voucher_number?: string | number | null } | null)?.voucher_number
   return {

@@ -7,6 +7,7 @@ import {
   SUPPORT_MAX_ATTACHMENT_TOTAL_BYTES,
   SUPPORT_MAX_ATTACHMENT_TOTAL_MB,
   isSupportedAttachmentType,
+  pastedImageFiles,
   sanitizeAttachmentFilename,
   supportAttachmentFilename,
 } from '@/lib/support/attachments'
@@ -80,6 +81,50 @@ describe('support attachments', () => {
     it('keeps the final filename within the mail-header bound', () => {
       const filename = supportAttachmentFilename('a'.repeat(150), 'application/pdf')
       expect(filename.length).toBeLessThanOrEqual(100)
+    })
+  })
+
+  describe('pastedImageFiles', () => {
+    // 15:05:12 in Stockholm (UTC+1 in November).
+    const now = new Date('2026-11-29T14:05:12Z')
+    const paste = (files: File[], text = '') => ({
+      files,
+      getData: (format: string) => (format === 'text/plain' ? text : ''),
+    })
+    const png = () => new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' })
+
+    it('names a pasted screenshot by the Stockholm date and time, keeping its type and bytes', () => {
+      const [file, ...rest] = pastedImageFiles(paste([png()]), now)
+      expect(rest).toEqual([])
+      expect(file.name).toBe('skarmbild-2026-11-29-150512.png')
+      expect(file.type).toBe('image/png')
+      expect(file.size).toBe(3)
+    })
+
+    it('numbers several images from one paste so their names differ', () => {
+      const jpeg = new File([new Uint8Array([1])], '', { type: 'image/jpeg' })
+      const names = pastedImageFiles(paste([png(), jpeg]), now).map((f) => f.name)
+      expect(names).toEqual(['skarmbild-2026-11-29-150512-1.png', 'skarmbild-2026-11-29-150512-2.jpg'])
+    })
+
+    it('leaves a paste that carries text to the text box', () => {
+      expect(pastedImageFiles(paste([png()], 'Konto 1930'), now)).toEqual([])
+      expect(pastedImageFiles(paste([], 'Konto 1930'), now)).toEqual([])
+    })
+
+    it('takes only images, and leaves type and size to the picker\'s checks', () => {
+      const pdf = new File([new Uint8Array([1])], 'faktura.pdf', { type: 'application/pdf' })
+      const gif = new File([new Uint8Array([1])], 'anim.gif', { type: 'image/gif' })
+      const out = pastedImageFiles(paste([pdf, gif]), now)
+      expect(out).toHaveLength(1)
+      expect(out[0].type).toBe('image/gif')
+      expect(isSupportedAttachmentType(out[0].type)).toBe(false)
+    })
+
+    it('runs pasted images through the same addFiles as the file picker', () => {
+      const source = readFileSync(join(process.cwd(), 'src', 'components', 'ui', 'support-link.tsx'), 'utf8')
+      expect(source).toMatch(/const images = pastedImageFiles\(event\.clipboardData\)[\s\S]{0,120}void addFiles\(images\)/)
+      expect(source).toContain('onPaste={handlePaste}')
     })
   })
 

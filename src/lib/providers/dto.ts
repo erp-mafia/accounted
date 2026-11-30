@@ -530,9 +530,3 @@ export interface CompanyInformationDto {
   baseCurrency?: string;
   _raw?: Record<string, unknown>;
 }
-
-// ============================================
-// Payment
-// ============================================
-
-export type PaymentMethodCode = 'bank_transfer' | 'card' | 'cash' | 'autogiro' | 'bankgiro' | 'plusgiro' | 'swish' | 'other';

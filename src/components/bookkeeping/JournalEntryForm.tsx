@@ -66,7 +66,13 @@ import { balancingProposalSide } from '@/lib/bookkeeping/kontering-amount-entry'
 import { buildVoucherSeriesOptions, formatVoucher, resolveDefaultSeriesForSource } from '@/lib/bookkeeping/voucher-series-resolver'
 import { bookedEntryOf, type BookedEntry } from '@/lib/bookkeeping/booking-answer'
 import { resolveFxLineSlot } from '@/lib/bookkeeping/fx-line-slot'
-import { isBlankVoucherRow, resolveVoucherEnter, type VoucherEnterAction } from '@/lib/bookkeeping/voucher-enter-key'
+import {
+  isBlankVoucherRow,
+  isVoucherSubmitChord,
+  resolveVoucherEnter,
+  resolveVoucherSubmitChord,
+  type VoucherEnterAction,
+} from '@/lib/bookkeeping/voucher-enter-key'
 import { fiscalYearShortName } from '@/lib/bookkeeping/suggest-fiscal-period'
 import {
   foldGeneratedVatLines,
@@ -169,6 +175,9 @@ interface Props {
   /** A wider surface that also takes a dropped file for the form's own
    *  upload zone (the booking screen: a drop anywhere on the page). */
   uploadDropSurfaceRef?: React.RefObject<HTMLElement | null>
+  /** One line just above the action row, from what the form is about to
+   *  book (the booking screen: the checks against the underlag). */
+  beforeActions?: (draft: { date: string; lines: FormLine[] }) => React.ReactNode
 }
 
 const BLANK_LINE: FormLine = { account_number: '', debit_amount: '', credit_amount: '', line_description: '' }
@@ -226,6 +235,7 @@ export default function JournalEntryForm({
   onHasContentChange,
   onUploadedFilesChange,
   uploadDropSurfaceRef,
+  beforeActions,
 }: Props) {
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
@@ -1119,7 +1129,28 @@ export default function JournalEntryForm({
   // suggestion or re-commits a full number (we skip when defaultPrevented),
   // the per-field handlers below consume their own Enter, the internal-note
   // textarea keeps newlines, and the inline review owns its own Enter.
+  //
+  // ⌘⏎ / Ctrl+⏎ from any field runs the primary button's own handler (lib/
+  // bookkeeping/voucher-enter-key.ts resolveVoucherSubmitChord): Granska &
+  // skapa with its validation and its confirm step, or Spara ändringar on a
+  // draft. Never from the review or one of the form's dialogs (portalled,
+  // so outside this element's DOM even though the key bubbles here), which
+  // answer to their own buttons.
   const handleFormKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const submit = resolveVoucherSubmitChord(e, {
+      handled: e.defaultPrevented,
+      reviewOpen: showReview,
+      fromOverlay: !e.currentTarget.contains(e.target as Node),
+      editing: !!editEntryId,
+    })
+    if (submit) {
+      if (submit.kind === 'none') return
+      e.preventDefault()
+      if (!processReady()) return
+      if (submit.kind === 'save_edit') void handleSaveEdit()
+      else handleReview()
+      return
+    }
     if (e.key !== 'Enter') return
     if (e.defaultPrevented || showReview) return
     const target = e.target as HTMLElement
@@ -1141,7 +1172,8 @@ export default function JournalEntryForm({
   const handleAmountKeyDown =
     (index: number, side: 'debit' | 'credit') =>
     (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key !== 'Enter') return
+      // ⌘⏎ goes on to the form's handler.
+      if (e.key !== 'Enter' || isVoucherSubmitChord(e)) return
       e.preventDefault()
       applyEnterAction(resolveVoucherEnter({ kind: side, row: index }, lines))
     }
@@ -1149,7 +1181,7 @@ export default function JournalEntryForm({
   // Enter in a radbeskrivning continues to that row's amount.
   const handleLineDescKeyDown =
     (index: number) => (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key !== 'Enter') return
+      if (e.key !== 'Enter' || isVoucherSubmitChord(e)) return
       e.preventDefault()
       applyEnterAction(resolveVoucherEnter({ kind: 'line_description', row: index }, lines))
     }
@@ -1157,7 +1189,7 @@ export default function JournalEntryForm({
   // Enter in the verifikationstext drops into the first row still missing an
   // account, so the top-to-bottom keyboard flow never needs the mouse.
   const handleHeaderDescKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return
+    if (e.key !== 'Enter' || isVoucherSubmitChord(e)) return
     e.preventDefault()
     applyEnterAction(resolveVoucherEnter({ kind: 'header_description' }, lines))
   }
@@ -1686,7 +1718,8 @@ export default function JournalEntryForm({
             shown, and the series then sits beside the description. */}
         <div className={cn('grid gap-3 grid-cols-1', headerColumns(showHeaderDate, showSeries))}>
           {showHeaderDate && (
-            <div>
+            // The date's figure: the underlag beside the form marks where its date stands.
+            <div data-booking-figure="date">
               <Label className="text-xs text-muted-foreground">{t('date')}</Label>
               <Input
                 type="date"
@@ -2098,6 +2131,8 @@ export default function JournalEntryForm({
           {t('difference', { amount: formatCurrency(Math.abs(shownBalance.difference)) })}
         </p>
       )}
+
+      {beforeActions?.({ date: entryDate, lines })}
 
       <div className="flex flex-col items-end gap-1 border-t-hairline pt-3">
         {/* flex-wrap: Rensa + Spara som utkast + Granska & skapa need ~380px,

@@ -36,13 +36,13 @@ export type DividendSourceAccount = (typeof DIVIDEND_SOURCE_ACCOUNTS)[number]
 /** Outtagen vinstutdelning: the liability from decision to payout. */
 export const DIVIDEND_LIABILITY_ACCOUNT = '2898'
 
-/** Aktiekapital, Ej registrerat aktiekapital, Fri överkursfond, Erhållna aktieägartillskott (BAS 2026). */
+/** Aktiekapital, Ej registrerat aktiekapital, Fri överkursfond, Bunden överkursfond, Erhållna aktieägartillskott (BAS 2026). */
 export const SHARE_CAPITAL_ACCOUNT = '2081'
 export const UNREGISTERED_SHARE_CAPITAL_ACCOUNT = '2082'
 export const SHARE_PREMIUM_ACCOUNT = '2097'
+/** A nyemission's överkurs is split between the bunden and the fri överkursfond as the decision states (ABL 13:4 third paragraph). */
+export const BOUND_SHARE_PREMIUM_ACCOUNT = '2087'
 export const CONTRIBUTION_ACCOUNT = '2093'
-/** Kortfristiga fordringar hos delägare eller närstående: a tillskott promised, not yet paid. */
-export const CONTRIBUTION_RECEIVABLE_ACCOUNT = '1685'
 
 export const CAPITAL_CHANGE_KINDS = ['nyemission', 'fondemission', 'minskning'] as const
 export type CapitalChangeKind = (typeof CAPITAL_CHANGE_KINDS)[number]
@@ -65,12 +65,6 @@ export type CapitalChangeStatus = (typeof CAPITAL_CHANGE_STATUSES)[number]
 
 export const CONTRIBUTION_KINDS = ['contribution', 'repayment'] as const
 export type ContributionKind = (typeof CONTRIBUTION_KINDS)[number]
-
-export const DECIDED_BY_LABELS_SV: Record<CapitalDecidedBy, string> = {
-  arsstamma: 'Årsstämma',
-  extra_stamma: 'Extra bolagsstämma',
-  styrelse: 'Styrelsen',
-}
 
 export const CAPITAL_CHANGE_LABELS_SV: Record<CapitalChangeKind, string> = {
   nyemission: 'Nyemission',
