@@ -642,6 +642,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // The 18.7 model choice (K3 18.3A): requireAdmin today.
     'PATCH /api/company/accounting-policies': SETTINGS,
     '/api/company/members': MEMBERS,
+    // The owner answers a byrå's ask to take the company in; the handler checks the owner.
+    '/api/company/team-transfer': MEMBERS,
     'PATCH /api/onboarding/state': SETTINGS,
     'PUT /api/settings': SETTINGS,
     '/api/settings/registered-office': SETTINGS,

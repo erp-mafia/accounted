@@ -274,6 +274,10 @@ const RETAINED = new Set([
   'companies.created_by',
   'company_invitations.invited_by',
   'company_members.invited_by',
+  // Who at a byrå asked to take the company in and which owner answered: the
+  // company's record of how it joined the byrå's client list.
+  'company_team_transfer_requests.decided_by',
+  'company_team_transfer_requests.requested_by',
   'company_settings.user_id',
   'counterparty_aliases.user_id',
   'deadlines.user_id',
