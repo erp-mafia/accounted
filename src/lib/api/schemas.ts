@@ -24,6 +24,11 @@ import { PERSON_REJECTION_CATEGORIES } from '@/lib/pending-operations/rejection-
 import { BULK_IDS_MAX, SHARED_ACKNOWLEDGMENT_GROUPS } from '@/lib/pending-operations/shared-acknowledgment'
 import { MAX_INBOX_ITEMS_PER_REMOVAL } from '@/lib/inkorg/remove-items'
 import {
+  RECORD_SEARCH_KINDS,
+  RECORD_SEARCH_MAX_LENGTH,
+  RECORD_SEARCH_MIN_LENGTH,
+} from '@/lib/navigation/record-search-query'
+import {
   accountNumberSchema,
   isoDateSchema,
   saneIsoDateSchema,
@@ -6905,6 +6910,22 @@ export const PartyEnrichSchema = z.object({
 
 export const PartySearchRegistryQuerySchema = z.object({
   q: z.string().max(120).optional(),
+})
+
+/**
+ * GET /api/search/records: the command palette's record search. `q` is what
+ * was typed; `kinds` the record kinds the palette may open, comma-separated
+ * (all when left out); `period` the fiscal year the sidebar shows, which
+ * bounds the verifikat (left out: every year).
+ */
+export const RecordSearchQuerySchema = z.object({
+  q: z.string().trim().min(RECORD_SEARCH_MIN_LENGTH).max(RECORD_SEARCH_MAX_LENGTH),
+  kinds: z
+    .string()
+    .optional()
+    .transform((value) => (value ? [...new Set(value.split(','))] : [...RECORD_SEARCH_KINDS]))
+    .pipe(z.array(z.enum(RECORD_SEARCH_KINDS)).min(1)),
+  period: uuid.optional(),
 })
 
 /** GET /api/company/search: the onboarding picker's free-text query. */
