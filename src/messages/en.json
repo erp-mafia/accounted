@@ -22030,7 +22030,7 @@
     "field_ends_on": "Ends or expires",
     "field_notice_months": "Notice period (months)",
     "field_renewal_terms": "Renewal",
-    "field_renewal_terms_placeholder": "e.g. Renews 12 months at a time",
+    "field_renewal_terms_placeholder": "e.g. 12 months at a time",
     "field_amount": "Amount per payment (SEK)",
     "field_period": "Paid",
     "field_first_due_on": "First payment",
