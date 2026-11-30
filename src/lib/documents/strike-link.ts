@@ -44,10 +44,18 @@ export interface StrikeLinkInput {
   journal_entry_id: string
   /** Why the link is struck, as the person writes it. */
   reason: string
+  /**
+   * The verifikat the caller saw the document on. When given, the strike is
+   * refused if the document is on another one now: a correction of that
+   * verifikat carries its underlag on to the correction, and a staged strike
+   * approved after it would strike the link there instead.
+   */
+  holder_journal_entry_id?: string | null
 }
 
 export type StrikeLinkRefusalCode =
   | 'DOC_STRIKE_NOT_LINKED'
+  | 'DOC_STRIKE_HOLDER_CHANGED'
   | 'DOC_STRIKE_ALREADY_STRUCK'
   | 'DOC_STRIKE_NOT_CURRENT'
   | 'DOC_STRIKE_NOT_POSTED'
@@ -161,6 +169,9 @@ async function checkStrike(supabase: SupabaseClient, companyId: string, input: S
   } | null
   if (!doc) return { ok: false, code: 'NOT_FOUND', resource: 'document' }
   if (!doc.journal_entry_id) return { ok: false, code: 'DOC_STRIKE_NOT_LINKED' }
+  if (input.holder_journal_entry_id && doc.journal_entry_id !== input.holder_journal_entry_id) {
+    return { ok: false, code: 'DOC_STRIKE_HOLDER_CHANGED' }
+  }
   if (doc.link_struck_at) return { ok: false, code: 'DOC_STRIKE_ALREADY_STRUCK' }
   if (!doc.is_current_version) return { ok: false, code: 'DOC_STRIKE_NOT_CURRENT' }
   if (doc.journal_entry_id === input.journal_entry_id) return { ok: false, code: 'DOC_STRIKE_SAME_VERIFIKAT' }

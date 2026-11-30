@@ -793,6 +793,7 @@ export const documentsStrikeLink = defineOperation({
       'The verifikat holding the document must be posted (DOC_STRIKE_NOT_POSTED) and its period open (DOC_STRIKE_PERIOD_LOCKED); past a lock only a storno of the verifikat remains.',
       'The underlag a bank transaction or a supplier invoice holds as its own cannot be struck: DOC_STRIKE_PINNED_TRANSACTION or DOC_STRIKE_PINNED_SUPPLIER_INVOICE.',
       'journal_entry_id is the verifikat the document belongs to, never the one it is on now: DOC_STRIKE_SAME_VERIFIKAT.',
+      'A staged strike holds to the verifikat its preview named: approved after a correction carried the document on, it answers DOC_STRIKE_HOLDER_CHANGED and strikes nothing.',
       'A verifikat left with no other underlag is listed as missing underlag again.',
     ],
     example: {
@@ -823,6 +824,11 @@ export const documentsStrikeLink = defineOperation({
       .min(1)
       .max(STRIKE_REASON_MAX_LENGTH)
       .describe('Why the link is struck, in the user\'s words. Shown on the verifikat for good.'),
+    holder_journal_entry_id: z
+      .string()
+      .uuid()
+      .optional()
+      .describe('The verifikat the document is on now, as read before. Optional: when given, the strike is refused if the document has moved since.'),
   }),
   output: z.object({
     document: z.object({
@@ -844,6 +850,7 @@ export const documentsStrikeLink = defineOperation({
     'DOC_NOT_FOUND',
     'DOC_LINK_ENTRY_NOT_FOUND',
     'DOC_STRIKE_NOT_LINKED',
+    'DOC_STRIKE_HOLDER_CHANGED',
     'DOC_STRIKE_ALREADY_STRUCK',
     'DOC_STRIKE_NOT_CURRENT',
     'DOC_STRIKE_NOT_POSTED',
@@ -874,6 +881,13 @@ export const documentsStrikeLink = defineOperation({
         preview
           ? `Stryk underlag på ${verifikatName(preview.struck_on)}, kopia till ${verifikatName(preview.copy_to)}`
           : 'Stryk felkopplat underlag',
+      // The approval strikes the link on the verifikat the card named, or
+      // nothing: a correction approved meanwhile carries the document on to
+      // the correction (relink_documents_to_correction).
+      pinParams: (input, preview) => ({
+        ...input,
+        holder_journal_entry_id: (preview.struck_on as { journal_entry_id: string }).journal_entry_id,
+      }),
       // The card names the two verifikat by number, not the dry run's ids.
       preview: (_input, preview) => ({
         document_file_name: preview.file_name,

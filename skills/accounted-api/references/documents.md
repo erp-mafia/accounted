@@ -489,6 +489,7 @@ For an underlag linked to the wrong verifikat. The document stays on that verifi
 - The verifikat holding the document must be posted (DOC_STRIKE_NOT_POSTED) and its period open (DOC_STRIKE_PERIOD_LOCKED); past a lock only a storno of the verifikat remains.
 - The underlag a bank transaction or a supplier invoice holds as its own cannot be struck: DOC_STRIKE_PINNED_TRANSACTION or DOC_STRIKE_PINNED_SUPPLIER_INVOICE.
 - journal_entry_id is the verifikat the document belongs to, never the one it is on now: DOC_STRIKE_SAME_VERIFIKAT.
+- A staged strike holds to the verifikat its preview named: approved after a correction carried the document on, it answers DOC_STRIKE_HOLDER_CHANGED and strikes nothing.
 - A verifikat left with no other underlag is listed as missing underlag again.
 
 | Parameter | In | Type | Required | Notes |
@@ -500,7 +501,7 @@ For an underlag linked to the wrong verifikat. The document stays on that verifi
 
 Request body:
 ```ts
-{ journal_entry_id: string, reason: string }
+{ journal_entry_id: string, reason: string, holder_journal_entry_id?: string }
 ```
 
 Example request:

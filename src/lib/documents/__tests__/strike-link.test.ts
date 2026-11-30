@@ -276,3 +276,41 @@ describe('previewDocumentStrike', () => {
     expect(checkDocumentLink).not.toHaveBeenCalled()
   })
 })
+
+describe('strikeDocumentLink with the verifikat the caller saw', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvePeriodStatusForDate.mockResolvedValue({ period_id: 'p1', status: 'open', lock_date: null })
+    linkDocumentCopyToVoucher.mockResolvedValue({
+      ok: true,
+      document: { id: COPY, journal_entry_id: RIGHT },
+      source_document_id: DOC,
+      target: {},
+      reused: false,
+    })
+  })
+
+  it('refuses a document that is on another verifikat now, before anything is written', async () => {
+    const { supabase, findCalls } = setup()
+
+    const result = await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      holder_journal_entry_id: '55555555-5555-4555-8555-555555555555',
+    })
+
+    expect(result).toEqual({ ok: false, code: 'DOC_STRIKE_HOLDER_CHANGED' })
+    expect(linkDocumentCopyToVoucher).not.toHaveBeenCalled()
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+  })
+
+  it('strikes when the document is still on that verifikat', async () => {
+    const { supabase } = setup()
+
+    const result = await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      holder_journal_entry_id: WRONG,
+    })
+
+    expect(result.ok).toBe(true)
+  })
+})

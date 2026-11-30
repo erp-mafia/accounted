@@ -9,7 +9,9 @@
  *
  * Staging writes nothing to the document; an approval after the period was
  * locked is refused and strikes nothing; a second strike is refused when it is
- * staged.
+ * staged; and an approval after a correction carried the document on to the
+ * correction strikes nothing there: the strike holds to the verifikat the
+ * card named.
  *
  * What is not real: the HTTP hop to PostgREST (tests/pg/postgrest-over-pg.ts).
  */
@@ -194,6 +196,39 @@ describe('gnubok_strike_document_link', () => {
 
     expect(approved.status, JSON.stringify(approved)).not.toBe('committed')
     expect(JSON.stringify(approved)).toMatch(/DOC_STRIKE_PERIOD_LOCKED/)
+    expect((await documentRow(s.receipt)).link_struck_at).toBeNull()
+  })
+
+  it('strikes nothing when a correction carried the document on before the approval', { timeout: 90_000 }, async () => {
+    const s = await seed()
+    const op = await stage(s, s.receipt)
+
+    // The wrong verifikat is corrected meanwhile: storno and a correction,
+    // and the correction takes the original's underlag with it.
+    const correction = await insertPostedJournalEntry({
+      userId: s.userId,
+      companyId: s.companyId,
+      fiscalPeriodId: s.fiscalPeriodId,
+      voucherNumber: 40,
+      entryDate: '2026-11-04',
+    })
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SET LOCAL session_replication_role = replica`)
+      await client.query(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [s.wrongEntry])
+      await client.query(`UPDATE public.journal_entries SET correction_of_id = $1 WHERE id = $2`, [s.wrongEntry, correction])
+      await client.query('COMMIT')
+    } finally {
+      client.release()
+    }
+    await getPool().query(`SELECT public.relink_documents_to_correction($1, $2, $3)`, [s.userId, s.wrongEntry, correction])
+    expect((await documentRow(s.receipt)).journal_entry_id).toBe(correction)
+
+    const approved = await approve(s, op)
+
+    expect(approved.status, JSON.stringify(approved)).not.toBe('committed')
+    expect(JSON.stringify(approved)).toMatch(/DOC_STRIKE_HOLDER_CHANGED/)
     expect((await documentRow(s.receipt)).link_struck_at).toBeNull()
   })
 })

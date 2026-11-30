@@ -107,6 +107,9 @@ describe('documents.strike-link', () => {
     expect(documentsStrikeLink.risk).toBe('high')
     expect(plan.pendingType).toBe('strike_document_link')
     expect(plan.title).toBe('Stryk underlag på A36, kopia till A37')
+    // The approval holds to the verifikat the card names.
+    expect(plan.params).toEqual({ ...input, holder_journal_entry_id: WRONG })
+    expect(documentsStrikeLink.input.safeParse(plan.params).success).toBe(true)
     expect(plan.preview).toEqual({
       document_file_name: 'kvitto.pdf',
       struck_on: 'A36',
