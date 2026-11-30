@@ -5,7 +5,7 @@
  * account on the right side, a security only given, a related person named,
  * a repayment dated), a loan is never deleted and who registered it never
  * changes, one set of K10 figures per owner and year from 2026 (a spouse
- * from the same company, cleared when gone, 20261130140000; the other
+ * from the same company, cleared when gone, 20261130162000; the other
  * holdings in range), one interest row per loan and year, field 570 is unique per year, the staged
  * owner tax types are accepted, and no owner tax table has a column for a
  * personnummer.
