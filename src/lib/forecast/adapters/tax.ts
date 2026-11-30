@@ -270,6 +270,7 @@ async function loadVat(
   companyId: string,
   settings: TaxSettings,
   window: ForecastWindow,
+  declaredOnly: boolean,
 ): Promise<VatPeriodDue[]> {
   if (settings.vat_registered !== true) return []
   const out: VatPeriodDue[] = []
@@ -277,6 +278,8 @@ async function loadVat(
     // A cheap look at the deadline first; only a period due inside the window is computed from the books.
     const placed = await vatPeriodDeadline(supabase, companyId, { periodType: source.periodType, year: source.year, period: source.period })
     if (!placed.due_date || placed.due_date < window.today || placed.due_date > window.end) continue
+    // A period not declared yet is an estimate (taxCharges): left uncomputed when only declared ones are asked for.
+    if (declaredOnly && !placed.filed) continue
     const resolved = await resolveSkattekontoSource(supabase, companyId, source, window.today)
     if (!resolved.ok) throw Object.assign(new Error(`VAT declaration ${placed.tax_period} could not be computed`), { code: resolved.code })
     out.push({
@@ -323,7 +326,21 @@ async function loadAgi(
   return out
 }
 
-export async function loadTaxInputs(supabase: SupabaseClient, companyId: string, window: ForecastWindow): Promise<LoadedTaxInputs> {
+export interface LoadTaxInputsOptions {
+  /**
+   * Only the VAT of declared periods: a period not declared yet is left out
+   * instead of computed from the books (its figure would be an estimate), for
+   * a reader of the known payments only.
+   */
+  declaredVatOnly?: boolean
+}
+
+export async function loadTaxInputs(
+  supabase: SupabaseClient,
+  companyId: string,
+  window: ForecastWindow,
+  options: LoadTaxInputsOptions = {},
+): Promise<LoadedTaxInputs> {
   const [settingsRes, snapshotRes, upcomingRes] = await Promise.all([
     supabase
       .from('company_settings')
@@ -358,7 +375,10 @@ export async function loadTaxInputs(supabase: SupabaseClient, companyId: string,
   const synced = !!snapshot && Number.isFinite(rawSaldo)
   const fetchedAtMs = typeof snapshot?.fetchedAt === 'number' ? snapshot.fetchedAt : null
 
-  const [vat, agi] = await Promise.all([loadVat(supabase, companyId, settings, window), loadAgi(supabase, companyId, settings, window)])
+  const [vat, agi] = await Promise.all([
+    loadVat(supabase, companyId, settings, window, options.declaredVatOnly === true),
+    loadAgi(supabase, companyId, settings, window),
+  ])
   const caveats: ForecastCaveat[] = []
   if (!synced) {
     caveats.push({
