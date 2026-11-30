@@ -13610,6 +13610,7 @@ export const tools: McpTool[] = [
           pattern: '^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$',
           description: 'BIC/SWIFT code (8 or 11 chars).',
         },
+        bank_name: { type: 'string', maxLength: 140, description: 'Name of the bank holding the IBAN account.' },
         default_expense_account: {
           type: 'string',
           maxLength: 10,

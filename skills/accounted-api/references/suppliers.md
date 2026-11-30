@@ -3838,6 +3838,7 @@ Request body:
   bank_account?: string,
   iban?: string,
   bic?: string,
+  bank_name?: string | null,
   clearing_number?: string,
   account_number?: string,
   default_expense_account?: string,
@@ -3888,6 +3889,7 @@ Response `200`:
     account_number: string | null,
     iban: string | null,
     bic: string | null,
+    bank_name: string | null,
     default_expense_account: string | null,
     default_payment_terms: number,
     default_currency: string,
@@ -3935,6 +3937,7 @@ Example response `200`:
     "account_number": null,
     "iban": null,
     "bic": null,
+    "bank_name": null,
     "default_expense_account": "5410",
     "default_payment_terms": 14,
     "default_currency": "SEK",
@@ -3998,6 +4001,7 @@ Response `200`:
     bank_account: string | null,
     iban: string | null,
     bic: string | null,
+    bank_name: string | null,
     clearing_number: string | null,
     account_number: string | null,
     default_expense_account: string | null,
@@ -4096,6 +4100,7 @@ Request body:
   bank_account?: string,
   iban?: string,
   bic?: string,
+  bank_name?: string | null,
   clearing_number?: string,
   account_number?: string,
   default_expense_account?: string | null,
@@ -4141,6 +4146,7 @@ Response `200`:
     account_number: string | null,
     iban: string | null,
     bic: string | null,
+    bank_name: string | null,
     default_expense_account: string | null,
     default_payment_terms: number,
     default_currency: string,
@@ -4188,6 +4194,7 @@ Example response `200`:
     "account_number": null,
     "iban": null,
     "bic": null,
+    "bank_name": null,
     "default_expense_account": "5410",
     "default_payment_terms": 14,
     "default_currency": "SEK",
@@ -4258,7 +4265,7 @@ Bulk-create endpoint mirroring /customers/bulk-create. Each supplier is validate
 Request body:
 ```ts
 {
-  suppliers: { name: string, supplier_type?: "swedish_business" | "eu_business" | "non_eu_business", email?: string, phone?: string, address_line1?: string, address_line2?: string, postal_code?: string, city?: string, country?: string, org_number?: string, vat_number?: string, bankgiro?: string, plusgiro?: string, bank_account?: string, iban?: string, bic?: string, clearing_number?: string, account_number?: string, default_expense_account?: string, default_payment_terms?: number, default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | null, self_billing_agreement_ref?: string, auto_debit?: boolean, default_dimensions?: Record<string, string>, notes?: string }[],
+  suppliers: { name: string, supplier_type?: "swedish_business" | "eu_business" | "non_eu_business", email?: string, phone?: string, address_line1?: string, address_line2?: string, postal_code?: string, city?: string, country?: string, org_number?: string, vat_number?: string, bankgiro?: string, plusgiro?: string, bank_account?: string, iban?: string, bic?: string, bank_name?: string | null, clearing_number?: string, account_number?: string, default_expense_account?: string, default_payment_terms?: number, default_currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | null, self_billing_agreement_ref?: string, auto_debit?: boolean, default_dimensions?: Record<string, string>, notes?: string }[],
   all_or_nothing?: boolean
 }
 ```

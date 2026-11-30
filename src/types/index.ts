@@ -1338,6 +1338,8 @@ export interface Supplier {
   bank_account: string | null
   iban: string | null
   bic: string | null
+  /** Name of the bank holding the account (beside iban and bic); a payment abroad names it. */
+  bank_name: string | null
   clearing_number: string | null
   account_number: string | null
 
@@ -2314,6 +2316,7 @@ export interface CreateSupplierInput {
   bank_account?: string
   iban?: string
   bic?: string
+  bank_name?: string
   clearing_number?: string
   account_number?: string
   default_expense_account?: string
