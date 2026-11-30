@@ -1,6 +1,6 @@
 /**
  * pg-real: fiscal_year_reset_snapshot answers exactly as before after
- * 20261128150000 rewrote its cross-year reference check (one EXISTS per
+ * 20261130001212 rewrote its cross-year reference check (one EXISTS per
  * reference column instead of an IN over three columns) and its
  * documents_to_detach count (a UNION of the two links instead of an OR).
  *
@@ -122,7 +122,7 @@ async function insertDocument(params: {
   )
 }
 
-describe('fiscal_year_reset_snapshot after 20261128150000', () => {
+describe('fiscal_year_reset_snapshot after 20261130001212', () => {
   beforeAll(async () => {
     await getPool().query(definitionBefore())
   })
