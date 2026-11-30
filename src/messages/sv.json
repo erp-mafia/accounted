@@ -21288,6 +21288,7 @@
     "ku31_year": "Inkomstår",
     "ku31_deadline": "Lämnas till Skatteverket senast {date}.",
     "ku31_legal_person": "Juridisk person, lämnas inte",
+    "ku31_foreign_resident": "Hemvist utomlands: kupongskatt, ingen KU31",
     "ku31_personnummer_missing": "Personnummer saknas",
     "ku31_unbooked": "{count, plural, one {En utdelning är inte bokförd} other {# utdelningar är inte bokförda}} och kommer inte med i filen.",
     "ku31_famans_question": "Var bolaget ett fåmansföretag under inkomståret?",

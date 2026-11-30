@@ -158,7 +158,7 @@ const Ku31StatusOut = z.object({
       amount: z.number(),
       reported_amount: z.number().int().describe('Field 574: whole kronor, öre dropped.'),
       reported: z.boolean(),
-      reason: z.enum(['legal_person', 'personnummer_missing']).nullable(),
+      reason: z.enum(['legal_person', 'foreign_resident', 'personnummer_missing']).nullable().describe('foreign_resident: taxed by kupongskatt, not KU31.'),
     }),
   ),
   famansforetag: z.boolean().nullable().describe('The confirmed answer: field 061 (true) or 062 (false). Null until answered in Accounted.'),
@@ -212,7 +212,10 @@ export const ku31StatusGet = defineOperation({
       'The dividends with a betalningsdag in the year (booked or paid), each recipient with the amount and the whole kronor field 574 reports, who is left out (Swedish legal persons), the fåmansföretag answer (field 061 or 062) and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.',
     useWhen: 'Before 31 January, to see whether KU31 for last year can be filed and what is missing.',
     doNotUseFor: 'Getting the file: there is no machine door for it.',
-    pitfalls: ['KU31_PERSONNUMMER_MISSING: the person\'s personnummer is added in Accounted (Aktiebok), never through the API.'],
+    pitfalls: [
+      'KU31_PERSONNUMMER_MISSING: the person\'s personnummer is added in Accounted (Aktiebok), never through the API.',
+      'A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.',
+    ],
     example: { response: { data: { income_year: 2026, deadline: '2027-01-31', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
   },
   input: z.object({ income_year: z.coerce.number().int().min(2000).max(2099).describe('The inkomstår, e.g. 2026.') }),
@@ -312,6 +315,7 @@ export const dividendsBook = defineOperation({
     pitfalls: [
       'DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.',
       'CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.',
+      'DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.',
       'A locked or closed period refuses the posting; the decision day decides the period.',
     ],
     example: { request: { dividend_id: '4d1e…' }, response: { data: { dividend_id: '4d1e…', status: 'booked', decision_entry_id: '7a2b…', source_account: DIVIDEND_SOURCE_ACCOUNTS[0], total_amount: 100000 }, meta: META } },
@@ -324,7 +328,7 @@ export const dividendsBook = defineOperation({
     source_account: z.enum(DIVIDEND_SOURCE_ACCOUNTS),
     total_amount: z.number(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_EXCEEDS_FREE_EQUITY', 'CAPITAL_EQUITY_UNCHECKED', 'DIVIDEND_FOREIGN_HOLDER', 'DIVIDEND_NO_HOLDERS', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/book', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_book_dividend',
@@ -364,7 +368,7 @@ export const dividendsPay = defineOperation({
     paid_on: z.string(),
     linked: z.boolean(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_PAYOUT_ENTRY_INVALID', 'DIVIDEND_PAYOUT_ALREADY_BOOKED', 'DIVIDEND_ENTRY_TAKEN', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_PAYOUT_ENTRY_INVALID', 'DIVIDEND_PAYOUT_ALREADY_BOOKED', 'DIVIDEND_ENTRY_TAKEN', 'DIVIDEND_FOREIGN_HOLDER', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/pay', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_pay_dividend',

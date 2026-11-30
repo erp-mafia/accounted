@@ -696,6 +696,8 @@ export function CapitalEvents() {
                       <td className={TD_CLASS}>
                         {r.reason === 'legal_person' ? (
                           <span className="text-xs text-muted-foreground">{t('ku31_legal_person')}</span>
+                        ) : r.reason === 'foreign_resident' ? (
+                          <span className="text-xs text-muted-foreground">{t('ku31_foreign_resident')}</span>
                         ) : r.reason === 'personnummer_missing' ? (
                           <Badge variant="warning">{t('ku31_personnummer_missing')}</Badge>
                         ) : null}

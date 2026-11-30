@@ -8,7 +8,9 @@
  *   bookDividend     books the decision (D 2098 or 2091 / K 2898) on the
  *                    decision day and freezes the split; refuses a dividend
  *                    above the fritt eget kapital, or with no balance sheet
- *                    before the decision to check it against.
+ *                    before the decision to check it against, or one that
+ *                    reaches a holder resident abroad (kupongskatt is not
+ *                    handled, foreign-holders.ts).
  *   payDividend      links the payout verifikat already booked from the
  *                    bank, or books the payout (D 2898 / K bank); refuses to
  *                    book one while an unlinked verifikat already pays the
@@ -39,6 +41,7 @@ import { loadShareRegisterData } from '../share-register'
 import { HOLDING_KINDS, type RegisterParty } from '../types'
 import { splitDividend, type DistributionRow } from './dividend-math'
 import { checkFreeEquity, type FreeEquityCheck } from './free-equity'
+import { isForeignHolder, kupongskattMessageSv } from './foreign-holders'
 import { dividendDecisionLines, dividendPayoutLines, isAlreadyReversed, postCapitalEntry, reverseCapitalEntry } from './postings'
 import { syncKu31Deadline, upsertCapitalDeadline } from './deadlines'
 import {
@@ -223,10 +226,27 @@ function equityWarnings(check: FreeEquityCheck, prudenceConfirmed: boolean, bloc
   return out
 }
 
+/** The recipients resident abroad (kupongskatt, foreign-holders.ts), with their names. */
+function foreignRecipients(rows: readonly DistributionRecord[], parties: Map<string, RegisterParty>): Array<{ party_id: string; name: string }> {
+  return rows.filter((r) => isForeignHolder(parties.get(r.party_id))).map((r) => ({ party_id: r.party_id, name: parties.get(r.party_id)?.name ?? '' }))
+}
+
+function foreignRefusal(foreign: ReadonlyArray<{ party_id: string; name: string }>): Extract<OperationOutcome<never>, { ok: false }> {
+  return { ok: false, code: 'DIVIDEND_FOREIGN_HOLDER', details: { party_ids: foreign.map((f) => f.party_id) }, messageSv: kupongskattMessageSv(foreign.map((f) => f.name)) }
+}
+
 function identityWarnings(rows: readonly DistributionRecord[], parties: Map<string, RegisterParty>): OperationWarning[] {
-  const missing = rows.filter((r) => parties.get(r.party_id)?.kind === 'person' && !parties.get(r.party_id)?.personnummer_masked)
-  if (missing.length === 0) return []
-  return [warning(
+  const foreign = foreignRecipients(rows, parties)
+  const out: OperationWarning[] = foreign.length > 0
+    ? [warning(
+        'DIVIDEND_FOREIGN_HOLDER',
+        kupongskattMessageSv(foreign.map((f) => f.name)),
+        `${foreign.length} recipient(s) are resident abroad: the dividend carries kupongskatt (30 percent, withheld at the payout), which Accounted does not handle yet, so it cannot be booked here.`,
+      )]
+    : []
+  const missing = rows.filter((r) => parties.get(r.party_id)?.kind === 'person' && !parties.get(r.party_id)?.personnummer_masked && !isForeignHolder(parties.get(r.party_id)))
+  if (missing.length === 0) return out
+  return [...out, warning(
     'DIVIDEND_HOLDER_IDENTITY_MISSING',
     `${missing.length === 1 ? 'En mottagare' : `${missing.length} mottagare`} saknar personnummer. Lägg till det under Aktiebok innan kontrolluppgiften KU31 skapas.`,
     `${missing.length} recipient(s) have no personnummer. Add it under Aktiebok before the KU31 file is made.`,
@@ -495,6 +515,10 @@ export async function bookDividend(ctx: OperationContext, input: BookDividendInp
   } else {
     parties = await loadRegisterParties(ctx.companyId, rows.map((r) => r.party_id))
   }
+
+  // Kupongskatt is not handled: a dividend that reaches a holder resident abroad is not booked here.
+  const foreign = foreignRecipients(rows, parties)
+  if (foreign.length > 0) return foreignRefusal(foreign)
 
   const check = await checkFreeEquity(ctx.supabase, ctx.companyId, dividend.decided_on, total, dividend.id)
   if (check.basis === 'unavailable') return { ok: false, code: 'CAPITAL_EQUITY_UNCHECKED', details: { balance_date: check.balance_date } }
@@ -774,6 +798,10 @@ export async function payDividend(ctx: OperationContext, input: PayDividendInput
       }
     }
   }
+  // A payout booked here is the gross amount: with a holder resident abroad kupongskatt would be withheld from it.
+  const split = (await loadDistributions(ctx.supabase, ctx.companyId, [dividend.id])).get(dividend.id) ?? []
+  const foreign = foreignRecipients(split, await loadRegisterParties(ctx.companyId, split.map((r) => r.party_id)))
+  if (foreign.length > 0) return foreignRefusal(foreign)
   const bank = input.bank_account ?? (await resolvePrimaryBankAccount(ctx.supabase, ctx.companyId, ctx.log))
   const lines = dividendPayoutLines(bank, dividend.total_amount)
   if (dryRun) {

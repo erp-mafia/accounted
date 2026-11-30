@@ -361,6 +361,7 @@ Posts the decision through the bookkeeping engine on the decision day: debit 209
 **Pitfalls:**
 - DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.
 - CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.
+- DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.
 - A locked or closed period refuses the posting; the decision day decides the period.
 
 | Parameter | In | Type | Required | Notes |
@@ -577,6 +578,7 @@ The dividends with a betalningsdag in the year (booked or paid), each recipient 
 
 **Pitfalls:**
 - KU31_PERSONNUMMER_MISSING: the person's personnummer is added in Accounted (Aktiebok), never through the API.
+- A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -593,7 +595,7 @@ Response `200`:
     file_supported: boolean,
     dividends: { dividend_id: string, decided_on: string, payment_date: string, status: string, total_amount: number, origin: string }[],
     unbooked_dividends: number,
-    recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "personnummer_missing" | null }[],
+    recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "foreign_resident" | "personnummer_missing" | null }[],
     famansforetag: boolean | null,
     famansforetag_derivation: { derived: boolean, top_four_votes_pct: number, holders: number },
     contact: { name: string | null, phone: string | null, email: string | null },

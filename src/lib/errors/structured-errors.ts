@@ -13783,6 +13783,12 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The dividend has the wrong status for this step: a decision is booked once, paid after it is booked and cancelled once.',
     thrown_message_sv: true,
   },
+  DIVIDEND_FOREIGN_HOLDER: {
+    httpStatus: 409,
+    message_sv: 'Utdelningen går till en aktieägare med hemvist utomlands och ska beskattas med kupongskatt, 30 procent som bolaget håller inne vid utbetalningen (kupongskattelagen 5 och 14 §§). Accounted hanterar inte kupongskatt ännu, så utdelningen kan inte bokföras här.',
+    message_en: 'The dividend reaches a shareholder resident abroad and carries kupongskatt, 30 percent the company withholds at the payout (kupongskattelagen 5 and 14 §§). Accounted does not handle kupongskatt yet, so the dividend cannot be booked here.',
+    thrown_message_sv: true,
+  },
   DIVIDEND_CANCEL_CORRECTED: {
     httpStatus: 409,
     message_sv: 'Ett av utdelningens verifikat har rättats. Återför rättelsen under Verifikationer först, så kan utdelningen avbrytas.',

@@ -21288,6 +21288,7 @@
     "ku31_year": "Income year",
     "ku31_deadline": "Due to Skatteverket by {date}.",
     "ku31_legal_person": "Legal person, not reported",
+    "ku31_foreign_resident": "Resident abroad: kupongskatt, no KU31",
     "ku31_personnummer_missing": "Personnummer missing",
     "ku31_unbooked": "{count, plural, one {One dividend is not booked} other {# dividends are not booked}} and will not be in the file.",
     "ku31_famans_question": "Was the company a closely held company (fåmansföretag) in the income year?",

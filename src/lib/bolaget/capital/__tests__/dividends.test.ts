@@ -45,10 +45,13 @@ const BO = '00000000-0000-4000-8000-0000000b0002'
 const BOLAG = '00000000-0000-4000-8000-0000000b0003'
 const CLASS_A = '00000000-0000-4000-8000-0000000ca001'
 
+const JOHN = '00000000-0000-4000-8000-0000000b0009'
 const parties = new Map([
   [ANNA, { party_id: ANNA, name: 'Anna Ek', kind: 'person', org_number: null, personnummer_masked: 'XXXXXXXX-1234', foreign_id_masked: null, birth_date: null, address: null, email: null }],
   [BO, { party_id: BO, name: 'Bo Ek', kind: 'person', org_number: null, personnummer_masked: null, foreign_id_masked: null, birth_date: null, address: null, email: null }],
   [BOLAG, { party_id: BOLAG, name: 'Holding AB', kind: 'company', org_number: '5560000000', personnummer_masked: null, foreign_id_masked: null, birth_date: null, address: null, email: null }],
+  // Resident in Norway: a foreign id, no Swedish personnummer.
+  [JOHN, { party_id: JOHN, name: 'John Hansen', kind: 'person', org_number: null, personnummer_masked: null, foreign_id_masked: 'XXXXXXX4567', birth_date: '1980-01-01', address: { line1: 'Storgata 1', line2: null, postal_code: '0155', city: 'Oslo', country: 'NO' }, email: null }],
 ])
 
 function register(holders: Array<[string, number]>, events: unknown[] = []) {
@@ -284,6 +287,40 @@ describe('bookDividend', () => {
     expect(await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_STATUS_INVALID' })
     mock.setTable('dividends', { data: null })
     expect(await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_NOT_FOUND' })
+  })
+})
+
+describe('a holder resident abroad (kupongskatt is not handled)', () => {
+  beforeEach(() => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue(register([[ANNA, 600], [JOHN, 400]]) as never)
+  })
+
+  it('records the decision with a kupongskatt warning instead of a personnummer one', async () => {
+    const outcome = await createDividend(ctx, { decided_on: '2026-05-01', decided_by: 'arsstamma', amount_per_share: 100, payment_date: '2026-05-15', prudence_confirmed: true }, { dryRun: true })
+    expect(outcome.ok && outcome.dryRun).toBe(true)
+    if (!outcome.ok || !outcome.dryRun) return
+    const warnings = outcome.preview.warnings as string[]
+    expect(warnings.some((w) => w.includes('kupongskatt') && w.includes('John Hansen'))).toBe(true)
+    expect(warnings.some((w) => w.includes('saknar personnummer'))).toBe(false)
+  })
+
+  it('refuses to book the dividend, and books nothing', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow()))
+    mock.setTable('dividend_distributions', { data: [] })
+    const outcome = await bookDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_FOREIGN_HOLDER', details: { party_ids: [JOHN] } })
+    expect(!outcome.ok && outcome.messageSv).toContain('kupongskattelagen 5 och 14 §§')
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('refuses to book a gross payout of a dividend booked before, and still links one already in the ledger', async () => {
+    mock.setTable('dividends', dividendsTable(decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098' })))
+    mock.setTable('dividend_distributions', { data: [{ dividend_id: DIVIDEND, party_id: ANNA, share_count: 600, amount: 60_000, by_class: [] }, { dividend_id: DIVIDEND, party_id: JOHN, share_count: 400, amount: 40_000, by_class: [] }] })
+    vi.mocked(fetchEntryLines).mockResolvedValue([] as never)
+    expect(await payDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_FOREIGN_HOLDER' })
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-net', account_number: '2898', debit_amount: '100000.00', journal_entries: { entry_date: '2026-05-15' } }] as never)
+    expect(await payDividend(ctx, { dividend_id: DIVIDEND, journal_entry_id: 'je-net' }, { dryRun: false })).toMatchObject({ ok: true, data: { linked: true } })
   })
 })
 
