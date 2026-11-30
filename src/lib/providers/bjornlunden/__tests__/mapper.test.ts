@@ -299,6 +299,8 @@ describe('mapBLToSupplierInvoice: the rows of the invoice\'s own voucher (ledger
     const dto = mapBLToSupplierInvoice(detail([leg('2440', -2800), leg('2641', 300), leg('5410', 1200), leg('6310', 1300)], 2800))
     expect(dto.lines).toEqual([])
     expect(dto.taxTotal?.taxAmount.value).toBe(300)
+    // 480 kr at 25 % beside 520 kr without VAT books 120 kr: 12 % of the whole.
+    expect(mapBLToSupplierInvoice(detail([leg('2440', -1120), leg('2641', 120), leg('5410', 480), leg('6310', 520)], 1120)).lines).toEqual([])
   })
 
   it('names the invoice\'s own verifikat, so the import links it to the SIE copy', () => {
