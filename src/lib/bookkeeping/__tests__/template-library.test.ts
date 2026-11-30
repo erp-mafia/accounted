@@ -306,6 +306,36 @@ describe('applyTemplate', () => {
     ]))
   })
 
+  it('save-as-mall then apply rebuilds a pair beside lines that balance nothing', () => {
+    const toFixed = (verifikat: ReadonlyArray<readonly [string, string, string]>) =>
+      verifikat.map(([account, debit, credit]) => [
+        account, debit && Number(debit).toFixed(2), credit && Number(credit).toFixed(2),
+      ])
+    // A basis split by rate under a 4599, with a chart's own 4590 credited
+    // on the same side: the 4590 is no part of the pair.
+    const besideA4590 = [
+      ['6540', '1000', ''],
+      ['4535', '250', ''],
+      ['4536', '150', ''],
+      ['4599', '', '400'],
+      ['4590', '', '100'],
+      ['1930', '', '900'],
+    ] as const
+    // Ten basis lines on one account under one 4599, beside a cost booked
+    // straight on another basis account: too many lines to try every
+    // combination of, but one account balances the offset.
+    const tenOnOneAccount = [
+      ['4531', '600', ''],
+      ['6540', '400', ''],
+      ...Array.from({ length: 10 }, () => ['4535', '25', ''] as const),
+      ['4599', '', '250'],
+      ['1930', '', '1000'],
+    ] as const
+    for (const verifikat of [besideA4590, tenOnOneAccount]) {
+      expect(roundTrip(verifikat, 1000)).toEqual(toFixed(verifikat))
+    }
+  })
+
   it('reads a 4598 that balances no basis as the offset it always is, as main did', () => {
     // The legs two öre apart: no amount pairs them, but BAS keeps nothing
     // else on 4598, so the pair stays out of the total and the mall balances.

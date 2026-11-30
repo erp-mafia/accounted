@@ -369,8 +369,8 @@ interface PairLine {
   amount: number
 }
 
-/** The most basis lines on one side whose combinations basisPairLegs tries. */
-const MAX_PAIR_SUBSET_LINES = 10
+/** The most units (basis accounts, or basis lines) whose combinations basisPairLegs tries. */
+const MAX_PAIR_SUBSET_UNITS = 10
 
 /**
  * The legs of the basis pairs among a booking's lines, by index. A pair is
@@ -383,12 +383,14 @@ const MAX_PAIR_SUBSET_LINES = 10
  *
  * An offset pairs with one basis line of its amount, the nearest in row order
  * (a pair is booked side by side, and a share typed on another line of a mall
- * does not take its place). The offsets left on a side then pair with every
- * basis line left on the other when they add up, else with the first
- * combination of them that does (one offset for a basis split by rate). A
- * line that balances nothing is an ordinary line: a cost booked straight on a
- * basis account, or a chart's own 4590 for costs to re-invoice. `same` says
- * whether two amounts agree, given how many lines were added up to get them.
+ * does not take its place). An offset left then pairs with the basis lines
+ * left across from it that add up to it (one offset for a basis split by
+ * rate), and the offsets left on a side together the same way (several
+ * offsets for one basis): every such line, else every line on some of their
+ * accounts, else, among a few lines, some of them. A line that balances
+ * nothing is an ordinary line: a cost booked straight on a basis account, or
+ * a chart's own 4590 for costs to re-invoice. `same` says whether two amounts
+ * agree, given how many lines were added up to get them.
  */
 function basisPairLegs(
   lines: readonly PairLine[],
@@ -406,19 +408,30 @@ function basisPairLegs(
     if (nearest !== undefined) legs.add(o).add(nearest)
   }
   const sum = (indices: readonly number[]) => indices.reduce((s, i) => s + lines[i].amount, 0)
-  for (const side of ['debit', 'credit'] as const) {
-    const left = offsets.filter((o) => !legs.has(o) && lines[o].side === side)
-    const candidates = basisAgainst(side)
-    if (left.length === 0 || candidates.length === 0) continue
-    const balances = (subset: readonly number[]) => same(sum(subset), sum(left), left.length + subset.length)
-    let match: readonly number[] | undefined = balances(candidates) ? candidates : undefined
-    if (!match && candidates.length <= MAX_PAIR_SUBSET_LINES) {
-      for (let mask = 1; mask < (1 << candidates.length) - 1 && !match; mask++) {
-        const subset = candidates.filter((_, k) => mask & (1 << k))
-        if (balances(subset)) match = subset
+  const balancing = (offs: readonly number[], candidates: readonly number[]): readonly number[] | undefined => {
+    const balances = (subset: readonly number[]) => same(sum(subset), sum(offs), offs.length + subset.length)
+    if (candidates.length === 0) return undefined
+    if (balances(candidates)) return candidates
+    const byAccount = new Map<string, number[]>()
+    for (const i of candidates) byAccount.set(lines[i].account, [...(byAccount.get(lines[i].account) ?? []), i])
+    for (const units of [[...byAccount.values()], candidates.map((i) => [i])]) {
+      if (units.length > MAX_PAIR_SUBSET_UNITS) continue
+      for (let mask = 1; mask < (1 << units.length) - 1; mask++) {
+        const subset = units.filter((_, k) => mask & (1 << k)).flat()
+        if (balances(subset)) return subset
       }
     }
-    for (const i of match ? [...left, ...match] : []) legs.add(i)
+    return undefined
+  }
+  const pair = (offs: readonly number[], side: PairLine['side']) => {
+    const basis = balancing(offs, basisAgainst(side))
+    for (const i of basis ? [...offs, ...basis] : []) legs.add(i)
+  }
+  for (const side of ['debit', 'credit'] as const) {
+    const leftOn = () => offsets.filter((o) => !legs.has(o) && lines[o].side === side)
+    for (const o of leftOn()) pair([o], side)
+    const left = leftOn()
+    if (left.length > 1) pair(left, side)
   }
   // BAS keeps nothing but the offset on 4598, so one that balances no basis
   // (legs a few öre apart, a mall line with its share unset) is read as main
