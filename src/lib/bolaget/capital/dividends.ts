@@ -719,7 +719,7 @@ async function payoutEntry(supabase: SupabaseClient, companyId: string, entryId:
   return { debit: sumOre(lines.map((l) => Number(l.debit_amount))), entry_date: lines[0]!.journal_entries?.entry_date ?? '' }
 }
 
-/** Verifikat a dividend in the register already names: its decision, its payout, and the stornos of a cancelled one. */
+/** Verifikat a dividend in the register that is not cancelled already names: its decision and its payout. */
 async function linkedEntryIds(supabase: SupabaseClient, companyId: string): Promise<Set<string>> {
   const { data, error } = await supabase
     .from('dividends')

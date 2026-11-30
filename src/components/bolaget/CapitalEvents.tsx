@@ -107,7 +107,7 @@ export function CapitalEvents() {
   const [ledger, setLedger] = useState<{ payouts: LedgerPayout[]; form: FormState; rows: FormState[] } | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   // Cancelling a booked or paid dividend: the stornos it posts, previewed before it is confirmed.
-  const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }>; warnings: string[] } | null>(null)
+  const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> } | null>(null)
 
   const fail = useCallback(
     (title: string, body: unknown) => toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' }),
@@ -246,7 +246,6 @@ export function CapitalEvents() {
     setCancelling({
       dividend: d,
       reversals: (data.reversals as Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> | undefined) ?? [],
-      warnings: (data.warnings as string[] | undefined) ?? [],
     })
   }
 
