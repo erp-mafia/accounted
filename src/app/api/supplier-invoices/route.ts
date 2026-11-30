@@ -12,6 +12,8 @@ import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibil
 import type { AttestInvoiceFacts } from '@/lib/supplier-invoices/attest-policy'
 import { readAttestHold } from '@/lib/supplier-invoices/attest-hold'
 import { isToPayInList, type ListTabInvoice } from '@/lib/supplier-invoices/list-tabs'
+import type { ListAttest, ListAttestRow } from '@/lib/supplier-invoices/list-attest'
+import { loadListAttest } from '@/lib/supplier-invoices/list-attest-read'
 
 export const GET = withRouteContext(
   'supplier_invoice.list',
@@ -21,6 +23,10 @@ export const GET = withRouteContext(
     const { searchParams } = new URL(request.url)
     const status = searchParams.get('status')
     const supplierId = searchParams.get('supplier_id')
+    // attest=1: each open row also says who attested it or whom it waits for
+    // (lib/supplier-invoices/list-attest.ts). Only the invoice list asks: the
+    // other readers of this door (Att göra, the supplier page) skip the reads.
+    const withAttest = searchParams.get('attest') === '1'
 
     // Paged: the list used to end at 1,000 invoices.
     let data: unknown[]
@@ -69,14 +75,24 @@ export const GET = withRouteContext(
       // payment is under way (crm#1243). Null when nothing covers it.
       const rows = data as Array<AttestInvoiceFacts & ListTabInvoice & { id: string; approved_at: string | null }>
       const unsettledIds = rows.filter((r) => !SETTLED_SUPPLIER_INVOICE_STATUSES.has(r.status)).map((r) => r.id)
-      const [open, waitsForAttest] = await Promise.all([
+      const [open, waitsForAttest, attest] = await Promise.all([
         loadOpenPaymentInstructions(supabase, companyId, unsettledIds),
         waitsForAttestRead,
+        // Display only: a failed read leaves the rows without it, never the list without rows.
+        withAttest
+          ? loadListAttest(supabase, companyId, data as ListAttestRow[]).catch((error: unknown) => {
+              log.warn('supplier_invoice list attest read failed', {
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+          : Promise.resolve<Map<string, ListAttest> | null>(null),
       ])
       const listed = rows.map((r) => ({
         ...r,
         open_payment: open.get(r.id) ?? null,
         waits_for_attest: SETTLED_SUPPLIER_INVOICE_STATUSES.has(r.status) ? false : waitsForAttest(r),
+        ...(attest ? { attest: attest.get(r.id) ?? null } : {}),
       }))
       // to_pay is the Att betala tab, row for row (isToPayInList).
       data = status === 'to_pay' ? listed.filter((r) => isToPayInList(r)) : listed
