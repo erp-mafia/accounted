@@ -192,7 +192,7 @@ function SendOrderList({ available, saved, canEdit }: SendOrderListProps) {
 }
 
 /**
- * Vägar, first on Försäljning → Utskick: the order the ways invoices go out
+ * Skickas som, first on Försäljning → Utskick: the order the ways invoices go out
  * are picked in. Shown where the company can use two or more ways, to a
  * company that has a saved order and to the users in the rollout
  * (INVOICE_SEND_ORDER_USER_IDS); only an owner or admin can change it.

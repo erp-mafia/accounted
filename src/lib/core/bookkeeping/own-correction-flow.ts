@@ -186,6 +186,29 @@ async function refuseSalaryRun(
   throw new SalaryRunCorrectionOwnFlowError(run.id)
 }
 
+/**
+ * The HINT correct_entry_lines_inline raises with when it refuses the lines of
+ * a booked salary run's verifikat by the rule refuseSalaryRun reads (migration
+ * 20261128150000_inline_rattelse_refuses_booked_salary_run), and
+ * correct_entry_metadata when it refuses a date change of one (migration
+ * 20261128170000_inline_date_rattelse_refuses_booked_salary_run); the DETAIL
+ * is the run's id.
+ */
+export const SALARY_RUN_OWN_FLOW_HINT = 'salary_run_correction_own_flow'
+
+/**
+ * That database refusal as the error correctEntry throws for the same
+ * verifikat, so the inline rättelse answers SALARY_RUN_CORRECTION_OWN_FLOW
+ * with details.salaryRunId on every door; null for any other error.
+ */
+export function salaryRunOwnFlowRefusal(error: {
+  hint?: string | null
+  details?: string | null
+}): SalaryRunCorrectionOwnFlowError | null {
+  if (error.hint !== SALARY_RUN_OWN_FLOW_HINT || !error.details) return null
+  return new SalaryRunCorrectionOwnFlowError(error.details)
+}
+
 /** A planenlig avskrivning the asset register names: its year is open here, so Återför and a new booking from the register can act. */
 async function refuseDepreciation(
   supabase: SupabaseClient,

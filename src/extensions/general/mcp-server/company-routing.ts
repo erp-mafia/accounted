@@ -101,6 +101,9 @@ const COMPANY_INDEPENDENT_TOOLS = new Set([
   'gnubok_portfolio_readiness',
   'gnubok_run_across_companies',
   'gnubok_stage_across_companies',
+  // The firm's tasks across its clients: the clients come from the key's user,
+  // through byra_task_clients_for, within the key's company allowlist.
+  'gnubok_list_byra_tasks',
 ])
 
 /**

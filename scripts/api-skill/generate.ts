@@ -267,6 +267,16 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
       'of one call per company. The scope is capped at 25 companies per call; the response names ' +
       'the ids beyond the cap so the next call can list them explicitly.',
   },
+  {
+    file: 'byra-tasks.md',
+    title: 'Firm tasks',
+    members: ['byra', 'byra-tasks'],
+    blurb:
+      "An accounting firm's recurring tasks per client, as Uppgifter in the app: the week across " +
+      "the clients the key's user reaches in their byrå team (GET /byra/tasks), and creating, " +
+      'changing, removing and ticking a task on one client company. Planning, not bookkeeping: ' +
+      'the writes commit directly under tasks:write, with no approval.',
+  },
 ]
 
 /**
