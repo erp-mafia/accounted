@@ -118,7 +118,7 @@ beforeEach(() => {
     year: 2025,
     total: 1_500_000,
     runs: 12,
-    opening_balance_amount: 0,
+    payments: [], opening_balances: [], opening_balance_amount: 0,
     employees: [
       { employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 },
       { employee_id: 'emp-anna', name: 'Anna  ek', amount: 700_000 },
@@ -164,7 +164,7 @@ describe('loadK10Year', () => {
   })
 
   it('warns when the owner is not on the payroll by name, and when a gift leaves the cost basis open', async () => {
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, opening_balance_amount: 0, employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 800_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [{ employee_id: 'emp-bo', name: 'Bo Ek', amount: 800_000 }] })
     vi.mocked(loadShareRegisterData).mockResolvedValue({
       ...registerAtStart(),
       events: [EVENTS[0], { ...EVENTS[1], transfer_reason: 'gava', price_total: null, to_party_id: HOLDING }, ev({ event_number: 3, event_date: '2025-02-01', kind: 'overlatelse', from_party_id: ANNA, to_party_id: ANNA, range_start: 1, range_end: 600, transfer_reason: 'arv', price_total: null })],
@@ -186,7 +186,7 @@ describe('loadK10Year', () => {
         ],
       },
     } as never)
-    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_500_000, runs: 12, opening_balance_amount: 0, employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }] })
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_500_000, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }] })
     mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: '2026-10-01' }] })
     const view = await loadK10Year(ctx, 2026)
     const anna = view.owners.find((o) => o.party_id === ANNA)!
@@ -197,6 +197,54 @@ describe('loadK10Year', () => {
     expect(anna.result.wage_space).toBe(213_800)
     expect(bo.result.wage_space).toBe(213_800)
     expect(bo.warnings.map((w) => w.code)).not.toContain('K10_OWN_PAY_UNMATCHED')
+  })
+
+  it('counts only the pay paid while a share was held in the year before (57:16 a)', async () => {
+    // Audit case D: every share bought 2025-07-01, payroll 1 200 000 paid evenly.
+    const monthly = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-25`, amount: 100_000 }))
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total: 1_200_000, runs: 12, opening_balance_amount: 0, payments: monthly, opening_balances: [], employees: [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_200_000 }] })
+    const holders = (ranges: Array<[number, number]>) => ({
+      total_shares: 1_000,
+      total_votes: 1_000,
+      classes: [],
+      holders: [{ party_id: ANNA, shares: 1_000, votes: 1_000, capital_pct: 100, votes_pct: 100, by_class: [], ranges: ranges.map(([range_start, range_end]) => ({ share_class_id: CLASS_A, party_id: ANNA, range_start, range_end })) }],
+    })
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      events: [ev({ event_number: 1, to_party_id: BO }), ev({ event_number: 2, event_date: '2025-07-01', kind: 'overlatelse', from_party_id: BO, to_party_id: ANNA, transfer_reason: 'kop', price_total: 1_000_000 })],
+      summary: holders([[1, 1_000]]),
+    } as never)
+    const bought = (await loadK10Year(ctx, 2026)).owners[0]!
+    // H2 2025: 600 000, under the 8 IBB deduction of 644 800: nothing (the full year would give 277 600).
+    expect(bought.result.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(600_000)
+    expect(bought.result.wage_space).toBe(0)
+
+    // Half held all year, half bought 2025-07-01: (500 x 1 200 000 + 500 x 600 000) / 1 000 = 900 000.
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      events: [
+        ev({ event_number: 1, range_start: 1, range_end: 500 }),
+        ev({ event_number: 2, range_start: 501, range_end: 1_000, to_party_id: BO }),
+        ev({ event_number: 3, event_date: '2025-07-01', kind: 'overlatelse', from_party_id: BO, to_party_id: ANNA, range_start: 501, range_end: 1_000, transfer_reason: 'kop', price_total: 500_000 }),
+      ],
+      summary: holders([[1, 1_000]]),
+    } as never)
+    const half = (await loadK10Year(ctx, 2026)).owners[0]!
+    expect(half.result.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(900_000)
+    expect(half.result.wage_space).toBe(127_600)
+  })
+
+  it('spreads a löneunderlag entered by hand over the days the shares were held, and says so', async () => {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      events: [ev({ event_number: 1, to_party_id: BO }), ev({ event_number: 2, event_date: '2025-07-02', kind: 'overlatelse', from_party_id: BO, to_party_id: ANNA, transfer_reason: 'kop', price_total: 1_000_000 })],
+      summary: { total_shares: 1_000, total_votes: 1_000, classes: [], holders: [{ party_id: ANNA, shares: 1_000, votes: 1_000, capital_pct: 100, votes_pct: 100, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: 1_000 }] }] },
+    } as never)
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: 3_650_000, own_pay_override: 1_000_000, uses_basic_amount: true, note: null, updated_at: null }] })
+    const anna = (await loadK10Year(ctx, 2026)).owners[0]!
+    // 2025-07-02 to 2025-12-31 is 183 of 365 days: 3 650 000 x 183 / 365 = 1 830 000.
+    expect(anna.result.lines.find((l) => l.key === 'payroll_owner_share')!.amount).toBe(1_830_000)
+    expect(anna.warnings.map((w) => w.code)).toContain('K10_PAYROLL_SPREAD')
   })
 
   it('has no underlag before the 2026 rules', async () => {

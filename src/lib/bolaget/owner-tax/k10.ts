@@ -8,7 +8,9 @@
  *   - dividend received in the year: the dividend register's split per
  *     holder, booked or paid, with a betalningsdag in the year (the rule
  *     KU31 uses);
- *   - löneunderlag: the payroll's cash pay the year before (payroll.ts);
+ *   - löneunderlag: the payroll's cash pay the year before (payroll.ts),
+ *     for a share held only part of that year the pay paid from the day
+ *     the aktiebok says it was acquired (IL 57:16 a, holding-periods.ts);
  *   - the owner's own cash pay: the payroll employees with the owner's name,
  *     and their spouse's when both are delägare;
  *   - makar: the pair an owner names (k10_owner_inputs.spouse_party_id, on
@@ -30,10 +32,11 @@ import { loadKu31Settings } from '../capital/ku31'
 import { loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } from './cost-basis'
-import { computeK10, type K10Figure, type K10Result, type K10Spouse } from './k10-math'
+import { holdingPeriodsInYear } from './holding-periods'
+import { computeK10, payrollShareOf, type K10Figure, type K10HoldingPayroll, type K10Result, type K10Spouse } from './k10-math'
 import { K10_FIRST_YEAR, k10Parameters, supportedK10Years, type K10Parameters } from './k10-parameters'
 import { ownerTaxFailure } from './loans'
-import { loadPayrollCashPay, ownPayFromPayroll, type PayrollYear } from './payroll'
+import { evenlyPaidFrom, loadPayrollCashPay, ownPayFromPayroll, payrollPaidFrom, type PayrollYear } from './payroll'
 
 export interface K10OwnerInputs {
   saved_dividend_space: number
@@ -188,7 +191,8 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
 
   const owners: K10OwnerView[] = []
   const companyHolders: K10YearView['company_holders'] = []
-  const persons = new Map<string, { name: string; shares: number; inputs: K10OwnerInputs }>()
+  type Person = { name: string; shares: number; inputs: K10OwnerInputs; periods: K10HoldingPayroll[]; renumbered: boolean }
+  const persons = new Map<string, Person>()
   for (const partyId of partyIds) {
     const party = parties.get(partyId)
     const holding = holders.find((h) => h.party_id === partyId)
@@ -196,14 +200,22 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       if (holding) companyHolders.push({ party_id: partyId, name: party.name, shares: holding.shares })
       continue
     }
-    persons.set(partyId, { name: party?.name ?? '', shares: holding?.shares ?? 0, inputs: inputs.get(partyId) ?? EMPTY_K10_INPUTS })
+    const ownerInputs = inputs.get(partyId) ?? EMPTY_K10_INPUTS
+    // IL 57:16 a: a share held part of the year before counts only the pay paid from the day it was acquired.
+    const held = holdingPeriodsInYear({ partyId, held: holding?.ranges ?? [], events: register.events, year: year - 1 })
+    const periods = held.periods.map((g) => ({
+      shares: g.shares,
+      from: g.from,
+      payroll: ownerInputs.payroll_base_override !== null ? evenlyPaidFrom(ownerInputs.payroll_base_override, year - 1, g.from) : payrollPaidFrom(payroll, g.from),
+    }))
+    persons.set(partyId, { name: party?.name ?? '', shares: holding?.shares ?? 0, inputs: ownerInputs, periods, renumbered: held.renumbered })
   }
   const payrollFigure = (owner: K10OwnerInputs): K10Figure =>
     owner.payroll_base_override !== null
       ? figure(owner.payroll_base_override, 'owner', 'Ditt belopp (t.ex. med dotterbolag eller utan lönebidrag)')
       : figure(payroll.total, 'payroll', payrollDetail(payroll))
-  const payrollShare = (person: { shares: number; inputs: K10OwnerInputs }): number =>
-    totalShares > 0 ? roundOre((payrollFigure(person.inputs).amount * person.shares) / totalShares) : 0
+  const payrollShare = (person: Person): number =>
+    payrollShareOf({ shares: person.shares, total_shares: totalShares, payroll_base: payrollFigure(person.inputs).amount, periods: person.periods })
   const pairs = spousePairs(new Map([...persons].map(([id, p]) => [id, p.inputs])))
 
   for (const [partyId, person] of persons) {
@@ -239,6 +251,13 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     if (otherHoldings(ownerInputs) === 'unanswered' && person.shares > 0) {
       warnings.push({ code: 'K10_OTHER_HOLDINGS_MISSING', message_sv: 'Grundbeloppet är 0 kr tills du anger dina innehav i andra fåmansföretag: du får ett grundbelopp totalt, delat efter innehaven (57 kap. 11 a § IL).' })
     }
+    const partYear = person.periods.some((g) => g.from > `${year - 1}-01-01`)
+    if (person.renumbered) {
+      warnings.push({ code: 'K10_HOLDING_RENUMBERED', message_sv: `Aktierna delades eller lades samman under ${year - 1}, så aktieboken visar inte när varje aktie förvärvades: lönen för hela året räknas. Lön räknas bara för tiden du ägde aktierna (57 kap. 16 a § IL).` })
+    }
+    if (partYear && ownerInputs.payroll_base_override !== null) {
+      warnings.push({ code: 'K10_PAYROLL_SPREAD', message_sv: `Löneunderlaget du angett gäller hela ${year - 1}: för aktier du ägde en del av året räknas det jämnt fördelat per dag.` })
+    }
     if (spouseId && !spouse) {
       warnings.push({ code: 'K10_SPOUSE_NOT_HOLDER', message_sv: `${spousePerson?.name || 'Maken eller makan'} ägde inga aktier i bolaget vid årets ingång, så det lönebaserade utrymmet räknas för dig ensam.` })
     }
@@ -252,6 +271,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           total_shares_at_start: totalShares,
           other_holdings_pct: otherHoldings(ownerInputs),
           payroll_base: payrollFigure(ownerInputs),
+          payroll_by_holding: person.periods,
           spouse,
           own_pay:
             ownerInputs.own_pay_override !== null

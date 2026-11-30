@@ -131,6 +131,17 @@ describe('computeK10', () => {
     expect(bo.wage_space).toBe(250_000)
   })
 
+  it('a share held part of the year before counts only the pay paid while it was held (57:16 a)', () => {
+    // Audit case D: all shares bought 2025-07-01, 1 200 000 paid evenly: 600 000 counts, under 8 IBB.
+    const bought = computeK10(input({ payroll: 1_200_000, ownPay: 600_000, payroll_by_holding: [{ shares: 1_000, from: '2025-07-01', payroll: 600_000 }] }))
+    expect(line(bought, 'payroll_owner_share')).toBe(600_000)
+    expect(bought.wage_space).toBe(0)
+    expect(bought.lines.find((l) => l.key === 'payroll_owner_share')!.detail_sv).toContain('16 a')
+    // Held all year: the full löneunderlag, 50 % x (1 200 000 - 644 800) = 277 600.
+    const allYear = computeK10(input({ payroll: 1_200_000, ownPay: 600_000, payroll_by_holding: [{ shares: 1_000, from: '2025-01-01', payroll: 1_200_000 }] }))
+    expect(allYear.wage_space).toBe(277_600)
+  })
+
   it('a spouse without shares at the start of the year changes nothing', () => {
     const r = computeK10(input({ shares_at_start: 500, payroll: 1_500_000, ownPay: 700_000, spouse: { name: 'Bo', shares_at_start: 0, payroll_share: 0 } }))
     expect(r.wage_space).toBe(52_600)

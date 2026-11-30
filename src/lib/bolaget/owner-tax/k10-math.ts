@@ -11,7 +11,9 @@
  *                            holdings once their shares would exceed it
  *                            (57:11 a)
  *   lönebaserat utrymme    = 50 % x (owner's share x löneunderlag - 8 IBB),
- *                            at least 0, at most 50 x own cash pay; for two
+ *                            at least 0, at most 50 x own cash pay; a share
+ *                            owned only part of the year before counts only
+ *                            the pay paid from then (57:16 a); for two
  *                            delägare who are makar at the start of the
  *                            year, computed on their shares together and
  *                            split equally per share (57:16 andra stycket)
@@ -47,6 +49,27 @@ export interface K10Figure {
   detail_sv: string
 }
 
+/**
+ * The owner's shares at the start of the inkomstår by the day in the year
+ * before they were held from, with the löneunderlag paid from that day
+ * (IL 57:16 a). 1 January: held all year.
+ */
+export interface K10HoldingPayroll {
+  shares: number
+  from: string
+  payroll: number
+}
+
+/**
+ * The owner's share of the löneunderlag: each share takes the pay paid while
+ * it was held, divided over every share of the company (57:16, 16 a).
+ */
+export function payrollShareOf(args: { shares: number; total_shares: number; payroll_base: number; periods?: readonly K10HoldingPayroll[] | null }): number {
+  if (args.total_shares <= 0 || args.shares <= 0) return 0
+  if (!args.periods || args.periods.length === 0) return roundOre((Math.max(0, args.payroll_base) * args.shares) / args.total_shares)
+  return roundOre(args.periods.reduce((n, g) => n + Math.max(0, g.shares) * Math.max(0, g.payroll), 0) / args.total_shares)
+}
+
 /** The other delägare the owner was married to at the start of the inkomstår (IL 57:16 andra stycket). */
 export interface K10Spouse {
   name: string
@@ -70,6 +93,8 @@ export interface K10Input {
   other_holdings_pct: number | null | 'unanswered'
   /** Löneunderlag: cash pay in the year before the inkomstår. */
   payroll_base: K10Figure
+  /** The owner's shares by the day they were held from in the year before; absent: held all year. */
+  payroll_by_holding?: readonly K10HoldingPayroll[] | null
   /** The owner's and närståendes own cash pay in the year before (the 50 times cap). */
   own_pay: K10Figure
   /** Makar at the start of the year: the lönebaserat utrymme is computed for both their shares together. */
@@ -163,7 +188,15 @@ export function computeK10(input: K10Input): K10Result {
           : 'Grundbeloppet fördelat efter antal aktier; innehaven i alla bolag ryms i ett grundbelopp'
 
   const payrollBase = roundOre(Math.max(0, input.payroll_base.amount))
-  const payrollOwnerShare = roundOre(payrollBase * share)
+  const yearStart = `${prior}-01-01`
+  const periods = input.payroll_by_holding?.filter((g) => g.shares > 0) ?? []
+  const partYear = periods.some((g) => g.from > yearStart)
+  const payrollOwnerShare = payrollShareOf({ shares: input.shares_at_start, total_shares: input.total_shares_at_start, payroll_base: payrollBase, periods: partYear ? periods : null })
+  const ownerShareDetail = partYear
+    ? `Bara lön under ägartiden räknas (57 kap. 16 a § IL): ${periods
+        .map((g) => (g.from <= yearStart ? `${kr(g.shares)} aktier hela ${prior}` : `${kr(g.shares)} aktier från ${g.from} (lön ${kr(g.payroll)} kr)`))
+        .join(', ')}, av ${kr(input.total_shares_at_start)} aktier`
+    : `Löneunderlaget x ägarandelen ${kr(sharePct)} %`
   const deduction = PAYROLL_DEDUCTION_IBB * p.ibb_prior_year
   // Makar: 50 % of their shares of the löneunderlag together above one 8 IBB
   // deduction, split equally over both their shares (57:16 andra stycket).
@@ -207,7 +240,7 @@ export function computeK10(input: K10Input): K10Result {
     line('basic_amount_company', 'Grundbelopp för bolaget', basicCompany, 'rule', `4 inkomstbasbelopp ${prior} (4 x ${kr(p.ibb_prior_year)} kr)`),
     line('basic_amount', 'Grundbelopp för dina aktier', basic, other === 'unanswered' ? 'owner' : 'computed', basicDetail),
     line('payroll_base', `Löneunderlag (kontant lön ${prior})`, payrollBase, input.payroll_base.source, input.payroll_base.detail_sv),
-    line('payroll_owner_share', 'Din andel av löneunderlaget', payrollOwnerShare, 'computed', `Löneunderlaget x ägarandelen ${kr(sharePct)} %`),
+    line('payroll_owner_share', 'Din andel av löneunderlaget', payrollOwnerShare, 'computed', ownerShareDetail),
     ...(spouse
       ? [
           line(
