@@ -57,6 +57,13 @@ describe('classifyExtractionError', () => {
     expect(classifyExtractionError(new Error('throttled'))).toBe('provider_unavailable')
   })
 
+  it('reads a Bedrock stream event by its camelCase name, as the SDK passes on one it does not model', () => {
+    const event = Object.assign(new Error('{"message":"x"}'), { name: 'modelTimeoutException' })
+    expect(classifyExtractionError(new Error(event.message, { cause: event }))).toBe('provider_unavailable')
+    const refused = Object.assign(new Error('{"message":"x"}'), { name: 'validationException' })
+    expect(classifyExtractionError(new Error(refused.message, { cause: refused }))).toBe('error')
+  })
+
   it('reads the OpenAI-compatible backend the same way (AI SDK statusCode, RetryError)', () => {
     const callError = Object.assign(new Error('Service Unavailable'), { name: 'AI_APICallError', statusCode: 503 })
     expect(classifyExtractionError(callError)).toBe('provider_unavailable')

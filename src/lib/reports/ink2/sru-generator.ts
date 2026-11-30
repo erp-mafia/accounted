@@ -117,6 +117,8 @@ function generateBlanketterSru(declaration: INK2Declaration, now: Date, orgNumbe
     '7666',
     '7765',
     '7763',
+    '7671',
+    '7672',
     '7670',
     '7770',
   ]

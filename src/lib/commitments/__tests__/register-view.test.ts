@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { columnsWithValues, groupUpcomingPayments } from '../register-view'
+import { agreementAmount, columnsWithValues, groupUpcomingPayments } from '../register-view'
 import type { ObligationView } from '../types'
 
 const payment = (over: Partial<ObligationView>): ObligationView => ({
@@ -25,7 +25,7 @@ describe('groupUpcomingPayments', () => {
       payment({ obligation_id: 'o2', due_on: '2026-12-31' }),
     ])
     expect(lines).toEqual([
-      { agreement_id: 'loan', title: 'Lån', due_on: '2026-11-30', amount: 10417, currency: 'SEK', direction: 'out', missed: false, more: 2 },
+      { agreement_id: 'loan', title: 'Lån', due_on: '2026-11-30', amount: 10417, currency: 'SEK', direction: 'out', missed: false, estimate: false, kinds: ['loan'], more: 2 },
     ])
   })
 
@@ -49,8 +49,37 @@ describe('groupUpcomingPayments', () => {
     expect(line).toMatchObject({ due_on: '2026-10-15', missed: true, more: 1 })
   })
 
+  it('adds the payments due the same day into one amount, and counts the days that follow', () => {
+    const [line] = groupUpcomingPayments([
+      payment({ obligation_id: 'i1', kind: 'interest', due_on: '2026-11-30', amount: 1250.5, amount_is_estimate: true }),
+      payment({ obligation_id: 'a1', kind: 'amortisation', due_on: '2026-11-30', amount: 10_000 }),
+      payment({ obligation_id: 'i2', kind: 'interest', due_on: '2026-12-31', amount: 1200, amount_is_estimate: true }),
+      payment({ obligation_id: 'a2', kind: 'amortisation', due_on: '2026-12-31', amount: 10_000 }),
+    ])
+    expect(line).toMatchObject({ due_on: '2026-11-30', amount: 11_250.5, estimate: true, kinds: ['amortisation', 'interest'], more: 1 })
+  })
+
   it('is empty without payments', () => {
     expect(groupUpcomingPayments([])).toEqual([])
+  })
+})
+
+describe('agreementAmount', () => {
+  const base = { kind: 'rental', amount: 12_500, currency: 'SEK', period: 'monthly' as const, principal: null, direction: 'out' as const, amount_is_estimate: false }
+
+  it('reads a periodic payment with its direction and whether it is an estimate', () => {
+    expect(agreementAmount(base)).toEqual({ shape: 'payment', amount: 12_500, currency: 'SEK', period: 'monthly', direction: 'out', estimate: false })
+    expect(agreementAmount({ ...base, kind: 'customer', direction: 'in' })).toMatchObject({ shape: 'payment', direction: 'in' })
+    expect(agreementAmount({ ...base, kind: 'loan', principal: 500_000, amount: 10_417, amount_is_estimate: true })).toMatchObject({ shape: 'payment', amount: 10_417, estimate: true })
+  })
+
+  it('reads a loan repaid at maturity as its principal, not as a payment', () => {
+    expect(agreementAmount({ ...base, kind: 'loan', period: 'one_time', amount: 500_000, principal: 500_000 })).toEqual({ shape: 'principal', amount: 500_000, currency: 'SEK' })
+    expect(agreementAmount({ ...base, kind: 'loan', period: null, amount: null, principal: 500_000 })).toEqual({ shape: 'principal', amount: 500_000, currency: 'SEK' })
+  })
+
+  it('has nothing to show without an amount', () => {
+    expect(agreementAmount({ ...base, amount: null })).toEqual({ shape: 'none' })
   })
 })
 
