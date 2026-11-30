@@ -5078,6 +5078,12 @@ export interface WebshopOrder {
    * and nothing is booked. False when the mark says it was booked outside.
    */
   manually_voided: boolean
+  /**
+   * When a person hid the open row (Dölj): it leaves the to-book set without
+   * being booked or marked, and Visa igen clears it. Null while shown.
+   */
+  hidden_at: string | null
+  hidden_by: string | null
   created_at: string
   updated_at: string
 }

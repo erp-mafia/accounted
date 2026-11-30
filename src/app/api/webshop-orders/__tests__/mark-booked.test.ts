@@ -44,6 +44,7 @@ function makeOrderRow(overrides: Record<string, unknown> = {}) {
     invoice_id: null,
     manually_booked_at: null,
     manually_voided: false,
+    hidden_at: null,
     legacy_transaction_id: null,
     ...overrides,
   }
@@ -431,6 +432,19 @@ describe('POST /api/webshop-orders/[id]/mark-booked with voided: true', () => {
     )
     expect(linked.status).toBe(409)
     expect(linked.body.error.code).toBe('WEBSHOP_ORDER_VOIDED')
+    expect(findCall('webshop_orders', 'update')).toBeUndefined()
+  })
+
+  it('refuses marking or voiding an order a person hid (Dölj)', async () => {
+    enqueue({ data: makeOrderRow({ hidden_at: '2026-11-29T10:00:00Z' }) })
+    const marked = await parseJsonResponse<{ error: { code: string } }>(await postMark())
+    expect(marked.status).toBe(409)
+    expect(marked.body.error.code).toBe('WEBSHOP_ORDER_HIDDEN')
+
+    enqueue({ data: cancelledRow({ hidden_at: '2026-11-29T10:00:00Z' }) })
+    const voided = await parseJsonResponse<{ error: { code: string } }>(await postMark({ voided: true }))
+    expect(voided.status).toBe(409)
+    expect(voided.body.error.code).toBe('WEBSHOP_ORDER_HIDDEN')
     expect(findCall('webshop_orders', 'update')).toBeUndefined()
   })
 })

@@ -729,6 +729,7 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'POST /api/pos-sales/days/:id/book',
     'POST /api/pos-sales/fetch',
     'POST /api/webshop-orders/:id/book',
+    'PUT /api/webshop-orders/:id/hidden',
     'DELETE /api/webshop-orders/:id/mark-booked',
     'POST /api/webshop-orders/:id/mark-booked',
     'POST /api/webshop-orders/:id/underlag',
