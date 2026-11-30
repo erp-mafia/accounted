@@ -24,7 +24,13 @@ vi.mock('@/lib/bokslut/tax-provision/tax-adjustment-service', () => ({
   MEMBERSHIP_FEE_ACCOUNT: '3901',
 }))
 
+vi.mock('../prior-year-deficit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../prior-year-deficit')>()
+  return { ...actual, priorYearDeficit: vi.fn(actual.priorYearDeficit) }
+})
+
 import { generateINK2Declaration } from '../ink2-engine'
+import { priorYearDeficit } from '../prior-year-deficit'
 import { generateSRUSubmission } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -493,6 +499,22 @@ describe('generateINK2Declaration: prior-year deficit (INK2S 4.14 a)', () => {
     expect(sru).toContain('#UPPGIFT 7763 100000')
     expect(sru).toContain('#UPPGIFT 7670 406000')
     expect(validateInk2BlanketterSru(sru).isValid).toBe(true)
+  })
+
+  it('reminds of last year\'s underskott when 4.14 a is empty, also with the register on but no row for the year', async () => {
+    const hint = { fiscalPeriodName: 'Räkenskapsår 2024', deficit: 84_000 }
+    for (const lossRegister of [undefined, { row: null, overridden: false }]) {
+      vi.mocked(priorYearDeficit).mockResolvedValueOnce(hint)
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+        nonDeductibleExpenses: 4_000,
+        nonTaxableIncome: 0,
+        deficitCarryforward: 0,
+        ...(lossRegister ? { lossRegister } : {}),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any)
+      const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+      expect(result.warnings.some((w) => w.includes('underskott på 84000 kr'))).toBe(true)
+    }
   })
 
   it('files a company without register rows exactly as before (byte-identical SRU)', async () => {

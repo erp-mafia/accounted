@@ -607,9 +607,11 @@ export async function generateINK2Declaration(
     )
   }
 
-  // 4.14 a empty and no underskottsregister: say when last year's own
-  // declaration in the app ended in an underskott (never entered for them).
-  if (deficitCarryforward === 0 && !taxAdjustments.lossRegister && options.priorYearCheck !== false) {
+  // 4.14 a empty and no underskottsregister row for the year: say when last
+  // year's own declaration in the app ended in an underskott (never entered
+  // for them). With the register switched on, a year it has no row for is
+  // the same empty 4.14 a.
+  if (deficitCarryforward === 0 && !taxAdjustments.lossRegister?.row && options.priorYearCheck !== false) {
     const hint = await priorYearDeficit(supabase, companyId, period as FiscalPeriod, (id) =>
       generateINK2Declaration(supabase, companyId, id, { priorYearCheck: false }),
     )
