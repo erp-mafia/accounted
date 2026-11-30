@@ -2956,6 +2956,8 @@ export const WebshopOrdersListQuerySchema = z.object({
   row_type: z.enum(['order', 'refund']).optional(),
   paid: z.enum(['paid', 'unpaid']).optional(),
   booked: z.enum(['booked', 'unbooked']).optional(),
+  /** only: the hidden rows (the Dolda tab); without it, hidden rows are left out. */
+  hidden: z.enum(['only']).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 })
@@ -3074,6 +3076,11 @@ export const MarkWebshopOrderBookedSchema = z
     message: 'A voided order links no journal entry',
     path: ['journal_entry_id'],
   })
+
+/** Hide an open webshop order row from the Orders page (Dölj), or show it again. */
+export const SetWebshopOrderHiddenSchema = z.object({
+  hidden: z.boolean(),
+})
 
 /** {"<payment_method>": {mode:'book', account:'1930'} | {mode:'invoice'}} */
 /**

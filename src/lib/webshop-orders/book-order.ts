@@ -46,6 +46,7 @@ export interface OrderBookableFailure {
     | 'WEBSHOP_ORDER_ALREADY_INVOICED'
     | 'WEBSHOP_ORDER_MANUALLY_BOOKED'
     | 'WEBSHOP_ORDER_VOIDED'
+    | 'WEBSHOP_ORDER_HIDDEN'
     | 'WEBSHOP_ORDER_REFUND_PARENT_INVOICED'
     | 'WEBSHOP_ORDER_REFUND_PARENT_VOIDED'
     | 'WEBSHOP_ORDER_NOT_PAID'
@@ -98,6 +99,11 @@ export async function assertOrderBookable(
       code: order.manually_voided ? 'WEBSHOP_ORDER_VOIDED' : 'WEBSHOP_ORDER_MANUALLY_BOOKED',
       details: { manually_booked_at: order.manually_booked_at },
     }
+  }
+  // Hidden on the Orders page (Dölj): a person said the row is never
+  // booked. Visa igen undoes it.
+  if (order.hidden_at) {
+    return { code: 'WEBSHOP_ORDER_HIDDEN', details: { hidden_at: order.hidden_at } }
   }
   // Refunds of an invoiced order belong in the credit-note flow. A refund of
   // a voided order would book a return of a sale that was never booked: the
@@ -409,11 +415,11 @@ export async function bookOrderThroughEngine(
     }
   }
 
-  // The claim guards BOTH links plus the manual mark: a concurrent
-  // create-invoice or mark-booked between our read and this update must
-  // lose too (mutual exclusivity, not just no-double-booking). A released
-  // order is claimed from the verifikat it names: a concurrent booking that
-  // moved the pointer first wins.
+  // The claim guards BOTH links plus the manual mark and the hide: a
+  // concurrent create-invoice, mark-booked or Dölj between our read and this
+  // update must lose too (mutual exclusivity, not just no-double-booking). A
+  // released order is claimed from the verifikat it names: a concurrent
+  // booking that moved the pointer first wins.
   const claim = supabase
     .from('webshop_orders')
     .update({ journal_entry_id: draft.id })
@@ -425,6 +431,7 @@ export async function bookOrderThroughEngine(
   )
     .is('invoice_id', null)
     .is('manually_booked_at', null)
+    .is('hidden_at', null)
     .select('id')
   if (claimError || !claimed || claimed.length === 0) {
     await cancelDraft()

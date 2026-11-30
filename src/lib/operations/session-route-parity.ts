@@ -751,6 +751,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/webshop-orders/:id/create-invoice': gap('P3'),
   'POST /api/webshop-orders/:id/mark-booked': gap('P3'),
   'DELETE /api/webshop-orders/:id/mark-booked': gap('P3'),
+  'PUT /api/webshop-orders/:id/hidden': gap('P3', 'hide an open order from the Orders page (Dölj) or show it again'),
   'POST /api/webshop-orders/:id/underlag': gap('P3', 'retry the orderunderlag PDF on a booked order'),
   'POST /api/webshop-orders/bulk-book': gap('P3'),
   'POST /api/webshop-orders/kustom-settlement': gap('P3', 'read a Kustom settlement report (CSV) onto the Orders page'),
@@ -1216,5 +1217,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * gnubok_*_byra_task tools and /api/v1/companies/:companyId/byra-tasks.
  * 161 -> 162 (2026-11-30): a new due date on a sent, unpaid customer invoice
  * (POST /api/invoices/:id/due-date), dashboard first.
+ * 162 -> 163 (2026-11-30): hiding an open webshop order from the Orders page
+ * and showing it again (PUT /api/webshop-orders/:id/hidden), dashboard
+ * first; the v1 and MCP list report the row as booking_status hidden.
  */
-export const GAP_CEILING = 162
+export const GAP_CEILING = 163

@@ -11946,6 +11946,21 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Ordern ändrades medan den makulerades och makulerades inte. Ladda om sidan.',
     message_en: 'The order changed while it was being voided and was not voided. Reload the page.',
   },
+  WEBSHOP_ORDER_HIDDEN: {
+    httpStatus: 409,
+    message_sv: 'Ordern är dold. Visa den igen under Dolda först.',
+    message_en: 'The order is hidden. Show it again under Hidden first.',
+  },
+  WEBSHOP_ORDER_NOT_HIDEABLE: {
+    httpStatus: 409,
+    message_sv: 'Ordern är bokförd, fakturerad eller markerad och kan inte döljas.',
+    message_en: 'The order is booked, invoiced or marked, so it cannot be hidden.',
+  },
+  WEBSHOP_ORDER_HIDE_RACED: {
+    httpStatus: 409,
+    message_sv: 'Ordern ändrades medan den doldes och doldes inte. Ladda om sidan.',
+    message_en: 'The order changed while it was being hidden and was not hidden. Reload the page.',
+  },
   WEBSHOP_ORDER_CANCELLED_WITH_REFUND: {
     httpStatus: 409,
     message_sv:
