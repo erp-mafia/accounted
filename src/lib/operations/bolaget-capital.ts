@@ -346,10 +346,14 @@ export const dividendsPay = defineOperation({
   docs: {
     summary: 'Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.',
     description:
-      'Posts the payout through the engine on paid_on (the betalningsdag when omitted), or, with journal_entry_id, links a posted verifikat that debits 2898 instead of booking a second one. The KU31 deadline for the year is raised. Dry-runnable.',
+      'With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while an unlinked verifikat already debits 2898 with the dividend\'s amount, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.',
     useWhen: 'The dividend left the bank.',
     doNotUseFor: 'A dividend not yet booked (POST /dividends/{id}/book first).',
-    pitfalls: ['DIVIDEND_PAYOUT_ENTRY_INVALID: the linked verifikat is not posted or does not debit 2898.'],
+    pitfalls: [
+      'DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id.',
+      'DIVIDEND_PAYOUT_ENTRY_INVALID: the linked verifikat is not posted or does not debit 2898.',
+      'DIVIDEND_ENTRY_TAKEN: another dividend already names that verifikat.',
+    ],
     example: { request: { dividend_id: '4d1e…', paid_on: '2026-05-15' }, response: { data: { dividend_id: '4d1e…', status: 'paid', payout_entry_id: '8c3d…', paid_on: '2026-05-15', linked: false }, meta: META } },
   },
   input: DividendPayBody.extend({ dividend_id: UUID }).strict(),
@@ -360,12 +364,12 @@ export const dividendsPay = defineOperation({
     paid_on: z.string(),
     linked: z.boolean(),
   }),
-  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_PAYOUT_ENTRY_INVALID', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
+  errorCodes: [...GATE_CODES, 'DIVIDEND_NOT_FOUND', 'DIVIDEND_STATUS_INVALID', 'DIVIDEND_PAYOUT_ENTRY_INVALID', 'DIVIDEND_PAYOUT_ALREADY_BOOKED', 'DIVIDEND_ENTRY_TAKEN', 'BOLAGET_DATES_INVALID', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/dividends/:id/pay', pathParams: { id: 'dividend_id' } },
   mcp: {
     name: 'gnubok_pay_dividend',
     title: 'Pay Dividend',
-    description: 'Stage the payout of a booked dividend: D 2898 / K bank on the payment day, or link the payout verifikat already booked from the bank.',
+    description: 'Stage the payout of a booked dividend: link the payout verifikat already booked from the bank (journal_entry_id), or book D 2898 / K bank on the payment day when none is.',
     visibility: 'search',
     keywords: ['utbetald utdelning', 'betala utdelning', 'utdelning utbetalning', '2898 1930'],
     stage: {

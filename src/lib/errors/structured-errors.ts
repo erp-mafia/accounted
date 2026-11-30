@@ -13802,6 +13802,17 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikatet är inte bokfört eller debiterar inte 2898 Outtagen vinstutdelning.',
     message_en: 'The voucher is not posted or does not debit 2898.',
   },
+  DIVIDEND_PAYOUT_ALREADY_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Utbetalningen av utdelningen finns redan bokförd från banken. Koppla det verifikatet i stället för att bokföra en ny utbetalning.',
+    message_en: 'The dividend payout is already booked from the bank. Link that voucher instead of booking a new payout.',
+    thrown_message_sv: true,
+  },
+  DIVIDEND_ENTRY_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet hör redan till en annan utdelning. Ett verifikat kan bara vara en utdelnings beslut eller utbetalning.',
+    message_en: 'The voucher already belongs to another dividend. A voucher can be the decision or the payout of one dividend only.',
+  },
   DIVIDEND_RECIPIENTS_MISMATCH: {
     httpStatus: 409,
     message_sv: 'Mottagarnas belopp stämmer inte med utbetalningen på 2898.',

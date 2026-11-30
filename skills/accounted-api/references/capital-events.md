@@ -428,13 +428,15 @@ Example response `200`:
 **Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Posts the payout through the engine on paid_on (the betalningsdag when omitted), or, with journal_entry_id, links a posted verifikat that debits 2898 instead of booking a second one. The KU31 deadline for the year is raised. Dry-runnable.
+With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while an unlinked verifikat already debits 2898 with the dividend's amount, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.
 
 **Use when:** The dividend left the bank.
 **Do not use for:** A dividend not yet booked (POST /dividends/{id}/book first).
 
 **Pitfalls:**
+- DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id.
 - DIVIDEND_PAYOUT_ENTRY_INVALID: the linked verifikat is not posted or does not debit 2898.
+- DIVIDEND_ENTRY_TAKEN: another dividend already names that verifikat.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -445,7 +447,12 @@ Posts the payout through the engine on paid_on (the betalningsdag when omitted),
 
 Request body:
 ```ts
-{ paid_on?: string | null, bank_account?: string | null, journal_entry_id?: string | null }
+{
+  paid_on?: string | null,
+  bank_account?: string | null,
+  journal_entry_id?: string | null,
+  book_new?: boolean | null
+}
 ```
 
 Example request:

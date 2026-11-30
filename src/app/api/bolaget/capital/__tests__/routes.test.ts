@@ -17,6 +17,8 @@ vi.mock('@/lib/bolaget/capital/dividends', () => ({
   cancelDividend: vi.fn(),
   listLedgerDividendPayouts: vi.fn(),
   recordLedgerDividend: vi.fn(),
+  loadDividend: vi.fn(),
+  dividendPayoutCandidates: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Status: vi.fn(), saveKu31Settings: vi.fn(), generateKu31File: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ createShareholderContribution: vi.fn() }))
@@ -25,7 +27,7 @@ vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: v
 import { requireAuth } from '@/lib/auth/require-auth'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
-import { bookDividend, createDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, createDividend, dividendPayoutCandidates, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
 import { generateKu31File, loadKu31Status, saveKu31Settings } from '@/lib/bolaget/capital/ku31'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
@@ -34,6 +36,7 @@ import { POST as postDividend } from '../dividends/route'
 import { POST as postBook } from '../dividends/[id]/book/route'
 import { POST as postPay } from '../dividends/[id]/pay/route'
 import { POST as postLedger } from '../dividends/ledger/route'
+import { GET as getPayouts } from '../dividends/[id]/payouts/route'
 import { GET as getKu31, PUT as putKu31 } from '../ku31/[year]/route'
 import { GET as getKu31File } from '../ku31/[year]/file/route'
 import { POST as postContribution } from '../contributions/route'
@@ -153,6 +156,34 @@ describe('POST /api/bolaget/capital/dividends/{id}/book and /pay', () => {
     vi.mocked(payDividend).mockResolvedValueOnce({ ok: true, data: { dividend_id: DIVIDEND, status: 'paid', payout_entry_id: ENTRY, paid_on: '2026-05-15', linked: true } })
     expect((await postPay(req(`/api/bolaget/capital/dividends/${DIVIDEND}/pay`, { journal_entry_id: ENTRY }), idParams(DIVIDEND))).status).toBe(200)
     expect(vi.mocked(payDividend).mock.calls[0]![1]).toEqual({ journal_entry_id: ENTRY, dividend_id: DIVIDEND })
+  })
+})
+
+describe('GET /api/bolaget/capital/dividends/{id}/payouts', () => {
+  const url = `/api/bolaget/capital/dividends/${DIVIDEND}/payouts`
+  const payout = { journal_entry_id: ENTRY, voucher: 'B12', entry_date: '2026-05-15', description: 'Utbetald utdelning', amount: 100000 }
+
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await getPayouts(req(url, undefined, 'GET'), idParams(DIVIDEND))).status).toBe(401)
+    expect(dividendPayoutCandidates).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a malformed id and a dividend not found', async () => {
+    expect((await getPayouts(req('/api/bolaget/capital/dividends/nope/payouts', undefined, 'GET'), idParams('nope'))).status).toBe(404)
+    vi.mocked(loadDividend).mockResolvedValueOnce(null)
+    expect((await getPayouts(req(url, undefined, 'GET'), idParams(DIVIDEND))).status).toBe(404)
+  })
+
+  it('answers the payout verifikat already in the ledger for a booked dividend, none for another status', async () => {
+    vi.mocked(loadDividend).mockResolvedValueOnce({ id: DIVIDEND, status: 'booked', decided_on: '2026-05-01', total_amount: 100000 } as never)
+    vi.mocked(dividendPayoutCandidates).mockResolvedValueOnce([payout])
+    const res = await getPayouts(req(url, undefined, 'GET'), idParams(DIVIDEND))
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.payouts).toEqual([payout])
+    vi.mocked(loadDividend).mockResolvedValueOnce({ id: DIVIDEND, status: 'paid', decided_on: '2026-05-01', total_amount: 100000 } as never)
+    expect((await (await getPayouts(req(url, undefined, 'GET'), idParams(DIVIDEND))).json()).data.payouts).toEqual([])
+    expect(dividendPayoutCandidates).toHaveBeenCalledTimes(1)
   })
 })
 

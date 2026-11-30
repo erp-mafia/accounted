@@ -34,7 +34,7 @@ const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend } = await import('../dividends')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, listLedgerDividendPayouts } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -108,6 +108,12 @@ function decidedRow(over: Record<string, unknown> = {}) {
     created_at: '2026-05-01T10:00:00Z',
     ...over,
   }
+}
+
+/** The dividends table: `row` for a load, `others` for the reads of the verifikat dividends already name, the claim for an update. */
+function dividendsTable(row: unknown, others: unknown[] = [], claim: unknown = [{ id: DIVIDEND }]) {
+  return (chain: Array<{ method: string }>) =>
+    chain.some((c) => c.method === 'update') ? { data: claim } : chain.some((c) => c.method === 'or') ? { data: others } : { data: row }
 }
 
 let mock: ReturnType<typeof createTableMockSupabase>
@@ -282,10 +288,10 @@ describe('bookDividend', () => {
 })
 
 describe('payDividend', () => {
+  const booked = () => decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098' })
   beforeEach(() => {
-    mock.setTable('dividends', (chain) =>
-      chain.some((c) => c.method === 'update') ? { data: [{ id: DIVIDEND }] } : { data: decidedRow({ status: 'booked', decision_entry_id: 'je-0', source_account: '2098' }) },
-    )
+    mock.setTable('dividends', dividendsTable(booked()))
+    vi.mocked(fetchEntryLines).mockResolvedValue([] as never)
   })
 
   it('posts D 2898 / K bank on the betalningsdag and marks it paid', async () => {
@@ -322,6 +328,62 @@ describe('payDividend', () => {
   it('refuses a payout dated ahead', async () => {
     expect(await payDividend(ctx, { dividend_id: DIVIDEND, paid_on: '2026-12-01' }, { dryRun: true })).toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
   })
+
+  describe('a payout the bank feed already booked ("Utbetald utdelning", D 2898 / K bank)', () => {
+    const bankPayout = { journal_entry_id: 'je-bank', account_number: '2898', debit_amount: '100000.00', journal_entries: { id: 'je-bank', voucher_series: 'B', voucher_number: 12, entry_date: '2026-05-15', description: 'Utbetald utdelning' } }
+
+    it('refuses to book a second payout and names the verifikat to link', async () => {
+      vi.mocked(fetchEntryLines).mockResolvedValue([bankPayout] as never)
+      const outcome = await payDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
+      expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_PAYOUT_ALREADY_BOOKED', details: { candidates: [{ journal_entry_id: 'je-bank', amount: 100_000, entry_date: '2026-05-15' }] } })
+      expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+      expect(mock.payloads('dividends', 'update')).toEqual([])
+    })
+
+    it('books a new payout only when the person chooses to', async () => {
+      vi.mocked(fetchEntryLines).mockResolvedValue([bankPayout] as never)
+      const outcome = await payDividend(ctx, { dividend_id: DIVIDEND, book_new: true }, { dryRun: false })
+      expect(outcome).toMatchObject({ ok: true, data: { linked: false } })
+      expect(postingPort.postJournalEntry).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not offer a payout another dividend already names, nor one of another amount', async () => {
+      vi.mocked(fetchEntryLines).mockResolvedValue([bankPayout, { ...bankPayout, journal_entry_id: 'je-other', debit_amount: '40000.00' }] as never)
+      mock.setTable('dividends', dividendsTable(booked(), [{ id: 'd-other', status: 'paid', decision_entry_id: 'je-d', payout_entry_id: 'je-bank' }]))
+      const outcome = await payDividend(ctx, { dividend_id: DIVIDEND }, { dryRun: false })
+      expect(outcome).toMatchObject({ ok: true, data: { linked: false } })
+    })
+
+    it('refuses to link a payout verifikat another dividend already names (KU31 would count it twice)', async () => {
+      vi.mocked(fetchEntryLines).mockResolvedValue([bankPayout] as never)
+      mock.setTable('dividends', dividendsTable(booked(), [{ id: 'd-other', status: 'paid' }]))
+      expect(await payDividend(ctx, { dividend_id: DIVIDEND, journal_entry_id: 'je-bank' }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
+      expect(mock.payloads('dividends', 'update')).toEqual([])
+    })
+
+    it('links it when a cancelled dividend named it, and answers the unique index as taken', async () => {
+      vi.mocked(fetchEntryLines).mockResolvedValue([bankPayout] as never)
+      mock.setTable('dividends', dividendsTable(booked(), [{ id: 'd-old', status: 'cancelled' }]))
+      expect(await payDividend(ctx, { dividend_id: DIVIDEND, journal_entry_id: 'je-bank' }, { dryRun: false })).toMatchObject({ ok: true, data: { linked: true } })
+      mock.setTable('dividends', (chain) =>
+        chain.some((c) => c.method === 'update') ? { data: null, error: { code: '23505', message: 'duplicate key' } } : chain.some((c) => c.method === 'or') ? { data: [] } : { data: booked() },
+      )
+      expect(await payDividend(ctx, { dividend_id: DIVIDEND, journal_entry_id: 'je-bank' }, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
+    })
+  })
+})
+
+describe('listLedgerDividendPayouts', () => {
+  it('lists the 2898 payouts of the year that no dividend names, as decision or payout', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue([
+      { journal_entry_id: 'je-free', account_number: '2898', debit_amount: '50000.00', journal_entries: { id: 'je-free', voucher_series: 'A', voucher_number: 3, entry_date: '2026-04-30', description: 'Utdelning' } },
+      { journal_entry_id: 'je-linked', account_number: '2898', debit_amount: '70000.00', journal_entries: { id: 'je-linked', voucher_series: 'A', voucher_number: 4, entry_date: '2026-05-30', description: 'Utdelning' } },
+      { journal_entry_id: 'je-decision', account_number: '2898', debit_amount: '0', journal_entries: { id: 'je-decision', voucher_series: 'A', voucher_number: 2, entry_date: '2026-04-20', description: 'Beslut' } },
+    ] as never)
+    mock.setTable('dividends', { data: [{ id: 'd1', status: 'paid', decision_entry_id: 'je-d1', payout_entry_id: 'je-linked' }] })
+    const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
+    expect(payouts.map((p) => [p.journal_entry_id, p.amount])).toEqual([['je-free', 50_000]])
+  })
 })
 
 describe('cancelDividend', () => {
@@ -345,14 +407,18 @@ describe('recordLedgerDividend (who received)', () => {
     ],
   }
 
+  beforeEach(() => {
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [] } : { data: { id: DIVIDEND } }))
+  })
+
   it('records recipients against the 2898 payout already booked, and books nothing', async () => {
     vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 50_000, journal_entries: {} }] as never)
     const { ensureRegisterParty } = await import('@/lib/bolaget/people')
     vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
     const outcome = await recordLedgerDividend(ctx, input, { dryRun: false })
     expect(outcome).toMatchObject({ ok: true, data: { status: 'paid', total_amount: 50_000, payment_date: '2026-04-30' } })
-    expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({ origin: 'ledger', total_amount: 50_000, payment_date: '2026-04-30' })
-    expect(mock.payloads('dividends', 'update')[0]).toEqual({ status: 'paid', paid_on: '2026-04-30', payout_entry_id: 'je-2898' })
+    expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({ origin: 'ledger', total_amount: 50_000, payment_date: '2026-04-30', payout_entry_id: 'je-2898' })
+    expect(mock.payloads('dividends', 'update')[0]).toEqual({ status: 'paid', paid_on: '2026-04-30' })
     expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
     expect(syncKu31Deadline).toHaveBeenCalledWith(ctx, 2026)
   })
@@ -360,5 +426,23 @@ describe('recordLedgerDividend (who received)', () => {
   it('refuses recipients that do not add up to the payout', async () => {
     vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 60_000, journal_entries: {} }] as never)
     expect(await recordLedgerDividend(ctx, input, { dryRun: true })).toMatchObject({ ok: false, code: 'DIVIDEND_RECIPIENTS_MISMATCH' })
+  })
+
+  it('refuses the same payout verifikat recorded a second time', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 50_000, journal_entries: {} }] as never)
+    mock.setTable('dividends', (chain) => (chain.some((c) => c.method === 'or') ? { data: [{ id: 'd-first', status: 'paid' }] } : { data: { id: DIVIDEND } }))
+    expect(await recordLedgerDividend(ctx, input, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
+  })
+
+  it('answers a payout taken between the check and the insert (the unique index) as taken', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue([{ journal_entry_id: 'je-2898', account_number: '2898', debit_amount: 50_000, journal_entries: {} }] as never)
+    const { ensureRegisterParty } = await import('@/lib/bolaget/people')
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => (ref.party_id ?? BO) as string)
+    mock.setTable('dividends', (chain) =>
+      chain.some((c) => c.method === 'or') ? { data: [] } : chain.some((c) => c.method === 'insert') ? { data: null, error: { code: '23505', message: 'duplicate key' } } : { data: { id: DIVIDEND } },
+    )
+    expect(await recordLedgerDividend(ctx, input, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
+    expect(mock.payloads('dividend_distributions', 'insert')).toEqual([])
   })
 })

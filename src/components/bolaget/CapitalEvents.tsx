@@ -46,6 +46,8 @@ interface Person {
 }
 
 const NEW_PARTY = '__new'
+/** The payout choice that books a new verifikat instead of linking one the bank feed booked. */
+const NEW_PAYOUT = '__new_payout'
 
 function intOrNull(value: string): number | null {
   const n = Number.parseInt(value.replace(/\s/g, ''), 10)
@@ -98,7 +100,7 @@ export function CapitalEvents() {
 
   const [dividendForm, setDividendForm] = useState<FormState | null>(null)
   const [split, setSplit] = useState<PageData['dividends'][number] | null>(null)
-  const [action, setAction] = useState<{ kind: 'book' | 'pay'; dividend: PageData['dividends'][number]; form: FormState } | null>(null)
+  const [action, setAction] = useState<{ kind: 'book' | 'pay'; dividend: PageData['dividends'][number]; form: FormState; payouts?: LedgerPayout[] } | null>(null)
   const [contributionForm, setContributionForm] = useState<FormState | null>(null)
   const [changeForm, setChangeForm] = useState<FormState | null>(null)
   const [changeBook, setChangeBook] = useState<{ change: PageData['capital_changes'][number]; form: FormState } | null>(null)
@@ -192,18 +194,41 @@ export function CapitalEvents() {
     done(t('dividend_saved'), result.warnings)
   }
 
+  /**
+   * The payout step: a payout verifikat the bank feed already booked for the
+   * amount is offered first and chosen by default, so the payout is linked
+   * instead of booked twice; booking a new one is the other choice.
+   */
+  async function openPay(d: PageData['dividends'][number]) {
+    setPreview(null)
+    const res = await fetch(`/api/bolaget/capital/dividends/${d.dividend_id}/payouts`).catch(() => null) // unreachable: the server refuses a second payout
+    const body = res ? await res.json().catch(() => ({})) : {}
+    const payouts = res?.ok ? ((body.data?.payouts ?? []) as LedgerPayout[]) : []
+    const today = todayIsoStockholm()
+    setAction({
+      kind: 'pay',
+      dividend: d,
+      payouts,
+      form: { paid_on: d.payment_date <= today ? d.payment_date : today, bank_account: paymentLedger, payout: payouts[0]?.journal_entry_id ?? NEW_PAYOUT },
+    })
+  }
+
+  const linking = action?.kind === 'pay' && Boolean(action.form.payout) && action.form.payout !== NEW_PAYOUT
+
   async function submitAction(dryRun: boolean) {
     if (!action) return
     const url = `/api/bolaget/capital/dividends/${action.dividend.dividend_id}/${action.kind}`
     const body =
       action.kind === 'book'
         ? { prudence_confirmed: action.form.prudence_confirmed === 'true' || null }
-        : { paid_on: action.form.paid_on || null, bank_account: action.form.bank_account || null }
+        : linking
+          ? { journal_entry_id: action.form.payout }
+          : { paid_on: action.form.paid_on || null, bank_account: action.form.bank_account || null, ...((action.payouts ?? []).length > 0 ? { book_new: true } : {}) }
     const result = await post(url, body, dryRun, action.kind === 'book' ? t('book_failed') : t('pay_failed'))
     if (!result.ok) return
     if (dryRun) return setPreview(result.data ?? null)
     setAction(null)
-    done(action.kind === 'book' ? t('book_saved') : t('pay_saved'), result.warnings)
+    done(action.kind === 'book' ? t('book_saved') : linking ? t('pay_linked') : t('pay_saved'), result.warnings)
   }
 
   async function cancelDividend(dividendId: string) {
@@ -590,7 +615,7 @@ export function CapitalEvents() {
                       </span>
                     )}
                     {canWrite && d.status === 'booked' && (
-                      <Button variant="row" onClick={() => { setPreview(null); setAction({ kind: 'pay', dividend: d, form: { paid_on: d.payment_date <= todayIsoStockholm() ? d.payment_date : todayIsoStockholm(), bank_account: paymentLedger } }) }}>
+                      <Button variant="row" onClick={() => void openPay(d)}>
                         {t('pay_action')}
                       </Button>
                     )}
@@ -901,20 +926,42 @@ export function CapitalEvents() {
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="cap-paid_on">{t('field_paid_on')}</Label>
-                    <Input id="cap-paid_on" type="date" className="tabular-nums" value={action.form.paid_on} onChange={(e) => setAction({ ...action, form: { ...action.form, paid_on: e.target.value } })} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="cap-bank_account">{t('field_bank_account')}</Label>
-                    <Input id="cap-bank_account" inputMode="numeric" maxLength={4} className="tabular-nums" value={action.form.bank_account} onChange={(e) => setAction({ ...action, form: { ...action.form, bank_account: e.target.value } })} />
-                  </div>
+                  {(action.payouts ?? []).length > 0 && (
+                    <div className="space-y-1 sm:col-span-2">
+                      <p className="text-[13px] text-muted-foreground">{t('pay_existing')}</p>
+                      <Label htmlFor="cap-pay-payout">{t('field_payout_entry')}</Label>
+                      <SettingsSelect
+                        id="cap-pay-payout"
+                        value={action.form.payout}
+                        onChange={(e) => { setPreview(null); setAction({ ...action, form: { ...action.form, payout: e.target.value } }) }}
+                      >
+                        {(action.payouts ?? []).map((p) => (
+                          <option key={p.journal_entry_id} value={p.journal_entry_id}>
+                            {`${p.voucher} ${formatDate(p.entry_date)} ${formatCurrency(p.amount)}`}
+                          </option>
+                        ))}
+                        <option value={NEW_PAYOUT}>{t('payout_book_new')}</option>
+                      </SettingsSelect>
+                    </div>
+                  )}
+                  {!linking && (
+                    <>
+                      <div className="space-y-1">
+                        <Label htmlFor="cap-paid_on">{t('field_paid_on')}</Label>
+                        <Input id="cap-paid_on" type="date" className="tabular-nums" value={action.form.paid_on} onChange={(e) => setAction({ ...action, form: { ...action.form, paid_on: e.target.value } })} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="cap-bank_account">{t('field_bank_account')}</Label>
+                        <Input id="cap-bank_account" inputMode="numeric" maxLength={4} className="tabular-nums" value={action.form.bank_account} onChange={(e) => setAction({ ...action, form: { ...action.form, bank_account: e.target.value } })} />
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               {previewBlock()}
             </div>
           )}
-          {confirmFooter(() => setAction(null), (d) => void submitAction(d), action?.kind === 'pay' ? t('pay_confirm') : t('book_confirm'))}
+          {confirmFooter(() => setAction(null), (d) => void submitAction(d), action?.kind === 'pay' ? (linking ? t('pay_link_confirm') : t('pay_confirm')) : t('book_confirm'))}
         </DialogContent>
       </Dialog>
 

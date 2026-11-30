@@ -1,6 +1,6 @@
 /**
  * pg-real tests for 20261030020000_bolaget_capital.sql (and the VALIDATE in
- * 20261030020100): RLS keeps the capital registers to their company, a
+ * 20261030020100) and the capital migrations after it: RLS keeps the capital registers to their company, a
  * viewer only reads, a booked dividend keeps its figures and its split per
  * holder, the status only moves forward (a booking's claim is released
  * only while no verifikat is written), nothing is deleted, booked
@@ -165,6 +165,27 @@ describe('dividends: frozen once booked', () => {
     await expect(distribution(a, id, anna)).rejects.toMatchObject({ code: '23505' })
     const other = await party(b, 'Annan Bolag')
     await expect(distribution(b, id, other)).rejects.toMatchObject({ code: '23503' })
+  })
+})
+
+describe('dividends: one verifikat is one dividend\'s (20261130133144)', () => {
+  it('refuses a second dividend naming the same payout or decision verifikat, unless the first is cancelled', async () => {
+    const c = await seedCompany()
+    const payout = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 1 })
+    const decision = await insertPostedJournalEntry({ userId: c.userId, companyId: c.companyId, fiscalPeriodId: c.fiscalPeriodId, voucherNumber: 2 })
+    const first = await dividend(c)
+    await getPool().query(`UPDATE public.dividends SET payout_entry_id = $2, decision_entry_id = $3 WHERE id = $1`, [first, payout, decision])
+    const second = await dividend(c)
+    await expect(getPool().query(`UPDATE public.dividends SET payout_entry_id = $2 WHERE id = $1`, [second, payout])).rejects.toMatchObject({ code: '23505' })
+    await expect(getPool().query(`UPDATE public.dividends SET decision_entry_id = $2 WHERE id = $1`, [second, decision])).rejects.toMatchObject({ code: '23505' })
+    await expect(getPool().query(
+      `INSERT INTO public.dividends (company_id, decided_on, decided_by, origin, total_amount, record_date, record_date_basis, payment_date, payout_entry_id)
+       VALUES ($1, '2026-05-01', 'arsstamma', 'ledger', 100000, '2026-05-01', 'decision_date', '2026-05-15', $2)`,
+      [c.companyId, payout],
+    )).rejects.toMatchObject({ code: '23505' })
+    // The first one cancelled (still decided here), its verifikat can be named again.
+    await getPool().query(`UPDATE public.dividends SET status = 'cancelled' WHERE id = $1`, [first])
+    await getPool().query(`UPDATE public.dividends SET payout_entry_id = $2, decision_entry_id = $3 WHERE id = $1`, [second, payout, decision])
   })
 })
 
