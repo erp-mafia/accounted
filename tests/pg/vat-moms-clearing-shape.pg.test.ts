@@ -161,6 +161,22 @@ describe('vat_declaration_special_entries: a momsredovisning that nets to zero s
     expect(shaped.has(storno)).toBe(true)
   })
 
+  it.each([true, false])('keeps a storno dated before its original, in an earlier period, out (ledger days built: %s)', async (ready) => {
+    // A storno may be dated anywhere in its original's räkenskapsår: here the
+    // original lies after the declared period, so the built path cannot find
+    // the storno through an original dated inside it.
+    const { company, companyId, post } = await seed()
+    await setLedgerDaysReady(companyId, ready)
+    const id = await post(ZERO_NET_SETTLEMENT, '2026-05-12')
+    const storno = await stornoEntry(company, id, { date: '2026-04-20' })
+    const read = await figure(companyId)
+    expect(read.shaped.has(storno)).toBe(true)
+    for (const account of ['2614', '2645']) {
+      expect(read.balanceOf(account)).toEqual({ debit: 0, credit: 0 })
+      expect((await drilled(companyId, account)).has(storno)).toBe(false)
+    }
+  })
+
   it.each(READ)('reads %s', async (_label, lines) => {
     const { companyId, post } = await seed()
     const id = await post(lines)

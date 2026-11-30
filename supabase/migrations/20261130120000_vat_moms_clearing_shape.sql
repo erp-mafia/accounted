@@ -47,8 +47,9 @@
 -- every verifikat of the period with a self-assessed output line. A storno
 -- books the other way round on days every reverse-charge purchase shares, so
 -- the period's stornos are found through their reversed originals on such
--- days (any date up to the period's end); until the company is built, every
--- storno of the period is read.
+-- days, at any date: a storno can be dated before its original, anywhere in
+-- the original's räkenskapsår, so the original can lie after the period.
+-- Until the company is built, every storno of the period is read.
 --
 -- vat_declaration_special_entries is restated from 20261127171804, its
 -- newest definition. The one change in behaviour is shape 3; shapes 1 and 2,
@@ -100,8 +101,8 @@ DECLARE
   v_shape_line_accounts text[];
   v_shape_days date[];
   v_clearing_days date[];
-  -- Built companies only: every day up to p_end that shape 3 can be on, where
-  -- the original of a storno in the period lies. NULL until the company is
+  -- Built companies only: every day that shape 3 can be on, where the
+  -- original of a storno in the period lies. NULL until the company is
   -- built.
   v_reversal_days date[];
 BEGIN
@@ -119,7 +120,9 @@ BEGIN
   -- account in credit on its day. The sums read coalesce(amount, 0), as
   -- shape_flags does. A storno of one books the other way round, on days
   -- shared with every reverse-charge purchase, so a storno is found through
-  -- its reversed original on such a day, at any date up to p_end.
+  -- its reversed original on such a day, at any date: a storno dated before
+  -- its original can have the original after p_end, and the unbuilt path
+  -- reads it too.
   IF public.ledger_account_days_ready(p_company_id) THEN
     v_shape_days := ARRAY(
       SELECT DISTINCT d.entry_date
@@ -134,18 +137,16 @@ BEGIN
       SELECT o.entry_date
       FROM public.ledger_account_days o
       WHERE o.company_id = p_company_id
-        AND o.entry_date <= p_end
         AND o.account_number = ANY (v_self_assessed_accounts)
         AND o.debit > 0
       INTERSECT
       SELECT i.entry_date
       FROM public.ledger_account_days i
       WHERE i.company_id = p_company_id
-        AND i.entry_date <= p_end
         AND i.account_number = ANY (v_in_accounts)
         AND i.credit > 0
     );
-    v_clearing_days := ARRAY(SELECT d FROM unnest(v_reversal_days) d WHERE d >= p_start);
+    v_clearing_days := ARRAY(SELECT d FROM unnest(v_reversal_days) d WHERE d >= p_start AND d <= p_end);
   ELSE
     v_shape_days := ARRAY(
       SELECT g::date
