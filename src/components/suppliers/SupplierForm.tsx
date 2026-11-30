@@ -91,6 +91,7 @@ export default function SupplierForm({
     plusgiro: z.string().optional(),
     iban: z.string().optional(),
     bic: z.string().optional(),
+    bank_name: z.string().optional(),
     clearing_number: z.string().optional(),
     account_number: z.string().optional(),
     default_expense_account: z.string().optional(),
@@ -143,6 +144,7 @@ export default function SupplierForm({
       plusgiro: initialData?.plusgiro || '',
       iban: initialData?.iban || '',
       bic: initialData?.bic || '',
+      bank_name: initialData?.bank_name || '',
       clearing_number: initialData?.clearing_number || '',
       account_number: initialData?.account_number || '',
       default_expense_account: initialData?.default_expense_account || '',
@@ -449,6 +451,10 @@ export default function SupplierForm({
           <div className="space-y-2">
             <Label htmlFor="bic">{t('swift_label')}</Label>
             <Input id="bic" placeholder="SWEDSESS" {...register('bic')} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="bank_name">{t('bank_name_label')}</Label>
+            <Input id="bank_name" maxLength={140} {...register('bank_name')} />
           </div>
         </div>
       </div>

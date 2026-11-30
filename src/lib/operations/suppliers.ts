@@ -49,6 +49,7 @@ const SUPPLIER_EXAMPLE = {
   account_number: null,
   iban: null,
   bic: null,
+  bank_name: null,
   default_expense_account: '5410',
   default_payment_terms: 14,
   default_currency: 'SEK',

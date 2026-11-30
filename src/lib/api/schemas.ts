@@ -1927,6 +1927,9 @@ export const CreateSupplierSchema = z.object({
     sv: 'BIC/SWIFT stämmer inte: den har 8 eller 11 tecken, till exempel ESSESESS.',
     en: 'Invalid BIC/SWIFT format',
   }),
+  // The bank holding the account, by name: a payment abroad names the
+  // payee's bank beside its BIC.
+  bank_name: emptyStringAsUndefined(z.string().trim().min(1).max(140).nullable()),
   clearing_number: z.string().optional(),
   account_number: z.string().optional(),
   default_expense_account: emptyStringAsUndefined(accountNumber),
@@ -1966,6 +1969,7 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().extend({
   email: emptyStringAsNull(z.string().email('Invalid email address')),
   default_expense_account: emptyStringAsNull(accountNumber),
   self_billing_agreement_ref: emptyStringAsNull(z.string().trim().min(1).max(128)),
+  bank_name: emptyStringAsNull(z.string().trim().min(1).max(140)),
 })
 
 // ============================================================

@@ -27,6 +27,24 @@ export function paymentsPilot(env: PaymentsEnv = process.env): PaymentsPilot {
   return ids.length ? new Set(ids) : null
 }
 
+/**
+ * Payments abroad (a supplier invoice in another currency, paid from the
+ * company's SEK account under the provider's currency exchange quote): off
+ * unless OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS names the company
+ * (comma-separated ids) or is '*'. Unset is off, the opposite default of
+ * OPENPAYMENTS_COMPANY_IDS: on top of bank payments, never instead of them.
+ */
+export function crossBorderPaymentsAdmitted(companyId: string, env: PaymentsEnv = process.env): boolean {
+  const raw = env.OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS?.trim()
+  if (!raw) return false
+  if (raw === '*') return true
+  return raw
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .includes(companyId)
+}
+
 /** Whether the company may pay through the bank as far as the pilot and the plan go: 'not_in_pilot' and 'subscription' say why not. */
 export async function paymentsAdmitted(
   supabase: SupabaseClient,
