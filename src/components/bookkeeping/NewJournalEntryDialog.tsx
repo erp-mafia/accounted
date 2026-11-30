@@ -15,6 +15,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Skeleton } from '@/components/ui/skeleton'
 import JournalEntryForm, { type FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import { shownUnderlag, underlagPaneOpen, viewableUnderlag } from '@/components/bookkeeping/underlag-pane'
 import { useMediaQuery } from '@/lib/hooks/use-media-query'
@@ -90,6 +91,7 @@ export default function NewJournalEntryDialog({
   const underlag = useMemo(() => viewableUnderlag(uploadedFiles), [uploadedFiles])
   const shown = shownUnderlag(underlag, pickedUnderlagId)
   const paneOpen = underlagPaneOpen({ hasUnderlag: shown != null, wide: sideBySide, choice: paneChoice })
+  const documentSplit = useDocumentSplit()
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -152,18 +154,15 @@ export default function NewJournalEntryDialog({
           // both wrappers are display: contents and the banners and the form
           // sit in the dialog's own grid exactly as before.
           <div
-            className={
-              paneOpen
-                ? 'grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
-                : 'contents'
-            }
+            {...(paneOpen ? documentSplit.gridProps : {})}
+            className={paneOpen ? cn('grid grid-cols-1 gap-6', DOCUMENT_SPLIT_GRID.xl) : 'contents'}
           >
             {paneOpen && shown && (
               // Sticky on a wide screen while the form scrolls, with a fixed
               // height; above the form on a narrow one.
               <div
                 id={paneId}
-                className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-0 xl:h-[min(72vh,calc(100dvh-15rem))] xl:self-start"
+                className="relative flex min-w-0 flex-col gap-3 xl:sticky xl:top-0 xl:h-[min(72vh,calc(100dvh-15rem))] xl:self-start"
               >
                 {underlag.length > 1 && (
                   <SegmentedControl
@@ -188,6 +187,7 @@ export default function NewJournalEntryDialog({
                   fileName={shown.fileName}
                   className="h-[45vh] rounded-lg bg-control shadow-raised xl:h-auto xl:min-h-0 xl:flex-1"
                 />
+                <DocumentSplitDivider split={documentSplit} from="xl" gap={6} />
               </div>
             )}
             <div className={paneOpen ? 'min-w-0 space-y-5' : 'contents'}>
