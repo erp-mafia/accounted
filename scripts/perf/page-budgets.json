@@ -32,8 +32,8 @@
       "measuredKb": 591
     },
     "/reports/[slug]": {
-      "jsBrotliKb": 595,
-      "measuredKb": 575
+      "jsBrotliKb": 615,
+      "measuredKb": 596
     },
     "/invoices": {
       "jsBrotliKb": 640,
