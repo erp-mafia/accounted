@@ -22194,7 +22194,7 @@
     "pdf": "Stock count list (PDF)",
     "sign": "Sign",
     "sign_title": "Sign the stock count list",
-    "sign_statement": "I certify on my honour that the stock has been counted and that the stock count list is correct.",
+    "sign_statement": "I declare on my honour that no stock item has been left out of the count and that the stock count list is correct.",
     "sign_bankid": "Sign with BankID",
     "sign_manual": "Signed on paper",
     "signer_name": "Name",

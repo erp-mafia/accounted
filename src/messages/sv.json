@@ -22194,7 +22194,7 @@
     "pdf": "Inventeringslista (PDF)",
     "sign": "Signera",
     "sign_title": "Signera inventeringslistan",
-    "sign_statement": "Jag intygar på heder och samvete att varulagret har inventerats och att uppgifterna i inventeringslistan är riktiga.",
+    "sign_statement": "Jag försäkrar på heder och samvete att ingen lagertillgång har undantagits vid inventeringen och att uppgifterna i inventeringslistan är riktiga.",
     "sign_bankid": "Signera med BankID",
     "sign_manual": "Signerad på papper",
     "signer_name": "Namn",
