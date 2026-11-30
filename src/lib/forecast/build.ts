@@ -143,10 +143,10 @@ export interface CollectForecastFlowsOptions {
   /**
    * Read only what the company's known outgoing payments need: customer
    * invoices, recurring invoices and forecast rows stay unread (money in, or
-   * rows someone wrote), and so does the VAT of a period not yet declared (an
-   * estimate from the books). Every other flow counts as in the forecast;
-   * the one difference is a skattekonto saldo that such a VAT period, due
-   * first, would have taken: it goes to the next charge instead.
+   * rows someone wrote), and so does the VAT of the period still running (an
+   * estimate from the books so far). Every other flow counts as in the
+   * forecast; the one difference is a skattekonto saldo that such a period,
+   * due first, would have taken: it goes to the next charge instead.
    */
   knownOutflowsOnly?: boolean
 }
@@ -188,7 +188,7 @@ export async function collectForecastFlows(
     all ? read('receivables', () => loadReceivablesReport(supabase, companyId)) : null,
     read('payables', () => loadPayablesReport(supabase, companyId)),
     read('salary', () => loadSalaryInputs(supabase, companyId, window)),
-    read('tax', () => loadTaxInputs(supabase, companyId, window, { declaredVatOnly: !all })),
+    read('tax', () => loadTaxInputs(supabase, companyId, window, { endedVatOnly: !all })),
     all ? read('recurring_invoices', () => loadRecurringSchedules(supabase, companyId)) : null,
     all ? read('forecast_rows', () => loadOpenForecastRows(supabase, companyId, window)) : null,
   ])

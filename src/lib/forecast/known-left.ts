@@ -9,11 +9,12 @@
  * Of those flows only the known payments are kept: money leaving the bank
  * that a document or register states, at an amount that is not an estimate
  * (kind 'known', estimate false). Those are open supplier invoices, the
- * payment queue, calculated salary runs, F-skatt, declarations on record as
- * filed and Skatteverket's own debits. A VAT period not yet declared, a
- * salary month without a run, a draft run and every incoming payment are not
- * counted. A supplier invoice past its due date is counted: the forecast
- * lists it apart because nothing says which day it is paid, but it is owed.
+ * payment queue, calculated salary runs, F-skatt, the VAT of every period
+ * that has ended (filed or not), a filed AGI and Skatteverket's own debits.
+ * The VAT of the period still running, a salary month without a run, a draft
+ * run and every incoming payment are not counted. A supplier invoice past its
+ * due date is counted: the forecast lists it apart because nothing says which
+ * day it is paid, but it is owed.
  *
  * Absent (null) when there is no balance to start from, or when a source
  * could not be read: a figure with a part missing is not shown.
@@ -31,7 +32,12 @@ export function knownPaymentsThrough(today: string): string {
   return dayInMonth(addMonths(monthOf(today), 1), 31)
 }
 
-/** A payment the company already knows it must make: money out, stated by a document or register, not estimated. */
+/**
+ * A payment the company already knows it must make: money out, stated by a
+ * document or register, at an amount that is not estimated. The forecast tags
+ * the VAT of an ended period known (filed or not) and the running period's an
+ * estimate (adapters/tax.ts taxCharges), so this reads the tags and nothing else.
+ */
 export function isKnownPayment(flow: Pick<CashFlow, 'direction' | 'kind' | 'estimate'>): boolean {
   return flow.direction === 'out' && flow.kind === 'known' && !flow.estimate
 }
@@ -62,6 +68,8 @@ export interface KnownPaymentRow {
   group: KnownPaymentGroup
   /** The day the money leaves, for a dated row (VAT, salary, taxes); null for a counted one. */
   date: string | null
+  /** The VAT period a VAT row pays (2026-Q4, 2026-10, as the deadline names it); null for every other row. */
+  period: string | null
   /** How many invoices or payments a counted row sums; null for a dated one. */
   count: number | null
   /** SEK, > 0. */
@@ -101,10 +109,10 @@ export function leftAfterKnownPayments(input: {
   if (state === 'booked' && opening.amount === 0) return null
 
   const rows = new Map<string, KnownPaymentRow>()
-  const add = (group: KnownPaymentGroup, date: string, amount: number) => {
+  const add = (group: KnownPaymentGroup, date: string, amount: number, period: string | null = null) => {
     const counted = COUNTED_GROUPS.has(group)
-    const key = counted ? group : `${group}:${date}`
-    const row = rows.get(key) ?? { group, date: counted ? null : date, count: counted ? 0 : null, amount: 0 }
+    const key = counted ? group : `${group}:${date}:${period ?? ''}`
+    const row = rows.get(key) ?? { group, date: counted ? null : date, period, count: counted ? 0 : null, amount: 0 }
     row.amount = roundOre(row.amount + amount)
     if (row.count !== null) row.count += 1
     rows.set(key, row)
@@ -112,7 +120,7 @@ export function leftAfterKnownPayments(input: {
   for (const flow of input.flows) {
     if (!isKnownPayment(flow) || !(flow.amount > 0) || flow.date < window.today || flow.date > window.end) continue
     const group = GROUP_OF_SOURCE[flow.source]
-    if (group) add(group, flow.date, flow.amount)
+    if (group) add(group, flow.date, flow.amount, group === 'vat' ? flow.reference : null)
   }
   for (const invoice of input.overduePayables) {
     if (invoice.amount > 0) add('supplier_invoices', window.today, invoice.amount)

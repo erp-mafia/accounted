@@ -17,6 +17,7 @@ const HOVER_CLOSE_MS = 150
 const GAP = 6
 const MARGIN = 8
 
+const DATE_CELL = cn(VTD_CLASS, 'whitespace-nowrap text-muted-foreground date-figures')
 const AMOUNT_CELL = cn(VTD_CLASS, 'pr-0 text-right tabular-nums whitespace-nowrap')
 
 /**
@@ -110,27 +111,22 @@ export function LeftAfterKnownLine({ left }: { left: LeftAfterKnownPayments }) {
   }
 
   const paymentLabel = (row: KnownPaymentRow): string => {
-    const date = row.date ? formatDate(row.date) : ''
     switch (row.group) {
       case 'vat':
-        return t('left_vat', { date })
+        return t('left_vat', { period: row.period ?? '' }).trim()
       case 'supplier_invoices':
         return t('left_supplier_invoices', { count: row.count ?? 0 })
       case 'salary':
-        return t('left_salary', { date })
+        return t('left_salary')
       case 'tax':
-        return t('left_tax', { date })
+        return t('left_tax')
       case 'payment_orders':
         return t('left_payment_orders', { count: row.count ?? 0 })
     }
   }
 
-  const bankLabel =
-    left.bank.source === 'booked'
-      ? t('left_bank_booked')
-      : left.bank.stale && left.bank.reported_on
-        ? t('left_bank_on', { date: formatDate(left.bank.reported_on) })
-        : t('left_bank')
+  // The bank's own date shows only when its balance is old.
+  const bankDate = left.bank.source === 'bank' && left.bank.stale ? left.bank.reported_on : null
 
   return (
     <>
@@ -180,7 +176,7 @@ export function LeftAfterKnownLine({ left }: { left: LeftAfterKnownPayments }) {
             onPointerEnter={onPointerEnter}
             onPointerLeave={onPointerLeave}
             className={cn(
-              'fixed z-[60] w-[320px] max-w-[calc(100vw-1rem)] p-4 text-[13px] outline-none',
+              'fixed z-[60] w-[360px] max-w-[calc(100vw-1rem)] p-4 text-[13px] outline-none',
               POPOVER_SURFACE_CLASS,
               POPOVER_ENTER_CLASS,
               !pos && 'invisible',
@@ -190,17 +186,19 @@ export function LeftAfterKnownLine({ left }: { left: LeftAfterKnownPayments }) {
             <table className="w-full border-collapse">
               <tbody data-ph-mask="">
                 <tr>
-                  <td className={VTD_CLASS}>{bankLabel}</td>
+                  <td className={VTD_CLASS}>{left.bank.source === 'booked' ? t('left_bank_booked') : t('left_bank')}</td>
+                  <td className={DATE_CELL}>{bankDate ? formatDate(bankDate) : null}</td>
                   <td className={AMOUNT_CELL}>{formatRowAmount(left.bank.amount)}</td>
                 </tr>
                 {left.payments.map((row) => (
-                  <tr key={`${row.group}:${row.date ?? ''}`}>
+                  <tr key={`${row.group}:${row.date ?? ''}:${row.period ?? ''}`}>
                     <td className={VTD_CLASS}>{paymentLabel(row)}</td>
+                    <td className={DATE_CELL}>{row.date ? formatDate(row.date) : null}</td>
                     <td className={AMOUNT_CELL}>{formatRowAmount(-row.amount)}</td>
                   </tr>
                 ))}
                 <tr>
-                  <td className={TOTAL_TD_CLASS}>{t('left_total')}</td>
+                  <td colSpan={2} className={TOTAL_TD_CLASS}>{t('left_total')}</td>
                   <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right whitespace-nowrap')}>{formatCurrency(left.left)}</td>
                 </tr>
               </tbody>
