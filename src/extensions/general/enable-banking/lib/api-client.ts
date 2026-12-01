@@ -38,7 +38,7 @@ const ENABLE_BANKING_API_URL =
 // an account-information consent run for up to 180 days before the user must
 // repeat SCA (it replaced the former 90-day re-authentication). Individual
 // ASPSPs may allow less; Enable Banking reports each bank's limit in seconds
-// as `max_consent_validity` on the ASPSP object.
+// as `maximum_consent_validity` on the ASPSP object (GET /aspsps).
 export const MAX_PSD2_CONSENT_VALIDITY_DAYS = 180
 
 // Used when the bank's limit is unknown: the conservative pre-2023 value.
@@ -46,10 +46,16 @@ export const DEFAULT_CONSENT_VALIDITY_DAYS = 90
 
 const SECONDS_PER_DAY = 24 * 60 * 60
 
+// Enable Banking rejects an access.valid_until later than its own "now" +
+// maximum_consent_validity. Our clock may run ahead of theirs, so a value
+// derived from the bank's limit is shortened by this margin; one hour is
+// invisible to the user and covers any realistic clock skew.
+export const CONSENT_VALIDITY_SAFETY_MARGIN_SECONDS = 60 * 60
+
 /**
  * Consent validity in seconds to request: the smaller of the regulatory cap
- * and the ASPSP's own `max_consent_validity`. A missing or invalid limit
- * falls back to the 90-day default.
+ * and the ASPSP's own `maximum_consent_validity`, minus a one-hour safety
+ * margin. A missing or invalid limit falls back to the 90-day default.
  */
 export function resolveConsentValiditySeconds(maxConsentValiditySeconds?: number | null): number {
   const cap = MAX_PSD2_CONSENT_VALIDITY_DAYS * SECONDS_PER_DAY
@@ -60,7 +66,12 @@ export function resolveConsentValiditySeconds(maxConsentValiditySeconds?: number
   ) {
     return DEFAULT_CONSENT_VALIDITY_DAYS * SECONDS_PER_DAY
   }
-  return Math.min(cap, Math.floor(maxConsentValiditySeconds))
+  const bounded = Math.min(cap, Math.floor(maxConsentValiditySeconds))
+  // A limit shorter than twice the margin is kept as is rather than shrunk to
+  // almost nothing (no real ASPSP reports one).
+  return bounded > 2 * CONSENT_VALIDITY_SAFETY_MARGIN_SECONDS
+    ? bounded - CONSENT_VALIDITY_SAFETY_MARGIN_SECONDS
+    : bounded
 }
 
 /** The `access.valid_until` to request, now + resolveConsentValiditySeconds. */
@@ -79,7 +90,8 @@ export interface ASPSP {
   logo?: string
   bic?: string
   beta?: boolean
-  max_consent_validity?: number
+  // Seconds. Enable Banking's field name is maximum_consent_validity.
+  maximum_consent_validity?: number
   // Enable Banking returns this field as `auth_methods` on the ASPSP object.
   auth_methods?: AuthMethod[]
 }
@@ -724,7 +736,7 @@ export async function getPreferredAuthMethodDetails(
 }
 
 /**
- * The ASPSP's `max_consent_validity` (seconds) from the /aspsps list, or
+ * The ASPSP's `maximum_consent_validity` (seconds) from the /aspsps list, or
  * undefined when the bank or the field is missing or the lookup fails (the
  * caller then keeps the 90-day default). Never throws.
  */
@@ -735,7 +747,7 @@ export async function getMaxConsentValidity(
 ): Promise<number | undefined> {
   try {
     const aspsps = await getASPSPs(country, psuType)
-    const limit = aspsps.find((a) => a.name === aspspName)?.max_consent_validity
+    const limit = aspsps.find((a) => a.name === aspspName)?.maximum_consent_validity
     return typeof limit === 'number' ? limit : undefined
   } catch (error) {
     console.error('[enable-banking] getMaxConsentValidity failed; using default consent validity', {
@@ -759,7 +771,7 @@ export async function getMaxConsentValidity(
  * @param authMethod - Optional Enable Banking auth_method name. When omitted,
  *   Enable Banking uses the ASPSP's visible default method. See
  *   getPreferredAuthMethodDetails for why we pin Mobile BankID at some banks.
- * @param maxConsentValiditySeconds - The ASPSP's `max_consent_validity`
+ * @param maxConsentValiditySeconds - The ASPSP's `maximum_consent_validity`
  *   (see getMaxConsentValidity). Unknown keeps the 90-day default.
  */
 export async function startAuthorization(
