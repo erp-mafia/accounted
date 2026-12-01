@@ -68,10 +68,9 @@ total_skatt_andel(vinst) växer gradvis från ~24 % vid 100 000 kr → ~45 % vid
 marginalskatt(vinst):
   under skiktgränsen:                 ~32-46 % (lägst vid lägsta inkomster pga JSA)
   precis över skiktgränsen:           ~46 % + 20 % statlig = ~58-63 %
-  i JSA-utfasningsintervallet (>13,54 PBB):  ~62-65 %  ← marginalskatten "hoppar"
 ```
 
-**Praktisk tröskel**: marginalskatten gör ett tydligt hopp uppåt nära 800 000 kr (kombinerad effekt av statlig skattegräns + JSA-utfasning). Över ca 800 000 kr platsar marginalen ~62-65 %.
+**Praktisk tröskel**: marginalskatten gör ett tydligt hopp uppåt nära 800 000 kr, där den statliga skatten börjar. Jobbskatteavdraget trappas inte av vid höga inkomster 2025 och 2026 (IL 67 kap 7 §). Över ca 800 000 kr platsar marginalen ~62-65 %.
 
 ### Pensionärer (samma EF, men 10,21 % ålderspensionsavgift)
 
