@@ -1159,6 +1159,132 @@ describe('PUT /api/settings', () => {
     expect(deadlineMocks.regenerate).toHaveBeenCalledOnce()
   })
 
+  it('stores the small-business exemption for a company outside the VAT register', async () => {
+    enqueueMany([
+      { data: { entity_type: 'enskild_firma', vat_registered: false, onboarding_complete: true } }, // oldSettings
+      { data: { company_id: 'company-1', vat_registered: false, vat_small_business_exemption: true } }, // update
+    ])
+
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { vat_small_business_exemption: true },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ data: { vat_small_business_exemption: boolean } }>(response)
+
+    expect(status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ vat_small_business_exemption: true })
+    expect(body.data.vat_small_business_exemption).toBe(true)
+  })
+
+  it('rejects a small-business exemption that is not a boolean', async () => {
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { vat_small_business_exemption: 'yes' },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+
+    expect(response.status).toBe(400)
+  })
+
+  it('turns the small-business exemption off when the company registers for VAT', async () => {
+    const settings = {
+      company_id: 'company-1',
+      entity_type: 'enskild_firma',
+      vat_registered: false,
+      vat_small_business_exemption: true,
+      onboarding_complete: true,
+    }
+    enqueueMany([
+      { data: settings },
+      { data: { ...settings, id: 's1', vat_registered: true, vat_small_business_exemption: false } },
+    ])
+
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { vat_registered: true, vat_number: 'SE556012579001', moms_period: 'quarterly' },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toMatchObject({ vat_registered: true, vat_small_business_exemption: false })
+  })
+
+  it('never turns the small-business exemption on for a VAT-registered company', async () => {
+    const settings = { company_id: 'company-1', entity_type: 'aktiebolag', vat_registered: true, vat_small_business_exemption: false, onboarding_complete: true }
+    enqueueMany([
+      { data: settings },
+      { data: { ...settings, id: 's1' } },
+    ])
+
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { vat_small_business_exemption: true },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    // Written off, so the save is never an empty update (PostgREST returns no row for one).
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ vat_small_business_exemption: false })
+  })
+
+  it('does not name an off while the stored row has no such column yet, so that database takes the save', async () => {
+    const settings = { company_id: 'company-1', entity_type: 'enskild_firma', vat_registered: false, onboarding_complete: true }
+    enqueueMany([
+      { data: settings },
+      { data: { ...settings, id: 's1', f_skatt: true } },
+    ])
+
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { f_skatt: true, vat_small_business_exemption: false },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ f_skatt: true })
+  })
+
+  it('writes off over a stored on for a company outside the VAT register', async () => {
+    const settings = { company_id: 'company-1', entity_type: 'enskild_firma', vat_registered: false, vat_small_business_exemption: true, onboarding_complete: true }
+    enqueueMany([
+      { data: settings },
+      { data: { ...settings, id: 's1', vat_small_business_exemption: false } },
+    ])
+
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { vat_small_business_exemption: false },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ vat_small_business_exemption: false })
+  })
+
+  it('does not name the exemption on a registration save when it was never on', async () => {
+    const settings = { company_id: 'company-1', entity_type: 'enskild_firma', vat_registered: false, onboarding_complete: true }
+    enqueueMany([
+      { data: settings },
+      { data: { ...settings, id: 's1', vat_registered: true } },
+    ])
+
+    const request = createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { vat_registered: true, vat_number: 'SE556012579001', moms_period: 'quarterly' },
+    })
+    const response = await PUT(request, { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    // undefined is left out of the request body, as JSON drops it.
+    expect((findCall('company_settings', 'update')?.[0] as Record<string, unknown>).vat_small_business_exemption).toBeUndefined()
+  })
+
   it('still rejects explicitly enabling the EU sales list without EU trade', async () => {
     enqueue({
       data: {
