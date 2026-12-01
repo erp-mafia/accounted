@@ -38,6 +38,12 @@ describe('summarizeByCurrency', () => {
     expect(result).toEqual([{ currency: 'SEK', total_income: 0.21, total_expenses: 0 }])
   })
 
+  it('counts rows that state no currency in the currency of their account', () => {
+    expect(summarizeByCurrency([tx({ amount: 10, currency: null }), tx({ amount: -4, currency: 'EUR' })], 'EUR')).toEqual([
+      { currency: 'EUR', total_income: 10, total_expenses: -4 },
+    ])
+  })
+
   it('returns an empty list for no transactions', () => {
     expect(summarizeByCurrency([])).toEqual([])
   })

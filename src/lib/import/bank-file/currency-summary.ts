@@ -14,13 +14,16 @@ export interface BankFileCurrencyTotals {
  * every row regardless of currency, which is meaningless for multi-currency
  * exports (Wise emits per-row currencies, camt.053 reads Ccy per entry).
  * Sign convention matches the parsers: income positive, expenses negative.
+ * A row whose file states no currency counts in `unstatedCurrency`: the
+ * currency of the account it is imported to, once that is known.
  */
 export function summarizeByCurrency(
   transactions: ParsedBankTransaction[],
+  unstatedCurrency = 'SEK',
 ): BankFileCurrencyTotals[] {
   const perCurrency = new Map<string, { total_income: number; total_expenses: number }>()
   for (const tx of transactions) {
-    const currency = tx.currency || 'SEK'
+    const currency = tx.currency || unstatedCurrency
     const row = perCurrency.get(currency) ?? { total_income: 0, total_expenses: 0 }
     if (tx.amount > 0) row.total_income += tx.amount
     else row.total_expenses += tx.amount

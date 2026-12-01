@@ -68,6 +68,88 @@ export function importCurrency(stated: string | null | undefined, accountCurrenc
   return stated ? stated.toUpperCase() : currencyKey(accountCurrency)
 }
 
+/**
+ * The ledger each currency of a file goes to, for a file holding several (a
+ * PayPal or Wise download): ISO code to ledger. A currency it does not name,
+ * and a row stating none, goes to the file's one settlement account.
+ */
+export type BankFileCurrencyAccounts = Record<string, string>
+
+/** The rows of a file that go to one ledger, with their places in the file. */
+export interface BankFileLedgerGroup {
+  /** Undefined: the rows the file's own account decides, unbound when it names none. */
+  ledger: string | undefined
+  rows: ParsedBankTransaction[]
+  /** Each row's index in the file: its external id is made of it. */
+  indexes: number[]
+}
+
+/**
+ * The file's rows grouped by the ledger each goes to: its currency's own
+ * ledger when `currencyAccounts` names one, else `settlementAccount`. Rows of
+ * two currencies sent to one ledger are one group, checked as one account
+ * as a file of one account always was. In the order the ledgers first appear.
+ */
+export function groupRowsByLedger(
+  transactions: ParsedBankTransaction[],
+  settlementAccount: string | undefined,
+  currencyAccounts: BankFileCurrencyAccounts | undefined,
+): BankFileLedgerGroup[] {
+  const groups = new Map<string | undefined, BankFileLedgerGroup>()
+  transactions.forEach((tx, index) => {
+    const ledger = (tx.currency ? currencyAccounts?.[tx.currency.toUpperCase()] : undefined) ?? settlementAccount
+    let group = groups.get(ledger)
+    if (!group) {
+      group = { ledger, rows: [], indexes: [] }
+      groups.set(ledger, group)
+    }
+    group.rows.push(tx)
+    group.indexes.push(index)
+  })
+  return [...groups.values()]
+}
+
+/** Several ingests of one file, one per ledger its rows go to, as one result. */
+function mergeIngestResults(parts: IngestResult[], rowIndexOf: Map<string, number>): IngestResult {
+  if (parts.length === 1) return parts[0]
+  const sum = (pick: (part: IngestResult) => number | undefined) =>
+    parts.reduce((total, part) => total + (pick(part) ?? 0), 0)
+  const merged: IngestResult = {
+    imported: sum((part) => part.imported),
+    duplicates: sum((part) => part.duplicates),
+    reconciled: sum((part) => part.reconciled),
+    auto_categorized: sum((part) => part.auto_categorized),
+    auto_matched_invoices: sum((part) => part.auto_matched_invoices),
+    errors: sum((part) => part.errors),
+    transaction_ids: parts.flatMap((part) => part.transaction_ids),
+  }
+  if (parts.some((part) => part.duplicates_by_reason)) {
+    merged.duplicates_by_reason = {
+      external_id_match: sum((part) => part.duplicates_by_reason?.external_id_match),
+      content_match_booked: sum((part) => part.duplicates_by_reason?.content_match_booked),
+      content_match_unbooked: sum((part) => part.duplicates_by_reason?.content_match_unbooked),
+    }
+  }
+  if (parts.some((part) => part.skipped)) {
+    // In the file's order, as one ingest of the whole file lists them.
+    merged.skipped = parts
+      .flatMap((part) => part.skipped ?? [])
+      .sort((a, b) => (rowIndexOf.get(a.external_id) ?? 0) - (rowIndexOf.get(b.external_id) ?? 0))
+  }
+  if (parts.some((part) => part.enriched_updated !== undefined)) merged.enriched_updated = sum((part) => part.enriched_updated)
+  if (parts.some((part) => part.auto_booked_payments !== undefined)) {
+    merged.auto_booked_payments = sum((part) => part.auto_booked_payments)
+  }
+  for (const part of parts) {
+    for (const [currency, count] of Object.entries(part.other_currency ?? {})) {
+      merged.other_currency = { ...merged.other_currency, [currency]: (merged.other_currency?.[currency] ?? 0) + count }
+    }
+  }
+  const firstError = parts.find((part) => part.first_error)?.first_error
+  if (firstError) merged.first_error = firstError
+  return merged
+}
+
 export interface BankFileRefusal {
   ok: false
   code: string
@@ -201,6 +283,36 @@ export async function chooseBankFileLedger(
   return { ok: true, ledger }
 }
 
+/**
+ * chooseBankFileLedger for each ledger a file's rows go to: the settlement
+ * account for its rows, and each currency's own account for a file holding
+ * several. A refusal of any refuses the file. Each group is checked as its
+ * own account, so a USD group is never denominated by the file's SEK rows.
+ * Answers the settlement account as decided (the file's own account when
+ * none was picked), for importBankFile.
+ */
+export async function chooseBankFileLedgers(
+  ctx: OperationContext,
+  input: {
+    transactions: ParsedBankTransaction[]
+    account?: BankFileAccountIdentity | null
+    settlementAccount?: string
+    currencyAccounts?: BankFileCurrencyAccounts
+  },
+): Promise<{ ok: true; settlementAccount: string | undefined } | BankFileRefusal> {
+  let settlementAccount = input.settlementAccount
+  for (const group of groupRowsByLedger(input.transactions, input.settlementAccount, input.currencyAccounts)) {
+    const chosen = await chooseBankFileLedger(ctx, {
+      transactions: group.rows,
+      account: input.account,
+      settlementAccount: group.ledger,
+    })
+    if (!chosen.ok) return chosen
+    if (group.ledger === input.settlementAccount) settlementAccount = chosen.ledger
+  }
+  return { ok: true, settlementAccount }
+}
+
 export interface ImportBankFileInput {
   transactions: ParsedBankTransaction[]
   format: BankFileFormatId
@@ -212,6 +324,11 @@ export interface ImportBankFileInput {
    * just binds: an API caller chose nothing that could be refused.
    */
   settlementAccount?: string
+  /**
+   * Each currency's own ledger, for a file holding several (a PayPal or Wise
+   * download), already decided by the door. Its rows are ingested per ledger.
+   */
+  currencyAccounts?: BankFileCurrencyAccounts
   /** The statement's own account, as the file states it. */
   account?: BankFileAccountIdentity | null
   /** A viewer's rows land raw: no matching, no categorizing, no sweep. */
@@ -251,12 +368,21 @@ export async function importBankFile(
   const dateTo = dates[dates.length - 1] || undefined
 
   try {
-    const settlementAccount = input.settlementAccount
-      ?? (await loadFileAccountMatch(supabase, companyId, input.account, dominantCurrency(transactions)))?.ledger_account
-    // A row whose file states no currency enters in the account's.
-    const accountCurrency = settlementAccount && transactions.some((tx) => !tx.currency)
-      ? await loadLedgerCurrency(supabase, companyId, settlementAccount)
-      : null
+    // The rows no currency account takes go to the settlement account, else
+    // to the cash account the file names.
+    const toSettlement = groupRowsByLedger(transactions, undefined, input.currencyAccounts)
+      .find((group) => group.ledger === undefined)?.rows ?? []
+    const settlementAccount = input.settlementAccount ?? (toSettlement.length > 0
+      ? (await loadFileAccountMatch(supabase, companyId, input.account, dominantCurrency(toSettlement)))?.ledger_account
+      : undefined)
+    const groups = groupRowsByLedger(transactions, settlementAccount, input.currencyAccounts)
+    // A row whose file states no currency enters in its account's.
+    const accountCurrencies = new Map<string, string | null>()
+    for (const group of groups) {
+      if (group.ledger && group.rows.some((tx) => !tx.currency)) {
+        accountCurrencies.set(group.ledger, await loadLedgerCurrency(supabase, companyId, group.ledger))
+      }
+    }
 
     const { data: importRecord, error: importError } = await supabase
       .from('bank_file_imports')
@@ -298,24 +424,38 @@ export async function importBankFile(
       sieOverlap = data ?? null
     }
 
-    const ingestOptions: IngestOptions = {
-      // Stamp every inserted row with this batch so the owner/admin
-      // "undo this import" action can scope its bulk delete exactly.
-      bankFileImportId: importId,
+    // One ingest per ledger: ingest binds a batch to one account. Each row
+    // keeps its index in the file, which its external id is made of.
+    const parts: IngestResult[] = []
+    const rowIndexOf = new Map<string, number>()
+    let rowsLeftAtSwitch: number | undefined
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g]
+      const ingestOptions: IngestOptions = {
+        // Stamp every inserted row with this batch so the owner/admin
+        // "undo this import" action can scope its bulk delete exactly.
+        bankFileImportId: importId,
+      }
+      if (group.ledger) ingestOptions.settlementAccount = group.ledger
+      if (input.rawInsertOnly) ingestOptions.rawInsertOnly = true
+      if (sieOverlap) ingestOptions.skipAutoCategorization = true
+      if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
+      const accountCurrency = group.ledger ? accountCurrencies.get(group.ledger) : null
+      const raws = group.rows.map((tx, k) => toRawTransaction(
+        { ...tx, currency: importCurrency(tx.currency, accountCurrency) }, format, group.indexes[k],
+      ))
+      raws.forEach((raw, k) => rowIndexOf.set(raw.external_id, group.indexes[k]))
+      const part = await ingestTransactions(supabase, companyId, userId, raws, ingestOptions)
+      parts.push(part)
+      if (part.rows_left_at_company_switch !== undefined) {
+        // Stopped: the groups not tried are rows left too.
+        rowsLeftAtSwitch = part.rows_left_at_company_switch
+          + groups.slice(g + 1).reduce((total, rest) => total + rest.rows.length, 0)
+        break
+      }
     }
-    if (settlementAccount) ingestOptions.settlementAccount = settlementAccount
-    if (input.rawInsertOnly) ingestOptions.rawInsertOnly = true
-    if (sieOverlap) ingestOptions.skipAutoCategorization = true
-    if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
-    const ingest = await ingestTransactions(
-      supabase,
-      companyId,
-      userId,
-      transactions.map((tx, index) => toRawTransaction(
-        { ...tx, currency: importCurrency(tx.currency, accountCurrency) }, format, index,
-      )),
-      ingestOptions,
-    )
+    const ingest = mergeIngestResults(parts, rowIndexOf)
+    if (rowsLeftAtSwitch !== undefined) ingest.rows_left_at_company_switch = rowsLeftAtSwitch
 
     if (ingest.errors > 0 && ingest.first_error) {
       log.error('bank file ingest reported insert errors', new Error(ingest.first_error.message), {

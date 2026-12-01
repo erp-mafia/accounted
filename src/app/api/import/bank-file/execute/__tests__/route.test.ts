@@ -671,6 +671,137 @@ describe('POST /api/import/bank-file/execute (the file names its own account, cr
   })
 })
 
+describe('POST /api/import/bank-file/execute (a file in several currencies)', () => {
+  // A PayPal download: every currency of the account in one file.
+  const paypalRows = [
+    { date: '2026-10-03', description: 'Payment', amount: 1206.12, currency: 'USD', raw_line: 'TEST0000000000001:USD' },
+    { date: '2026-10-05', description: 'Conversion', amount: -500, currency: 'SEK', raw_line: 'TEST0000000000002:SEK' },
+    { date: '2026-10-05', description: 'Conversion', amount: 47.1, currency: 'USD', raw_line: 'TEST0000000000003:USD' },
+    { date: '2026-10-14', description: 'Subscription', amount: -29, currency: 'EUR', raw_line: 'TEST0000000000004:EUR' },
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
+    getCompanyRoleMock.mockResolvedValue({ ok: true, role: 'owner', companyId: 'company-1' })
+    ingestMock.mockImplementation(async (_s: unknown, _c: unknown, _u: unknown, rows: unknown[]) =>
+      emptyIngestResult({ imported: rows.length, transaction_ids: rows.map((_, i) => `t-${i}`) }))
+    sweepMock.mockResolvedValue(emptySweepResult())
+    ensureCashAccountMock.mockResolvedValue('ca-1')
+  })
+
+  it('puts each currency on its own account, each checked in its own currency', async () => {
+    enqueue({ data: { account_number: '1933' } }) // chart_of_accounts: 1933 (the USD rows come first)
+    enqueue({ data: { account_number: '1930' } }) // chart_of_accounts: 1930
+    enqueue({ data: { account_number: '1932' } }) // chart_of_accounts: 1932
+    enqueue({ data: { id: 'import-1' } }) // upsert
+    enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: null }) // status update
+
+    const request = createMockRequest('/api/import/bank-file/execute', {
+      method: 'POST',
+      body: makeBody({
+        format: 'paypal',
+        transactions: paypalRows,
+        settlement_account: '1930',
+        currency_accounts: { USD: '1933', EUR: '1932' },
+      }),
+    })
+    const response = await POST(request, emptyParams)
+    const { status, body } = await parseJsonResponse<{ data: { imported: number } }>(response)
+
+    expect(status).toBe(200)
+    expect(ensureCashAccountMock.mock.calls.map((call) => [call[2], call[3]])).toEqual([
+      ['1933', 'USD'], ['1930', 'SEK'], ['1932', 'EUR'],
+    ])
+    // One ingest per account, each row with its place in the file.
+    const batches = ingestMock.mock.calls.map((call) => [
+      (call[4] as { settlementAccount?: string }).settlementAccount,
+      (call[3] as Array<{ currency: string; external_id: string }>).map((row) => [row.currency, row.external_id]),
+    ])
+    expect(batches).toEqual([
+      ['1933', [['USD', 'paypal_TEST0000000000001:USD'], ['USD', 'paypal_TEST0000000000003:USD']]],
+      ['1930', [['SEK', 'paypal_TEST0000000000002:SEK']]],
+      ['1932', [['EUR', 'paypal_TEST0000000000004:EUR']]],
+    ])
+    // One import record, one answer for the whole file.
+    expect(body.data.imported).toBe(4)
+    expect(ingestMock.mock.calls.every((call) => (call[4] as { bankFileImportId: string }).bankFileImportId === 'import-1')).toBe(true)
+  })
+
+  it('refuses the whole file, before any write, when one currency\'s account is in another currency', async () => {
+    enqueue({ data: { account_number: '1933' } }) // chart_of_accounts: 1933
+    ensureCashAccountMock
+      .mockResolvedValueOnce('ca-usd')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Cash account 1930 is denominated in SEK, not EUR'), { code: 'CASH_ACCOUNT_CURRENCY_MISMATCH' }),
+      )
+    enqueue({ data: { account_number: '1930' } }) // chart_of_accounts: 1930 for the EUR rows
+
+    const request = createMockRequest('/api/import/bank-file/execute', {
+      method: 'POST',
+      body: makeBody({
+        format: 'paypal',
+        transactions: paypalRows.filter((row) => row.currency !== 'SEK'),
+        currency_accounts: { USD: '1933', EUR: '1930' },
+      }),
+    })
+    const response = await POST(request, emptyParams)
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE')
+    expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
+    expect(ingestMock).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 for a currency account that is no currency code or no cash ledger, before any read', async () => {
+    for (const currencyAccounts of [{ usd: '1933' }, { USD: '2440' }, { USD: 1933 }]) {
+      reset()
+      const request = createMockRequest('/api/import/bank-file/execute', {
+        method: 'POST',
+        body: makeBody({ format: 'paypal', transactions: paypalRows, currency_accounts: currencyAccounts }),
+      })
+      const response = await POST(request, emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string; details: { field: string } } }>(response)
+
+      expect(status).toBe(400)
+      expect(body.error.code).toBe('VALIDATION_ERROR')
+      expect(body.error.details.field).toBe('currency_accounts')
+    }
+    expect(ensureCashAccountMock).not.toHaveBeenCalled()
+    expect(ingestMock).not.toHaveBeenCalled()
+  })
+
+  it('stops at a company switch with every row of the accounts not tried counted as left', async () => {
+    ingestMock.mockResolvedValueOnce(emptyIngestResult({ imported: 1, transaction_ids: ['t-1'], rows_left_at_company_switch: 1 }))
+    enqueue({ data: { account_number: '1933' } })
+    enqueue({ data: { account_number: '1930' } })
+    enqueue({ data: { account_number: '1932' } })
+    enqueue({ data: { id: 'import-1' } }) // upsert
+    enqueue({ data: null }) // sie_imports overlap: none
+
+    const request = createMockRequest('/api/import/bank-file/execute', {
+      method: 'POST',
+      body: makeBody({
+        format: 'paypal',
+        transactions: paypalRows,
+        settlement_account: '1930',
+        currency_accounts: { USD: '1933', EUR: '1932' },
+      }),
+    })
+    const response = await POST(request, emptyParams)
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { rows_left: number } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    // One USD row left, plus the SEK and EUR rows never tried.
+    expect(body.error.details.rows_left).toBe(3)
+    expect(ingestMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('POST /api/import/bank-file/execute (row fields)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

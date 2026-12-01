@@ -58,6 +58,7 @@ import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { applyMappingOverride, getMappingStats, isLowConfidenceMapping, isValidBASRange } from '@/lib/import/account-mapper'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
 import type { BankFileParseResult, BankFileFormatId, BankFileDuplicateInfo, GenericCSVColumnMapping } from '@/lib/import/bank-file/types'
+import type { BankFileExecuteOptions } from '@/components/import/BankFileConfirmStep'
 import type { FileAccountMatch } from '@/lib/cash-accounts/file-account'
 import { isCardCashAccount } from '@/lib/cash-accounts/card-ledger'
 import { cardStatementPrintsPurchasesAsPlus, flipCardStatementSigns } from '@/lib/import/bank-file/card-statement'
@@ -433,7 +434,7 @@ function BankFileImportWizard({ onBack }: { onBack: () => void }) {
     setBankStep('confirm')
   }, [rawFileContent, checkDuplicates, cardTarget, checkCardStatement])
 
-  const handleExecuteImport = useCallback(async (options: { skip_duplicates: boolean; auto_categorize: boolean; settlement_account?: string }) => {
+  const handleExecuteImport = useCallback(async (options: BankFileExecuteOptions) => {
     if (!parseResult) return
 
     setBankIsLoading(true)
