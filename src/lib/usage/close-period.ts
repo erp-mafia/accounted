@@ -263,6 +263,9 @@ async function billCompany(input: {
     }
 
     if (context.plan === 'yearly') {
+      // With `subscription`, the invoice takes every item pending on that
+      // subscription, these among them. Stripe refuses it together with
+      // pending_invoice_items_behavior, which only an invoice without one takes.
       const invoice = await stripe.invoices.create(
         {
           customer,
@@ -270,7 +273,6 @@ async function billCompany(input: {
           collection_method: 'charge_automatically',
           auto_advance: true,
           automatic_tax: { enabled: true },
-          pending_invoice_items_behavior: 'include',
           description: `Styckavgifter ${swedishMonthName(period)} ${period.slice(0, 4)}`,
           metadata: { company_id: companyId, period, purpose: 'usage_statement' },
         },
