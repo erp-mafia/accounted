@@ -176,9 +176,8 @@ interface SkattekontoPaymentLike {
  * order per execution day, not one per company (create_skattekonto_payment_order),
  * so an unsigned order left by a signing that never finished takes a new
  * payment on its own day as an addition, and on another day stands beside it
- * as a second payment. Every one is answered, those the bank pays first (one
- * signed and not yet out before one executed, which may be an earlier
- * period's), then those waiting for a person to approve or sign them.
+ * as a second payment. Every one is answered, in no particular order: the
+ * warnings are put in order by payingFirst.
  */
 async function paymentsLike(
   supabase: SupabaseClient,
@@ -197,11 +196,19 @@ async function paymentsLike(
     .gte('created_at', since)
   if (error) throw error
   const nowMs = Date.now()
-  const rows = ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>)
+  return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>)
     .filter((row) => roundOre(Number(row.amount)) === amount)
     .map((row) => ({ ...row, pays: skattekontoPaymentPaysDeclaration(row, amount, nowMs) }))
-  const order = (row: SkattekontoPaymentLike) => (!row.pays ? 2 : row.status === 'executed' ? 1 : 0)
-  return rows.sort((a, b) => order(a) - order(b))
+}
+
+/**
+ * The order the possible_duplicate warnings are given in, the first being the
+ * one the dialog shows as its attention line: those the bank pays first (one
+ * signed and not yet out before one executed, which may be an earlier
+ * period's), then those waiting for a person to approve or sign them.
+ */
+function payingFirst(row: SkattekontoPaymentLike): number {
+  return !row.pays ? 2 : row.status === 'executed' ? 1 : 0
 }
 
 /** The possible_duplicate warning for a payment of the same amount. */
@@ -413,9 +420,10 @@ export async function prepareSkattekontoPaymentOrder(
     for (const part of declarations) if (!part.filed) warnings.push({ code: 'not_filed', ...which(part) })
     const since = earliestPaidFrom(declarations)
     const seen = new Set<string>()
+    const duplicates: Array<{ paid: SkattekontoPaymentLike; about: ReturnType<typeof which> }> = []
     for (const paid of since ? await paymentsLike(supabase, companyId, amount, since) : []) {
       seen.add(paid.id)
-      warnings.push(duplicateOf(paid))
+      duplicates.push({ paid, about: {} })
     }
     // A declaration of the payment already paid on its own.
     if (named) {
@@ -423,10 +431,12 @@ export async function prepareSkattekontoPaymentOrder(
         for (const alone of await paymentsLike(supabase, companyId, part.payable ?? part.declared, part.paid_from)) {
           if (seen.has(alone.id)) continue
           seen.add(alone.id)
-          warnings.push({ ...duplicateOf(alone), ...which(part) })
+          duplicates.push({ paid: alone, about: which(part) })
         }
       }
     }
+    duplicates.sort((a, b) => payingFirst(a.paid) - payingFirst(b.paid))
+    for (const { paid, about } of duplicates) warnings.push({ ...duplicateOf(paid), ...about })
     // Only a declaration that asks for a payment is one to pay together with the others.
     if (input.source.kind !== 'due_date' && source && source.payable !== null) {
       const sameDay = await sameDueDateWarning(

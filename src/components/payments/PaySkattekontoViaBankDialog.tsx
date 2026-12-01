@@ -204,8 +204,11 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const declaredPeriod = sourceLabel ?? declared?.tax_period ?? ''
   const partName = (part: DeclarationRef) =>
     t(part.source === 'agi' ? 'part_agi' : 'part_vat', { period: part.period ?? '' })
-  // Not gone out yet: the line leads to Betalningar, where it is signed or cancelled.
-  const duplicateOpen = duplicate?.status !== undefined && duplicate.status !== 'executed'
+  // One not gone out yet, first or not: the line leads to Betalningar, where it is signed or cancelled.
+  const duplicateOpen = duplicates.some((w) => w.status !== undefined && w.status !== 'executed')
+  // The not_filed lines step back for a late day or a payment that went out, as they always did.
+  const duplicateExecuted = duplicates.some((w) => !w.status || w.status === 'executed')
+  const lateLine = late ? t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') }) : null
 
   /**
    * A payment of the same amount that may already pay the declaration: the
@@ -404,21 +407,22 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {/* One attention line: a payment that may already pay the declaration outweighs a late day; any further one follows as a quiet line. */}
+      {/* One attention line: a payment that may already pay the declaration outweighs a late day; the late day and any further payment follow as quiet lines. */}
       {duplicate ? (
         <AttnLine action={duplicateOpen ? { label: tb('open_payments_page'), href: '/payments' } : undefined}>
           {duplicateText(duplicate)}
         </AttnLine>
       ) : (
-        late && <AttnLine>{t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') })}</AttnLine>
+        lateLine && <AttnLine>{lateLine}</AttnLine>
       )}
       {duplicates.slice(1).map((w) => (
         <p key={w.payment_order_id} className="text-xs text-muted-foreground">
           {duplicateText(w)}
         </p>
       ))}
+      {duplicate && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
       {!late &&
-        !duplicate &&
+        !duplicateExecuted &&
         notFiled.map((w) => (
           <p key={`${w.source ?? 'source'}-${w.period ?? ''}`} className="text-xs text-muted-foreground">
             {w.period ? t('not_filed_part', { name: partName(w) }) : t('not_filed')}

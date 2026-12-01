@@ -249,6 +249,28 @@ describe('prepareSkattekontoPaymentOrder with source due_date', () => {
     })
   })
 
+  it('puts a declaration paid on its own and signed before an unsigned payment of the whole day', async () => {
+    db.setTable(
+      'payment_orders',
+      paymentOrders([], [
+        { id: 'day-unsigned', status: 'approved', amount: 107972, requested_execution_date: '2026-11-10', executed_at: null, created_at: '2026-10-15' },
+        { id: 'agi-signed', status: 'accepted', amount: 30568, requested_execution_date: '2026-11-09', executed_at: null, created_at: '2026-10-14' },
+      ]),
+    )
+
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: DAY, today: TODAY, dryRun: true })
+
+    expect(result).toMatchObject({
+      ok: true,
+      preview: {
+        warnings: [
+          { code: 'possible_duplicate', payment_order_id: 'agi-signed', pays_declaration: true, source: 'agi', period: '2026-10' },
+          { code: 'possible_duplicate', payment_order_id: 'day-unsigned', pays_declaration: false },
+        ],
+      },
+    })
+  })
+
   it('refuses a day with nothing declared unless the person enters an amount, paid the banking day before it', async () => {
     db.setTable('company_settings', (calls: Chain) =>
       String(calls.find((c) => c.method === 'select')?.args[0]).includes('moms_period')
