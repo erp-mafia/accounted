@@ -256,16 +256,18 @@ describe('payment orders before the bank has them', () => {
     enqueue({
       data: [
         draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
+        draftOrder({ id: 'other-tax', purpose: 'skattekonto', status: 'approved', amount: 12000, created_at: '2026-11-20T08:00:00Z' }),
         draftOrder({ id: 'draft-tax', purpose: 'skattekonto', status: 'draft', amount: 30568, created_at: '2026-11-23T08:40:00Z' }),
         draftOrder({ id: 'invoice', purpose: 'supplier_invoice', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
         draftOrder({ id: 'signed', purpose: 'skattekonto', status: 'accepted', amount: 30568, created_at: '2026-11-23T08:48:12Z' }),
       ],
     })
-    // The duplicate read for the leftover only: a draft is approved first, and a supplier payment or one the bank accepted is no sign to name it at.
+    // One duplicate read for the two the sign dialog opens on: a draft is approved first, and a supplier payment or one the bank accepted is no signing to name it at.
     enqueue({
       data: [
-        { id: 'leftover', status: 'approved', amount: '30568.00', requested_execution_date: '2026-12-14', executed_at: null, signing: null },
-        { id: 'signed', status: 'accepted', amount: '30568.00', requested_execution_date: '2026-12-11', executed_at: null, signing: null },
+        { id: 'leftover', status: 'approved', amount: '30568.00', requested_execution_date: '2026-12-14', executed_at: null, created_at: '2026-11-23T08:44:29+00:00', signing: null },
+        { id: 'other-tax', status: 'approved', amount: '12000.00', requested_execution_date: '2026-12-11', executed_at: null, created_at: '2026-11-20T08:00:00+00:00', signing: null },
+        { id: 'signed', status: 'accepted', amount: '30568.00', requested_execution_date: '2026-12-11', executed_at: null, created_at: '2026-11-23T08:48:12+00:00', signing: null },
       ],
     })
 
@@ -277,8 +279,11 @@ describe('payment orders before the bank has them', () => {
     expect(body.data.find((o) => o.id === 'leftover')?.possible_duplicates).toEqual([
       { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true },
     ])
+    expect(body.data.find((o) => o.id === 'other-tax')?.possible_duplicates).toEqual([])
     for (const id of ['draft-tax', 'invoice', 'signed']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('possible_duplicates')
+    // The list and one duplicate read, however many payments wait for a signature.
     expect(findCalls('payment_orders', 'select')).toHaveLength(2)
+    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-10-01']])
     expect(findCall('payment_orders', 'select')?.[0]).toContain('purpose')
   })
 

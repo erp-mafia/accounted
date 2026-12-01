@@ -214,6 +214,7 @@ export interface SkattekontoPaymentLike {
   amount: number | string
   requested_execution_date: string
   executed_at: string | null
+  created_at: string
   /** The order's signing, as the signed rule reads it (skattekonto-underway.ts). */
   signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
   /** Executed or signed: the bank pays it (skattekontoPaymentPaysDeclaration). */
@@ -236,10 +237,20 @@ export async function readSkattekontoPaymentsLike(
   amount: number,
   since: string,
 ): Promise<SkattekontoPaymentLike[]> {
+  return (await readSkattekontoPaymentsSince(supabase, companyId, since)).filter((row) => roundOre(Number(row.amount)) === amount)
+}
+
+/**
+ * The company's bank payments to the skattekonto made since `since` that have
+ * not ended unpaid, each with whether it pays (skattekontoPaymentPaysDeclaration
+ * of its own amount): the one read readSkattekontoPaymentsLike and
+ * skattekontoOrdersDuplicates match amounts in.
+ */
+async function readSkattekontoPaymentsSince(supabase: SupabaseClient, companyId: string, since: string): Promise<SkattekontoPaymentLike[]> {
   const { data, error } = await supabase
     .from('payment_orders')
     .select(
-      'id, status, amount, requested_execution_date, executed_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+      'id, status, amount, requested_execution_date, executed_at, created_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
     )
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
@@ -247,9 +258,10 @@ export async function readSkattekontoPaymentsLike(
     .gte('created_at', since)
   if (error) throw error
   const nowMs = Date.now()
-  return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>)
-    .filter((row) => roundOre(Number(row.amount)) === amount)
-    .map((row) => ({ ...row, pays: skattekontoPaymentPaysDeclaration(row, amount, nowMs) }))
+  return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>).map((row) => ({
+    ...row,
+    pays: skattekontoPaymentPaysDeclaration(row, roundOre(Number(row.amount)), nowMs),
+  }))
 }
 
 /** The order the possible_duplicate warnings are given in (skattekontoDuplicateRank). */
@@ -277,26 +289,37 @@ export interface SkattekontoOrderToSign {
 }
 
 /**
- * The possible_duplicate warnings for a skattekonto order about to be signed
- * (Betalningar, Hem's Signera row, a signing link): the check a new payment
- * gets (readSkattekontoPaymentsLike, in payingFirst order) for the order's
- * own amount, so a payment is named the same way when it is made and when it
- * is signed. An order does not record the declaration it pays, and one made
- * in a month pays that month's declaration or the month before's (an AGI is
- * paid from its own month on, paid_from), so the payments read are those made
+ * The possible_duplicate warnings, by order id, for skattekonto orders about
+ * to be signed (Betalningar, Hem's Signera row, a signing link): the check a
+ * new payment gets (the same read, in payingFirst order) for each order's own
+ * amount, so a payment is named the same way when it is made and when it is
+ * signed. An order does not record the declaration it pays, and one made in
+ * a month pays that month's declaration or the month before's (an AGI is paid
+ * from its own month on, paid_from), so the payments named are those made
  * from the first day of the month before the order's own. Only the order
  * itself is left out: another of the same amount signed in the same BankID is
- * the double payment itself, and is named.
+ * the double payment itself, and is named. One read for all the orders, from
+ * the earliest of their days, whatever their number.
  */
-export async function skattekontoOrderDuplicates(
+export async function skattekontoOrdersDuplicates(
   supabase: SupabaseClient,
   companyId: string,
-  order: SkattekontoOrderToSign,
-): Promise<SkattekontoPaymentWarning[]> {
-  const since = addMonthsIso(`${todayIsoStockholm(new Date(order.created_at)).slice(0, 7)}-01`, -1)
-  const rows = await readSkattekontoPaymentsLike(supabase, companyId, roundOre(Number(order.amount)), since)
-  return rows
-    .filter((row) => row.id !== order.id)
-    .sort((a, b) => payingFirst(a) - payingFirst(b))
-    .map(possibleDuplicateOf)
+  orders: readonly SkattekontoOrderToSign[],
+): Promise<Map<string, SkattekontoPaymentWarning[]>> {
+  const named = new Map<string, SkattekontoPaymentWarning[]>()
+  if (orders.length === 0) return named
+  const sinceOf = (order: SkattekontoOrderToSign) => addMonthsIso(`${todayIsoStockholm(new Date(order.created_at)).slice(0, 7)}-01`, -1)
+  const rows = await readSkattekontoPaymentsSince(supabase, companyId, orders.map(sinceOf).sort()[0]!)
+  for (const order of orders) {
+    const amount = roundOre(Number(order.amount))
+    const since = sinceOf(order)
+    named.set(
+      order.id,
+      rows
+        .filter((row) => row.id !== order.id && roundOre(Number(row.amount)) === amount && row.created_at >= since)
+        .sort((a, b) => payingFirst(a) - payingFirst(b))
+        .map(possibleDuplicateOf),
+    )
+  }
+  return named
 }

@@ -399,9 +399,9 @@ describe('describePaymentSigningLink', () => {
       if (select.includes('signing:payment_order_batches')) {
         return {
           data: [
-            { id: 'o1', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-21', executed_at: null, signing: null },
-            { id: 'o2', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-20', executed_at: null, signing: null },
-            { id: 'signed-elsewhere', status: 'accepted', amount: '30568.00', requested_execution_date: '2031-10-19', executed_at: null, signing: null },
+            { id: 'o1', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-21', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
+            { id: 'o2', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-20', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
+            { id: 'signed-elsewhere', status: 'accepted', amount: '30568.00', requested_execution_date: '2031-10-19', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
           ],
         }
       }
@@ -417,6 +417,8 @@ describe('describePaymentSigningLink', () => {
       { code: 'possible_duplicate', payment_order_id: 'o1', status: 'approved', requested_execution_date: '2031-10-21', executed_at: null, pays_declaration: false },
     ])
     expect(db.findCalls('payment_orders', 'eq')).toEqual(expect.arrayContaining([['purpose', 'skattekonto']]))
+    // The basket and one duplicate read for both of its payments.
+    expect(db.findCalls('payment_orders', 'select')).toHaveLength(2)
   })
 
   it('names nothing for a basket without a payment to the skattekonto', async () => {

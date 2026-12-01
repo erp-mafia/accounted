@@ -42,7 +42,7 @@ import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { DebtorSnapshot } from './debtor'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
-import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrderDuplicates } from './skattekonto-day'
+import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
 import type { PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
@@ -540,7 +540,7 @@ export interface SigningLinkPageData {
   /**
    * For a payment to the skattekonto in the basket the bank has not accepted
    * yet: the other payments of the same amount that may already pay what it
-   * pays (skattekontoOrderDuplicates), the basket's own among them.
+   * pays (skattekontoOrdersDuplicates), the basket's own among them.
    */
   possible_duplicates: SkattekontoPaymentWarning[]
 }
@@ -638,7 +638,7 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
 async function basketDuplicates(service: SupabaseClient, companyId: string, orders: readonly LinkOrderRow[]): Promise<SkattekontoPaymentWarning[]> {
   const toSign = orders.filter((o) => o.purpose === 'skattekonto' && (OPEN_SKATTEKONTO_ORDER_STATUSES as readonly string[]).includes(o.status) && o.status !== 'accepted')
   try {
-    const named = (await Promise.all(toSign.map((o) => skattekontoOrderDuplicates(service, companyId, o)))).flat()
+    const named = [...(await skattekontoOrdersDuplicates(service, companyId, toSign)).values()].flat()
     return named.filter((w, i) => named.findIndex((other) => other.payment_order_id === w.payment_order_id) === i)
   } catch (err) {
     createLogger('betala').warn('signing link: skattekonto duplicates not read', { companyId, reason: (err as { message?: string })?.message })

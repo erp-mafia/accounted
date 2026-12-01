@@ -5,7 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
-import { skattekontoOrderDuplicates } from '@/lib/payments/orders/skattekonto-day'
+import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
 import { isBankConfirming, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
@@ -31,7 +31,7 @@ const PrepareSchema = z.object({
  * signs the whole basket (second-signature.ts).
  * possible_duplicates: on a payment to the skattekonto the sign dialog opens
  * on (approved, sign_again or sign_second), the payments of the same amount
- * that may already pay what it pays (skattekontoOrderDuplicates), for the
+ * that may already pay what it pays (skattekontoOrdersDuplicates), for the
  * dialog to name before the BankID starts.
  */
 export const GET = withRouteContext('payment_orders.list', async (request, { supabase, companyId, log }) => {
@@ -103,18 +103,14 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   // A payment to the skattekonto the sign dialog opens on (Signera, Signera
   // igen, Kontrasignera): the payments of the same amount that may already
   // pay what it pays. Advisory: a failed read leaves the line out, never the list.
-  const duplicates = new Map<string, SkattekontoPaymentWarning[]>()
-  await Promise.all(
-    listed
-      .filter(({ row, sign_again, sign_second }) => row.purpose === 'skattekonto' && (row.status === 'approved' || sign_again || sign_second))
-      .map(async ({ row }) => {
-        try {
-          duplicates.set(row.id, await skattekontoOrderDuplicates(supabase, companyId, row))
-        } catch (err) {
-          log.warn('payment orders list: skattekonto duplicates not read', { orderId: row.id, reason: (err as { message?: string })?.message })
-        }
-      }),
-  )
+  // One read for all of them, however many.
+  const toSign = listed.filter(({ row, sign_again, sign_second }) => row.purpose === 'skattekonto' && (row.status === 'approved' || sign_again || sign_second))
+  let duplicates = new Map<string, SkattekontoPaymentWarning[]>()
+  try {
+    duplicates = await skattekontoOrdersDuplicates(supabase, companyId, toSign.map(({ row }) => row))
+  } catch (err) {
+    log.warn('payment orders list: skattekonto duplicates not read', { reason: (err as { message?: string })?.message })
+  }
   return NextResponse.json({
     data: listed.map(({ row, ...flags }) => {
       const { provider_payment_id: _bankPaymentId, ...r } = row

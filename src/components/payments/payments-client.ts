@@ -123,7 +123,7 @@ export interface PaymentOrder {
   /**
    * A payment to the skattekonto the bank has not accepted yet: the payments of
    * the same amount that may already pay what it pays, named before it is
-   * signed (lib/payments/orders/skattekonto-day skattekontoOrderDuplicates).
+   * signed (lib/payments/orders/skattekonto-day skattekontoOrdersDuplicates).
    * Absent on other payments and from servers before it.
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
