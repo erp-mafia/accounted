@@ -30,6 +30,7 @@ import {
   resolveConsentValidUntil,
   MAX_PSD2_CONSENT_VALIDITY_DAYS,
   DEFAULT_CONSENT_VALIDITY_DAYS,
+  CONSENT_VALIDITY_SAFETY_MARGIN_SECONDS,
   createSession,
   BANK_NOT_CONFIGURED_MESSAGE,
   type Transaction,
@@ -1659,20 +1660,32 @@ describe('PSD2 consent validity', () => {
     expect(DEFAULT_CONSENT_VALIDITY_DAYS).toBe(90)
   })
 
-  it('caps a limit above 180 days at 180 days', () => {
-    expect(resolveConsentValiditySeconds(365 * DAY_S)).toBe(180 * DAY_S)
+  const HOUR_S = 60 * 60
+
+  it('safety margin is one hour', () => {
+    expect(CONSENT_VALIDITY_SAFETY_MARGIN_SECONDS).toBe(HOUR_S)
   })
 
-  it('uses 180 days when the bank allows exactly 180 days', () => {
-    expect(resolveConsentValiditySeconds(180 * DAY_S)).toBe(180 * DAY_S)
+  it('caps a limit above 180 days at 180 days minus the margin', () => {
+    expect(resolveConsentValiditySeconds(365 * DAY_S)).toBe(180 * DAY_S - HOUR_S)
   })
 
-  it('uses a 90-day limit as is', () => {
-    expect(resolveConsentValiditySeconds(90 * DAY_S)).toBe(90 * DAY_S)
+  it('never requests exactly the bank maximum: 180 days allowed gives 180 days minus one hour', () => {
+    expect(resolveConsentValiditySeconds(180 * DAY_S)).toBe(180 * DAY_S - HOUR_S)
+    expect(resolveConsentValiditySeconds(180 * DAY_S)).toBeLessThan(180 * DAY_S)
   })
 
-  it('uses a limit below 90 days as is', () => {
-    expect(resolveConsentValiditySeconds(30 * DAY_S)).toBe(30 * DAY_S)
+  it('uses a 90-day limit minus the margin', () => {
+    expect(resolveConsentValiditySeconds(90 * DAY_S)).toBe(90 * DAY_S - HOUR_S)
+  })
+
+  it('uses a limit below 90 days minus the margin', () => {
+    expect(resolveConsentValiditySeconds(30 * DAY_S)).toBe(30 * DAY_S - HOUR_S)
+  })
+
+  it('keeps a tiny limit (at most two margins) as is', () => {
+    expect(resolveConsentValiditySeconds(2 * HOUR_S)).toBe(2 * HOUR_S)
+    expect(resolveConsentValiditySeconds(600)).toBe(600)
   })
 
   it('falls back to 90 days when the limit is unknown or invalid', () => {
@@ -1685,8 +1698,8 @@ describe('PSD2 consent validity', () => {
 
   it('resolveConsentValidUntil adds the resolved seconds to now', () => {
     expect(resolveConsentValidUntil(undefined, NOW).toISOString()).toBe('2027-03-01T10:00:00.000Z')
-    expect(resolveConsentValidUntil(400 * DAY_S, NOW).toISOString()).toBe('2027-05-30T10:00:00.000Z')
-    expect(resolveConsentValidUntil(30 * DAY_S, NOW).toISOString()).toBe('2026-12-31T10:00:00.000Z')
+    expect(resolveConsentValidUntil(400 * DAY_S, NOW).toISOString()).toBe('2027-05-30T09:00:00.000Z')
+    expect(resolveConsentValidUntil(30 * DAY_S, NOW).toISOString()).toBe('2026-12-31T09:00:00.000Z')
   })
 
   describe('request body', () => {
@@ -1715,14 +1728,20 @@ describe('PSD2 consent validity', () => {
       return JSON.parse(init.body).access.valid_until
     }
 
-    it('requests 180 days when the bank allows more', async () => {
+    it('requests 180 days minus the margin when the bank allows more', async () => {
       await startAuthorization('Bank', 'SE', 'https://app/cb', 's', 'business', undefined, undefined, undefined, 365 * DAY_S)
-      expect(sentValidUntil()).toBe('2027-05-30T10:00:00.000Z')
+      expect(sentValidUntil()).toBe('2027-05-30T09:00:00.000Z')
     })
 
-    it('requests the bank limit when it is below 180 days', async () => {
+    it('stays below now + the bank maximum even if their clock is 59 minutes behind ours', async () => {
+      await startAuthorization('Bank', 'SE', 'https://app/cb', 's', 'business', undefined, undefined, undefined, 180 * DAY_S)
+      const theirNow = NOW.getTime() - 59 * 60 * 1000
+      expect(new Date(sentValidUntil()).getTime()).toBeLessThanOrEqual(theirNow + 180 * DAY_S * 1000)
+    })
+
+    it('requests the bank limit minus the margin when it is below 180 days', async () => {
       await startAuthorization('Bank', 'SE', 'https://app/cb', 's', 'business', undefined, undefined, undefined, 30 * DAY_S)
-      expect(sentValidUntil()).toBe('2026-12-31T10:00:00.000Z')
+      expect(sentValidUntil()).toBe('2026-12-31T09:00:00.000Z')
     })
 
     it('requests 90 days when the limit is unknown', async () => {
@@ -1750,14 +1769,21 @@ describe('PSD2 consent validity', () => {
       })
     }
 
-    it('returns the matching bank limit in seconds', async () => {
+    it('returns the matching bank limit in seconds from maximum_consent_validity', async () => {
       fetchSpy.mockResolvedValueOnce(
         aspsps([
-          { name: 'Other', country: 'SE', max_consent_validity: 7776000 },
-          { name: 'Bank', country: 'SE', max_consent_validity: 15552000 },
+          { name: 'Other', country: 'SE', maximum_consent_validity: 7776000 },
+          { name: 'Bank', country: 'SE', maximum_consent_validity: 15552000 },
         ])
       )
       expect(await getMaxConsentValidity('Bank', 'SE', 'business')).toBe(15552000)
+    })
+
+    it('ignores a field under any other name (Enable Banking sends maximum_consent_validity)', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        aspsps([{ name: 'Bank', country: 'SE', max_consent_validity: 15552000 }])
+      )
+      expect(await getMaxConsentValidity('Bank', 'SE', 'business')).toBeUndefined()
     })
 
     it('returns undefined when the bank or the field is missing', async () => {
