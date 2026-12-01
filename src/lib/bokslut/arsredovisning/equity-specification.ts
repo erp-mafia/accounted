@@ -300,6 +300,9 @@ function analyse(entry: EquityEntry, posts: readonly EquityPostDefinition[]): En
   return { byConcept, byAccount, counter, equityNet }
 }
 
+/** The kinds internalKind gives: what leaves one equity post reaches another. */
+const INTERNAL_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMovementKind>(['resultatdisposition', 'omforing', 'fondemission'])
+
 /** The kind of a purely internal transfer between equity posts. */
 function internalKind(byConcept: ConceptAmountsMap): EquityMovementKind {
   const moved = [...byConcept.entries()].filter(([, amount]) => !isZeroOre(amount))
@@ -460,7 +463,7 @@ export function computeEquitySpecificationYear(
         kind: userKind,
       })
     }
-    const externalPart = parts.find((part) => part.kind !== 'resultatdisposition' && part.kind !== 'omforing' && part.kind !== 'fondemission')
+    const externalPart = parts.find((part) => !INTERNAL_KINDS.has(part.kind))
     kindByEntry.set(entry.id, externalPart?.kind ?? parts[0]?.kind ?? 'omforing')
     if (parts.some((part) => part.kind === 'ovrigt')) {
       unclassified.push({
@@ -591,11 +594,11 @@ const kr = roundWhole
  * The exact (öre) year as the årsredovisning prints it, in whole kronor: each
  * post closes on the balance sheet's own figure and opens on last year's
  * (the comparison column), the movements rounded so the column ties. A
- * rounding difference goes to the largest movement that had öre to round:
- * one booked in whole kronor (a dividend or disposition the stämma decided)
- * prints its booked amount, and a krona no movement can take is an 'ovrigt'
- * row. A real gap (the books do not open on last year's close) is an
- * 'ovrigt' row and a warning.
+ * rounding difference goes to a movement that had öre to round: one booked
+ * in whole kronor (a dividend or disposition the stämma decided) prints its
+ * booked amount, and a krona no movement can take without splitting a
+ * transfer between posts is an 'ovrigt' row. A real gap (the books do not
+ * open on last year's close) is an 'ovrigt' row and a warning.
  */
 function presentEquitySpecificationYear(
   exact: EquitySpecificationYear,
@@ -644,20 +647,41 @@ function presentEquitySpecificationYear(
     let { opening } = row
     const residual = kr(closing - opening - (Object.values(movements) as number[]).reduce((a, b) => a + b, 0))
     if (residual !== 0) {
-      // Only a movement with öre in its booked amount was rounded. One booked
-      // in whole kronor keeps it, as the balance sheet never changes an exact
-      // whole-krona post (k2-mapper.ts, smoothBrResidual). One that rounded to
-      // nothing may take it only in its own direction.
-      const roundedKinds = (Object.keys(exactMovements) as EquityMovementKind[]).filter((kind) => {
+      // Only a movement with öre in its booked amount was rounded, and the
+      // largest movement takes the krona when it is one of them. One booked in
+      // whole kronor (a dividend the stämma decided) keeps its amount, as the
+      // balance sheet never changes an exact whole-krona post (k2-mapper.ts,
+      // smoothBrResidual): the krona then goes to the largest other movement
+      // with öre that is not a transfer, whose two posts would otherwise
+      // differ. One that rounded to nothing takes at most one krona, in its
+      // own direction.
+      const hasOre = (kind: EquityMovementKind) => {
         const booked = exactMovements[kind] ?? 0
-        if (Math.abs(booked - kr(booked)) <= 0.000001) return false
-        return movements[kind] !== undefined || Math.sign(booked) === Math.sign(residual)
-      })
-      if (roundedKinds.length > 0 && Math.abs(residual) <= roundedKinds.length + 1) {
-        // Rounding to whole kronor: the largest rounded movement takes it.
-        const largest = roundedKinds.reduce((a, b) => (Math.abs(movements[b] ?? 0) > Math.abs(movements[a] ?? 0) ? b : a))
-        movements[largest] = kr((movements[largest] ?? 0) + residual)
-        if (movements[largest] === 0) delete movements[largest]
+        return Math.abs(booked - kr(booked)) > 0.000001
+      }
+      const largestOf = (kinds: EquityMovementKind[]) =>
+        kinds.reduce((a, b) => (Math.abs(movements[b] ?? 0) > Math.abs(movements[a] ?? 0) ? b : a))
+      const shown = Object.keys(movements) as EquityMovementKind[]
+      let taker: EquityMovementKind | undefined
+      if (Math.abs(residual) <= shown.filter(hasOre).length + 1) {
+        const largest = shown.length > 0 ? largestOf(shown) : undefined
+        if (largest !== undefined && hasOre(largest)) {
+          taker = largest
+        } else {
+          const candidates = (Object.keys(exactMovements) as EquityMovementKind[]).filter(
+            (kind) =>
+              hasOre(kind) &&
+              !INTERNAL_KINDS.has(kind) &&
+              (movements[kind] !== undefined ||
+                (Math.abs(residual) <= 1 && Math.sign(exactMovements[kind] ?? 0) === Math.sign(residual))),
+          )
+          if (candidates.length > 0) taker = largestOf(candidates)
+        }
+      }
+      if (taker !== undefined) {
+        // Rounding to whole kronor.
+        movements[taker] = kr((movements[taker] ?? 0) + residual)
+        if (movements[taker] === 0) delete movements[taker]
       } else if (!openingOf && Math.abs(residual) <= 1) {
         // Rounding with nothing moving and no comparison column to tie the
         // opening to: the opening takes it.
