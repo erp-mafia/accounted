@@ -12,6 +12,7 @@ import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ReportLibrary } from '@/components/reports/ReportLibrary'
 import { useRecentReports } from '@/components/reports/useRecentReports'
 import { getReport } from '@/lib/reports/catalog'
+import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
 
 /**
  * Reports catalog landing (concept "Tabellen"): one dry table grouped by
@@ -40,8 +41,14 @@ export default function ReportsPage() {
 
   // Open a report. Route-owning reports (cash flow, annual report, KPI, SIE)
   // navigate to their own page; the rest open the focused /reports/[slug] route.
-  const openReport = (slug: string) => {
+  // An account picked in a Kontoanalys row opens the huvudbok for that account.
+  const openReport = (slug: string, accountNumber?: string) => {
     const report = getReport(slug)
+    if (report?.picksAccount && accountNumber) {
+      pushRecent(slug)
+      router.push(huvudbokDrilldownHref(accountNumber, {}))
+      return
+    }
     if (report?.route) {
       const href =
         slug === 'arsredovisning' && selectedPeriod
