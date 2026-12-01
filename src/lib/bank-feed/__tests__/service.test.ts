@@ -1251,7 +1251,7 @@ describe('selectBankFeedAccounts', () => {
     const scoped = [{ ...stored[0], dedup_scope: 'eb-legacy' }, stored[1]]
     const accounts = [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }, { uid: 'ACC001', enabled: false, ledgerAccount: null }]
 
-    function atAccountStep(status: 'pending_selection' | 'active' = 'pending_selection') {
+    function atAccountStep(status: 'pending_selection' | 'active' = 'pending_selection', attemptsAtAccountStep: unknown[] = []) {
       mocks.connect.mockReturnValue(fakeConnect())
       mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status, session_id: 'consent-1', bank_name: 'Swedbank', accounts_data: scoped, aggregator: 'open_payments' } })
       mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: scoped })
@@ -1260,6 +1260,8 @@ describe('selectBankFeedAccounts', () => {
       return stub({
         bank_connections: [
           { data: picked, error: null },
+          // An active connection saved again first asks whether another of the bank is at its account step.
+          ...(status === 'active' ? [{ data: attemptsAtAccountStep, error: null }] : []),
           { data: [], error: null },
           { data: { ...picked, status: 'active' }, error: null },
           { data: { ...picked, status: 'active' }, error: null },
@@ -1298,10 +1300,16 @@ describe('selectBankFeedAccounts', () => {
       expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
     })
 
-    it('are never taken over by a later save of a connection already active', async () => {
-      const supabase = atAccountStep('active')
+    it('are asked for again by a later save, so a takeover that failed is tried once more, but never while a newer attempt of the bank is at its account step', async () => {
       takeoverAnswers(tookOver)
-      expect(await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts })).toMatchObject({ ok: true, data: { sync: null } })
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep('active') }, { connectionId: CONNECTION, accounts })).toMatchObject({ ok: true, data: { sync: null } })
+      expect(takeoverCalls()).toHaveLength(1)
+      expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: OLD }) }))
+
+      vi.clearAllMocks()
+      takeoverAnswers(tookOver)
+      const newer = '6b6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep('active', [{ id: newer }]) }, { connectionId: CONNECTION, accounts })).toMatchObject({ ok: true })
       expect(takeoverCalls()).toEqual([])
     })
 
@@ -1443,6 +1451,8 @@ describe('selectBankFeedAccounts', () => {
     const { supabase, rpc } = stub({
       bank_connections: [
         { data: active, error: null },
+        // No other connection of the bank at its account step: the takeover is asked again.
+        { data: [], error: null },
         { data: [{ id: EB_ROW, aggregator: 'enable_banking', accounts_data: [{ uid: 'eb-1', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }] }], error: null },
         { data: active, error: null },
       ],

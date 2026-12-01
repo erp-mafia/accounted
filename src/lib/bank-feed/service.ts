@@ -1282,9 +1282,9 @@ export interface SelectionInput {
  * connected again, a renewal): the rows reading the same accounts
  * (supersede_bank_connections) are revoked, their transactions and cash rows
  * handed to this connection, their dedup scope and sync history carried over.
- * Called once the selection has activated the connection, never when its
- * consent turns valid: a person who leaves at the account step keeps the
- * connection that works. The dedup scope finalize took from an Enable Banking
+ * Called by the saves of the selection, from the one that activates the
+ * connection, never when its consent turns valid: a person who leaves at the
+ * account step keeps the connection that works. The dedup scope finalize took from an Enable Banking
  * feed of an account is kept (p_preserve_scope_uids). A configuration that
  * moved between the read and the call is read once more; a failure leaves the
  * selection standing and is reported, as the Enable Banking handover's is.
@@ -1318,6 +1318,21 @@ async function supersedeOlderOpenPaymentsRows(ctx: OperationContext, connection:
       return
     }
   }
+}
+
+/** Another Open Payments connection of the same bank awaits its account selection; a failed read counts as one. */
+async function anotherAttemptAtAccountStep(ctx: OperationContext, connection: { id: string; bank_name: string | null }): Promise<boolean> {
+  if (!connection.bank_name) return true
+  const { data, error } = await ctx.supabase
+    .from('bank_connections')
+    .select('id')
+    .eq('company_id', ctx.companyId)
+    .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
+    .eq('bank_name', connection.bank_name)
+    .eq('status', 'pending_selection')
+    .neq('id', connection.id)
+    .limit(1)
+  return Boolean(error) || (data ?? []).length > 0
 }
 
 async function saveSelection(
@@ -1408,10 +1423,13 @@ async function saveSelection(
   })
 
   // The connection takes over the bank's older Open Payments rows (a
-  // reconnect, a renewal) with the selection that activates it. A later save
-  // of an active connection takes over nothing: it must never supersede a
-  // newer connection still at its account step.
-  if (connection.status === 'pending_selection') await supersedeOlderOpenPaymentsRows(ctx, connection)
+  // reconnect, a renewal) with the selection that activates it. Every later
+  // save asks again, so a takeover that failed is tried by the next one,
+  // except while another connection of the bank is at its account step: a
+  // save of this one must never supersede that newer attempt.
+  if (connection.status === 'pending_selection' || !(await anotherAttemptAtAccountStep(ctx, connection))) {
+    await supersedeOlderOpenPaymentsRows(ctx, connection)
+  }
 
   // The Enable Banking rows this connection takes over (./handover.ts): the
   // one a switch named, and any whose every account this connection now
