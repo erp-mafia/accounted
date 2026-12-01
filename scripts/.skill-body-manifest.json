@@ -24,8 +24,8 @@
     "version": 6
   },
   "horizontal/swedish-asset-accounting/accounts-and-registry": {
-    "hash": "b5567f495a34f593ff6066c97078c878cccedab16215f294dbe35d9b1d5f366b",
-    "version": 3
+    "hash": "7040eb66eeea1bd5bbbef041bbade293a872cb7fe65efb2c9d5b9d021c82d22e",
+    "version": 4
   },
   "horizontal/swedish-asset-accounting/depreciation": {
     "hash": "2722aed634874044485aca9ca3e00b5bb49509c77513dbd911d0ab3c90f5a941",
@@ -128,8 +128,8 @@
     "version": 1
   },
   "horizontal/swedish-ef-skatteplanering/rantefordelning-planning": {
-    "hash": "f1b82ee4633255ca03ccc3dd7d135fbcec3cb99507c6ba9ec5d3548f552e8b28",
-    "version": 1
+    "hash": "1b901f5f782e8e4df289df79d0b09519dfdf4af0a56f98a1dbb1e3378a19e648",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/rates-and-thresholds": {
     "hash": "63981d717aacc84726e87a532e5400e6c6027e12eb476e514be7a9fd04a6a05c",
@@ -300,8 +300,8 @@
     "version": 4
   },
   "horizontal/swedish-tax-planning/312-regler": {
-    "hash": "cca6216f8d52d222b285a0692398097129d160a0eb81a3aee2d6b95b9b0151bf",
-    "version": 3
+    "hash": "72bf53f16c3aff655b4a3370c55ce8a958b6231d2c5bf39b69cd5d0913224ca1",
+    "version": 4
   },
   "horizontal/swedish-tax-planning/kapitalforsakring": {
     "hash": "c1625850cbb0373660e732d18f5e1eec03e81da84541395074c389745f275e02",
@@ -380,8 +380,8 @@
     "version": 4
   },
   "horizontal/swedish-year-end-closing/pitfalls-and-rates": {
-    "hash": "06f3a02b359970d79add039a99021b672f59ac381bad95a83064b4730b382614",
-    "version": 4
+    "hash": "5eb5c94d4893dc7e523fab79e9c06370e4c5c3c46a9d1a57081927a9429a7627",
+    "version": 5
   },
   "horizontal/swedish-year-end-closing/reporting-and-filing": {
     "hash": "ea5224f8513bccf1d908edb21ee7ad2b824276ec6c676f09ef341850c0cee143",
