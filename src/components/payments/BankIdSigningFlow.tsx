@@ -88,6 +88,14 @@ export interface SigningClient {
   /** The other signatory's BankID for a signing the bank holds for them; the poll follows it. */
   secondSignature(input: { batchId: string; method: SigningMethod; personalNumber: string | null; psuAuthoriserId?: string | null }): Promise<SigningView>
   poll(input: { batchId: string; personalNumber: string | null; psuAuthoriserId?: string | null }, signal?: AbortSignal): Promise<SigningView>
+  /**
+   * Whether a failed poll ends the polling: asking again would get the same
+   * answer, and the signing can no longer be followed from here. Absent, every
+   * failure is asked again. The session poll leaves it out: its 404 may come
+   * from the active company switched in another tab, which switching back
+   * undoes while the BankID still runs, and its 401 from a failed session read.
+   */
+  pollEnds?: (failure: unknown) => boolean
   verification?: boolean
   /**
    * A signing link to the other signatory can be sent from here, when the
@@ -235,6 +243,8 @@ export function BankIdSigningFlow({
   const [returned, setReturned] = useState<PaymentSigningReturn | null>(resume)
   /** A refused start that left its payments where no start can reach them (crm#1357): the sentence that says where, in place of the start buttons. */
   const [stopped, setStopped] = useState<string | null>(null)
+  /** The signing whose poll ended at an answer that asking again cannot change (client.pollEnds). */
+  const [pollEndedFor, setPollEndedFor] = useState<string | null>(null)
   /** The signing this flow gives the second signature to, as the other signatory; null for a first signature. */
   const [second, setSecond] = useState<string | null>(secondSignatureBatchId)
   /** Skicka en länk: the payments that wait for the other signatory, while the link form is open in place of the flow. */
@@ -536,9 +546,13 @@ export function BankIdSigningFlow({
           return
         }
         if (view.status !== 'awaiting_signature') return
-      } catch {
+      } catch (error) {
         // A missed poll (network, a 5xx) is retried on the next tick; an abort ends here.
         if (stopped) return
+        if (client.pollEnds?.(error)) {
+          setPollEndedFor(batchId)
+          return
+        }
       }
       timer = setTimeout(tick, POLL_MS)
     }
@@ -699,6 +713,16 @@ export function BankIdSigningFlow({
             {methodLabel(leading)}
           </Button>
         </DialogFooter>
+      </div>
+    )
+  }
+
+  if (stage === 'signing' && signing?.status === 'awaiting_signature' && pollEndedFor === signing.batch_id) {
+    // The QR on screen no longer renews, so it is taken away.
+    return (
+      <div className="space-y-4 text-center">
+        <AttnLine className="text-center">{t('signing_poll_ended')}</AttnLine>
+        <DialogFooter>{closeButton}</DialogFooter>
       </div>
     )
   }
