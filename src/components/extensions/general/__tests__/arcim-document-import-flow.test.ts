@@ -29,6 +29,7 @@ import {
   foldDocumentImportSlice,
   type DocumentImportRunStatus,
 } from '@/extensions/general/arcim-migration/lib/document-import-run'
+import { guardStore } from '@/lib/company/tab-guard'
 
 function result(
   overrides: Partial<ArcimDocumentImportResult> = {},
@@ -711,14 +712,23 @@ describe('resumable import (one server slice per call)', () => {
       .mockImplementation(async () => jsonResponse({ error: { code: 'ACTIVE_COMPANY_CHANGED' } }, 409))
     const wait = vi.fn().mockResolvedValue(undefined)
     const onProgress = vi.fn()
+    const verifyActiveCompany = vi.fn()
+    guardStore.verifyActiveCompany = verifyActiveCompany
 
-    await expect(
-      runArcimDocumentImportToCompletion('consent-1', { fetcher, wait, onProgress, retryDelaysMs: [1, 2] }),
-    ).rejects.toMatchObject({ status: 409, problem: { code: 'ACTIVE_COMPANY_CHANGED', reconnectRequired: false } })
+    try {
+      await expect(
+        runArcimDocumentImportToCompletion('consent-1', { fetcher, wait, onProgress, retryDelaysMs: [1, 2] }),
+      ).rejects.toMatchObject({ status: 409, problem: { code: 'ACTIVE_COMPANY_CHANGED', reconnectRequired: false } })
+    } finally {
+      guardStore.verifyActiveCompany = null
+    }
     expect(fetcher).toHaveBeenCalledTimes(2)
     expect(wait).not.toHaveBeenCalled()
     // What "Försök igen" continues from: after the last slice that answered.
     expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 20, nextCursor: 'file-20' }))
+    // The tab guard checks the server and raises its dialog: the route's
+    // answer names this tab's company, so its header would not.
+    expect(verifyActiveCompany).toHaveBeenCalledTimes(1)
   })
 
   it('never retries a connection the provider refused, and offers the reconnect (B11)', async () => {
