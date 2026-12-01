@@ -25,6 +25,7 @@ vi.mock('@/lib/auth/resource-psu', () => ({
 
 import { FOLLOW_BANK_CONFIRMATION_MS, PERMANENT_SIGNING_FAILURES, pollPaymentSigning, restartPaymentSigning, startPaymentSigning, startSecondSignature } from '../signing'
 import { cancelPaymentOrder } from '../lifecycle'
+import { applyProviderState } from '../apply-state'
 import { PERMANENT_SIGNING_FAILURES as CLIENT_PERMANENT_SIGNING_FAILURES } from '@/components/payments/payment-order-status'
 
 let db: ReturnType<typeof createTableMockSupabase>
@@ -1669,6 +1670,32 @@ describe('pollPaymentSigning', () => {
       expect(events()).toContainEqual(expect.objectContaining({ payment_order_id: 'o1', event_type: 'error', detail: expect.objectContaining({ code: 'BANK_CANCEL_NOT_CONFIRMED' }) }))
       // Still in the signing, and no new signing is offered over it.
       expect(result).toMatchObject({ ok: true, data: { status: 'failed', orders: [expect.objectContaining({ id: 'o1', status: 'submitted' })], sign_anew: [] } })
+    })
+
+    it("keeps the bank's reason on an order it holds, so a later rejection without one still names the cause", async () => {
+      // The bank refused the BankID for missing rights, would not cancel the
+      // payment, and later rejected it without saying why.
+      const provider = fakeProvider({ pollSigning: failedWith('PSU_RIGHTS_MISSING'), cancelPayment: vi.fn().mockResolvedValue({ outcome: 'too_late', providerStatus: 'RCVD', unsigned: true }) })
+      registerPaymentInitiationProvider(provider)
+      const o1 = waitingOrder('o1', 1, { status: 'awaiting_signature' })
+      holdSigning(db, single(), [o1])
+
+      await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })
+      expect(o1).toMatchObject({ status: 'submitted', provider_payment_id: 'pay-1', provider_error_code: 'PSU_RIGHTS_MISSING' })
+
+      await applyProviderState(db.supabase as never, { ...o1 }, { providerStatus: 'RJCT', status: 'rejected', messages: [] }, null, log as never)
+      expect(o1).toMatchObject({ status: 'rejected', provider_error_code: 'PSU_RIGHTS_MISSING' })
+    })
+
+    it('writes no reason on a held order when the bank named none', async () => {
+      const provider = fakeProvider({ pollSigning: vi.fn().mockResolvedValue({ state: 'failed', challenge: null, failureCode: null }), cancelPayment: vi.fn().mockResolvedValue({ outcome: 'too_late', providerStatus: 'RCVD', unsigned: true }) })
+      registerPaymentInitiationProvider(provider)
+      const o1 = waitingOrder('o1', 1, { status: 'awaiting_signature' })
+      holdSigning(db, single(), [o1])
+
+      await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })
+
+      expect(o1).toMatchObject({ status: 'submitted', provider_error_code: null })
     })
 
     it('never cancels a payment that moved on while the bank answered', async () => {

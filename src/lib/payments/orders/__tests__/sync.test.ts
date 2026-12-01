@@ -244,7 +244,8 @@ describe('syncPaymentOrderStatuses', () => {
       const result = await run()
 
       expect(result).toMatchObject({ abandoned: 1 })
-      expect(orders[0]).toMatchObject({ status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'pay-o1' })
+      // The bank's own code for the BankID stays on the order it holds: a later rejection may name none.
+      expect(orders[0]).toMatchObject({ status: 'submitted', batch_id: 'batch-1', provider_payment_id: 'pay-o1', provider_error_code: 'USER_CANCEL' })
       expect(signing.status).toBe('failed')
       expect(events()).toContainEqual(expect.objectContaining({ payment_order_id: 'o1', event_type: 'error', detail: expect.objectContaining({ code: 'BANK_CANCEL_NOT_CONFIRMED' }) }))
     })

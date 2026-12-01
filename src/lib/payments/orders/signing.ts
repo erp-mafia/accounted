@@ -1520,7 +1520,7 @@ async function pollSigningAsItStands(
     const code = progress.failureCode ?? 'SCA_FAILED'
     const actor = { companyId: ctx.companyId, userId: ctx.userId, log: ctx.log }
     const signingIds = { batchId: batch.id, authorisationId: batch.provider_authorisation_id }
-    const stopped = await endFailedSigning(writer, actor, provider, party.ctx, signingIds, orders, { reason: code, detail: { code, stage: 'signing' } })
+    const stopped = await endFailedSigning(writer, actor, provider, party.ctx, signingIds, orders, { reason: code, detail: { code, stage: 'signing' }, providerCode: progress.failureCode })
     const after = await readBack(writer, ctx, batch.id)
     const signAnew = stopped && stopped.kept.length === 0 && !PERMANENT_SIGNING_FAILURES.has(code) ? stopped.released.map((r) => r.order.id) : []
     return { ok: true, data: { ...view(after?.batch ?? batch, after?.orders ?? orders, null, code), sign_anew: signAnew } }
