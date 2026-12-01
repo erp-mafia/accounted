@@ -498,12 +498,16 @@ export async function updateCompanySettings(
   }
   // The small-business exemption (ML 18 kap.) is for a seller outside the VAT
   // register: a registered company never has it on, so registering retires it
-  // and turning it on while registered stores off. Written only when it is or
-  // would be on, so a save reaching a database without the column yet does
-  // not name it.
+  // and turning it on while registered stores off (the row's trigger holds the
+  // same rule for saves that cross). Written only when it is or would be on,
+  // and an off is not named while the stored row has no such column yet, so a
+  // save reaching a database without it still goes through.
   const registeredAfter = (body.vat_registered ?? oldSettings?.vat_registered) !== false
   if (registeredAfter && (body.vat_small_business_exemption || oldSettings?.vat_small_business_exemption)) {
     body.vat_small_business_exemption = false
+  }
+  if (body.vat_small_business_exemption === false && oldSettings && !('vat_small_business_exemption' in oldSettings)) {
+    delete body.vat_small_business_exemption
   }
   if (body.vat_has_eu_trade === false) {
     body.periodisk_sammanstallning_enabled = false
@@ -875,15 +879,13 @@ export async function withEntityTypeFallback<T extends SettingsRow>(
 
 /**
  * The columns of the settings.get read, but the recent one getCompanySettings
- * reads beside them while their migrations may still be on their way:
- * invoice_ocr_length_digit (20261123152500), invoice_send_order,
- * preliminary_tax_first_due_date (20261128001000) and
+ * reads beside them while its migration may still be on its way:
  * vat_small_business_exemption (20261201131000). A column moves in here once its
  * migration is applied everywhere: the read without the recent columns must
  * still return every setting that is stored.
  */
 const SETTINGS_READ_COLUMNS =
-  'entity_type, company_name, org_number, address_line1, address_line2, postal_code, city, registered_office, country, phone, email, website, default_our_reference, tax_contact_name, tax_contact_phone, tax_contact_email, bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id, invoice_payment_accounts, invoice_prefix, next_invoice_number, next_arrival_number, invoice_default_days, invoice_default_notes, ore_rounding, invoice_show_ocr, invoice_show_bankgiro, invoice_show_plusgiro, invoice_show_swish, invoice_show_payment_qr, invoice_qr_mode, invoice_show_logo, invoice_show_article_number, invoice_show_company_name, invoice_company_name_position, invoice_late_fee_text, invoice_credit_terms_text, invoice_payment_links_enabled, invoice_email_texts, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_reply_to, invoice_primary_color, invoice_accent_color, invoice_font_family, invoice_header_text, invoice_footer_text, send_invoice_reminders, reminder_days_level_1, reminder_days_level_2, reminder_days_level_3, reminder_text_overrides, reminder_fee_enabled, reminder_fee_amount, reminder_interest_rate_override, default_voucher_series, default_voucher_series_per_source_type, voucher_series_labels, sector_slug, dimensions_enabled, mileage_enabled, sales_orders_enabled, quotes_enabled, proforma_enabled, recurring_invoices_enabled, self_billing_enabled, self_billing_prefix, next_self_billing_number, self_billing_acceptance_text, salary_vacation_year_basis, f_skatt, vat_registered, vat_number, moms_period, vat_taxable_base_over_40m, vat_has_eu_trade, vat_filing_method, periodisk_sammanstallning_enabled, periodisk_sammanstallning_period, periodisk_sammanstallning_filing_method, kontrolluppgifter_enabled, rot_rut_enabled, oss_enabled, ioss_enabled, intrastat_enabled, punktskatt_enabled, fyllnadsinbetalning_enabled, fiscal_year_start_month, preliminary_tax_monthly, pays_salaries, employer_registered, employer_seasonal, accounting_method, defer_invoice_booking, aktiekapital, antal_aktier, bookkeeping_locked_through, auto_lock_period_days, onboarding_complete, nordea_agreement_id, invoice_late_fee_text_en, invoice_credit_terms_text_en'
+  'entity_type, company_name, org_number, address_line1, address_line2, postal_code, city, registered_office, country, phone, email, website, default_our_reference, tax_contact_name, tax_contact_phone, tax_contact_email, bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id, invoice_payment_accounts, invoice_prefix, next_invoice_number, next_arrival_number, invoice_default_days, invoice_default_notes, ore_rounding, invoice_show_ocr, invoice_show_bankgiro, invoice_show_plusgiro, invoice_show_swish, invoice_show_payment_qr, invoice_qr_mode, invoice_show_logo, invoice_show_article_number, invoice_show_company_name, invoice_company_name_position, invoice_late_fee_text, invoice_credit_terms_text, invoice_payment_links_enabled, invoice_email_texts, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_reply_to, invoice_primary_color, invoice_accent_color, invoice_font_family, invoice_header_text, invoice_footer_text, send_invoice_reminders, reminder_days_level_1, reminder_days_level_2, reminder_days_level_3, reminder_text_overrides, reminder_fee_enabled, reminder_fee_amount, reminder_interest_rate_override, default_voucher_series, default_voucher_series_per_source_type, voucher_series_labels, sector_slug, dimensions_enabled, mileage_enabled, sales_orders_enabled, quotes_enabled, proforma_enabled, recurring_invoices_enabled, self_billing_enabled, self_billing_prefix, next_self_billing_number, self_billing_acceptance_text, salary_vacation_year_basis, f_skatt, vat_registered, vat_number, moms_period, vat_taxable_base_over_40m, vat_has_eu_trade, vat_filing_method, periodisk_sammanstallning_enabled, periodisk_sammanstallning_period, periodisk_sammanstallning_filing_method, kontrolluppgifter_enabled, rot_rut_enabled, oss_enabled, ioss_enabled, intrastat_enabled, punktskatt_enabled, fyllnadsinbetalning_enabled, fiscal_year_start_month, preliminary_tax_monthly, pays_salaries, employer_registered, employer_seasonal, accounting_method, defer_invoice_booking, aktiekapital, antal_aktier, bookkeeping_locked_through, auto_lock_period_days, onboarding_complete, nordea_agreement_id, invoice_late_fee_text_en, invoice_credit_terms_text_en, invoice_ocr_length_digit, invoice_send_order, preliminary_tax_first_due_date'
 
 /**
  * The settings row for the API read (settings.get): every column a settings
@@ -894,7 +896,7 @@ const SETTINGS_READ_COLUMNS =
 export async function getCompanySettings(ctx: OperationContext): Promise<OperationOutcome<SettingsRow>> {
   let read = await ctx.supabase
     .from('company_settings')
-    .select(`${SETTINGS_READ_COLUMNS}, invoice_ocr_length_digit, invoice_send_order, preliminary_tax_first_due_date, vat_small_business_exemption`)
+    .select(`${SETTINGS_READ_COLUMNS}, vat_small_business_exemption`)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
   if (isMissingColumnError(read.error)) {

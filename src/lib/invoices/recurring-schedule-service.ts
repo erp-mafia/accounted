@@ -460,8 +460,15 @@ export async function executeRecurringSchedule(
     for (const item of items) item.vat_rate = 0
   }
   // Momsbefriad (ML 18 kap.): the notice the spawned invoice carries, as
-  // deriveInvoiceVatHeader stamps it on the builder's path.
-  const smallBusinessExemption = notVatRegistered && (await readSmallBusinessExemption(supabase, schedule.company_id))
+  // deriveInvoiceVatHeader stamps it on the builder's path. A failed read
+  // throws like the one above: with auto_send the invoice would be issued
+  // without the notice.
+  let smallBusinessExemption = false
+  if (notVatRegistered) {
+    const exemptionRead = await readSmallBusinessExemption(supabase, schedule.company_id)
+    if (!exemptionRead.ok) throw new Error('Small-business exemption read failed')
+    smallBusinessExemption = exemptionRead.exemption
+  }
 
   // Öre-exact amounts, the rule buildInvoiceWriteData applies: each line net
   // is computeLineNet (whole öre) and the header sums are rounded.

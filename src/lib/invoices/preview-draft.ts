@@ -505,7 +505,10 @@ async function buildDraftPreview(params: {
   const lineRates = [...new Set(billable.map((item) => item.vat_rate))]
   const vatHeader = deriveInvoiceVatHeader(vatRules, lineRates, {
     vatRegistered: !notVatRegistered,
-    smallBusinessExemption: smallBusinessExemptionApplies(company.vat_small_business_exemption === true, customer, rows),
+    smallBusinessExemption: smallBusinessExemptionApplies(company.vat_small_business_exemption === true, customer, rows, {
+      documentType: docType,
+      lateInterest: input.is_late_interest_invoice === true,
+    }),
   })
   const vatRate = isDeliveryNote ? 0 : lineRates.length > 1 ? null : (lineRates[0] ?? vatRules.rate)
 

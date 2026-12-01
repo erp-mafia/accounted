@@ -134,6 +134,55 @@ describe('syncDraftVatHeadersForCustomer', () => {
     ])
   })
 
+  it('leaves a momsbefriad seller\'s drafts as they are when the exemption cannot be read', async () => {
+    mock.enqueueMany([
+      { data: validatedFr },
+      {
+        data: [
+          {
+            id: 'draft-1',
+            vat_treatment: 'exempt',
+            moms_ruta: null,
+            reverse_charge_text: SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
+            items: [{ vat_rate: 0, line_type: 'product', revenue_account: null }],
+          },
+        ],
+      },
+      { data: { vat_registered: false } },
+      { data: null, error: { code: '08006', message: 'connection failure' } },
+    ])
+
+    expect(await syncDraftVatHeadersForCustomer(supabase, 'company-1', 'customer-1')).toBe(0)
+    expect(mock.findCall('invoices', 'update')).toBeUndefined()
+  })
+
+  it('stamps no notice on a momsbefriad seller\'s delivery note', async () => {
+    mock.enqueueMany([
+      { data: { id: 'customer-1', customer_type: 'swedish_business', country: 'SE', vat_number: null, vat_number_validated: false } },
+      {
+        data: [
+          {
+            id: 'draft-1',
+            document_type: 'delivery_note',
+            vat_treatment: 'standard_25',
+            moms_ruta: '05',
+            reverse_charge_text: null,
+            items: [{ vat_rate: 0, line_type: 'product', revenue_account: null }],
+          },
+        ],
+      },
+      { data: { vat_registered: false } },
+      { data: { vat_small_business_exemption: true } },
+      { data: null, error: null },
+    ])
+
+    await syncDraftVatHeadersForCustomer(supabase, 'company-1', 'customer-1')
+
+    expect(mock.findCall('invoices', 'update')).toEqual([
+      { vat_treatment: 'exempt', moms_ruta: null, reverse_charge_text: null },
+    ])
+  })
+
   it('writes nothing when the header already matches', async () => {
     mock.enqueueMany([
       { data: validatedFr },

@@ -29,6 +29,16 @@ describe('smallBusinessExemptionApplies', () => {
     expect(smallBusinessExemptionApplies(true, { customer_type: 'eu_business', country: null }, product)).toBe(false)
     expect(smallBusinessExemptionApplies(true, { customer_type: 'non_eu_business', country: 'US' }, product)).toBe(false)
     expect(smallBusinessExemptionApplies(true, { customer_type: 'individual', country: 'NO' }, product)).toBe(false)
+    // A country stated but not recognised is not read as Sweden.
+    expect(smallBusinessExemptionApplies(true, { customer_type: 'individual', country: 'Atlantis' }, product)).toBe(false)
+    expect(smallBusinessExemptionApplies(true, { customer_type: 'individual', country: 'Sverige' }, product)).toBe(true)
+  })
+
+  it('does not apply to a delivery note, or a räntefaktura known by its flag', () => {
+    const swedish = { customer_type: 'swedish_business', country: 'SE' } as const
+    expect(smallBusinessExemptionApplies(true, swedish, product, { documentType: 'delivery_note' })).toBe(false)
+    expect(smallBusinessExemptionApplies(true, swedish, product, { lateInterest: true })).toBe(false)
+    expect(smallBusinessExemptionApplies(true, swedish, product, { documentType: 'invoice', lateInterest: false })).toBe(true)
   })
 
   it('does not apply to a räntefaktura: dröjsmålsränta is no supply', () => {
@@ -74,13 +84,17 @@ describe('readSmallBusinessExemption', () => {
   }
 
   it('reads the stored setting', async () => {
-    expect(await read({ data: { vat_small_business_exemption: true }, error: null })).toBe(true)
-    expect(await read({ data: { vat_small_business_exemption: false }, error: null })).toBe(false)
-    expect(await read({ data: null, error: null })).toBe(false)
+    expect(await read({ data: { vat_small_business_exemption: true }, error: null })).toEqual({ ok: true, exemption: true })
+    expect(await read({ data: { vat_small_business_exemption: false }, error: null })).toEqual({ ok: true, exemption: false })
+    expect(await read({ data: null, error: null })).toEqual({ ok: true, exemption: false })
   })
 
   it('reads off while the column is not in the database yet', async () => {
-    expect(await read({ data: null, error: { code: '42703', message: 'column does not exist' } })).toBe(false)
+    expect(await read({ data: null, error: { code: '42703', message: 'column does not exist' } })).toEqual({ ok: true, exemption: false })
+  })
+
+  it('returns any other failed read, so the caller fails closed', async () => {
+    expect(await read({ data: null, error: { code: '08006', message: 'connection failure' } })).toMatchObject({ ok: false })
   })
 })
 

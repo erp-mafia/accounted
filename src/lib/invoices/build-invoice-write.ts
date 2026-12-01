@@ -320,8 +320,15 @@ export async function buildInvoiceWriteData(params: {
     .eq('company_id', companyId)
     .maybeSingle()
   const notVatRegistered = vatSettings?.vat_registered === false
-  // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from it.
-  const smallBusinessExemption = notVatRegistered && (await readSmallBusinessExemption(supabase, companyId))
+  // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from
+  // it. A failed read refuses the write rather than store an invoice without
+  // the notice it needs.
+  let smallBusinessExemption = false
+  if (notVatRegistered) {
+    const exemptionRead = await readSmallBusinessExemption(supabase, companyId)
+    if (!exemptionRead.ok) return { ok: false, dbError: exemptionRead.error }
+    smallBusinessExemption = exemptionRead.exemption
+  }
   if (notVatRegistered && documentType !== 'delivery_note') {
     for (const item of items) item.vat_rate = 0
   }
@@ -759,7 +766,7 @@ export async function buildInvoiceWriteData(params: {
   // deriveInvoiceVatHeader for the mixed-rate and Swedish-rate rules).
   const vatHeader = deriveInvoiceVatHeader(vatRules, [...uniqueRates], {
     vatRegistered: !notVatRegistered,
-    smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items),
+    smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items, { documentType }),
   })
 
   // "Härleds automatiskt" by article type (crm#1661), following the

@@ -14,22 +14,28 @@ const log = createLogger('invoices/small-business-exemption')
  * beside it. It decides only the VAT notice the invoice carries
  * (deriveInvoiceVatHeader), never an amount or a booking.
  *
- * false when the column is not there yet: Vercel serves this code up to a few
+ * Off when the column is not there yet: Vercel serves this code up to a few
  * hours before CI applies its migration, and an invoice written meanwhile
- * keeps the generic notice it had before. Any other failed read is logged
- * and reads false for the same reason.
+ * keeps the generic notice it had before. Any other failed read is returned,
+ * and the caller fails closed: an invoice stored without the notice it needs
+ * would be issued without it, since the PDF prints only the stored notice.
  */
-export async function readSmallBusinessExemption(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+export async function readSmallBusinessExemption(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<{ ok: true; exemption: boolean } | { ok: false; error: unknown }> {
   const { data, error } = await supabase
     .from('company_settings')
     .select('vat_small_business_exemption')
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) {
-    if (!isMissingColumnError(error)) log.warn('small-business exemption read failed', { companyId, error })
-    return false
+    if (isMissingColumnError(error)) return { ok: true, exemption: false }
+    log.warn('small-business exemption read failed', { companyId, error })
+    return { ok: false, error }
   }
-  return (data as { vat_small_business_exemption?: boolean | null } | null)?.vat_small_business_exemption === true
+  const exemption = (data as { vat_small_business_exemption?: boolean | null } | null)?.vat_small_business_exemption === true
+  return { ok: true, exemption }
 }
 
 /** The buyer facts the exemption reads: who it is and where. */
@@ -45,21 +51,25 @@ export type SmallBusinessBuyer = { customer_type: CustomerType; country?: string
  *    where the buyer is established, 6 kap. 33 §), and whether such a seller
  *    must register then is not settled here, so that invoice keeps the
  *    generic line. A buyer with no country stated is in Sweden when it is a
- *    private person or a Swedish business.
+ *    private person or a Swedish business; a country stated but not
+ *    recognised is not read as Sweden.
  *  - A supply: lines that all book interest income (a räntefaktura's
  *    dröjsmålsränta, outsideScopeLineRefusal) are no supply (ML 8 kap.
- *    2-3 §§), so 18 kap. 4 § does not exempt them.
+ *    2-3 §§), so 18 kap. 4 § does not exempt them. A preview's lines carry
+ *    no account yet, so there the räntefaktura is known by its flag.
+ *  - An invoice: a delivery note (följesedel) carries no VAT notice.
  */
 export function smallBusinessExemptionApplies(
   exemption: boolean,
   customer: SmallBusinessBuyer,
   items: ReadonlyArray<{ line_type?: string | null; revenue_account?: string | null }>,
+  document: { documentType?: string | null; lateInterest?: boolean } = {},
 ): boolean {
+  if (document.documentType === 'delivery_note' || document.lateInterest === true) return false
   return exemption && buyerInSweden(customer) && outsideScopeLineRefusal(items) !== null
 }
 
 function buyerInSweden(customer: SmallBusinessBuyer): boolean {
-  const country = normalizeCountryCode(customer.country)
-  if (country) return country === 'SE'
+  if (customer.country?.trim()) return normalizeCountryCode(customer.country) === 'SE'
   return customer.customer_type === 'individual' || customer.customer_type === 'swedish_business'
 }

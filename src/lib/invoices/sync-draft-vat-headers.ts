@@ -15,6 +15,7 @@ interface DraftRow {
   reverse_charge_text: string | null
   vat_treatment_override: InvoiceVatTreatmentOverride | null
   delivery_country: string | null
+  document_type: string | null
   items: { vat_rate: number | null; line_type: string | null; revenue_account?: string | null }[] | null
 }
 
@@ -86,7 +87,7 @@ export async function syncDraftVatHeadersForCustomer(
     const { data: drafts } = await followingDrafts(
       supabase,
       companyId,
-      'id, vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override, delivery_country, items:invoice_items(vat_rate, line_type, revenue_account)',
+      'id, vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override, delivery_country, document_type, items:invoice_items(vat_rate, line_type, revenue_account)',
     ).eq('customer_id', customerId)
     if (!drafts || drafts.length === 0) return 0
 
@@ -96,7 +97,10 @@ export async function syncDraftVatHeadersForCustomer(
       .eq('company_id', companyId)
       .maybeSingle()
     const vatRegistered = settings?.vat_registered !== false
-    const smallBusinessExemption = !vatRegistered && (await readSmallBusinessExemption(supabase, companyId))
+    // A failed read leaves every draft as it is (best effort, as above).
+    const exemptionRead = vatRegistered ? null : await readSmallBusinessExemption(supabase, companyId)
+    if (exemptionRead && !exemptionRead.ok) return 0
+    const smallBusinessExemption = exemptionRead?.exemption === true
 
     // The select is built from DRAFT_VAT_CUSTOMER_FIELDS, so its row type is
     // not inferred from a literal: the fields are named here instead.
@@ -130,7 +134,9 @@ export async function syncDraftVatHeadersForCustomer(
       if (!rules) continue
       const header = deriveInvoiceVatHeader(rules, lineRates, {
         vatRegistered,
-        smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, current, draft.items ?? []),
+        smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, current, draft.items ?? [], {
+          documentType: draft.document_type,
+        }),
       })
       if (
         !fallback &&

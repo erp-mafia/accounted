@@ -90,6 +90,16 @@ export function TaxSettingsForm({
   const t = useTranslations('settings_tax_form')
   const [vatRegistered, setVatRegistered] = useState(settings.vat_registered ?? false)
   const [smallBusinessExemption, setSmallBusinessExemption] = useState(settings.vat_small_business_exemption ?? false)
+  // A save that registers the company turns the exemption off on the server:
+  // follow the stored value when a save changes it, so turning registration
+  // off later neither shows nor resends what the server cleared. A choice not
+  // yet saved stays while the stored value holds.
+  const storedExemption = settings.vat_small_business_exemption ?? false
+  const [followedExemption, setFollowedExemption] = useState(storedExemption)
+  if (storedExemption !== followedExemption) {
+    setFollowedExemption(storedExemption)
+    setSmallBusinessExemption(storedExemption)
+  }
   const [fSkatt, setFSkatt] = useState(settings.f_skatt ?? true)
   // A switch once opened stays a switch: the snapshot loads after the form,
   // and a fact must never stand over a value the person changed.

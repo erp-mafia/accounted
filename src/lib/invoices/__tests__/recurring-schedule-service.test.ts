@@ -1788,6 +1788,17 @@ describe('executeRecurringSchedule VAT registration gate (issue #1719)', () => {
     })
   })
 
+  it('spawns nothing when the exemption cannot be read: with auto_send it would go out without its notice', async () => {
+    enqueue({ data: customer, error: null }) // customers select
+    enqueue({ data: { vat_registered: false }, error: null }) // company_settings VAT gate
+    enqueue({ data: null, error: { code: '08006', message: 'connection failure' } }) // momsbefriad
+
+    await expect(executeRecurringSchedule(client, makeSchedule(), today, { suppressAutoSend: true })).rejects.toThrow(
+      'Small-business exemption read failed',
+    )
+    expect(inserted['invoices'] ?? []).toHaveLength(0)
+  })
+
   it('keeps VAT for a registered company', async () => {
     enqueueCreatePath(true)
 
