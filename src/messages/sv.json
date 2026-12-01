@@ -15550,7 +15550,9 @@
     "excluded_period_not_ended": "{name}: perioden är inte slut än, så den ingår inte.",
     "pay_only_this": "Betala bara den här deklarationen",
     "not_filed_part": "{name} är inte markerad som inlämnad.",
-    "possible_duplicate_part": "En bankbetalning till Skatteverket på samma belopp som {name} gick iväg {date}. Kontrollera att den inte redan är betald."
+    "possible_duplicate_part": "En bankbetalning till Skatteverket på samma belopp som {name} gick iväg {date}. Kontrollera att den inte redan är betald.",
+    "possible_duplicate_open": "{state, select, prepared {En bankbetalning till Skatteverket på samma belopp är redan förberedd för {date} men inte signerad. Signera eller avbryt den i stället för att betala igen.} other {En bankbetalning till Skatteverket på samma belopp är redan signerad för {date}. Kontrollera att deklarationen inte redan är betald.}}",
+    "possible_duplicate_open_part": "{state, select, prepared {En bankbetalning till Skatteverket på samma belopp som {name} är redan förberedd för {date} men inte signerad. Signera eller avbryt den i stället för att betala igen.} other {En bankbetalning till Skatteverket på samma belopp som {name} är redan signerad för {date}. Kontrollera att den inte redan är betald.}}"
   },
   "expense_claims": {
     "title": "Utlägg",
