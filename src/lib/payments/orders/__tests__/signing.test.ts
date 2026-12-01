@@ -1608,6 +1608,25 @@ describe('pollPaymentSigning', () => {
       expect(result).toMatchObject({ ok: true, data: { status: 'failed', failure_code: 'SIGNING_SESSION_EXPIRED', orders: [], sign_anew: ['o1'] } })
     })
 
+    it('still offers to sign anew when the signing cannot be read back after it ended', async () => {
+      const provider = fakeProvider({ pollSigning: failedWith('USER_CANCEL') })
+      registerPaymentInitiationProvider(provider)
+      const o1 = waitingOrder('o1', 1, { status: 'awaiting_signature' })
+      holdSigning(db, single(), [o1])
+      const held = rowsTable([single()])
+      let reads = 0
+      db.setTable('payment_order_batches', (chain) => {
+        const isRead = !chain.some((c) => c.method === 'update')
+        if (isRead && ++reads > 1) return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        return held(chain)
+      })
+
+      const result = await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })
+
+      expect(result).toMatchObject({ ok: true, data: { failure_code: 'USER_CANCEL', sign_anew: ['o1'] } })
+      expect(log.warn).toHaveBeenCalledWith('signing could not be read back after its write', expect.objectContaining({ batchId: 'batch-1' }))
+    })
+
     it('does the same for every payment of a basket, and only for the attempt it read', async () => {
       const provider = fakeProvider({ pollSigning: failedWith('USER_CANCEL') })
       registerPaymentInitiationProvider(provider)

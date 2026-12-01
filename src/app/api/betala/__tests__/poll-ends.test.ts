@@ -107,7 +107,7 @@ describe('the signing link poll ends where asking again cannot change the answer
     expect(answer.ok === false && answer.status >= 500).toBe(true)
   })
 
-  it('asks again after a failed read of the signing behind the link', async () => {
+  it('asks again when the signing service throws (a failed read of the signing throws there: signing.test.ts)', async () => {
     db.setTable('payment_signing_links', { data: link() })
     signing.pollPaymentSigning.mockRejectedValue({ code: '57014', message: 'canceling statement due to statement timeout' })
     const answer = await pollThroughRoute()
