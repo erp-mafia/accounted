@@ -14,7 +14,10 @@
  *   4. Imports it with `importBankFile()`, the service behind the dashboard's
  *      /api/import/bank-file/execute too, so a v1 import has the same effects.
  *      The caller chooses no ledger, so the rows bind to the cash account the
- *      file names and nothing about the account can refuse the file.
+ *      file names and nothing about the account can refuse the file. The one
+ *      choice is `currency_accounts`, each currency's own account: a PayPal
+ *      download needs it for every currency it holds (needsAccountPerCurrency),
+ *      and the accounts named are checked as the dashboard checks a pick.
  *   5. Records the result on the `operations` table for consistent
  *      polling-shape with SIE imports.
  *
@@ -36,12 +39,14 @@ import {
   detectFileFormat,
   generateFileHash,
   unreadRows,
+  fileWarnings,
 } from '@/lib/import/bank-file/parser'
-import { importBankFile } from '@/lib/import/bank-file/import-file'
+import { chooseBankFileLedgers, importBankFile } from '@/lib/import/bank-file/import-file'
+import { currenciesWithoutAccount, needsAccountPerCurrency } from '@/lib/import/bank-file/currency-accounts'
 import { decodeBankFile } from '@/lib/import/bank-file/workbook'
 import { headerLikeCells, unrecognizedColumnsMessages } from '@/lib/import/bank-file/columns'
 import type { BankFileFormatId } from '@/lib/import/bank-file/types'
-import { BANK_FILE_FORMAT_IDS } from '@/lib/api/schemas'
+import { BANK_FILE_FORMAT_IDS, BankFileCurrencyAccountsSchema } from '@/lib/api/schemas'
 import { archiveBankFileOriginal } from '@/lib/import/bank-file/arrival'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -68,7 +73,18 @@ const ImportQuery = z.object({
   format: BankFormatEnum.optional().describe(
     'Force this bank file format instead of auto-detection. Omit to auto-detect.',
   ),
+  currency_accounts: z.string().optional().describe(
+    'Each currency\'s own cash account for a file in several currencies, as CODE:ledger pairs separated by commas, e.g. `USD:1933,EUR:1932,SEK:1935`. Required for a PayPal activity download, for every currency it holds. Each ledger must be an active 19xx account of the company in that currency (a cash account is created on it when it has none).',
+  ),
 })
+
+/** `USD:1933,EUR:1932` as { USD: '1933', EUR: '1932' }, for BankFileCurrencyAccountsSchema to check. */
+function currencyAccountPairs(value: string): Record<string, string> {
+  return Object.fromEntries(value.split(',').map((pair) => {
+    const [currency = '', ledger = ''] = pair.split(':').map((part) => part.trim())
+    return [currency, ledger]
+  }))
+}
 
 registerEndpoint({
   operation: 'imports.bank',
@@ -87,8 +103,9 @@ registerEndpoint({
     'Wise transaction-history rows with refunded or unknown statuses, unknown directions, or different source and target currencies are rejected instead of guessed. Import the matching per-currency Wise balance statements.',
     'Duplicate detection is by external_id (composed from format + date + description + amount + row index, or the camt.053 entry reference / Wise transfer id / PayPal transaction id where the file carries one); a re-import of the same file typically deduplicates rather than creating doubles.',
     'Rows bind to the cash account the file names when the company already has it. A file covering a period a completed SIE import booked is matched against the imported vouchers and never auto-categorized.',
-    'A PayPal activity download holds every currency of the PayPal account in one file: each row keeps its own currency, and the rows of each currency bind to the company\'s default cash account in that currency (the only enabled one, else the primary; unbound when neither). To put each currency on an account of your choice, import the file in the app.',
-    'A file with no currency column (most Swedish bank exports) imports in the currency of the cash account its rows bind to, and in SEK when they bind to none. A file that states its currency is never imported onto an account in another currency.',
+    'A PayPal activity download holds every currency of the PayPal account in one file, and it is the PayPal balance, never the company\'s bank account. Name each currency\'s account with `currency_accounts` (USD:1933,EUR:1932,SEK:1935): a file holding a currency it does not name is refused with 400 VALIDATION_ERROR, `details.missing_currencies` naming them, and nothing is imported. Other formats take `currency_accounts` too; their currencies without one bind as before.',
+    'Read `warnings` on the operation result: what the parser says about the file as a whole, such as PayPal dates that read both month first and day first (read month first, as PayPal writes English).',
+    'A file with no currency column (most Swedish bank exports) imports in the currency of the cash account its rows bind to, and in SEK when they bind to none. When such a file names a bank account, the SEK cash account of that bank account is taken first. A file that states its currency is never imported onto an account in another currency.',
     'A row the parser cannot read is skipped and the rest are imported. The operation still ends succeeded, so read its result: `import_complete: false` means rows are missing, `transactions_skipped` counts them and `skipped_rows` names each with its row and reason. Correct the file and import it again: rows already in are recognised.',
     'A generic CSV whose amounts read a thousand apart under the two decimal marks ("349.000"), with no other amount settling which, is refused with 400 VALIDATION_ERROR and imports nothing. Write the amounts with two decimals.',
     'BFL 5 kap 6-7 §§ note: this endpoint creates `transactions` rows (the underlag for a verifikation), NOT verifikationer themselves. The verifikation content requirements are in BFL 5 kap 6-7 §§; until each transaction is matched to an invoice/supplier-invoice (POST /transactions/{id}/match-*) or categorised (POST /transactions/{id}/categorize), the bookkeeping obligation isn\'t discharged. A successful import here means the data is ingested: not booked.',
@@ -169,6 +186,24 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       formatOverride = parsed.data
     }
 
+    // Each currency's own account, as CODE:ledger pairs. Checked for shape
+    // here, against the company's accounts before the import starts.
+    const currencyParam = url.searchParams.get('currency_accounts')
+    let currencyAccounts: Record<string, string> | undefined
+    if (currencyParam) {
+      const parsed = BankFileCurrencyAccountsSchema.safeParse(currencyAccountPairs(currencyParam))
+      if (!parsed.success) {
+        return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+          requestId: ctx.requestId,
+          details: {
+            field: 'currency_accounts',
+            message: 'Expected CODE:ledger pairs separated by commas, e.g. USD:1933,EUR:1932: a three-letter currency code and a 19xx account.',
+          },
+        })
+      }
+      currencyAccounts = parsed.data
+    }
+
     // Decode the file with the shared bank file decode (BOM-aware UTF-8 /
     // UTF-16 / Windows-1252, or a workbook read as semicolon text): one
     // decode implementation for every path.
@@ -247,6 +282,38 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
 
+    // A payment service's download is its balance, never the bank account the
+    // company already has in a currency: every currency needs its account named.
+    const missingCurrencies = needsAccountPerCurrency(effectiveFormat)
+      ? currenciesWithoutAccount(parseResult.transactions, currencyAccounts)
+      : []
+    if (missingCurrencies.length > 0) {
+      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+        requestId: ctx.requestId,
+        details: {
+          field: 'currency_accounts',
+          missing_currencies: missingCurrencies,
+          message: `A ${parseResult.format_name} file needs an account for each currency it holds. Name one for ${missingCurrencies.join(', ')} in currency_accounts, e.g. ${missingCurrencies.map((c) => `${c}:19xx`).join(',')}.`,
+        },
+      })
+    }
+
+    // The accounts the caller named are checked as a person's pick is, and
+    // their cash accounts made, before the import starts.
+    if (currencyAccounts) {
+      const chosen = await chooseBankFileLedgers(
+        { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log },
+        { transactions: parseResult.transactions, account: parseResult.account, currencyAccounts },
+      )
+      if (!chosen.ok) {
+        return v1ErrorResponseFromCode(chosen.code, ctx.log, {
+          requestId: ctx.requestId,
+          ...(chosen.details ? { details: chosen.details } : {}),
+          ...(chosen.messageSv ? { messageSv: chosen.messageSv, messageEn: chosen.messageEn } : {}),
+        })
+      }
+    }
+
     const op = await startOperation(
       ctx.supabase,
       {
@@ -289,6 +356,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           filename: file.name,
           fileHash,
           account: parseResult.account,
+          ...(currencyAccounts ? { currencyAccounts } : {}),
           unreadRows: unread,
           arrival: {
             fetchedBy: apiKeyArrivalActor(ctx),
@@ -313,6 +381,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
             transactions_imported: ingest.imported,
             transactions_skipped: unread.length,
             skipped_rows: unread.map(({ row, message }) => ({ row, reason: message })),
+            warnings: fileWarnings(parseResult).map(({ message }) => message),
             transactions_duplicates: ingest.duplicates,
             // Split by reason, so rows skipped on content (a judgement call)
             // are told apart from exact external_id matches.

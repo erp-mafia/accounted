@@ -3,6 +3,7 @@ import { getCompanyRole } from '@/lib/auth/require-write'
 import { BankFileAccountIdentitySchema, BankFileCurrencyAccountsSchema } from '@/lib/api/schemas'
 import { accountIdentity } from '@/lib/import/bank-file/account-identity'
 import { chooseBankFileLedgers, importBankFile, type BankFileRefusal } from '@/lib/import/bank-file/import-file'
+import { currenciesWithoutAccount, needsAccountPerCurrency } from '@/lib/import/bank-file/currency-accounts'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { ParsedBankTransaction, BankFileFormatId, BankFileAccountIdentity } from '@/lib/import/bank-file/types'
@@ -89,6 +90,18 @@ export const POST = withRouteContext(
       })
     }
     const currencyAccounts = currencyPayload.data
+    // A payment service's download (PayPal) is never the company's bank
+    // account: every currency it holds needs its account named.
+    const missingCurrencies = needsAccountPerCurrency(format) ? currenciesWithoutAccount(transactions, currencyAccounts) : []
+    if (missingCurrencies.length > 0) {
+      const list = missingCurrencies.join(', ')
+      return errorResponseFromCode('VALIDATION_ERROR', opLog, {
+        requestId,
+        details: { field: 'currency_accounts', missing_currencies: missingCurrencies },
+        messageSv: `Välj ett konto för ${list} innan du importerar. Inget importerades.`,
+        messageEn: `Choose an account for ${list} before importing. Nothing was imported.`,
+      })
+    }
     const refused = (refusal: BankFileRefusal) =>
       errorResponseFromCode(refusal.code, opLog, {
         requestId,

@@ -36,7 +36,8 @@ vi.mock('@/lib/transactions/ingest', () => ({
 }))
 
 const ensureCashAccountMock = vi.fn()
-vi.mock('@/lib/cash-accounts/service', () => ({
+vi.mock('@/lib/cash-accounts/service', async (importOriginal) => ({
+  cashAccountCurrencyMismatch: (await importOriginal<typeof import('@/lib/cash-accounts/service')>()).cashAccountCurrencyMismatch,
   ensureManualCashAccount: (...args: unknown[]) => ensureCashAccountMock(...args),
 }))
 
@@ -693,8 +694,11 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
 
   it('puts each currency on its own account, each checked in its own currency', async () => {
     enqueue({ data: { account_number: '1933' } }) // chart_of_accounts: 1933 (the USD rows come first)
-    enqueue({ data: { account_number: '1930' } }) // chart_of_accounts: 1930
+    enqueue({ data: { currency: 'USD' } }) // cash_accounts: 1933 is in USD
+    enqueue({ data: { account_number: '1935' } }) // chart_of_accounts: 1935
+    enqueue({ data: { currency: 'SEK' } }) // cash_accounts: 1935 is in SEK
     enqueue({ data: { account_number: '1932' } }) // chart_of_accounts: 1932
+    enqueue({ data: null }) // cash_accounts: none on 1932 yet
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
     enqueue({ data: null }) // status update
@@ -705,7 +709,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
         format: 'paypal',
         transactions: paypalRows,
         settlement_account: '1930',
-        currency_accounts: { USD: '1933', EUR: '1932' },
+        currency_accounts: { USD: '1933', EUR: '1932', SEK: '1935' },
       }),
     })
     const response = await POST(request, emptyParams)
@@ -713,7 +717,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
 
     expect(status).toBe(200)
     expect(ensureCashAccountMock.mock.calls.map((call) => [call[2], call[3]])).toEqual([
-      ['1933', 'USD'], ['1930', 'SEK'], ['1932', 'EUR'],
+      ['1933', 'USD'], ['1935', 'SEK'], ['1932', 'EUR'],
     ])
     // One ingest per account, each row with its place in the file.
     const batches = ingestMock.mock.calls.map((call) => [
@@ -722,7 +726,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
     ])
     expect(batches).toEqual([
       ['1933', [['USD', 'paypal_TEST0000000000001:USD'], ['USD', 'paypal_TEST0000000000003:USD']]],
-      ['1930', [['SEK', 'paypal_TEST0000000000002:SEK']]],
+      ['1935', [['SEK', 'paypal_TEST0000000000002:SEK']]],
       ['1932', [['EUR', 'paypal_TEST0000000000004:EUR']]],
     ])
     // One import record, one answer for the whole file.
@@ -730,14 +734,11 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
     expect(ingestMock.mock.calls.every((call) => (call[4] as { bankFileImportId: string }).bankFileImportId === 'import-1')).toBe(true)
   })
 
-  it('refuses the whole file, before any write, when one currency\'s account is in another currency', async () => {
+  it('refuses the whole file, before any account is created, when one currency\'s account is in another currency', async () => {
     enqueue({ data: { account_number: '1933' } }) // chart_of_accounts: 1933
-    ensureCashAccountMock
-      .mockResolvedValueOnce('ca-usd')
-      .mockRejectedValueOnce(
-        Object.assign(new Error('Cash account 1930 is denominated in SEK, not EUR'), { code: 'CASH_ACCOUNT_CURRENCY_MISMATCH' }),
-      )
+    enqueue({ data: null }) // cash_accounts: none on 1933 yet
     enqueue({ data: { account_number: '1930' } }) // chart_of_accounts: 1930 for the EUR rows
+    enqueue({ data: { currency: 'SEK' } }) // cash_accounts: 1930 is in SEK
 
     const request = createMockRequest('/api/import/bank-file/execute', {
       method: 'POST',
@@ -752,8 +753,33 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
 
     expect(status).toBe(409)
     expect(body.error.code).toBe('BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE')
+    // 1933 had no account yet: it is not created for a file that is refused.
+    expect(ensureCashAccountMock).not.toHaveBeenCalled()
     expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
     expect(ingestMock).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 naming the currencies of a PayPal file that have no account, before any read', async () => {
+    const request = createMockRequest('/api/import/bank-file/execute', {
+      method: 'POST',
+      body: makeBody({
+        format: 'paypal',
+        transactions: paypalRows,
+        settlement_account: '1930',
+        currency_accounts: { USD: '1933' },
+      }),
+    })
+    const response = await POST(request, emptyParams)
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; details: { field: string; missing_currencies: string[] } }
+    }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    // SEK too: a PayPal file's SEK rows are never the bank account's by default.
+    expect(body.error.details.missing_currencies).toEqual(['EUR', 'SEK'])
+    expect(supabase.from).not.toHaveBeenCalled()
+    expect(ensureCashAccountMock).not.toHaveBeenCalled()
   })
 
   it('returns 400 for a currency account that is no currency code or no cash ledger, before any read', async () => {
@@ -777,8 +803,11 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
   it('stops at a company switch with every row of the accounts not tried counted as left', async () => {
     ingestMock.mockResolvedValueOnce(emptyIngestResult({ imported: 1, transaction_ids: ['t-1'], rows_left_at_company_switch: 1 }))
     enqueue({ data: { account_number: '1933' } })
-    enqueue({ data: { account_number: '1930' } })
+    enqueue({ data: { currency: 'USD' } })
+    enqueue({ data: { account_number: '1935' } })
+    enqueue({ data: { currency: 'SEK' } })
     enqueue({ data: { account_number: '1932' } })
+    enqueue({ data: { currency: 'EUR' } })
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
 
@@ -788,7 +817,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
         format: 'paypal',
         transactions: paypalRows,
         settlement_account: '1930',
-        currency_accounts: { USD: '1933', EUR: '1932' },
+        currency_accounts: { USD: '1933', EUR: '1932', SEK: '1935' },
       }),
     })
     const response = await POST(request, emptyParams)

@@ -39,12 +39,14 @@ export function summarizeByCurrency(
 }
 
 /**
- * The currency most rows of a file state, or null when no row states one (a
- * bank export without a currency column: its rows are in the currency of the
- * account they are imported to, which the file cannot say). One file is one
- * physical account, so this is that account's currency: the import binds
- * every row of the batch to one account, and Wise and camt.053 files may
- * still carry a few rows in another currency.
+ * The currency of a file: the one more than half of its rows state, else null.
+ * Rows that state no currency count against every stated one, so a bank
+ * export without a currency column (its rows are in the currency of the
+ * account they are imported to, which the file cannot say) is never read as
+ * the currency of a stray row. One file is one physical account, so this is
+ * that account's currency: the import binds every row of the batch to one
+ * account, and Wise and camt.053 files may still carry a few rows in another
+ * currency.
  */
 export function dominantCurrency(transactions: Array<Pick<ParsedBankTransaction, 'currency'>>): string | null {
   const counts = new Map<string, number>()
@@ -53,13 +55,8 @@ export function dominantCurrency(transactions: Array<Pick<ParsedBankTransaction,
     const currency = tx.currency.toUpperCase()
     counts.set(currency, (counts.get(currency) ?? 0) + 1)
   }
-  let best: string | null = null
-  let bestCount = 0
   for (const [currency, count] of counts) {
-    if (count > bestCount) {
-      best = currency
-      bestCount = count
-    }
+    if (count * 2 > transactions.length) return currency
   }
-  return best
+  return null
 }

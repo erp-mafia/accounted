@@ -23,6 +23,7 @@ import {
 } from '@/components/icons'
 import { formatCurrency } from '@/lib/utils'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { currenciesWithoutAccount, needsAccountPerCurrency } from '@/lib/import/bank-file/currency-accounts'
 import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
 import type { BankFileParseResult, BankFileDuplicateInfo } from '@/lib/import/bank-file/types'
 import { fileAccountLabel, type FileAccountMatch } from '@/lib/cash-accounts/file-account'
@@ -100,34 +101,38 @@ export default function BankFileConfirmStep({
     }))
   }, [chartBankAccounts, accountMatch])
 
-  // A file with rows in a currency other than SEK (PayPal, Wise) and no
-  // account of its own: each currency it states goes to an account in that
-  // currency, the one the company has (one named after the file's service
-  // first, then the primary) until the person picks another. Rows that
-  // state no currency go to the bank account below.
+  // A file with rows in a currency other than SEK (Wise), or a payment
+  // service's own download (PayPal, every currency), and no account of its
+  // own: each currency it states goes to an account the person picks or
+  // creates. Only an account named after the file's service is picked for
+  // them, never the primary or the first: that is usually the bank account,
+  // and one click would book the service's movements there. Rows that state
+  // no currency go to the bank account below.
   const { cashAccounts } = useCashAccounts({ enabledOnly: true })
   const statedCurrencies = useMemo(
     () => [...new Set(transactions.map((tx) => tx.currency?.toUpperCase()).filter((c): c is string => !!c))].sort(),
     [transactions],
   )
   const hasUnstated = transactions.some((tx) => !tx.currency)
-  const perCurrency = !card && !accountMatch && statedCurrencies.some((currency) => !isLedgerCurrency(currency))
+  const perCurrency = !card && !accountMatch && statedCurrencies.length > 0
+    && (needsAccountPerCurrency(parseResult.format) || statedCurrencies.some((currency) => !isLedgerCurrency(currency)))
+  // "PayPal", "Wise": the first word of the format's name.
+  const service = parseResult.format_name.split(' ')[0]
   const [currencyPicks, setCurrencyPicks] = useState<Record<string, string>>({})
   // The currency a new account is being created for (AddCurrencyAccountDialog).
   const [newAccountFor, setNewAccountFor] = useState<string | null>(null)
   const currencyTarget = (currency: string): string => {
     if (currencyPicks[currency] !== undefined) return currencyPicks[currency]
-    const service = parseResult.format_name.toLowerCase()
-    const own = cashAccounts
+    const named = cashAccounts
       .filter((a) => a.kind !== 'card' && a.currency.toUpperCase() === currency)
+      .filter((a) => (a.name ?? '').toLowerCase().includes(service.toLowerCase()))
       .sort((a, b) => a.ledger_account.localeCompare(b.ledger_account))
-    const pick = own.find((a) => (a.name ?? '').toLowerCase().includes(service)) ?? own.find((a) => a.is_primary) ?? own[0]
-    return pick?.ledger_account ?? ''
+    return named[0]?.ledger_account ?? ''
   }
   const currencyAccounts = perCurrency
     ? Object.fromEntries(statedCurrencies.map((currency) => [currency, currencyTarget(currency)]))
     : undefined
-  const missingTarget = perCurrency && statedCurrencies.some((currency) => !currencyTarget(currency))
+  const missingTarget = perCurrency && currenciesWithoutAccount(transactions, currencyAccounts).length > 0
   // Same per-currency grouping as the preview step: parser-level totals sum
   // across currencies, which misleads on Wise/camt.053 multi-currency files.
   // Rows that state no currency count in their account's.
@@ -270,7 +275,7 @@ export default function BankFileConfirmStep({
                 key={newAccountFor ?? ''}
                 open={newAccountFor !== null}
                 onOpenChange={(open) => { if (!open) setNewAccountFor(null) }}
-                service={parseResult.format_name}
+                service={service}
                 fixedCurrency={newAccountFor ?? undefined}
                 onCreated={(account) => {
                   setCurrencyPicks((picks) => ({ ...picks, [account.currency.toUpperCase()]: account.ledger_account }))

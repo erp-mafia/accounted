@@ -58,8 +58,16 @@ describe('dominantCurrency', () => {
     ])).toBe('EUR')
   })
 
-  it('counts only the rows that state one', () => {
-    expect(dominantCurrency([tx({ currency: null }), tx({ currency: null }), tx({ currency: 'USD' })])).toBe('USD')
+  it('is a currency more than half of all rows state, rows stating none counting against it', () => {
+    expect(dominantCurrency([tx({ currency: null }), tx({ currency: 'USD' }), tx({ currency: 'USD' })])).toBe('USD')
+    // A bank export without a currency column and one stray USD row.
+    const stray = [...Array.from({ length: 100 }, () => tx({ currency: null })), tx({ currency: 'USD' })]
+    expect(dominantCurrency(stray)).toBeNull()
+    expect(dominantCurrency([tx({ currency: null }), tx({ currency: 'USD' })])).toBeNull()
+  })
+
+  it('is null when no currency covers more than half of the rows', () => {
+    expect(dominantCurrency([tx({ currency: 'USD' }), tx({ currency: 'EUR' }), tx({ currency: 'SEK' })])).toBeNull()
   })
 
   // A bank export without a currency column: the account decides, never a guess.
