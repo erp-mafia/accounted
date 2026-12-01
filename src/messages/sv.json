@@ -13677,6 +13677,8 @@
     "bulk_absence_desc": "{count, plural, one {# dag} other {# dagar}} markeras som frånvaro. Sjuklöneberäkning, karensavdrag och AGI-rapportering härleds automatiskt.",
     "type_label": "Typ",
     "conflicts_absence": "{count, plural, one {# dag utelämnades} other {# dagar utelämnades}} — kombinationen med befintlig arbetad tid hade överstigit 24 timmar.",
+    "refused_absence": "{count, plural, one {# dag registrerades inte} other {# dagar registrerades inte}}:",
+    "bulk_absence_company_changed": "Det aktiva företaget byttes i en annan flik, så registreringen stoppades. {registered} av {total, plural, one {# dag} other {# dagar}} registrerades innan dess. Registrera resten i rätt företag.",
     "inspector_desc": "Översikt av arbetad tid och frånvaro på den här dagen.",
     "hours_count": "{hours} timmar",
     "delete_worked_aria": "Ta bort arbetad tid",
