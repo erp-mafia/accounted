@@ -335,13 +335,19 @@ function finishedSigningStatus(statuses: readonly string[]): PaymentOrderBatchSt
   return statuses.length > 0 && statuses.every((s) => s === 'rejected') ? 'rejected' : 'signed'
 }
 
+/**
+ * The signing and its payments; null only when the company has no such
+ * signing. A failed read throws: answered as not found, the screen's poll
+ * would take a database hiccup for a signing that is gone.
+ */
 async function loadBatch(writer: SupabaseClient, companyId: string, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
-  const { data: batch } = await writer
+  const { data: batch, error: batchError } = await writer
     .from('payment_order_batches')
     .select('*')
     .eq('id', batchId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (batchError) throw batchError
   if (!batch) return null
   const { data: orders, error } = await writer
     .from('payment_orders')
@@ -351,6 +357,21 @@ async function loadBatch(writer: SupabaseClient, companyId: string, batchId: str
     .order('created_at', { ascending: true })
   if (error) throw error
   return { batch: batch as PaymentOrderBatchRow, orders: (orders ?? []) as PaymentOrderRow[] }
+}
+
+/**
+ * The signing read back after it was written, only to show it. The writes
+ * are done, so a failed read answers with what the caller already holds
+ * (null) instead of failing the call: a 5xx here would hide a started
+ * BankID, or the offer to sign again after one that failed.
+ */
+async function readBack(writer: SupabaseClient, ctx: OperationContext, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
+  try {
+    return await loadBatch(writer, ctx.companyId, batchId)
+  } catch (error) {
+    ctx.log.warn('signing could not be read back after its write', { batchId, error: error instanceof Error ? error.message : String(error) })
+    return null
+  }
 }
 
 function view(
@@ -754,7 +775,7 @@ async function beginSca(
   await logPaymentOrderEvents(writer, [
     { company_id: ctx.companyId, batch_id: batch.id, event_type: 'signing_started', actor_user_id: ctx.userId, detail: { method: started.method } },
   ], ctx.log)
-  const refreshed = await loadBatch(writer, ctx.companyId, batch.id)
+  const refreshed = await readBack(writer, ctx, batch.id)
   return { ok: true, data: view(updated as PaymentOrderBatchRow, refreshed?.orders ?? waiting, started.challenge, null, started.step) }
 }
 
@@ -1500,7 +1521,7 @@ async function pollSigningAsItStands(
     const actor = { companyId: ctx.companyId, userId: ctx.userId, log: ctx.log }
     const signingIds = { batchId: batch.id, authorisationId: batch.provider_authorisation_id }
     const stopped = await endFailedSigning(writer, actor, provider, party.ctx, signingIds, orders, { reason: code, detail: { code, stage: 'signing' }, providerCode: progress.failureCode })
-    const after = await loadBatch(writer, ctx.companyId, batch.id)
+    const after = await readBack(writer, ctx, batch.id)
     const signAnew = stopped && stopped.kept.length === 0 && !PERMANENT_SIGNING_FAILURES.has(code) ? stopped.released.map((r) => r.order.id) : []
     return { ok: true, data: { ...view(after?.batch ?? batch, after?.orders ?? orders, null, code), sign_anew: signAnew } }
   }
@@ -1525,7 +1546,7 @@ async function pollSigningAsItStands(
     .eq('company_id', ctx.companyId)
     .eq('status', 'awaiting_signature')
     .eq('provider_authorisation_id', batch.provider_authorisation_id)
-  const after = await loadBatch(writer, ctx.companyId, batch.id)
+  const after = await readBack(writer, ctx, batch.id)
   const finished = after?.batch ?? batch
   const current = after?.orders ?? orders
   // A payment the bank still answers RCVD for is signed all the same: the
@@ -1625,7 +1646,7 @@ async function endSecondSignature(
   const { error } = await end
   // The read back below shows where the batch really stands; the status sync reads the payments again.
   if (error) ctx.log.error('second signature could not end its signing', error, { batchId: loaded.batch.id })
-  const after = (await loadBatch(writer, ctx.companyId, loaded.batch.id)) ?? loaded
+  const after = (await readBack(writer, ctx, loaded.batch.id)) ?? loaded
   return view(after.batch, after.orders, null, null)
 }
 
@@ -1659,7 +1680,7 @@ async function followBankConfirmation(
       ctx.log.warn('payment status after signing could not be read again', { orderId: order.id, code: errorCodeOf(error) })
     }
   }
-  const after = await loadBatch(writer, ctx.companyId, batch.id)
+  const after = await readBack(writer, ctx, batch.id)
   const finished = after?.batch ?? batch
   const current = after?.orders ?? orders
   return { ok: true, data: view(finished, current, null, null, null, confirmingAtBank(finished, current).length > 0) }

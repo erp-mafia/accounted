@@ -361,7 +361,9 @@ export async function resolvePaymentSigningLink(
   options: { allowConsumedWithinMs?: number; now?: number } = {},
 ): Promise<ResolveSigningLinkResult> {
   if (!isValidInviteTokenFormat(token)) return { ok: false, reason: 'invalid_format' }
-  const { data } = await service.from('payment_signing_links').select(LINK_COLUMNS).eq('token_hash', hashInviteToken(token)).maybeSingle()
+  const { data, error } = await service.from('payment_signing_links').select(LINK_COLUMNS).eq('token_hash', hashInviteToken(token)).maybeSingle()
+  // A failed read is not an unknown link: it throws, so no page or poll takes it for one that is gone.
+  if (error) throw error
   const link = (data as PaymentSigningLinkRow | null) ?? null
   if (!link) return { ok: false, reason: 'not_found' }
   const now = options.now ?? Date.now()

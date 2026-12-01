@@ -18571,6 +18571,7 @@
     "signing_same_device_hint": "Öppna BankID på den här enheten för att signera.",
     "open_bankid": "Öppna BankID",
     "signing_waiting": "Öppna BankID-appen på din telefon och godkänn signeringen där. Vi väntar på bankens svar.",
+    "signing_poll_ended": "Signeringen kan inte följas härifrån längre. Ladda om sidan.",
     "signing_failed": "Signeringen avbröts eller tog för lång tid. Du kan signera igen.",
     "signing_failed_permanent": "Banken godkände inte signeringen ({code}).",
     "signing_redirect_unsupported": "Den här banken kan inte signera betalningar via Accounted ännu. Betala med betalfil tills vidare.",
