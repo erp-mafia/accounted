@@ -9,11 +9,13 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
+import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { executionDateFor, previousBankDayIso } from '@/lib/payments/bank-days'
 import { SIGNED_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
 import { isSkattekontoPaymentUnderway, type SkattekontoPaymentSigning } from './skattekonto-underway'
 import type { PaymentOrderRow } from './types'
+import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 
 /**
  * An open skattekonto order: from the draft until the bank accepted it. The
@@ -203,4 +205,103 @@ export async function skattekontoDayRefusal(
     claimed.set(to, order.id)
   }
   return null
+}
+
+/** A bank payment to the skattekonto that may already pay a declaration (possible_duplicate). */
+export interface SkattekontoPaymentLike {
+  id: string
+  status: PaymentOrderStatus
+  amount: number | string
+  requested_execution_date: string
+  executed_at: string | null
+  /** The order's signing, as the signed rule reads it (skattekonto-underway.ts). */
+  signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
+  /** Executed or signed: the bank pays it (skattekontoPaymentPaysDeclaration). */
+  pays: boolean
+}
+
+/**
+ * The bank payments to the skattekonto made since `since` for exactly
+ * `amount`: each may already pay the declaration. Executed, or not gone out
+ * yet (from the draft to accepted by the bank): the database holds one open
+ * order per execution day, not one per company (create_skattekonto_payment_order),
+ * so an unsigned order left by a signing that never finished takes a new
+ * payment on its own day as an addition, and on another day stands beside it
+ * as a second payment. Every one is answered, in no particular order: the
+ * warnings are put in order by payingFirst.
+ */
+export async function readSkattekontoPaymentsLike(
+  supabase: SupabaseClient,
+  companyId: string,
+  amount: number,
+  since: string,
+): Promise<SkattekontoPaymentLike[]> {
+  const { data, error } = await supabase
+    .from('payment_orders')
+    .select(
+      'id, status, amount, requested_execution_date, executed_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+    )
+    .eq('company_id', companyId)
+    .eq('purpose', 'skattekonto')
+    .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
+    .gte('created_at', since)
+  if (error) throw error
+  const nowMs = Date.now()
+  return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>)
+    .filter((row) => roundOre(Number(row.amount)) === amount)
+    .map((row) => ({ ...row, pays: skattekontoPaymentPaysDeclaration(row, amount, nowMs) }))
+}
+
+/**
+ * The order the possible_duplicate warnings are given in, the first being the
+ * one the dialog shows as its attention line: those the bank pays first (one
+ * signed and not yet out before one executed, which may be an earlier
+ * period's), then those waiting for a person to approve or sign them.
+ */
+export function payingFirst(row: SkattekontoPaymentLike): number {
+  return !row.pays ? 2 : row.status === 'executed' ? 1 : 0
+}
+
+/** The possible_duplicate warning for a payment of the same amount. */
+export function possibleDuplicateOf(paid: SkattekontoPaymentLike): SkattekontoPaymentWarning {
+  return {
+    code: 'possible_duplicate',
+    payment_order_id: paid.id,
+    executed_at: paid.executed_at,
+    status: paid.status,
+    requested_execution_date: paid.requested_execution_date,
+    pays_declaration: paid.pays,
+  }
+}
+
+/** A skattekonto order about to be signed, as the duplicate check reads it. */
+export interface SkattekontoOrderToSign {
+  id: string
+  amount: number | string
+  created_at: string
+}
+
+/**
+ * The possible_duplicate warnings for a skattekonto order about to be signed
+ * (Betalningar, Hem's Signera row, a signing link): the check a new payment
+ * gets (readSkattekontoPaymentsLike, in payingFirst order) for the order's
+ * own amount, so a payment is named the same way when it is made and when it
+ * is signed. An order does not record the declaration it pays, and one made
+ * in a month pays that month's declaration or the month before's (an AGI is
+ * paid from its own month on, paid_from), so the payments read are those made
+ * from the first day of the month before the order's own. The order itself
+ * and those signed with it (`signedWith`) are left out.
+ */
+export async function skattekontoOrderDuplicates(
+  supabase: SupabaseClient,
+  companyId: string,
+  order: SkattekontoOrderToSign,
+  signedWith: ReadonlySet<string> = new Set(),
+): Promise<SkattekontoPaymentWarning[]> {
+  const since = addMonthsIso(`${todayIsoStockholm(new Date(order.created_at)).slice(0, 7)}-01`, -1)
+  const rows = await readSkattekontoPaymentsLike(supabase, companyId, roundOre(Number(order.amount)), since)
+  return rows
+    .filter((row) => row.id !== order.id && !signedWith.has(row.id))
+    .sort((a, b) => payingFirst(a) - payingFirst(b))
+    .map(possibleDuplicateOf)
 }

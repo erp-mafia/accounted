@@ -120,6 +120,13 @@ export interface PaymentOrder {
   sign_again?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
+  /**
+   * A payment to the skattekonto the bank has not accepted yet: the payments of
+   * the same amount that may already pay what it pays, named before it is
+   * signed (lib/payments/orders/skattekonto-day skattekontoOrderDuplicates).
+   * Absent on other payments and from servers before it.
+   */
+  possible_duplicates?: SkattekontoPaymentWarning[]
   /** The invoice paid, with what its document states (lib/payments/orders/invoice-document). */
   supplier_invoice: (InvoiceDocumentSource & {
     id: string

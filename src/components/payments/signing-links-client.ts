@@ -9,7 +9,15 @@
  */
 
 import type { SigningClient } from './BankIdSigningFlow'
-import { PaymentsClientError, psuAuthoriserBody, type PaymentOrderStatus, type SigningBatchStatus, type SigningMethod, type SigningView } from './payments-client'
+import {
+  PaymentsClientError,
+  psuAuthoriserBody,
+  type PaymentOrderStatus,
+  type SigningBatchStatus,
+  type SigningMethod,
+  type SigningView,
+  type SkattekontoPaymentWarning,
+} from './payments-client'
 
 async function send<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
@@ -105,6 +113,8 @@ export interface SigningLinkPageData {
   signing: { batch_id: string; status: SigningBatchStatus } | null
   /** The bank waits for another signatory and takes that signature through the API, not in its online bank. Absent from servers before it. */
   second_signature_here?: boolean
+  /** A payment to the skattekonto in the basket: the payments of the same amount that may already pay what it pays. Absent from servers before it. */
+  possible_duplicates?: SkattekontoPaymentWarning[]
 }
 
 export function signingLinkBase(token: string): string {
