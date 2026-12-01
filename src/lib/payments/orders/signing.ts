@@ -268,7 +268,7 @@ export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
  * before the bank is asked; null when nothing here stands in the way.
  */
 function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
-  if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
+  if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
   return null
 }
 

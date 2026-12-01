@@ -48,10 +48,21 @@ const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDS
  * payee's clearing starts with 8 and has four digits. Handelsbanken refused
  * such a payment as an invalid account; the same account with all five
  * digits went through.
+ *
+ * Not when the account already leads with the fifth digit: "8327-9
+ * 123456789" read from free text or an import is stored as clearing 8327 and
+ * account 9123456789, and reaches the bank whole. The fifth digit is read as
+ * the mod 10 check digit of the first four, as swedbankCreditorAccount derives
+ * it. That reading only ever lets a payment through, never refuses one.
  */
-export function swedbankClearingMissesFifthDigit(clearingInput: string | null | undefined, payerBic: string | null | undefined): boolean {
+export function swedbankClearingMissesFifthDigit(
+  clearingInput: string | null | undefined,
+  accountInput: string | null | undefined,
+  payerBic: string | null | undefined,
+): boolean {
   const clearing = normalizeBankNumber(clearingInput)
   if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return false
+  if (normalizeBankNumber(accountInput).startsWith(String(luhnCheckDigit(clearing)))) return false
   return PAYERS_NEEDING_FIVE_CLEARING_DIGITS.has((payerBic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8))
 }
 
