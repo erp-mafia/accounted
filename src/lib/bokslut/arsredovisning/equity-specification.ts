@@ -594,11 +594,12 @@ const kr = roundWhole
  * The exact (öre) year as the årsredovisning prints it, in whole kronor: each
  * post closes on the balance sheet's own figure and opens on last year's
  * (the comparison column), the movements rounded so the column ties. A
- * rounding difference goes to a movement that had öre to round: one booked
- * in whole kronor (a dividend or disposition the stämma decided) prints its
- * booked amount, and a krona no movement can take without splitting a
- * transfer between posts is an 'ovrigt' row. A real gap (the books do not
- * open on last year's close) is an 'ovrigt' row and a warning.
+ * rounding difference goes to the largest movement when it had öre to
+ * round. When that one was booked in whole kronor (a dividend or
+ * disposition the stämma decided), it prints its booked amount and the
+ * krona goes to the largest other movement with öre that is not a transfer
+ * between posts, else to an 'ovrigt' row. A real gap (the books do not open
+ * on last year's close) is an 'ovrigt' row and a warning.
  */
 function presentEquitySpecificationYear(
   exact: EquitySpecificationYear,
@@ -653,8 +654,8 @@ function presentEquitySpecificationYear(
       // balance sheet never changes an exact whole-krona post (k2-mapper.ts,
       // smoothBrResidual): the krona then goes to the largest other movement
       // with öre that is not a transfer, whose two posts would otherwise
-      // differ. One that rounded to nothing takes at most one krona, in its
-      // own direction.
+      // differ, else to its own 'ovrigt' row. One that rounded to nothing
+      // takes at most one krona, in its own direction.
       const hasOre = (kind: EquityMovementKind) => {
         const booked = exactMovements[kind] ?? 0
         return Math.abs(booked - kr(booked)) > 0.000001
@@ -662,8 +663,11 @@ function presentEquitySpecificationYear(
       const largestOf = (kinds: EquityMovementKind[]) =>
         kinds.reduce((a, b) => (Math.abs(movements[b] ?? 0) > Math.abs(movements[a] ?? 0) ? b : a))
       const shown = Object.keys(movements) as EquityMovementKind[]
+      // Within this the residual is rounding, not a gap: a krona per movement
+      // shown and one for the balance sheet's own, or one when nothing moves.
+      const allowance = shown.length > 0 ? shown.length + 1 : 1
       let taker: EquityMovementKind | undefined
-      if (Math.abs(residual) <= shown.filter(hasOre).length + 1) {
+      if (Math.abs(residual) <= allowance) {
         const largest = shown.length > 0 ? largestOf(shown) : undefined
         if (largest !== undefined && hasOre(largest)) {
           taker = largest
@@ -682,14 +686,14 @@ function presentEquitySpecificationYear(
         // Rounding to whole kronor.
         movements[taker] = kr((movements[taker] ?? 0) + residual)
         if (movements[taker] === 0) delete movements[taker]
-      } else if (!openingOf && Math.abs(residual) <= 1) {
+      } else if (!openingOf && shown.length === 0 && Math.abs(residual) <= 1) {
         // Rounding with nothing moving and no comparison column to tie the
         // opening to: the opening takes it.
         opening = kr(opening + residual)
       } else {
         movements.ovrigt = kr((movements.ovrigt ?? 0) + residual)
         if (movements.ovrigt === 0) delete movements.ovrigt
-        if (Math.abs(residual) > 1) {
+        if (Math.abs(residual) > allowance) {
           warnings.push(
             `${post.label} (${exact.name}): ingående balans ${formatKr(opening)} och årets bokförda förändringar summerar inte till balansräkningens ${formatKr(closing)}. Skillnaden ${formatKr(residual)} visas som Övriga förändringar: kontrollera att året öppnar på föregående års utgående balans.`,
           )
