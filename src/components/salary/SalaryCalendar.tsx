@@ -802,6 +802,10 @@ function BulkAbsenceDialog({
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [skipped, setSkipped] = useState<SkippedAbsenceDay[]>([])
+  // Set once a run has written some days and left others out: the days not
+  // registered, which stay selected when the dialog closes on a fresh calendar.
+  const [notRegistered, setNotRegistered] = useState<string[] | null>(null)
+  const close = () => (notRegistered ? onSaved(notRegistered.map((date) => ({ date }))) : onClose())
   const overCap = skipped.filter((day) => day.reason === 'hours_cap')
   const refusals = refusalsByMessage(skipped)
 
@@ -809,6 +813,7 @@ function BulkAbsenceDialog({
     setSubmitting(true)
     setError(null)
     setSkipped([])
+    setNotRegistered(null)
     try {
       const hoursNum = parseFloat(hours)
       if (!isFinite(hoursNum) || hoursNum <= 0 || hoursNum > 24) {
@@ -833,6 +838,9 @@ function BulkAbsenceDialog({
       })
       // The days left out before a stop keep their reasons beside it.
       setSkipped(run.skipped)
+      const leftOut = [...run.skipped.map((day) => day.date), ...(run.stopped ? dates.slice(run.at) : [])]
+      // Something was written, or every day was refused for its own reason.
+      if (run.stopped ? leftOut.length < dates.length : leftOut.length > 0) setNotRegistered(leftOut)
       if (run.stopped) {
         setError(
           run.cause === 'company_changed'
@@ -851,7 +859,7 @@ function BulkAbsenceDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent size="confirm">
         <DialogHeader>
           <DialogTitle>{t('bulk_absence_title')}</DialogTitle>
@@ -942,9 +950,9 @@ function BulkAbsenceDialog({
         </div>
 
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onClose} disabled={submitting}>{t('close')}</Button>
-          {skipped.length > 0 ? (
-            <Button onClick={() => onSaved(skipped)}>{t('ok')}</Button>
+          <Button variant="outline" onClick={close} disabled={submitting}>{t('close')}</Button>
+          {notRegistered ? (
+            <Button onClick={close}>{t('ok')}</Button>
           ) : (
             <Button onClick={handleSave} loading={submitting}>
               {t('save')}
