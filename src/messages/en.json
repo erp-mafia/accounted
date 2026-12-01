@@ -12980,6 +12980,7 @@
     "entity_mark_ekonomisk_forening": "Economic association",
     "entity_mark_bostadsrattsforening": "Housing cooperative",
     "name_ink2_declaration": "INK2",
+    "ink2_k10_link": "K10 basis",
     "ink2_help_intro": "Income tax return 2 (INK2) shows the accounting result based on your books.",
     "ink2_help_download": "Download the SRU files (a ZIP with INFO.SRU and BLANKETTER.SRU).",
     "ink2_help_upload": "Upload both files to <link>Skatteverket's file transfer service</link>.",

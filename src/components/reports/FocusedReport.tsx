@@ -117,10 +117,12 @@ function FocusedReportInner({
   slug,
   initialPeriods,
   initialCompanyId,
+  ownerTaxHref,
 }: {
   slug: string
   initialPeriods: FiscalPeriod[]
   initialCompanyId: string | null
+  ownerTaxHref: string | null
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -353,6 +355,7 @@ function FocusedReportInner({
           filesInk2={filesInk2}
           filesInk3={filesInk3}
           drilldown={accountDrilldown}
+          ownerTaxHref={ownerTaxHref}
         />
       ) : (
         <EmptyNoFiscalYear />
@@ -374,6 +377,7 @@ function FocusedView({
   filesInk3,
   drilldown,
   resultView,
+  ownerTaxHref,
 }: {
   slug: string
   reportName: string
@@ -387,6 +391,8 @@ function FocusedView({
   filesInk3: boolean
   drilldown: AccountDrilldown
   resultView: ResultatrapportViewChoice
+  /** Where the owner's K10 underlag lives (Bolaget › Ägarskatt), when the company has it. */
+  ownerTaxHref: string | null
 }) {
   switch (slug) {
     case 'resultatrapport':
@@ -415,7 +421,7 @@ function FocusedView({
     case 'ne-declaration':
       return isEnskildFirma ? <NEDeclarationView periodId={periodId} /> : <ReportNotApplicable />
     case 'ink2-declaration':
-      return filesInk2 ? <INK2DeclarationView periodId={periodId} /> : <ReportNotApplicable />
+      return filesInk2 ? <INK2DeclarationView periodId={periodId} ownerTaxHref={ownerTaxHref} /> : <ReportNotApplicable />
     case 'ink3-declaration':
       return filesInk3 ? <INK3UnderlagView key={periodId} periodId={periodId} /> : <ReportNotApplicable />
     case 'huvudbok':
@@ -445,10 +451,13 @@ export function FocusedReport({
   slug,
   initialPeriods,
   initialCompanyId,
+  ownerTaxHref = null,
 }: {
   slug: string
   initialPeriods: FiscalPeriod[]
   initialCompanyId: string | null
+  /** The INK2 page's link to the owner's K10 underlag; null where the company has no Ägarskatt. */
+  ownerTaxHref?: string | null
 }) {
   return (
     <Suspense fallback={<div className="space-y-8" />}>
@@ -456,6 +465,7 @@ export function FocusedReport({
         slug={slug}
         initialPeriods={initialPeriods}
         initialCompanyId={initialCompanyId}
+        ownerTaxHref={ownerTaxHref}
       />
     </Suspense>
   )
