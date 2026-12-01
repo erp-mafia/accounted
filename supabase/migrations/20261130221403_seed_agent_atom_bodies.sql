@@ -802,7 +802,7 @@ $gb$,
     $gb$Egenavgifter, SGI, PGI, Jobbskatteavdrag: Interaction Effects: reference for Swedish EF Skatteplanering$gb$,
     '{}'::text[],
     $gb${}$gb$::jsonb,
-    5063,
+    5068,
     '.claude/skills/swedish-ef-skatteplanering/references/egenavgifter-sgi-pgi-jsa.md',
     $gb$# Egenavgifter, SGI, PGI, Jobbskatteavdrag: Interaction Effects
 
@@ -1122,7 +1122,7 @@ Comparing effective social charges:
 | Pensionär, aktiv | 10,21% | 0% | 10% | ~10,21% |
 | Pensionär, passiv | 24,26% | 0% | 20% | ~24,26% |
 
-Insight: A passive näringsidkare and an active näringsidkare may end up at similar effective rates (~21,5 % active up to 200 000 kr underlag, 24,26 % passive) due to nedsättning-effekten. But aktiv har **JSA on top** (~6-10% reduktion of marginalskatt at 200k income) → aktiv vinner generellt med 15-17 000 kr/år.
+Insight: A passive näringsidkare and an active näringsidkare may end up at similar effective rates (~21,5 % active with underlag over 40 000 and up to 200 000 kr, 24,26 % passive) due to nedsättning-effekten. But aktiv har **JSA on top** (~6-10% reduktion of marginalskatt at 200k income) → aktiv vinner generellt med 15-17 000 kr/år.
 
 ## Underlag för nedre och övre PGI-gräns
 
@@ -2814,7 +2814,7 @@ A construction project may have some subcontractors subject to reverse charge an
     $gb$Reporting Obligations, Filing, and SIE4: reference for Swedish Year End Closing$gb$,
     '{}'::text[],
     $gb${}$gb$::jsonb,
-    1723,
+    1791,
     '.claude/skills/swedish-year-end-closing/references/reporting-and-filing.md',
     $gb$# Reporting Obligations, Filing, and SIE4
 
@@ -2932,7 +2932,7 @@ Upp till tre förseningsavgifter kan tas ut för samma deklaration. För aktiebo
 - Andra avgiften (om deklarationen inte lämnats inom 3 månader): ytterligare **6 250 SEK** = totalt 12 500 SEK
 - Tredje avgiften (efter 5 månader): ytterligare **6 250 SEK** = totalt **18 750 SEK** (cap)
 
-Skattetillägg (40 % av den skatt som inte skulle ha tagits ut, eftersom inkomstdeklarationen gäller slutlig skatt; 20 % gäller annan skatt som moms och arbetsgivaravgifter, SFL 49 kap 11 §) kan tillkomma vid felaktig deklaration.
+Skattetillägg kan tillkomma vid felaktig deklaration. Huvudregeln är 40 % av den skatt som inte skulle ha tagits ut, eftersom inkomstdeklarationen gäller slutlig skatt (20 % gäller annan skatt som moms och arbetsgivaravgifter), SFL 49 kap 11 §. Undantag: 10 % när ett belopp har hänförts till fel beskattningsår (49 kap 13 §), och när den oriktiga uppgiften hade gett ett underskott som inte utnyttjas samma år beräknas tillägget på en fjärdedel av underskottet i stället för på skatt (49 kap 14 §).
 
 ### Filing formats
 - Bolagsverket: **iXBRL** via API, or paper/PDF + fastställelseintyg (signed with BankID)
@@ -3134,7 +3134,7 @@ $gb$,
     $gb$Aktiebolag där en fysisk person äger > 50% av kapitalet (eller där < 4 personer tillsammans äger > 50%) klassas som fåmansbolag och omfattas av 3:12-reglerna. Den enskilda ägaren är samtidigt anställd ("verksam i betydande omfattning") och styr själv balansen mellan lön och utdelning. Avgörande för ekonomin men trivialt i löpande bokföring: modifern flaggar för agenten att 3:12, gränsbelopp, K10 och löneunderlagsregeln måste vara med i rådgivningen.$gb$,
     '{}'::text[],
     $gb${}$gb$::jsonb,
-    958,
+    1000,
     '.claude/skills/modifier/single-shareholder-ab-fmb/SKILL.md',
     $gb$---
 id: modifier/single-shareholder-ab-fmb
@@ -3180,8 +3180,11 @@ This modifier composes with:
 2. **Löneunderlagsregeln** (3:12-reglernas favorit): genom att ägaren tar ut
    minst en viss årslön (cirka 6 IBB + 5% av total löneunderlag, max 9,6 IBB)
    adderas en stor del av bolagets totala lönesumma till gränsbeloppet. Det
-   lönekravet gäller t.o.m. inkomstår 2025; från inkomstår 2026 är det slopat
-   och löneunderlaget minskas i stället med 8 IBB per delägare (SFS 2025:1361).
+   lönekravet gäller t.o.m. inkomstår 2025. Från inkomstår 2026 är det slopat
+   (SFS 2025:1361): det lönebaserade utrymmet är 50 % av den del av delägarens
+   andel av löneunderlaget som överstiger 8 IBB, högst 50 gånger den kontanta
+   lön delägaren eller en närstående fick från bolaget och dess dotterföretag
+   året före.
 3. **K10**: ägaren ska lämna K10-blankett varje år där gränsbelopp,
    sparade utdelningsutrymmen och utdelningen själv redovisas.
 4. **2026-års 3:12-reform**: vissa parametrar är reviderade (löneunderlag,
@@ -3796,7 +3799,7 @@ Konton som **inte** används för denna vertikal trots vanliga missförstånd: 1
 
 **Royalty och licensavgifter: moms.** Generell skattesats **25 % enligt 9 kap 2 § ML 2023:200**. Reducerad sats 6 % för vissa upphovsrättsöverlåtelser enligt 1, 4 eller 5 §§ URL i 9 kap ML 2023:200 (motsvarar gamla 7 kap 1 § tredje stycket 8 ML 1994:200): men **reklamalster är uttryckligen undantagna från 6 %-satsen**. Reklamfilm, reklamfoton, copy, layouts och kampanjmaterial som upplåts eller överlåts utlöser därför alltid 25 % moms även när royalty/licensavgift utgör ersättning. Licens (upplåtelse) och fullständig överlåtelse behandlas momsmässigt identiskt. Vid royalty till utländsk rättighetshavare: omvänd betalningsskyldighet 25 % (B2B, 6 kap 33 § ML), Sverige tar inte ut kupongskatt på royalty.
 
-**Influencer-marketing: moms.** Tre statusscenarier: **(1) privatperson / hobby** (årsomsättning högst 120 000 kr enligt 18 kap 4 § ML 2023:200, från 2025): ingen moms, byrån gör skatteavdrag 30 % och betalar arbetsgivaravgifter om influencern saknar F-skatt; **(2) F-skattad / momsregistrerad svensk**: 25 % moms på marknadsföringstjänst, avdragsgill för byrån; **(3) utländsk beskattningsbar person**: omvänd betalningsskyldighet 25 % enligt 16 kap ML 2023:200. **Barter (varor mot exponering)** utgör byte = två omsättningar enligt Skatteverkets generella tolkning: företaget anses ha sålt produkten till marknadsvärde med 25 % moms, influencern har sålt marknadsföringstjänst till samma värde. Skatteverket har bedrivit specialgranskning av branschen 2024-2025; portal skatteverket.se/influencer. Inget enskilt numrerat ställningstagande dedikerat enbart till "influencer-moms" har publicerats: frågan styrs av generella momsprinciper.
+**Influencer-marketing: moms.** Tre statusscenarier: **(1) privatperson / hobby** (årsomsättning högst 120 000 kr under kalenderåret och under vart och ett av de två föregående kalenderåren, 18 kap 4 § ML 2023:200, från 2025): ingen moms, byrån gör skatteavdrag 30 % och betalar arbetsgivaravgifter om influencern saknar F-skatt; **(2) F-skattad / momsregistrerad svensk**: 25 % moms på marknadsföringstjänst, avdragsgill för byrån; **(3) utländsk beskattningsbar person**: omvänd betalningsskyldighet 25 % enligt 16 kap ML 2023:200. **Barter (varor mot exponering)** utgör byte = två omsättningar enligt Skatteverkets generella tolkning: företaget anses ha sålt produkten till marknadsvärde med 25 % moms, influencern har sålt marknadsföringstjänst till samma värde. Skatteverket har bedrivit specialgranskning av branschen 2024-2025; portal skatteverket.se/influencer. Inget enskilt numrerat ställningstagande dedikerat enbart till "influencer-moms" har publicerats: frågan styrs av generella momsprinciper.
 
 **Sponsring och moms.** Ingående moms avdragsgill enligt **13 kap 6 § ML 2023:200** endast i den utsträckning utgiften hänförs till momspliktig verksamhet och uppfyller följande **kumulativa villkor** (Skatteverkets ställningstagande dnr 130 702489-04/113, **2005-06-27**, fortfarande gällande per Rättslig vägledning edition 2025.3): (i) dokumenterad motprestation i skriftligt sponsoravtal, (ii) motprestationen värderad till marknadsvärde, (iii) motprestationen faktiskt utnyttjad, (iv) varje del av sponsringspaketet bedöms separat (reklamskyltar = avdragsgillt; biljetter/representation = begränsat; rena gåvor = inget avdrag), (v) ren goodwill-/imagesponsring utan motprestation = gåva = inget momsavdrag. Kompletterande skrivelse om kultursponsring: dnr 131 476491-09/111, 2009-05-20.
 

@@ -104,7 +104,7 @@
     "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/egenavgifter-sgi-pgi-jsa": {
-    "hash": "21974fb00cae29eb482c0f84e901895eabe4e7642e9d41d71957c45a881c613c",
+    "hash": "8768366c6371fa73f5e0b4f54d9d6d8b917ab106c8f91afd2c47075b701e096d",
     "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/ersattningsfond": {
@@ -384,7 +384,7 @@
     "version": 5
   },
   "horizontal/swedish-year-end-closing/reporting-and-filing": {
-    "hash": "eea9c7778cde520966806d3ee48566f9e319f0d6e3d5d050b4c27e5fd8b8f006",
+    "hash": "d9e3de29357e5659a8f1d4627b1133f8bb522c9df4f49cedc43ace545fb7881c",
     "version": 4
   },
   "horizontal/swedish-year-end-closing/tax-calculations": {
@@ -448,7 +448,7 @@
     "version": 3
   },
   "modifier/single-shareholder-ab-fmb": {
-    "hash": "9f65e9dfdbbc39344f4b20dba07834edf440a929efe4e9f6ca926edbfed5ea81",
+    "hash": "8ef2940843764c4125b3df3d4785444ac4223b68969706d36fd971510b33ed02",
     "version": 6
   },
   "vertical/bygg-hantverk": {
@@ -544,7 +544,7 @@
     "version": 3
   },
   "vertical/reklambyra-marknadsforing": {
-    "hash": "467f76069e1a9ed1e4bb29b3038b157d7d9721815f4c0d0587363449bfb50663",
+    "hash": "bc69aff90307d32219eeab1089640a1087dacaa8307d05f22de57087b48fa0da",
     "version": 5
   },
   "vertical/restaurang-cafe": {

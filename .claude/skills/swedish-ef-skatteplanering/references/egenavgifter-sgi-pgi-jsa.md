@@ -316,7 +316,7 @@ Comparing effective social charges:
 | Pensionär, aktiv | 10,21% | 0% | 10% | ~10,21% |
 | Pensionär, passiv | 24,26% | 0% | 20% | ~24,26% |
 
-Insight: A passive näringsidkare and an active näringsidkare may end up at similar effective rates (~21,5 % active up to 200 000 kr underlag, 24,26 % passive) due to nedsättning-effekten. But aktiv har **JSA on top** (~6-10% reduktion of marginalskatt at 200k income) → aktiv vinner generellt med 15-17 000 kr/år.
+Insight: A passive näringsidkare and an active näringsidkare may end up at similar effective rates (~21,5 % active with underlag over 40 000 and up to 200 000 kr, 24,26 % passive) due to nedsättning-effekten. But aktiv har **JSA on top** (~6-10% reduktion of marginalskatt at 200k income) → aktiv vinner generellt med 15-17 000 kr/år.
 
 ## Underlag för nedre och övre PGI-gräns
 
