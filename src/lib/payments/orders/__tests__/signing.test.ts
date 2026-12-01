@@ -514,6 +514,26 @@ describe('startPaymentSigning', () => {
     expect(orderPatches()).toContainEqual(expect.objectContaining({ status: 'failed', provider_error_code: expected }))
   })
 
+  it.each([
+    // A Danske Bank account typed whole into the account field: its clearing went to the bank twice and was refused.
+    ['an account typed with its clearing in front reaches the bank with the clearing once', '1708', '17082042825', { clearing: '1708', account: '2042825' }],
+    ["a Swedbank clearing's five digits travel whole", '8327-9', '123 456 789-0', { clearing: '83279', account: '1234567890' }],
+    ['a four-digit clearing and its account travel as they are', '6000', '123456789', { clearing: '6000', account: '123456789' }],
+  ])('sends a bank-account payee as the payment files resolve it: %s', async (_name, clearing, account, expected) => {
+    const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
+    registerPaymentInitiationProvider(provider)
+    const single = batch({ signing_target: 'payment', order_count: 1 })
+    const payee = { payee_type: 'bank_account' as const, payee_bankgiro: null, payee_clearing: clearing, payee_account: account, reference_type: 'message' as const, reference: 'Lön 2026-10' }
+    db.setTable('payment_orders', [{ data: [order('o1', payee)] }, { data: [{ id: 'o1' }] }, { data: [] }])
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimedOrder('o1', payee)] } })
+    db.setTable('payment_order_batches', { data: single })
+
+    await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })
+
+    const instruction = (provider.createPayment as ReturnType<typeof vi.fn>).mock.calls[0]![1]
+    expect(instruction).toMatchObject({ payee: { type: 'bank_account', ...expected } })
+  })
+
   it('releases, never fails, an order whose create failed before it reached the bank', async () => {
     const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
     registerPaymentInitiationProvider(provider)
