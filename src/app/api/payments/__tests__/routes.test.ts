@@ -6,7 +6,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
 import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 
-const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
@@ -250,6 +250,54 @@ describe('payment orders before the bank has them', () => {
     expect(findCall('payment_orders', 'select')?.[0]).toContain('provider_payment_id')
     expect(body.data.every((o) => !('provider_payment_id' in o))).toBe(true)
     expect(findCall('payment_order_batches', 'in')).toEqual(['id', [BATCH, STOPPED_BATCH, OTHER_BATCH]])
+  })
+
+  it('names, on a payment to the skattekonto the sign dialog opens on, the payments of its amount that may already pay what it pays', async () => {
+    enqueue({
+      data: [
+        draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
+        draftOrder({ id: 'other-tax', purpose: 'skattekonto', status: 'approved', amount: 12000, created_at: '2026-11-20T08:00:00Z' }),
+        draftOrder({ id: 'draft-tax', purpose: 'skattekonto', status: 'draft', amount: 30568, created_at: '2026-11-23T08:40:00Z' }),
+        draftOrder({ id: 'invoice', purpose: 'supplier_invoice', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
+        draftOrder({ id: 'signed', purpose: 'skattekonto', status: 'accepted', amount: 30568, created_at: '2026-11-23T08:48:12Z' }),
+      ],
+    })
+    // One duplicate read for the two the sign dialog opens on: a draft is approved first, and a supplier payment or one the bank accepted is no signing to name it at.
+    enqueue({
+      data: [
+        { id: 'leftover', status: 'approved', amount: '30568.00', requested_execution_date: '2026-12-14', executed_at: null, created_at: '2026-11-23T08:44:29+00:00', signing: null },
+        { id: 'other-tax', status: 'approved', amount: '12000.00', requested_execution_date: '2026-12-11', executed_at: null, created_at: '2026-11-20T08:00:00+00:00', signing: null },
+        { id: 'signed', status: 'accepted', amount: '30568.00', requested_execution_date: '2026-12-11', executed_at: null, created_at: '2026-11-23T08:48:12+00:00', signing: null },
+      ],
+    })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'leftover')?.possible_duplicates).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true },
+    ])
+    expect(body.data.find((o) => o.id === 'other-tax')?.possible_duplicates).toEqual([])
+    for (const id of ['draft-tax', 'invoice', 'signed']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('possible_duplicates')
+    // The list and one duplicate read, however many payments wait for a signature.
+    expect(findCalls('payment_orders', 'select')).toHaveLength(2)
+    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-09-30T22:00:00.000Z']])
+    expect(findCall('payment_orders', 'select')?.[0]).toContain('purpose')
+  })
+
+  it('lists the orders when the skattekonto duplicate read fails, without the line', async () => {
+    enqueue({ data: [draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' })] })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('possible_duplicates')
   })
 
   it('approve answers 404 for an order that is not the company', async () => {

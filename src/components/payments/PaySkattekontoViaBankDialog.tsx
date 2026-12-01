@@ -15,6 +15,7 @@ import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
 import { rememberPaymentAccount } from './PaymentAccountPicker'
+import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   approvePaymentOrders,
   PaymentsClientError,
@@ -24,7 +25,6 @@ import {
   type PaymentOrder,
   type SkattekontoPaymentPreview,
   type SkattekontoPaymentSourceInput,
-  type SkattekontoPaymentWarning,
 } from './payments-client'
 
 /** A declaration as the dialog names it: the source kind and its period label. */
@@ -196,7 +196,6 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const notFiled = preview?.warnings.filter((w) => w.code === 'not_filed') ?? []
   // Every payment of the same amount, those the bank pays first (the server's order).
   const duplicates = preview?.warnings.filter((w) => w.code === 'possible_duplicate') ?? []
-  const duplicate = duplicates[0]
   const sameDay = payAllDue ? undefined : preview?.warnings.find((w) => w.code === 'same_due_date_parts')
   const combined = preview?.combined ?? null
   // With every declaration due on a day, the parts list says what is paid.
@@ -204,28 +203,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const declaredPeriod = sourceLabel ?? declared?.tax_period ?? ''
   const partName = (part: DeclarationRef) =>
     t(part.source === 'agi' ? 'part_agi' : 'part_vat', { period: part.period ?? '' })
-  // One not gone out yet, first or not: the line leads to Betalningar, where it is signed or cancelled.
-  const duplicateOpen = duplicates.some((w) => w.status !== undefined && w.status !== 'executed')
   // The not_filed lines step back for a late day or a payment that went out, as they always did.
   const duplicateExecuted = duplicates.some((w) => !w.status || w.status === 'executed')
   const lateLine = late ? t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') }) : null
-
-  /**
-   * A payment of the same amount that may already pay the declaration: the
-   * day the bank paid it, or, not gone out yet, the day it goes out and
-   * whether it is signed (the bank pays it) or still waits for a person.
-   */
-  function duplicateText(w: SkattekontoPaymentWarning): string {
-    if (!w.status || w.status === 'executed') {
-      const date = w.executed_at ? formatDate(w.executed_at) : ''
-      return w.period ? t('possible_duplicate_part', { name: partName(w), date }) : t('possible_duplicate', { date })
-    }
-    const values = {
-      date: w.requested_execution_date ? formatDate(w.requested_execution_date) : '',
-      state: w.pays_declaration ? 'signed' : 'prepared',
-    }
-    return w.period ? t('possible_duplicate_open_part', { ...values, name: partName(w) }) : t('possible_duplicate_open', values)
-  }
 
   async function signNow() {
     if (!preview) return
@@ -407,20 +387,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {/* One attention line: a payment that may already pay the declaration outweighs a late day; the late day and any further payment follow as quiet lines. */}
-      {duplicate ? (
-        <AttnLine action={duplicateOpen ? { label: tb('open_payments_page'), href: '/payments' } : undefined}>
-          {duplicateText(duplicate)}
-        </AttnLine>
-      ) : (
-        lateLine && <AttnLine>{lateLine}</AttnLine>
-      )}
-      {duplicates.slice(1).map((w) => (
-        <p key={w.payment_order_id} className="text-xs text-muted-foreground">
-          {duplicateText(w)}
-        </p>
-      ))}
-      {duplicate && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
+      {/* One attention line: a payment that may already pay the declaration outweighs a late day, which then follows as a quiet line. */}
+      {duplicates.length > 0 ? <SkattekontoDuplicateLines warnings={duplicates} /> : lateLine && <AttnLine>{lateLine}</AttnLine>}
+      {duplicates.length > 0 && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
       {!late &&
         !duplicateExecuted &&
         notFiled.map((w) => (
