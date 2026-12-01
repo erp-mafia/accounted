@@ -18454,6 +18454,7 @@
     "provider_CONNECTOR_NOT_OWNED": "Anslutningsnyckeln gäller inte det här bolaget eller den här betalningen. Kontakta support@accounted.se för att lägga till bolaget.",
     "provider_FUNDS_NOT_AVAILABLE": "Betalningen kunde inte genomföras: otillräckliga medel på kontot.",
     "provider_CREDITOR_ACCOUNT_INVALID": "Betalningen misslyckades: ogiltigt mottagarkonto. Kontrollera mottagarens kontouppgifter.",
+    "provider_SWEDBANK_CLEARING_FIVE_DIGITS": "Mottagarens clearingnummer börjar med 8 men har bara fyra siffror. Swedbanks clearingnummer som börjar med 8 har fem siffror, och banken du betalar från behöver alla fem. Lägg till den femte siffran (den står ofta efter ett bindestreck, till exempel 8327-9) i mottagarens kontouppgifter och gör betalningen igen.",
     "provider_DEBTOR_ACCOUNT_INVALID": "Betalningen misslyckades: ogiltigt avsändarkonto. Kontrollera kontot du betalar från.",
     "provider_DAILY_PAYMENT_LIMIT_EXCEEDED": "Den dagliga betalningsgränsen har överskridits. Ändra gränsen i internetbanken.",
     "provider_PSU_ACCOUNT_LIMIT_EXCEEDED": "Användaren har överskridit sin betalningsgräns. Ändra gränsen för användaren i internetbanken.",

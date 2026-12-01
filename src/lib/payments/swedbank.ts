@@ -13,6 +13,9 @@
  * id 06<orgnr>Bnnn, bankgiro debit) is not produced: one file cannot satisfy
  * both, and the uploads customers make go to 2.0 (crm#1117). 2.0 pays to
  * bank accounts only (swedbankIso2PaysPayee, crm#1156).
+ *
+ * Also here: the clearing a bank API payment to a Swedbank account needs
+ * from the bank it leaves (swedbankClearingMissesFifthDigit).
  */
 
 import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
@@ -27,6 +30,28 @@ export const SWEDBANK_BIC = 'SWEDSESS'
  */
 export function isSwedbankBic(bic: string | null | undefined): boolean {
   return (bic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8) === SWEDBANK_BIC
+}
+
+/**
+ * The paying banks that take a Swedbank account with all five digits of its
+ * clearing number. Swedbank, "5-siffriga clearingnummer som börjar på siffran
+ * 8" (swedbank.se, read 2026-12-01): "Clearingnumret är de 5 första
+ * siffrorna", and from Handelsbanken, Nordea, SEB and Länsförsäkringar
+ * "Ange hela det 5-siffriga clearingnumret och därefter kontonummer". Danske
+ * Bank takes the first four; a bank the page does not name is not judged.
+ */
+const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDSESS', 'NDEASESS', 'ESSESESS', 'ELLFSESS'])
+
+/**
+ * Whether a bank API payment from the bank `payerBic` names would reach a
+ * Swedbank account without the fifth clearing digit that bank needs: the
+ * payee's clearing starts with 8 and has four digits. Handelsbanken refused
+ * such a payment as an invalid account; the same account with all five
+ * digits went through.
+ */
+export function swedbankClearingMissesFifthDigit(clearingInput: string | null | undefined, payerBic: string | null | undefined): boolean {
+  if (!/^8\d{3}$/.test(normalizeBankNumber(clearingInput))) return false
+  return PAYERS_NEEDING_FIVE_CLEARING_DIGITS.has((payerBic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8))
 }
 
 /**

@@ -63,6 +63,7 @@ import {
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
+import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
@@ -257,6 +258,18 @@ function errorCodeOf(error: unknown): string {
  */
 function createRefusalCode(code: string, order: PaymentOrderRow): string {
   return code === 'OCR_REF_INVALID' && order.reference_type !== 'ocr' ? 'OCR_REF_REQUIRED' : code
+}
+
+/** A Swedbank clearing with four digits, paid from a bank that needs all five (swedbankClearingMissesFifthDigit). */
+export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
+
+/**
+ * Why the paying bank would refuse this order's payee as stored, known
+ * before the bank is asked; null when nothing here stands in the way.
+ */
+function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
+  if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
+  return null
 }
 
 function httpStatusOf(error: unknown): number | null {
@@ -848,6 +861,19 @@ async function sendAndSign(
   const writer = createServiceClient()
   let batch = claimed.batch
   const orders = claimed.orders
+  // A payee the paying bank would refuse as stored fails here, with its
+  // reason, before anything of the signing is created at the bank; the rest
+  // of the signing goes back to approved to be signed again.
+  const refusedHere = orders.flatMap((o) => {
+    const code = payeeRefusalCode(o, party.debtorBic)
+    return code ? [{ order: o, code }] : []
+  })
+  if (refusedHere.length > 0) {
+    for (const { order, code } of refusedHere) await failOrder(writer, ctx, batch.id, order, code, null)
+    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', new Set(refusedHere.map((r) => r.order.id)))
+    const first = refusedHere[0]!
+    return { ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: first.code, payment_order_id: first.order.id } }
+  }
   const attempts = await createAttempts(writer, ctx.companyId, orders)
   // Payments abroad: the payee's bank and address from the card, checked
   // against the approved account, before anything reaches the bank.
