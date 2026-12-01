@@ -24,6 +24,8 @@ describe('resolveDomesticBankAccount', () => {
       ok: true,
       clearing4: '6000',
       accountDigits: '1234567',
+      clearing: '6000',
+      account: '1234567',
     })
   })
 
@@ -32,6 +34,8 @@ describe('resolveDomesticBankAccount', () => {
       ok: true,
       clearing4: '8327',
       accountDigits: '1123456789',
+      clearing: '83271',
+      account: '123456789',
     })
   })
 
@@ -40,6 +44,8 @@ describe('resolveDomesticBankAccount', () => {
       ok: true,
       clearing4: '8327',
       accountDigits: '91234567890',
+      clearing: '83279',
+      account: '1234567890',
     })
   })
 
@@ -48,6 +54,8 @@ describe('resolveDomesticBankAccount', () => {
       ok: true,
       clearing4: '1708',
       accountDigits: '2042825',
+      clearing: '1708',
+      account: '2042825',
     })
   })
 
@@ -70,6 +78,8 @@ describe('resolveDomesticBankAccount', () => {
       ok: true,
       clearing4: '8327',
       accountDigits: '1123456789',
+      clearing: '83271',
+      account: '123456789',
     })
   })
 
