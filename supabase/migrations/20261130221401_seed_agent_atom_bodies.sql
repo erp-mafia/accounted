@@ -536,7 +536,7 @@ $gb$,
     $gb$3:12-reglerna (Fåmansbolag Dividend Taxation): reference for Swedish Tax Planning$gb$,
     '{}'::text[],
     $gb${}$gb$::jsonb,
-    2411,
+    2465,
     '.claude/skills/swedish-tax-planning/references/312-regler.md',
     $gb$# 3:12-reglerna (Fåmansbolag Dividend Taxation)
 
@@ -589,6 +589,8 @@ Takbelopp for utdelning: 90 x IBB = 7,254,000 kr (2025), 7,506,000 kr (2026)
 ### Huvudregeln
 Formula: Omkostnadsbelopp x (SLR + 9%) + Lönebaserat utrymme + Sparat utdelningsutrymme x (1 + SLR + 3%)
 
+SLR is statslåneräntan at the end of November of the year before the beskattningsår, at least 0 % (57 kap. 8 §). For inkomstår 2021 (-0,10 % per 30 November 2020) that gives 9 % and 3 %.
+
 For inkomstår 2025:
 - Klyvningsränta: SLR 1.96% + 9% = **10.96%**
 - Uppräkning sparat utrymme: SLR 1.96% + 3% = **4.96%**
@@ -617,7 +619,7 @@ Lönebaserat utrymme is capped at **50 times** the owner's or närstående's own
 
 ## Sparat utdelningsutrymme
 
-Unused gränsbelopp carries forward to the next beskattningsår as sparat utdelningsutrymme (57 kap. 13 §), and the gränsbelopp is årets gränsbelopp plus sparat utdelningsutrymme (57 kap. 10 §). From inkomstår 2026 (SFS 2025:1361, beskattningsår beginning after 2025-12-31) the act no longer raises it: it carries forward at its nominal amount. Through inkomstår 2025 the old 57 kap. 10 § raised it by SLR + 3 procentenheter (4.96 % for 2025). Filing K10 every year, even without dividends, is essential to preserve accumulation.
+Unused gränsbelopp carries forward to the next beskattningsår as sparat utdelningsutrymme (57 kap. 13 §), and the gränsbelopp is årets gränsbelopp plus sparat utdelningsutrymme (57 kap. 10 §). From inkomstår 2026 (SFS 2025:1361, beskattningsår beginning after 2025-12-31) the act no longer raises it: it carries forward at its nominal amount. Through inkomstår 2025 the old 57 kap. 10 § raised it by SLR (at least 0 %, 57 kap. 8 §) + 3 procentenheter (4.96 % for 2025). Filing K10 every year, even without dividends, is essential to preserve accumulation.
 
 ## Capital gains on qualified shares
 
