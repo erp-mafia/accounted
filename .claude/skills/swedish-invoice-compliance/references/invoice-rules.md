@@ -477,7 +477,7 @@ Outside the exemption the act applies in full. Accounted refuses such an invoice
 These values change. Always verify against the sections above or search current rates:
 
 - Förenklad faktura threshold: **SEK 4,000** (SKVFS 2024:16)
-- ROT deduction %: 30% standard, 50% May-Dec 2025
+- ROT deduction %: 30% standard, 50% for payments 12 May-31 Dec 2025
 - RUT deduction %: 50%
 - ROT max/person/year: 50,000 SEK (75,000 in 2024 H2)
 - RUT max/person/year: 75,000 SEK

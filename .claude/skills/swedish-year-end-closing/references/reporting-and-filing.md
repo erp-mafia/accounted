@@ -114,7 +114,7 @@ Upp till tre förseningsavgifter kan tas ut för samma deklaration. För aktiebo
 - Andra avgiften (om deklarationen inte lämnats inom 3 månader): ytterligare **6 250 SEK** = totalt 12 500 SEK
 - Tredje avgiften (efter 5 månader): ytterligare **6 250 SEK** = totalt **18 750 SEK** (cap)
 
-Skattetillägg (20 % av undandragen skatt) kan tillkomma vid felaktig deklaration.
+Skattetillägg (40 % av den skatt som inte skulle ha tagits ut, eftersom inkomstdeklarationen gäller slutlig skatt; 20 % gäller annan skatt som moms och arbetsgivaravgifter, SFL 49 kap 11 §) kan tillkomma vid felaktig deklaration.
 
 ### Filing formats
 - Bolagsverket: **iXBRL** via API, or paper/PDF + fastställelseintyg (signed with BankID)
