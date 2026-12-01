@@ -204,7 +204,7 @@ Momsdeklaration: **ruta 22+30+48** för icke-EU; **ruta 21+30+48** för EU. Ej i
 
 ## 6. Open questions (flag for human review)
 
-1. **3:12-reformens detaljparagrafer.** Exakt §-numrering i IL 57 kap **efter** SFS 2025:1361: förenklingsregeln 11a§ utgår; takbelopp 20/22§§ kan ha omnumrerats. Verifiera mot officiell konsoliderad SFS-text när tillgänglig. Reformen tillämpas från räkenskapsår som börjar efter 2025-12-31; första K10 enligt nya reglerna lämnas våren 2027.
+1. **3:12-reformens detaljparagrafer.** Exakt §-numrering i IL 57 kap **efter** SFS 2025:1361: förenklingsregeln 11a§ utgår; takbeloppen står oförändrade kvar i 20 a § (utdelning, 90 IBB) och 22 § (kapitalvinst, 100 IBB), och det som ligger över taket beskattas i kapital, inte i tjänst. Verifiera mot officiell konsoliderad SFS-text när tillgänglig. Reformen tillämpas från räkenskapsår som börjar efter 2025-12-31; första K10 enligt nya reglerna lämnas våren 2027.
 2. **BAS 2026.** BFN beslutade 2025-06-16 och 2025-12-13 om större ändringar i K3/K2; BAS 2026 har följdändringar. Detta SKILL.md är låst till **BAS 2025 v.1.0** för rapportering avseende räkenskapsår 2025. Uppdatera vid övergång till BAS 2026.
 3. **3041 vs 3001.** I abbreviated BAS 2025-tabellen finns endast 3001-3004 som standard. Fortnox/Visma/Bokio lägger ofta till 3041 "Försäljning tjänster inom Sverige 25 %". Verifiera klientens specifika kontoplan innan användning.
 4. **Tjänsteställe vid distansarbete.** SKV ställningstagande **dnr 8-1283049** (2021-12) om att hem ej blir tjänsteställe när AG tillhandahåller arbetsplats är kontroversiellt och anses av vissa rättskällor strida mot lag: flagga för manuell granskning vid reseavdrag och milersättning för konsulter med blandad arbetsplats.
