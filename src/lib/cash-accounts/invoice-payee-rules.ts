@@ -81,6 +81,21 @@ export function foreignInvoicePayeeCandidates(
   currency: Currency,
 ): InvoicePayeeCandidate[] {
   if (isLedgerCurrency(currency)) return []
+  return invoicePayeeCandidates(accounts, currency)
+}
+
+/**
+ * The same accounts for an invoice in any currency: usable accounts first,
+ * then enabled bank accounts whose connection knows an IBAN they do not
+ * print yet. The invoice flow's payment-details fix offers these for a SEK
+ * invoice too, where an IBAN alone is something to pay to
+ * (hasUsableInvoicePaymentAccount); the settings' default pickers keep
+ * foreignInvoicePayeeCandidates.
+ */
+export function invoicePayeeCandidates(
+  accounts: readonly CashAccount[],
+  currency: Currency,
+): InvoicePayeeCandidate[] {
   const usable = accounts
     .filter((account) => isUsableInvoicePayee(account, currency))
     .map((account) => ({ account, bankIban: null }))

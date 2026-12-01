@@ -23,19 +23,19 @@ import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { createClient } from '@/lib/supabase/client'
 import { formatIbanGroups } from '@/lib/company/connection-iban'
 import { bankgiroFromTicSnapshot } from '@/lib/company/snapshot-bank'
-import { formatBankgiroNumber, formatPlusgiroNumber, validateBankgiroNumber, validatePlusgiroNumber } from '@/lib/bankgiro/luhn'
+import { formatBankgiroNumber, formatPlusgiroNumber } from '@/lib/bankgiro/luhn'
 import { fetchCompanyGiroNumbers, type RegisteredGiroNumber } from '@/components/payments/payments-client'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import {
   INVOICE_PAYMENT_ACCOUNT_CURRENCIES,
   bankCodeLabelKey,
-  hasNonIbanForeignRouting,
   isInvoicePaymentAccountCurrency,
   isNonIbanCurrency,
   normalizeInvoicePaymentAccount,
   printedLegacySekAccount,
   summarizeInvoicePaymentAccount,
 } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { payeeFieldProblem } from '@/lib/invoices/payment-details-fix'
 import {
   accountsPrintingOtherAccountIban,
   accountsPrintingOtherAccountNumber,
@@ -45,7 +45,6 @@ import {
   type PrintedIbanOfOtherAccount,
   type PrintedNumberOfOtherAccount,
 } from '@/lib/cash-accounts/invoice-payee-rules'
-import { isValidSwish, normaliseSwish } from '@/lib/payments/swish'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { foreignInvoicePayeeCandidates } from '@/lib/cash-accounts/invoice-payee-rules'
 import type {
@@ -114,32 +113,15 @@ function payeeSummary(account: CashAccount): string {
 
 /**
  * Same field rules as InvoicePaymentAccountSchema, so the form rejects what
- * the route would reject. `currency` is the account's own currency: a SEK
+ * the route would reject (payeeFieldProblem, shared with the invoice flow's
+ * payment-details panel). `currency` is the account's own currency: a SEK
  * account may carry an IBAN and serve as the EUR default, and the
  * currency-specific "IBAN required" rule is enforced where the default is
  * picked (only usable accounts are offered), not here.
  */
 function validateForm(form: PayeeForm, currency: string, t: (key: string, values?: Record<string, string>) => string): string | null {
-  const account = normalizeInvoicePaymentAccount(form)
-  if (account.clearing_number && !/^\d{4,5}$/.test(account.clearing_number)) return t('validation_clearing', { currency })
-  if (account.account_number && !/^\d{6,12}$/.test(account.account_number)) return t('validation_account_number', { currency })
-  if (account.bankgiro && !validateBankgiroNumber(account.bankgiro)) return t('validation_bankgiro', { currency })
-  if (account.plusgiro && !validatePlusgiroNumber(account.plusgiro)) return t('validation_plusgiro', { currency })
-  if (account.swish && !isValidSwish(normaliseSwish(account.swish))) return t('validation_swish', { currency })
-  if (account.iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(account.iban)) return t('validation_iban', { currency })
-  if (account.bic && !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(account.bic)) return t('validation_bic', { currency })
-  if (account.bank_code && !/^\d{2,3}(-?\d{2,3}){1,2}$|^\d{6,9}$/.test(account.bank_code)) return t('validation_bank_code', { currency })
-  if (account.foreign_account_number && !/^[A-Za-z0-9-]{4,34}$/.test(account.foreign_account_number)) {
-    return t('validation_foreign_account_number', { currency })
-  }
-  if (currency !== 'SEK' && !account.iban) {
-    if (isNonIbanCurrency(currency as Currency)) {
-      if (!hasNonIbanForeignRouting(account)) return t('validation_foreign_non_iban', { currency })
-    } else {
-      return t('validation_foreign_iban', { currency })
-    }
-  }
-  return null
+  const problem = payeeFieldProblem(form, currency)
+  return problem ? t(problem.key, problem.values) : null
 }
 
 function payeeBody(form: PayeeForm): Record<string, string | null> {

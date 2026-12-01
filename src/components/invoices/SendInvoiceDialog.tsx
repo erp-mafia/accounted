@@ -3,10 +3,10 @@
 import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useAccounts, useCashAccounts, useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
-import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { foreignPayeeChoiceForDraft } from '@/lib/invoices/editor/payment-summary'
 import { invoicePayeeAccountLabel } from '@/lib/cash-accounts/invoice-payee-rules'
-import { chooseForeignInvoicePayee } from '@/lib/invoices/choose-foreign-payee'
+import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
@@ -121,10 +121,19 @@ export default function SendInvoiceDialog({
     error: settingsError,
     refetch: refetchCompanySettings,
   } = useCompanySettings()
-  // A foreign-currency draft with no account chosen for its currency (PH 181):
-  // the send guard refuses it, so the dialog offers the accounts that can
-  // carry it (a SEK account with an IBAN too) instead of a refusal toast.
+  // A draft with nothing to pay to in its currency: the send guard refuses
+  // it (INVOICE_SEND_PAYMENT_ACCOUNT_MISSING, same rule), so the dialog
+  // shows the payment-details panel in its body instead of a refusal in the
+  // footer. An administrator fixes it there (the bank connection's IBAN in
+  // one click, or the fields); a member is asked to get them added, or on a
+  // foreign-currency draft to pick an account in the editor.
   const isCompanyAdmin = role === 'owner' || role === 'admin'
+  const payeeGap =
+    invoice.status === 'draft' && !!companySettings && !hasRequiredInvoicePaymentAccount(companySettings, invoice)
+  // The server refused a press for want of a payee the cached settings did
+  // not show missing: the panel opens with its fields, and a save retries.
+  const [payeeRefused, setPayeeRefused] = useState(false)
+  const [retryAfterPayee, setRetryAfterPayee] = useState(false)
   const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts()
   const foreignPayee = useMemo(
     () =>
@@ -137,7 +146,6 @@ export default function SendInvoiceDialog({
       }),
     [companySettings, invoice, cashAccounts, cashAccountsLoading, isCompanyAdmin],
   )
-  const [choosingPayee, setChoosingPayee] = useState(false)
   const {
     periods: fiscalPeriods,
     isLoading: periodsLoading,
@@ -254,6 +262,8 @@ export default function SendInvoiceDialog({
       setAdditionalBccText('')
       setSwedishVatAcknowledged(false)
       setValidatedCustomer(null)
+      setPayeeRefused(false)
+      setRetryAfterPayee(false)
       return
     }
 
@@ -460,7 +470,7 @@ export default function SendInvoiceDialog({
     if (editable && (!isBalanced || hasOrphanAmounts)) return
     if (mode === 'email' && recipientError) return
     if (mode === 'email' && attachmentsBusy) return
-    if (foreignPayee) return
+    if (payeeGap) return
     if (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) return
     setIsSubmitting(true)
     setSubmitError(null)
@@ -510,6 +520,14 @@ export default function SendInvoiceDialog({
       })
 
       if (!response.ok) {
+        // Nothing to pay to: the panel in the body says so and fixes it, so
+        // the footer stays free of the long refusal.
+        const refusal = (await response.clone().json().catch(() => null)) as { error?: { code?: string } } | null
+        if (refusal?.error?.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') {
+          setPayeeRefused(true)
+          setIsSubmitting(false)
+          return
+        }
         throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
       }
       const data = await response.json()
@@ -588,32 +606,23 @@ export default function SendInvoiceDialog({
     setIsSubmitting(false)
   }
 
-  // An administrator makes the picked account the currency's default, as in
-  // the editor's Betalning section (crm#1273): later invoices in the currency
-  // print it too, and this draft prints it when issued. The send stays
-  // blocked until the refetched settings show the choice.
-  const choosePayee = async (option: { id: string; label: string; bankIban: string | null }) => {
-    if (!foreignPayee) return
-    const { currency } = foreignPayee
-    setChoosingPayee(true)
-    try {
-      await chooseForeignInvoicePayee({ currency, cashAccountId: option.id, bankIban: option.bankIban, locale })
-      await refetchCompanySettings()
-      await invalidateReferenceData(['ref:cash-accounts', 'company_settings'])
-      toast({
-        title: tPay('foreign_chosen_title', { currency }),
-        description: tPay('foreign_chosen_description', { account: option.label, currency }),
-      })
-    } catch (err) {
-      toast({
-        title: tPay('foreign_choose_failed'),
-        description: getUserErrorMessage(err, { locale }),
-        variant: 'destructive',
-      })
-    } finally {
-      setChoosingPayee(false)
+  // The panel saved the payment details (the settings cache is refetched):
+  // the send stays blocked until the settings show them. A press the server
+  // refused is retried, since the person already confirmed it.
+  const handlePayeeSaved = async () => {
+    await refetchCompanySettings()
+    if (payeeRefused) {
+      setPayeeRefused(false)
+      setRetryAfterPayee(true)
     }
   }
+  useEffect(() => {
+    if (!retryAfterPayee || payeeGap || isSubmitting) return
+    setRetryAfterPayee(false)
+    void handleConfirm()
+  // handleConfirm is this render's: it reads the refetched settings.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retryAfterPayee, payeeGap, isSubmitting])
 
   const handleClose = () => {
     onOpenChange(false)
@@ -737,54 +746,28 @@ export default function SendInvoiceDialog({
                 eller använd &laquo;Markera som skickad&raquo;.
               </AttnLine>
             )}
-            {foreignPayee && !cashAccountsLoading && (
-              <AttnLine>
-                <p>
-                  {tPay(foreignPayee.options.length > 0 ? 'foreign_missing' : 'foreign_missing_no_iban', {
-                    currency: foreignPayee.currency,
-                  })}
-                </p>
-                {foreignPayee.options.length > 0 ? (
-                  isCompanyAdmin ? (
-                    <div className="mt-1 flex flex-col items-start gap-1">
-                      {foreignPayee.options.map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          disabled={choosingPayee || isSubmitting}
-                          onClick={() => void choosePayee(option)}
-                          className="text-left font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60 disabled:opacity-50"
-                          data-ph-mask=""
-                        >
-                          {tPay('foreign_use_account', {
-                            account: option.label,
-                            printed: option.printed,
-                            currency: foreignPayee.currency,
-                          })}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    // A member may pick an account for this invoice alone,
-                    // which the editor saves with the draft.
-                    <Link
-                      href={`/invoices/${invoice.id}/edit`}
-                      className="mt-1 inline-block font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60"
-                    >
-                      {t('foreign_payee_choose_in_editor')}
-                    </Link>
-                  )
-                ) : isCompanyAdmin ? (
+            {(payeeGap || payeeRefused) && (
+              !isCompanyAdmin && foreignPayee && cashAccountsLoading ? null
+              : !isCompanyAdmin && foreignPayee && foreignPayee.options.length > 0 ? (
+                <AttnLine>
+                  <p>{tPay('foreign_missing', { currency: foreignPayee.currency })}</p>
+                  {/* A member may pick an account for this invoice alone,
+                      which the editor saves with the draft. */}
                   <Link
-                    href="/settings/invoicing"
+                    href={`/invoices/${invoice.id}/edit`}
                     className="mt-1 inline-block font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60"
                   >
-                    {tPay('foreign_open_settings')}
+                    {t('foreign_payee_choose_in_editor')}
                   </Link>
-                ) : (
-                  <p className="text-muted-foreground">{tPay('ask_admin')}</p>
-                )}
-              </AttnLine>
+                </AttnLine>
+              ) : (
+                <InvoicePaymentDetailsPanel
+                  currency={invoice.currency}
+                  canEditCompany={isCompanyAdmin}
+                  formOpen={payeeRefused}
+                  onSaved={handlePayeeSaved}
+                />
+              )
             )}
 
             {/* Who gets it: the customer, then the fixed copies from the
@@ -1018,7 +1001,8 @@ export default function SendInvoiceDialog({
               !isInitialized ||
               (editable && (!isBalanced || hasOrphanAmounts)) ||
               (mode === 'email' && (isSandbox || !canEmail || !!recipientError || attachmentsBusy)) ||
-              !!foreignPayee ||
+              payeeGap ||
+              payeeRefused ||
               partiesRefused ||
               (needsSwedishVatAcknowledgement && !swedishVatAcknowledged)
             }
