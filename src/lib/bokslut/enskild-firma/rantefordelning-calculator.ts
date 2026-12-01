@@ -10,14 +10,17 @@ import type { EfDeclarationItem } from './types'
  *
  * Sources: swedish-ef-skatteplanering, rantefordelning-planning.md "Rates by
  * year"; Skatteverket, Räntefördelning (7,96 % and 2,96 % for inkomstår
- * 2025). A year missing here is never guessed: no räntefördelning is
+ * 2025); Riksgälden for 2027 (2,88 % per 30 november 2026, announced
+ * 2026-11-26). A year missing here is never guessed: no räntefördelning is
  * computed and the preview says why. Add the next year when the 30 november
- * figure is published.
+ * figure is published, together with the schablonintäkt table and the K10
+ * parameters (statslaneranta-tables.test.ts checks that the three agree).
  */
 export const RANTEFORDELNING_SLR_PCT_BY_INCOME_YEAR: Readonly<Record<number, number>> = {
   2024: 2.62,
   2025: 1.96,
   2026: 2.55,
+  2027: 2.88,
 }
 
 /** Positiv räntefördelning: SLR + 6 procentenheter, the SLR never below 0. */

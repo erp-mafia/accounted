@@ -39,9 +39,13 @@ export interface StockCountPdfInput {
   generatedAt: string
 }
 
-/** The statement the signer makes (LIV 2 §). */
+/**
+ * The försäkran the signer makes on the list. LIV 2 §: "Den skattskyldige
+ * skall på förteckningen som avses i 1 § teckna en på heder och samvete
+ * avgiven försäkran att ingen lagertillgång undantagits vid inventeringen."
+ */
 export const STOCK_COUNT_HONOUR_STATEMENT =
-  'Jag intygar på heder och samvete att varulagret har inventerats och att uppgifterna i denna inventeringslista är riktiga.'
+  'Jag försäkrar på heder och samvete att ingen lagertillgång har undantagits vid inventeringen och att uppgifterna i denna inventeringslista är riktiga.'
 
 function quantity(n: number): string {
   return pdfNumberText(new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: 3 }).format(n))
@@ -206,7 +210,7 @@ export function StockCountPDF({ input }: { input: StockCountPdfInput }) {
 
         <View style={styles.footer} fixed>
           <Text style={styles.footerText}>
-            Inventeringslista enligt lag (1955:257) om inventering av varulager för inkomsttaxeringen. Genererad {input.generatedAt}.
+            Inventeringslista enligt lag (1955:257) om inventering av varulager för inkomstbeskattningen. Genererad {input.generatedAt}.
           </Text>
           <Text style={styles.footerPage} render={({ pageNumber, totalPages }) => `Sida ${pageNumber} av ${totalPages}`} />
         </View>

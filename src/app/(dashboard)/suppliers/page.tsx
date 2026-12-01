@@ -266,7 +266,10 @@ export default function SuppliersPage() {
                       <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums text-muted-foreground sm:table-cell')}>
                         {payment ? `${payment.label} ${payment.value}` : ''}
                       </td>
-                      <td className={cn(TD_CLASS, 'hidden max-w-[220px] truncate text-muted-foreground md:table-cell')} title={supplier.email || undefined}>
+                      {/* 220px below xl, where Namn needs the room; from xl the
+                          column fits a normal address (a 30-character one
+                          was cut at 1440px while Namn stood mostly empty). */}
+                      <td className={cn(TD_CLASS, 'hidden max-w-[220px] truncate text-muted-foreground md:table-cell xl:max-w-[320px]')} title={supplier.email || undefined}>
                         {supplier.email || ''}
                       </td>
                       <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums text-muted-foreground lg:table-cell')}>

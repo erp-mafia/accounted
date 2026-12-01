@@ -7,13 +7,14 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { AccountNumber } from '@/components/ui/account-number'
-import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
 import {
   ReportEmptyState,
   ReportErrorCard,
+  ReportFactAndExport,
   ReportLoadingCard,
   reportQuery,
+  useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
 import { cn, formatAmount } from '@/lib/utils'
@@ -34,6 +35,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
     'Kunde inte hämta balansrapport',
   )
   const latestVouchers = formatLatestVouchers(data?.latest_vouchers)
+  const filterSlot = useReportFilterSlot()
 
   if (loading) {
     return <ReportLoadingCard />
@@ -54,20 +56,15 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
 
   return (
     <div className="space-y-4">
-      {/* The export menu and the latest-voucher line share one row. */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {latestVouchers && (
-          <p className="text-sm text-muted-foreground">
-            {t('latest_posted_vouchers')}: {latestVouchers}
-          </p>
-        )}
-        <ReportExportMenu
-          items={[
+      {/* The latest-voucher line joins the picker row; Exportera sits in the top bar. */}
+      <ReportFactAndExport
+        filterSlot={filterSlot}
+        fact={latestVouchers ? `${t('latest_posted_vouchers')}: ${latestVouchers}` : null}
+        exportItems={[
           { format: 'pdf', href: `/api/reports/balansrapport/pdf?${reportQs}` },
           { format: 'xlsx', href: `/api/reports/balansrapport/xlsx?${reportQs}` },
-          ]}
-        />
-      </div>
+        ]}
+      />
 
       <Card>
         <CardContent>

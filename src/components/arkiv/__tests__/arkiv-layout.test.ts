@@ -1,6 +1,6 @@
 /**
  * Arkiv on a phone: the agreements table scrolls in place instead of the page,
- * the folder tree keeps its title column (its fixed columns take 590px, which
+ * the folder tree keeps its title column (its fixed columns took 590px, which
  * left the auto title column at zero on a phone and narrow with the assistant
  * docked), and a field value without spaces (an e-mail, a URL) wraps.
  */
@@ -16,7 +16,17 @@ describe('Arkiv layout at narrow widths', () => {
   })
 
   it('the folder tree table has a minimum width that leaves room for the title', () => {
-    expect(read('src/components/arkiv/ArkivTree.tsx')).toContain('<table className="w-full min-w-[46rem] table-fixed border-collapse text-[13px]">')
+    expect(read('src/components/arkiv/ArkivTree.tsx')).toContain('<table className="w-full min-w-[46rem] border-collapse text-[13px]">')
+  })
+
+  // At 1440px the title cut at 366px while the counterparty and amount
+  // columns stood empty at a fixed 330px: the title now takes what the other
+  // columns leave, and only a filled column narrows it.
+  it('the folder tree title takes the width the other columns leave', () => {
+    const tree = read('src/components/arkiv/ArkivTree.tsx')
+    expect(tree).not.toContain('table-fixed')
+    expect(tree).not.toContain('<colgroup>')
+    expect(tree).toContain('<td className={`${TD_CLASS} w-full max-w-0`} title={fileMeta(row)}>')
   })
 
   it('a field value breaks long words', () => {

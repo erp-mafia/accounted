@@ -100,7 +100,23 @@ export type DebitMatchCandidate = Pick<
   | 'payee_plusgiro'
   | 'payee_iban'
   | 'payee_name'
->
+> &
+  Partial<Pick<PaymentOrderRow, 'fx_total_amount' | 'debtor_snapshot'>>
+
+/**
+ * What the bank debit of an order moves, and in which currency: for a
+ * payment abroad made under a currency exchange quote, the quote's total in
+ * the paying account's currency (the provider's fee included); otherwise the
+ * order's own amount and currency. One answer for the debit matcher, the
+ * settle and the status sync's sweep.
+ */
+export function orderDebitAmount(
+  order: Pick<PaymentOrderRow, 'amount' | 'currency'> & Partial<Pick<PaymentOrderRow, 'fx_total_amount' | 'debtor_snapshot'>>,
+): { amount: number; currency: string } {
+  const total = order.fx_total_amount == null ? null : Number(order.fx_total_amount)
+  if (total !== null && total > 0) return { amount: roundOre(total), currency: (order.debtor_snapshot?.currency ?? 'SEK').toUpperCase() }
+  return { amount: roundOre(Number(order.amount)), currency: order.currency }
+}
 
 /** What decided the match, kept in the match log and the order's event. */
 export type DebitMatchBasis = 'end_to_end_id' | 'amount_account_date' | 'payee'
@@ -123,8 +139,9 @@ export function isDebitSettleableOrder(order: DebitMatchCandidate): boolean {
 
 function sameAmount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
   if (!(debit.amount < 0)) return false
-  if ((debit.currency ?? 'SEK') !== order.currency) return false
-  return roundOre(Math.abs(debit.amount)) === roundOre(Number(order.amount))
+  const expected = orderDebitAmount(order)
+  if ((debit.currency ?? 'SEK') !== expected.currency) return false
+  return roundOre(Math.abs(debit.amount)) === expected.amount
 }
 
 function sameAccount(debit: OrderDebit, order: DebitMatchCandidate): boolean {

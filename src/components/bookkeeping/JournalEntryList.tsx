@@ -86,6 +86,7 @@ import CorrectionEntryDialog from '@/components/bookkeeping/CorrectionEntryDialo
 import StrikeLinesDialog from '@/components/bookkeeping/StrikeLinesDialog'
 import CorrectMetadataDialog from '@/components/bookkeeping/CorrectMetadataDialog'
 import { useEntryPeriodStatus } from '@/components/bookkeeping/use-entry-period-status'
+import { useAlignedAmountColumns } from '@/components/bookkeeping/use-aligned-amount-columns'
 import { correctionPaths, leadingCorrectionPath } from '@/lib/core/bookkeeping/correction-paths'
 import VoucherGapNotice from '@/components/bookkeeping/VoucherGapNotice'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
@@ -235,6 +236,13 @@ const WHO_ICONS: Record<VoucherActorKind, typeof UserIcon> = {
   import: Cog6ToothIcon,
 }
 
+// Rättad and the no-underlag mark show on row hover, like who booked: on
+// every row at rest they were noise. HOVER_REVEAL_CLASS keeps them visible on
+// touch, and screen readers read them at any opacity. Its focus variants need
+// focus on or inside the mark itself, which never takes focus, so the row's
+// own keyboard focus shows them too.
+const ROW_MARKER_REVEAL_CLASS = `${HOVER_REVEAL_CLASS} group-focus-visible:opacity-100`
+
 // The who filter reads the direct ledger query, which has no amount order:
 // under it the list orders by its other keys (the date when none is left),
 // and the Belopp choice comes back with Alla.
@@ -371,6 +379,12 @@ export default function JournalEntryList({
   const expandedPeriod = useEntryPeriodStatus(
     canWrite && expandedEntry?.status === 'posted' ? expandedEntry.entry_date?.slice(0, 10) : null,
   )
+  // The open row's voucher lines line up with the list: Debet under Belopp,
+  // Kredit in the columns after it (measured, since the list sizes its
+  // columns to what the rows hold).
+  const expandedAmountCellRef = useRef<HTMLTableCellElement>(null)
+  const expandedLinesRef = useRef<HTMLDivElement>(null)
+  const expandedLineWidths = useAlignedAmountColumns(expandedAmountCellRef, expandedLinesRef, expandedId, entries)
   const [reverseEntryTarget, setReverseEntryTarget] = useState<JournalEntry | null>(null)
   // Vänd or Rätta on a verifikat an object owns: its own action first
   // (OwnedVoucherActionDialog), as on the verifikat page.
@@ -2004,7 +2018,7 @@ export default function JournalEntryList({
                           {rattelseFlags.has(entry.id) && (
                             <Badge
                               variant="outline"
-                              className="text-xs font-normal shrink-0"
+                              className={cn('text-xs font-normal shrink-0', ROW_MARKER_REVEAL_CLASS)}
                               title={t('rattelse_badge_tooltip')}
                             >
                               {t('rattelse_badge')}
@@ -2013,6 +2027,7 @@ export default function JournalEntryList({
                         </span>
                       </td>
                       <td
+                        ref={isExpanded ? expandedAmountCellRef : undefined}
                         className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask', struckCell, cellPad)}
                         title={
                           displayAmount.amount !== displayAmount.debitTotal
@@ -2070,7 +2085,12 @@ export default function JournalEntryList({
                           ) : (
                             attachmentCountsLoaded && NEEDS_ATTACHMENT.has(entry.source_type) && entry.status === 'posted' && !invoiceReferenced.has(entry.id) && (
                               noDocRequired.has(entry.id) ? (
-                                <span title={t('no_doc_required_indicator_tooltip')}>
+                                <span
+                                  role="img"
+                                  aria-label={t('no_doc_required_indicator_tooltip')}
+                                  title={t('no_doc_required_indicator_tooltip')}
+                                  className={ROW_MARKER_REVEAL_CLASS}
+                                >
                                   <NoSymbolIcon className="h-3.5 w-3.5 text-muted-foreground" />
                                 </span>
                               ) : (
@@ -2154,18 +2174,23 @@ export default function JournalEntryList({
                       <tr data-no-stagger>
                         <td colSpan={7} className="border-b-hairline p-0">
                           <RowFoldout>
-                            <div className="px-1 pb-6 pt-1 sm:pl-9 sm:pr-4">
+                            {/* sm:pr-2: the foldout ends on the row's
+                                right text edge, so Kredit does too. */}
+                            <div className="px-1 pb-6 pt-1 sm:pl-9 sm:pr-2">
                               {lines.length === 0 ? (
                                 <p className="text-sm text-muted-foreground py-2">{t('no_lines')}</p>
                               ) : (
-                                <VoucherLinesTable
-                                  aria-label={formatVoucher(entry)}
-                                  showTotals
-                                  redundantTexts={[entry.description]}
-                                  lines={voucherLineViews(
-                                    lines.slice().sort((a, b) => a.sort_order - b.sort_order),
-                                  )}
-                                />
+                                <div ref={expandedLinesRef}>
+                                  <VoucherLinesTable
+                                    aria-label={formatVoucher(entry)}
+                                    showTotals
+                                    redundantTexts={[entry.description]}
+                                    amountColumnWidths={expandedLineWidths}
+                                    lines={voucherLineViews(
+                                      lines.slice().sort((a, b) => a.sort_order - b.sort_order),
+                                    )}
+                                  />
+                                </div>
                               )}
 
                               {entry.notes && (

@@ -20,9 +20,23 @@ vi.mock('../counterparty-templates', async (importOriginal) => ({
   buildMappingResultFromCounterpartyTemplate: vi.fn(),
 }))
 
+// Whether the company runs its skattekonto in the books, per test.
+const inBooks = vi.hoisted(() => ({ value: true }))
+vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
+  readSkattekontoInBooksOrDefault: async () => inBooks.value,
+}))
+const resolveSkattekonto = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-account')>()),
+  resolveSkattekontoAccount: (...args: unknown[]) => resolveSkattekonto(...args),
+}))
+
 describe('mapping-engine', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    inBooks.value = true
+    resolveSkattekonto.mockResolvedValue('1630')
   })
 
   describe('saveUserMappingRule', () => {
@@ -1177,6 +1191,41 @@ describe('mapping-engine', () => {
 
         // No skattekonto account: the template names no 1630.
         expect(templates.buildMappingResultFromTemplate).toHaveBeenCalledWith(template, tx, 'enskild_firma', false, undefined)
+      })
+
+      it('suggests no template that books the skattekonto when the company keeps it outside the books', async () => {
+        const { evaluateMappingRules } = await import('../mapping-engine')
+        const templates = await import('../booking-templates')
+        const template = { id: 'financial_tax_account', debit_account: '1630', credit_account: '1930' }
+        const tx = makeTransaction({ amount: -12225, merchant_name: 'Skatteverket' })
+
+        inBooks.value = false
+        vi.mocked(templates.findMatchingTemplates).mockReturnValueOnce([{ template, confidence: 0.9 } as never])
+        mockResult({ data: [], error: null })
+        const outside = await evaluateMappingRules(mockSupabase as never, 'company-1', tx, 'enskild_firma', undefined, false)
+
+        expect(templates.buildMappingResultFromTemplate).not.toHaveBeenCalled()
+        expect(resolveSkattekonto).not.toHaveBeenCalled()
+        expect(outside.template_id ?? null).toBeNull()
+
+        inBooks.value = true
+        vi.mocked(templates.findMatchingTemplates).mockReturnValueOnce([{ template, confidence: 0.9 } as never])
+        vi.mocked(templates.buildMappingResultFromTemplate).mockReturnValueOnce({
+          rule: null,
+          template_id: 'financial_tax_account',
+          debit_account: '1630',
+          credit_account: '1930',
+          risk_level: 'NONE',
+          confidence: 1,
+          requires_review: true,
+          default_private: false,
+          vat_lines: [],
+          description: 'stub',
+        })
+        mockResult({ data: [], error: null })
+        await evaluateMappingRules(mockSupabase as never, 'company-1', tx, 'enskild_firma', undefined, false)
+
+        expect(templates.buildMappingResultFromTemplate).toHaveBeenCalledWith(template, tx, 'enskild_firma', false, '1630')
       })
     })
   })

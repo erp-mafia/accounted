@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { isDeadlineOverdue, parseDate, startOfDay } from '@/lib/calendar/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { Button } from '@/components/ui/button'
 import {
   BuildingLibraryIcon,
   CalendarDaysIcon,
@@ -202,11 +203,23 @@ export function DeadlineRow({ deadline, onEdit, onRequestToggle }: DeadlineRowPr
             {t('group_mark_done')}
           </button>
         )}
+        {/* The row opens the edit dialog on a click; the pencil says so on
+            hover, and is the way in for the keyboard (focus shows it) and
+            for touch (always shown there). */}
         {onEdit && (
-          <PencilIcon
-            className="h-3.5 w-3.5 text-muted-foreground transition-colors group-hover:text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className={cn('-my-1 text-muted-foreground hover:text-foreground', HOVER_REVEAL_CLASS)}
+            aria-label={t('edit_named', { title: deadline.title })}
+            onClick={(e) => {
+              e.stopPropagation()
+              onEdit(deadline)
+            }}
+          >
+            <PencilIcon className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
         )}
       </div>
     </div>

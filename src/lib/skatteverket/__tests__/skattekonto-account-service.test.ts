@@ -38,10 +38,19 @@ vi.mock('../skattekonto-account', async (importOriginal) => ({
   deriveSkattekontoAccountFromBooks: (...args: unknown[]) => deriveMock(...args),
 }))
 
+// Whether the books run the skattekonto: the reader is tested in
+// skattekonto-in-books.test.ts; here it answers what each test says.
+const inBooksMock = vi.fn()
+vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
+  readSkattekontoInBooks: (...args: unknown[]) => inBooksMock(...args),
+}))
+
 import {
   createSkattekontoTransferDraft,
   getSkattekontoAccountState,
   setSkattekontoAccount,
+  setSkattekontoInBooks,
 } from '../skattekonto-account-service'
 
 const COMPANY = 'company-1'
@@ -62,6 +71,7 @@ beforeEach(() => {
   deriveMock.mockResolvedValue(null)
   findPeriodMock.mockResolvedValue('fp-2026')
   createDraftMock.mockResolvedValue({ id: 'je-draft' })
+  inBooksMock.mockResolvedValue(true)
 })
 
 describe('getSkattekontoAccountState', () => {
@@ -87,15 +97,26 @@ describe('getSkattekontoAccountState', () => {
           { account: '1630', balance: 0 },
           { account: '2012', balance: 1234.5 },
         ],
+        in_books: true,
+        may_stay_outside_books: true,
       },
     })
   })
 
-  it('offers an aktiebolag 1630 only', async () => {
+  it('offers an aktiebolag 1630 only, and no way to keep the skattekonto outside the books', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { entity_type: 'aktiebolag', skattekonto_account: null } })
     const outcome = await getSkattekontoAccountState(ctxWith(supabase))
     expect(outcome.ok && !outcome.dryRun && outcome.data.choices).toEqual(['1630'])
+    expect(outcome.ok && !outcome.dryRun && outcome.data.may_stay_outside_books).toBe(false)
+  })
+
+  it('says when an enskild firma keeps its skattekonto outside the books', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { entity_type: 'enskild_firma', skattekonto_account: null } })
+    inBooksMock.mockResolvedValue(false)
+    const outcome = await getSkattekontoAccountState(ctxWith(supabase))
+    expect(outcome).toMatchObject({ ok: true, data: { in_books: false, may_stay_outside_books: true } })
   })
 
   it('fails rather than show a balance it could not read', async () => {
@@ -239,5 +260,52 @@ describe('createSkattekontoTransferDraft', () => {
       ok: false,
       code: 'SKATTEKONTO_TRANSFER_NOTHING_TO_MOVE',
     })
+  })
+})
+
+describe('setSkattekontoInBooks', () => {
+  it('keeps an enskild firma\'s skattekonto outside the books, and moves nothing in the ledger', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { entity_type: 'enskild_firma', skattekonto_account: null } }) // before
+    enqueue({ data: { company_id: COMPANY } }) // update
+    enqueue({ data: { entity_type: 'enskild_firma', skattekonto_account: null } }) // after
+    inBooksMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+
+    const outcome = await setSkattekontoInBooks(ctxWith(supabase), false)
+
+    expect(outcome).toMatchObject({ ok: true, data: { previous_in_books: true, state: { in_books: false } } })
+    expect(findCalls('company_settings', 'update')).toEqual([[{ skattekonto_in_books: false }]])
+    expect(createDraftMock).not.toHaveBeenCalled()
+    expect(activateMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses to keep an aktiebolag\'s skattekonto outside the books, and writes nothing', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { entity_type: 'aktiebolag', skattekonto_account: null } })
+    const outcome = await setSkattekontoInBooks(ctxWith(supabase), false)
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: 'SKATTEKONTO_IN_BOOKS_REQUIRED',
+      details: { entity_type: 'aktiebolag' },
+    })
+    expect(findCalls('company_settings', 'update')).toEqual([])
+  })
+
+  it('lets any company run the skattekonto in the books', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { entity_type: 'aktiebolag', skattekonto_account: null } })
+    enqueue({ data: { company_id: COMPANY } })
+    enqueue({ data: { entity_type: 'aktiebolag', skattekonto_account: null } })
+    const outcome = await setSkattekontoInBooks(ctxWith(supabase), true)
+    expect(outcome).toMatchObject({ ok: true, data: { previous_in_books: true, state: { in_books: true } } })
+    expect(findCalls('company_settings', 'update')).toEqual([[{ skattekonto_in_books: true }]])
+  })
+
+  it('is for owners and admins only', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    requireAdminMock.mockResolvedValue({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare' })
+    const outcome = await setSkattekontoInBooks(ctxWith(supabase), false)
+    expect(outcome).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+    expect(supabase.from).not.toHaveBeenCalled()
   })
 })

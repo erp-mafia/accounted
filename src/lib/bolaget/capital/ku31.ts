@@ -6,13 +6,16 @@
  * person and estate (dödsbo) the company paid a dividend to in the year. A
  * Swedish legal person gets none; a foreign legal person only from an
  * avstämningsbolag, which keeps no register here. So a holder of kind
- * 'company' is listed as not reported, never put in the file.
+ * 'company' is listed as not reported, never put in the file. A holder
+ * resident abroad is taxed by kupongskatt instead (foreign-holders.ts): listed
+ * as not reported, and never a blocker for the Swedish recipients' file.
  *
  * The inkomstår is the year of the dividend's betalningsdag: in a company
  * outside Euroclear the dividend is at the holder's disposal on the stämma
  * day unless a later betalningsdag was decided, and is taxed when it is at
  * their disposal (Skatteverket, KU31 guidance). Only booked and paid
- * dividends count; one still only decided is reported as a warning.
+ * dividends count; one still only decided blocks the file until it is
+ * booked or cancelled, since the file would leave its recipients out.
  *
  * Amounts: field 574 is whole kronor with the öre dropped
  * (truncateToWholeKronor, SFF 2011:1261 22:1, as every Skatteverket-bound
@@ -33,6 +36,7 @@ import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
 import { loadDistributions, loadDividends, type DividendRow } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
+import { isForeignHolder } from './foreign-holders'
 import { buildKu31Xml, KU31_INCOME_YEAR, KU31_SCHEMA_VERSION, validateKu31File, type Ku31FileInput, type Ku31Recipient } from './ku31-xml'
 
 export const KU31_PROGRAM_NAME = 'Accounted'
@@ -58,8 +62,8 @@ export interface Ku31RecipientView {
   /** What field 574 reports: whole kronor, öre dropped. */
   reported_amount: number
   reported: boolean
-  /** Why a holder is not in the file. */
-  reason: 'legal_person' | 'personnummer_missing' | null
+  /** Why a holder is not in the file, or (personnummer_missing) what keeps it out until added. */
+  reason: 'legal_person' | 'foreign_resident' | 'personnummer_missing' | null
 }
 
 export interface Ku31Blocker {
@@ -74,7 +78,7 @@ export interface Ku31Status {
   schema_version: string
   file_supported: boolean
   dividends: Array<{ dividend_id: string; decided_on: string; payment_date: string; status: string; total_amount: number; origin: string }>
-  /** Dividends with a betalningsdag in the year that are still only decided (not booked): not in the file. */
+  /** Dividends with a betalningsdag in the year that are still only decided (not booked): they block the file (KU31_UNBOOKED_DIVIDEND). */
   unbooked_dividends: number
   recipients: Ku31RecipientView[]
   famansforetag: boolean | null
@@ -140,15 +144,17 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     .map(([partyId, amount]) => {
       const p = parties.get(partyId)
       const kind = p?.kind ?? 'person'
-      const reason: Ku31RecipientView['reason'] = kind === 'company' ? 'legal_person' : !p?.personnummer_masked ? 'personnummer_missing' : null
+      const foreign = kind === 'person' && isForeignHolder(p)
+      const reason: Ku31RecipientView['reason'] =
+        kind === 'company' ? 'legal_person' : foreign ? 'foreign_resident' : !p?.personnummer_masked ? 'personnummer_missing' : null
       return {
         party_id: partyId,
         name: p?.name ?? '',
         kind,
-        identity: p ? (kind === 'company' ? p.org_number : p.personnummer_masked) : null,
+        identity: p ? (kind === 'company' ? p.org_number : p.personnummer_masked ?? p.foreign_id_masked) : null,
         amount,
         reported_amount: truncateToWholeKronor(amount),
-        reported: kind === 'person',
+        reported: kind === 'person' && !foreign,
         reason,
       }
     })
@@ -160,6 +166,12 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     blockers.push({
       code: 'KU31_SCHEMA_YEAR',
       message_sv: `Filen kan skapas för inkomstår ${KU31_INCOME_YEAR} (Skatteverkets schema ${KU31_SCHEMA_VERSION}). Lämna kontrolluppgifter för ${year} i Skatteverkets e-tjänst.`,
+    })
+  }
+  if (unbooked > 0) {
+    blockers.push({
+      code: 'KU31_UNBOOKED_DIVIDEND',
+      message_sv: `${unbooked === 1 ? 'En utdelning' : `${unbooked} utdelningar`} med betalningsdag ${year} är ${unbooked === 1 ? 'beslutad men inte bokförd' : 'beslutade men inte bokförda'}. Bokför eller avbryt ${unbooked === 1 ? 'den' : 'dem'} innan filen skapas.`,
     })
   }
   if (!recipients.some((r) => r.reported)) {

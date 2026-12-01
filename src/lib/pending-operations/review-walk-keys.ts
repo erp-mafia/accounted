@@ -5,9 +5,9 @@
  *
  *   j or the right arrow   the next proposal
  *   k or the left arrow    the previous proposal
- *   Enter                  presses the primary (approve)
- *   e                      "Ser fel ut" with the account named as what is wrong
- *   x                      "Ser fel ut"
+ *   Enter                  presses the primary (approve); a held Enter does not repeat it
+ *   e                      the reasons to reject, starting on the wrong account
+ *   x                      the reasons to reject
  *   Escape                 back to the list
  *
  * No key acts while a modifier is held, while the focus is in a field, or
@@ -26,6 +26,8 @@ export interface WalkKeyPress {
   altKey: boolean
   /** Another handler already acted on it. */
   defaultPrevented: boolean
+  /** The key is held down and the browser repeats it. */
+  repeat?: boolean
 }
 
 /** Where the key was pressed and what the proposal on screen allows. */
@@ -40,7 +42,7 @@ export interface WalkKeyContext {
   hasPrevious: boolean
   /** The primary may be pressed now: there is one, it is enabled, nothing is missing, and the person may write. */
   canApprove: boolean
-  /** "Ser fel ut" may be pressed now. */
+  /** Avvisa may be pressed now. */
   canReject: boolean
   /** The proposal books (it states the verifikat it posts), so its account can be what is wrong. */
   books: boolean
@@ -58,7 +60,8 @@ export function resolveWalkKey(press: WalkKeyPress, context: WalkKeyContext): Wa
     case 'ArrowLeft':
       return context.hasPrevious ? 'previous' : null
     case 'Enter':
-      if (context.onControl) return null
+      // A held key repeats: it must not reach a second press (lib/pending-operations/second-press.ts).
+      if (context.onControl || press.repeat) return null
       return context.canApprove ? 'approve' : null
     case 'e':
       return context.canReject && context.books ? 'wrong_account' : null

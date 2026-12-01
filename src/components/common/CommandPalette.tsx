@@ -174,7 +174,7 @@ export const PAGE_ALIASES: PageAlias[] = [
   { id: 'avstamning', label: 'Avstämning', hint: 'Stäm av bank och skattekonto', icon: ScaleIcon, href: '/accounts', keywords: 'avstämning stäm av bank skattekonto matcha reconcile reconciliation 1630 1930' },
   { id: 'rapport-bankavstamning', label: 'Bankavstämning', hint: 'Stäm av bank mot bokföring', icon: ArrowsRightLeftIcon, href: '/accounts', keywords: 'avstämning stäm av bank matcha banktransaktioner reconcile reconciliation 1930' },
   { id: 'importera', label: 'Importera', icon: ArrowUpTrayIcon, href: '/import' },
-  { id: 'granskning', label: 'Granskning', icon: ClipboardDocumentCheckIcon, href: '/pending', keywords: 'agentförslag förslag pending review' },
+  { id: 'granskning', label: 'Granskning', icon: ClipboardDocumentCheckIcon, href: '/pending', keywords: 'rutin agentförslag förslag godkänn pending review approve' },
   { id: 'löner', label: 'Löner', icon: BanknotesIcon, href: '/salary' },
   { id: 'anställda', label: 'Anställda', icon: UsersIcon, href: '/salary/employees' },
   // The inbox, on whichever page the menu puts it (lib/inkorg/flag.ts): both

@@ -14,6 +14,8 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { AttnLine } from '@/components/ui/attn-line'
+import { useToast } from '@/components/ui/use-toast'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorContext, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn } from '@/lib/utils'
@@ -25,7 +27,10 @@ import { cn } from '@/lib/utils'
  * is saved (body { due_date }) and its own overdue rule; the footer says when
  * the invoice stops or starts being overdue, asked of the stored date and of
  * the new one, and shows the server's refusal when the save is refused. The
- * due date is not on the verifikat, so nothing is booked. Mounted per
+ * caller may add a notice about the new date (a supplier invoice's bank
+ * payment that keeps its own day), shown under the field before the save;
+ * a warning the save answers is shown after it when no notice was.
+ * The due date is not on the verifikat, so nothing is booked. Mounted per
  * opening, so the field starts from the stored date each time.
  */
 export function DueDateDialog({
@@ -35,6 +40,7 @@ export function DueDateDialog({
   save: target,
   errorContext,
   inputId,
+  notice,
   onOpenChange,
   onSaved,
 }: {
@@ -48,12 +54,15 @@ export function DueDateDialog({
   save: { url: string; method: 'POST' | 'PUT' }
   errorContext: ErrorContext
   inputId: string
+  /** A sentence to read before saving the new date, or null when there is none. */
+  notice?: (newDueDate: string) => string | null
   onOpenChange: (open: boolean) => void
   onSaved: () => void
 }) {
   const t = useTranslations(namespace)
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
+  const { toast } = useToast()
   const [value, setValue] = useState(dueDate)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -69,6 +78,7 @@ export function DueDateDialog({
       : !overdueNow && overdueAfter
         ? t('due_date_becomes_overdue')
         : null
+  const noticeText = changed && notice ? notice(value) : null
 
   async function save() {
     if (!changed || saving) return
@@ -85,8 +95,16 @@ export function DueDateDialog({
         setFailure(getErrorMessage(body, { statusCode: res.status, context: errorContext, locale }))
         return
       }
+      // The server's warnings beside the save, when the dialog said nothing
+      // before it: the page knew of no payment, or the check could not run.
+      const warnings = (Array.isArray(body?.warnings) ? body.warnings : [])
+        .map((warning: { message_sv?: unknown; message_en?: unknown } | null) =>
+          locale === 'en' ? warning?.message_en : warning?.message_sv,
+        )
+        .filter((text: unknown): text is string => typeof text === 'string')
       onSaved()
       onOpenChange(false)
+      if (!noticeText && warnings.length > 0) toast({ description: warnings.join(' ') })
     } catch (err) {
       setFailure(getErrorMessage(err, { context: errorContext, locale }))
     } finally {
@@ -120,6 +138,7 @@ export function DueDateDialog({
             autoFocus
             className="w-fit"
           />
+          {noticeText && <AttnLine className="pt-2">{noticeText}</AttnLine>}
         </form>
         <DialogFooter>
           <DialogConsequence

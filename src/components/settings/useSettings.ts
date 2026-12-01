@@ -29,6 +29,20 @@ export interface SettingsState {
 }
 
 /**
+ * Whether SWR asks again after a failed settings read. Not when PostgREST
+ * refused the session: a signed-out tab reads as the anonymous role, which may
+ * not run the company helper (42501, answered with 401), and a refused token is
+ * a 401 too. Both answer the same until the user signs in again, and SWR's
+ * default retry kept a signed-out tab asking for hours. Anything else (the
+ * network, a server error) is retried as before, the predicate form the salary
+ * bank list uses (PaymentBankList).
+ */
+function retriesSettingsRead(failure: unknown): boolean {
+  const { status, code } = (failure ?? {}) as { status?: unknown; code?: unknown }
+  return status !== 401 && code !== '42501'
+}
+
+/**
  * Standalone settings fetcher: loads `company_settings` for the active company
  * (resolved from CompanyContext). Use this OUTSIDE the settings surface (e.g. the
  * reports VAT view). Inside the settings surface, read the shared instance with
@@ -56,14 +70,16 @@ export function useCompanySettings(): SettingsState {
       // throwing PGRST116: a company created outside the onboarding flow may
       // have no company_settings row yet, and that must not be treated as a
       // hard error mid-query (it's surfaced as `error` below once settled).
-      const { data, error: queryError } = await supabase
+      const { data, error: queryError, status } = await supabase
         .from('company_settings')
         .select('*')
         .eq('company_id', id)
         .maybeSingle()
-      if (queryError) throw queryError
+      // With its HTTP status, for retriesSettingsRead.
+      if (queryError) throw Object.assign(queryError, { status })
       return data as CompanySettings | null
     },
+    { shouldRetryOnError: retriesSettingsRead },
   )
 
   const updateSettings = useCallback(

@@ -18,6 +18,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { readPaymentAccounts, type PayableAccount } from './payment-accounts'
 import { paymentsReadiness, type PaymentsReadiness } from './readiness'
 import { openPaymentsDoor, type PaymentsUnavailableReason } from './switched-on'
+import { crossBorderPaymentsAdmitted } from './pilot'
 import {
   readVerificationRecord,
   recordVerificationCheck,
@@ -39,12 +40,14 @@ export interface PaymentsAvailability {
   accounts: PayableAccount[]
   /** The person has a BankID login on file, so signing needs no typed personnummer. Never the number itself. */
   signer_known: boolean
+  /** Supplier invoices in another currency can be paid abroad from a SEK account (the cross-border pilot, crossBorderPaymentsAdmitted). */
+  cross_border: boolean
 }
 
 /** The availability and the provider behind it, for the readers that go on to the verification. */
 async function openAvailability(ctx: OperationContext): Promise<{ availability: PaymentsAvailability; provider: PaymentInitiationProvider | null }> {
   const unavailable = (reason: PaymentsUnavailableReason) => ({
-    availability: { available: false, reason, provider: null, accounts: [], signer_known: false },
+    availability: { available: false, reason, provider: null, accounts: [], signer_known: false, cross_border: false },
     provider: null,
   })
   if (!(await getPaymentInitiationProvider(ctx.companyId))) return unavailable('no_provider')
@@ -54,7 +57,14 @@ async function openAvailability(ctx: OperationContext): Promise<{ availability: 
   if (!door.ok) return unavailable(door.reason)
   const accounts = await readPaymentAccounts(ctx.supabase, ctx.companyId)
   return {
-    availability: { available: true, reason: null, provider: door.provider.id, accounts, signer_known: await hasSignerOnFile(ctx.userId) },
+    availability: {
+      available: true,
+      reason: null,
+      provider: door.provider.id,
+      accounts,
+      signer_known: await hasSignerOnFile(ctx.userId),
+      cross_border: crossBorderPaymentsAdmitted(ctx.companyId),
+    },
     provider: door.provider,
   }
 }

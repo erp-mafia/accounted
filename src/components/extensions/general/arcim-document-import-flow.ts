@@ -1,4 +1,5 @@
 import { sleep } from '@/lib/utils'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { supportsUnderlagImport, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import {
   documentImportRunStartedAfter,
@@ -704,7 +705,11 @@ export async function requestArcimDocumentImport(
   const payload = await response.json().catch(() => null)
 
   if (!response.ok) {
-    throw new ArcimDocumentImportRequestError(problemFromPayload(payload), response.status)
+    const problem = problemFromPayload(payload)
+    // The dispatcher refused the slice, or the import stopped part-way at a
+    // write the database refused (import-documents.ts).
+    noteActiveCompanyChanged(problem.code)
+    throw new ArcimDocumentImportRequestError(problem, response.status)
   }
 
   const result = (payload as { result?: unknown } | null)?.result

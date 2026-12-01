@@ -76,6 +76,8 @@ import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-retry'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { readSkattekontoOpeningDate } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isSkattekontoNotInBooksRefusal, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createUtseOmbudDeepLink, OMBUD_COMPANY_GUIDE_URL, OMBUD_ROLE_KEYS, OmbudApiError } from './lib/ombud-client'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
 import type {
@@ -101,7 +103,8 @@ import {
 } from './lib/skattekonto-sync'
 import { fetchDeclarationView, fetchVatDeclarationStatus } from './lib/declaration-status'
 import { runPostConnectRefresh } from './lib/post-connect-refresh'
-import { declarationKvittens, newestAgiKvittens, promoteAgiDeclaration } from './lib/agi-kvittens-reconcile'
+import { declarationKvittens, filedRunIds, newestAgiKvittens, promoteAgiDeclaration } from './lib/agi-kvittens-reconcile'
+import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { recordAgiKvittenser } from './lib/agi-kvittens-history'
 import { readAgiSubmissionStatus } from './lib/agi-submission-status'
 import {
@@ -1250,7 +1253,15 @@ export const skatteverketExtension: Extension = {
         const mode = getSystemAuthMode()
         const available = entitled && mode !== 'off' && isSystemAuthConfigured()
         if (!available) {
-          return NextResponse.json({ available: false, mode })
+          // A row the company opted into while it had the feature (a lapsed
+          // trial) still counts as live for the migration reset: its status
+          // comes along, so the card can offer Koppla från and nothing else.
+          const leftover = await getConnection(ctx.companyId, currentSkvEnvironment())
+          return NextResponse.json(
+            leftover && leftover.status !== 'revoked'
+              ? { available: false, mode, connection: { status: leftover.status } }
+              : { available: false, mode }
+          )
         }
 
         const connection = await getConnection(ctx.companyId, currentSkvEnvironment())
@@ -1403,10 +1414,11 @@ export const skatteverketExtension: Extension = {
             { companyId: ctx.companyId, userId: ctx.userId },
             OMBUD_ROLE_KEYS
           )
-          // Minting the link is the tenant's opt-in: record a pending row
-          // (no grant state yet) so the hourly ombud sync, which only ever
-          // touches existing rows, picks the signed grant up on its own. A
-          // grant Skatteverket withdrew is awaited again from here on.
+          // Minting the link is the tenant's opt-in, also after a Koppla
+          // från: record a pending row (no grant state yet) so the hourly
+          // ombud sync, which only ever touches existing rows, picks the
+          // signed grant up on its own. A grant Skatteverket withdrew is
+          // awaited again from here on.
           const optIn = await recordProbeResult({
             companyId: ctx.companyId,
             environment: currentSkvEnvironment(),
@@ -1414,6 +1426,7 @@ export const skatteverketExtension: Extension = {
             createdBy: ctx.userId,
             error: null,
             reopened: true,
+            optIn: true,
           })
           if (!optIn) {
             // Handing out the link without the row would let the company
@@ -1462,8 +1475,16 @@ export const skatteverketExtension: Extension = {
 
         // Marks the local row revoked (kept for history). Withdrawing the
         // actual behorighet happens at skatteverket.se; this only stops us
-        // from using system credentials for the company.
-        await markConnectionRevoked(ctx.companyId, currentSkvEnvironment())
+        // from using system credentials for the company. It is also what
+        // clears the migration reset's integrations blocker, so a failed
+        // write is never reported as done.
+        const revoked = await markConnectionRevoked(ctx.companyId, currentSkvEnvironment())
+        if (!revoked) {
+          return NextResponse.json(
+            { error: 'Ombudet kunde inte kopplas från. Försök igen.' },
+            { status: 500 }
+          )
+        }
         return NextResponse.json({ success: true })
       },
     },
@@ -2094,15 +2115,33 @@ export const skatteverketExtension: Extension = {
             // Pin the receipt to the most recent declaration for this period
             // so a correction chain doesn't get its kvittens written onto a
             // superseded row.
-            const { data: latest } = await ctx.supabase
-              .from('agi_declarations')
-              .select('id, salary_run_id, status')
-              .eq('company_id', ctx.companyId)
-              .eq('period_year', periodYear)
-              .eq('period_month', periodMonth)
-              .order('created_at', { ascending: false })
-              .limit(1)
-              .maybeSingle()
+            // salary_run_ids only where a declaration can have it (several
+            // runs in one month): elsewhere the read is the one it always was.
+            const latestRead = isSalaryExtraRunsEnabled(ctx.companyId)
+              ? await ctx.supabase
+                  .from('agi_declarations')
+                  .select('id, salary_run_id, salary_run_ids, status')
+                  .eq('company_id', ctx.companyId)
+                  .eq('period_year', periodYear)
+                  .eq('period_month', periodMonth)
+                  .order('created_at', { ascending: false })
+                  .limit(1)
+                  .maybeSingle()
+              : await ctx.supabase
+                  .from('agi_declarations')
+                  .select('id, salary_run_id, status')
+                  .eq('company_id', ctx.companyId)
+                  .eq('period_year', periodYear)
+                  .eq('period_month', periodMonth)
+                  .order('created_at', { ascending: false })
+                  .limit(1)
+                  .maybeSingle()
+            const latest = latestRead.data as {
+              id: string
+              salary_run_id: string | null
+              salary_run_ids?: string[] | null
+              status: string
+            } | null
 
             // The declaration's own receipt, never an earlier filing's of the
             // month (declarationKvittens): the same pick the cron makes.
@@ -2219,7 +2258,18 @@ export const skatteverketExtension: Extension = {
                   })
                   .eq('id', latest.id)
 
-                if (latest.salary_run_id) {
+                // Every run a month summed over several runs covers.
+                const filedIds = filedRunIds(
+                  (latest.salary_run_id as string | null) ?? null,
+                  latest.salary_run_ids as string[] | null | undefined,
+                )
+                if (filedIds.length > 1) {
+                  await ctx.supabase
+                    .from('salary_runs')
+                    .update({ agi_submitted_at: submittedAt })
+                    .in('id', filedIds)
+                    .eq('company_id', ctx.companyId)
+                } else if (latest.salary_run_id) {
                   await ctx.supabase
                     .from('salary_runs')
                     .update({ agi_submitted_at: submittedAt })
@@ -2353,7 +2403,9 @@ export const skatteverketExtension: Extension = {
     // rows themselves (the "Ignorerade" band). Never silently dropped.
     // `opening_balance_date` is the date of the ingående balans on the
     // skattekonto account (null without one): the pages read the open rows
-    // with it (lib/skatteverket/skattekonto-open-rows.ts).
+    // with it (lib/skatteverket/skattekonto-open-rows.ts). `in_books` false:
+    // the company keeps its skattekonto outside the books
+    // (lib/company/skattekonto-in-books.ts), so no row is work.
     {
       method: 'GET',
       path: '/skattekonto/transaktioner',
@@ -2387,6 +2439,17 @@ export const skatteverketExtension: Extension = {
         const today = todayIsoStockholm()
         const { booked, overdue, upcoming, ignored } = splitTransactions(rows, today)
 
+        // Whether the books run the skattekonto at all
+        // (lib/company/skattekonto-in-books.ts). Outside them the rows
+        // are shown as they stand at Skatteverket: no row is work, so no
+        // booking or match suggestion and no opening balance to read.
+        const inBooks = await readSkattekontoInBooksOrDefault(ctx.supabase, ctx.companyId, (error) =>
+          log.warn('skattekonto in-books read failed; rows show as work', {
+            companyId: ctx.companyId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+
         // The skattekonto's ledger account (1630, or 2012 for an enskild
         // firma that runs it there): the suggestions below and the page's
         // labels use it.
@@ -2395,6 +2458,21 @@ export const skatteverketExtension: Extension = {
           skattekontoAccount = await resolveSkattekontoAccount(ctx.supabase, ctx.companyId)
         } catch (error) {
           return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
+        }
+
+        if (!inBooks) {
+          return NextResponse.json({
+            data: {
+              booked,
+              overdue,
+              upcoming,
+              ignored_count: ignored.length,
+              ...(includeIgnored ? { ignored } : {}),
+              skattekonto_account: skattekontoAccount,
+              opening_balance_date: null,
+              in_books: false,
+            },
+          })
         }
 
         // Enrich obokförda rader with a single-best-candidate suggestion.
@@ -2460,6 +2538,7 @@ export const skatteverketExtension: Extension = {
             ...(includeIgnored ? { ignored } : {}),
             skattekonto_account: skattekontoAccount,
             opening_balance_date: openingBalanceDate,
+            in_books: true,
           },
         })
       },
@@ -3078,6 +3157,17 @@ function handleSkvError(err: unknown): NextResponse {
     return errorResponseFromCode(err.code, log)
   }
 
+  // The company keeps its skattekonto outside the books
+  // (lib/company/skattekonto-in-books.ts): a refusal, in the
+  // { error, code } shape the panels read.
+  if (isSkattekontoNotInBooksRefusal(err)) {
+    const entry = getErrorEntry('SKATTEKONTO_NOT_IN_BOOKS')
+    return NextResponse.json(
+      { error: entry?.message_sv ?? (err as Error).message, code: 'SKATTEKONTO_NOT_IN_BOOKS' },
+      { status: entry?.httpStatus ?? 409 },
+    )
+  }
+
   // Skatteverket gave no answer: its side, not a fault of ours, so a warning
   // with the registry's code and status (skvUnavailableAnswer), in the
   // { error, code } shape the panels read from every branch here.
@@ -3175,6 +3265,18 @@ async function commitBookSkattekontoRows(
     })
     return { ok: true, ...result }
   } catch (err) {
+    // The company chose to keep its skattekonto outside the books after the
+    // op was staged: a refusal, not a failure.
+    if (isSkattekontoNotInBooksRefusal(err)) {
+      const entry = getErrorEntry('SKATTEKONTO_NOT_IN_BOOKS')
+      return {
+        ok: false,
+        code: 'SKATTEKONTO_NOT_IN_BOOKS',
+        http_status: entry?.httpStatus ?? 409,
+        recoverable: false,
+        error: entry?.message_sv ?? (err as Error).message,
+      }
+    }
     // bokforSkattekontoTransactionsBatch catches per-row errors itself; a
     // throw here is a batch-level failure (e.g. rule-context load): internal,
     // non-recoverable, the user re-stages after the underlying issue is fixed.

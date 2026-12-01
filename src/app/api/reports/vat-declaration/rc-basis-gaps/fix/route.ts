@@ -26,7 +26,7 @@ import {
   type RcBasisAtRate,
 } from '@/lib/reports/rc-basis-gaps'
 import { roundOre } from '@/lib/money'
-import { vatBasisAccount, type VatBasisKind } from '@/lib/vat/moms-box-mapping'
+import { fiktivOutputVatRate, vatBasisAccount, type VatBasisKind } from '@/lib/vat/moms-box-mapping'
 import type { CreateJournalEntryLineInput, JournalEntryLine } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -80,8 +80,6 @@ const FixGapSchema = z.object({
     .optional(),
 })
 
-const OUTPUT_ACCOUNT_RATE: Record<RcOutputAccount, number> = { '2614': 0.25, '2624': 0.12, '2634': 0.06 }
-
 /**
  * The BAS basis account for a sats and classification: EU services
  * 4535/4536/4537, EU goods 4515/4516/4517, non-EU services 4531/4532/4533,
@@ -99,7 +97,7 @@ function pickBasisAccount(
     supplierType === 'eu_business' ? (service ? 'eu_services' : 'eu_goods')
       : supplierType === 'non_eu_business' ? (service ? 'non_eu_services' : null)
         : service ? 'domestic_services' : 'domestic_goods'
-  return kind ? vatBasisAccount(kind, OUTPUT_ACCOUNT_RATE[outputAccount]) : null
+  return kind ? vatBasisAccount(kind, fiktivOutputVatRate(outputAccount)) : null
 }
 
 /** "25 %", or "25 % och 12 %" for a verifikat with fiktiv moms at two sats. */

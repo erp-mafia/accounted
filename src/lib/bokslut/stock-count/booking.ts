@@ -12,8 +12,8 @@ import type { JournalEntry } from '@/types'
 import { StockCountError, stockCountErrorFromDb } from './errors'
 import { buildStockCountView, loadStockCountRecord, loadStockCountRows, type StockCountRecord } from './register'
 import {
-  STOCK_CATEGORIES,
-  STOCK_CATEGORY_ACCOUNTS,
+  isStockLedgerAccount,
+  isUnmodelledStockAccount,
   stockAdjustmentLines,
   stockAdjustments,
   type StockAdjustment,
@@ -40,22 +40,29 @@ export interface StockCountBookingPreview {
   ledger_total: number
   adjustments: StockAdjustment[]
   lines: StockAdjustmentLine[]
+  /** Stock accounts in 1400-1469 the list has no kind for (1400-1409, 1430-1439) that carry a balance: booking refuses while any does. */
+  unmodelled_accounts: Array<{ account_number: string; balance: number }>
 }
 
-/** The stock accounts' closing balances for the fiscal year (debit positive). */
+/** The stock accounts' closing balances for the fiscal year (debit positive), every account 1400-1469. */
 export async function fetchStockLedgerBalances(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<Record<string, number>> {
-  const accounts = new Set(STOCK_CATEGORIES.flatMap((c) => STOCK_CATEGORY_ACCOUNTS[c].ledger))
   const { rows } = await generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' })
   const balances: Record<string, number> = {}
   for (const row of rows) {
-    if (!accounts.has(row.account_number)) continue
+    if (!isStockLedgerAccount(row.account_number)) continue
     balances[row.account_number] = (row.closing_debit || 0) - (row.closing_credit || 0)
   }
   return balances
+}
+
+/** The refusal of a booking while stock sits on an account the list cannot be compared with; null otherwise. */
+export function unmodelledStockRefusal(preview: Pick<StockCountBookingPreview, 'unmodelled_accounts'>): StockCountError | null {
+  if (preview.unmodelled_accounts.length === 0) return null
+  return new StockCountError('STOCK_COUNT_UNMODELLED_ACCOUNTS', { accounts: preview.unmodelled_accounts })
 }
 
 export async function previewStockCountBooking(
@@ -76,6 +83,10 @@ export async function previewStockCountBooking(
     ledger_total: sumOre(adjustments.map((a) => a.ledger)),
     adjustments,
     lines: stockAdjustmentLines(adjustments),
+    unmodelled_accounts: Object.entries(balances)
+      .filter(([account, balance]) => isUnmodelledStockAccount(account) && Math.abs(balance) >= 0.005)
+      .map(([account_number, balance]) => ({ account_number, balance }))
+      .sort((a, b) => a.account_number.localeCompare(b.account_number)),
   }
 }
 
@@ -121,6 +132,8 @@ export async function bookStockCount(
   if ((other ?? []).length > 0) throw new StockCountError('STOCK_COUNT_ALREADY_BOOKED', { fiscal_period_id: record.fiscal_period_id })
 
   const preview = await previewStockCountBooking(supabase, companyId, id, { record })
+  const refusal = unmodelledStockRefusal(preview)
+  if (refusal) throw refusal
   let entry: JournalEntry | null = null
   if (preview.lines.length > 0) {
     const amount = sumOre(preview.lines.map((l) => l.debit_amount))

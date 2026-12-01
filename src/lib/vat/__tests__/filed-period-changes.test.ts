@@ -88,9 +88,11 @@ function ledger(opts: {
   deferrals?: Array<{ journal_entry_id: string; target_account: string; share: number; accrued_share?: number }>
   submissions?: Array<{ id: string; key: string; value: unknown }>
   closing?: string[]
+  marks?: Array<{ journal_entry_id: string; action: string; created_at: string; id: string }>
 }) {
   const lines = opts.lines ?? []
   return createTableMockSupabase({
+    vat_momsredovisning_marks: { data: opts.marks ?? [] },
     extension_data: { data: opts.submissions ?? [] },
     journal_entry_rattelse_log: { data: opts.rattelser ?? [] },
     fiscal_periods: { data: (opts.closing ?? []).map((id) => ({ closing_entry_id: id })) },
@@ -352,6 +354,147 @@ describe('withChangesAfterFiling', () => {
 
     expect(record.changed_after_filing?.rutor_change).toEqual({ ruta48: 25, ruta49: -25 })
     expect(record.changed_after_filing?.verifikat).toMatchObject([{ journal_entry_id: 'e5', kind: 'rattelse', voucher: 'A4' }])
+  })
+
+  describe('an inline rättelse that moves a filed verifikat into or out of a momsredovisning shape', () => {
+    type ImpactLine = { account_number: string; debit_amount: number; credit_amount: number }
+    const CLEARING: ImpactLine[] = [
+      { account_number: '2614', debit_amount: 100, credit_amount: 0 },
+      { account_number: '2645', debit_amount: 0, credit_amount: 100 },
+    ]
+    const WITH_COST: ImpactLine[] = [
+      { account_number: '2614', debit_amount: 100, credit_amount: 0 },
+      { account_number: '2645', debit_amount: 0, credit_amount: 90 },
+      { account_number: '6992', debit_amount: 0, credit_amount: 10 },
+    ]
+    const corrected = (struck: ImpactLine[], added: ImpactLine[]) => ({
+      id: 'r7',
+      journal_entry_id: 'e7',
+      rattelse_type: 'lines',
+      old_entry_date: null,
+      new_entry_date: null,
+      struck_lines: struck,
+      added_lines: added,
+      created_at: '2026-09-02T12:00:00Z',
+    })
+    const filed = entry({ id: 'e7', voucher_number: 30, entry_date: '2026-07-31', committed_at: '2026-08-01T09:00:00Z' })
+    const linesNow = (lines: ImpactLine[]) => lines.map((l) => line('e7', l.account_number, l.debit_amount, l.credit_amount))
+
+    it('takes back what the filing read when the verifikat becomes a momsredovisning', async () => {
+      const mock = ledger({
+        rattelseEntries: [filed],
+        rattelser: [corrected(WITH_COST, CLEARING)],
+        lines: linesNow(CLEARING),
+        special: [{ journal_entry_id: 'e7', reason: 'momsredovisning_shape' }],
+      })
+
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+      // The filing read WITH_COST: 2614 in debit takes 100 off ruta 30,
+      // 2645 in credit 90 off ruta 48. Now none of it is read.
+      expect(record.changed_after_filing?.rutor_change).toEqual({ ruta30: 100, ruta48: 90, ruta49: 10 })
+      expect(record.changed_after_filing?.verifikat).toMatchObject([{ journal_entry_id: 'e7', kind: 'rattelse' }])
+    })
+
+    it('counts the whole verifikat when it stops being a momsredovisning', async () => {
+      const mock = ledger({
+        rattelseEntries: [filed],
+        rattelser: [corrected(CLEARING, WITH_COST)],
+        lines: linesNow(WITH_COST),
+      })
+
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+      expect(record.changed_after_filing?.rutor_change).toEqual({ ruta30: -100, ruta48: -90, ruta49: -10 })
+    })
+
+    it('moves only the rättelse\'s own lines when a mark kept the verifikat read all along', async () => {
+      const mock = ledger({
+        rattelseEntries: [filed],
+        rattelser: [corrected(CLEARING, WITH_COST)],
+        lines: linesNow(WITH_COST),
+        marks: [{ journal_entry_id: 'e7', action: 'not_momsredovisning', created_at: '2026-08-05T08:00:00Z', id: 'm1' }],
+      })
+
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+      // The filing read CLEARING too: only 2645 moved, from 100 to 90 in credit.
+      expect(record.changed_after_filing?.rutor_change).toEqual({ ruta48: 10, ruta49: -10 })
+    })
+
+    it('counts the whole verifikat when its mark came after the filing', async () => {
+      const mock = ledger({
+        rattelseEntries: [filed],
+        rattelser: [corrected(CLEARING, WITH_COST)],
+        lines: linesNow(WITH_COST),
+        marks: [{ journal_entry_id: 'e7', action: 'not_momsredovisning', created_at: '2026-08-20T08:00:00Z', id: 'm1' }],
+      })
+
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+      expect(record.changed_after_filing?.rutor_change).toEqual({ ruta30: -100, ruta48: -90, ruta49: -10 })
+    })
+
+    describe('moved out of the filed period', () => {
+      const redatedOut = {
+        id: 'r8',
+        journal_entry_id: 'e7',
+        rattelse_type: 'metadata',
+        old_entry_date: '2026-07-31',
+        new_entry_date: '2026-08-01',
+        struck_lines: null,
+        added_lines: null,
+        created_at: '2026-09-03T12:00:00Z',
+      }
+
+      it('takes back what the filing read when a mark made by then kept it read', async () => {
+        const mock = ledger({
+          rattelseEntries: [{ ...filed, entry_date: '2026-08-01' }],
+          rattelser: [redatedOut],
+          lines: linesNow(CLEARING),
+          marks: [{ journal_entry_id: 'e7', action: 'not_momsredovisning', created_at: '2026-08-05T08:00:00Z', id: 'm1' }],
+        })
+
+        const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+        expect(record.changed_after_filing?.rutor_change).toEqual({ ruta30: 100, ruta48: 100 })
+        expect(record.changed_after_filing?.verifikat).toMatchObject([{ journal_entry_id: 'e7', kind: 'redated' }])
+      })
+
+      it('moves no ruta when the filing left it out as a momsredovisning', async () => {
+        const mock = ledger({
+          rattelseEntries: [{ ...filed, entry_date: '2026-08-01' }],
+          rattelser: [redatedOut],
+          lines: linesNow(CLEARING),
+          marks: [{ journal_entry_id: 'e7', action: 'not_momsredovisning', created_at: '2026-08-20T08:00:00Z', id: 'm1' }],
+        })
+
+        const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+        expect(record.changed_after_filing).toBeNull()
+      })
+    })
+
+    it('moves only the rättelse\'s own lines on an opening balance, which no shape applies to', async () => {
+      const opening: ImpactLine[] = [
+        { account_number: '1930', debit_amount: 6000, credit_amount: 0 },
+        { account_number: '2641', debit_amount: 2000, credit_amount: 0 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 5000 },
+        { account_number: '2650', debit_amount: 0, credit_amount: 3000 },
+      ]
+      const openingNow: ImpactLine[] = [...opening.slice(0, 3), { account_number: '1630', debit_amount: 0, credit_amount: 3000 }]
+      const mock = ledger({
+        rattelseEntries: [{ ...filed, source_type: 'opening_balance' }],
+        rattelser: [corrected([opening[3]], [openingNow[3]])],
+        lines: linesNow(openingNow),
+        special: [{ journal_entry_id: 'e7', reason: 'counted_opening_balance' }],
+      })
+
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+      // 2650 and 1630 move no ruta.
+      expect(record.changed_after_filing).toBeNull()
+    })
   })
 
   it('does not count a rättelse twice on a verifikat posted after the filing', async () => {

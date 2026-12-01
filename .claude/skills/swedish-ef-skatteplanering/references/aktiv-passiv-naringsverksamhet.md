@@ -33,7 +33,7 @@ This is the most consequential single classification decision for an EF. It casc
 | Sjukpenninggrundande inkomst (SGI) | YES | NO |
 | Pensionsgrundande inkomst (PGI) | YES | NO |
 | Föräldrapenninggrundande inkomst | YES | NO |
-| Jobbskatteavdrag (skattereduktion) | YES (worth up to ~30 000 kr/year) | NO |
+| Jobbskatteavdrag (skattereduktion) | YES (worth up to ~47 300 kr in 2025 and ~52 400 kr in 2026 at average kommunalskatt) | NO |
 | Pensionssparavdrag (35% / 10 PBB) | YES | NO |
 | Kvittning av underskott mot tjänst (nystartad) | YES (first 5 years, capped 100k/år) | NO |
 | Allmänna avdrag rätt | Limited | None |

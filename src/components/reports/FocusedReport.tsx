@@ -328,8 +328,11 @@ function FocusedReportInner({
           )}
           {showDim && <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} />}
           {showBudget && <BudgetPicker periodId={selectedPeriod} value={budgetId} onChange={setBudgetId} />}
-          {/* A report's own quick filters and search portal in here (REPORT_FILTER_SLOT_ID). */}
-          <div id={REPORT_FILTER_SLOT_ID} className="flex min-w-0 flex-1 items-center gap-2 print:hidden" />
+          {/* A report's own quick filters, search and facts portal in here
+              (REPORT_FILTER_SLOT_ID). It is as wide as what it holds and grows
+              into the rest of the row, so when that does not fit beside the
+              pickers it moves to a line of its own instead of overflowing. */}
+          <div id={REPORT_FILTER_SLOT_ID} className="flex min-w-0 grow flex-wrap items-center gap-x-2 gap-y-3 print:hidden" />
         </div>
       )}
 
