@@ -84,6 +84,7 @@ describe('underlag import: the active company switched in another tab', () => {
     await flush()
     pending.get('A1_kvitto.pdf')!({ ok: true })
     pending.get('A2_kvitto.pdf')!({ ok: true })
+    // Past the door already: the route answers the database's refusal the same way.
     pending.get('A4_kvitto.pdf')!({ ok: false, companyChanged: true })
     const outcomes = await run
 
