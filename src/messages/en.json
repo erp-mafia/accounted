@@ -16693,6 +16693,8 @@
     "ai_connector_open": "Open settings",
     "ai_connector_copy_failed": "Select the server address and copy it manually.",
     "bank_manual": "Continue without a bank: import bank statements or record by hand",
+    "bank_first": "Connect the bank meanwhile",
+    "bank_back_to_move": "Continue the move",
     "bank_sub": "Recommended. Transactions are fetched automatically and wait here to be recorded.",
     "bank_no_matches": "No banks match your search.",
     "bank_alias_hint": "{product} is held at {bank}.",

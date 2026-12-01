@@ -4,7 +4,8 @@
  * SIE step). The act's own position is browser memory and gone with the tab,
  * so the stop is kept per person and company in user_preferences.ui_state
  * (books_move). Kom igång on Hem names the stop and opens the act on it
- * again, and the act opened with nothing else to go on reopens there.
+ * again; the act opened with nothing else to go on reopens there, and a bank
+ * connected first (BANK_FIRST in ./reducer) returns to it after a round trip.
  *
  * The stop never decides that the books are in: the first step of Kom igång
  * is done once an import is in place, and then nothing reads the stop.

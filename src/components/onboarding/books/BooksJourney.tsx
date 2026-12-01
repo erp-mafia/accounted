@@ -134,7 +134,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
   })
   const clearDraft = navigation.clear
 
-  /* ── where the move waits: kept for Hem and for the next visit ────── */
+  /* ── where the move waits: for Hem, the next visit, the bank's way back ── */
   // Written only when it changes from what the server holds, so walking the
   // act costs a write at the login or the file, and one when the move ends.
   const savedStop = useRef(JSON.stringify(props.moveStop ?? null))

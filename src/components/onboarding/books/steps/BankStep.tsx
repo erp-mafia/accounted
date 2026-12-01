@@ -432,7 +432,8 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
   // where the screen is narrower than the sentence, so it never widens the page.
   const manualDoor = (
     <Button variant="ghost" className="bank-manual text-muted-foreground" onClick={() => dispatch({ type: 'BANK_SKIP', flags })}>
-      {t('bank_manual')}
+      {/* A bank taken first: without it, the way on is back to the move. */}
+      {state.backToMove ? t('bank_back_to_move') : t('bank_manual')}
     </Button>
   )
   return (
@@ -676,8 +677,9 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
       <div className="jny-qactions is-stack">
         {(phase === 'connected' && landed) || alreadyConnected ? (
           <Button size="lg" onClick={() => dispatch({ type: 'AFTER_BANK', flags })}>
-            {/* The sources arrangement goes on to the AI step, not to Skatteverket: the plain word. */}
-            {flags.sourcesFlow ? t('to_done') : flags.hasSkatteverket ? t('to_skv') : t('to_done')}
+            {/* The sources arrangement goes on to the AI step, not to Skatteverket: the plain word.
+                A bank taken first goes back to the move. */}
+            {state.backToMove ? t('bank_back_to_move') : flags.sourcesFlow ? t('to_done') : flags.hasSkatteverket ? t('to_skv') : t('to_done')}
           </Button>
         ) : null}
         {phase === 'authed' && tickedList.length > 0 ? (

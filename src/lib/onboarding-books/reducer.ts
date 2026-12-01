@@ -48,6 +48,12 @@ export interface BooksState {
   bankSkipped: boolean
   skvPhase: SkvPhase
   skvSkipped: boolean
+  /**
+   * The bank came first while the move waits on its login or its SIE file
+   * (BANK_FIRST): the step the bank step returns to, whichever way it is
+   * left. Null or absent: the bank step goes on to the steps after it.
+   */
+  backToMove?: 'provider' | 'sie' | null
   bankDraft?: {
     ticked: Record<string, boolean>
     picks: Record<string, string>
@@ -73,6 +79,7 @@ export type BooksAction =
   | { type: 'BANK_FETCH' }
   | { type: 'BANK_CONNECTED' }
   | { type: 'BANK_SKIP'; flags: BooksFlags }
+  | { type: 'BANK_FIRST'; flags: BooksFlags }
   | { type: 'AFTER_BANK'; flags: BooksFlags }
   | { type: 'AFTER_AI'; flags: BooksFlags }
   | { type: 'AFTER_DOCS'; flags: BooksFlags }
@@ -183,7 +190,8 @@ export interface BooksEntry {
   /**
    * Where this person's move waits, as the server keeps it
    * (lib/onboarding-books/move-stop): the act opened with nothing else to
-   * go on reopens there.
+   * go on reopens there, and after a bank round trip the bank step returns
+   * to it.
    */
   pendingMove?: { step: 'provider' | 'sie'; provider: string | null } | null
 }
@@ -203,10 +211,15 @@ export function initialState(entry: BooksEntry): BooksState {
     skvPhase: 'open',
     skvSkipped: false,
   }
+  // The bank came first while the move waits (BANK_FIRST) and its round
+  // trip reloaded the act: the bank step returns to the move after it.
+  const moveWaits: Pick<BooksState, 'path' | 'provider' | 'backToMove'> | null = entry.pendingMove && !entry.hasBooks
+    ? { path: 'migration', provider: entry.provider ?? entry.pendingMove.provider, backToMove: entry.pendingMove.step }
+    : null
   if (entry.selectAccounts) {
-    return { ...base, step: 'bank', bankPhase: 'authed', bankConnectionId: entry.selectAccounts }
+    return { ...base, ...moveWaits, step: 'bank', bankPhase: 'authed', bankConnectionId: entry.selectAccounts }
   }
-  if (entry.station === 'bank') return { ...base, step: 'bank' }
+  if (entry.station === 'bank') return { ...base, ...moveWaits, step: 'bank' }
   if (entry.station === 'skv') {
     return { ...base, step: 'skv', skvPhase: entry.skvConnected ? 'back' : 'open' }
   }
@@ -288,9 +301,19 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
       return { ...state, bankPhase: 'fetching', working: true }
     case 'BANK_CONNECTED':
       return { ...state, bankPhase: 'connected', working: false }
+    case 'BANK_FIRST': {
+      // From the move's own steps, while nothing runs there, and only where
+      // the act has a bank step: the bank first, then back to the move.
+      const from = state.step
+      if (from !== 'provider' && from !== 'sie') return state
+      if (state.working || !action.flags.hasBanking) return state
+      return { ...state, step: 'bank', backToMove: from }
+    }
     case 'BANK_SKIP':
+      if (state.backToMove) return { ...state, bankSkipped: true, step: state.backToMove, backToMove: null, working: false }
       return { ...state, bankSkipped: true, step: stepAfterBank(action.flags), working: false }
     case 'AFTER_BANK':
+      if (state.backToMove) return { ...state, step: state.backToMove, backToMove: null }
       return { ...state, step: stepAfterBank(action.flags) }
     case 'AFTER_AI':
       return { ...state, step: stepAfter('ai', action.flags), working: false }
@@ -318,7 +341,8 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         case 'bank':
           if (state.bankPhase === 'authed') return { ...state, bankPhase: 'pick', bankConnectionId: null, working: false }
           // Past the fetch the connection is real: the step re-enters on its verdict, never on the pour.
-          return { ...state, step: state.imported ? 'insight' : 'source', bankPhase: 'pick', bankConnectionId: null, bankSkipped: false, working: false }
+          // A bank taken first goes back to the move it came from.
+          return { ...state, step: state.backToMove ?? (state.imported ? 'insight' : 'source'), backToMove: null, bankPhase: 'pick', bankConnectionId: null, bankSkipped: false, working: false }
         case 'ai':
         case 'docs':
         case 'skv':

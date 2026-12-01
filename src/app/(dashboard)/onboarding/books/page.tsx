@@ -28,7 +28,8 @@ export const dynamic = 'force-dynamic'
  * posted entries exist, so a reload mid-import follows the job and a reload
  * after one opens on the genomlysning (lib/onboarding-books/resume). Where
  * this person's move waits is read too (lib/onboarding-books/move-stop): the
- * act keeps it current and reopens there.
+ * act keeps it current and reopens there, and a bank taken first returns to
+ * it after a round trip.
  */
 export default async function BooksPage({
   searchParams,

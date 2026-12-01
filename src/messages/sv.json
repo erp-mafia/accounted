@@ -16693,6 +16693,8 @@
     "ai_connector_open": "Öppna inställningar",
     "ai_connector_copy_failed": "Markera serveradressen och kopiera den manuellt.",
     "bank_manual": "Fortsätt utan bank: importera kontoutdrag eller bokför för hand",
+    "bank_first": "Koppla banken under tiden",
+    "bank_back_to_move": "Fortsätt med flytten",
     "bank_sub": "Rekommenderat. Transaktionerna hämtas automatiskt och väntar här på att bokföras.",
     "bank_no_matches": "Inga banker matchar sökningen.",
     "bank_alias_hint": "{product} ligger hos {bank}.",

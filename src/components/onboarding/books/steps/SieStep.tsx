@@ -567,6 +567,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => inputRef.current?.click()}>{t('sie_add_file')}</Button>
               </>
+            ) : flags.hasBanking && !ctx.findings?.bank.connected ? (
+              // The file is not at hand: the bank need not wait for it, and the act comes back here after.
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>{t('bank_first')}</Button>
             ) : null}
             {ready.length > 0 && !parsing ? (
               <Button size="lg" disabled={!orgConfirmed} onClick={() => void runImport()}>{t('sie_import', { count: nYears })}</Button>
