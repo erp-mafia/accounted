@@ -3,12 +3,13 @@
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, CreditCardIcon, PlusIcon } from '@/components/icons'
+import { BuildingLibraryIcon, CreditCardIcon, PlusIcon, WalletIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import AddCardAccountDialog from './AddCardAccountDialog'
+import AddCurrencyAccountDialog from './AddCurrencyAccountDialog'
 
 /**
  * The one way in for anything that brings transactions (UI v2 PR 8): a
@@ -18,7 +19,9 @@ import AddCardAccountDialog from './AddCardAccountDialog'
  * the page that connects that source; nothing is set up from here. The
  * payment and shop rows are listed only when their extension is enabled, as
  * in Kopplingar and on the import page. A company card is set up right here
- * (AddCardAccountDialog): it has no connection page of its own.
+ * (AddCardAccountDialog): it has no connection page of its own. So is a
+ * payment service or currency account such as PayPal (AddCurrencyAccountDialog):
+ * an account in one currency with no bank details, filled from its file.
  */
 const SOURCES: ReadonlyArray<{ key: string; href: string; logo: string | null; extension?: string }> = [
   { key: 'bank', href: '/settings/banking', logo: null },
@@ -56,6 +59,7 @@ export default function AddAccountMenu() {
   const t = useTranslations('accounts_v2')
   const [open, setOpen] = useState(false)
   const [cardOpen, setCardOpen] = useState(false)
+  const [currencyOpen, setCurrencyOpen] = useState(false)
   // Every choice in the dialog connects or creates an account.
   const { canWrite, lockedTitle } = useViewerLock()
   return (
@@ -96,12 +100,25 @@ export default function AddAccountMenu() {
                     </button>
                   </li>
                 )}
+                {s.key === 'bank' && (
+                  <li>
+                    <button
+                      type="button"
+                      className={ROW_CLASS}
+                      onClick={() => { setOpen(false); setCurrencyOpen(true) }}
+                    >
+                      <IconTile><WalletIcon className="h-4 w-4" /></IconTile>
+                      <RowText title={t('add_currency_account')} description={t('add_currency_account_desc')} />
+                    </button>
+                  </li>
+                )}
               </Fragment>
             ))}
           </ul>
         </DialogContent>
       </Dialog>
       <AddCardAccountDialog open={cardOpen} onOpenChange={setCardOpen} />
+      <AddCurrencyAccountDialog open={currencyOpen} onOpenChange={setCurrencyOpen} />
     </>
   )
 }

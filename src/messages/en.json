@@ -11223,6 +11223,7 @@
     "import_card_submit": "Import {count} rows to {card} ({ledger})",
     "import_currency_target_label": "Account for {currency}",
     "import_currency_target_placeholder": "Choose an account",
+    "import_currency_target_new": "New account in {currency}",
     "import_currency_target_hint": "Each currency is booked on an account of its own in that currency. Choose an account for each currency.",
     "import_card_book_purchases": "Book the card purchases",
     "import_card_charges": "Purchases and fees",
@@ -12415,6 +12416,8 @@
     "add_zettle": "Zettle",
     "add_card": "Company card",
     "add_card_desc": "The purchases on the card statement, one voucher per purchase. CSV or Excel.",
+    "add_currency_account": "PayPal or currency account",
+    "add_currency_account_desc": "An account in one currency, with no bank details. Its transactions come with the service's file.",
       "title": "Accounts and balances",
       "help": "Every account with a truth outside the books: bank accounts, the tax account and the other balance sheet accounts. Each row shows when the account was last read, through which date it is signed off, how many rows are waiting and what is unexplained from 1 January to today. Click an account to reconcile it, month by month. An account connected by mistake and never booked is removed under Settings → Bookkeeping.",
         "load_failed": "The accounts could not be loaded.",
@@ -20908,6 +20911,15 @@
     "col_interest_invoice": "Interest invoice",
     "interest_invoice_not_fully_paid": "Not paid in full",
     "total": "Total"
+  },
+  "currency_accounts": {
+    "title": "Add a payment service or currency account",
+    "description": "An account in one currency, such as PayPal in USD. No bank details are needed: the transactions come with the service's file.",
+    "name_label": "Name",
+    "currency_label": "Currency",
+    "ledger_hint": "The account is booked on the currency's own 19xx account, such as 1933 for USD, or the next free one.",
+    "submit": "Add account",
+    "created_toast": "{name} was added on {ledger}"
   },
   "card_accounts": {
     "title": "Add company card",

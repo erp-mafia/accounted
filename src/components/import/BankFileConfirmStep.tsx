@@ -26,6 +26,10 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
 import type { BankFileParseResult, BankFileDuplicateInfo } from '@/lib/import/bank-file/types'
 import { fileAccountLabel, type FileAccountMatch } from '@/lib/cash-accounts/file-account'
+import AddCurrencyAccountDialog from '@/components/accounts/AddCurrencyAccountDialog'
+
+/** The select value that opens the new account dialog instead of picking a ledger. */
+const NEW_ACCOUNT = 'new'
 
 interface BankAccount {
   account_number: string
@@ -109,6 +113,8 @@ export default function BankFileConfirmStep({
   const hasUnstated = transactions.some((tx) => !tx.currency)
   const perCurrency = !card && !accountMatch && statedCurrencies.some((currency) => !isLedgerCurrency(currency))
   const [currencyPicks, setCurrencyPicks] = useState<Record<string, string>>({})
+  // The currency a new account is being created for (AddCurrencyAccountDialog).
+  const [newAccountFor, setNewAccountFor] = useState<string | null>(null)
   const currencyTarget = (currency: string): string => {
     if (currencyPicks[currency] !== undefined) return currencyPicks[currency]
     const service = parseResult.format_name.toLowerCase()
@@ -237,12 +243,16 @@ export default function BankFileConfirmStep({
                   </Label>
                   <Select
                     value={currencyTarget(currency)}
-                    onValueChange={(value) => setCurrencyPicks((picks) => ({ ...picks, [currency]: value }))}
+                    onValueChange={(value) => {
+                      if (value === NEW_ACCOUNT) setNewAccountFor(currency)
+                      else setCurrencyPicks((picks) => ({ ...picks, [currency]: value }))
+                    }}
                   >
                     <SelectTrigger className="w-full sm:w-72">
                       <SelectValue placeholder={t('import_currency_target_placeholder')} />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={NEW_ACCOUNT}>{t('import_currency_target_new', { currency })}</SelectItem>
                       {chartBankAccounts.map((account) => (
                         <SelectItem key={account.account_number} value={account.account_number}>
                           <span className="font-mono">{account.account_number}</span>
@@ -255,6 +265,18 @@ export default function BankFileConfirmStep({
                 </div>
               ))}
               <p className="text-xs text-muted-foreground">{t('import_currency_target_hint')}</p>
+              {/* The same create path as the accounts page: no bank details. */}
+              <AddCurrencyAccountDialog
+                key={newAccountFor ?? ''}
+                open={newAccountFor !== null}
+                onOpenChange={(open) => { if (!open) setNewAccountFor(null) }}
+                service={parseResult.format_name}
+                fixedCurrency={newAccountFor ?? undefined}
+                onCreated={(account) => {
+                  setCurrencyPicks((picks) => ({ ...picks, [account.currency.toUpperCase()]: account.ledger_account }))
+                  setNewAccountFor(null)
+                }}
+              />
             </div>
           )}
 
