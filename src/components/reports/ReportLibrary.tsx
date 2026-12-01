@@ -203,9 +203,11 @@ function SectionRows({
 
 /**
  * The account search a picksAccount row (Kontoanalys) shows in place of its
- * description: the account picker the forms use, focused. Picking an account
- * (or typing its four digits) opens the report for it; leaving the field
- * gives the row its description back.
+ * description: the account picker the forms use, focused, over the company's
+ * whole chart (an inactive account keeps its ledger). Picking an account (or
+ * typing its four digits) opens the report for it; four digits the chart
+ * does not hold open nothing and leave the picker's no-match list showing.
+ * Leaving the field gives the row its description back.
  */
 function ReportAccountPick({
   onPick,
@@ -215,9 +217,14 @@ function ReportAccountPick({
   onLeave: () => void
 }) {
   const t = useTranslations('reports')
-  const { accounts } = useAccounts()
+  const { accounts } = useAccounts(false)
   const [value, setValue] = useState('')
   const focus = useCallback((input: HTMLInputElement | null) => input?.focus(), [])
+  // The picker also commits a typed number outside the chart (a form
+  // activates it at booking); a report has nothing to show for one.
+  const pickInChart = (accountNumber: string) => {
+    if (accounts.some((account) => account.account_number === accountNumber)) onPick(accountNumber)
+  }
   return (
     <div
       className="w-72 max-w-full"
@@ -229,7 +236,7 @@ function ReportAccountPick({
         value={value}
         accounts={accounts}
         onChange={setValue}
-        onCommit={onPick}
+        onCommit={pickInChart}
         inputRef={focus}
         placeholder={t('kontoanalys_placeholder')}
         className="h-8"

@@ -166,10 +166,18 @@ function standardVatLabel(rate: number | null): string {
 }
 
 /**
+ * A text cell Excel would run as a formula (one starting with =, +, -, @, a
+ * tab or a carriage return), written with a leading apostrophe, which Excel
+ * shows as text.
+ */
+function textCell(value: string | null): string | null {
+  return value !== null && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+}
+
+/**
  * The kontoplan with each account's moms setting (lib/reports/kontoplan-export.ts).
- * An account name is the one free text in it and may come from another
- * system's file, so a name that Excel would read as a formula is written
- * with a leading apostrophe, which Excel shows as text.
+ * Its cells are text that may come from another system's file (an account
+ * name, a SRU code, a stored momskod), so every one goes through textCell.
  */
 export function kontoplanToCsv(
   rows: readonly KontoplanExportRow[],
@@ -179,15 +187,17 @@ export function kontoplanToCsv(
     ['Konto', 'Benämning', 'Status', 'Momskod', 'Standard moms', 'Momsruta', 'SRU-kod'],
   ]
   for (const row of rows) {
-    out.push([
-      row.account_number,
-      /^[=+\-@\t\r]/.test(row.account_name) ? `'${row.account_name}` : row.account_name,
-      row.is_active ? 'Aktiv' : 'Inaktiv',
-      row.vat_treatment ? vatTreatmentName(row.vat_treatment) : '',
-      standardVatLabel(row.vat_rate),
-      row.vat_ruta,
-      row.sru_code,
-    ])
+    out.push(
+      [
+        row.account_number,
+        row.account_name,
+        row.is_active ? 'Aktiv' : 'Inaktiv',
+        row.vat_treatment ? vatTreatmentName(row.vat_treatment) : '',
+        standardVatLabel(row.vat_rate),
+        row.vat_ruta,
+        row.sru_code,
+      ].map(textCell),
+    )
   }
   return csv(out)
 }

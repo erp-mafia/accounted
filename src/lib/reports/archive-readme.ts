@@ -12,6 +12,8 @@ export interface ArchiveReadmeParams {
   scope: 'all' | 'period'
   periodLabel?: string
   appName?: string
+  /** revision/kontoplan.csv was written: listed only then. */
+  kontoplanCsv?: boolean
 }
 
 export interface DriveFolderReadmeParams {
@@ -111,9 +113,7 @@ export function buildArchiveReadme(params: ArchiveReadmeParams): string {
       '                     enhet framgår direkt i filen.',
       'revision/            behandlingshistorik.json (alla ändringar, BFL 5 kap',
       '                     11 §) och systemdokumentation.json (kontoplan,',
-      '                     verifikationsserier, arkiveringsprinciper).',
-      '                     kontoplan.csv: kontoplanen för Excel med varje',
-      '                     kontos momskod, momsruta och SRU-kod.'
+      '                     verifikationsserier, arkiveringsprinciper).'
     )
   } else {
     lines.push(
@@ -125,7 +125,11 @@ export function buildArchiveReadme(params: ArchiveReadmeParams): string {
       '                     dokument/manifest.json listar alla filer med SHA-256.',
       'revision/            behandlingshistorik.json (ändringar under året samt',
       '                     ändringar som rör årets verifikat även när de',
-      '                     bokförts efter årets slut) och systemdokumentation.json.',
+      '                     bokförts efter årets slut) och systemdokumentation.json.'
+    )
+  }
+  if (params.kontoplanCsv) {
+    lines.push(
       '                     kontoplan.csv: kontoplanen för Excel med varje',
       '                     kontos momskod, momsruta och SRU-kod.'
     )

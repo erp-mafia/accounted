@@ -45,6 +45,9 @@ import type {
   BalanceSheetReport,
   IncomeStatementReport,
 } from '@/types'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('reports/full-archive-export')
 
 export type FullArchiveOptions = (
   | { scope: 'period'; period_id: string; include_documents?: boolean }
@@ -294,7 +297,7 @@ async function buildFullArchive(
 
   const systemDoc = await buildSystemDoc(supabase, companyId, periods, options.scope)
   revision.file('systemdokumentation.json', JSON.stringify(systemDoc.doc, null, 2))
-  await writeKontoplanCsv(revision, systemDoc.accounts)
+  const kontoplanCsvWritten = await writeKontoplanCsv(revision, companyId, systemDoc.accounts)
   // The snapshot per räkenskapsår (BFNAR 2013:2 kap. 9): the report as it
   // stood when the archive was made, since members, keys and integrations
   // change later and the live report would then differ from the archive.
@@ -311,6 +314,7 @@ async function buildFullArchive(
       scope: options.scope,
       periodLabel: options.scope === 'period' ? periodLabel(periods[0]) : undefined,
       appName: getBranding().appName,
+      kontoplanCsv: kontoplanCsvWritten,
     })
   )
 
@@ -359,7 +363,8 @@ async function buildBaseDataArchive(
   revision.file('behandlingshistorik.json', await fetchAllAuditJson(supabase, companyId))
   const systemDoc = await buildSystemDoc(supabase, companyId, periods, 'all')
   revision.file('systemdokumentation.json', JSON.stringify(systemDoc.doc, null, 2))
-  await writeKontoplanCsv(revision, systemDoc.accounts)
+  // The Drive folder's LÄSMIG.txt names no single file, so only the log tells.
+  await writeKontoplanCsv(revision, companyId, systemDoc.accounts)
 
   zip.file(
     'LÄSMIG.txt',
@@ -2077,13 +2082,24 @@ async function forEachAuditPage(
 /**
  * revision/kontoplan.csv: the kontoplan with each account's moms setting and
  * the ruta it reports to, the file Kontoplan > Exportera gives. Never fails
- * the archive: systemdokumentation.json carries the same accounts.
+ * the archive: systemdokumentation.json carries the same accounts. Answers
+ * whether the file was written, so LÄSMIG.txt lists it only then; a failure
+ * is logged without the rows.
  */
-async function writeKontoplanCsv(revision: ArchiveFolder, accounts: KontoplanExportAccount[]): Promise<void> {
+async function writeKontoplanCsv(
+  revision: ArchiveFolder,
+  companyId: string,
+  accounts: KontoplanExportAccount[],
+): Promise<boolean> {
   try {
     revision.file('kontoplan.csv', await kontoplanCsv(accounts))
-  } catch {
-    // Skip the CSV; the JSON stays canonical.
+    return true
+  } catch (err) {
+    log.error('revision/kontoplan.csv could not be built; the archive leaves it out', err, {
+      companyId,
+      accountCount: accounts.length,
+    })
+    return false
   }
 }
 

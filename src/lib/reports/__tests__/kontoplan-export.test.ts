@@ -124,6 +124,23 @@ describe('kontoplanToCsv', () => {
     )
     expect(csv).toContain(`9999;"'=HYPERLINK(""x"")";Aktiv`)
   })
+
+  it('guards every text cell, not only the name: the SRU code, the account number and an unnamed momskod', () => {
+    const csv = kontoplanToCsv(
+      [{ account_number: '+9999', account_name: 'Konto', is_active: true, vat_treatment: '@x', vat_rate: null, vat_ruta: null, sru_code: '-2+3' }],
+      // No name for the code: the stored momskod itself is written.
+      (treatment) => treatment,
+    )
+    expect(csv.slice(1).split('\r\n')[1]).toBe(`'+9999;Konto;Aktiv;'@x;;;'-2+3`)
+  })
+
+  it('leaves ordinary cells as they are', () => {
+    const csv = kontoplanToCsv(
+      [{ account_number: '3001', account_name: 'Försäljning', is_active: true, vat_treatment: 'standard_25', vat_rate: 0.25, vat_ruta: '05', sru_code: '7410' }],
+      () => 'Försäljning Sverige, 25 % (ruta 05)',
+    )
+    expect(csv.slice(1).split('\r\n')[1]).toBe('3001;Försäljning;Aktiv;Försäljning Sverige, 25 % (ruta 05);25 %;05;7410')
+  })
 })
 
 describe('kontoplanCsv', () => {
