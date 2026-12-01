@@ -7,6 +7,7 @@ import {
   resolveSwedbankFileIds,
   SWEDBANK_CORPORATE_PAY_ID_PATTERN,
   SWEDBANK_SIGNER_ID_PATTERN,
+  swedbankClearingMissesFifthDigit,
   swedbankCreditorAccount,
   swedbankIso2PaysPayee,
 } from '../swedbank'
@@ -119,5 +120,32 @@ describe('swedbankIso2PaysPayee', () => {
     expect(swedbankIso2PaysPayee('bank_account')).toBe(true)
     expect(swedbankIso2PaysPayee('bankgiro')).toBe(false)
     expect(swedbankIso2PaysPayee('plusgiro')).toBe(false)
+  })
+})
+
+describe('swedbankClearingMissesFifthDigit', () => {
+  it('is a four-digit clearing starting with 8, paid from a bank Swedbank names as taking all five digits', () => {
+    for (const bic of ['HANDSESS', 'NDEASESS', 'ESSESESS', 'ELLFSESS', 'handsess', 'ESSESESSXXX']) {
+      expect(swedbankClearingMissesFifthDigit('8327', '1234567890', bic), bic).toBe(true)
+    }
+    expect(swedbankClearingMissesFifthDigit(' 83-27 ', '123 456 789', 'HANDSESS')).toBe(true)
+  })
+
+  it('is never a five-digit clearing, a clearing of another bank, or a payer the page does not name', () => {
+    expect(swedbankClearingMissesFifthDigit('83279', '1234567890', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('8327-9', '1234567890', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('6000', '1234567890', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('7000', '1234567890', 'NDEASESS')).toBe(false)
+    // Danske Bank takes the first four digits; Swedbank and the rest are not judged.
+    for (const bic of ['DABASESX', 'SWEDSESS', 'LUNADK2B', null, '']) {
+      expect(swedbankClearingMissesFifthDigit('8327', '1234567890', bic), String(bic)).toBe(false)
+    }
+    expect(swedbankClearingMissesFifthDigit(null, '1234567890', 'HANDSESS')).toBe(false)
+    // "8327-9 123456789" split as clearing 8327 and account 9123456789: the fifth digit (9, mod 10 of 8327) leads the account.
+    expect(swedbankClearingMissesFifthDigit('8327', '9123456789', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('8327', '9-123 456 789', 'ESSESESS')).toBe(false)
+    // Typed with the clearing repeated in front: the account itself still leads with the fifth digit.
+    expect(swedbankClearingMissesFifthDigit('8327', '83279123456', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('8327', '83271234567', 'HANDSESS')).toBe(true)
   })
 })
