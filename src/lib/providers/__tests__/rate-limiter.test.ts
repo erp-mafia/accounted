@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as NodeCrypto from 'node:crypto';
+import { hkdfSync } from 'node:crypto';
 import { TokenBucketRateLimiter, connectionRateKey } from '../rate-limiter';
-
-const { scryptSyncSpy } = vi.hoisted(() => ({ scryptSyncSpy: vi.fn() }));
-vi.mock('node:crypto', async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeCrypto>();
-  scryptSyncSpy.mockImplementation(actual.scryptSync);
-  return { ...actual, scryptSync: scryptSyncSpy };
-});
 
 /**
  * The local (no-Upstash) limiter must serve waiters in arrival order. Two
@@ -67,6 +60,10 @@ describe('TokenBucketRateLimiter (local fallback)', () => {
 });
 
 describe('connectionRateKey', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('is stable per credential, distinct across credentials and never the raw credential', () => {
     expect(connectionRateKey('token-a')).toBe(connectionRateKey('token-a'));
     expect(connectionRateKey('token-a')).not.toBe(connectionRateKey('token-b'));
@@ -74,33 +71,28 @@ describe('connectionRateKey', () => {
   });
 
   // The key is a Redis key name: a plain digest of the credential there would
-  // be a cheap test of a guessed credential.
-  it('derives the key with scrypt under a fixed salt, once per credential in a process', async () => {
-    const { scryptSync } = await vi.importActual<typeof NodeCrypto>('node:crypto');
-    scryptSyncSpy.mockClear();
+  // let whoever reads Redis test a guessed credential against it.
+  it('is keyed with a subkey of the secret that seals provider tokens, alike in every process', async () => {
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', 'sealing-secret');
+    const subkey = Buffer.from(hkdfSync('sha256', 'sealing-secret', '', 'accounted:provider-rate-window/key', 32));
+    const expected = Buffer.from(hkdfSync('sha256', 'token-a', subkey, 'accounted:provider-rate-window', 16)).toString('hex');
 
-    const key = connectionRateKey('token-scrypt');
-    connectionRateKey('token-scrypt');
+    expect(connectionRateKey('token-a')).toBe(expected);
+    vi.resetModules();
+    const otherProcess = (await import('../rate-limiter')).connectionRateKey;
+    expect(otherProcess('token-a')).toBe(expected);
 
-    expect(key).toBe(scryptSync('token-scrypt', 'accounted:provider-rate-window', 16).toString('hex'));
-    expect(scryptSyncSpy).toHaveBeenCalledTimes(1);
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', 'another-secret');
+    expect(connectionRateKey('token-a')).not.toBe(expected);
   });
 
-  it('keeps the keys of at most 100 credentials, the oldest leaving first', async () => {
-    const { scryptSync } = await vi.importActual<typeof NodeCrypto>('node:crypto');
-    vi.resetModules();
-    const freshRateKey = (await import('../rate-limiter')).connectionRateKey;
-    // A cheap stand-in: this case is about what a process keeps, not the derivation.
-    scryptSyncSpy.mockReset().mockImplementation((credential: string) => Buffer.from(credential));
-    try {
-      for (let i = 0; i <= 100; i++) freshRateKey(`token-${i}`);
-      freshRateKey('token-100'); // still kept
-      freshRateKey('token-0'); // the oldest, gone when the 101st arrived
+  it('keys with a random key of its own in a process without that secret', async () => {
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', '');
+    const key = connectionRateKey('token-a');
+    expect(connectionRateKey('token-a')).toBe(key);
 
-      expect(scryptSyncSpy).toHaveBeenCalledTimes(102);
-      expect(scryptSyncSpy.mock.calls.at(-1)?.[0]).toBe('token-0');
-    } finally {
-      scryptSyncSpy.mockImplementation(scryptSync);
-    }
+    vi.resetModules();
+    const otherProcess = (await import('../rate-limiter')).connectionRateKey;
+    expect(otherProcess('token-a')).not.toBe(key);
   });
 });
