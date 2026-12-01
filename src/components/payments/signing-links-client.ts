@@ -9,6 +9,7 @@
  */
 
 import type { SigningClient } from './BankIdSigningFlow'
+import { failureEndsPolling } from '@/lib/http/failed-request'
 import {
   PaymentsClientError,
   psuAuthoriserBody,
@@ -170,6 +171,9 @@ export function createSigningLinkClient(token: string): SigningClient {
   }
   return {
     verification: false,
+    // The link fixes the company and the signing, so its 404 (a link expired,
+    // cancelled, unknown or long consumed, a signing not the link's) stays a 404.
+    pollEnds: failureEndsPolling,
     start: sign,
     secondSignature: sign,
     restart(input) {

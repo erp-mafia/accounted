@@ -84,7 +84,13 @@ export function withSigningLinkToken<P extends { token: string }>(operation: str
     if (!limiter.allow(token)) return errorResponseFromCode('RATE_LIMITED', log, { requestId, reason: 'signing link token over its budget' })
 
     const service = createServiceClientNoCookies()
-    const resolved = await resolvePaymentSigningLink(service, token, { allowConsumedWithinMs: options.stage === 'follow_up' ? CONSUMED_SIGNING_LINK_GRACE_MS : 0 })
+    let resolved
+    try {
+      resolved = await resolvePaymentSigningLink(service, token, { allowConsumedWithinMs: options.stage === 'follow_up' ? CONSUMED_SIGNING_LINK_GRACE_MS : 0 })
+    } catch (error) {
+      // A failed read of the link answers 5xx, so the signing poll asks again; 404 means the link is gone.
+      return errorResponse(error, log, { requestId })
+    }
     if (!resolved.ok) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: `signing link ${resolved.reason}` })
     const { link } = resolved
     const linkLog = log.child({ companyId: link.company_id, signingLinkId: link.id })

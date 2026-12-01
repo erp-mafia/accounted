@@ -18571,6 +18571,7 @@
     "signing_same_device_hint": "Open BankID on this device to sign.",
     "open_bankid": "Open BankID",
     "signing_waiting": "Open the BankID app on your phone and approve the signing there. We are waiting for the bank.",
+    "signing_poll_ended": "The signing can no longer be followed from here. Reload the page.",
     "signing_failed": "The signing was cancelled or took too long. You can sign again.",
     "signing_failed_permanent": "The bank did not accept the signature ({code}).",
     "signing_redirect_unsupported": "This bank cannot sign payments through Accounted yet. Pay by payment file for now.",

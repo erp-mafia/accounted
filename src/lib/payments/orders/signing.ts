@@ -335,13 +335,19 @@ function finishedSigningStatus(statuses: readonly string[]): PaymentOrderBatchSt
   return statuses.length > 0 && statuses.every((s) => s === 'rejected') ? 'rejected' : 'signed'
 }
 
+/**
+ * The signing and its payments; null only when the company has no such
+ * signing. A failed read throws: answered as not found, the screen's poll
+ * would take a database hiccup for a signing that is gone.
+ */
 async function loadBatch(writer: SupabaseClient, companyId: string, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
-  const { data: batch } = await writer
+  const { data: batch, error: batchError } = await writer
     .from('payment_order_batches')
     .select('*')
     .eq('id', batchId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (batchError) throw batchError
   if (!batch) return null
   const { data: orders, error } = await writer
     .from('payment_orders')

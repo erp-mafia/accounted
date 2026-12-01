@@ -1518,6 +1518,23 @@ describe('pollPaymentSigning', () => {
   const signing = batch({ status: 'awaiting_signature', provider_batch_id: 'basket-at-bank', provider_authorisation_id: 'auth-1', signing_method: 'qr', signer_user_id: USER })
   const inSigning = [waitingOrder('o1', 1, { status: 'awaiting_signature' }), waitingOrder('o2', 2, { status: 'awaiting_signature' })]
 
+  it('throws a failed read of the signing instead of answering that the payment was not found', async () => {
+    const provider = fakeProvider({ pollSigning: vi.fn() })
+    registerPaymentInitiationProvider(provider)
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    db.setTable('payment_order_batches', { data: null, error: timeout })
+    db.setTable('payment_orders', { data: inSigning })
+
+    await expect(pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })).rejects.toMatchObject(timeout)
+    await expect(restartPaymentSigning(ctx, { batchId: 'batch-1', method: 'qr', signer: SIGNER })).rejects.toMatchObject(timeout)
+    await expect(startSecondSignature(ctx, { batchId: 'batch-1', method: 'qr', signer: SIGNER })).rejects.toMatchObject(timeout)
+    expect(provider.pollSigning).not.toHaveBeenCalled()
+
+    // A signing the company does not have is still not found.
+    db.setTable('payment_order_batches', { data: null })
+    expect(await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })).toEqual({ ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' })
+  })
+
   it('returns fresh QR data to the person signing', async () => {
     const provider = fakeProvider({
       pollSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.2', qrImage: null, redirectUrl: null }, failureCode: null }),
