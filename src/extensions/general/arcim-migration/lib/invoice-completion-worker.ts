@@ -9,6 +9,7 @@ import { readProviderRefusal } from '@/lib/providers/read-refusal'
 import { fetchInvoiceCompletionDetail, fetchInvoiceCompletionPage, type InvoiceCompletionSource } from '@/lib/providers/provider-data-fetcher'
 import type { ProviderName } from '@/lib/providers/types'
 import { completeInvoiceRows } from '@/lib/invoices/complete-invoice-rows'
+import { equalOre } from '@/lib/money'
 import { COMPLETE_INVOICE_LINES_SOURCE, planInvoiceLineCompletion, type CandidateRow } from './complete-invoice-lines'
 import { nameVoucherRows } from './voucher-row-names'
 
@@ -118,6 +119,9 @@ export async function completeInvoiceCompletionWork(
   const args = { p_company_id: work.company_id, p_worker_id: work.worker_id }
   const confirmed = new Map<string, Receipt>()
   const uncertain = new Set<string>()
+  // 0 kr invoices the provider holds no rows for (a cancelled invoice is
+  // one): no row is missing, so their parking is no give-up.
+  const nothingMissing = new Set<string>()
   let connection: ResolvedConsent | undefined
   let retrySeconds = 0
   let block: { reason: CompletionBlockReason; revision: string } | undefined
@@ -192,6 +196,7 @@ export async function completeInvoiceCompletionWork(
           } else {
             const prepared = planInvoiceLineCompletion(row, await nameVoucherRows(dto, accountNames), work.company_id)
             if ('reason' in prepared) {
+              if (prepared.reason === 'noLinesAtProvider' && equalOre(row.total, 0)) nothingMissing.add(row.id)
               await record(row, { noLinesAtProvider: 'provider_empty', totalMismatch: 'total_mismatch', rowsMismatch: 'rows_mismatch' }[prepared.reason])
             } else {
               currentStage = 'persistence'
@@ -283,6 +288,12 @@ export async function completeInvoiceCompletionWork(
   }
   result.deferred = [...pendingIds].filter(id => !confirmed.has(id) && !uncertain.has(id)).length
   result.uncertain = uncertain.size
+  // The database parks those like any other invoice; here they are neither
+  // counted nor reported as given up on.
+  for (const id of nothingMissing) {
+    const receipt = confirmed.get(id)
+    if (receipt?.gaveUp) confirmed.set(id, { ...receipt, gaveUp: false })
+  }
   for (const receipt of confirmed.values()) addReceipt(result, receipt)
   // An invoice's last allowed try: the database parked it for good
   // (20261028042247) and it stays without rows. That was only a number in the
