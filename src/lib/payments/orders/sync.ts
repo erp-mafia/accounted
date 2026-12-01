@@ -512,7 +512,7 @@ async function settleAbandonedSignings(
         result.deferred += 1
         continue
       }
-      const failure = { reason: 'SIGNING_ABANDONED', detail: { code: 'SIGNING_ABANDONED', provider_code: bankId.failureCode } }
+      const failure = { reason: 'SIGNING_ABANDONED', detail: { code: 'SIGNING_ABANDONED', provider_code: bankId.failureCode }, providerCode: bankId.failureCode }
       const stopped = await endFailedSigning(writer, { companyId: batch.company_id, userId: null, log }, provider, party, { batchId: batch.id, authorisationId: attempt }, orders, failure)
       if (stopped) result.abandoned += 1
       continue

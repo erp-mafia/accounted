@@ -52,6 +52,14 @@ describe('applyProviderState', () => {
     expect(db.findCalls('payment_orders', 'update')[0]![0]).toMatchObject({ status: 'rejected', provider_error_code: 'PSU_RIGHTS_MISSING' })
   })
 
+  it('clears a held reason once the bank takes the payment', async () => {
+    const db = createTableMockSupabase({ payment_orders: { data: [{ id: 'o1' }] }, payment_order_events: { data: null } })
+
+    await applyProviderState(db.supabase as never, order('o1', { status: 'submitted' }), { providerStatus: 'ACSP', status: 'accepted', messages: [] }, null, log as never)
+
+    expect(db.findCalls('payment_orders', 'update')[0]![0]).toMatchObject({ status: 'accepted', provider_error_code: null })
+  })
+
   it('writes no reason when the bank gave none, or when the order does not end', async () => {
     const db = createTableMockSupabase({ payment_orders: { data: [{ id: 'o1' }] }, payment_order_events: { data: null } })
 
