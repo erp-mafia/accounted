@@ -644,18 +644,19 @@ function presentEquitySpecificationYear(
     let { opening } = row
     const residual = kr(closing - opening - (Object.values(movements) as number[]).reduce((a, b) => a + b, 0))
     if (residual !== 0) {
-      const kinds = Object.keys(movements) as EquityMovementKind[]
       // Only a movement with öre in its booked amount was rounded. One booked
       // in whole kronor keeps it, as the balance sheet never changes an exact
-      // whole-krona post (k2-mapper.ts, smoothBrResidual).
-      const roundedKinds = kinds.filter((kind) => {
+      // whole-krona post (k2-mapper.ts, smoothBrResidual). One that rounded to
+      // nothing may take it only in its own direction.
+      const roundedKinds = (Object.keys(exactMovements) as EquityMovementKind[]).filter((kind) => {
         const booked = exactMovements[kind] ?? 0
-        return Math.abs(booked - kr(booked)) > 0.000001
+        if (Math.abs(booked - kr(booked)) <= 0.000001) return false
+        return movements[kind] !== undefined || Math.sign(booked) === Math.sign(residual)
       })
       if (roundedKinds.length > 0 && Math.abs(residual) <= roundedKinds.length + 1) {
         // Rounding to whole kronor: the largest rounded movement takes it.
-        const largest = roundedKinds.reduce((a, b) => (Math.abs(movements[b]!) > Math.abs(movements[a]!) ? b : a))
-        movements[largest] = kr(movements[largest]! + residual)
+        const largest = roundedKinds.reduce((a, b) => (Math.abs(movements[b] ?? 0) > Math.abs(movements[a] ?? 0) ? b : a))
+        movements[largest] = kr((movements[largest] ?? 0) + residual)
         if (movements[largest] === 0) delete movements[largest]
       } else if (!openingOf && Math.abs(residual) <= 1) {
         // Rounding with nothing moving and no comparison column to tie the
