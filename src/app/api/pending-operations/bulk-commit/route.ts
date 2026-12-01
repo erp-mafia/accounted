@@ -9,7 +9,9 @@ import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-ackno
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
-import { countBulkResults, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
+import { countBulkResults, outcomeAfterLostAnswer, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import type { PendingOperation } from '@/types'
 
 // Commits run one after another, and an approved match_batch_allocate of
@@ -62,9 +64,13 @@ export const POST = withRouteContext(
 
     // The answers already stored are told even when an approval throws: the
     // flush is in a finally, one mail per company and attester.
+    // Oldest staged first, not the order the list happened to show (crm#1815).
+    const commitOrder = oldestStagedFirst(ids, opsById)
+    // Where the run stopped because the session no longer writes in this
+    // company (its active company was switched in another tab).
+    let stoppedAt: number | null = null
     try {
-      // Oldest staged first, not the order the list happened to show (crm#1815).
-      for (const id of oldestStagedFirst(ids, opsById)) {
+      for (const [index, id] of commitOrder.entries()) {
         const op = opsById.get(id)
         if (!op) {
           results.push({ id, status: 'failed', error: 'Åtgärden kunde inte hittas.' })
@@ -112,6 +118,13 @@ export const POST = withRouteContext(
         })
         if (result.status === 'committed') {
           results.push({ id, status: 'committed' })
+        } else if (await failedForCompanyContext(supabase, user.id, companyId, result)) {
+          // Not about the proposal: every claim and write left is refused the
+          // same way (the update policy hides the rows from the session), so
+          // each was reported as already claimed by another caller. The run
+          // stops here and the proposals are answered below.
+          stoppedAt = index
+          break
         } else {
           // The executor's error strings mix Swedish user messages with raw
           // Supabase/Zod English: map to Swedish before they land in the
@@ -133,6 +146,30 @@ export const POST = withRouteContext(
       }
     } finally {
       await attestDecisions.flush()
+    }
+
+    if (stoppedAt !== null) {
+      // The proposal the switch met is answered from its stored status: still
+      // 'pending' when its claim was refused (not started, and the page's next
+      // request gets the door's refusal); 'committing' when the switch came
+      // while it ran, as its outcome cannot be written in this company now
+      // and the recovery sweep settles it. The ones after it were not tried.
+      const reason = getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.'
+      const [stopped, ...rest] = commitOrder.slice(stoppedAt)
+      const { data: stored } = await supabase
+        .from('pending_operations')
+        .select('status')
+        .eq('id', stopped)
+        .eq('company_id', companyId)
+        .maybeSingle()
+      results.push(outcomeAfterLostAnswer(stopped, stored?.status as PendingOperation['status'] | undefined, reason))
+      for (const id of rest) results.push({ id, status: 'not_started', error: reason })
+      log.warn('bulk approval stopped: the session may no longer write in this company', {
+        stoppedAtOperation: stopped,
+        storedStatus: stored?.status ?? null,
+        left: rest.length,
+        committed: results.filter((r) => r.status === 'committed').length,
+      })
     }
 
     const counts = countBulkResults(results)
