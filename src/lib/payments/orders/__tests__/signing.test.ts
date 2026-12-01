@@ -513,6 +513,27 @@ describe('startPaymentSigning', () => {
     expect(events()).toContainEqual(expect.objectContaining({ payment_order_id: 'o1', to_status: 'failed', detail: { code: 'SWEDBANK_CLEARING_FIVE_DIGITS' } }))
   })
 
+  it('releases, rather than strands, a refused order its failure could not be written for', async () => {
+    const provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    const single = batch({ signing_target: 'payment', order_count: 1 })
+    const payee = { payee_type: 'bank_account' as const, payee_bankgiro: null, payee_clearing: '8327', payee_account: '1234567890', reference_type: 'message' as const, reference: 'Lön 2026-10' }
+    db.setTable('payment_orders', [
+      { data: [order('o1', payee)] }, // preview
+      { data: [] }, // o1 could not be failed: it moved
+      { data: [claimedOrder('o1', payee)] }, // stopSigning reads it still submitted
+      { data: [claimedOrder('o1', payee)] },
+    ])
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimedOrder('o1', payee)] } })
+    db.setTable('payment_order_batches', { data: single })
+
+    const result = await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })
+
+    expect(result).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' } })
+    expect(provider.createPayment).not.toHaveBeenCalled()
+    expect(releases()).toEqual([expect.objectContaining({ p_order_id: 'o1', p_provider_payment_id: null, p_reason: 'SIGNING_STOPPED' })])
+  })
+
   it.each([
     ['a Swedbank clearing with all five digits', '83279', 'ESSESESS'],
     ['a four-digit Swedbank clearing from a bank Swedbank does not name as needing all five', '8327', 'SWEDSESS'],

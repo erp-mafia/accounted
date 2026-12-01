@@ -521,7 +521,7 @@ async function failOrder(
   order: PaymentOrderRow,
   code: string,
   message: string | null,
-): Promise<void> {
+): Promise<boolean> {
   const { data } = await writer
     .from('payment_orders')
     .update({
@@ -541,9 +541,10 @@ async function failOrder(
     await logPaymentOrderEvents(writer, [
       { company_id: ctx.companyId, payment_order_id: order.id, batch_id: batchId, event_type: 'error', from_status: 'submitted', to_status: 'failed', actor_user_id: ctx.userId, detail: { code } },
     ], ctx.log)
-  } else {
-    ctx.log.error('bank refused a payment but its order could not be failed', undefined, { orderId: order.id, batchId, code })
+    return true
   }
+  ctx.log.error('bank refused a payment but its order could not be failed', undefined, { orderId: order.id, batchId, code })
+  return false
 }
 
 /** The create may have reached the bank and no id is held: the order stays in payment until resolved. */
@@ -869,8 +870,12 @@ async function sendAndSign(
     return code ? [{ order: o, code }] : []
   })
   if (refusedHere.length > 0) {
-    for (const { order, code } of refusedHere) await failOrder(writer, ctx, batch.id, order, code, null)
-    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', new Set(refusedHere.map((r) => r.order.id)))
+    // An order that could not be failed is left to stopSigning, which releases it like the rest.
+    const failed = new Set<string>()
+    for (const { order, code } of refusedHere) {
+      if (await failOrder(writer, ctx, batch.id, order, code, null)) failed.add(order.id)
+    }
+    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', failed)
     const first = refusedHere[0]!
     return { ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: first.code, payment_order_id: first.order.id } }
   }
