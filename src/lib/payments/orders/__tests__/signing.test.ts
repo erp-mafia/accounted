@@ -515,10 +515,12 @@ describe('startPaymentSigning', () => {
   })
 
   it.each([
-    // A Danske Bank account typed whole into the account field: its clearing went to the bank twice and was refused.
+    // An account typed whole (clearing, then account) into the account field: its clearing went to the bank twice and was refused.
     ['an account typed with its clearing in front reaches the bank with the clearing once', '1708', '17082042825', { clearing: '1708', account: '2042825' }],
     ["a Swedbank clearing's five digits travel whole", '8327-9', '123 456 789-0', { clearing: '83279', account: '1234567890' }],
     ['a four-digit clearing and its account travel as they are', '6000', '123456789', { clearing: '6000', account: '123456789' }],
+    // Validated when the order is made, so it cannot happen: the provider refuses it, as before.
+    ['a pair that resolves to nothing goes as stored', '123', '45', { clearing: '123', account: '45' }],
   ])('sends a bank-account payee as the payment files resolve it: %s', async (_name, clearing, account, expected) => {
     const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
     registerPaymentInitiationProvider(provider)

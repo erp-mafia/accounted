@@ -32,7 +32,7 @@ export interface DomesticBankAccountParts {
 /**
  * The pair as one account number, clearing then account: what a bank API
  * payment carries (Open Payments' BBAN). Concatenated it equals
- * clearing4 + accountDigits, so it routes to the same account as the files.
+ * clearing4 + accountDigits, the parts every payment file is written from.
  */
 export interface DomesticAccountNumber {
   /** The clearing as given: four digits, or a Swedbank clearing's five. */
