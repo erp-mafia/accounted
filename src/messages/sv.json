@@ -9136,6 +9136,8 @@
     "document_title": "Fakturaunderlag",
     "document_attached": "Leverantörens faktura är bifogad och arkiverad.",
     "view_document": "Visa underlag",
+    "underlag_title": "Underlag",
+    "underlag_count": "{count} dokument",
     "notes_title": "Anteckningar",
     "pay_dialog_title": "Markera som betald",
     "tab_new_payment": "Ny betalning",
