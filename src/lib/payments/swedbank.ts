@@ -19,7 +19,7 @@
  */
 
 import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
-import { normalizeBankNumber, payeeAccountParts, settingsBankBic } from '@/lib/payments/bank-account'
+import { isValidClearing, normalizeBankNumber, payeeAccountParts, settingsBankBic } from '@/lib/payments/bank-account'
 
 /** The only DbtrAgt BIC MIG 2.0 allows besides NOTPROVIDED. */
 export const SWEDBANK_BIC = 'SWEDSESS'
@@ -50,7 +50,8 @@ const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDS
  * digits went through.
  */
 export function swedbankClearingMissesFifthDigit(clearingInput: string | null | undefined, payerBic: string | null | undefined): boolean {
-  if (!/^8\d{3}$/.test(normalizeBankNumber(clearingInput))) return false
+  const clearing = normalizeBankNumber(clearingInput)
+  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return false
   return PAYERS_NEEDING_FIVE_CLEARING_DIGITS.has((payerBic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8))
 }
 
