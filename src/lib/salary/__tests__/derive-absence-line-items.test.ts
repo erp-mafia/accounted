@@ -1675,5 +1675,37 @@ describe('a Saturday or Sunday on a Monday to Friday week costs no pay (SjLL 6 Â
       dailyDivisor: 17.33,
     })
     expect(rowOf(fourDays, 'sick_day2_14')[0].quantity).toBe(3)
+    // Five and a half days a week works some Saturdays.
+    const fiveAndAHalf = monthly(sickRows(calendarDays('2026-10-09', '2026-10-11')), { workdaysPerWeek: 5.5 })
+    expect(rowOf(fiveAndAHalf, 'sick_day2_14')[0].quantity).toBe(3)
+  })
+
+  it('takes the whole karensavdrag next month when the month before held only the Saturday of the spell', () => {
+    // Sick Saturday 31 October to Tuesday 3 November: October's run saw only
+    // the Saturday, which yielded no sjuklÃ¶n, so nothing of the karensavdrag
+    // was taken there. November takes all of it, from Monday and Tuesday.
+    const result = monthly(sickRows(calendarDays('2026-11-01', '2026-11-03')), {
+      lookbackSickDates: ['2026-10-31'],
+      lookbackSickDays: sickRows(['2026-10-31']),
+    })
+    expect(rowOf(result, 'sick_karens').map(k => [k.description, k.amount])).toEqual([['Karensavdrag (2026-10-31)', -1329.23]])
+    expect(rowOf(result, 'sick_day2_14')[0]).toMatchObject({ quantity: 2, amount: -685.72 })
+  })
+
+  it('prices per hour the same way under sick_rate = annual_hourly', () => {
+    const annualHourly = { calculationPolicy: policy({ sick_rate: 'annual_hourly' }), hoursPerWeek: 40 }
+    expect(monthly(sickRows(calendarDays('2026-10-05', '2026-10-11')), annualHourly).lineItems).toEqual(
+      monthly(sickRows(weekdays('2026-10-05', '2026-10-09')), annualHourly).lineItems,
+    )
+  })
+
+  it('leaves out a 120-date part that holds only a Saturday, instead of a zero line', () => {
+    // 119 VAB dates so far: Friday 9 October is date 120, Saturday 10 date 121.
+    const result = deriveAbsenceLineItems(
+      baseInput({ vabDaysYtd: 119, periodDays: days([['2026-10-09', 'vab'], ['2026-10-10', 'vab']]) }),
+    )
+    expect(result.lineItems).toEqual([
+      expect.objectContaining({ item_type: 'vab', description: 'VAB (1 dagar)', quantity: 1, amount: -1428.57, is_vacation_basis: false }),
+    ])
   })
 })

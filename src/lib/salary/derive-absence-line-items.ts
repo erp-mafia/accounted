@@ -531,8 +531,9 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   // rate, calendar-leave.ts). A Saturday or Sunday there costs the employee
   // no pay, so a row on it deducts nothing wherever a day is priced as a
   // working day (module comment, "Days off"). Hourly pay and other schedules
-  // have no weekdays on record: their rows are priced as before.
-  const mondayToFriday = !hourlyPay && workdaysOf(input.workdaysPerWeek) === 5
+  // (5,5 days a week works some Saturdays) have no weekdays on record: their
+  // rows are priced as before.
+  const mondayToFriday = !hourlyPay && (input.workdaysPerWeek ?? 5) === 5
   /** Whether a row lies on a day the schedule has the employee working. */
   const onWorkingDay = (d: AbsenceDay) => !mondayToFriday || !isWeekendDate(d.absence_date)
   /** The rows a leave priced per working day deducts for. */
