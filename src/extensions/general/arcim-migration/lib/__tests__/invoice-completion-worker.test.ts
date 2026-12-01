@@ -314,6 +314,8 @@ describe('a row read off the invoice\'s own voucher (Björn Lundén)', () => {
     await vi.advanceTimersByTimeAsync(8000)
     expect(await run).toMatchObject({ completed: 0, companiesFailed: 0, deferred: 1, budgetReachedAt: 'account-names' })
     expect(written(db)).toEqual([])
+    // A yield, as for any query out of time: released with no delay, for the next run.
+    expect(retrySeconds(db)).toBe(0)
   })
 
   it('leaves a row another provider sent as its own as it is, an empty description included, and reads no chart', async () => {

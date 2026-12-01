@@ -270,6 +270,17 @@ describe('mapSupplierInvoice: a Björn Lundén supplier invoice, from its own vo
     expect(named(map(bl([['2441', -1350], ['2641', 270], ['6530', 1080]])).items)).toEqual([['6530', '6530']])
   })
 
+  it('names the row of a kreditfaktura the same way', async () => {
+    const credit = bl([['2441', 1350], ['2641', -270], ['6530', -1080]])
+    expect(credit.invoiceTypeCode).toBe('381')
+    const chart = async () => new Map([['6530', 'Redovisning och bokslut']])
+
+    expect(named(map(credit).items)).toEqual([['6530', '6530']])
+    const mapped = map(await nameVoucherRows(credit, chart))
+    expect(mapped.invoice).toMatchObject({ is_credit_note: true, total: 1350 })
+    expect(named(mapped.items)).toEqual([['6530', 'Redovisning och bokslut']])
+  })
+
   it('keeps the rows a Fortnox or Visma voucher sends as they are sent, an empty text included', async () => {
     // Their rows are the provider's own, each with its own text field: an empty one is not ours to fill.
     const chart = async () => new Map([['4010', 'Varuinköp']])

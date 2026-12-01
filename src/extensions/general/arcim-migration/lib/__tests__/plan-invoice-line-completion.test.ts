@@ -261,4 +261,23 @@ describe('planInvoiceLineCompletion: a Björn Lundén invoice', () => {
 
     expect(plan.items).toMatchObject([{ description: 'Försäljning tjänster' }])
   })
+
+  it('names the row of a kreditfaktura the same way, with its amounts reversed', async () => {
+    // BL states a credit invoice with a negative amount and the legs turned around.
+    const credit = mapBLToSalesInvoice({
+      ...detail, amount: -1250, amountInLocalCurrency: -1250, amountPaidInLocalCurrency: 0, paid: false, status: [0],
+      ledgerEntries: [
+        { entityId: 1, accountId: '1510', amount: -1250 },
+        { entityId: 2, accountId: '3010', amount: 1000 },
+        { entityId: 3, accountId: '2610', amount: 250 },
+      ],
+    })
+    expect(credit.invoiceTypeCode).toBe('381')
+    const storedCredit = storedRow({ invoice_number: '42', total: -1250, subtotal: -1250, vat_amount: 0, vat_rate: null })
+
+    expect(planned(storedCredit, credit).items).toMatchObject([{ description: '3010', line_total: -1000, vat_amount: -250 }])
+    const chart = async () => new Map([['3010', 'Arvoden, löpande uppdrag']])
+    expect(planned(storedCredit, await nameVoucherRows(credit, chart)).items)
+      .toMatchObject([{ description: 'Arvoden, löpande uppdrag', quantity: -1, unit_price: 1000, line_total: -1000, vat_rate: 25, vat_amount: -250 }])
+  })
 })

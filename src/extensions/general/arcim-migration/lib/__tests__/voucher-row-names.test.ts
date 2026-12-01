@@ -6,8 +6,8 @@ import { nameVoucherRows, rowText } from '../voucher-row-names'
 /**
  * The name of a row a provider read off an invoice's own voucher (Björn
  * Lundén): what the provider sent, else the company's own name for the
- * account, else the reference chart's, else the account number. Never blank,
- * and never a name put on a row another provider sent as its own.
+ * account, else the account number. Never blank, never a guess, and never a
+ * name put on a row another provider sent as its own.
  */
 
 const amount = (value: number) => ({ value, currencyCode: 'SEK' })
@@ -43,7 +43,7 @@ describe('nameVoucherRows', () => {
     expect(load).toHaveBeenCalledWith(['3011'])
   })
 
-  it('takes the company\'s name before the reference chart\'s', async () => {
+  it('takes the company\'s name for an account the reference chart names too', async () => {
     expect(getAccountDescription('3001')?.name).toBeTruthy()
 
     const named = await nameVoucherRows(invoice([voucherRow('3001')]), chart({ '3001': 'Försäljning verkstad' }))
@@ -74,26 +74,24 @@ describe('nameVoucherRows', () => {
     expect(named.lines.map((line) => line.description)).toEqual(['Arvoden', 'Försäljning tjänster', 'Varor', 'Arvoden'])
   })
 
-  it('falls back to the reference chart, and leaves a row neither chart knows to its account number', async () => {
-    const reference = getAccountDescription('3001')!.name
-    expect(getAccountDescription('3597')).toBeUndefined()
+  it('leaves a row whose account the company\'s chart does not hold to its account number, never to the reference chart', async () => {
+    // The reference chart calls 3001 a sale at 25 %. A company without the
+    // account in its own chart may book something else there, and the row is
+    // written once: it says the number, which is true whatever the account is.
+    expect(getAccountDescription('3001')?.name).toContain('25')
 
-    const named = await nameVoucherRows(invoice([voucherRow('3001', { id: '1' }), voucherRow('3597', { id: '2' })]), chart({}))
+    const named = await nameVoucherRows(invoice([voucherRow('3001', { id: '1', taxPercent: 12 }), voucherRow('3597', { id: '2' })]), chart({}))
 
-    expect(named.lines[0].description).toBe(reference)
-    expect(named.lines[1].description).toBeUndefined()
-    expect(named.lines.map(rowText)).toEqual([reference, '3597'])
+    expect(named.lines.map((line) => line.description)).toEqual([undefined, undefined])
+    expect(named.lines.map(rowText)).toEqual(['3001', '3597'])
   })
 
   it('reads a chart name that is only whitespace as no name, and trims the one it takes', async () => {
-    const reference = getAccountDescription('3001')!.name
-    expect(getAccountDescription('3597')).toBeUndefined()
-
     const named = await nameVoucherRows(invoice([
-      voucherRow('3597', { id: '1' }), voucherRow('3001', { id: '2' }), voucherRow('3011', { id: '3' }),
-    ]), chart({ '3597': '   ', '3001': ' ', '3011': ' Arvoden ' }))
+      voucherRow('3597', { id: '1' }), voucherRow('3011', { id: '2' }),
+    ]), chart({ '3597': '   ', '3011': ' Arvoden ' }))
 
-    expect(named.lines.map(rowText)).toEqual(['3597', reference, 'Arvoden'])
+    expect(named.lines.map(rowText)).toEqual(['3597', 'Arvoden'])
   })
 
   it('never names a row another provider sent as its own, with or without a text', async () => {

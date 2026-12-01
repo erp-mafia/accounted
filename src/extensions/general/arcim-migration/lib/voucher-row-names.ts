@@ -13,20 +13,24 @@
  *
  * The order, for a voucher row:
  *   1. what the provider sent (BL's accountName, else its text), kept as it is;
- *   2. the text a row takes from its account (accountNameForRow): the name the
- *      company itself has for the account in its chart, which the SIE import
- *      of a migrated company carried over from the source, else the reference
- *      chart's. nameVoucherRows, run by each writer before it maps the
- *      invoice, where a client and the company are at hand;
+ *   2. the name the company itself has for the account in its chart, which
+ *      the SIE import of a migrated company carried over from the source.
+ *      nameVoucherRows, run by each writer before it maps the invoice, where
+ *      a client and the company are at hand;
  *   3. the account number, which is always true: rowText, in the row mapper
  *      itself, so no writer stores such a row blank.
+ *
+ * Never the reference chart's name for the number (accountNameForRow's second
+ * step, for a row a person is about to read and edit): it says what the
+ * account usually is, down to a VAT rate, and a company whose own chart does
+ * not hold the account may book something else on it. A row written once
+ * says only what is known.
  *
  * A row a provider sent as a row of its own (Fortnox, Visma, Bokio, Briox,
  * WINT) is never touched: its description, an empty one included, is the
  * document's.
  */
 
-import { accountNameForRow } from '@/lib/bookkeeping/account-descriptions'
 import type { SalesInvoiceDto, SalesInvoiceLineDto, SupplierInvoiceDto, SupplierInvoiceLineDto } from '@/lib/providers/dto'
 
 type Line = SalesInvoiceLineDto | SupplierInvoiceLineDto
@@ -48,11 +52,12 @@ function isUnnamedVoucherRow(line: Line): line is Line & { accountNumber: string
 }
 
 /**
- * The invoice with each voucher row the provider sent no text for named by
- * its account (step 2 above). Nothing to name reads nothing, so an invoice of
- * any other provider, or one BL named itself, comes back as it is. A chart
- * that cannot be read throws: the caller fails the invoice for a later try,
- * and never writes the row without its name.
+ * The invoice with each voucher row the provider sent no text for named as
+ * the company's chart names its account (step 2 above); a row whose account
+ * the chart has no name for is left to rowText. Nothing to name reads
+ * nothing, so an invoice of any other provider, or one BL named itself, comes
+ * back as it is. A chart that cannot be read throws: the caller fails the
+ * invoice for a later try, and never writes the row without its name.
  */
 export async function nameVoucherRows<T extends SalesInvoiceDto | SupplierInvoiceDto>(
   dto: T,
@@ -61,14 +66,12 @@ export async function nameVoucherRows<T extends SalesInvoiceDto | SupplierInvoic
   const lines: Line[] = dto.lines
   const accounts = [...new Set(lines.filter(isUnnamedVoucherRow).map((line) => line.accountNumber))]
   if (accounts.length === 0) return dto
-  // A name that is only whitespace is no name: the reference chart is asked instead.
-  const chart = [...await loadNames(accounts)]
-    .map(([account_number, name]) => ({ account_number, account_name: name.trim() }))
-    .filter((account) => account.account_name)
+  const names = await loadNames(accounts)
   return {
     ...dto,
+    // A name that is only whitespace is no name.
     lines: lines.map((line) => isUnnamedVoucherRow(line)
-      ? { ...line, description: accountNameForRow(line.accountNumber, chart) || undefined }
+      ? { ...line, description: names.get(line.accountNumber)?.trim() || undefined }
       : line),
     // Both DTOs share the one field rewritten, so the spread keeps T.
   } as T
