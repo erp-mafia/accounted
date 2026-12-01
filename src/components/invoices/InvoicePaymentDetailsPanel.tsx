@@ -42,7 +42,12 @@ interface InvoicePaymentDetailsPanelProps {
   initialState?: InvoicePayeeState | null
   /** Show the typed fields at once instead of behind "Fyll i själv" (the person already pressed send). */
   formOpen?: boolean
-  /** A typed form of the caller's own in place of the panel's fields (the editor keeps its first-invoice form). */
+  /**
+   * A typed form of the caller's own in place of the panel's fields (the
+   * editor keeps its first-invoice form). It is shown at once, as before the
+   * panel existed; the one-click options sit above it, and the sentence only
+   * when there is one.
+   */
   typedForm?: ReactNode
   /** A button on the saved toast, for a retry that needs a click of its own (a preview opens a tab). */
   savedAction?: { label: string; onClick: () => void }
@@ -178,7 +183,11 @@ export function InvoicePaymentDetailsPanel({
   // company has no bank account): the settings page is the way on.
   const settingsOnly = loadFailed ? !typedForm : fix !== null && quick.length === 0 && !canType
   const ready = fix !== null || loadFailed
-  const showTyped = ready && canType && !settingsOnly && (typing || (quick.length === 0 && !collapsed))
+  const showTyped = typedForm
+    ? true
+    : ready && canType && !settingsOnly && (typing || (quick.length === 0 && !collapsed))
+  // With the caller's own form and nothing to click, the form is all there is.
+  const showLine = !typedForm || quick.length > 0 || !!error
 
   async function save(account: CashAccount, payee: Partial<Record<keyof InvoicePaymentAccount, string | null>> | null, printed: string) {
     setBusy(true)
@@ -230,7 +239,7 @@ export function InvoicePaymentDetailsPanel({
 
   return (
     <div className={cn('space-y-3', className)}>
-      {line(<>
+      {showLine && line(<>
         <p>{sentence}</p>
         {settingsOnly ? (
           <Link href="/settings/invoicing" className={cn(ATTN_ACTION_CLASS, 'mt-1 inline-block')}>

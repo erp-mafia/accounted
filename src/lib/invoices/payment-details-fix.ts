@@ -68,9 +68,16 @@ export function proposeInvoicePayeeFix(input: {
   // Stable sort: the primary account first, the rest in the order given.
   const ordered = [...input.accounts].sort((a, b) => Number(b.is_primary) - Number(a.is_primary))
 
+  // One entry per account: an account that already prints something is
+  // offered as the choice (candidates list those first), never again with
+  // its bank IBAN. `printed` is what the invoice prints after the click.
+  const seen = new Set<string>()
   const quick = invoicePayeeCandidates(ordered, currency).flatMap<InvoicePayeeQuickFix>(({ account, bankIban }) => {
+    if (seen.has(account.id)) return []
+    seen.add(account.id)
     if (bankIban) {
-      return [{ kind: 'bank_iban', account, iban: bankIban, printed: invoicePayeePrinted({ iban: bankIban }, currency) }]
+      const printed = invoicePayeePrinted({ ...cashAccountPayee(account), iban: bankIban }, currency)
+      return [{ kind: 'bank_iban', account, iban: bankIban, printed }]
     }
     // Choosing the account that already is the default changes nothing.
     if (account.id === defaultId) return []

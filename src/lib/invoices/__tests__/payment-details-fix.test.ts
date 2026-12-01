@@ -130,6 +130,35 @@ describe('proposeInvoicePayeeFix: the one click that gives an invoice something 
     expect(fix.quick.map((q) => q.kind)).toEqual(['choose', 'bank_iban'])
   })
 
+  it('a SEK invoice is offered SEK accounts only: a EUR account and its IBAN are no payee for it', () => {
+    const eur = account({
+      id: 'ca-1931', ledger_account: '1931', currency: 'EUR', is_primary: false,
+      iban: 'DE89370400440532013000', payee_iban: 'DE89370400440532013000', invoice_payee: true,
+    })
+    const sek = account({ iban: null })
+
+    expect(propose([sek, eur], 'SEK').quick).toEqual([])
+    // The same EUR account still carries a EUR invoice.
+    expect(propose([sek, eur], 'EUR').quick.map((q) => [q.kind, q.account.id])).toEqual([['choose', 'ca-1931']])
+  })
+
+  it('one entry per account: an account that prints something is offered as the choice, not again with its bank IBAN', () => {
+    const both = account({ bankgiro: '5050-1055', invoice_payee: true })
+
+    const fix = propose([both], 'SEK')
+
+    expect(fix.quick).toEqual([{ kind: 'choose', account: both, printed: 'BG 5050-1055' }])
+  })
+
+  it('the bank IBAN option names everything the invoice will print once it is added', () => {
+    // Typed but hidden from invoices: not usable as it stands, so the bank IBAN is the click.
+    const hidden = account({ bankgiro: '5050-1055', invoice_payee: false })
+
+    const [option] = propose([hidden], 'SEK').quick
+
+    expect(option).toMatchObject({ kind: 'bank_iban', iban: IBAN, printed: 'BG 5050-1055 · IBAN SE45 5000 0000 0583 9825 7466' })
+  })
+
   it('typed details land on the currency default when there is one, else an account in the invoice currency', () => {
     const eur = account({ id: 'ca-1931', ledger_account: '1931', currency: 'EUR', is_primary: false, iban: null })
     const sek = account({ iban: null })

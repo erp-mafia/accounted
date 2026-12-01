@@ -1222,7 +1222,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           setPdfArchiveIssue('document')
           return
         }
-        if (result.reason === 'server' && refusalCode(result.body) === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') {
+        if (
+          result.reason === 'server'
+          && refusalCode(result.body) === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING'
+          && fixesPaymentDetailsHere()
+        ) {
           askPaymentDetails('download')
           return
         }
@@ -1273,6 +1277,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       context: 'invoice',
       statusCode: response.status,
     })
+  }
+
+  // Whether the page's payment-details panel can take a refusal for want of
+  // payment details: a draft, opened by someone who may write. A viewer, or
+  // an issued invoice, gets the refusal's own sentence as before: the panel
+  // changes the company's default payee, which is no fix for a sent invoice.
+  function fixesPaymentDetailsHere(): boolean {
+    return canWrite && !!invoice && isEditableInvoiceDraft(invoice)
   }
 
   // The PDF route refused for want of payment details: the page's panel
@@ -1712,7 +1724,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       if (!probe.ok) {
         tab.close()
         const refusal = await probe.clone().json().catch(() => null)
-        if (refusalCode(refusal) === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') {
+        if (refusalCode(refusal) === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING' && fixesPaymentDetailsHere()) {
           askPaymentDetails('preview')
           return
         }
