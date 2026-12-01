@@ -9,6 +9,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { parseAmountInput } from '@/lib/money'
 import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
+import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
@@ -24,6 +25,7 @@ import {
   type PaymentOrder,
   type SkattekontoPaymentPreview,
   type SkattekontoPaymentSourceInput,
+  type SkattekontoPaymentWarning,
 } from './payments-client'
 
 /** A declaration as the dialog names it: the source kind and its period label. */
@@ -45,9 +47,12 @@ type DeclarationRef = { source?: 'vat_declaration' | 'agi'; period?: string }
  *   sign:    one button creates the draft, approves it and starts the BankID
  *            signing at once, like a supplier payment. Unsigned, the payment
  *            stays under Betalningar for another signer.
- * A skattekonto draft nobody approved is replaced by the server, so a second
- * attempt never fails on the first one's leftovers. Nothing books the debit
- * when it arrives: the bank row is booked the normal way.
+ * A payment of the same amount made earlier for the declaration is named
+ * before another is signed (possible_duplicate), also one that has not gone
+ * out: a first attempt whose BankID never started or finished stays approved
+ * under Betalningar, and a second one would add to it on its own day or pay
+ * again on another. Nothing books the debit when it arrives: the bank row is
+ * booked the normal way.
  *
  * Opened from a filed declaration (the momsdeklaration's step 4, the salary
  * run's tax payment), the dialog pays what that declaration asks for by its
@@ -198,6 +203,25 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const declaredPeriod = sourceLabel ?? declared?.tax_period ?? ''
   const partName = (part: DeclarationRef) =>
     t(part.source === 'agi' ? 'part_agi' : 'part_vat', { period: part.period ?? '' })
+  // Not gone out yet: the line leads to Betalningar, where it is signed or cancelled.
+  const duplicateOpen = duplicate?.status !== undefined && duplicate.status !== 'executed'
+
+  /**
+   * The payment of the same amount that may already pay the declaration: the
+   * day the bank paid it, or, not gone out yet, the day it goes out and
+   * whether it still waits for a person (prepared) or is at the bank.
+   */
+  function duplicateText(w: SkattekontoPaymentWarning): string {
+    if (!w.status || w.status === 'executed') {
+      const date = w.executed_at ? formatDate(w.executed_at) : ''
+      return w.period ? t('possible_duplicate_part', { name: partName(w), date }) : t('possible_duplicate', { date })
+    }
+    const values = {
+      date: w.requested_execution_date ? formatDate(w.requested_execution_date) : '',
+      state: paymentOrderWaitsFor({ status: w.status }) ? 'prepared' : 'at_bank',
+    }
+    return w.period ? t('possible_duplicate_open_part', { ...values, name: partName(w) }) : t('possible_duplicate_open', values)
+  }
 
   async function signNow() {
     if (!preview) return
@@ -379,16 +403,13 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {late && <AttnLine>{t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') })}</AttnLine>}
-      {!late && duplicate && (
-        <AttnLine>
-          {duplicate.period
-            ? t('possible_duplicate_part', {
-                name: partName(duplicate),
-                date: duplicate.executed_at ? formatDate(duplicate.executed_at) : '',
-              })
-            : t('possible_duplicate', { date: duplicate.executed_at ? formatDate(duplicate.executed_at) : '' })}
+      {/* One attention line: a payment that may already pay the declaration outweighs a late day. */}
+      {duplicate ? (
+        <AttnLine action={duplicateOpen ? { label: tb('open_payments_page'), href: '/payments' } : undefined}>
+          {duplicateText(duplicate)}
         </AttnLine>
+      ) : (
+        late && <AttnLine>{t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') })}</AttnLine>
       )}
       {!late &&
         !duplicate &&

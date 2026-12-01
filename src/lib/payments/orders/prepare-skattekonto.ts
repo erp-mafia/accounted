@@ -50,9 +50,15 @@ import {
   type SkattekontoPaymentSource,
   type SkattekontoSourceDue,
 } from './skattekonto-sources'
+import { paymentOrderWaitsFor, type PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import type { PaymentOrderRow } from './types'
-import { isSkattekontoDayInPayment, readOpenSkattekontoOrderOnDay, skattekontoPaymentDayFor } from './skattekonto-day'
+import {
+  isSkattekontoDayInPayment,
+  OPEN_SKATTEKONTO_ORDER_STATUSES,
+  readOpenSkattekontoOrderOnDay,
+  skattekontoPaymentDayFor,
+} from './skattekonto-day'
 
 /** The name every skattekonto order carries as its payee (set by create_skattekonto_payment_order). */
 export const SKATTEKONTO_PAYEE_NAME = 'Skatteverket'
@@ -77,7 +83,9 @@ export interface SkattekontoPaymentWarning {
    * date_moved: the day asked for is no banking day the bank takes, so it moved to the next one.
    * not_filed: the declaration paid is not on record as filed with Skatteverket.
    * possible_duplicate: a bank payment to the skattekonto of the same amount
-   * was executed since the declaration's period, and may already pay it.
+   * was made since the declaration's period, and may already pay it:
+   * executed, or not gone out yet (waiting for a person to approve or sign
+   * it, or at the bank); status and requested_execution_date say which.
    * same_due_date_parts: another declaration is due the same day as the one
    * paid; the combined source (due_date) pays them all as one payment.
    */
@@ -87,9 +95,12 @@ export interface SkattekontoPaymentWarning {
   /** For date_moved: the day asked for and the banking day it became. */
   from?: string
   to?: string
-  /** For possible_duplicate: the executed order and when the bank paid it. */
+  /** For possible_duplicate: the order, and when the bank paid it (null until it is executed). */
   payment_order_id?: string
   executed_at?: string | null
+  /** For possible_duplicate: where the order stands, and the day it goes out. */
+  status?: PaymentOrderStatus
+  requested_execution_date?: string
   /** For not_filed and possible_duplicate on a payment of several declarations: the declaration meant. */
   source?: 'vat_declaration' | 'agi'
   period?: string
@@ -136,27 +147,53 @@ export interface SkattekontoBalance {
   fetched_at: string | null
 }
 
+/** A bank payment to the skattekonto that may already pay a declaration (possible_duplicate). */
+interface SkattekontoPaymentLike {
+  id: string
+  status: PaymentOrderStatus
+  amount: number | string
+  requested_execution_date: string
+  executed_at: string | null
+}
+
 /**
- * A bank payment to the skattekonto the bank executed since `since` for
- * exactly `amount`: it may already pay the declaration. Executed only: an
- * open one is the one payment at a time the checks above already hold to.
+ * A bank payment to the skattekonto made since `since` for exactly `amount`:
+ * it may already pay the declaration. Executed, or not gone out yet (from the
+ * draft to accepted by the bank): the database holds one open order per
+ * execution day, not one per company (create_skattekonto_payment_order), so
+ * an unsigned order left by a signing that never finished takes a new payment
+ * on its own day as an addition, and on another day stands beside it as a
+ * second payment. Of several, the one furthest along: executed, then at the
+ * bank, then one waiting for a person to approve or sign it.
  */
-async function executedPaymentLike(
+async function paymentLike(
   supabase: SupabaseClient,
   companyId: string,
   amount: number,
   since: string,
-): Promise<{ id: string; executed_at: string | null } | null> {
+): Promise<SkattekontoPaymentLike | null> {
   const { data, error } = await supabase
     .from('payment_orders')
-    .select('id, amount, executed_at')
+    .select('id, status, amount, requested_execution_date, executed_at')
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
-    .eq('status', 'executed')
+    .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
     .gte('created_at', since)
   if (error) throw error
-  const rows = (data ?? []) as Array<{ id: string; amount: number | string; executed_at: string | null }>
-  return rows.find((row) => roundOre(Number(row.amount)) === amount) ?? null
+  const furthest = (row: SkattekontoPaymentLike) => (row.status === 'executed' ? 0 : paymentOrderWaitsFor(row) ? 2 : 1)
+  const rows = ((data ?? []) as SkattekontoPaymentLike[]).filter((row) => roundOre(Number(row.amount)) === amount)
+  return rows.sort((a, b) => furthest(a) - furthest(b))[0] ?? null
+}
+
+/** The possible_duplicate warning for a payment of the same amount. */
+function duplicateOf(paid: SkattekontoPaymentLike): SkattekontoPaymentWarning {
+  return {
+    code: 'possible_duplicate',
+    payment_order_id: paid.id,
+    executed_at: paid.executed_at,
+    status: paid.status,
+    requested_execution_date: paid.requested_execution_date,
+  }
 }
 
 const RPC_CODES: Record<string, string> = {
@@ -356,18 +393,18 @@ export async function prepareSkattekontoPaymentOrder(
     for (const part of declarations) if (!part.filed) warnings.push({ code: 'not_filed', ...which(part) })
     const since = earliestPaidFrom(declarations)
     const seen = new Set<string>()
-    const paid = since ? await executedPaymentLike(supabase, companyId, amount, since) : null
+    const paid = since ? await paymentLike(supabase, companyId, amount, since) : null
     if (paid) {
       seen.add(paid.id)
-      warnings.push({ code: 'possible_duplicate', payment_order_id: paid.id, executed_at: paid.executed_at })
+      warnings.push(duplicateOf(paid))
     }
     // A declaration of the payment already paid on its own.
     if (named) {
       for (const part of declarations) {
-        const alone = await executedPaymentLike(supabase, companyId, part.payable ?? part.declared, part.paid_from)
+        const alone = await paymentLike(supabase, companyId, part.payable ?? part.declared, part.paid_from)
         if (!alone || seen.has(alone.id)) continue
         seen.add(alone.id)
-        warnings.push({ code: 'possible_duplicate', payment_order_id: alone.id, executed_at: alone.executed_at, ...which(part) })
+        warnings.push({ ...duplicateOf(alone), ...which(part) })
       }
     }
     // Only a declaration that asks for a payment is one to pay together with the others.

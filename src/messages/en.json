@@ -15550,7 +15550,9 @@
     "excluded_period_not_ended": "{name}: the period has not ended, so it is not included.",
     "pay_only_this": "Pay only this declaration",
     "not_filed_part": "{name} is not marked as filed.",
-    "possible_duplicate_part": "A bank payment to Skatteverket of the same amount as {name} went out on {date}. Check that it is not already paid."
+    "possible_duplicate_part": "A bank payment to Skatteverket of the same amount as {name} went out on {date}. Check that it is not already paid.",
+    "possible_duplicate_open": "{state, select, prepared {A bank payment to Skatteverket of the same amount is already prepared for {date} but not signed. Sign or cancel it instead of paying again.} other {A bank payment to Skatteverket of the same amount has already gone to the bank for {date}. Check that the declaration is not already paid.}}",
+    "possible_duplicate_open_part": "{state, select, prepared {A bank payment to Skatteverket of the same amount as {name} is already prepared for {date} but not signed. Sign or cancel it instead of paying again.} other {A bank payment to Skatteverket of the same amount as {name} has already gone to the bank for {date}. Check that it is not already paid.}}"
   },
   "expense_claims": {
     "title": "Expense claims",

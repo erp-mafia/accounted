@@ -46,19 +46,28 @@ const ACCOUNT = {
 const provider = { id: 'open_payments', isAvailableFor: () => true } as unknown as PaymentInitiationProvider
 
 type Chain = Array<{ method: string; args: unknown[] }>
-type Executed = { id: string; amount: number; executed_at: string; created_at: string }
+type Earlier = { id: string; status: string; amount: number; requested_execution_date?: string; executed_at: string | null; created_at: string }
 
-/** payment_orders by what the chain asks: the open order of the day, or executed payments since a day. */
-function paymentOrders(open: Array<{ id: string; status: string; amount?: number }>, executed: Executed[] = []) {
+/**
+ * payment_orders by what the chain asks: the open order of the day, or the
+ * earlier payments made since a day, kept by the read's own status and
+ * created_at filters as the database would.
+ */
+function paymentOrders(open: Array<{ id: string; status: string; amount?: number }>, earlier: Earlier[] = []) {
   return (calls: Chain) => {
     if (calls.some((c) => c.method === 'update')) throw new Error('no payment order is updated by the service')
     const select = calls.find((c) => c.method === 'select')?.args[0]
     if (select === 'id, status, amount, batch_id') return { data: open }
-    if (select === 'id, amount, executed_at') {
-      const since = String(calls.find((c) => c.method === 'gte')?.args[1] ?? '')
-      return { data: executed.filter((row) => row.created_at >= since) }
-    }
-    return { data: [] }
+    if (!calls.some((c) => c.method === 'gte' && c.args[0] === 'created_at')) return { data: [] }
+    const kept = (row: Earlier) =>
+      calls.every(({ method, args }) => {
+        const [column, value] = args as [keyof Earlier, unknown]
+        if (column === 'status' && method === 'eq') return row.status === value
+        if (column === 'status' && method === 'in') return (value as string[]).includes(row.status)
+        if (column === 'created_at' && method === 'gte') return row.created_at >= String(value)
+        return true
+      })
+    return { data: earlier.filter(kept) }
   }
 }
 
@@ -202,7 +211,10 @@ describe('prepareSkattekontoPaymentOrder with source due_date', () => {
 
   it('names the declaration in a not_filed or possible_duplicate warning when the payment pays several', async () => {
     db.setTable('agi_declarations', agiByMonth({ 10: { ...AGI_ROW, status: 'generated' } }))
-    db.setTable('payment_orders', paymentOrders([], [{ id: 'paid-agi', amount: 30568, executed_at: '2026-10-25T09:00:00Z', created_at: '2026-10-24' }]))
+    db.setTable(
+      'payment_orders',
+      paymentOrders([], [{ id: 'paid-agi', status: 'executed', amount: 30568, executed_at: '2026-10-25T09:00:00Z', created_at: '2026-10-24' }]),
+    )
 
     const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: DAY, today: TODAY })
 
@@ -212,6 +224,26 @@ describe('prepareSkattekontoPaymentOrder with source due_date', () => {
         warnings: [
           { code: 'not_filed', source: 'agi', period: '2026-10' },
           { code: 'possible_duplicate', payment_order_id: 'paid-agi', source: 'agi', period: '2026-10' },
+        ],
+      },
+    })
+  })
+
+  it('names the declaration whose own payment waits unsigned for another day', async () => {
+    // The AGI was prepared on its own for the due date and never signed; the day's payment would pay it again.
+    db.setTable(
+      'payment_orders',
+      paymentOrders([], [{ id: 'agi-alone', status: 'approved', amount: 30568, requested_execution_date: DUE, executed_at: null, created_at: '2026-10-15' }]),
+    )
+
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: DAY, today: TODAY, dryRun: true })
+
+    expect(result).toMatchObject({
+      ok: true,
+      preview: {
+        amount: 107972,
+        warnings: [
+          { code: 'possible_duplicate', payment_order_id: 'agi-alone', status: 'approved', requested_execution_date: DUE, executed_at: null, source: 'agi', period: '2026-10' },
         ],
       },
     })

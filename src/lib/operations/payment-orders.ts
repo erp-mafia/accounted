@@ -557,14 +557,20 @@ const SkattekontoPrepared = z.object({
         .describe(
           'late: the day is on or after the due date (Skatteverket charges kostnadsränta); date_moved: the day asked for was no banking ' +
             'day; not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the ' +
-            'same amount was executed since the period; same_due_date_parts: other declarations (parts) are due the same day (due), ' +
-            'total for all: pay them as one with suggested_source.',
+            'same amount was made since the period, executed or not gone out yet (status, requested_execution_date); ' +
+            'same_due_date_parts: other declarations (parts) are due the same day (due), total for all: pay them as one with ' +
+            'suggested_source.',
         ),
       due: z.string().optional(),
       from: z.string().optional(),
       to: z.string().optional(),
       payment_order_id: z.string().optional(),
       executed_at: z.string().nullable().optional(),
+      status: z
+        .string()
+        .optional()
+        .describe('possible_duplicate: where that payment stands: executed, draft or approved (waits for a person to approve or sign it), or at the bank.'),
+      requested_execution_date: z.string().optional().describe('possible_duplicate: the day that payment goes out (YYYY-MM-DD).'),
       source: z.enum(['vat_declaration', 'agi']).optional().describe('With several declarations in the payment: the one the warning is about.'),
       period: z.string().optional(),
       parts: z.array(DueDatePart).optional(),
@@ -673,7 +679,7 @@ export const paymentOrdersPrepare = defineOperation({
       'One open payment to Skatteverket per execution_date: an unsigned one takes the amount as an addition (skattekonto.merged_into); a signed one refuses SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT, pick another day. VAT and AGI due the same day: source due_date. Paying one alone warns same_due_date_parts.',
       'source due_date never nets: a declaration asking for nothing (a refund in ruta 49, already paid) is left out and listed in skattekonto.combined.excluded.',
       'SKATTEKONTO_PAYMENT_NOTHING_DUE: the declaration asks for no payment (details.reason refund, zero, already_paid, period_not_ended; for due_date also no_declaration, nothing_payable) or nothing is due on the skattekonto; skattekonto.amount pays in anyway.',
-      'skattekonto.warnings not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the same amount was executed since the period. Tell the person before they sign.',
+      'skattekonto.warnings not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the same amount was made since the period: executed, or not gone out yet (status, requested_execution_date). Tell the person before they sign: one that is draft or approved is signed or cancelled on the Betalningar page instead of paying again, and an unsigned one on the same day takes the new amount as an addition.',
     ],
     example: {
       request: { supplier_invoice_ids: [EXAMPLE_INVOICE_ID], cash_account_id: EXAMPLE_ACCOUNT_ID },
