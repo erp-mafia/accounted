@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { ARTICLE_BROWSER_MAX_FILE_BYTES } from '@/lib/import/articles/browser-parse'
 import { isHostedDeployment } from '@/lib/documents/upload-size'
 import { legacyNotices, type ImportNotice } from '@/lib/import/notices'
@@ -196,6 +197,9 @@ export default function RegisterImportFlow({
         // A platform error (413, 504) answers in plain text, not JSON.
         const data = await res.json().catch(() => null)
         if (res.ok && data?.data) return { ok: true, result: data.data as RegisterResult }
+        // A batch the session's company switch stopped part-way: the tab
+        // guard checks which company is active and raises its dialog.
+        noteActiveCompanyChanged(data?.error?.code)
         if (res.status >= 500 && attempt === 0) continue
         return {
           ok: false,
