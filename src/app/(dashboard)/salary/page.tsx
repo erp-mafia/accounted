@@ -11,7 +11,7 @@ import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { StartCard } from '@/components/dashboard/StartCard'
-import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { BanknotesIcon, PlusIcon, UsersIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -189,10 +189,9 @@ export default function SalaryPage() {
   const header = (
     <div className="page-header page-header-wrap flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <h1 className="page-header-title">{tNav('v2_salary_runs')}</h1>
+      {/* One primary in the top bar; Anställda is the sidebar row beside
+          Lönekörningar (and in the phone's Mer sheet). */}
       <PageHeaderActions className="flex items-center gap-4">
-        <Link href="/salary/employees" className={QUIET_LINK_CLASS}>
-          {t('employees')}
-        </Link>
         {canWrite &&
           !firstTime &&
           (choices ? (

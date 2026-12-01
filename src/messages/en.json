@@ -13287,7 +13287,6 @@
   },
   "salary": {
     "title": "Payroll",
-    "employees": "Employees",
     "th_period": "Period",
     "th_gross": "Gross",
     "th_net": "Net",
