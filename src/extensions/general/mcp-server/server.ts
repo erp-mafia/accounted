@@ -22136,18 +22136,19 @@ export const tools: McpTool[] = [
       // kontaktperson), judged here exactly as generation judges it: missing
       // telefon used to surface only after someone approved the staged
       // generation (crm#1435). The commit path passes no user email either.
+      // The refusal carries the generator's details, so it names only what is
+      // missing (getStructuredError words it) and details.missing_fields
+      // reaches the agent.
       const { findAgiCompanyDataGap } = await import('@/lib/salary/agi/generate-declaration')
       const gap = await findAgiCompanyDataGap(supabase, companyId, userId, null)
       if (gap) {
-        throw userFacing(
-          Object.assign(new Error(gap.message), {
-            remediation: {
-              description:
-                'Fill in what the message names (telefon and e-post with tax_contact_phone / tax_contact_email or phone / email), then stage gnubok_generate_agi again.',
-              tool: 'gnubok_update_company_settings',
-            },
+        throw Object.assign(
+          codedRefusal('AGI_INCOMPLETE_DATA', gap.message, {
+            description:
+              'details.missing_fields names what is missing. kontaktperson (namn), telefon and e-post are tax_contact_name, tax_contact_phone and tax_contact_email; set them, then stage gnubok_generate_agi again. organisationsnummer is set under Settings in the web app.',
+            tool: 'gnubok_update_company_settings',
           }),
-          'AGI_INCOMPLETE_DATA',
+          { details: gap.toRefusalDetails() },
         )
       }
 

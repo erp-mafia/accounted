@@ -13621,7 +13621,12 @@
     "success_card_signed_by_at_estimated": "Signerad av {name}, ca {date} (kvittensen saknar exakt signeringstid)",
     "success_card_signed_at_estimated": "Signerad ca {date} (kvittensen saknar exakt signeringstid)",
     "toast_signed_title": "AGI inlämnad",
-    "toast_signed_description": "Arbetsgivardeklarationen för {period} är signerad och inlämnad till Skatteverket."
+    "toast_signed_description": "Arbetsgivardeklarationen för {period} är signerad och inlämnad till Skatteverket.",
+    "fix_org_number_label": "Organisationsnummer",
+    "fix_contact_name_label": "Kontaktperson",
+    "fix_contact_phone_label": "Telefon",
+    "fix_contact_email_label": "E-post",
+    "fix_save_retry": "Spara och försök igen"
   },
   "salary_calendar": {
     "type_sick": "Sjukfrånvaro",

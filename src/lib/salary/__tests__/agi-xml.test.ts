@@ -632,7 +632,7 @@ describe('generateAGIXml: fail-fast on missing data', () => {
   it('throws AGIIncompleteDataError when org number is missing', () => {
     const bad = { ...company, orgNumber: '' }
     expect(() => generateAGIXml(bad, employees, totals)).toThrow(AGIIncompleteDataError)
-    expect(() => generateAGIXml(bad, employees, totals)).toThrow(/organisationsnummer/)
+    expect(() => generateAGIXml(bad, employees, totals)).toThrow(/organisationsnummer/i)
   })
 
   it('throws when org number has too few digits', () => {
@@ -642,12 +642,12 @@ describe('generateAGIXml: fail-fast on missing data', () => {
 
   it('throws when contact phone is missing', () => {
     const bad = { ...company, contactPhone: '' }
-    expect(() => generateAGIXml(bad, employees, totals)).toThrow(/telefon/)
+    expect(() => generateAGIXml(bad, employees, totals)).toThrow(/telefon/i)
   })
 
   it('throws when contact email is missing', () => {
     const bad = { ...company, contactEmail: '' }
-    expect(() => generateAGIXml(bad, employees, totals)).toThrow(/e-post/)
+    expect(() => generateAGIXml(bad, employees, totals)).toThrow(/e-post/i)
   })
 
   it('lists all missing fields on the error', () => {
@@ -669,15 +669,27 @@ describe('findMissingCompanyData: the check generation and staging share (crm#14
     expect(findMissingCompanyData(company)).toBeNull()
   })
 
-  it('names each missing field and the settings label it is filled in under', () => {
+  it('names only the missing fields and the settings page each is filled in under', () => {
     const gap = findMissingCompanyData({ ...company, orgNumber: '', contactPhone: ' ' })
     expect(gap).toBeInstanceOf(AGIIncompleteDataError)
     expect(gap?.missingFields).toEqual(['organisationsnummer', 'telefon'])
     expect(gap?.message).toBe(
-      'AGI kan inte genereras, följande uppgifter saknas: organisationsnummer, telefon. ' +
-        'Fyll i organisationsnummer under Inställningar → Företagsuppgifter; telefon under Inställningar → Moms och skatt → ' +
-        'Kontaktperson för skatteärenden (eller Telefon under Inställningar → Företagsuppgifter).',
+      'Organisationsnummer saknas. Telefonnummer till kontaktpersonen saknas. ' +
+        'Organisationsnumret fylls i under Inställningar → Företagsuppgifter. ' +
+        'Kontaktpersonen fylls i under Inställningar → Moms och skatt → Kontaktperson för skatteärenden.',
     )
+    // The reason tells the doors to word it field by field.
+    expect(gap?.toRefusalDetails()).toEqual({
+      missing_fields: ['organisationsnummer', 'telefon'],
+      message: gap?.message,
+      reason: 'company_data_missing',
+    })
+  })
+
+  it('refuses a number that does not fit the legal form without the missing-data reason', () => {
+    const gap = findMissingCompanyData({ ...company, orgNumber: '420694-2069' })
+    expect(gap).toBeInstanceOf(AGIIncompleteDataError)
+    expect(gap?.toRefusalDetails().reason).toBeUndefined()
   })
 })
 

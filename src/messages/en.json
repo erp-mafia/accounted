@@ -13621,7 +13621,12 @@
     "success_card_signed_by_at_estimated": "Signed by {name}, approx. {date} (the kvittens carries no exact signing time)",
     "success_card_signed_at_estimated": "Signed approx. {date} (the kvittens carries no exact signing time)",
     "toast_signed_title": "AGI filed",
-    "toast_signed_description": "The employer declaration for {period} has been signed and filed with Skatteverket."
+    "toast_signed_description": "The employer declaration for {period} has been signed and filed with Skatteverket.",
+    "fix_org_number_label": "Organisation number",
+    "fix_contact_name_label": "Contact person",
+    "fix_contact_phone_label": "Phone",
+    "fix_contact_email_label": "Email",
+    "fix_save_retry": "Save and try again"
   },
   "salary_calendar": {
     "type_sick": "Sick leave",
