@@ -16046,7 +16046,10 @@
     "unsigned": "Ej signerad"
   },
   "general_ledger": {
-    "paged_hint": "{count, number} rader i perioden. Öppna ett konto för att se dess rader.",
+    "ledger_summary": "{accounts, plural, one {# konto} other {# konton}} · {lines, plural, one {# rad} other {# rader}}",
+    "account_from": "Från konto",
+    "account_to": "Till konto",
+    "apply_account_range": "Filtrera",
     "no_accounts_in_range": "Inga konton i intervallet {range}.",
     "clear_account_range": "Rensa intervallet",
     "show_lines": "Visa {count, plural, one {# rad} other {# rader}}",

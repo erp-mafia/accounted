@@ -16046,7 +16046,10 @@
     "unsigned": "Not signed off"
   },
   "general_ledger": {
-    "paged_hint": "{count, number} lines in the period. Open an account to see its lines.",
+    "ledger_summary": "{accounts, plural, one {# account} other {# accounts}} · {lines, plural, one {# line} other {# lines}}",
+    "account_from": "From account",
+    "account_to": "To account",
+    "apply_account_range": "Filter",
     "no_accounts_in_range": "No accounts in the range {range}.",
     "clear_account_range": "Clear the range",
     "show_lines": "Show {count, plural, one {# line} other {# lines}}",
