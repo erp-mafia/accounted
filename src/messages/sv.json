@@ -10004,6 +10004,7 @@
     "deactivate_confirm_action": "Inaktivera",
     "col_usage": "Verifikat",
     "own_badge": "Egen",
+    "export_button": "Exportera",
     "prune_button": "Ta bort konton",
     "prune_title": "Ta bort konton",
     "prune_description": "Ta bort konton som aldrig använts i bokföringen. Konton med bokförda verifikationer kan inte tas bort — de kan bara inaktiveras.",

@@ -27,6 +27,7 @@ import {
   type TrialBalanceLike,
 } from './archive-csv'
 import { buildArchiveReadme, buildDriveFolderReadme } from './archive-readme'
+import { kontoplanCsv, type KontoplanExportAccount } from './kontoplan-export'
 import {
   ANNUAL_REPORT_RULES,
   ARCHIVE_RULES,
@@ -292,7 +293,8 @@ async function buildFullArchive(
   )
 
   const systemDoc = await buildSystemDoc(supabase, companyId, periods, options.scope)
-  revision.file('systemdokumentation.json', JSON.stringify(systemDoc, null, 2))
+  revision.file('systemdokumentation.json', JSON.stringify(systemDoc.doc, null, 2))
+  await writeKontoplanCsv(revision, systemDoc.accounts)
   // The snapshot per räkenskapsår (BFNAR 2013:2 kap. 9): the report as it
   // stood when the archive was made, since members, keys and integrations
   // change later and the live report would then differ from the archive.
@@ -356,7 +358,8 @@ async function buildBaseDataArchive(
   const revision = zip.folder('revision')
   revision.file('behandlingshistorik.json', await fetchAllAuditJson(supabase, companyId))
   const systemDoc = await buildSystemDoc(supabase, companyId, periods, 'all')
-  revision.file('systemdokumentation.json', JSON.stringify(systemDoc, null, 2))
+  revision.file('systemdokumentation.json', JSON.stringify(systemDoc.doc, null, 2))
+  await writeKontoplanCsv(revision, systemDoc.accounts)
 
   zip.file(
     'LÄSMIG.txt',
@@ -1567,7 +1570,7 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
 export const ARCHIVE_COVERED_ELSEWHERE_TABLES: Record<string, string> = {
   journal_entries: 'sie/<period>.se + rapporter/<period>/grundbok.json',
   fiscal_periods: 'revision/systemdokumentation.json + SIE #RAR',
-  chart_of_accounts: 'revision/systemdokumentation.json (kontoplan)',
+  chart_of_accounts: 'revision/systemdokumentation.json (kontoplan) + revision/kontoplan.csv',
   voucher_sequences: 'revision/systemdokumentation.json (verifikationsserier)',
   audit_log: 'revision/behandlingshistorik.json',
   document_attachments: 'dokument/ + dokument/manifest.json',
@@ -2071,12 +2074,25 @@ async function forEachAuditPage(
   }
 }
 
+/**
+ * revision/kontoplan.csv: the kontoplan with each account's moms setting and
+ * the ruta it reports to, the file Kontoplan > Exportera gives. Never fails
+ * the archive: systemdokumentation.json carries the same accounts.
+ */
+async function writeKontoplanCsv(revision: ArchiveFolder, accounts: KontoplanExportAccount[]): Promise<void> {
+  try {
+    revision.file('kontoplan.csv', await kontoplanCsv(accounts))
+  } catch {
+    // Skip the CSV; the JSON stays canonical.
+  }
+}
+
 async function buildSystemDoc(
   supabase: SupabaseClient,
   companyId: string,
   periods: FiscalPeriodRow[],
   scope: ArchiveScope
-): Promise<Record<string, unknown>> {
+): Promise<{ doc: Record<string, unknown>; accounts: KontoplanExportAccount[] }> {
   let voucherSeriesQuery = supabase
     .from('voucher_sequences')
     .select('voucher_series, last_number, fiscal_period_id')
@@ -2086,17 +2102,19 @@ async function buildSystemDoc(
     voucherSeriesQuery = voucherSeriesQuery.eq('fiscal_period_id', periods[0].id)
   }
 
+  // The moms columns are each account's momskod, standard moms and momsruta
+  // override: what the momsdeklaration reads besides the account number.
   const [accounts, voucherSeriesResult] = await Promise.all([
-    fetchAllRows(({ from, to }) => supabase
+    fetchAllRows<KontoplanExportAccount>(({ from, to }) => supabase
       .from('chart_of_accounts')
-      .select('account_number, account_name, account_class, account_type, sru_code, description, is_active')
+      .select('account_number, account_name, account_class, account_type, sru_code, description, is_active, default_vat_rate, default_vat_treatment, vat_box')
       .eq('company_id', companyId)
       .order('account_number').range(from, to)),
     voucherSeriesQuery,
   ])
 
   const branding = getBranding()
-  return {
+  const doc = {
     system: {
       name: branding.appName.toLowerCase(),
       description: 'Bokforingssystem for enskild firma och aktiebolag',
@@ -2144,6 +2162,7 @@ async function buildSystemDoc(
       end: p.period_end,
     })),
   }
+  return { doc, accounts }
 }
 
 function periodLabel(period: FiscalPeriodRow): string {

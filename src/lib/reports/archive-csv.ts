@@ -15,6 +15,7 @@ import type {
   BalanceSheetReport,
 } from '@/types'
 import type { GeneralLedgerReport } from './general-ledger'
+import type { KontoplanExportRow } from './kontoplan-export'
 
 export interface TrialBalanceLike {
   rows: TrialBalanceRow[]
@@ -156,4 +157,37 @@ export function generalLedgerToCsv(report: GeneralLedgerReport): string {
     ])
   }
   return csv(rows)
+}
+
+/** "Standard moms" as the account dialog names it: "Ingen moms" for 0, else "25 %". */
+function standardVatLabel(rate: number | null): string {
+  if (rate === null) return ''
+  return rate === 0 ? 'Ingen moms' : `${Math.round(rate * 100)} %`
+}
+
+/**
+ * The kontoplan with each account's moms setting (lib/reports/kontoplan-export.ts).
+ * An account name is the one free text in it and may come from another
+ * system's file, so a name that Excel would read as a formula is written
+ * with a leading apostrophe, which Excel shows as text.
+ */
+export function kontoplanToCsv(
+  rows: readonly KontoplanExportRow[],
+  vatTreatmentName: (treatment: string) => string,
+): string {
+  const out: (string | number | null)[][] = [
+    ['Konto', 'Benämning', 'Status', 'Momskod', 'Standard moms', 'Momsruta', 'SRU-kod'],
+  ]
+  for (const row of rows) {
+    out.push([
+      row.account_number,
+      /^[=+\-@\t\r]/.test(row.account_name) ? `'${row.account_name}` : row.account_name,
+      row.is_active ? 'Aktiv' : 'Inaktiv',
+      row.vat_treatment ? vatTreatmentName(row.vat_treatment) : '',
+      standardVatLabel(row.vat_rate),
+      row.vat_ruta,
+      row.sru_code,
+    ])
+  }
+  return csv(out)
 }

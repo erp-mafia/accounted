@@ -76,7 +76,9 @@ vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: vi.fn().mockResolvedValu
 vi.mock('@/lib/reconciliation/attachments-store', () => ({
   listAttachmentRowsInRange: vi.fn().mockResolvedValue([]),
 }))
-vi.mock('../vat-declaration', () => ({
+// The real ruta projection stays: revision/kontoplan.csv reads it.
+vi.mock('../vat-declaration', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../vat-declaration')>()),
   calculateVatDeclaration: vi.fn().mockResolvedValue({
     period: { type: 'yearly', year: 2024, period: 1, start: '2024-01-01', end: '2024-12-31' },
     rutor: {
@@ -286,6 +288,34 @@ describe('generateFullArchive', () => {
       await expect(generateFullArchive(supabase as any, 'company-1', {
         scope: 'period', period_id: PERIOD_2024.id, include_documents: false,
       })).rejects.toThrow('statement timeout')
+    })
+
+    it('archives the kontoplan with each account’s moms setting and ruta as revision/kontoplan.csv', async () => {
+      enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }])
+      const chart = createQueuedMockSupabase()
+      chart.enqueueMany([{ data: [
+        { account_number: '1930', account_name: 'Företagskonto', account_class: 1, account_type: 'asset', sru_code: '7281', description: null, is_active: true, default_vat_rate: null, default_vat_treatment: null, vat_box: null },
+        { account_number: '4519', account_name: 'Inköp varor EU', account_class: 4, account_type: 'expense', sru_code: null, description: null, is_active: false, default_vat_rate: 0.25, default_vat_treatment: 'reverse_charge_eu_goods', vat_box: null },
+      ] }])
+      const from = supabase.from.getMockImplementation()!
+      supabase.from.mockImplementation((table: string) => table === 'chart_of_accounts' ? chart.supabase.from(table) : from(table))
+
+      const buffer = await generateFullArchive(supabase as any, 'company-1', {
+        scope: 'period', period_id: PERIOD_2024.id, include_documents: false,
+      })
+      const zip = await JSZip.loadAsync(buffer)
+      const csv = await zip.file('revision/kontoplan.csv')!.async('text')
+      expect(csv.replace(/^﻿/, '').split('\r\n')).toEqual([
+        'Konto;Benämning;Status;Momskod;Standard moms;Momsruta;SRU-kod',
+        '1930;Företagskonto;Aktiv;;;;7281',
+        '4519;Inköp varor EU;Inaktiv;EU-varor (ruta 35/20);25 %;20;',
+        '',
+      ])
+      // The JSON kontoplan carries the same moms columns, read once.
+      const documentation = JSON.parse(await zip.file('revision/systemdokumentation.json')!.async('text'))
+      expect(documentation.kontoplan.accounts[1]).toMatchObject({ default_vat_treatment: 'reverse_charge_eu_goods', default_vat_rate: 0.25, vat_box: null })
+      expect(chart.findCalls('chart_of_accounts', 'select')).toHaveLength(1)
+      expect(chart.findCall('chart_of_accounts', 'select')?.[0]).toContain('default_vat_treatment')
     })
 
     it('generates a ZIP with expected file structure', async () => {

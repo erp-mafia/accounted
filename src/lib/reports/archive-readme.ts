@@ -111,7 +111,9 @@ export function buildArchiveReadme(params: ArchiveReadmeParams): string {
       '                     enhet framgår direkt i filen.',
       'revision/            behandlingshistorik.json (alla ändringar, BFL 5 kap',
       '                     11 §) och systemdokumentation.json (kontoplan,',
-      '                     verifikationsserier, arkiveringsprinciper).'
+      '                     verifikationsserier, arkiveringsprinciper).',
+      '                     kontoplan.csv: kontoplanen för Excel med varje',
+      '                     kontos momskod, momsruta och SRU-kod.'
     )
   } else {
     lines.push(
@@ -123,7 +125,9 @@ export function buildArchiveReadme(params: ArchiveReadmeParams): string {
       '                     dokument/manifest.json listar alla filer med SHA-256.',
       'revision/            behandlingshistorik.json (ändringar under året samt',
       '                     ändringar som rör årets verifikat även när de',
-      '                     bokförts efter årets slut) och systemdokumentation.json.'
+      '                     bokförts efter årets slut) och systemdokumentation.json.',
+      '                     kontoplan.csv: kontoplanen för Excel med varje',
+      '                     kontos momskod, momsruta och SRU-kod.'
     )
   }
 
