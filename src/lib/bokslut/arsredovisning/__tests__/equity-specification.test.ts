@@ -568,6 +568,83 @@ describe('presentation in whole kronor', () => {
     expect(down.warnings).toEqual([])
     expect(equitySpecificationIssues(down, oneDown)).toEqual([])
   })
+  it('gives a movement with öre the krona only when it then prints within a krona of its booked amount', () => {
+    // The reported year with a tillskott received. Of 10 000,70 (printed
+    // 10 001) the post closes on 19 660,14, printed 19 660: the krona runs
+    // down, and 10 000 is 0,70 from the booked amount, so the tillskott
+    // takes it.
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 61_207.44), tb('2099', 0, 98_452)],
+      [entry([['8999', 98_452, 0], ['2099', 0, 98_452]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const withTillskott = (tillskott: number) =>
+      year(
+        [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 9_659.44), tb('2093', 0, tillskott), tb('2099', 98_452, 173_518.07)],
+        [
+          entry([['2099', 98_452, 0], ['2091', 0, 98_452]]),
+          entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+          entry([['1930', tillskott, 0], ['2093', 0, tillskott]]),
+          entry([['8999', 173_518.07, 0], ['2099', 0, 173_518.07]], { source_type: 'year_end' }),
+        ],
+      )
+    const sheet = (closing: number) =>
+      balanceSheet(
+        { Aktiekapital: 25_000, BalanseratResultat: closing, AretsResultatEgetKapital: 173_518 },
+        { Aktiekapital: 25_000, BalanseratResultat: 61_208, AretsResultatEgetKapital: 98_452 },
+      )
+    const within = buildEquitySpecification({ posts: POSTS, current: withTillskott(10_000.7), previous, balanceSheet: sheet(19_660) })
+    expect(within.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: 98_452,
+      utdelning: -150_000,
+      aktieagartillskott: 10_000,
+    })
+    expect(within.warnings).toEqual([])
+    expect(equitySpecificationIssues(within, sheet(19_660))).toEqual([])
+    // Of 10 000,30 (printed 10 000) the post closes on 19 659,74, printed
+    // 19 659 by the balance sheet's own rounding: 9 999 would be 1,30 below
+    // the booked amount, so the krona is a row of its own.
+    const beyond = buildEquitySpecification({ posts: POSTS, current: withTillskott(10_000.3), previous, balanceSheet: sheet(19_659) })
+    expect(beyond.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: 98_452,
+      utdelning: -150_000,
+      aktieagartillskott: 10_000,
+      ovrigt: -1,
+    })
+    expect(beyond.warnings).toEqual([])
+    expect(equitySpecificationIssues(beyond, sheet(19_659))).toEqual([])
+  })
+  it('never gives a movement with öre two kronor of rounding', () => {
+    // Two kronor of rounding on both columns, as above, with a tillskott of
+    // 10 000,30 received: it may take one krona at most, so the 2 kr stay a
+    // row of their own.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 112_756.25), tb('2093', 0, 10_000.3), tb('2099', -98_451.5, 0)],
+      [
+        entry([['2091', 98_451.5, 0], ['2099', 0, 98_451.5]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['1930', 10_000.3, 0], ['2093', 0, 10_000.3]]),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 361_207.75), tb('2099', 0, -98_451.5)],
+      [entry([['2099', 98_451.5, 0], ['8999', 0, 98_451.5]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 122_757, AretsResultatEgetKapital: 0 },
+      { Aktiekapital: 25_000, BalanseratResultat: 361_207, AretsResultatEgetKapital: -98_452 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    expect(spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: -98_452,
+      utdelning: -150_000,
+      aktieagartillskott: 10_000,
+      ovrigt: 2,
+    })
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
 })
 
 describe('k2EquityTableInput', () => {

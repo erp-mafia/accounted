@@ -598,7 +598,8 @@ const kr = roundWhole
  * round. When that one was booked in whole kronor (a dividend or
  * disposition the stämma decided), it prints its booked amount and the
  * krona goes to the largest other movement with öre that is not a transfer
- * between posts, else to an 'ovrigt' row. A real gap (the books do not open
+ * between posts and still prints within a krona of its booked amount, else
+ * to an 'ovrigt' row. A real gap (the books do not open
  * on last year's close) is an 'ovrigt' row and a warning.
  */
 function presentEquitySpecificationYear(
@@ -654,8 +655,9 @@ function presentEquitySpecificationYear(
       // balance sheet never changes an exact whole-krona post (k2-mapper.ts,
       // smoothBrResidual): the krona then goes to the largest other movement
       // with öre that is not a transfer, whose two posts would otherwise
-      // differ, else to its own 'ovrigt' row. One that rounded to nothing
-      // takes at most one krona, in its own direction.
+      // differ and that still prints within a krona of its booked amount
+      // after taking it (so one krona at most, in the direction it was
+      // rounded away from), else to its own 'ovrigt' row.
       const hasOre = (kind: EquityMovementKind) => {
         const booked = exactMovements[kind] ?? 0
         return Math.abs(booked - kr(booked)) > 0.000001
@@ -676,8 +678,7 @@ function presentEquitySpecificationYear(
             (kind) =>
               hasOre(kind) &&
               !INTERNAL_KINDS.has(kind) &&
-              (movements[kind] !== undefined ||
-                (Math.abs(residual) <= 1 && Math.sign(exactMovements[kind] ?? 0) === Math.sign(residual))),
+              Math.abs((exactMovements[kind] ?? 0) - ((movements[kind] ?? 0) + residual)) < 1,
           )
           if (candidates.length > 0) taker = largestOf(candidates)
         }
