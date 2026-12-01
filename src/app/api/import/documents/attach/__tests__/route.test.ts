@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { parseJsonResponse } from '@/tests/helpers'
+import { dbError } from '@/lib/errors/db-error'
 
 const PERIOD_OPEN = '44444444-4444-4444-8444-444444444444'
 const PERIOD_OTHER = '55555555-5555-4555-8555-555555555555'
@@ -204,6 +205,20 @@ describe('POST /api/import/documents/attach', () => {
 
     expect(res.status).toBe(401)
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  // The active company switched in another tab after the door let the
+  // request in: the document insert is refused by its policy (42501).
+  it('answers ACTIVE_COMPANY_CHANGED when the database refuses the session the write', async () => {
+    uploadDocumentMock.mockRejectedValueOnce(
+      dbError({ code: '42501', message: 'new row violates row-level security policy for table "document_attachments"' }),
+    )
+
+    const res = await POST(makeRequest({}), emptyParams)
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
   })
 
   it('returns 400 when no file was sent', async () => {

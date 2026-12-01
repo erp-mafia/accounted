@@ -20,6 +20,7 @@ import { ImportWizardRail } from '@/components/import/ImportWizardRail'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { cn, formatDate } from '@/lib/utils'
 import { DocumentArrowUpIcon, FolderOpenIcon, SpinnerIcon } from '@/components/icons'
 import type { FiscalPeriod } from '@/types'
@@ -92,6 +93,8 @@ interface AttachOutcome {
   message?: string
   /** Refused on purpose: the file is already underlag on another verifikat, and the message names it. */
   elsewhere?: boolean
+  /** Not attached: the active company was switched in another tab, and the run stopped (attachInPlanOrder). */
+  companyChanged?: boolean
 }
 
 /** The attach route's refusal of a file whose bytes are already underlag on another verifikat. */
@@ -102,16 +105,60 @@ export function isHeldElsewhereRefusal(body: unknown): boolean {
 /**
  * The result counts. A file already underlag elsewhere is not a failure: it
  * stays where it is, by design, so it is counted apart and the run does not
- * read as broken.
+ * read as broken. Nor is a file a company switch left out: nothing was wrong
+ * with it, and a new run in the right company attaches it.
  */
-export function attachSummary(outcomes: readonly Pick<AttachOutcome, 'ok' | 'elsewhere'>[]): {
+export function attachSummary(outcomes: readonly Pick<AttachOutcome, 'ok' | 'elsewhere' | 'companyChanged'>[]): {
   linked: number
   elsewhere: number
+  companyChanged: number
   failed: number
 } {
   const linked = outcomes.filter((o) => o.ok).length
   const elsewhere = outcomes.filter((o) => !o.ok && o.elsewhere).length
-  return { linked, elsewhere, failed: outcomes.length - linked - elsewhere }
+  const companyChanged = outcomes.filter((o) => !o.ok && o.companyChanged).length
+  return { linked, elsewhere, companyChanged, failed: outcomes.length - linked - elsewhere - companyChanged }
+}
+
+/**
+ * The outcome of a file the attach route refused. A switch of the active
+ * company in another tab is not about the file: the route's door, or the tab
+ * guard before the request leaves the tab, answers ACTIVE_COMPANY_CHANGED, and
+ * the tab guard is asked to check which company is active.
+ */
+export function refusedAttachOutcome(fileName: string, status: number, body: unknown): AttachOutcome {
+  const code = (body as { error?: { code?: unknown } } | null)?.error?.code
+  if (code === ACTIVE_COMPANY_CHANGED) {
+    noteActiveCompanyChanged(code)
+    return { file_name: fileName, ok: false, companyChanged: true }
+  }
+  return {
+    file_name: fileName,
+    ok: false,
+    message: getErrorMessage(body, { statusCode: status }),
+    elsewhere: isHeldElsewhereRefusal(body),
+  }
+}
+
+/**
+ * Attach the rows a few at a time, the outcomes in plan order. A company
+ * switch in another tab refuses every file left the same way, so the first
+ * such outcome stops the run: the files already sent finish, the rest are not
+ * sent and read as left out by the switch. A new run in the right company
+ * attaches them, and attaches nothing twice (the route converges on one
+ * document per verifikat and content).
+ */
+export async function attachInPlanOrder<R extends { file_name: string }>(
+  rows: readonly R[],
+  attach: (row: R) => Promise<AttachOutcome>,
+): Promise<AttachOutcome[]> {
+  let companyChanged = false
+  return mapWithConcurrency(rows, ATTACH_CONCURRENCY, async (row) => {
+    if (companyChanged) return { file_name: row.file_name, ok: false, companyChanged: true }
+    const outcome = await attach(row)
+    if (outcome.companyChanged) companyChanged = true
+    return outcome
+  })
 }
 
 /** Statuses whose single resolved target is safe to pre-select. */
@@ -396,8 +443,8 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       // of serialized round trips (auth, company, plan, storage, insert), so
       // a few hundred files took ten-plus minutes in sequence (#2188). The
       // pool keeps the storage bucket and the browser bounded, the per-file
-      // counter still ticks, and mapWithConcurrency preserves plan order.
-      results = await mapWithConcurrency(selectedRows, ATTACH_CONCURRENCY, async (row) => {
+      // counter still ticks, and the outcomes keep plan order.
+      results = await attachInPlanOrder(selectedRows, async (row) => {
         const formData = new FormData()
         formData.append('journal_entry_id', row.targetId as string)
         // The year the plan was built against, echoed from the server. The
@@ -411,13 +458,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
           // and the route reads it from there (postDocumentForm).
           const res = await postDocumentForm('/api/import/documents/attach', formData, row.file)
           if (!res.ok) {
-            const data = await res.json().catch(() => null)
-            outcome = {
-              file_name: row.file_name,
-              ok: false,
-              message: getErrorMessage(data, { statusCode: res.status }),
-              elsewhere: isHeldElsewhereRefusal(data),
-            }
+            outcome = refusedAttachOutcome(row.file_name, res.status, await res.json().catch(() => null))
           } else {
             outcome = { file_name: row.file_name, ok: true }
           }
@@ -437,14 +478,15 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     setOutcomes(results)
     setStep('result')
 
-    const { linked, elsewhere, failed } = attachSummary(results)
+    const { linked, elsewhere, companyChanged, failed } = attachSummary(results)
     toast({
       title: t('underlag_done_title'),
       description: [
         t('underlag_done_body', { linked, failed }),
         ...(elsewhere > 0 ? [t('underlag_done_elsewhere', { count: elsewhere })] : []),
+        ...(companyChanged > 0 ? [t('underlag_done_company_changed', { count: companyChanged })] : []),
       ].join(' '),
-      variant: failed > 0 ? 'destructive' : 'default',
+      variant: failed > 0 || companyChanged > 0 ? 'destructive' : 'default',
     })
   }, [confirm, plan, planPeriod, selectedRows, t, toast])
 
@@ -678,8 +720,11 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                 {t('underlag_done_elsewhere', { count: summary.elsewhere })}
               </p>
             )}
+            {summary.companyChanged > 0 && (
+              <AttnLine>{t('underlag_done_company_changed', { count: summary.companyChanged })}</AttnLine>
+            )}
 
-            {outcomes.some((o) => !o.ok) ? (
+            {outcomes.some((o) => !o.ok && !o.companyChanged) ? (
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -690,7 +735,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                   </thead>
                   <tbody>
                     {outcomes
-                      .filter((o) => !o.ok)
+                      .filter((o) => !o.ok && !o.companyChanged)
                       .map((o, index) => (
                         <tr key={`${index}:${o.file_name}`}>
                           <td className={TD_CLASS}>{o.file_name}</td>
@@ -700,16 +745,17 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                   </tbody>
                 </table>
               </div>
-            ) : (
+            ) : summary.companyChanged === 0 ? (
               <EmptyState
                 title={t('underlag_all_ok_title')}
                 description={t('underlag_all_ok_body')}
               />
-            )}
+            ) : null}
 
             {/* The underlag are linked: this is where closing the imported
-                years belongs. Closing earlier would have refused the links. */}
-            <CloseImportedYearsOffer />
+                years belongs. Closing earlier would have refused the links,
+                so not while a company switch left files for a new run. */}
+            {summary.companyChanged === 0 && <CloseImportedYearsOffer />}
 
             <Button onClick={reset}>{t('underlag_new_import')}</Button>
           </CardContent>

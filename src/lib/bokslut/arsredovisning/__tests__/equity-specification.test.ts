@@ -351,6 +351,300 @@ describe('presentation in whole kronor', () => {
     expect(spec.warnings).toEqual([])
     expect(equitySpecificationIssues(spec, mapping)).toEqual([])
   })
+  it('never moves a krona of rounding onto a dividend or disposition booked in whole kronor', () => {
+    // Balanserat resultat closed last year on 61 207,44, and the balance
+    // sheet's comparison column shows 61 208: its own rounding put the
+    // side's krona there. This year adds last year's result of 98 452,00
+    // and pays the dividend the stämma decided, 150 000,00, to close on
+    // 9 659,44 (9 659). Printed, 61 208 + 98 452 - 150 000 is 9 660:
+    // the krona belongs to no booked amount, and the dividend stays the
+    // decided 150 000.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 9_659.44), tb('2099', 98_452, 173_518.07)],
+      [
+        entry([['2099', 98_452, 0], ['2091', 0, 98_452]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['8999', 173_518.07, 0], ['2099', 0, 173_518.07]], { source_type: 'year_end' }),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 61_207.44), tb('2099', 0, 98_452)],
+      [entry([['8999', 98_452, 0], ['2099', 0, 98_452]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 9_659, AretsResultatEgetKapital: 173_518 },
+      { Aktiekapital: 25_000, BalanseratResultat: 61_208, AretsResultatEgetKapital: 98_452 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    const post = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    // The opening stays last year's printed close (the same fact in the iXBRL).
+    expect(post).toMatchObject({ opening: 61_208, closing: 9_659 })
+    expect(post.movements).toEqual({ resultatdisposition: 98_452, utdelning: -150_000, ovrigt: -1 })
+    expect(spec.current.totals.movements.utdelning).toBe(-150_000)
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+  it('lets a movement that rounds to nothing take the krona in its own direction', () => {
+    // The same year with 0,30 of a tillskott paid back: that movement prints
+    // as 0 and had öre to round, so it takes the krona, not a new row.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 9_659.44), tb('2093', 0, -0.3), tb('2099', 98_452, 173_518.07)],
+      [
+        entry([['2099', 98_452, 0], ['2091', 0, 98_452]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['2093', 0.3, 0], ['1930', 0, 0.3]]),
+        entry([['8999', 173_518.07, 0], ['2099', 0, 173_518.07]], { source_type: 'year_end' }),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 61_207.44), tb('2099', 0, 98_452)],
+      [entry([['8999', 98_452, 0], ['2099', 0, 98_452]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 9_659, AretsResultatEgetKapital: 173_518 },
+      { Aktiekapital: 25_000, BalanseratResultat: 61_208, AretsResultatEgetKapital: 98_452 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    const post = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    expect(post).toMatchObject({ opening: 61_208, closing: 9_659 })
+    expect(post.movements).toEqual({ resultatdisposition: 98_452, utdelning: -150_000, aterbetalt_tillskott: -1 })
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+  it('keeps both sides of a disposition with öre equal when a whole-krona dividend is the largest movement', () => {
+    // Last year's result had öre, 98 452,37: the disposition prints 98 452 on
+    // both posts and the krona the öre add up to on balanserat resultat is
+    // its own row, not a 98 453 on one side only.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 9_659.81), tb('2099', 98_452.37, 173_518.07)],
+      [
+        entry([['2099', 98_452.37, 0], ['2091', 0, 98_452.37]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['8999', 173_518.07, 0], ['2099', 0, 173_518.07]], { source_type: 'year_end' }),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 61_207.44), tb('2099', 0, 98_452.37)],
+      [entry([['8999', 98_452.37, 0], ['2099', 0, 98_452.37]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 9_660, AretsResultatEgetKapital: 173_518 },
+      { Aktiekapital: 25_000, BalanseratResultat: 61_207, AretsResultatEgetKapital: 98_452 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    const retained = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    const result = spec.current.posts.find((p) => p.concept === 'AretsResultatEgetKapital')!
+    expect(retained.movements).toEqual({ resultatdisposition: 98_452, utdelning: -150_000, ovrigt: 1 })
+    expect(result.movements.resultatdisposition).toBe(-98_452)
+    expect(spec.current.totals.movements.resultatdisposition).toBeUndefined()
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+  it('never lets a movement that rounds to nothing hide a real gap', () => {
+    // The books open balanserat resultat on 61 209 where last year closed on
+    // 61 207, and the year's only movement is a 0,40 tillskott: the 2 kr are
+    // a gap, not rounding.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_209, 61_209), tb('2093', 0, 0.4)],
+      [entry([['1930', 0.4, 0], ['2093', 0, 0.4]])],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207, 61_207)],
+      [],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 61_209 },
+      { Aktiekapital: 25_000, BalanseratResultat: 61_207 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    const post = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    expect(post.movements).toEqual({ ovrigt: 2 })
+    expect(spec.warnings.join(' ')).toContain('kontrollera att året öppnar på föregående års utgående balans')
+  })
+  it('never moves the opening when the year moves and has no comparison column', () => {
+    // No previous year: the opening is the books' 200 000,00. A disposition
+    // of 30 000,30 and a decided dividend of 150 000 close on 80 000,30,
+    // which the balance sheet prints as 80 001. The krona is its own row.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 200_000, 80_000.3), tb('2099', 30_000.3, 0)],
+      [
+        entry([['2099', 30_000.3, 0], ['2091', 0, 30_000.3]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+      ],
+    )
+    const mapping = balanceSheet({ Aktiekapital: 25_000, BalanseratResultat: 80_001, AretsResultatEgetKapital: 0 }, null)
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous: null, balanceSheet: mapping })
+    const post = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    expect(post).toMatchObject({ opening: 200_000, closing: 80_001 })
+    expect(post.movements).toEqual({ resultatdisposition: 30_000, utdelning: -150_000, ovrigt: 1 })
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+  it('shows two kronor of rounding on both columns as rounding, not as a gap', () => {
+    // The books open on 361 207,75, printed 361 207 last year, and close on
+    // 112 756,25, printed 112 757: both columns carry their side's krona.
+    // The loss disposition is a transfer and the dividend whole kronor, so
+    // the 2 kr are a row of their own, without the warning for a real gap.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 112_756.25), tb('2099', -98_451.5, 0)],
+      [
+        entry([['2091', 98_451.5, 0], ['2099', 0, 98_451.5]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 361_207.75), tb('2099', 0, -98_451.5)],
+      [entry([['2099', 98_451.5, 0], ['8999', 0, 98_451.5]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 112_757, AretsResultatEgetKapital: 0 },
+      { Aktiekapital: 25_000, BalanseratResultat: 361_207, AretsResultatEgetKapital: -98_452 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    const post = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    expect(post.movements).toEqual({ resultatdisposition: -98_452, utdelning: -150_000, ovrigt: 2 })
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
+  it('never gives a movement that rounds to nothing a krona against its direction, or more than one', () => {
+    // As above with a tillskott of 0,30 received: it may take a krona in its
+    // own direction only, and only one, so the 2 kr stay their own row.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 112_756.25), tb('2093', 0, 0.3), tb('2099', -98_451.5, 0)],
+      [
+        entry([['2091', 98_451.5, 0], ['2099', 0, 98_451.5]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['1930', 0.3, 0], ['2093', 0, 0.3]]),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 361_207.75), tb('2099', 0, -98_451.5)],
+      [entry([['2099', 98_451.5, 0], ['8999', 0, 98_451.5]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const twoUp = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 112_757, AretsResultatEgetKapital: 0 },
+      { Aktiekapital: 25_000, BalanseratResultat: 361_207, AretsResultatEgetKapital: -98_452 },
+    )
+    const up = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: twoUp })
+    expect(up.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: -98_452,
+      utdelning: -150_000,
+      ovrigt: 2,
+    })
+    expect(up.warnings).toEqual([])
+    expect(equitySpecificationIssues(up, twoUp)).toEqual([])
+    // Books that open on 361 207,90 (printed 361 208), a loss of 98 451,40
+    // and the same tillskott close on 112 756,80, printed 112 756: the krona
+    // runs against the tillskott, so it is not the tillskott's.
+    const againstCurrent = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.9, 112_756.5), tb('2093', 0, 0.3), tb('2099', -98_451.4, 0)],
+      [
+        entry([['2091', 98_451.4, 0], ['2099', 0, 98_451.4]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['1930', 0.3, 0], ['2093', 0, 0.3]]),
+      ],
+    )
+    const againstPrevious = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.9, 361_207.9), tb('2099', 0, -98_451.4)],
+      [entry([['2099', 98_451.4, 0], ['8999', 0, 98_451.4]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const oneDown = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 112_756, AretsResultatEgetKapital: 0 },
+      { Aktiekapital: 25_000, BalanseratResultat: 361_208, AretsResultatEgetKapital: -98_451 },
+    )
+    const down = buildEquitySpecification({ posts: POSTS, current: againstCurrent, previous: againstPrevious, balanceSheet: oneDown })
+    expect(down.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: -98_451,
+      utdelning: -150_000,
+      ovrigt: -1,
+    })
+    expect(down.warnings).toEqual([])
+    expect(equitySpecificationIssues(down, oneDown)).toEqual([])
+  })
+  it('gives a movement with öre the krona only when it then prints within a krona of its booked amount', () => {
+    // The reported year with a tillskott received. Of 10 000,70 (printed
+    // 10 001) the post closes on 19 660,14, printed 19 660: the krona runs
+    // down, and 10 000 is 0,70 from the booked amount, so the tillskott
+    // takes it.
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 61_207.44), tb('2099', 0, 98_452)],
+      [entry([['8999', 98_452, 0], ['2099', 0, 98_452]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const withTillskott = (tillskott: number) =>
+      year(
+        [tb('2081', 25_000, 25_000), tb('2091', 61_207.44, 9_659.44), tb('2093', 0, tillskott), tb('2099', 98_452, 173_518.07)],
+        [
+          entry([['2099', 98_452, 0], ['2091', 0, 98_452]]),
+          entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+          entry([['1930', tillskott, 0], ['2093', 0, tillskott]]),
+          entry([['8999', 173_518.07, 0], ['2099', 0, 173_518.07]], { source_type: 'year_end' }),
+        ],
+      )
+    const sheet = (closing: number) =>
+      balanceSheet(
+        { Aktiekapital: 25_000, BalanseratResultat: closing, AretsResultatEgetKapital: 173_518 },
+        { Aktiekapital: 25_000, BalanseratResultat: 61_208, AretsResultatEgetKapital: 98_452 },
+      )
+    const within = buildEquitySpecification({ posts: POSTS, current: withTillskott(10_000.7), previous, balanceSheet: sheet(19_660) })
+    expect(within.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: 98_452,
+      utdelning: -150_000,
+      aktieagartillskott: 10_000,
+    })
+    expect(within.warnings).toEqual([])
+    expect(equitySpecificationIssues(within, sheet(19_660))).toEqual([])
+    // Of 10 000,30 (printed 10 000) the post closes on 19 659,74, printed
+    // 19 659 by the balance sheet's own rounding: 9 999 would be 1,30 below
+    // the booked amount, so the krona is a row of its own.
+    const beyond = buildEquitySpecification({ posts: POSTS, current: withTillskott(10_000.3), previous, balanceSheet: sheet(19_659) })
+    expect(beyond.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: 98_452,
+      utdelning: -150_000,
+      aktieagartillskott: 10_000,
+      ovrigt: -1,
+    })
+    expect(beyond.warnings).toEqual([])
+    expect(equitySpecificationIssues(beyond, sheet(19_659))).toEqual([])
+  })
+  it('never gives a movement with öre two kronor of rounding', () => {
+    // Two kronor of rounding on both columns, as above, with a tillskott of
+    // 10 000,30 received: it may take one krona at most, so the 2 kr stay a
+    // row of their own.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 112_756.25), tb('2093', 0, 10_000.3), tb('2099', -98_451.5, 0)],
+      [
+        entry([['2091', 98_451.5, 0], ['2099', 0, 98_451.5]]),
+        entry([['2091', 150_000, 0], ['2898', 0, 150_000]]),
+        entry([['1930', 10_000.3, 0], ['2093', 0, 10_000.3]]),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 361_207.75, 361_207.75), tb('2099', 0, -98_451.5)],
+      [entry([['2099', 98_451.5, 0], ['8999', 0, 98_451.5]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 122_757, AretsResultatEgetKapital: 0 },
+      { Aktiekapital: 25_000, BalanseratResultat: 361_207, AretsResultatEgetKapital: -98_452 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    expect(spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!.movements).toEqual({
+      resultatdisposition: -98_452,
+      utdelning: -150_000,
+      aktieagartillskott: 10_000,
+      ovrigt: 2,
+    })
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
 })
 
 describe('k2EquityTableInput', () => {

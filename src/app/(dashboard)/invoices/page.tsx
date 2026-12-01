@@ -40,6 +40,7 @@ import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, getResponseErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { formatDate, formatRowAmount } from '@/lib/utils'
 import { cn } from '@/lib/utils'
@@ -989,6 +990,9 @@ export default function InvoicesPage() {
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch a company switch in another tab stopped part-way: the tab
+      // guard checks which company is active and raises its dialog.
+      noteActiveCompanyChanged(json.data?.stopped)
 
       const summary = json.data?.summary as { booked: number; failed: number } | undefined
       const results = (json.data?.results ?? []) as Array<{ id: string; status: string; error?: string }>

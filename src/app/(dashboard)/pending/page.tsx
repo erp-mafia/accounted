@@ -45,6 +45,7 @@ import { ToastAction } from '@/components/ui/toast'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { createClient } from '@/lib/supabase/client'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
@@ -1101,6 +1102,9 @@ export default function PendingOperationsPage() {
             }),
           })
           const json = await res.json().catch(() => ({}))
+          // A run a company switch in another tab stopped: the tab guard
+          // checks which company is active and raises its dialog.
+          noteActiveCompanyChanged(json.data?.stopped ?? json.error?.code)
           if (res.ok) return { ok: true, results: (json.data?.results ?? []) as BulkCommitItemResult[] }
           // A 4xx (bar a timeout) turned the request away before any proposal started.
           const refused = res.status >= 400 && res.status < 500 && res.status !== 408

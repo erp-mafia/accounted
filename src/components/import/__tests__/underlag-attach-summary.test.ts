@@ -24,8 +24,8 @@ describe('underlag result: files already underlag elsewhere', () => {
         { ok: false, elsewhere: false },
         { ok: false },
       ]),
-    ).toEqual({ linked: 2, elsewhere: 1, failed: 2 })
-    expect(attachSummary([])).toEqual({ linked: 0, elsewhere: 0, failed: 0 })
+    ).toEqual({ linked: 2, elsewhere: 1, companyChanged: 0, failed: 2 })
+    expect(attachSummary([])).toEqual({ linked: 0, elsewhere: 0, companyChanged: 0, failed: 0 })
   })
 
   it('says it in both locales', () => {

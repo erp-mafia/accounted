@@ -129,10 +129,16 @@ export function TaxSettingsContent() {
 
   function handleSave(formData: FormData) {
     const vatRegistered = formData.get('vat_registered') === 'true'
+    const smallBusinessExemption = !vatRegistered && formData.get('vat_small_business_exemption') === 'true'
 
     const updates: Record<string, unknown> = {
       f_skatt: formData.get('f_skatt') === 'true',
       vat_registered: vatRegistered,
+      // Sent only when it changes: a save never names the column on a
+      // database that does not have it yet.
+      ...(smallBusinessExemption !== (settings?.vat_small_business_exemption ?? false)
+        ? { vat_small_business_exemption: smallBusinessExemption }
+        : {}),
       vat_number: vatRegistered ? ((formData.get('vat_number') as string) || null) : null,
       moms_period: vatRegistered ? ((formData.get('moms_period') as string) || null) : null,
       vat_taxable_base_over_40m:

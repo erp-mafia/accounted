@@ -24,16 +24,31 @@ function status(state: string, imported: number, job: Record<string, unknown> = 
   }
 }
 
+/** A status read the route did not answer with the job: its own answer, or no answer at all. */
+class Answer {
+  constructor(readonly status: number, readonly body: unknown) {}
+}
+const DROPPED = new TypeError('fetch failed')
+// What the extension dispatcher answers a request without a session (requireAuth),
+// and what GET /migration-jobs answers for a job the company does not have.
+const SIGNED_OUT = new Answer(401, { error: 'Unauthorized' })
+const UNKNOWN_JOB = new Answer(404, { error: { code: 'NOT_FOUND', message: 'Importen kunde inte fortsätta. Dina sparade framsteg finns kvar.' } })
+
 function provider(answers: unknown[]) {
   const calls: { url: string; method: string; body?: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (init?.method === 'POST' && url === JOBS) return new Response(JSON.stringify({ data: { jobId: 'job-1' } }), { status: 202 })
     if (init?.method === 'POST') return new Response('{}', { status: 202 })
-    return new Response(JSON.stringify(answers.shift()), { status: 200 })
+    const answer = answers.shift()
+    if (answer === DROPPED) throw DROPPED
+    if (answer instanceof Answer) return new Response(JSON.stringify(answer.body), { status: answer.status })
+    return new Response(JSON.stringify(answer), { status: 200 })
   }))
   return calls
 }
+
+const statusReads = (calls: { method: string }[]) => calls.filter(({ method }) => method === 'GET').length
 
 async function run<T>(promise: Promise<T>, polls: number): Promise<T> {
   for (let i = 0; i < polls; i++) await vi.advanceTimersByTimeAsync(2500)
@@ -90,5 +105,43 @@ describe('providerImportRegisters', () => {
     const stopped = expect(providerImportRegisters('consent-1', ['customers'], () => {})).rejects.toThrow(/.+/)
     await vi.advanceTimersByTimeAsync(2500)
     await stopped
+  })
+
+  // A signed-out tab was asked every 2.5 s for as long as it stayed open.
+  it('stops asking once the session is refused', async () => {
+    const calls = provider([status('running', 300), SIGNED_OUT, status('running', 600)])
+    const stopped = expect(providerImportRegisters('consent-1', ['customers'], () => {})).rejects.toThrow(/.+/)
+    await vi.advanceTimersByTimeAsync(5000)
+    await stopped
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(statusReads(calls)).toBe(2)
+  })
+
+  it('stops asking about a job the company does not have, in the route\'s words', async () => {
+    const calls = provider([UNKNOWN_JOB, status('running', 300)])
+    const stopped = expect(providerImportRegisters('consent-1', ['customers'], () => {}))
+      .rejects.toThrow('Importen kunde inte fortsätta. Dina sparade framsteg finns kvar.')
+    await vi.advanceTimersByTimeAsync(2500)
+    await stopped
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(statusReads(calls)).toBe(1)
+  })
+
+  it('asks again after a server error and a dropped connection: the job runs on regardless', async () => {
+    provider([new Answer(503, { error: { code: 'TRANSIENT_ERROR' } }), DROPPED, status('completed', 1249)])
+    const results = await run(providerImportRegisters('consent-1', ['customers'], () => {}), 3)
+    expect(results.customers).toEqual({ imported: 1249, total: 1249, skipped: 0 })
+  })
+
+  it('stops asking once the step leaves the screen', async () => {
+    const calls = provider([status('running', 300), status('running', 600), status('completed', 1249)])
+    const onScreen = new AbortController()
+    const stopped = expect(providerImportRegisters('consent-1', ['customers'], () => {}, onScreen.signal))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(2500)
+    onScreen.abort()
+    await stopped
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(statusReads(calls)).toBe(1)
   })
 })

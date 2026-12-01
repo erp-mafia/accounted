@@ -39,6 +39,7 @@ import { ACCRUAL_RELEASE_FAILED_WARNING } from '@/lib/bookkeeping/accruals/from-
 import { buildInvoiceJournalEntryInput } from '@/lib/bookkeeping/invoice-entries'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookInvoiceDeferred, INVOICE_BOOKABLE_STATUSES } from '@/lib/invoices/book-invoice-deferred'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -224,6 +225,12 @@ export interface BulkBookSummary {
 export interface BulkBookResult {
   results: BulkBookItemResult[]
   summary: BulkBookSummary
+  /**
+   * Set when the batch stopped at a company switch (stopAtCompanySwitch):
+   * the invoices after the one it stopped at were not touched, and each is
+   * answered failed with that code.
+   */
+  stopped?: 'ACTIVE_COMPANY_CHANGED'
 }
 
 /** One item of a bulk dry run: what the commit would do with it. */
@@ -267,8 +274,8 @@ function failItemFrom(id: string, failure: Failure): BulkBookItemResult & { stat
  *     unbooked         -> the single-invoice rules above (bookInvoiceDeferred);
  *   - anything else    -> a per-item error.
  *
- * Partial success: a failed item never aborts the batch and never rolls back
- * the items booked before it. The answer carries one result per unique id
+ * Partial success: a failed item never aborts the batch (bar a company switch
+ * under stopAtCompanySwitch) and never rolls back the items booked before it. The answer carries one result per unique id
  * and a summary; only a whole-batch precondition (settings unreadable,
  * kontantmetoden, the invoice read failing) fails the request itself.
  *
@@ -278,7 +285,21 @@ function failItemFrom(id: string, failure: Failure): BulkBookItemResult & { stat
 export async function bulkBookInvoices(
   ctx: OperationContext,
   ids: readonly string[],
-  options: { dryRun?: boolean } = {},
+  options: {
+    dryRun?: boolean
+    /**
+     * The session's own client writes (the dashboard door), so its active
+     * company decides where it may write, and a switch in another tab moves
+     * it mid-batch. An invoice that fails because the session no longer
+     * writes in this company (failedForCompanyContext) stops the batch: every
+     * invoice left would fail the same way. That invoice keeps its own
+     * failure; the ones after it are not touched (a draft among them gets no
+     * F-number) and are answered failed with ACTIVE_COMPANY_CHANGED, and the
+     * result says `stopped`. Unset for an API key, which has no active
+     * company to switch.
+     */
+    stopAtCompanySwitch?: boolean
+  } = {},
 ): Promise<OperationOutcome<BulkBookResult>> {
   const { supabase, companyId, userId, log } = ctx
 
@@ -321,11 +342,18 @@ export async function bulkBookInvoices(
   const results: BulkBookItemResult[] = []
   const previews: BulkBookPreviewItem[] = []
 
+  // Whether a failed invoice failed because the session no longer writes in
+  // this company (options.stopAtCompanySwitch).
+  const companySwitched = async (failure: unknown): Promise<boolean> =>
+    options.stopAtCompanySwitch === true && (await failedForCompanyContext(supabase, userId, companyId, failure))
+  let leftAtSwitch: number | null = null
+
   // Dedupe: the loop's already-booked checks read the pre-loop snapshot, so
   // a repeated id would pass them twice and commit a second voucher that the
   // CAS claim then cancels (a cancelled verifikat + gap explanation per
   // duplicate). Each unique id is processed exactly once.
-  for (const id of [...new Set(ids)]) {
+  const uniqueIds = [...new Set(ids)]
+  for (const [index, id] of uniqueIds.entries()) {
     const invoice = invoicesById.get(id)
     const push = (item: BulkBookItemResult & { status: 'failed' }) =>
       options.dryRun ? previews.push(item) : results.push(item)
@@ -400,6 +428,10 @@ export async function bulkBookInvoices(
       results.push(
         result.ok ? { id, status: 'booked', journal_entry_id: result.journalEntryId } : failItem(id, result.errorCode),
       )
+      if (!result.ok && (await companySwitched(result))) {
+        leftAtSwitch = uniqueIds.length - index - 1
+        break
+      }
       continue
     }
 
@@ -410,6 +442,10 @@ export async function bulkBookInvoices(
       results.push(failItemFrom(id, { ok: false, code: 'INVOICE_BOOK_FAILED', error: result.error }))
     } else {
       results.push(failItem(id, result.errorCode))
+    }
+    if (!result.ok && (await companySwitched(result.kind === 'domain' ? result.error : result))) {
+      leftAtSwitch = uniqueIds.length - index - 1
+      break
     }
   }
 
@@ -430,9 +466,18 @@ export async function bulkBookInvoices(
     }
   }
 
+  if (leftAtSwitch !== null) {
+    log.warn('bulk invoice booking stopped: the session may no longer write in this company', {
+      booked: results.filter((r) => r.status === 'booked').length,
+      left: leftAtSwitch,
+    })
+    for (const id of uniqueIds.slice(uniqueIds.length - leftAtSwitch)) results.push(failItem(id, 'ACTIVE_COMPANY_CHANGED'))
+  }
+
   return {
     ok: true,
     data: {
+      ...(leftAtSwitch !== null ? { stopped: 'ACTIVE_COMPANY_CHANGED' as const } : {}),
       results,
       summary: {
         total: results.length,

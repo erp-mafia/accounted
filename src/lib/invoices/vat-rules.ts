@@ -228,6 +228,19 @@ export const DOMESTIC_REVERSE_CHARGE_NOTICE = 'Omvänd betalningsskyldighet, byg
 export const OUTSIDE_SCOPE_NOTICE_SV = 'Utanför svensk mervärdesskatt: ingen omsättning i Sverige'
 
 /**
+ * The small-business exemption (momsbefrielse, ML 18 kap.): a supply within
+ * Sweden by a seller whose turnover stays within 18 kap. 4 § is exempt, and
+ * its invoice states no VAT (18 kap. 41 §). The invoice refers to the
+ * provision: ML 17 kap. 24 § p.13 for a full faktura, 28 § p.6 for a
+ * förenklad one ("uppgift om att leveransen är undantagen från skatteplikt
+ * enligt den bestämmelsen"). Stamped only on a sale to a buyer in Sweden
+ * (smallBusinessExemptionApplies). Stored in Swedish; the PDF renders it in
+ * the document language (localizeVatNotice).
+ */
+export const SMALL_BUSINESS_EXEMPTION_NOTICE_SV =
+  'Undantagen från skatteplikt enligt 18 kap. 4 § mervärdesskattelagen (2023:200)'
+
+/**
  * Determine VAT treatment based on customer type and VAT validation status.
  *
  * Rules:
@@ -318,16 +331,23 @@ export interface InvoiceVatHeader {
  * ruta. No priced lines at all (text-only document) charges nothing either
  * way: keep the customer's treatment rather than restamping it as domestic.
  *
- * A non-momsregistrerad seller books every sale as momsfri ('exempt').
+ * A non-momsregistrerad seller books every sale as momsfri ('exempt'). One
+ * under the small-business exemption (ML 18 kap.) books the same, and its
+ * invoice refers to the exemption where smallBusinessExemptionApplies says so.
  */
 export function deriveInvoiceVatHeader(
   /** getVatRules() for the customer as it is now. */
   vatRules: VatRule,
   lineVatRates: number[],
-  options: { vatRegistered: boolean },
+  options: {
+    vatRegistered: boolean
+    /** smallBusinessExemptionApplies for this invoice; read only when not registered. */
+    smallBusinessExemption?: boolean
+  },
 ): InvoiceVatHeader {
   if (!options.vatRegistered) {
-    return { vat_treatment: 'exempt', moms_ruta: null, reverse_charge_text: null }
+    const notice = options.smallBusinessExemption ? SMALL_BUSINESS_EXEMPTION_NOTICE_SV : null
+    return { vat_treatment: 'exempt', moms_ruta: null, reverse_charge_text: notice }
   }
   const isSpecialTreatment = isZeroRatedInvoiceTreatment(vatRules.treatment)
   const hasZeroRatedLine = lineVatRates.length === 0 || lineVatRates.includes(0)
