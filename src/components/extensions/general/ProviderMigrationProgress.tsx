@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { AttnLine } from '@/components/ui/attn-line'
+import { failureEndsPolling } from '@/lib/http/failed-request'
 import { migrationProgress, migrationIssueKind, migrationJobErrorMessageKey, migrationRefusalMessageValues, migrationRefusals, type ProviderMigrationStatus } from '@/lib/providers/migration-contract'
 import ProviderMigrationIssues, { migrationProviderName } from './ProviderMigrationIssues'
 
@@ -17,7 +18,8 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
 }) {
   const t = useTranslations('extensions')
   const [status, setStatus] = useState<ProviderMigrationStatus | null>(null)
-  const [disconnected, setDisconnected] = useState(false)
+  /** The status read failed: read again (retrying), or not after an answer that stays the same (stopped). */
+  const [disconnected, setDisconnected] = useState<'retrying' | 'stopped' | null>(null)
   const [busy, setBusy] = useState<'retry' | 'accept' | null>(null)
   const [actionFailed, setActionFailed] = useState<'retry' | 'accept' | null>(null)
   const [refresh, setRefresh] = useState(0)
@@ -31,11 +33,11 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
     async function poll() {
       try {
         const response = await fetch(`${ROOT}?jobId=${encodeURIComponent(jobId)}`, { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) throw new Error('status unavailable')
+        if (!response.ok) throw Object.assign(new Error('status unavailable'), { status: response.status })
         const data = await response.json() as { data: ProviderMigrationStatus }
         if (controller.signal.aborted) return
         setStatus(data.data)
-        setDisconnected(false)
+        setDisconnected(null)
         if (data.data.job.state === 'completed') {
           onResultRef.current(data.data)
           return
@@ -48,8 +50,11 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
           void fetch(`${ROOT}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ jobId }), signal: controller.signal }).catch(() => {})
         }
-      } catch {
-        if (!controller.signal.aborted) setDisconnected(true)
+      } catch (failure) {
+        if (controller.signal.aborted) return
+        // A refused session or a job the server does not know answers the same again: stop asking.
+        if (failureEndsPolling(failure)) { setDisconnected('stopped'); return }
+        setDisconnected('retrying')
       }
       if (!controller.signal.aborted) timer = setTimeout(() => { void poll() }, 2500)
     }
@@ -113,7 +118,9 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
           <p className="text-sm">{t('ext_arcim_review_stale_outside_years', { count: review.staleOutsideYears })}</p>
         )}
       </>}
-      {disconnected && <p className="text-sm text-muted-foreground">{t('ext_arcim_job_connection')}</p>}
+      {disconnected && <p className="text-sm text-muted-foreground">
+        {t(disconnected === 'stopped' ? 'ext_arcim_job_connection_stopped' : 'ext_arcim_job_connection')}
+      </p>}
       {review && status && <div className="space-y-6">
         <ProviderMigrationIssues issues={status.issues} provider={status.job.provider}
           total={review.total} truncated={review.truncated} />

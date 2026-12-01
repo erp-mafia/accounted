@@ -6,6 +6,7 @@ import { Progress } from '@/components/ui/progress'
 import { Button } from '@/components/ui/button'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { fetchSIEJob } from '@/lib/import/sie-job-client'
+import { failureEndsPolling } from '@/lib/http/failed-request'
 import { announceSIEHoldsChanged } from '@/lib/import/sie-holds-client'
 import { describeSIEJobFailure, formatImportFailureReference } from '@/lib/import/import-failure'
 import type { SIEJob } from '@/lib/import/sie-job-contract'
@@ -38,7 +39,12 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
         }
         if (next.job_state === 'undone') {onUndone?.();return}
         if (next.job_state === 'failed') return
-      } catch { if (!controller.signal.aborted) setError(t('connection')) }
+      } catch (failure) {
+        if (controller.signal.aborted) return
+        // A refused session or an import the server does not know answers the same again: stop asking.
+        if (failureEndsPolling(failure)) {setError(t('connectionStopped'));return}
+        setError(t('connection'))
+      }
       if (!controller.signal.aborted) timer = setTimeout(poll,2000)
     }
     void poll()

@@ -117,6 +117,14 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
     const list = timers.current
     return () => list.forEach((id) => window.clearTimeout(id))
   }, [])
+  // The register job is followed while this step is on screen: leaving it
+  // ends the polling (the job runs on, and the Import page shows it).
+  const onScreen = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    onScreen.current = controller
+    return () => controller.abort()
+  }, [])
 
   const provName = useMemo(() => BRANCH_PROVIDERS.find((p) => p.id === regProvider)?.name ?? null, [regProvider])
   const sieFirst = SIE_FIRST_PROVIDERS.has(state.provider ?? '')
@@ -386,7 +394,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
       const results = await providerImportRegisters(cId, ['customers', 'suppliers', 'salesInvoices', 'supplierInvoices'], (imported, total) => {
         const progress = total > 0 ? (imported / total) * 100 : 0
         setRegShown(progress < 20 ? 2 : progress < 40 ? 3 : progress < 90 ? 4 : 5)
-      })
+      }, onScreen.current?.signal)
       const counts = {
         customers: results.customers?.imported ?? 0,
         suppliers: results.suppliers?.imported ?? 0,
