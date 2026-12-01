@@ -140,6 +140,7 @@ import {
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
+import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
 
 export const SIECreateAccountsSchema = z.object({
@@ -1638,6 +1639,25 @@ const CustomerInvoiceSendWaySchema = z
   .optional()
   .describe("The way this customer's invoices go out first: peppol, kivra, billo or email. The invoice editor picks it when the invoice can go that way, else the company's invoice_send_order decides. Null follows the company's order.")
 
+/**
+ * The customer's own Peppol ID, `scheme:identifier`, stored in the form
+ * parseCustomerPeppolId (lib/invoices/peppol-identifiers.ts) answers. '' and
+ * null both mean none (on update, a clear): e-invoices then go to scheme 0007
+ * and the org number.
+ */
+const CustomerPeppolIdSchema = z
+  .string()
+  .nullable()
+  .transform((value, ctx) => {
+    if (value === null || value.trim() === '') return null
+    const parsed = parseCustomerPeppolId(value)
+    if (parsed.ok) return parsed.peppolId
+    ctx.addIssue({ code: 'custom', message: CUSTOMER_PEPPOL_ID_MESSAGES[parsed.issue].en })
+    return z.NEVER
+  })
+  .optional()
+  .describe("The customer's own Peppol participant ID as scheme:identifier, e.g. 0088:7300010000001 for a GLN. An e-invoice to the customer is addressed to it instead of scheme 0007 and org_number. Schemes: 0007, 0088, 0192, 0184, 0037, 0208, 0204, 9930, 0009, 0211, 0213, 0096. '' or null: none (on update, a clear).")
+
 export const CreateCustomerSchema = z.object({
   name: z.string().min(1, 'Customer name is required'),
   customer_type: CustomerTypeSchema,
@@ -1675,6 +1695,7 @@ export const CreateCustomerSchema = z.object({
   invoice_reference: CustomerInvoiceReferenceSchema,
   invoice_marking: CustomerInvoiceMarkingSchema,
   invoice_send_way: CustomerInvoiceSendWaySchema,
+  peppol_id: CustomerPeppolIdSchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (customer.personal_number && customer.customer_type !== 'individual') {
@@ -1830,6 +1851,7 @@ export const UpdateCustomerSchema = z.object({
   invoice_reference: CustomerInvoiceReferenceSchema,
   invoice_marking: CustomerInvoiceMarkingSchema,
   invoice_send_way: CustomerInvoiceSendWaySchema,
+  peppol_id: CustomerPeppolIdSchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (

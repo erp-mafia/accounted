@@ -1302,6 +1302,15 @@ export interface Customer {
    */
   invoice_send_way?: string | null
 
+  /**
+   * The customer's own Peppol ID, stored as `scheme:identifier`
+   * (0088:7300010000001): an e-invoice is addressed to it instead of scheme
+   * 0007 and the org number (lib/invoices/peppol-identifiers.ts
+   * buyerPeppolParticipant). Null = the org number. Optional in TS: a row read
+   * before the column's migration has it absent.
+   */
+  peppol_id?: string | null
+
   // Notes
   notes: string | null
 
@@ -2303,6 +2312,8 @@ export interface CreateCustomerInput {
   invoice_marking?: string | null
   /** Skickas som; null follows the company's send order. */
   invoice_send_way?: string | null
+  /** The customer's own Peppol ID (scheme:identifier); null addresses e-invoices to the org number. */
+  peppol_id?: string | null
   notes?: string
 }
 
