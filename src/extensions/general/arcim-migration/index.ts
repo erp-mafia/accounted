@@ -2302,6 +2302,25 @@ export const arcimMigrationExtension: Extension = {
           })
           // Where this slice really started: the same rule the import applied.
           const startCursor = continuationCursor(ownRun, result.provider, cursor)
+          // The database refused the session a write in this company part-way
+          // (import-documents.ts: refusedByCompanyContext), in practice
+          // because the active company was switched in another tab. The slice
+          // stopped before the refused file and is not kept: the session
+          // cannot write the run's summary here either. The page gets the
+          // answer the tab guard gives a write from a tab that shows another
+          // company, so it stops instead of passing files by; "Försök igen"
+          // on the right company, or the server's continuation, carries the
+          // run on from its last kept point.
+          if (result.companyContextRefused) {
+            log.warn('arcim import-documents stopped: the session may no longer write in this company', {
+              cursor,
+              startCursor,
+              nextCursor: result.nextCursor,
+              scanned: result.scanned,
+              linked: result.linked,
+            })
+            return errorResponseFromCode('ACTIVE_COMPANY_CHANGED', moduleLog)
+          }
           log.info('arcim import-documents completed', {
             companyId,
             dryRun,

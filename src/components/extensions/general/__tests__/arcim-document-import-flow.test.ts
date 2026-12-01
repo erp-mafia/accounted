@@ -702,6 +702,25 @@ describe('resumable import (one server slice per call)', () => {
     expect(wait).not.toHaveBeenCalled()
   })
 
+  it('stops at once when the active company was switched, keeping the slices before it for the retry', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, result: result({ dryRun: false, scanned: 20, total: 30, partial: true, nextCursor: 'file-20' }) }),
+      )
+      .mockImplementation(async () => jsonResponse({ error: { code: 'ACTIVE_COMPANY_CHANGED' } }, 409))
+    const wait = vi.fn().mockResolvedValue(undefined)
+    const onProgress = vi.fn()
+
+    await expect(
+      runArcimDocumentImportToCompletion('consent-1', { fetcher, wait, onProgress, retryDelaysMs: [1, 2] }),
+    ).rejects.toMatchObject({ status: 409, problem: { code: 'ACTIVE_COMPANY_CHANGED', reconnectRequired: false } })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(wait).not.toHaveBeenCalled()
+    // What "Försök igen" continues from: after the last slice that answered.
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 20, nextCursor: 'file-20' }))
+  })
+
   it('never retries a connection the provider refused, and offers the reconnect (B11)', async () => {
     const fetcher = vi.fn().mockImplementation(async () => jsonResponse({ error: { code: 'PROVIDER_AUTH_EXPIRED' } }, 401))
     const wait = vi.fn().mockResolvedValue(undefined)
