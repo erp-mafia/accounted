@@ -227,20 +227,26 @@ describe('GET /api/v1/companies/:companyId/settings', () => {
     expect((await res.json()).data).toMatchObject({ invoice_late_fee_text: 'Dröjsmålsränta.', ...english })
   })
 
-  it('reads without the OCR length digit switch while its column is not there yet, and still returns every stored setting', async () => {
-    const stored = { ...STORED, nordea_agreement_id: 'NB123456', invoice_late_fee_text_en: 'Interest is charged on late payments.' }
+  it('reads without the small-business exemption switch while its column is not there yet, and still returns every stored setting', async () => {
+    const stored = {
+      ...STORED,
+      nordea_agreement_id: 'NB123456',
+      invoice_late_fee_text_en: 'Interest is charged on late payments.',
+      invoice_ocr_length_digit: true,
+      invoice_send_order: ['email'],
+    }
     mockServiceClient.mockReturnValue(
-      makeClient({ company_members: OWNER, company_settings: { data: { ...stored, invoice_ocr_length_digit: true } } }),
+      makeClient({ company_members: OWNER, company_settings: { data: { ...stored, vat_small_business_exemption: true } } }),
     )
     const res = await getSettings(request(BASE), params)
     expect(res.status).toBe(200)
-    expect((await res.json()).data).toMatchObject({ invoice_ocr_length_digit: true })
+    expect((await res.json()).data).toMatchObject({ vat_small_business_exemption: true })
 
     // Vercel serves the code before CI applies the migration: 42703 once, then the read without the column.
     const beforeMigration = makeClient({
       company_members: OWNER,
       company_settings: [
-        { data: null, error: { code: '42703', message: 'column company_settings.invoice_ocr_length_digit does not exist' } },
+        { data: null, error: { code: '42703', message: 'column company_settings.vat_small_business_exemption does not exist' } },
         { data: stored },
       ],
     })
@@ -251,13 +257,15 @@ describe('GET /api/v1/companies/:companyId/settings', () => {
       bankgiro: '991-2346',
       nordea_agreement_id: 'NB123456',
       invoice_late_fee_text_en: 'Interest is charged on late payments.',
-      invoice_ocr_length_digit: null,
+      invoice_ocr_length_digit: true,
+      invoice_send_order: ['email'],
+      vat_small_business_exemption: null,
     })
     const selects = beforeMigration.calls.filter((c) => c.table === 'company_settings' && c.method === 'select')
-    expect(String(selects[0].args[0])).toContain('invoice_ocr_length_digit')
+    expect(String(selects[0].args[0])).toContain('vat_small_business_exemption')
     // The second read drops only the column that is not there yet.
-    expect(String(selects[1].args[0])).not.toContain('invoice_ocr_length_digit')
-    for (const column of ['nordea_agreement_id', 'invoice_late_fee_text_en', 'invoice_credit_terms_text_en']) {
+    expect(String(selects[1].args[0])).not.toContain('vat_small_business_exemption')
+    for (const column of ['nordea_agreement_id', 'invoice_late_fee_text_en', 'invoice_credit_terms_text_en', 'invoice_ocr_length_digit', 'invoice_send_order']) {
       expect(String(selects[1].args[0])).toContain(column)
     }
   })
