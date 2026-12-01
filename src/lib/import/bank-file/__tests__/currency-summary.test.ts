@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { summarizeByCurrency } from '../currency-summary'
+import { dominantCurrency, summarizeByCurrency } from '../currency-summary'
 import type { ParsedBankTransaction } from '../types'
 
 function tx(overrides: Partial<ParsedBankTransaction>): ParsedBankTransaction {
@@ -40,5 +40,25 @@ describe('summarizeByCurrency', () => {
 
   it('returns an empty list for no transactions', () => {
     expect(summarizeByCurrency([])).toEqual([])
+  })
+})
+
+describe('dominantCurrency', () => {
+  it('is the currency most rows state', () => {
+    expect(dominantCurrency([
+      tx({ currency: 'EUR' }),
+      tx({ currency: 'sek' }),
+      tx({ currency: 'eur' }),
+    ])).toBe('EUR')
+  })
+
+  it('counts only the rows that state one', () => {
+    expect(dominantCurrency([tx({ currency: null }), tx({ currency: null }), tx({ currency: 'USD' })])).toBe('USD')
+  })
+
+  // A bank export without a currency column: the account decides, never a guess.
+  it('is null when no row states a currency', () => {
+    expect(dominantCurrency([tx({ currency: null }), tx({ currency: '' })])).toBeNull()
+    expect(dominantCurrency([])).toBeNull()
   })
 })

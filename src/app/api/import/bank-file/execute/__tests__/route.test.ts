@@ -352,6 +352,96 @@ describe('POST /api/import/bank-file/execute (settlement account)', () => {
     expect(ensureCashAccountMock).toHaveBeenCalledWith(supabase, 'company-1', '1932', 'EUR', 'Bankkonto 1932')
   })
 
+  describe('a file that states no currency', () => {
+    // A Swedish bank export has no currency column: its parser states none.
+    const unstated = [
+      { date: '2025-03-10', description: 'Hyra mars', amount: -1200, currency: null },
+      { date: '2025-03-12', description: 'Kund', amount: 4000, currency: null },
+    ]
+
+    it('takes the currency of the EUR account it is imported to', async () => {
+      enqueue({ data: { account_number: '1932' } }) // chart_of_accounts
+      enqueue({ data: { currency: 'EUR' } }) // cash_accounts: 1932 is in EUR
+      enqueue({ data: { currency: 'EUR' } }) // cash_accounts: read again by the import
+      enqueue({ data: { id: 'import-1' } }) // upsert
+      enqueue({ data: null }) // sie_imports overlap: none
+      enqueue({ data: null }) // status update
+      enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
+
+      const request = createMockRequest('/api/import/bank-file/execute', {
+        method: 'POST',
+        body: makeBody({ format: 'seb', settlement_account: '1932', transactions: unstated }),
+      })
+      const response = await POST(request, emptyParams)
+
+      expect(response.status).toBe(200)
+      expect(ensureCashAccountMock).toHaveBeenCalledWith(supabase, 'company-1', '1932', 'EUR', 'Bankkonto 1932')
+      const rawRows = ingestMock.mock.calls[0][3] as Array<{ currency: string }>
+      expect(rawRows.map((row) => row.currency)).toEqual(['EUR', 'EUR'])
+    })
+
+    it('creates the cash account of a ledger that has none in SEK', async () => {
+      enqueue({ data: { account_number: '1940' } }) // chart_of_accounts
+      enqueue({ data: null }) // cash_accounts: no account on 1940 yet
+      enqueue({ data: { currency: 'SEK' } }) // the import reads the account just created
+      enqueue({ data: { id: 'import-1' } })
+      enqueue({ data: null })
+      enqueue({ data: null })
+      enqueue({ data: [{ id: 't-1' }] })
+
+      const request = createMockRequest('/api/import/bank-file/execute', {
+        method: 'POST',
+        body: makeBody({ settlement_account: '1940', transactions: unstated }),
+      })
+      const response = await POST(request, emptyParams)
+
+      expect(response.status).toBe(200)
+      expect(ensureCashAccountMock).toHaveBeenCalledWith(supabase, 'company-1', '1940', 'SEK', 'Bankkonto 1940')
+      const rawRows = ingestMock.mock.calls[0][3] as Array<{ currency: string }>
+      expect(rawRows.map((row) => row.currency)).toEqual(['SEK', 'SEK'])
+    })
+
+    it('imports to a EUR card in the card\'s currency', async () => {
+      enqueue({ data: { id: 'card-1', currency: 'EUR', enabled: true, name: 'Amex' } }) // the card
+      enqueue({ data: { currency: 'EUR' } }) // cash_accounts: the card's currency
+      enqueue({ data: { id: 'import-1' } })
+      enqueue({ data: null })
+      enqueue({ data: null })
+      enqueue({ data: [{ id: 't-1' }] })
+
+      const request = createMockRequest('/api/import/bank-file/execute', {
+        method: 'POST',
+        body: makeBody({ format: 'generic_csv', settlement_account: '2899', transactions: unstated }),
+      })
+      const response = await POST(request, emptyParams)
+
+      expect(response.status).toBe(200)
+      const rawRows = ingestMock.mock.calls[0][3] as Array<{ currency: string }>
+      expect(rawRows.map((row) => row.currency)).toEqual(['EUR', 'EUR'])
+    })
+
+    it('still refuses a file that states SEK on a EUR account, before any write', async () => {
+      ensureCashAccountMock.mockRejectedValue(
+        Object.assign(new Error('Cash account 1932 is denominated in EUR, not SEK'), { code: 'CASH_ACCOUNT_CURRENCY_MISMATCH' }),
+      )
+      enqueue({ data: { account_number: '1932' } }) // chart_of_accounts
+
+      const request = createMockRequest('/api/import/bank-file/execute', {
+        method: 'POST',
+        body: makeBody({ settlement_account: '1932' }),
+      })
+      const response = await POST(request, emptyParams)
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE')
+      // The file states SEK: the account's currency is never asked.
+      expect(ensureCashAccountMock).toHaveBeenCalledWith(supabase, 'company-1', '1932', 'SEK', 'Bankkonto 1932')
+      expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
+      expect(ingestMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('returns 400 for a class 19 ledger the company chart does not have, before any write', async () => {
     enqueue({ data: null }) // chart_of_accounts: no active 1945
 

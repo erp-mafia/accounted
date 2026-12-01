@@ -27,6 +27,7 @@ import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
 import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { currencyKey } from '@/lib/cash-accounts/ledger-slots'
 import { loadFileAccountMatch, type FileAccountMatch } from '@/lib/cash-accounts/file-account'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import type { ArrivalActor, ArrivalOriginalRef } from '@/lib/intake/arrivals'
@@ -39,6 +40,33 @@ import { dominantCurrency } from './currency-summary'
 import { toRawTransaction } from './parser'
 import type { BankFileAccountIdentity, BankFileFormatId, BankFileParseIssue, ParsedBankTransaction } from './types'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+/**
+ * The currency of the cash account on `ledger`, or null when the ledger has
+ * none yet. Throws on a failed read.
+ */
+async function loadLedgerCurrency(supabase: SupabaseClient, companyId: string, ledger: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .select('currency')
+    .eq('company_id', companyId)
+    .eq('ledger_account', ledger)
+    .maybeSingle()
+  if (error) throw new Error(`cash account currency lookup failed: ${error.message}`)
+  return (data as { currency: string | null } | null)?.currency ?? null
+}
+
+/**
+ * The currency a row enters in: the one its file states, else the currency of
+ * the account it is imported to (SEK when that account has none yet, as a new
+ * cash account is created). The one place that decides it; parsers only say
+ * what the file says (ParsedBankTransaction.currency). A row that states a
+ * currency keeps it, and the account check refuses one the account is not in.
+ */
+export function importCurrency(stated: string | null | undefined, accountCurrency: string | null | undefined): string {
+  return stated ? stated.toUpperCase() : currencyKey(accountCurrency)
+}
 
 export interface BankFileRefusal {
   ok: false
@@ -75,13 +103,14 @@ export async function chooseBankFileLedger(
   },
 ): Promise<{ ok: true; ledger: string | undefined } | BankFileRefusal> {
   const { supabase, companyId, log } = ctx
-  const currency = dominantCurrency(input.transactions)
+  // Null: the file states no currency, so its rows take the account's.
+  const stated = dominantCurrency(input.transactions)
   let ledger = input.settlementAccount
 
   if (input.account) {
     let match: FileAccountMatch | null
     try {
-      match = await loadFileAccountMatch(supabase, companyId, input.account, currency)
+      match = await loadFileAccountMatch(supabase, companyId, input.account, stated)
     } catch (err) {
       log.error('bank file account match failed', err as Error)
       return {
@@ -122,7 +151,7 @@ export async function chooseBankFileLedger(
     // A card-shaped ledger that is no card of the company (2890 as a
     // catch-all debt) is never a place to import a statement to.
     if (!card) return { ok: false, code: 'BANK_FILE_INVALID_SETTLEMENT_ACCOUNT', details: { account: ledger } }
-    if (!card.enabled || card.currency.toUpperCase() !== currency.toUpperCase()) {
+    if (!card.enabled || (stated !== null && card.currency.toUpperCase() !== stated)) {
       return {
         ok: false,
         code: 'BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE',
@@ -152,8 +181,12 @@ export async function chooseBankFileLedger(
   // One file is one physical account, so its rows share that account's
   // currency. Wise and camt.053 files can still carry a few rows in another
   // currency; the account is denominated in the one most rows use, exactly as
-  // ingest binds every row of a batch to one account.
+  // ingest binds every row of a batch to one account. A file that states no
+  // currency is in the account's own (importCurrency), so only a ledger with
+  // no cash account yet gets one, in SEK.
+  let currency = stated
   try {
+    if (currency === null) currency = importCurrency(null, await loadLedgerCurrency(supabase, companyId, ledger))
     // Named after the ledger, not the currency: two manual accounts in the
     // same currency must stay distinguishable in the account pickers.
     await ensureManualCashAccount(supabase, companyId, ledger, currency, `Bankkonto ${ledger}`)
@@ -220,6 +253,10 @@ export async function importBankFile(
   try {
     const settlementAccount = input.settlementAccount
       ?? (await loadFileAccountMatch(supabase, companyId, input.account, dominantCurrency(transactions)))?.ledger_account
+    // A row whose file states no currency enters in the account's.
+    const accountCurrency = settlementAccount && transactions.some((tx) => !tx.currency)
+      ? await loadLedgerCurrency(supabase, companyId, settlementAccount)
+      : null
 
     const { data: importRecord, error: importError } = await supabase
       .from('bank_file_imports')
@@ -271,7 +308,13 @@ export async function importBankFile(
     if (sieOverlap) ingestOptions.skipAutoCategorization = true
     if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
     const ingest = await ingestTransactions(
-      supabase, companyId, userId, transactions.map((tx, index) => toRawTransaction(tx, format, index)), ingestOptions,
+      supabase,
+      companyId,
+      userId,
+      transactions.map((tx, index) => toRawTransaction(
+        { ...tx, currency: importCurrency(tx.currency, accountCurrency) }, format, index,
+      )),
+      ingestOptions,
     )
 
     if (ingest.errors > 0 && ingest.first_error) {
