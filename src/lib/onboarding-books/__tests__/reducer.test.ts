@@ -243,6 +243,12 @@ describe('a move that waits (pendingMove, Kom igång\'s Fortsätt)', () => {
     expect(initialState(entry({ station: 'sie' }))).toMatchObject({ step: 'sie', path: 'migration', provider: null })
     expect(initialState(entry({ station: 'sie', resumeImportId: 'job-1' })).step).toBe('resume')
   })
+
+  it('books in win over the SIE link: a reload after the import never opens the upload again', () => {
+    const s = initialState(entry({ station: 'sie', hasBooks: true }))
+    expect(s.step).not.toBe('sie')
+    expect(s).toMatchObject({ step: 'insight', imported: true })
+  })
 })
 
 describe('the bank first while the move waits (BANK_FIRST)', () => {
@@ -282,16 +288,24 @@ describe('the bank first while the move waits (BANK_FIRST)', () => {
     expect(booksReducer(atSie, { type: 'BANK_FIRST', flags: NONE })).toBe(atSie)
   })
 
-  it('a bank round trip reloads the act and still comes back to the stored stop', () => {
-    const pendingMove = { step: 'sie' as const, provider: null }
+  it('a bank round trip reloads the act and still comes back to the stop the bank was taken from', () => {
+    const pendingMove = { step: 'sie' as const, provider: null, bank_first: true as const }
     const landed = initialState(entry({ station: 'bank', selectAccounts: 'conn-1', pendingMove }))
     expect(landed).toMatchObject({ step: 'bank', bankPhase: 'authed', path: 'migration', backToMove: 'sie' })
     expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('sie')
-    expect(initialState(entry({ station: 'bank', pendingMove: { step: 'provider', provider: 'fortnox' } }))).toMatchObject({ step: 'bank', backToMove: 'provider', provider: 'fortnox' })
+    expect(initialState(entry({ station: 'bank', pendingMove: { step: 'provider', provider: 'fortnox', bank_first: true } }))).toMatchObject({ step: 'bank', backToMove: 'provider', provider: 'fortnox' })
+  })
+
+  it('a stored stop without the bank-first marker sends the bank on, as before', () => {
+    // A provider run that brought only registers went on to the bank with its stop still stored.
+    const landed = initialState(entry({ station: 'bank', selectAccounts: 'conn-1', pendingMove: { step: 'provider', provider: 'fortnox' } }))
+    expect(landed.backToMove ?? null).toBeNull()
+    expect(landed.path).toBeNull()
+    expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('skv')
   })
 
   it('a stored stop means nothing once the books are in', () => {
-    const landed = initialState(entry({ station: 'bank', hasBooks: true, pendingMove: { step: 'sie', provider: null } }))
+    const landed = initialState(entry({ station: 'bank', hasBooks: true, pendingMove: { step: 'sie', provider: null, bank_first: true } }))
     expect(landed.backToMove ?? null).toBeNull()
     expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('skv')
   })

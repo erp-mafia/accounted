@@ -271,7 +271,7 @@ export interface UserUiState {
   // Where this user left the move of the books from another system, keyed
   // per company (companyId -> the act's login or SIE step and the old
   // system, lib/onboarding-books/move-stop). Null in a patch clears it.
-  books_move?: Record<string, { step: 'provider' | 'sie'; provider: string | null } | null>
+  books_move?: Record<string, { step: 'provider' | 'sie'; provider: string | null; bank_first?: true } | null>
   // Hem's first-thing block closed by this user, keyed per company
   // (companyId -> ISO timestamp of the close, lib/onboarding/first-thing).
   first_thing_closed?: Record<string, string>

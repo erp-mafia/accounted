@@ -66,7 +66,12 @@ const BodySchema = z
       .record(
         z.string().uuid(),
         z
-          .object({ step: z.enum(BOOKS_MOVE_STEPS), provider: z.enum(MIGRATION_PROVIDER_IDS).nullable() })
+          .object({
+            step: z.enum(BOOKS_MOVE_STEPS),
+            provider: z.enum(MIGRATION_PROVIDER_IDS).nullable(),
+            // The bank was taken first from this step (lib/onboarding-books/move-stop).
+            bank_first: z.literal(true).optional(),
+          })
           .strict()
           .nullable(),
       )

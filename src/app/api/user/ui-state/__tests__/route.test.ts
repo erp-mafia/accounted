@@ -341,7 +341,7 @@ describe('POST /api/user/ui-state', () => {
         request({
           books_move: {
             '11111111-1111-4111-8111-111111111111': null,
-            '33333333-3333-4333-8333-333333333333': { step: 'sie', provider: 'visma' },
+            '33333333-3333-4333-8333-333333333333': { step: 'sie', provider: 'visma', bank_first: true },
           },
         }),
       ),
@@ -350,13 +350,13 @@ describe('POST /api/user/ui-state', () => {
     expect(status).toBe(200)
     expect(body.data.ui_state.books_move).toEqual({
       '22222222-2222-4222-8222-222222222222': { step: 'sie', provider: null },
-      '33333333-3333-4333-8333-333333333333': { step: 'sie', provider: 'visma' },
+      '33333333-3333-4333-8333-333333333333': { step: 'sie', provider: 'visma', bank_first: true },
     })
   })
 
   it('returns 400 when books_move names a step or an old system the act does not have', async () => {
     const company = '11111111-1111-4111-8111-111111111111'
-    for (const stop of [{ step: 'bank', provider: null }, { step: 'provider', provider: 'excel' }, { step: 'sie' }, { step: 'sie', provider: null, extra: 1 }]) {
+    for (const stop of [{ step: 'bank', provider: null }, { step: 'provider', provider: 'excel' }, { step: 'sie' }, { step: 'sie', provider: null, extra: 1 }, { step: 'sie', provider: null, bank_first: false }]) {
       const res = await POST(request({ books_move: { [company]: stop } }))
       expect(res.status).toBe(400)
     }

@@ -137,16 +137,35 @@ export default function BooksJourney(props: BooksJourneyProps) {
   /* ── where the move waits: for Hem, the next visit, the bank's way back ── */
   // Written only when it changes from what the server holds, so walking the
   // act costs a write at the login or the file, and one when the move ends.
+  // Books the server already holds win over any stop.
   const savedStop = useRef(JSON.stringify(props.moveStop ?? null))
   useEffect(() => {
     if (!navigation.ready || !props.companyId) return
-    const stop = booksMoveStopOf({ step: state.step, path: state.path, provider: state.provider, working: state.working, imported: state.imported })
+    const stop = booksMoveStopOf({
+      step: state.step,
+      path: state.path,
+      provider: state.provider,
+      working: state.working,
+      imported: state.imported || props.hasBooks,
+      backToMove: state.backToMove,
+    })
     if (stop === undefined) return
     const key = JSON.stringify(stop)
     if (key === savedStop.current) return
     savedStop.current = key
     persistUiState({ books_move: { [props.companyId]: stop } })
-  }, [navigation.ready, state.step, state.path, state.provider, state.working, state.imported, props.companyId])
+  }, [navigation.ready, state.step, state.path, state.provider, state.working, state.imported, state.backToMove, props.hasBooks, props.companyId])
+
+  // Kom igång's ?station=sie is read once, by initialState: a reload later in
+  // the act follows the act (its draft, the books), never the link again.
+  useEffect(() => {
+    if (props.initialStation !== 'sie') return
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('station') !== 'sie') return
+    url.searchParams.delete('station')
+    // Keep the entry's state: it carries the act's place for Tillbaka.
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
+  }, [props.initialStation])
 
   /* ── findings: the verdict every station ends on ─────────────────── */
   // Single flight: a step change and the action that caused it both ask, and

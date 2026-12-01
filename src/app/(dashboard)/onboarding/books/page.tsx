@@ -5,7 +5,7 @@ import { isSkatteverketOmbudEnabled } from '@/lib/skatteverket/ombud-access'
 import { isOnboardingSourcesEnabled, sourcesFlowAvailable } from '@/lib/onboarding/sources-rollout'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { resolveBooksResume, type LatestImportJob } from '@/lib/onboarding-books/resume'
-import { storedBooksMoveStop } from '@/lib/onboarding-books/move-stop'
+import { availableBooksMoveStop, storedBooksMoveStop } from '@/lib/onboarding-books/move-stop'
 import { digitalMailboxAvailability } from '@/lib/digital-mailboxes/providers'
 import BooksJourney from '@/components/onboarding/books/BooksJourney'
 import type { UserUiState } from '@/types'
@@ -74,7 +74,7 @@ export default async function BooksPage({
       key={`${user.id}:${companyId}`}
       draftScope={`books:${user.id}:${companyId}`}
       companyId={companyId}
-      moveStop={companyId ? storedBooksMoveStop(preferences?.ui_state as UserUiState | null | undefined, companyId) : null}
+      moveStop={companyId ? availableBooksMoveStop(storedBooksMoveStop(preferences?.ui_state as UserUiState | null | undefined, companyId), ENABLED_EXTENSION_IDS.has('arcim-migration')) : null}
       resumeImportId={resume.kind === 'active' ? resume.importId : null}
       hasBooks={resume.kind === 'books'}
       initialStation={first('station') ?? null}

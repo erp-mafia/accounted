@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { booksMoveHref, booksMoveStopOf, readBooksMoveStop, storedBooksMoveStop, unfinishedMove } from '../move-stop'
+import { availableBooksMoveStop, booksMoveHref, booksMoveStopOf, readBooksMoveStop, storedBooksMoveStop, unfinishedMove } from '../move-stop'
 import type { BooksState } from '../reducer'
 
-type Position = Pick<BooksState, 'step' | 'path' | 'provider' | 'working' | 'imported'>
+type Position = Pick<BooksState, 'step' | 'path' | 'provider' | 'working' | 'imported' | 'backToMove'>
 
 function at(over: Partial<Position>): Position {
-  return { step: 'source', path: null, provider: null, working: false, imported: false, ...over }
+  return { step: 'source', path: null, provider: null, working: false, imported: false, backToMove: null, ...over }
 }
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -33,11 +33,26 @@ describe('booksMoveStopOf: what each stop in the act keeps', () => {
     expect(booksMoveStopOf(at({ step: 'bank', path: 'fresh' }))).toBeNull()
   })
 
-  it('the source list, the bank and the steps after leave the stop as it is', () => {
+  it('the source list, a running job and a step reached by a landing leave the stop as it is', () => {
     expect(booksMoveStopOf(at({ step: 'source' }))).toBeUndefined()
     expect(booksMoveStopOf(at({ step: 'source', path: 'migration' }))).toBeUndefined()
-    expect(booksMoveStopOf(at({ step: 'bank', path: 'migration', provider: 'fortnox' }))).toBeUndefined()
     expect(booksMoveStopOf(at({ step: 'resume', path: 'migration' }))).toBeUndefined()
+    expect(booksMoveStopOf(at({ step: 'bank', path: null }))).toBeUndefined()
+  })
+
+  it('the bank taken first marks the stop it was taken from', () => {
+    expect(booksMoveStopOf(at({ step: 'bank', path: 'migration', backToMove: 'sie' }))).toEqual({ step: 'sie', provider: null, bank_first: true })
+    expect(booksMoveStopOf(at({ step: 'bank', path: 'migration', provider: 'fortnox', backToMove: 'provider' }))).toEqual({ step: 'provider', provider: 'fortnox', bank_first: true })
+  })
+
+  it('back at the move, the marker goes', () => {
+    expect(booksMoveStopOf(at({ step: 'sie', path: 'migration' }))).toEqual({ step: 'sie', provider: null })
+  })
+
+  it('on past the books the act holds the move done (a provider run that brought only registers goes on too)', () => {
+    for (const step of ['bank', 'ai', 'docs', 'skv', 'done'] as const) {
+      expect(booksMoveStopOf(at({ step, path: 'migration', provider: 'fortnox' })), step).toBeNull()
+    }
   })
 
   it('a login step for a provider it does not know says nothing', () => {
@@ -53,6 +68,15 @@ describe('readBooksMoveStop', () => {
 
   it('drops a provider from a SIE step it would not open on (Fortnox logs in instead)', () => {
     expect(readBooksMoveStop({ step: 'sie', provider: 'fortnox' })).toEqual({ step: 'sie', provider: null })
+  })
+
+  it('a provider whose books come as a file first waits on its SIE file', () => {
+    expect(readBooksMoveStop({ step: 'provider', provider: 'visma' })).toEqual({ step: 'sie', provider: 'visma' })
+  })
+
+  it('keeps the bank-first marker only as true', () => {
+    expect(readBooksMoveStop({ step: 'sie', provider: null, bank_first: true })).toEqual({ step: 'sie', provider: null, bank_first: true })
+    expect(readBooksMoveStop({ step: 'sie', provider: null, bank_first: 'yes' })).toEqual({ step: 'sie', provider: null })
   })
 
   it('reads anything else as no stop', () => {
@@ -106,6 +130,22 @@ describe('unfinishedMove: what Kom igång names', () => {
     expect(unfinishedMove({ stop: null, unfinishedConnect: null, migrationAvailable: true })).toBeNull()
   })
 
+  it('a started login at a provider whose books come as a file first is named as its SIE file', () => {
+    expect(unfinishedMove({ stop: null, unfinishedConnect: { provider: 'visma' }, migrationAvailable: true })).toEqual({
+      step: 'sie',
+      provider: 'visma',
+      href: '/onboarding/books?provider=visma',
+    })
+  })
+
+  it('never hands the bank-first marker to Hem', () => {
+    expect(unfinishedMove({ stop: { step: 'sie', provider: null, bank_first: true }, unfinishedConnect: null, migrationAvailable: true })).toEqual({
+      step: 'sie',
+      provider: null,
+      href: '/onboarding/books?station=sie',
+    })
+  })
+
   it('without the migration extension a login says nothing and a file is any program\'s', () => {
     expect(unfinishedMove({ stop: { step: 'provider', provider: 'fortnox' }, unfinishedConnect: null, migrationAvailable: false })).toBeNull()
     expect(unfinishedMove({ stop: null, unfinishedConnect: { provider: 'fortnox' }, migrationAvailable: false })).toBeNull()
@@ -114,5 +154,17 @@ describe('unfinishedMove: what Kom igång names', () => {
       provider: null,
       href: '/onboarding/books?station=sie',
     })
+  })
+})
+
+describe('availableBooksMoveStop: what the act can open on this deployment', () => {
+  it('keeps every stop with the migration extension', () => {
+    expect(availableBooksMoveStop({ step: 'provider', provider: 'fortnox' }, true)).toEqual({ step: 'provider', provider: 'fortnox' })
+  })
+
+  it('without it, no login stop and no old system on a file', () => {
+    expect(availableBooksMoveStop({ step: 'provider', provider: 'fortnox' }, false)).toBeNull()
+    expect(availableBooksMoveStop({ step: 'sie', provider: 'visma', bank_first: true }, false)).toEqual({ step: 'sie', provider: null, bank_first: true })
+    expect(availableBooksMoveStop(null, false)).toBeNull()
   })
 })

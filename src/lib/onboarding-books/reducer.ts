@@ -190,10 +190,10 @@ export interface BooksEntry {
   /**
    * Where this person's move waits, as the server keeps it
    * (lib/onboarding-books/move-stop): the act opened with nothing else to
-   * go on reopens there, and after a bank round trip the bank step returns
-   * to it.
+   * go on reopens there, and when the bank was taken first from it
+   * (bank_first), the bank step returns to it after a round trip.
    */
-  pendingMove?: { step: 'provider' | 'sie'; provider: string | null } | null
+  pendingMove?: { step: 'provider' | 'sie'; provider: string | null; bank_first?: true } | null
 }
 
 export function initialState(entry: BooksEntry): BooksState {
@@ -211,9 +211,10 @@ export function initialState(entry: BooksEntry): BooksState {
     skvPhase: 'open',
     skvSkipped: false,
   }
-  // The bank came first while the move waits (BANK_FIRST) and its round
-  // trip reloaded the act: the bank step returns to the move after it.
-  const moveWaits: Pick<BooksState, 'path' | 'provider' | 'backToMove'> | null = entry.pendingMove && !entry.hasBooks
+  // The bank came first while the move waits (BANK_FIRST, stored as
+  // bank_first) and its round trip reloaded the act: the bank step returns to
+  // the move after it. A stop without the marker sends nothing back.
+  const moveWaits: Pick<BooksState, 'path' | 'provider' | 'backToMove'> | null = entry.pendingMove?.bank_first && !entry.hasBooks
     ? { path: 'migration', provider: entry.provider ?? entry.pendingMove.provider, backToMove: entry.pendingMove.step }
     : null
   if (entry.selectAccounts) {
@@ -231,9 +232,10 @@ export function initialState(entry: BooksEntry): BooksState {
     return { ...base, step: 'provider', path: 'migration' }
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
+  // Books in win over Kom igång's link and over a stored stop: no second import is invited.
+  if (entry.hasBooks) return { ...base, step: 'insight', path: 'migration', imported: true }
   // Kom igång's Fortsätt for a move that waits on a SIE file from any program.
   if (entry.station === 'sie') return { ...base, step: 'sie', path: 'migration' }
-  if (entry.hasBooks) return { ...base, step: 'insight', path: 'migration', imported: true }
   // A move that waits on its login or its file reopens there, as a reload does.
   if (entry.pendingMove) return { ...base, step: entry.pendingMove.step, path: 'migration', provider: entry.pendingMove.provider }
   return base
