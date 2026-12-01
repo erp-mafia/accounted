@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button'
 import { DefRow } from '@/components/ui/detail-section'
 import { Input } from '@/components/ui/input'
 import { saveSettingsInDialog } from '@/components/settings/use-save-settings'
+import { useCompanySettings } from '@/components/settings/useSettings'
 import { useCompany } from '@/contexts/CompanyContext'
+import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import {
@@ -41,8 +43,15 @@ const FIELD_INPUT: Record<AgiCompanyField, { type: string; autoComplete: string;
  */
 export function AgiCompanyDataFix({ fields, onSaved }: { fields: AgiCompanyField[]; onSaved: () => void }) {
   const t = useTranslations('salary_agi')
+  // The organisationsnummer field says what the settings page says: the
+  // number to fill in (the owner's personnummer for a form that files on it)
+  // and that a saved valid number is final (lib/company/org-number-rule.ts).
+  const tCompany = useTranslations('settings_company')
   const locale = useLocale() as ErrorLocale
-  const { role } = useCompany()
+  const { role, company } = useCompany()
+  const { settings } = useCompanySettings()
+  const entityType = settings?.entity_type ?? company?.entity_type
+  const isPersonnummerForm = isEntityType(entityType) && usesPersonnummerAsOrgNumber(entityType)
   const [values, setValues] = useState<Partial<Record<AgiCompanyField, string>>>({})
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -87,7 +96,18 @@ export function AgiCompanyDataFix({ fields, onSaved }: { fields: AgiCompanyField
             autoComplete={FIELD_INPUT[field].autoComplete}
             inputMode={FIELD_INPUT[field].inputMode}
             spellCheck={false}
+            placeholder={
+              field === 'organisationsnummer'
+                ? tCompany(isPersonnummerForm ? 'org_number_placeholder_ef' : 'org_number_placeholder')
+                : undefined
+            }
           />
+          {/* Said before the save, as on the settings page: a saved valid number is final. */}
+          {field === 'organisationsnummer' && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {tCompany(isPersonnummerForm ? 'org_number_fill_note_ef' : 'org_number_fill_note')}
+            </p>
+          )}
         </DefRow>
       ))}
       {failure && <p className="mt-1 text-sm text-destructive">{failure}</p>}
