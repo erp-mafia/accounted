@@ -34,6 +34,8 @@ import {
   type ToBookSuggestion,
 } from '@/lib/bookkeeping/to-book'
 import { useToBookRows } from './use-to-book-rows'
+import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
+import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import type { SkattekontoTransactionWithSuggestion } from '@/types/skatteverket'
 import type { MatchVoucherRow } from '@/components/transactions/MatchVoucherDialog'
 
@@ -84,6 +86,16 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   const inboxBase = inkorgV2Enabled ? INKORG_HREF : LEGACY_INBOX_HREF
 
   const counts = useMemo(() => toBookCounts(rows), [rows])
+  // Bank rows from before the imported books end that the previous system
+  // already booked: the line and the confirm Bankrader shows
+  // (PreviousSystemRowsNotice, the same read and write), asked again whenever
+  // the count of bank rows here changes. Marked rows are read away.
+  const bankRowCount = useMemo(() => rows.filter((r) => r.kind === 'bank').length, [rows])
+  const previousSystemNotice = usePreviousSystemRowsNotice({
+    openRowCount: bankRowCount,
+    onMarked: () => void refreshBankRows(),
+    onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
+  })
   const shown = rows.filter((r) => inToBookFilter(r, filter))
   // Betalning only while the rows on screen come from more than one source:
   // with one bank account it said the same name on every row. The booking
@@ -154,6 +166,9 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   return (
     <div className="space-y-4">
       <PageHeader title={t('title')} />
+
+      {/* The page's one attention line (design convention 6), once the list has read its rows. */}
+      {!loading && !failed && previousSystemNotice}
 
       {/* Each chip keeps its label on one line, and the row scrolls on its
           own when it is wider than a phone: the page never grows wider than
