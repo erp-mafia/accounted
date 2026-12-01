@@ -209,7 +209,8 @@ describe('prepareSkattekontoPaymentOrder from a momsdeklaration', () => {
         ],
       },
     })
-    expect(db.findCalls('payment_orders', 'gte')).toContainEqual(['created_at', '2026-09-30'])
+    // From the period's end, by the Swedish calendar day: midnight in Stockholm.
+    expect(db.findCalls('payment_orders', 'gte')).toContainEqual(['created_at', '2026-09-29T22:00:00.000Z'])
   })
 
   it('is closed without a payment-capable bank connection, before the declaration is read', async () => {

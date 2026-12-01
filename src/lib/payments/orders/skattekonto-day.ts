@@ -9,7 +9,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
-import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { addMonthsIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { executionDateFor, previousBankDayIso } from '@/lib/payments/bank-days'
 import { SIGNED_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
@@ -241,7 +241,8 @@ export async function readSkattekontoPaymentsLike(
 }
 
 /**
- * The company's bank payments to the skattekonto made since `since` that have
+ * The company's bank payments to the skattekonto made from the Swedish
+ * calendar day `since` on (its midnight in Stockholm, not in UTC) that have
  * not ended unpaid, each with whether it pays (skattekontoPaymentPaysDeclaration
  * of its own amount): the one read readSkattekontoPaymentsLike and
  * skattekontoOrdersDuplicates match amounts in.
@@ -255,7 +256,7 @@ async function readSkattekontoPaymentsSince(supabase: SupabaseClient, companyId:
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
     .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
-    .gte('created_at', since)
+    .gte('created_at', stockholmWallTimeToUtc(since, '00:00').toISOString())
   if (error) throw error
   const nowMs = Date.now()
   return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>).map((row) => ({
@@ -316,7 +317,7 @@ export async function skattekontoOrdersDuplicates(
     named.set(
       order.id,
       rows
-        .filter((row) => row.id !== order.id && roundOre(Number(row.amount)) === amount && row.created_at >= since)
+        .filter((row) => row.id !== order.id && roundOre(Number(row.amount)) === amount && todayIsoStockholm(new Date(row.created_at)) >= since)
         .sort((a, b) => payingFirst(a) - payingFirst(b))
         .map(possibleDuplicateOf),
     )

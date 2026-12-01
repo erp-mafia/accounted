@@ -283,7 +283,7 @@ describe('payment orders before the bank has them', () => {
     for (const id of ['draft-tax', 'invoice', 'signed']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('possible_duplicates')
     // The list and one duplicate read, however many payments wait for a signature.
     expect(findCalls('payment_orders', 'select')).toHaveLength(2)
-    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-10-01']])
+    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-09-30T22:00:00.000Z']])
     expect(findCall('payment_orders', 'select')?.[0]).toContain('purpose')
   })
 
