@@ -68,6 +68,7 @@ import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
 import type { ForeignPayee } from '@/lib/payments/supplier-payee'
+import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -269,6 +270,18 @@ function errorCodeOf(error: unknown): string {
  */
 function createRefusalCode(code: string, order: PaymentOrderRow): string {
   return code === 'OCR_REF_INVALID' && order.reference_type !== 'ocr' ? 'OCR_REF_REQUIRED' : code
+}
+
+/** A Swedbank clearing with four digits, paid from a bank that needs all five (swedbankClearingMissesFifthDigit). */
+export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
+
+/**
+ * Why the paying bank would refuse this order's payee as stored, known
+ * before the bank is asked; null when nothing here stands in the way.
+ */
+function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
+  if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
+  return null
 }
 
 function httpStatusOf(error: unknown): number | null {
@@ -520,7 +533,7 @@ async function failOrder(
   order: PaymentOrderRow,
   code: string,
   message: string | null,
-): Promise<void> {
+): Promise<boolean> {
   const { data } = await writer
     .from('payment_orders')
     .update({
@@ -540,9 +553,10 @@ async function failOrder(
     await logPaymentOrderEvents(writer, [
       { company_id: ctx.companyId, payment_order_id: order.id, batch_id: batchId, event_type: 'error', from_status: 'submitted', to_status: 'failed', actor_user_id: ctx.userId, detail: { code } },
     ], ctx.log)
-  } else {
-    ctx.log.error('bank refused a payment but its order could not be failed', undefined, { orderId: order.id, batchId, code })
+    return true
   }
+  ctx.log.error('bank refused a payment but its order could not be failed', undefined, { orderId: order.id, batchId, code })
+  return false
 }
 
 /** The create may have reached the bank and no id is held: the order stays in payment until resolved. */
@@ -860,6 +874,23 @@ async function sendAndSign(
   const writer = createServiceClient()
   let batch = claimed.batch
   const orders = claimed.orders
+  // A payee the paying bank would refuse as stored fails here, with its
+  // reason, before anything of the signing is created at the bank; the rest
+  // of the signing goes back to approved to be signed again.
+  const refusedHere = orders.flatMap((o) => {
+    const code = payeeRefusalCode(o, party.debtorBic)
+    return code ? [{ order: o, code }] : []
+  })
+  if (refusedHere.length > 0) {
+    // An order that could not be failed is left to stopSigning, which releases it like the rest.
+    const failed = new Set<string>()
+    for (const { order, code } of refusedHere) {
+      if (await failOrder(writer, ctx, batch.id, order, code, null)) failed.add(order.id)
+    }
+    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', failed)
+    const first = refusedHere[0]!
+    return { ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: first.code, payment_order_id: first.order.id } }
+  }
   const attempts = await createAttempts(writer, ctx.companyId, orders)
   // Payments abroad: the payee's bank and address from the card, checked
   // against the approved account, before anything reaches the bank.
