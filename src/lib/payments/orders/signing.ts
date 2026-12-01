@@ -63,11 +63,11 @@ import {
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
-import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
 import type { ForeignPayee } from '@/lib/payments/supplier-payee'
+import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
