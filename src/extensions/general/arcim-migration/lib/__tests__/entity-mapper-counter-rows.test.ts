@@ -30,6 +30,7 @@ import { mapVismaToSupplierInvoice } from '@/lib/providers/visma/mapper'
 import { mapFortnoxToSupplierInvoice } from '@/lib/providers/fortnox/mapper'
 import { mapBLToSupplierInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { mapSupplierInvoice } from '../entity-mapper'
+import { nameVoucherRows } from '../voucher-row-names'
 
 const map = (dto: SupplierInvoiceDto) => mapSupplierInvoice(dto, 'user-1', 'company-1', 'supplier-1')
 
@@ -251,5 +252,44 @@ describe('mapSupplierInvoice: a Björn Lundén supplier invoice, from its own vo
     expect(rowsOf(map(bl([['2440', -249], ['2641', 49.75], ['3740', 0.25], ['5420', 199]])).items))
       .toEqual([['5420', 199, 0.25, 49.75]])
     expect(rowsOf(map(bl([['2440', -249], ['5420', 249]])).items)).toEqual([['5420', 249, 0, 0]])
+  })
+
+  // BL's detail form names nothing for the account (no accountName, no text),
+  // as `bl` states its legs. The row is its account, and is never stored blank.
+  const named = (items: Record<string, unknown>[]) => items.map((item) => [item.account_number, item.description])
+
+  it('names a row BL names nothing for by the company\'s own name for the account, as the import reads it', async () => {
+    const dto = bl([['2441', -1350], ['2641', 270], ['5410', 480], ['6530', 600]])
+    const chart = async () => new Map([['5410', 'Förbrukningsinventarier'], ['6530', 'Redovisning och bokslut']])
+
+    expect(named(map(await nameVoucherRows(dto, chart)).items))
+      .toEqual([['5410', 'Förbrukningsinventarier'], ['6530', 'Redovisning och bokslut']])
+  })
+
+  it('never maps such a row without a text: with no name for it, the row says its account', () => {
+    expect(named(map(bl([['2441', -1350], ['2641', 270], ['6530', 1080]])).items)).toEqual([['6530', '6530']])
+  })
+
+  it('names the row of a kreditfaktura the same way', async () => {
+    const credit = bl([['2441', 1350], ['2641', -270], ['6530', -1080]])
+    expect(credit.invoiceTypeCode).toBe('381')
+    const chart = async () => new Map([['6530', 'Redovisning och bokslut']])
+
+    expect(named(map(credit).items)).toEqual([['6530', '6530']])
+    const mapped = map(await nameVoucherRows(credit, chart))
+    expect(mapped.invoice).toMatchObject({ is_credit_note: true, total: 1350 })
+    expect(named(mapped.items)).toEqual([['6530', 'Redovisning och bokslut']])
+  })
+
+  it('keeps the rows a Fortnox or Visma voucher sends as they are sent, an empty text included', async () => {
+    // Their rows are the provider's own, each with its own text field: an empty one is not ours to fill.
+    const chart = async () => new Map([['4010', 'Varuinköp']])
+    const fortnoxRows = fortnox([[2440, -1250], [4010, 1000], [2641, 250]])
+    const vismaRows = visma([[2440, 0, 1250], [4010, 1000, 0], [2641, 250, 0]])
+
+    expect(await nameVoucherRows(fortnoxRows, chart)).toBe(fortnoxRows)
+    expect(await nameVoucherRows(vismaRows, chart)).toBe(vismaRows)
+    expect(named(map(fortnoxRows).items)).toEqual([['4010', ''], ['2641', '']])
+    expect(named(map(vismaRows).items)).toEqual([['4010', ''], ['2641', '']])
   })
 })

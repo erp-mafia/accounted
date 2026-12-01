@@ -10,6 +10,7 @@ import { fetchInvoiceCompletionDetail, fetchInvoiceCompletionPage, type InvoiceC
 import type { ProviderName } from '@/lib/providers/types'
 import { completeInvoiceRows } from '@/lib/invoices/complete-invoice-rows'
 import { COMPLETE_INVOICE_LINES_SOURCE, planInvoiceLineCompletion, type CandidateRow } from './complete-invoice-lines'
+import { nameVoucherRows } from './voucher-row-names'
 
 const log = createLogger('invoice-completion-worker')
 const COMPANY_BUDGET_MS = 120_000
@@ -148,6 +149,20 @@ export async function completeInvoiceCompletionWork(
     return stage(currentStage, providerDeadline, fields, () => rpc<Candidate[]>(supabase,
       'load_invoice_completion_candidates', { ...args, p_mapped_only: mappedOnly }, providerDeadline))
   }
+  // The company's own names of the accounts asked, for the rows a provider
+  // read off the invoice's voucher and sent no text for (nameVoucherRows).
+  // Read under the run's budget like every query here. A chart that cannot be
+  // read stops the company for a later run with this invoice still without
+  // rows: its rows are written once, so never without their names.
+  const accountNames = async (accounts: readonly string[]) => {
+    currentStage = 'account-names'
+    const { data, error } = await stage(currentStage, Math.min(providerDeadline, Date.now() + QUERY_BUDGET_MS), fields, () => queryInExecutionBudget(
+      supabase.from('chart_of_accounts').select('account_number, account_name')
+        .eq('company_id', work.company_id).in('account_number', [...accounts]),
+    ))
+    if (error) throw new Error(`chart_of_accounts: ${error.message}`)
+    return new Map((data ?? []).map((account: { account_number: string; account_name: string }) => [account.account_number, account.account_name]))
+  }
   const process = async (mappedOnly: boolean) => {
     for (;;) {
       const batch = await candidates(mappedOnly)
@@ -175,7 +190,7 @@ export async function completeInvoiceCompletionWork(
           if (!dto || dto.id !== row.source_ref.id || dto.invoiceNumber !== row.invoice_number || dto.issueDate.slice(0, 10) !== row.invoice_date.slice(0, 10)) {
             await record(row, 'unmatched')
           } else {
-            const prepared = planInvoiceLineCompletion(row, dto, work.company_id)
+            const prepared = planInvoiceLineCompletion(row, await nameVoucherRows(dto, accountNames), work.company_id)
             if ('reason' in prepared) {
               await record(row, { noLinesAtProvider: 'provider_empty', totalMismatch: 'total_mismatch', rowsMismatch: 'rows_mismatch' }[prepared.reason])
             } else {
