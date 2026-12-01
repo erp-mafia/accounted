@@ -2296,7 +2296,7 @@
     "generate_none_line": "Inga deadlines skapades: skatteinställningarna behöver fyllas i.",
     "generate_failed_title": "Kunde inte skapa deadlines",
     "group_skattekonto_title": "Skattekonto",
-    "group_same_day": "{count} deadlines samma dag",
+    "edit_named": "Redigera {title}",
     "group_mark_done": "Markera klar",
     "group_confirm": "Bekräfta",
     "new_deadline": "Ny deadline",

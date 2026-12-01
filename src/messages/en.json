@@ -2296,7 +2296,7 @@
     "generate_none_line": "No deadlines were created: the tax settings need filling in.",
     "generate_failed_title": "Could not create deadlines",
     "group_skattekonto_title": "Skattekonto",
-    "group_same_day": "{count} deadlines on the same day",
+    "edit_named": "Edit {title}",
     "group_mark_done": "Mark as done",
     "group_confirm": "Confirm",
     "new_deadline": "New deadline",
