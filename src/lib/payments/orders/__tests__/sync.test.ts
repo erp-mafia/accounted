@@ -1261,7 +1261,7 @@ describe('syncPaymentOrderStatuses: what bounds a run', () => {
     // What the bank answers about it on every run: its refusal (422), asked the same way, is the same every time.
     const blocked = () => new PaymentProviderError('Open Payments GET 400 RESOURCE_BLOCKED', 'RESOURCE_BLOCKED', false, 422)
     const refusing = () => vi.fn().mockRejectedValue(blocked())
-    async function runAt(iso: string, orders: PaymentOrderRow[], getPaymentState: ReturnType<typeof vi.fn>) {
+    async function runAt(iso: string, orders: PaymentOrderRow[], getPaymentState: PaymentInitiationProvider['getPaymentState']) {
       vi.useFakeTimers({ toFake: ['Date'] })
       try {
         vi.setSystemTime(new Date(iso))
