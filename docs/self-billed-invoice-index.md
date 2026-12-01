@@ -26,7 +26,9 @@ escalate the numbering rule. Do not renumber, delete, or post entries to make
 the query pass. Hosted reconciliation belongs to the platform maintainers.
 
 With zero groups, apply the pending migrations through the usual Supabase
-migration runner. Writes can race the preflight. The concurrent unique build
+migration runner. The migration repeats the collision check before starting
+the index and reports this runbook if it finds duplicates. Writes can race
+that check. The concurrent unique build
 checks the live rows and fails on a collision.
 
 ## Interrupted or failed build
