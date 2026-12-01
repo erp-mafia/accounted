@@ -5,7 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
-import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrderDuplicates } from '@/lib/payments/orders/skattekonto-day'
+import { skattekontoOrderDuplicates } from '@/lib/payments/orders/skattekonto-day'
 import { isBankConfirming, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
@@ -29,9 +29,10 @@ const PrepareSchema = z.object({
  * sign_second: the bank waits for another signatory and takes that signature
  * through the API, so they sign here: decided per signing, as Kontrasignera
  * signs the whole basket (second-signature.ts).
- * possible_duplicates: on a payment to the skattekonto the bank has not
- * accepted yet, the payments of the same amount that may already pay what it
- * pays (skattekontoOrderDuplicates), for the sign dialog to name.
+ * possible_duplicates: on a payment to the skattekonto the sign dialog opens
+ * on (approved, sign_again or sign_second), the payments of the same amount
+ * that may already pay what it pays (skattekontoOrderDuplicates), for the
+ * dialog to name before the BankID starts.
  */
 export const GET = withRouteContext('payment_orders.list', async (request, { supabase, companyId, log }) => {
   const url = new URL(request.url)
@@ -90,15 +91,23 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   }
   const viaApi = await secondSignatureViaApi(supabase, companyId, [...waitingForSecond.values()].flat())
   const secondHere = new Set([...waitingForSecond].filter(([, ids]) => secondSignatureHere(ids, viaApi)).map(([batchId]) => batchId))
-  // A payment to the skattekonto someone may still approve or sign: the
-  // payments of the same amount that may already pay what it pays. Advisory:
-  // a failed read leaves the line out, never the list.
-  const notAccepted: ReadonlySet<string> = new Set(OPEN_SKATTEKONTO_ORDER_STATUSES.filter((status) => status !== 'accepted'))
+  const listed = rows.map((row) => {
+    const signing = row.batch_id ? signingStatus.get(row.batch_id) : null
+    return {
+      row,
+      bank_confirming: isBankConfirming(row, signing),
+      sign_again: isSignableAgain(row, signing),
+      sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
+    }
+  })
+  // A payment to the skattekonto the sign dialog opens on (Signera, Signera
+  // igen, Kontrasignera): the payments of the same amount that may already
+  // pay what it pays. Advisory: a failed read leaves the line out, never the list.
   const duplicates = new Map<string, SkattekontoPaymentWarning[]>()
   await Promise.all(
-    rows
-      .filter((row) => row.purpose === 'skattekonto' && notAccepted.has(row.status))
-      .map(async (row) => {
+    listed
+      .filter(({ row, sign_again, sign_second }) => row.purpose === 'skattekonto' && (row.status === 'approved' || sign_again || sign_second))
+      .map(async ({ row }) => {
         try {
           duplicates.set(row.id, await skattekontoOrderDuplicates(supabase, companyId, row))
         } catch (err) {
@@ -107,17 +116,10 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
       }),
   )
   return NextResponse.json({
-    data: rows.map((row) => {
+    data: listed.map(({ row, ...flags }) => {
       const { provider_payment_id: _bankPaymentId, ...r } = row
-      const signing = row.batch_id ? signingStatus.get(row.batch_id) : null
       const possible = duplicates.get(row.id)
-      return {
-        ...r,
-        bank_confirming: isBankConfirming(row, signing),
-        sign_again: isSignableAgain(row, signing),
-        sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
-        ...(possible ? { possible_duplicates: possible } : {}),
-      }
+      return { ...r, ...flags, ...(possible ? { possible_duplicates: possible } : {}) }
     }),
   })
 })

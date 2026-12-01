@@ -182,25 +182,27 @@ describe('skattekontoOrderDuplicates', () => {
     ...extra,
   })
 
-  it('names the other payments of its amount, those the bank pays first, itself and those signed with it left out', async () => {
+  it('names the other payments of its amount, those the bank pays first, itself left out', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({
       data: [
         row('leftover', 'approved', '2026-12-14'),
-        row('signed-with-it', 'approved', '2026-12-14'),
-        row('unsigned', 'draft', '2026-12-10'),
+        // Another leftover for another day: signed in the same BankID, it is the double payment itself.
+        row('other-leftover', 'approved', '2026-12-10'),
+        row('unsigned', 'draft', '2026-12-09'),
         row('paid', 'executed', '2026-11-11', { executed_at: '2026-11-11T09:00:00Z' }),
         row('signed', 'accepted', '2026-12-11'),
         row('other-amount', 'accepted', '2026-12-11', { amount: '30567.00' }),
       ],
     })
 
-    const named = await skattekontoOrderDuplicates(supabase as unknown as SupabaseClient, 'company-1', leftover, new Set(['signed-with-it']))
+    const named = await skattekontoOrderDuplicates(supabase as unknown as SupabaseClient, 'company-1', leftover)
 
     expect(named).toEqual([
       { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true },
       { code: 'possible_duplicate', payment_order_id: 'paid', status: 'executed', requested_execution_date: '2026-11-11', executed_at: '2026-11-11T09:00:00Z', pays_declaration: true },
-      { code: 'possible_duplicate', payment_order_id: 'unsigned', status: 'draft', requested_execution_date: '2026-12-10', executed_at: null, pays_declaration: false },
+      { code: 'possible_duplicate', payment_order_id: 'other-leftover', status: 'approved', requested_execution_date: '2026-12-10', executed_at: null, pays_declaration: false },
+      { code: 'possible_duplicate', payment_order_id: 'unsigned', status: 'draft', requested_execution_date: '2026-12-09', executed_at: null, pays_declaration: false },
     ])
     // The read a new payment gets: the company's skattekonto payments, open or executed, made since the first day of the month before.
     expect(findCalls('payment_orders', 'eq')).toEqual([

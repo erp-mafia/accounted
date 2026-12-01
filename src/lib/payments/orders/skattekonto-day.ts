@@ -13,7 +13,7 @@ import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { executionDateFor, previousBankDayIso } from '@/lib/payments/bank-days'
 import { SIGNED_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
-import { isSkattekontoPaymentUnderway, type SkattekontoPaymentSigning } from './skattekonto-underway'
+import { isSkattekontoPaymentUnderway, skattekontoDuplicateRank, type SkattekontoPaymentSigning } from './skattekonto-underway'
 import type { PaymentOrderRow } from './types'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 
@@ -252,14 +252,9 @@ export async function readSkattekontoPaymentsLike(
     .map((row) => ({ ...row, pays: skattekontoPaymentPaysDeclaration(row, amount, nowMs) }))
 }
 
-/**
- * The order the possible_duplicate warnings are given in, the first being the
- * one the dialog shows as its attention line: those the bank pays first (one
- * signed and not yet out before one executed, which may be an earlier
- * period's), then those waiting for a person to approve or sign them.
- */
+/** The order the possible_duplicate warnings are given in (skattekontoDuplicateRank). */
 export function payingFirst(row: SkattekontoPaymentLike): number {
-  return !row.pays ? 2 : row.status === 'executed' ? 1 : 0
+  return skattekontoDuplicateRank(row)
 }
 
 /** The possible_duplicate warning for a payment of the same amount. */
@@ -289,19 +284,19 @@ export interface SkattekontoOrderToSign {
  * is signed. An order does not record the declaration it pays, and one made
  * in a month pays that month's declaration or the month before's (an AGI is
  * paid from its own month on, paid_from), so the payments read are those made
- * from the first day of the month before the order's own. The order itself
- * and those signed with it (`signedWith`) are left out.
+ * from the first day of the month before the order's own. Only the order
+ * itself is left out: another of the same amount signed in the same BankID is
+ * the double payment itself, and is named.
  */
 export async function skattekontoOrderDuplicates(
   supabase: SupabaseClient,
   companyId: string,
   order: SkattekontoOrderToSign,
-  signedWith: ReadonlySet<string> = new Set(),
 ): Promise<SkattekontoPaymentWarning[]> {
   const since = addMonthsIso(`${todayIsoStockholm(new Date(order.created_at)).slice(0, 7)}-01`, -1)
   const rows = await readSkattekontoPaymentsLike(supabase, companyId, roundOre(Number(order.amount)), since)
   return rows
-    .filter((row) => row.id !== order.id && !signedWith.has(row.id))
+    .filter((row) => row.id !== order.id)
     .sort((a, b) => payingFirst(a) - payingFirst(b))
     .map(possibleDuplicateOf)
 }

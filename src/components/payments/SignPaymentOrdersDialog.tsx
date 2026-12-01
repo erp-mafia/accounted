@@ -31,7 +31,7 @@ interface SignPaymentOrdersDialogProps {
  * there): one BankID for the selected approved payments. A payment to the
  * skattekonto names, before it is signed, the other payments of the same
  * amount that may already pay what it pays (possible_duplicates, as the
- * payment dialog names them); those signed in the same BankID are left out.
+ * payment dialog names them), also one signed in the same BankID.
  */
 export function SignPaymentOrdersDialog({
   orders,
@@ -47,8 +47,8 @@ export function SignPaymentOrdersDialog({
   const [stage, setStage] = useState<SigningFlowStage>(resume ? 'signing' : 'method')
   // A resumed signing was sent to the bank before the page reloaded: the list reloads on close.
   const sent = useRef(resume !== null)
-  const signedTogether = new Set(orders.map((o) => o.id))
-  const named = orders.flatMap((o) => o.possible_duplicates ?? []).filter((w) => !signedTogether.has(w.payment_order_id ?? ''))
+  // Two of the selection of the same amount name each other: signed together, they are the double payment.
+  const named = orders.flatMap((o) => o.possible_duplicates ?? [])
   const duplicates = named.filter((w, i) => named.findIndex((other) => other.payment_order_id === w.payment_order_id) === i)
 
   function close(nextOpen: boolean) {

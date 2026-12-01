@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
+import { skattekontoDuplicateRank } from '@/lib/payments/orders/skattekonto-underway'
 import { formatDate } from '@/lib/utils'
 import type { SkattekontoPaymentWarning } from './payments-client'
 
@@ -13,8 +14,8 @@ import type { SkattekontoPaymentWarning } from './payments-client'
  * and where one is signed (Betalningar, a signing link). The first is the
  * attention line, leading to Betalningar when one of them has not gone out
  * yet (`paymentsLink`: not on a signing link, whose signer has no login); the
- * others follow as quiet lines. The warnings come in the server's order,
- * those the bank pays first. Renders nothing without one.
+ * others follow as quiet lines, those the bank pays first
+ * (skattekontoDuplicateRank). Renders nothing without one.
  */
 export function SkattekontoDuplicateLines({
   warnings,
@@ -25,7 +26,9 @@ export function SkattekontoDuplicateLines({
 }) {
   const t = useTranslations('skattekonto_bank_payment')
   const tb = useTranslations('bank_payments')
-  const [first, ...rest] = warnings
+  // Several payments' lines in one place (signed together) keep the server's order across them.
+  const rank = (w: SkattekontoPaymentWarning) => skattekontoDuplicateRank({ pays: w.pays_declaration === true || !w.status, status: w.status ?? 'executed' })
+  const [first, ...rest] = [...warnings].sort((a, b) => rank(a) - rank(b))
   if (!first) return null
 
   const partName = (w: SkattekontoPaymentWarning) => t(w.source === 'agi' ? 'part_agi' : 'part_vat', { period: w.period ?? '' })

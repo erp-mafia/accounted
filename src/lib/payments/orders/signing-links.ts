@@ -540,7 +540,7 @@ export interface SigningLinkPageData {
   /**
    * For a payment to the skattekonto in the basket the bank has not accepted
    * yet: the other payments of the same amount that may already pay what it
-   * pays (skattekontoOrderDuplicates), the basket's own left out.
+   * pays (skattekontoOrderDuplicates), the basket's own among them.
    */
   possible_duplicates: SkattekontoPaymentWarning[]
 }
@@ -630,15 +630,15 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
 /**
  * The payments of the same amount that may already pay what a skattekonto
  * payment in the basket pays, said on the page before the firmatecknare signs
- * (the check Betalningar names them by). The basket's own payments are signed
- * together and left out; a payment named for two of them is named once.
- * Advisory: a read that fails leaves the lines out, never the page.
+ * (the check Betalningar names them by). Two of the basket's own of the same
+ * amount name each other: signed together, they are the double payment. A
+ * payment named for two of them is named once. Advisory: a read that fails
+ * leaves the lines out, never the page.
  */
 async function basketDuplicates(service: SupabaseClient, companyId: string, orders: readonly LinkOrderRow[]): Promise<SkattekontoPaymentWarning[]> {
-  const basket = new Set(orders.map((o) => o.id))
   const toSign = orders.filter((o) => o.purpose === 'skattekonto' && (OPEN_SKATTEKONTO_ORDER_STATUSES as readonly string[]).includes(o.status) && o.status !== 'accepted')
   try {
-    const named = (await Promise.all(toSign.map((o) => skattekontoOrderDuplicates(service, companyId, o, basket)))).flat()
+    const named = (await Promise.all(toSign.map((o) => skattekontoOrderDuplicates(service, companyId, o)))).flat()
     return named.filter((w, i) => named.findIndex((other) => other.payment_order_id === w.payment_order_id) === i)
   } catch (err) {
     createLogger('betala').warn('signing link: skattekonto duplicates not read', { companyId, reason: (err as { message?: string })?.message })

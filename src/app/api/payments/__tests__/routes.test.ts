@@ -6,7 +6,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
 import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 
-const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
@@ -252,15 +252,16 @@ describe('payment orders before the bank has them', () => {
     expect(findCall('payment_order_batches', 'in')).toEqual(['id', [BATCH, STOPPED_BATCH, OTHER_BATCH]])
   })
 
-  it('names, on a payment to the skattekonto not yet accepted, the payments of its amount that may already pay what it pays', async () => {
+  it('names, on a payment to the skattekonto the sign dialog opens on, the payments of its amount that may already pay what it pays', async () => {
     enqueue({
       data: [
         draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
+        draftOrder({ id: 'draft-tax', purpose: 'skattekonto', status: 'draft', amount: 30568, created_at: '2026-11-23T08:40:00Z' }),
         draftOrder({ id: 'invoice', purpose: 'supplier_invoice', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
         draftOrder({ id: 'signed', purpose: 'skattekonto', status: 'accepted', amount: 30568, created_at: '2026-11-23T08:48:12Z' }),
       ],
     })
-    // The duplicate read for the leftover only: a supplier payment, and one the bank accepted, are not read.
+    // The duplicate read for the leftover only: a draft is approved first, and a supplier payment or one the bank accepted is no sign to name it at.
     enqueue({
       data: [
         { id: 'leftover', status: 'approved', amount: '30568.00', requested_execution_date: '2026-12-14', executed_at: null, signing: null },
@@ -276,8 +277,8 @@ describe('payment orders before the bank has them', () => {
     expect(body.data.find((o) => o.id === 'leftover')?.possible_duplicates).toEqual([
       { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true },
     ])
-    expect(body.data.find((o) => o.id === 'invoice')).not.toHaveProperty('possible_duplicates')
-    expect(body.data.find((o) => o.id === 'signed')).not.toHaveProperty('possible_duplicates')
+    for (const id of ['draft-tax', 'invoice', 'signed']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('possible_duplicates')
+    expect(findCalls('payment_orders', 'select')).toHaveLength(2)
     expect(findCall('payment_orders', 'select')?.[0]).toContain('purpose')
   })
 
