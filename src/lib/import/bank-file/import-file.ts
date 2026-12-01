@@ -337,7 +337,7 @@ export async function importBankFile(
       : null
     const errorMessage = [ingestProblem, unreadProblem].filter(Boolean).join('. ') || null
 
-    const { error: completionError } = await supabase
+    const { data: completedRows, error: completionError } = await supabase
       .from('bank_file_imports')
       .update({
         imported_count: ingest.imported,
@@ -348,10 +348,15 @@ export async function importBankFile(
       })
       .eq('id', importId)
       .eq('company_id', companyId)
+      .select('id')
     // The rows are in, so a failed status write fails nothing. It must not be
     // silent either: an unchecked error here once hid a phantom column, and
-    // the row stayed `processing` with zeroed counters for ever.
+    // the row stayed `processing` with zeroed counters for ever. No row
+    // matched means the session no longer writes in this company (a switch in
+    // another tab after the last row): the record stays `processing`, and
+    // importing the same file again in the right company completes it.
     if (completionError) log.warn('failed to finalize bank_file_imports record', { importId, error: completionError.message })
+    else if (!completedRows?.length) log.warn('bank_file_imports record not finalized: no row matched', { importId })
 
     // No sweep for a raw insert: it updates transactions, which a viewer cannot.
     if (sieOverlap && ingest.imported > 0 && !input.rawInsertOnly) {
