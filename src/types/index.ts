@@ -4798,6 +4798,16 @@ export interface IngestOptions {
    * duplicate. Read from the stored row's original_description.
    */
   isNotBooked?: (text: string) => boolean
+  /**
+   * The session's own client writes the rows (the dashboard's bank-file
+   * import), so the session's active company decides where it may write, and
+   * a switch in another tab moves it mid-batch. A row the database then
+   * refuses for the session, not the row (refusedByCompanyContext), stops the
+   * batch: every row left would be refused the same way. The rows from that
+   * one on are neither imported nor errors (rows_left_at_company_switch).
+   * Unset for a service-role or API-key client, which has no active company.
+   */
+  stopAtCompanySwitch?: boolean
 }
 
 /**
@@ -4860,6 +4870,12 @@ export interface IngestResult {
   other_currency?: Record<string, number>
   /** First insert error encountered, surfaced for debugging. Optional. */
   first_error?: { message: string; code?: string | null; details?: string | null; hint?: string | null }
+  /**
+   * The rows not tried because the batch stopped where the session could no
+   * longer write in the company (IngestOptions.stopAtCompanySwitch), the
+   * refused row included. Omitted when the batch ran to its end.
+   */
+  rows_left_at_company_switch?: number
 }
 
 // ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file) ──
