@@ -14421,6 +14421,7 @@
     "bank_export_northmill": "Log in → Konto → Kontoutdrag → Ladda ner (CSV)",
     "bank_export_lansforsakringar": "The transactions as CSV, or the account statements as Excel files (.xls), one file per month.",
     "bank_export_mynt": "Log in → Accounting & Export → Ready for Export → add the expenses to a report → download the report (CSV or Excel)",
+    "bank_export_paypal": "Log in at paypal.com → Reports → Activity download → All transactions, CSV → download. Every currency comes in the same file.",
     "csv_data_title": "CSV or Excel",
     "csv_data_description": "Opening balances, customers, suppliers and articles",
     "csv_chip_opening_balances": "Opening balances",

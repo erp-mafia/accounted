@@ -6648,6 +6648,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'wise',
   'wise_statement',
   'mynt',
+  'paypal',
   'generic_csv',
   'camt053',
 ] as const satisfies readonly BankFileFormatId[]

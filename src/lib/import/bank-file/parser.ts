@@ -146,6 +146,11 @@ export function generateExternalId(
     return `wise_${tx.raw_line}`
   }
 
+  // PayPal: the transaction id and the row's currency (formats/paypal.ts).
+  if (formatId === 'paypal' && tx.raw_line) {
+    return `paypal_${tx.raw_line}`
+  }
+
   // For CSV formats, create a composite hash
   const composite = `${formatId}|${tx.date}|${tx.description}|${tx.amount}|${rowIndex}`
   const hash = crypto.createHash('sha256').update(composite).digest('hex').substring(0, 16)
