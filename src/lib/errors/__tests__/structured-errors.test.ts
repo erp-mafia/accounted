@@ -139,6 +139,15 @@ describe('structured-errors registry', () => {
     expect(entry?.retryable).toBeFalsy()
     expect(entry?.message_sv).toMatch(/^Kopplingen nekades/)
   })
+
+  // /import?mode=sie opens a new upload, where the history is not shown;
+  // /import?history=sie opens the history with its Review and Undo actions.
+  it.each(['SIE_IMPORT_LEGACY_REVIEW_REQUIRED', 'SIE_IMPORT_HISTORY_RETAINED', 'SIE_IMPORT_HAS_LIVE_APPEND'])(
+    '%s sends the reader to the SIE import history, not a new upload',
+    (code) => {
+      expect(getErrorEntry(code)?.remediation?.resource).toBe('/import?history=sie')
+    },
+  )
 })
 
 describe('errorResponse', () => {
