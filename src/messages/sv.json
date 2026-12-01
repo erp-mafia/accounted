@@ -12163,6 +12163,8 @@
     "bulk_send_success_description": "{count, plural, one {# faktura bokfördes och skickades} other {# fakturor bokfördes och skickades}}",
     "bulk_send_partial_title": "Delvis klart",
     "bulk_send_partial_description": "{sent} skickade, {failed} kunde inte skickas.",
+    "bulk_send_followup_failed": "{count, plural, one {# faktura skickades men ett efterföljande steg misslyckades.} other {# fakturor skickades men ett efterföljande steg misslyckades.}} Kontrollera fakturan och bokföringen.",
+    "bulk_send_followup_failed_customers": "{count, plural, one {Gäller fakturan till {customers}.} other {Gäller fakturorna till {customers}.}}",
     "status_overdue_days": "Förfallen {days} dgr",
     "status_paid_date": "Betald {date}",
     "status_peppol_failed": "Peppol misslyckades",

@@ -1054,6 +1054,9 @@ export default function InvoicesPage() {
   // draft that fails is named and stays ticked; it never stops the rest.
   // No booking's review is shown here (review_shown: false), so a booking a
   // booking review rule matches is refused, not stamped as reviewed.
+  // A send that answers `partial` reached the customer but a follow-up step
+  // failed (periodisering, PDF link, payment link): it counts as sent, so it
+  // is never sent again, and the toast names it, as the single send warns.
   async function handleBulkSend() {
     const ids = invoices
       .filter((inv) => selectedIds.has(inv.id) && inv.status === 'draft')
@@ -1062,6 +1065,7 @@ export default function InvoicesPage() {
     if (ids.length === 0) return
     setBulkSendProgress({ done: 0, total: ids.length })
     const sent: string[] = []
+    const followUpFailed: string[] = []
     const failed: Array<{ id: string; error: string }> = []
     for (const id of ids) {
       try {
@@ -1070,19 +1074,39 @@ export default function InvoicesPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ review_shown: false }),
         })
-        if (res.ok) sent.push(id)
-        else failed.push({ id, error: await getResponseErrorMessage(res, 'invoice', locale === 'en' ? 'en' : 'sv') })
+        if (res.ok) {
+          sent.push(id)
+          const data = (await res.json().catch(() => null)) as { partial?: boolean } | null
+          if (data?.partial) followUpFailed.push(id)
+        } else {
+          failed.push({ id, error: await getResponseErrorMessage(res, 'invoice', locale === 'en' ? 'en' : 'sv') })
+        }
       } catch (err) {
         failed.push({ id, error: getErrorMessage(err) })
       }
       setBulkSendProgress({ done: sent.length + failed.length, total: ids.length })
     }
 
+    const byId = new Map(invoices.map((inv) => [inv.id, inv]))
+    const customerOf = (id: string) => (byId.get(id)?.customer as { name: string } | null)?.name ?? null
+    const followUpCustomers = [...new Set(followUpFailed.map(customerOf).filter((name): name is string => !!name))]
+    const followUpLines =
+      followUpFailed.length > 0
+        ? [
+            t('bulk_send_followup_failed', { count: followUpFailed.length }),
+            followUpCustomers.length > 0
+              ? t('bulk_send_followup_failed_customers', {
+                  count: followUpFailed.length,
+                  customers: followUpCustomers.join(', '),
+                })
+              : '',
+          ]
+        : []
+
     if (failed.length > 0) {
-      const byId = new Map(invoices.map((inv) => [inv.id, inv]))
       const named = failed.slice(0, 3).map((f) => {
         const inv = byId.get(f.id)
-        const customer = (inv?.customer as { name: string } | null)?.name ?? null
+        const customer = customerOf(f.id)
         const label = inv?.invoice_number ?? (customer ? t('bulk_book_failed_draft_label', { customer }) : null)
         return label ? `${label}: ${f.error}` : f.error
       })
@@ -1092,6 +1116,7 @@ export default function InvoicesPage() {
           t('bulk_send_partial_description', { sent: sent.length, failed: failed.length }),
           ...named,
           failed.length > 3 ? t('bulk_book_failed_more', { count: failed.length - 3 }) : '',
+          ...followUpLines,
         ]
           .filter(Boolean)
           .join(' '),
@@ -1101,7 +1126,10 @@ export default function InvoicesPage() {
     } else {
       toast({
         title: t('bulk_send_success_title'),
-        description: t('bulk_send_success_description', { count: sent.length }),
+        description:
+          followUpLines.length > 0
+            ? [`${t('bulk_send_success_description', { count: sent.length })}.`, ...followUpLines].filter(Boolean).join(' ')
+            : t('bulk_send_success_description', { count: sent.length }),
       })
       selection.clear()
     }

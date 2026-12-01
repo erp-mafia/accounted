@@ -12163,6 +12163,8 @@
     "bulk_send_success_description": "{count, plural, one {# invoice was booked and sent} other {# invoices were booked and sent}}",
     "bulk_send_partial_title": "Partly done",
     "bulk_send_partial_description": "{sent} sent, {failed} could not be sent.",
+    "bulk_send_followup_failed": "{count, plural, one {# invoice was sent but a follow-up step failed.} other {# invoices were sent but a follow-up step failed.}} Check the invoice and the bookkeeping.",
+    "bulk_send_followup_failed_customers": "{count, plural, one {The invoice to {customers}.} other {The invoices to {customers}.}}",
     "status_overdue_days": "Overdue {days} d",
     "status_paid_date": "Paid {date}",
     "status_peppol_failed": "Peppol failed",
