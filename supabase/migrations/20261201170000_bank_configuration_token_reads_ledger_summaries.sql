@@ -17,9 +17,12 @@
 -- step with the journal by triggers. An account is in the set when its rows
 -- count at least one line (the slots of a key sum to the key's line count,
 -- so a key whose lines all left sums to zero until compaction removes it).
--- The primary key (company_id, fiscal_period_id, account_number, ...) holds
--- the 19xx range as an index condition, so the read touches only the
--- company's summary rows on 19xx accounts. A company without summaries keeps
+-- The read is one range of the primary key (company_id, fiscal_period_id,
+-- account_number, ...): the company's summary index entries, checked against
+-- the 19xx range inside the index (account_number follows fiscal_period_id,
+-- so the range is not a prefix), and only the 19xx rows fetched from the
+-- table. One summary row per account and day is far fewer than one probe
+-- per verifikat. A company without summaries keeps
 -- the line read unchanged, as in cash_account_ledger_evidence
 -- (20261031110900).
 --

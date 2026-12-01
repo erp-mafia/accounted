@@ -13,7 +13,8 @@ import { insertDraftJournalEntry, seedCompany } from '@/tests/pg/fixtures'
 // The oracle is the previous body (20261028121000), run on the same rows.
 // The two are compared after every write path that changes the set or its
 // summary rows (posting, a draft, storno, inline rättelse from another
-// backend, a deleted verifikat), on both the summary and the line path, and
+// backend, a date moved by metadata rättelse, compaction, a deleted
+// verifikat), on both the summary and the line path, and
 // as the company's own member under RLS.
 
 type Q = Pick<PoolClient, 'query'>
@@ -36,7 +37,7 @@ const OLD_LEDGERS_SQL = `
     WHERE j.company_id = $1::uuid AND j.status IN ('posted','reversed') AND l.account_number ~ '^19[0-9]{2}$'
   ) x`
 
-const ACCOUNTS = ['1910', '1930', '1940', '1950', '1960', '19A0', '2440', '5010']
+const ACCOUNTS = ['1910', '1920', '1930', '1940', '1950', '1960', '19A0', '2440', '5010']
 
 interface World {
   userId: string
@@ -189,13 +190,23 @@ describe('bank_configuration_token: the posted 19xx ledger set from the summarie
     expect(Number(slots[0].lines)).toBe(0)
     await expectSameToken(w, ['1930', '1940', '1960'])
 
-    // The last verifikat, the only one on 1910, deleted.
-    const last = await post(w, { date: '2026-05-01', voucher: 7, lines: [{ account: '5010', debit: 20 }, { account: '1910', credit: 20 }] })
+    // A date moved by metadata rättelse, and the slots folded by compaction.
+    const moved = await post(w, { date: '2026-04-10', voucher: 7, lines: [{ account: '5010', debit: 40 }, { account: '1910', credit: 40 }] })
+    await getPool().query(
+      `SELECT public.correct_entry_metadata($1::uuid, $2::uuid, NULL, '2026-04-20'::date, $3::uuid)`,
+      [w.companyId, moved.id, w.userId],
+    )
     await expectSameToken(w, ['1910', '1930', '1940', '1960'])
+    await getPool().query(`SELECT public.compact_ledger_account_days($1)`, [w.companyId])
+    await expectSameToken(w, ['1910', '1930', '1940', '1960'])
+
+    // The last verifikat, the only one on 1920, deleted.
+    const last = await post(w, { date: '2026-05-01', voucher: 8, lines: [{ account: '5010', debit: 20 }, { account: '1920', credit: 20 }] })
+    await expectSameToken(w, ['1910', '1920', '1930', '1940', '1960'])
     await getPool().query(
       `INSERT INTO public.voucher_sequences (user_id, company_id, fiscal_period_id, voucher_series, last_number)
-       VALUES ($1, $2, $3, 'A', 7)
-       ON CONFLICT (company_id, fiscal_period_id, voucher_series) DO UPDATE SET last_number = 7`,
+       VALUES ($1, $2, $3, 'A', 8)
+       ON CONFLICT (company_id, fiscal_period_id, voucher_series) DO UPDATE SET last_number = 8`,
       [w.userId, w.companyId, w.periodId],
     )
     await withUserContext(w.userId, async (client) => {
@@ -203,7 +214,7 @@ describe('bank_configuration_token: the posted 19xx ledger set from the summarie
       expect(rows[0].r.deleted).toBe(true)
       await client.query('RESET ROLE')
       const after = await tokens(w.companyId, client)
-      expect(after.ledgers).toEqual(['1930', '1940', '1960'])
+      expect(after.ledgers).toEqual(['1910', '1930', '1940', '1960'])
       expect(after.token).toBe(after.old)
     })
   })
