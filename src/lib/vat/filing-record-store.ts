@@ -49,6 +49,7 @@ import {
   type VatFilingRecord,
   type VatPeriodKey,
 } from './filing-record'
+import { compareVatPeriods } from './period-defaults'
 
 const log = createLogger('vat/filing-record-store')
 
@@ -166,6 +167,8 @@ interface FilingSettingsRow {
   vat_taxable_base_over_40m: boolean | null
   vat_has_eu_trade: boolean | null
   vat_filing_method: string | null
+  /** The saved redovisningsperiod: 'monthly', 'quarterly' or 'yearly'. */
+  moms_period: string | null
 }
 
 interface FilingSettings {
@@ -184,7 +187,7 @@ async function loadFilingSettings(
 ): Promise<FilingSettings> {
   const { data, error } = await supabase
     .from('company_settings')
-    .select('entity_type, fiscal_year_start_month, vat_taxable_base_over_40m, vat_has_eu_trade, vat_filing_method')
+    .select('entity_type, fiscal_year_start_month, vat_taxable_base_over_40m, vat_has_eu_trade, vat_filing_method, moms_period')
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw error
@@ -791,6 +794,13 @@ export interface EarlierVatPeriod extends VatFilingPeriodPlacement {
   state: EarlierVatPeriodState
 }
 
+export interface MarkEarlierVatPeriodsFiledInput extends VatFilingPeriodInput {
+  /** The first period to mark, included; omitted, from the first period of the books. */
+  from?: VatPeriodKey
+  /** Attribution on the rows this call creates. */
+  userId?: string | null
+}
+
 export type MarkEarlierVatPeriodsFiledResult =
   | {
       ok: true
@@ -804,6 +814,7 @@ export type MarkEarlierVatPeriodsFiledResult =
         | 'VAT_FILING_DATE_BEFORE_PERIOD_END'
         | 'VAT_FILING_DATE_IN_FUTURE'
         | 'VAT_FILING_NOTHING_TO_MARK'
+        | 'VAT_FILING_CADENCE_MISMATCH'
         | 'CONFLICT'
     }
 
@@ -850,7 +861,7 @@ async function planEarlierVatPeriods(
         .select('id, key')
         .eq('company_id', companyId)
         .eq('extension_id', 'skatteverket')
-        .like('key', 'submission_%')
+        .like('key', 'submission\\_%')
         .order('id', { ascending: true })
         .range(from, to),
     ),
@@ -920,7 +931,15 @@ export async function listEarlierVatPeriods(
  * reference), so every reader of the filing record, the changes to a filed
  * period included, reads it the same. A period on record as filed, or with a
  * declaration started through the connection, is left as is. The named
- * period must have ended, by the manual mark's own date rule.
+ * period must have ended, by the manual mark's own date rule, and `from`
+ * bounds the range from below.
+ *
+ * Only in the company's saved redovisningsperiod (company_settings
+ * .moms_period): the Moms page can show another cadence for a while, and
+ * marking a run of periods in a cadence the company does not file in would
+ * record declarations that never existed. Which cadence an earlier year was
+ * filed in is not recorded anywhere, so a company whose cadence changed
+ * bounds the range with `from`.
  *
  * One update per slice of pending rows and one insert for the periods that
  * have no row, never a round trip per period. A row another writer changed
@@ -932,7 +951,7 @@ export async function listEarlierVatPeriods(
 export async function markEarlierVatPeriodsFiled(
   supabase: SupabaseClient,
   companyId: string,
-  input: VatFilingPeriodInput & { userId?: string | null },
+  input: MarkEarlierVatPeriodsFiledInput,
   opts: { today?: string } = {},
 ): Promise<MarkEarlierVatPeriodsFiledResult> {
   const today = opts.today ?? todayIsoStockholm()
@@ -953,14 +972,19 @@ export async function markEarlierVatPeriodsFiled(
 async function markEarlierVatPeriodsFiledOnce(
   supabase: SupabaseClient,
   companyId: string,
-  input: VatFilingPeriodInput & { userId?: string | null },
+  input: MarkEarlierVatPeriodsFiledInput,
   today: string,
 ): Promise<
   | Extract<MarkEarlierVatPeriodsFiledResult, { ok: false }>
   | { ok: true; marked: VatFilingRecord[]; raced: boolean }
 > {
   const settings = await loadFilingSettings(supabase, companyId)
-  const problem = vatFilingDateProblem({ ...input, filedOn: today }, today, settings.fiscalYearEndMonth(input.year))
+  if (settings.row?.moms_period !== input.periodType) return { ok: false, code: 'VAT_FILING_CADENCE_MISMATCH' }
+  const problem = vatFilingDateProblem(
+    { periodType: input.periodType, year: input.year, period: input.period, filedOn: today },
+    today,
+    settings.fiscalYearEndMonth(input.year),
+  )
   if (problem) return { ok: false, code: problem }
   const planned = await planEarlierVatPeriods(
     supabase,
@@ -970,7 +994,10 @@ async function markEarlierVatPeriodsFiledOnce(
     { year: input.year, period: input.period },
     today,
   )
-  const toMark = planned.filter((period) => period.state === 'unfiled')
+  const from = input.from
+  const toMark = planned.filter(
+    (period) => period.state === 'unfiled' && (!from || compareVatPeriods(period, from) >= 0),
+  )
   if (toMark.length === 0) return { ok: true, marked: [], raced: false }
 
   const completedAt = filedOnToCompletedAt(today)

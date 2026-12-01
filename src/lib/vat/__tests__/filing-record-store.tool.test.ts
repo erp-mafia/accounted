@@ -116,6 +116,9 @@ describe('the filing record (real PostgREST)', () => {
       ['2025-01-01', '2025-12-31'],
       ['2026-01-01', '2026-12-31'],
     ])
+    await getPool().query(`UPDATE public.company_settings SET moms_period = 'quarterly' WHERE company_id = $1`, [
+      company.companyId,
+    ])
     await insertDeadline(company, 'moms_quarterly', '2025-Q2', '2025-08-17')
     await insertDeadline(company, 'moms_quarterly', '2026-Q2', '2026-08-17')
     await expect(

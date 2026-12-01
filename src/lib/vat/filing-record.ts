@@ -150,12 +150,13 @@ export interface VatPeriodKey {
 
 /**
  * The periods of one cadence the company's books cover, oldest first, up to
- * and including `through`. Monthly and quarterly: every calendar period from
- * the one holding the first day of the earliest recorded räkenskapsår.
- * Yearly: every recorded räkenskapsår, keyed by the year it ends in. Empty
- * without recorded years. Whether a period has ended is the caller's
- * question. Marking earlier periods as filed (filing-record-store.ts) marks
- * from these, and the Moms page offers it when one of them is not filed.
+ * and including `through`. Monthly and quarterly: every calendar period that
+ * overlaps a recorded räkenskapsår, from the one holding its first day to the
+ * one holding its last, so a gap between recorded years yields nothing and an
+ * extended first year counts from its own first month. Yearly: every
+ * recorded räkenskapsår, keyed by the year it ends in. Empty without
+ * recorded years. Whether a period has ended is the caller's question.
+ * Marking earlier periods as filed (filing-record-store.ts) marks from these.
  */
 export function vatPeriodsOfBooks(
   periodType: VatFilingPeriodType,
@@ -169,22 +170,20 @@ export function vatPeriodsOfBooks(
       .sort((a, b) => a - b)
       .map((year) => ({ year, period: 1 }))
   }
-  let firstDay: string | null = null
+  const holding = (day: string): VatPeriodKey => {
+    const month = Number(day.slice(5, 7))
+    return { year: Number(day.slice(0, 4)), period: periodType === 'monthly' ? month : Math.ceil(month / 3) }
+  }
+  // Adjacent or overlapping years share a period: kept once.
+  const covered = new Map<string, VatPeriodKey>()
   for (const fy of fiscalYears) {
-    if (firstDay === null || fy.period_start < firstDay) firstDay = fy.period_start
+    const last = holding(fy.period_end)
+    const stop = compareVatPeriods(last, through) < 0 ? last : through
+    for (let cursor = holding(fy.period_start); compareVatPeriods(cursor, stop) <= 0; cursor = nextVatPeriod(periodType, cursor)) {
+      covered.set(`${cursor.year}:${cursor.period}`, cursor)
+    }
   }
-  if (firstDay === null) return []
-  const month = Number(firstDay.slice(5, 7))
-  const periods: VatPeriodKey[] = []
-  let cursor: VatPeriodKey = {
-    year: Number(firstDay.slice(0, 4)),
-    period: periodType === 'monthly' ? month : Math.ceil(month / 3),
-  }
-  while (compareVatPeriods(cursor, through) <= 0) {
-    periods.push(cursor)
-    cursor = nextVatPeriod(periodType, cursor)
-  }
-  return periods
+  return [...covered.values()].sort(compareVatPeriods)
 }
 
 /**

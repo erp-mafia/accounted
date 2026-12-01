@@ -21,6 +21,7 @@ const CALENDAR_AB = {
   vat_taxable_base_over_40m: false,
   vat_has_eu_trade: false,
   vat_filing_method: 'electronic',
+  moms_period: 'quarterly',
 }
 
 const YEARS = [
@@ -45,8 +46,10 @@ function createSupabase(opts: {
   deadlines: { data?: unknown; error?: unknown }[]
   submissions?: string[]
   years?: typeof YEARS
+  settings?: Record<string, unknown>
 }) {
   const captured: Captured[] = []
+  const submissionReads: unknown[][][] = []
   let idx = 0
   const from = (table: string) => {
     const entry: Captured = { kind: 'select', filters: [] }
@@ -70,10 +73,11 @@ function createSupabase(opts: {
       return b
     }
     b.then = (resolve: (v: unknown) => void) => {
-      if (table === 'company_settings') return resolve({ data: CALENDAR_AB, error: null })
+      if (table === 'company_settings') return resolve({ data: opts.settings ?? CALENDAR_AB, error: null })
       if (table === 'fiscal_periods') return resolve({ data: opts.years ?? YEARS, error: null })
       if (table === 'vat_eu_trade_fiscal_years') return resolve({ data: [], error: null })
       if (table === 'extension_data') {
+        submissionReads.push(entry.filters)
         const keys = opts.submissions ?? []
         return resolve({ data: keys.map((key, i) => ({ id: `x-${i}`, key })), error: null })
       }
@@ -83,7 +87,7 @@ function createSupabase(opts: {
     }
     return b
   }
-  return { supabase: { from } as unknown as SupabaseClient, captured }
+  return { supabase: { from } as unknown as SupabaseClient, captured, submissionReads }
 }
 
 function pendingRow(id: string, taxPeriod: string) {
@@ -144,6 +148,58 @@ describe('vatPeriodsOfBooks', () => {
     ])
   })
 
+  it('skips a gap between recorded räkenskapsår', () => {
+    const years = [
+      { period_start: '1993-01-01', period_end: '1993-12-31' },
+      { period_start: '2025-01-01', period_end: '2025-12-31' },
+    ]
+    expect(vatPeriodsOfBooks('quarterly', years, { year: 2025, period: 2 })).toEqual([
+      { year: 1993, period: 1 },
+      { year: 1993, period: 2 },
+      { year: 1993, period: 3 },
+      { year: 1993, period: 4 },
+      { year: 2025, period: 1 },
+      { year: 2025, period: 2 },
+    ])
+  })
+
+  it('keeps a period shared by adjacent or overlapping years once', () => {
+    const overlapping = [
+      { period_start: '2024-06-01', period_end: '2024-12-31' },
+      { period_start: '2024-01-01', period_end: '2024-06-30' },
+    ]
+    const months = vatPeriodsOfBooks('monthly', overlapping, { year: 2024, period: 12 })
+    expect(months).toHaveLength(12)
+    expect(months[0]).toEqual({ year: 2024, period: 1 })
+    expect(months[11]).toEqual({ year: 2024, period: 12 })
+
+    const brokenAdjacent = [
+      { period_start: '2023-07-01', period_end: '2024-06-30' },
+      { period_start: '2024-07-01', period_end: '2025-06-30' },
+    ]
+    expect(vatPeriodsOfBooks('quarterly', brokenAdjacent, { year: 2024, period: 4 })).toEqual([
+      { year: 2023, period: 3 },
+      { year: 2023, period: 4 },
+      { year: 2024, period: 1 },
+      { year: 2024, period: 2 },
+      { year: 2024, period: 3 },
+      { year: 2024, period: 4 },
+    ])
+  })
+
+  it('counts an extended first year from the period holding its first day', () => {
+    const years = [
+      { period_start: '2023-05-15', period_end: '2024-12-31' },
+      { period_start: '2025-01-01', period_end: '2025-12-31' },
+    ]
+    expect(vatPeriodsOfBooks('quarterly', years, { year: 2023, period: 4 })).toEqual([
+      { year: 2023, period: 2 },
+      { year: 2023, period: 3 },
+      { year: 2023, period: 4 },
+    ])
+    expect(vatPeriodsOfBooks('quarterly', years, { year: 2025, period: 4 })).toHaveLength(11)
+  })
+
   it('is empty without recorded years or before the books start', () => {
     expect(vatPeriodsOfBooks('monthly', [], { year: 2025, period: 1 })).toEqual([])
     expect(vatPeriodsOfBooks('quarterly', YEARS, { year: 2023, period: 4 })).toEqual([])
@@ -158,7 +214,7 @@ describe('vatSubmissionStateKey', () => {
 
 describe('listEarlierVatPeriods', () => {
   it('lists every ended period of the books with where it stands', async () => {
-    const { supabase, captured } = createSupabase({
+    const { supabase, captured, submissionReads } = createSupabase({
       deadlines: [
         {
           data: [
@@ -189,6 +245,14 @@ describe('listEarlierVatPeriods', () => {
       period_end: '2024-06-30',
       state: 'unfiled',
     })
+    // The submission states are read by an escaped prefix: `_` is a LIKE wildcard.
+    expect(submissionReads[0]).toEqual(
+      expect.arrayContaining([
+        ['eq', 'company_id', COMPANY],
+        ['eq', 'extension_id', 'skatteverket'],
+        ['like', 'key', 'submission\\_%'],
+      ]),
+    )
     // One read of the deadlines, scoped to the company's live moms rows.
     expect(captured).toHaveLength(1)
     expect(captured[0].filters).toEqual(
@@ -269,6 +333,42 @@ describe('markEarlierVatPeriodsFiled', () => {
       })
     }
     expect(inserted[0].due_date).toBe('2025-02-12')
+  })
+
+  it('refuses a cadence other than the saved redovisningsperiod, before reading any deadline', async () => {
+    const monthly = createSupabase({ deadlines: [], settings: { ...CALENDAR_AB, moms_period: 'monthly' } })
+    expect(await markEarlierVatPeriodsFiled(monthly.supabase, COMPANY, through2025, { today: TODAY })).toEqual({
+      ok: false,
+      code: 'VAT_FILING_CADENCE_MISMATCH',
+    })
+    expect(monthly.captured).toHaveLength(0)
+
+    const unset = createSupabase({ deadlines: [], settings: { ...CALENDAR_AB, moms_period: null } })
+    expect(await markEarlierVatPeriodsFiled(unset.supabase, COMPANY, through2025, { today: TODAY })).toEqual({
+      ok: false,
+      code: 'VAT_FILING_CADENCE_MISMATCH',
+    })
+    expect(unset.captured).toHaveLength(0)
+  })
+
+  it('marks nothing before `from`', async () => {
+    const { supabase, captured } = createSupabase({
+      deadlines: [
+        { data: [pendingRow('d-q1', '2024-Q1'), pendingRow('d-q4', '2024-Q4')] },
+        { data: [writtenRow('d-q4', '2024-Q4')] },
+        { data: [writtenRow('n-1', '2025-Q1')] },
+      ],
+    })
+    const result = await markEarlierVatPeriodsFiled(
+      supabase,
+      COMPANY,
+      { periodType: 'quarterly', year: 2025, period: 1, from: { year: 2024, period: 4 } },
+      { today: TODAY },
+    )
+    expect(result.ok && result.marked.map((r) => r.tax_period)).toEqual(['2024-Q4', '2025-Q1'])
+    const [, update, insert] = captured
+    expect(update.filters).toContainEqual(['in', 'id', ['d-q4']])
+    expect((insert.payload as Record<string, unknown>[]).map((row) => row.tax_period)).toEqual(['2025-Q1'])
   })
 
   it('refuses a last period that has not ended, before reading any deadline', async () => {

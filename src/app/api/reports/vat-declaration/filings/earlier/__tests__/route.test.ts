@@ -135,6 +135,35 @@ describe('POST /api/reports/vat-declaration/filings/earlier', () => {
     expect(store.markEarlierVatPeriodsFiled).not.toHaveBeenCalled()
   })
 
+  it('returns 400 for a first period after the last one, or outside the cadence', async () => {
+    auth()
+    const after = await POST(
+      createMockRequest(PATH, { method: 'POST', body: { ...validBody, from: { year: 2026, period: 1 } } }),
+    )
+    expect(after.status).toBe(400)
+    const sameYearLater = await POST(
+      createMockRequest(PATH, { method: 'POST', body: { ...validBody, period: 2, from: { year: 2025, period: 3 } } }),
+    )
+    expect(sameYearLater.status).toBe(400)
+    const outside = await POST(
+      createMockRequest(PATH, { method: 'POST', body: { ...validBody, from: { year: 2024, period: 5 } } }),
+    )
+    expect(outside.status).toBe(400)
+    expect(store.markEarlierVatPeriodsFiled).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 for a cadence other than the saved redovisningsperiod', async () => {
+    auth()
+    store.markEarlierVatPeriodsFiled.mockResolvedValue({ ok: false, code: 'VAT_FILING_CADENCE_MISMATCH' })
+    const res = await POST(
+      createMockRequest(PATH, { method: 'POST', body: { period_type: 'monthly', year: 2025, period: 12 } }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VAT_FILING_CADENCE_MISMATCH')
+    expect(body.error.message).toContain('redovisningsperiod')
+  })
+
   it('returns 400 when the last period has not ended', async () => {
     auth()
     store.markEarlierVatPeriodsFiled.mockResolvedValue({ ok: false, code: 'VAT_FILING_PERIOD_NOT_ENDED' })
@@ -171,6 +200,23 @@ describe('POST /api/reports/vat-declaration/filings/earlier', () => {
       periodType: 'quarterly',
       year: 2025,
       period: 4,
+      from: undefined,
+      userId: 'user-1',
+    })
+  })
+
+  it('passes the first period on when one is named', async () => {
+    auth()
+    store.markEarlierVatPeriodsFiled.mockResolvedValue({ ok: true, marked: [RECORD] })
+    const res = await POST(
+      createMockRequest(PATH, { method: 'POST', body: { ...validBody, from: { year: 2025, period: 1 } } }),
+    )
+    expect(res.status).toBe(200)
+    expect(store.markEarlierVatPeriodsFiled).toHaveBeenCalledWith({}, 'company-1', {
+      periodType: 'quarterly',
+      year: 2025,
+      period: 4,
+      from: { year: 2025, period: 1 },
       userId: 'user-1',
     })
   })
