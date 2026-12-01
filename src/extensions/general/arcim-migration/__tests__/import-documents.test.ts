@@ -30,6 +30,8 @@ import {
   recordImportedInvoiceDelivery,
 } from '@/lib/invoices/invoice-deliveries'
 import { BokioApiError } from '@/lib/providers/bokio/client'
+import { VismaApiError } from '@/lib/providers/visma/client'
+import { fetchVismaInvoicePdf, VismaFileDownloadError } from '@/lib/providers/visma/attachments'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
 import {
   FortnoxDocumentScopesRequiredError,
@@ -37,6 +39,7 @@ import {
   ProviderConnectionRefusedError,
 } from '../lib/import-documents'
 import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
+import { dbError } from '@/lib/errors/db-error'
 
 // The Bokio client is constructed but never called directly (the attachments
 // module is mocked), so a bare stub avoids touching real config/rate-limiter.
@@ -48,6 +51,14 @@ vi.mock('@/lib/providers/bokio/client', async (importOriginal) => {
 vi.mock('@/lib/providers/fortnox/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/providers/fortnox/client')>()
   return { ...actual, FortnoxClient: class {} }
+})
+vi.mock('@/lib/providers/visma/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/providers/visma/client')>()
+  return { ...actual, VismaClient: class {} }
+})
+vi.mock('@/lib/providers/visma/attachments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/providers/visma/attachments')>()
+  return { ...actual, fetchVismaInvoicePdf: vi.fn() }
 })
 vi.mock('@/lib/providers/resolve-consent', () => ({ resolveConsent: vi.fn() }))
 vi.mock('@/lib/providers/bokio/attachments', () => ({
@@ -98,6 +109,7 @@ const mockInvoicePreview = vi.mocked(fetchFortnoxInvoicePreview)
 const mockDeleteDocument = vi.mocked(deleteDocument)
 const mockInvoicesWithImportedCopy = vi.mocked(fetchInvoicesWithImportedCopy)
 const mockRecordImportedDelivery = vi.mocked(recordImportedInvoiceDelivery)
+const mockVismaInvoicePdf = vi.mocked(fetchVismaInvoicePdf)
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -126,6 +138,18 @@ function rangeMockSupabase(byTable: Record<string, unknown[]>): SupabaseClient {
 
 function bytesOf(text: string): ArrayBuffer {
   return new TextEncoder().encode(text).buffer as ArrayBuffer
+}
+
+/**
+ * What uploadDocument throws once the session's active company is another
+ * than the run's: document_attachments_insert refuses the row, and the
+ * SQLSTATE is kept (dbError), as the production log recorded it.
+ */
+function refusedByInsertPolicy(): Error {
+  return dbError(
+    { code: '42501', message: 'new row violates row-level security policy for table "document_attachments"' },
+    'Failed to create document record',
+  )
 }
 
 beforeEach(() => {
@@ -1797,6 +1821,77 @@ describe('importProviderDocuments', () => {
       expect(shouldContinue).toHaveBeenCalledTimes(2)
       expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(1)
     })
+
+    describe('the active company switched in another tab mid-run', () => {
+      // Distinct bytes per file, so no file is skipped as already archived.
+      const wireThreeFiles = () => {
+        const supabase = wireFortnox({ connections: THREE_CONNECTIONS })
+        mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => ({
+          bytes: bytesOf('PDF-' + id),
+          contentType: 'application/pdf',
+        }))
+        return supabase
+      }
+
+      it('stops at the first refused file, leaves it next in line and counts no file failed', async () => {
+        const supabase = wireThreeFiles()
+        // file-a goes in; the switch lands before file-b.
+        mockUpload.mockResolvedValueOnce({ id: 'doc-a' } as never).mockRejectedValue(refusedByInsertPolicy())
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({
+          total: 3,
+          scanned: 1,
+          linked: 1,
+          failed: 0,
+          partial: true,
+          nextCursor: 'file-a',
+          companyContextRefused: true,
+        })
+        // file-c is never fetched: it would be refused the same way.
+        expect(mockUpload).toHaveBeenCalledTimes(2)
+        expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(2)
+      })
+
+      it('hands back the cursor it started from when the first file of the slice is refused', async () => {
+        const supabase = wireThreeFiles()
+        mockUpload.mockRejectedValue(refusedByInsertPolicy())
+
+        const result = await importProviderDocuments({
+          supabase,
+          companyId: COMPANY,
+          userId: USER,
+          consentId: 'c1',
+          cursor: 'file-a',
+        })
+
+        expect(result).toMatchObject({
+          scanned: 0,
+          linked: 0,
+          failed: 0,
+          partial: true,
+          nextCursor: 'file-a',
+          companyContextRefused: true,
+        })
+        expect(mockUpload).toHaveBeenCalledTimes(1)
+      })
+
+      it('still counts a file the database refuses for its own reason and carries on', async () => {
+        const supabase = wireThreeFiles()
+        mockUpload
+          .mockResolvedValueOnce({ id: 'doc-a' } as never)
+          .mockRejectedValueOnce(
+            dbError({ code: 'P0001', message: 'Cannot attach documents to entries in a locked/closed fiscal period' }),
+          )
+          .mockResolvedValueOnce({ id: 'doc-c' } as never)
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ scanned: 3, linked: 2, failed: 1, partial: false, nextCursor: null })
+        expect(result.companyContextRefused).toBeUndefined()
+      })
+    })
   })
 })
 
@@ -1805,6 +1900,7 @@ describe('Fortnox customer invoice copies (#165)', () => {
     id: string
     status: string
     journal_entry_id: string | null
+    invoice_number?: string
   }
 
   /**
@@ -2305,6 +2401,25 @@ describe('Fortnox customer invoice copies (#165)', () => {
     expect(mockRecordImportedDelivery).toHaveBeenCalledTimes(1)
   })
 
+  it('stops before a copy the database refuses once the active company was switched, without counting it failed', async () => {
+    mockInvoicePreview
+      .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-1'), contentType: 'application/pdf' })
+      .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-2'), contentType: 'application/pdf' })
+    mockUpload.mockResolvedValueOnce({ id: 'doc-1' } as never).mockRejectedValueOnce(refusedByInsertPolicy())
+    const { supabase } = withCustomerInvoices(
+      wireCustomerInvoices(),
+      [PAID, { id: 'inv-2', status: 'paid', journal_entry_id: 'je-b7' }],
+      { documentNumbers: { 'inv-1': '1001', 'inv-2': '1002' } },
+    )
+
+    const result = await run(supabase)
+
+    expect(result).toMatchObject({ partial: true, failed: 0, scanned: 1, linked: 1, companyContextRefused: true })
+    expect(result.nextCursor).toMatch(/1001$/)
+    expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 1, failed: 0, refused: 0 })
+    expect(mockRecordImportedDelivery).toHaveBeenCalledTimes(1)
+  })
+
   it('counts a copy the hard stop cut as the first of its slice as failed', async () => {
     mockInvoicePreview.mockRejectedValueOnce(new ExecutionBudgetExceeded('underlag-test'))
     const { supabase } = withCustomerInvoices(wireCustomerInvoices(), [PAID])
@@ -2329,5 +2444,128 @@ describe('Fortnox customer invoice copies (#165)', () => {
     expect(mockInvoiceBookingVoucher).not.toHaveBeenCalled()
     expect(mockInvoicePreview).not.toHaveBeenCalled()
     expect(mockUpload).not.toHaveBeenCalled()
+  })
+
+  describe('from a Visma connection', () => {
+    // Visma keys an invoice by its Id: the source record holds it, the
+    // printed number is the invoice's own.
+    const VISMA_PAID: ImportedInvoiceRow = { id: 'inv-1', status: 'paid', journal_entry_id: 'je-b7', invoice_number: '15240' }
+    const VISMA_UNLINKED: ImportedInvoiceRow = { id: 'inv-2', status: 'sent', journal_entry_id: null, invoice_number: '15241' }
+    const VISMA_IDS = { 'inv-1': 'visma-guid-1', 'inv-2': 'visma-guid-2' }
+
+    function wireVisma(...accessTokens: string[]) {
+      for (const accessToken of accessTokens.length ? accessTokens : ['visma-token']) {
+        mockResolveConsent.mockResolvedValueOnce({
+          consent: { provider: 'visma', org_number: '559123-4567' },
+          accessToken,
+        } as never)
+      }
+      return rangeMockSupabase({ fiscal_periods: PERIODS, journal_entries: [ENTRY_B7], document_attachments: [] })
+    }
+
+    beforeEach(() => {
+      mockVismaInvoicePdf.mockResolvedValue({ bytes: bytesOf('VISMA-PDF'), contentType: 'application/pdf' })
+    })
+
+    it('archives Visma\'s PDF on the invoice and on the verifikat the migration linked it to', async () => {
+      const { supabase, anchors } = withCustomerInvoices(wireVisma(), [VISMA_PAID], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase)
+
+      expect(result.customerInvoicePdfs).toEqual({ scanned: 1, linked: 1, invoiceOnly: 0, skipped: 0, locked: 0, failed: 0, refused: 0 })
+      expect(mockVismaInvoicePdf).toHaveBeenCalledWith(expect.anything(), 'visma-token', 'visma-guid-1')
+      const [, , , file] = mockUpload.mock.calls[0]
+      expect(file).toMatchObject({ name: 'Faktura 15240.pdf', type: 'application/pdf' })
+      expect(mockRecordImportedDelivery).toHaveBeenCalledWith({
+        companyId: COMPANY,
+        userId: USER,
+        invoiceId: 'inv-1',
+        provider: 'visma',
+        providerMessageId: 'invoice:15240:inv-1',
+        documentId: 'doc-1',
+      })
+      expect(anchors).toEqual([expect.objectContaining({ id: 'doc-1', values: expect.objectContaining({ journal_entry_id: 'je-b7' }) })])
+      // Nothing of Fortnox's is asked.
+      expect(mockInvoicePreview).not.toHaveBeenCalled()
+      expect(mockInvoiceBookingVoucher).not.toHaveBeenCalled()
+    })
+
+    it('keeps the copy on the invoice only when the migration linked no verifikat: no guess from Visma\'s voucher number', async () => {
+      const { supabase, anchors } = withCustomerInvoices(wireVisma(), [VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase)
+
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 0, invoiceOnly: 1, failed: 0 })
+      expect(mockVismaInvoicePdf).toHaveBeenCalledWith(expect.anything(), 'visma-token', 'visma-guid-2')
+      expect(mockRecordImportedDelivery).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: 'inv-2', provider: 'visma' }))
+      expect(anchors).toEqual([])
+      expect(mockUpload.mock.calls[0][4]).toEqual({ upload_source: 'api', extractionOwner: 'none' })
+    })
+
+    it('counts both kinds in the dry run without a download', async () => {
+      const { supabase } = withCustomerInvoices(wireVisma(), [VISMA_PAID, VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase, true)
+
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, linked: 1, invoiceOnly: 1 })
+      expect(mockVismaInvoicePdf).not.toHaveBeenCalled()
+      expect(mockUpload).not.toHaveBeenCalled()
+    })
+
+    it('skips an invoice that already holds its imported copy, without asking Visma', async () => {
+      mockInvoicesWithImportedCopy.mockResolvedValue(new Set(['inv-1']))
+      const { supabase } = withCustomerInvoices(wireVisma(), [VISMA_PAID], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase)
+
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, skipped: 1 })
+      expect(mockVismaInvoicePdf).not.toHaveBeenCalled()
+    })
+
+    it('reports a refused register once and asks for no more copies', async () => {
+      mockVismaInvoicePdf.mockRejectedValue(new VismaApiError('forbidden', 403))
+      const { supabase } = withCustomerInvoices(wireVisma(), [VISMA_PAID, VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase)
+
+      expect(mockVismaInvoicePdf).toHaveBeenCalledTimes(1)
+      expect(result.unreachableSources).toEqual([
+        { source: 'customer_invoice_files', scope: 'invoice', reason: 'permission', providerMessage: null },
+      ])
+      expect(mockRecordImportedDelivery).not.toHaveBeenCalled()
+    })
+
+    it('counts a link Visma\'s storage would not serve as one failed copy, not a refusal', async () => {
+      mockVismaInvoicePdf.mockRejectedValueOnce(new VismaFileDownloadError('VISMA_INVOICE_PDF_DOWNLOAD_FAILED: 404', 404))
+      const { supabase } = withCustomerInvoices(wireVisma(), [VISMA_PAID, VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase)
+
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, failed: 1, invoiceOnly: 1 })
+      expect(result.unreachableSources).toEqual([])
+    })
+
+    it('refreshes a token Visma refuses and carries on with the new one', async () => {
+      mockVismaInvoicePdf
+        .mockRejectedValueOnce(new VismaApiError('unauthorized', 401))
+        .mockResolvedValue({ bytes: bytesOf('VISMA-PDF'), contentType: 'application/pdf' })
+      const { supabase } = withCustomerInvoices(wireVisma('old-token', 'new-token'), [VISMA_PAID], { documentNumbers: VISMA_IDS })
+
+      const result = await run(supabase)
+
+      expect(mockResolveConsent).toHaveBeenLastCalledWith(COMPANY, 'c1', { rejectedAccessToken: 'old-token' })
+      expect(mockVismaInvoicePdf).toHaveBeenLastCalledWith(expect.anything(), 'new-token', 'visma-guid-1')
+      expect(result.customerInvoicePdfs).toMatchObject({ linked: 1, failed: 0 })
+    })
+
+    it('stops the sweep when the refreshed token is refused too', async () => {
+      mockVismaInvoicePdf.mockRejectedValue(new VismaApiError('unauthorized', 401))
+      const { supabase } = withCustomerInvoices(wireVisma('old-token', 'refused-token'), [VISMA_PAID], { documentNumbers: VISMA_IDS })
+
+      const error = await run(supabase).catch((e) => e)
+
+      expect(error).toBeInstanceOf(ProviderConnectionRefusedError)
+      expect(error).toMatchObject({ provider: 'visma', code: 'PROVIDER_AUTH_EXPIRED' })
+    })
   })
 })

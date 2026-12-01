@@ -12,11 +12,12 @@ import { certificateRole } from '../certificate-role'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { FlerarsRow, IxbrlArsredovisningInput, Resultatdisposition } from '../types'
 import type { FactWriter } from './ix'
-import { fmtRange, periodColumnLabel, type Ctx } from './layout'
+import { periodColumnLabel, unbroken, type Ctx } from './layout'
 import { renderDepreciationPrinciples } from './depreciation-principles'
 import { renderFixedAssetTables } from './fixed-asset-note'
+import { paginate, printBlock, type PrintBlock, type PrintPage } from './print-model'
 import { renderRevisorspateckning } from './revisorspateckning-section'
-import { el, escapeText, formatSekAbs, paragraphs } from './xml'
+import { el, escapeText, formatSekAbs, paragraphList, paragraphs } from './xml'
 
 /**
  * Hidden allmän-information facts (TA §2.15, §3.9.3): språk, land, valuta,
@@ -68,7 +69,7 @@ export function renderCoverPage(
   // date. Preflight 1103 blocks the submission path until the date exists.
   const arsstammaFact =
     fb.arsstammaDatum !== null
-      ? writer.date('Arsstamma', 'balans0', fb.arsstammaDatum)
+      ? unbroken(writer.date('Arsstamma', 'balans0', fb.arsstammaDatum))
       : escapeText('[datum för årsstämma saknas]')
   // The decision sentences are enumerations in the schema: the stämma
   // decides on a "vinstdisposition" when the free equity at its disposal is
@@ -184,7 +185,11 @@ export function renderCoverPage(
         writer.textPlain('Organisationsnummer', 'period0', orgNumber) +
         (sate ? '<br/>Säte: ' + writer.textPlain('ForetagetsSate', 'period0', sate) : ''),
     ),
-    el('h1', {}, `Årsredovisning för räkenskapsåret ${escapeText(fmtRange(input.period.start, input.period.end))}`),
+    el(
+      'h1',
+      {},
+      `Årsredovisning för räkenskapsåret ${unbroken(escapeText(input.period.start))} till ${unbroken(escapeText(input.period.end))}`,
+    ),
     el(
       'p',
       {},
@@ -207,16 +212,29 @@ export function renderCoverPage(
 }
 
 /**
- * Flerårsöversikt: column per year; whole SEK everywhere keeps repeated
- * facts trivially consistent across scales (TA §2.7.3). Empty when there
- * are no rows.
+ * Flerårsöversikt: column per year. Whole kronor by default, which keeps the
+ * facts it repeats from the resultaträkning identical to them. With
+ * `tkr` (the year's choice) nettoomsättning and resultat efter finansiella
+ * poster are stated in thousands of kronor at scale 3 (TA §2.10.3), as in
+ * Bolagsverket's K2 example 1: the same concept may appear at another scale
+ * when the values correspond (TA §2.7.3), and a tkr figure rounded from the
+ * whole-krona one always does. The unit is said in the table's heading, as
+ * for kronor; the rows keep the taxonomy's own labels (TA §2.20). Soliditet
+ * is a percentage either way. Empty when there are no rows.
  */
-export function renderFlerarsoversikt(writer: FactWriter, rows: FlerarsRow[]): string {
+export function renderFlerarsoversikt(
+  writer: FactWriter,
+  rows: FlerarsRow[],
+  opts: { tkr?: boolean } = {},
+): string {
   if (rows.length === 0) return ''
+  const tkr = opts.tkr === true
+  const amount = (concept: string, ctxId: string, value: number): string =>
+    tkr ? writer.moneyThousands(concept, ctxId, value) : writer.money(concept, ctxId, value)
   const header = el(
     'tr',
     {},
-    el('th', {}, 'Flerårsöversikt (kr)') +
+    el('th', {}, tkr ? 'Flerårsöversikt (tkr)' : 'Flerårsöversikt (kr)') +
       rows.map((row) => el('th', { class: 'num' }, escapeText(row.year))).join(''),
   )
   const factCtx = (index: number, kind: 'period' | 'balans'): string | null => {
@@ -245,13 +263,13 @@ export function renderFlerarsoversikt(writer: FactWriter, rows: FlerarsRow[]): s
     header +
       rowFor(
         'Nettoomsättning',
-        (ctxId, index) => writer.money('Nettoomsattning', ctxId, rows[index].nettoomsattning),
+        (ctxId, index) => amount('Nettoomsattning', ctxId, rows[index].nettoomsattning),
         'period',
       ) +
       rowFor(
         'Resultat efter finansiella poster',
         (ctxId, index) =>
-          writer.money('ResultatEfterFinansiellaPoster', ctxId, rows[index].resultatEfterFinansiellaPoster),
+          amount('ResultatEfterFinansiellaPoster', ctxId, rows[index].resultatEfterFinansiellaPoster),
         'period',
       ) +
       rowFor(
@@ -363,6 +381,13 @@ export function renderResultatdisposition(writer: FactWriter, rd: Resultatdispos
  * medelantal anställda, the ÅRL 5 kap. disclosures, aktiekapital, the K2
  * anläggningstillgångar tables); every other note body is rendered untagged. A concept the registry does not
  * hold leaves its note untagged instead of failing the document.
+ *
+ * The notes are as long as the company makes them, so they are divided into
+ * pages that each fit a sheet (print-model.ts). A note's heading stays with
+ * the first piece of its body, and the section's heading with the first
+ * note; a note is divided only between pieces that stand on their own: the
+ * tables of two balance sheet posts, two paragraphs of an untagged text. A
+ * tagged text is one fact and one piece, however long.
  */
 export function renderNotes(
   writer: FactWriter,
@@ -370,33 +395,35 @@ export function renderNotes(
   input: IxbrlArsredovisningInput,
   ctx: Ctx,
   warnings: string[],
-): string {
+): PrintPage[] {
   const has = (concept: string) => getConcept(registry, concept) !== null
-  const parts: string[] = [el('h2', {}, 'Noter')]
+  const blocks: PrintBlock[] = []
+  let sectionHeading = el('h2', {}, 'Noter') + '\n'
   for (const note of input.noter) {
-    parts.push(
-      el(
-        'h3',
-        { id: `not-${note.number}` },
-        `Not ${note.number} ${escapeText(note.title)}`,
-      ),
+    const heading = el(
+      'h3',
+      { id: `not-${note.number}` },
+      `Not ${note.number} ${escapeText(note.title)}`,
     )
+    // The pieces of the note's body, each printed on one sheet.
+    const parts: string[] = []
     const isPrinciples = /redovisnings.*principer/i.test(note.title)
     const isMedelantal = /medelantal.*anst/i.test(note.title)
     const isLongTermDebt = /långfristiga skulder/i.test(note.title)
     const isSecurities = /ställda säkerheter/i.test(note.title)
     const isContingencies = /eventualförpliktelser/i.test(note.title)
     const isParentCompany = /koncernförhållanden/i.test(note.title)
+    const isManagementLoans = /^lån till ledande befattningshavare$/i.test(note.title.trim())
     const isAktiekapital = /^aktiekapital$/i.test(note.title.trim())
     const aktiekapitalNot = input.disclosures.aktiekapitalNot ?? null
     if (note.fixedAssets && note.fixedAssets.length > 0) {
       // The K2 note on anläggningstillgångar: tagged tables per balance
       // sheet post instead of the text body (fixed-asset-note.ts).
-      parts.push(renderFixedAssetTables(writer, registry, input, note.fixedAssets, warnings))
+      parts.push(...renderFixedAssetTables(writer, registry, input, note.fixedAssets, warnings))
     } else if (note.depreciationPrinciples && note.depreciationPrinciples.length > 0) {
       // The K2 note on avskrivningar: each row a tuple of its post's table
       // of avskrivningsprinciper (depreciation-principles.ts).
-      parts.push(renderDepreciationPrinciples(writer, registry, note.body, note.depreciationPrinciples))
+      parts.push(...renderDepreciationPrinciples(writer, registry, note.body, note.depreciationPrinciples))
     } else if (isAktiekapital && aktiekapitalNot) {
       // Same sentence as the PDF note (build-data.ts), with the registered
       // amount tagged: it repeats the BR fact Aktiekapital@balans0, and
@@ -467,8 +494,11 @@ export function renderNotes(
         ),
       )
     } else if (isLongTermDebt && has('LangfristigaSkulderForfallerSenare5Ar')) {
+      // The tagged amount stays with the last paragraph of the note's text.
+      const text = paragraphList(note.body)
       parts.push(
-        paragraphs(note.body) +
+        ...text.slice(0, -1),
+        (text[text.length - 1] ?? '') +
           el(
             'p',
             { class: 'note-fact' },
@@ -501,11 +531,22 @@ export function renderNotes(
       parts.push(
         writer.textPlain('NotUpplysningModerforetag', 'period0', input.disclosures.parentCompany),
       )
+    } else if (isManagementLoans && has('NotLanSakerheterAtagandenFormanLedandeBefattningshavare')) {
+      // ÅRL 5 kap. 18 §: the note is the company's own text, one fact
+      // that keeps its paragraphs.
+      parts.push(
+        writer.textHtml('NotLanSakerheterAtagandenFormanLedandeBefattningshavare', 'period0', paragraphs(note.body)),
+      )
     } else {
-      parts.push(paragraphs(note.body))
+      parts.push(...paragraphList(note.body))
     }
+    const [first = '', ...rest] = parts
+    blocks.push(printBlock(sectionHeading + heading + '\n' + first))
+    sectionHeading = ''
+    for (const part of rest) blocks.push(printBlock(part))
   }
-  return parts.join('\n')
+  if (sectionHeading) blocks.push(printBlock(el('h2', {}, 'Noter')))
+  return paginate(blocks)
 }
 
 /**

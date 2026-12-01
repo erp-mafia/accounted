@@ -119,10 +119,12 @@ describe('GL line RPCs keep a partially allocated verifikat with its remainder',
     })
     await slice(owner, txId, transfer, 70)
 
-    // get_unlinked_gl_lines keeps treating any junction row as settled here.
-    expect((await unlinked(owner.companyId)).has(transfer)).toBe(false)
-    // The account-scoped candidates surface the unsettled 1930 leg, as before
-    // (#1026), with no remainder computed from another account's slice.
+    // Both lists surface the unsettled 1930 leg (#1026; for the matcher's
+    // list since 20261129103517, the second leg of a transfer), with no
+    // remainder computed from another account's slice.
+    const unsettled = await unlinked(owner.companyId)
+    expect(unsettled.has(transfer)).toBe(true)
+    expect(unsettled.get(transfer)).toBeNull()
     const open = await candidates(owner.companyId, false)
     expect(open.has(transfer)).toBe(true)
     expect(open.get(transfer)).toBeNull()

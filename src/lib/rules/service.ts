@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { CategorizationTemplate } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { aliasPatterns, postgrestFilterValue, type RuleMode, type RuleRow } from './model'
 import { stockholmYearMonth } from '@/lib/dates/iso'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 
 /**
  * Regler data access (UI v2 PR 5). The rows are categorization_templates;
@@ -152,17 +154,41 @@ export async function listRuleMatches(
   return (data ?? []) as RuleMatch[]
 }
 
-/** What a person may change on a rule: its ladder position, and whether it always asks. */
+/**
+ * Why a rule was paused, as the person wrote it; null when it is not
+ * paused or was paused without one. Before migration 20261130150000 the
+ * column is not there, and a rule reads as paused without one.
+ */
+export async function readPausedReason(supabase: SupabaseClient, companyId: string, id: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('categorization_templates')
+    .select('paused_reason')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  if (error) {
+    if (isMissingColumnError(error)) return null
+    throw error
+  }
+  const reason = (data as { paused_reason?: unknown } | null)?.paused_reason
+  return typeof reason === 'string' && reason.trim() !== '' ? reason : null
+}
+
+/** What a person may change on a rule: its ladder position, why it is paused, and whether it always asks. */
 export interface RuleChange {
   mode?: RuleMode
+  /** Why the rule is paused; written with mode 'paused' only (the table clears it on any other mode). */
+  paused_reason?: string
   always_review?: boolean
 }
 
 /**
  * Change a rule. The BEFORE trigger on the table keeps is_active in step
- * with mode, so the booking engine sees the change immediately; the audit
- * trigger logs both (always_review is a rule change in the
- * behandlingshistorik, not a learning column).
+ * with mode, so the booking engine sees the change immediately, and clears
+ * paused_reason when the mode leaves paused; the audit trigger logs them
+ * (always_review is a rule change in the behandlingshistorik, not a learning
+ * column). Before migration 20261130150000 a pause is written without its
+ * reason: the pause is what changes the bookings.
  */
 export async function updateRule(
   supabase: SupabaseClient,
@@ -170,14 +196,122 @@ export async function updateRule(
   id: string,
   change: RuleChange,
 ): Promise<RuleRow | null> {
-  const { data, error } = await supabase
+  const write = (values: Record<string, unknown>) =>
+    supabase
+      .from('categorization_templates')
+      .update(values)
+      .eq('company_id', companyId)
+      .eq('id', id)
+      .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+      .maybeSingle()
+  // A key left undefined is not sent (the body is JSON), so only what changed is written.
+  const values = { mode: change.mode, always_review: change.always_review }
+  const first = await write({ ...values, paused_reason: change.paused_reason })
+  const result =
+    first.error && change.paused_reason !== undefined && isMissingColumnError(first.error) ? await write(values) : first
+  if (result.error) throw result.error
+  return (result.data as unknown as RuleRow) ?? null
+}
+
+/**
+ * Stored names are lowercase, single-spaced keys (the matcher compares them
+ * against normalized bank descriptions). A typed name gets the same shape;
+ * display re-capitalizes through formatCounterpartyName().
+ */
+export function counterpartyTemplateKey(input: string): string {
+  return input.toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Why a rename was refused: the name is shorter than two characters, the
+ * template is not an active one of the company, or another active template
+ * already has the name.
+ */
+export type RenameRefusal = 'NAME_TOO_SHORT' | 'NOT_FOUND' | 'NAME_TAKEN'
+
+export type RenameOutcome =
+  | { ok: true; template: CategorizationTemplate; changed: boolean; previousName: string }
+  | { ok: false; reason: RenameRefusal }
+
+/**
+ * Rename an active counterparty template (a rule), for the settings panel and
+ * the agent's gnubok_rename_counterparty_template alike. The old name is kept
+ * as an alias so both the matcher (alias tier) and the learn path
+ * (findTemplateByKey) keep landing on this row for the merchant it was
+ * learned from. A dry run reads and refuses as the rename would, and answers
+ * the template as it would be, without writing. A failed read or write throws
+ * the database error.
+ */
+export async function renameCounterpartyTemplate(
+  supabase: SupabaseClient,
+  companyId: string,
+  id: string,
+  name: string,
+  { dryRun = false }: { dryRun?: boolean } = {},
+): Promise<RenameOutcome> {
+  const newName = counterpartyTemplateKey(name)
+  if (newName.length < 2) return { ok: false, reason: 'NAME_TOO_SHORT' }
+
+  const { data: existing, error: fetchError } = await supabase
     .from('categorization_templates')
-    // A key left undefined is not sent (the body is JSON), so only what changed is written.
-    .update({ mode: change.mode, always_review: change.always_review })
-    .eq('company_id', companyId)
+    .select('*')
     .eq('id', id)
-    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+    .eq('company_id', companyId)
+    .eq('is_active', true)
     .maybeSingle()
-  if (error) throw error
-  return (data as unknown as RuleRow) ?? null
+  if (fetchError) throw fetchError
+  if (!existing) return { ok: false, reason: 'NOT_FOUND' }
+  const current = existing as CategorizationTemplate
+  const previousName = current.counterparty_name
+  if (previousName === newName) return { ok: true, template: current, changed: false, previousName }
+
+  // (company_id, counterparty_name) is UNIQUE and includes soft-deleted
+  // rows. An active twin is a real conflict the user can see and resolve;
+  // an inactive twin is invisible to them, so it is removed instead of
+  // blocking the rename (a learned pattern, not a retention-bound record).
+  const { data: twin, error: twinError } = await supabase
+    .from('categorization_templates')
+    .select('id, is_active')
+    .eq('company_id', companyId)
+    .eq('counterparty_name', newName)
+    .neq('id', id)
+    .maybeSingle()
+  if (twinError) throw twinError
+  if (twin?.is_active) return { ok: false, reason: 'NAME_TAKEN' }
+
+  const aliases = [...(current.counterparty_aliases || [])]
+  if (!aliases.includes(current.counterparty_name)) aliases.push(current.counterparty_name)
+
+  if (dryRun) {
+    return {
+      ok: true,
+      template: { ...current, counterparty_name: newName, counterparty_aliases: aliases },
+      changed: true,
+      previousName,
+    }
+  }
+
+  if (twin) {
+    const { error: purgeError } = await supabase
+      .from('categorization_templates')
+      .delete()
+      .eq('id', twin.id)
+      .eq('company_id', companyId)
+    if (purgeError) throw purgeError
+  }
+
+  const { data: updated, error: updateError } = await supabase
+    .from('categorization_templates')
+    .update({ counterparty_name: newName, counterparty_aliases: aliases })
+    .eq('id', id)
+    .eq('company_id', companyId)
+    .select('*')
+    .single()
+  if (updateError) {
+    // Lost the race against another rename or the learn path: the unique
+    // (company_id, counterparty_name) index rejected the new name.
+    if ((updateError as { code?: string }).code === '23505') return { ok: false, reason: 'NAME_TAKEN' }
+    throw updateError
+  }
+  return { ok: true, template: updated as CategorizationTemplate, changed: true, previousName }
 }

@@ -13,9 +13,9 @@ import { defineOperation, type OperationOutcome } from '../types'
 
 const note = vi.hoisted(() => ({ text: null as string | null, asked: [] as unknown[] }))
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
-  stagedFiledVatNote: async (_supabase: unknown, _companyId: unknown, op: unknown) => {
+  stagedFiledVatNote: async (_ctx: unknown, op: unknown) => {
     note.asked.push(op)
-    return note.text
+    return note.text ? { text: note.text, periods: [] } : null
   },
 }))
 

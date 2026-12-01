@@ -58,7 +58,6 @@
  */
 
 import type { AisAccount, AisBankDetails, AisConsentCreated, AisConsentSigningProgress, AisConsentSigningStarted, AisParty } from '@accounted/connect-contract'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
 import { rememberConnectionPsu, storedConnectionPsu, type ConnectionPsuSource } from '@/lib/auth/resource-psu'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
@@ -80,7 +79,7 @@ import { openBankFeedDoor, reachesUncoveredBanks } from './door'
 import { consentFailureText, OPEN_BANKING_FAILURE_TEXTS, refusalNamesReason } from './failure-text'
 import { runOpenPaymentsSync } from './feed'
 import { enableBankingRowsTakenOver, type HandoverCandidate } from './handover'
-import { accountContextOf, buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PsuType } from './party'
+import { buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PsuType } from './party'
 import { BANK_CONNECT_SIGNATORY_TARGET, bankConnectReturnUrl, type BankConnectReturnTarget } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -1193,7 +1192,14 @@ export async function pollBankFeedConsent(
   if (chosen && !listingOnly) {
     const fresh = await loadRow(ctx, row.id)
     if (fresh) {
-      const saved = await saveSelection(ctx, fresh, chosen.map((a) => ({ uid: a.uid, enabled: a.enabled, ledgerAccount: a.ledger_account })), { skipInitialSync: true })
+      const selection = secondConsentSelection(chosen, row.accounts_data ?? [], fresh.accounts_data ?? [])
+      // A chosen account the second consent does not cover: the person
+      // chooses again from the accounts it does. The listing consent stays,
+      // as for any selection that is not saved.
+      if (!selection) {
+        return base('valid', { accounts: await accountChoices(ctx, fresh.accounts_data ?? []), consent_expires: expires, needs_second_consent: false, status: 'pending_selection' })
+      }
+      const saved = await saveSelection(ctx, fresh, selection, { skipInitialSync: true })
       if (!saved.ok) return saved
     }
     const listingConsentId = row.consent_attempt?.listing_consent_id
@@ -1208,6 +1214,47 @@ export async function pollBankFeedConsent(
     needs_second_consent: listingOnly,
     status: 'pending_selection',
   })
+}
+
+/**
+ * Svea's earlier choice, as the accounts of the second consent. The choice
+ * covers every account the listing consent listed, chosen or not; the
+ * second consent names the chosen ones by IBAN, and the accounts it lists
+ * can leave the others out and carry ids of their own. So each account it
+ * lists takes the choice of the listed account with the same IBAN and
+ * currency (by id when it has no IBAN), and an account it left out is not
+ * part of the selection at all: saved as it was, the choice named accounts
+ * the connection no longer has, and the save was refused. Null when a
+ * chosen account is not among the accounts it lists, or one choice would
+ * go to two of them.
+ */
+function secondConsentSelection(
+  chosen: NonNullable<NonNullable<ConsentAttempt['selection']>['accounts']>,
+  listed: readonly BankFeedAccount[],
+  second: readonly BankFeedAccount[],
+): SelectionInput[] | null {
+  const byUid = new Map(chosen.map((choice) => [choice.uid, choice]))
+  const byAccount = new Map<string, (typeof chosen)[number]>()
+  for (const account of listed) {
+    const key = physicalAccountKey(account)
+    const choice = byUid.get(account.uid)
+    if (key && choice) byAccount.set(key, choice)
+  }
+  // An id names the same account only where the listed account had no IBAN:
+  // a listed account with one is known by it, whatever id now carries.
+  const keyed = new Set(listed.filter((account) => physicalAccountKey(account)).map((account) => account.uid))
+  const matched = new Set<(typeof chosen)[number]>()
+  let twice = false
+  const selection = second.map((account) => {
+    const key = physicalAccountKey(account)
+    const choice = (key ? byAccount.get(key) : undefined) ?? (keyed.has(account.uid) ? undefined : byUid.get(account.uid))
+    if (choice) {
+      if (matched.has(choice)) twice = true
+      matched.add(choice)
+    }
+    return { uid: account.uid, enabled: choice?.enabled === true, ledgerAccount: choice?.ledger_account ?? null }
+  })
+  return !twice && chosen.every((choice) => !choice.enabled || matched.has(choice)) ? selection : null
 }
 
 type CoreEventInput = Parameters<typeof eventBus.emit>[0]
@@ -1674,6 +1721,3 @@ export async function getBankFeedConnection(ctx: OperationContext, connectionId:
   if (!row) return { ok: false, code: 'NOT_FOUND' }
   return { ok: true, data: connectionView(row) }
 }
-
-export type { SupabaseClient }
-export { accountContextOf }

@@ -52,7 +52,7 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useAccounts, useBookingTemplates, useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import type { BookingTemplateWithUsage } from '@/lib/reference-data/fetchers'
 import { TemplateForm } from '@/components/settings/TemplateForm'
-import { applyTemplate, deriveTemplateLinesFromBooking } from '@/lib/bookkeeping/template-library'
+import { deriveTemplateLinesFromBooking, templateFormLines } from '@/lib/bookkeeping/template-library'
 import { BOOKING_TEMPLATES, findMatchingTemplates } from '@/lib/bookkeeping/booking-templates'
 import { useProposalPreview } from '@/lib/hooks/use-proposal-preview'
 import { isInboxItemUnbooked } from '@/lib/documents/inbox-item-state'
@@ -274,7 +274,8 @@ export default function ExpenseClaimsPage() {
   }, [])
 
   const loadInbox = useCallback(async () => {
-    // No inbox to pick from without the AI capability: the request is refused.
+    // Without the AI capability the screen uploads plainly (underlagUploadRoute) and
+    // offers no inbox items: none of them is read, so none has a name to pick it by.
     if (receiptRoute !== 'inbox') {
       setInboxLoaded(true)
       return
@@ -585,7 +586,8 @@ export default function ExpenseClaimsPage() {
         setBookingRows(null)
       } else {
         setBookingRows(
-          applyTemplate(tpl.lines, parsedAmount)
+          // A per-line template's rows come without amounts, to be typed.
+          templateFormLines(tpl, parsedAmount)
             .filter((l) => !/^(15|19|24)/.test(l.account_number) && l.account_number !== liabilityAccount)
             .map((l) => ({
               key: nextRowKey(),
@@ -1292,10 +1294,12 @@ export default function ExpenseClaimsPage() {
 
       {/* Create dialog: step 1 receipt + details, step 2 verifikat review. */}
       <Dialog open={creating} onOpenChange={(open) => !open && !submitting && resetCreate()}>
+        {/* No max height of its own: DialogContent's dvh-based one keeps the
+            footer above Safari's toolbar on a phone, where a vh one does not. */}
         <DialogContent
           className={
             receiptDoc && showReceipt
-              ? 'flex max-h-[88vh] max-w-[min(72rem,calc(100vw-var(--agent-sheet-w,0px)))] flex-col overflow-y-hidden'
+              ? 'flex max-w-[min(72rem,calc(100vw-var(--agent-sheet-w,0px)))] flex-col overflow-y-hidden'
               : 'sm:max-w-xl'
           }
         >

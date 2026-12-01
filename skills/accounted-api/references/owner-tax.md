@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.**
 `scope:payroll:read · risk:low · idempotent`
 
-For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share), the lönebaserat utrymme from the payroll's cash pay the year before (50 % of the owner's share above 8 IBB, at most 50 times their own pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.
+For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll's cash pay the year before (50 % of the owner's share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.
 
 **Use when:** An owner asks how much dividend is taxed at 20 %, or prepares K10.
 **Do not use for:** Deciding a dividend (POST /dividends) or the company's own tax (INK2).
@@ -20,6 +20,9 @@ For every natural-person holder: shares at the start of the year (aktiebok), the
 **Pitfalls:**
 - The owner files K10; this is the underlag. Figures the books do not hold (sparat utdelningsutrymme, an omkostnadsbelopp from before the aktiebok) are entered with PUT /k10/{year}/owners/{party_id}.
 - supported false: the year's inkomstbasbelopp or statslåneränta is not in Accounted yet, or the year is before the 2026 rules.
+- unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered.
+- applies false: the aktiebok holds no shares at the start of the year, or the company is not a fåmansföretag (confirmed under KU31, or as the aktiebok suggests): owners is empty.
+- result null: the owner answered that the shares are not kvalificerade andelar (IL 57:4).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -35,10 +38,15 @@ Response `200`:
     supported_years: number[],
     unsupported_reason_sv: string | null,
     start_date: string,
-    famansforetag: { value: boolean, confirmed: boolean, top_four_votes_pct: number },
+    famansforetag: { value: boolean | null, confirmed: boolean, top_four_votes_pct: number },
+    applies: boolean,
+    not_applicable: "aktiebok_missing" | "not_famansforetag" | null,
+    not_applicable_reason_sv: string | null,
     total_shares_at_start: number,
     payroll: { year: number, total: number, runs: number, opening_balance_amount: number, employees: number },
-    owners: { party_id: string, name: string, identity: string | null, shares_at_start: number, dividend_received: number, inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, uses_basic_amount: boolean, note: string | null, updated_at: string | null }, inputs_saved: boolean, cost_basis: { register_amount: number, contributions_amount: number, amount: number, complete: boolean, gaps_sv: string[] }, result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number }, warnings: { code: string, message_sv: string }[] }[],
+    payroll_ledger: { salary_cost: number | null, group_shares: number | null },
+    owners: { party_id: string, name: string, identity: string | null, shares_at_start: number, dividend_received: number, inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, other_holdings_pct: number | null, spouse_party_id: string | null, qualified: boolean | null, note: string | null, updated_at: string | null }, inputs_saved: boolean, spouse: { party_id: string, name: string } | null, qualified: { value: boolean | null, source: "owner" | "pay" | null }, cost_basis: { register_amount: number, contributions_amount: number, amount: number, complete: boolean, gaps_sv: string[] }, result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_spouse_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number } | null, warnings: { code: string, message_sv: string }[] }[],
+    unlinked_dividend_payouts: { journal_entry_id: string, voucher: string, entry_date: string, description: string, amount: number }[],
     company_holders: { party_id: string, name: string, shares: number }[]
   },
   meta: {
@@ -46,7 +54,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -91,6 +99,7 @@ Upserts the owner's figures for the inkomstår (omitted fields keep their value;
 
 **Pitfalls:**
 - K10_OWNER_NOT_FOUND: the party held no shares at the start of the year and received no dividend in it.
+- K10_SPOUSE_INVALID: the spouse must be another delägare of the company who held shares at the start of the year and is not paired with someone else.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -107,7 +116,9 @@ Request body:
   cost_basis_override?: number | null,
   payroll_base_override?: number | null,
   own_pay_override?: number | null,
-  uses_basic_amount?: boolean | null,
+  other_holdings_pct?: number | null,
+  qualified?: boolean | null,
+  spouse_party_id?: string | null,
   note?: string | null
 }
 ```
@@ -127,15 +138,15 @@ Response `200`:
   data: {
     party_id: string,
     income_year: number,
-    inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, uses_basic_amount: boolean, note: string | null, updated_at: string | null },
-    result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number } | null
+    inputs: { saved_dividend_space: number, cost_basis_override: number | null, payroll_base_override: number | null, own_pay_override: number | null, other_holdings_pct: number | null, spouse_party_id: string | null, qualified: boolean | null, note: string | null, updated_at: string | null },
+    result: { lines: { key: "ownership_share" | "basic_amount_company" | "basic_amount" | "payroll_base" | "payroll_owner_share" | "payroll_spouse_share" | "payroll_deduction" | "wage_space_before_cap" | "own_pay" | "own_pay_cap" | "wage_space" | "cost_basis" | "cost_basis_threshold" | "interest_rate" | "capital_interest" | "annual_limit" | "saved_space_brought_forward" | "total_limit" | "dividend" | "dividend_within_limit" | "dividend_capital_taxable" | "dividend_service" | "dividend_above_ceiling" | "saved_space_carried_forward", label_sv: string, amount: number, unit: "sek" | "percent", source: "register" | "payroll" | "ledger" | "owner" | "rule" | "computed", detail_sv: string }[], basic_amount: number, wage_space: number, capital_interest: number, annual_limit: number, total_limit: number, dividend: number, dividend_within_limit: number, dividend_service: number, dividend_above_ceiling: number, saved_space_carried_forward: number } | null
   },
   meta: {
     request_id: string,
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -169,7 +180,7 @@ Example response `200`:
 **Read the KU20 status of an inkomstår: interest the company paid to natural persons on their loans, the tax withheld, and what blocks the file.**
 `scope:companies:read · risk:low · idempotent`
 
-Per recipient the year's interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked, the 30 % a fåmansföretag withholds on interest to a delägare, and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.
+Per recipient the year's interest (field 503) and tax withheld (field 001) in whole kronor, whether field 061 is marked (a delägare in a fåmansföretag), the 30 % withheld on interest to every natural person (SFL 10:15), and the blockers. The file itself is downloaded in Accounted by an owner or administrator: it carries personnummer.
 
 **Use when:** Before 31 January, to see whether KU20 for last year can be filed.
 **Do not use for:** Getting the file: there is no machine door for it. KU31 (GET /ku31/{year}) for dividends.
@@ -189,8 +200,8 @@ Response `200`:
     income_year: number,
     deadline: string,
     file_supported: boolean,
-    famansforetag: { value: boolean, confirmed: boolean },
-    recipients: { party_id: string, name: string, identity: string | null, interest: number, tax_withheld: number, reported_interest: number, reported_tax: number, delagare: boolean, expected_tax: number | null, reason: "personnummer_missing" | null }[],
+    famansforetag: { value: boolean | null, confirmed: boolean },
+    recipients: { party_id: string, name: string, identity: string | null, interest: number, tax_withheld: number, reported_interest: number, reported_tax: number, delagare: boolean, expected_tax: number, reason: "personnummer_missing" | null }[],
     legal_person_interest: number,
     contact: { name: string | null, phone: string | null, email: string | null },
     blockers: { code: string, message_sv: string, party_id?: string }[],
@@ -202,7 +213,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -237,7 +248,7 @@ Example response `200`:
 **Read the owner loan register: loans and security between the company and its owners, board, VD and related persons, with the låneförbud check and the ledger reconciliation.**
 `scope:companies:read · risk:low · idempotent`
 
-Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of. Read-only.
+Every loan with its counterparty (name and masked identity), direction, BAS account, principal and outstanding, terms, the ABL 21 kap. assessment (in the circle, the exception, whether it goes on the 21:10 special list) and the interest per year; and per account, the register against the ledger balance on as_of, with 1360-1368, 1680, 1685, 2393 and 2893 scanned even without a registered loan (a debit on 2893 means a närstående owes the company). Read-only.
 
 **Use when:** Before booking a payment to or from an owner, at year end, or when asked whether a loan to an owner is allowed.
 **Do not use for:** Aktieägartillskott (GET /capital-events) or ordinary supplier debts.
@@ -257,15 +268,16 @@ Response `200`:
   data: {
     as_of: string,
     loans: { owner_loan_id: string, party: { party_id: string, name: string, kind: "person" | "company", identity: string | null }, related_to: { party_id: string, name: string } | null, kind: "loan" | "security", direction: "lends" | "borrows", relation: "none" | "group_insider" | "related_person" | "controlled_entity", relation_detail: string | null, account: string | null, principal: number, outstanding: number, interest_rate: number | null, start_date: string, maturity_date: string | null, terms: string | null, document_id: string | null, exception: "none" | "group_company" | "business_loan" | "dispensation", exception_note: string | null, status: "active" | "repaid" | "cancelled", repaid_on: string | null, note: string | null, loan_ban: { status: "not_applicable" | "outside_circle" | "exception" | "prohibited", circle: ("holder" | "board" | "ceo" | "group_insider" | "related_person" | "controlled_entity")[], exception: "group_company" | "business_loan" | "dispensation" | "small_holding" | null, special_list: boolean, warnings: { code: string, message_sv: string, message_en: string }[] }, interest: { income_year: number, interest_amount: number, tax_withheld: number }[] }[],
-    reconciliation: { account: string, register_amount: number, ledger_amount: number | null, difference: number | null, matches: boolean | null, owner_loan_ids: string[] }[],
-    flagged: number
+    reconciliation: { account: string, register_amount: number, ledger_amount: number | null, difference: number | null, matches: boolean | null, owner_loan_ids: string[], flag: "owed_by_related" | "unregistered" | null }[],
+    flagged: number,
+    ledger_flagged: number
   },
   meta: {
     request_id: string,
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -379,7 +391,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -476,7 +488,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -510,7 +522,7 @@ Example response `200`:
 **Record the interest on an owner loan for an inkomstår and the tax withheld: the figures KU20 reports.**
 `scope:companies:write · risk:low · idempotent · dry-run · reversible`
 
-Upserts the year's interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when a fåmansföretag did not withhold 30 % on interest to a delägare (SFL 10:15). Nothing is booked. Dry-runnable.
+Upserts the year's interest paid (company borrows) or received (company lends) and the preliminary tax withheld. Warns when 30 % was not withheld on interest the company pays to a natural person (SFL 10:15, 11:25), owner or not. Nothing is booked. Dry-runnable.
 
 **Use when:** At year end, before KU20, or when the interest was paid.
 **Do not use for:** Booking the interest (a verifikat on 8400-8499 or 8300-8399).
@@ -549,7 +561,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }

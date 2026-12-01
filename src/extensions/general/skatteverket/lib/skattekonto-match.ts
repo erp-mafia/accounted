@@ -3,7 +3,10 @@ import type { StoredSkattekontoTransaction } from '../types'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { chunk } from '@/lib/utils'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
+import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { loadCancelledEntryIds } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { fetchLiveLedgerSettlements } from '@/lib/reconciliation/ledger-settlement-store'
 import {
@@ -580,6 +583,18 @@ function unambiguousCombinedMatches<R extends CombinableRow>(
  * never candidates.
  */
 export async function findMatchSuggestionsBulk(
+  ...args: Parameters<typeof findMatchSuggestionsBulkOrNull>
+): Promise<Map<string, SkattekontoMatchCandidate>> {
+  return (await findMatchSuggestionsBulkOrNull(...args)) ?? new Map()
+}
+
+/**
+ * findMatchSuggestionsBulk's answer, or null when a read it needs failed. An
+ * empty answer means that no row has a candidate. A caller that stores the
+ * answer tells the two apart: stored as "no candidates", a read that failed
+ * would clear every proposal (refreshSkattekontoProposals).
+ */
+export async function findMatchSuggestionsBulkOrNull(
   supabase: SupabaseClient,
   companyId: string,
   rows: Array<{
@@ -590,15 +605,15 @@ export async function findMatchSuggestionsBulk(
     journal_entry_id: string | null
   }>,
   skattekontoAccount?: SkattekontoLedgerAccount,
-): Promise<Map<string, SkattekontoMatchCandidate>> {
+): Promise<Map<string, SkattekontoMatchCandidate> | null> {
   const unmatched = rows.filter(r => !r.journal_entry_id)
   if (unmatched.length === 0) return new Map()
   let account: SkattekontoLedgerAccount
   try {
     account = skattekontoAccount ?? (await resolveSkattekontoAccount(supabase, companyId))
   } catch {
-    // Same posture as a failed candidate search: no suggestions.
-    return new Map()
+    // Same posture as a failed candidate search: no answer.
+    return null
   }
 
   const dates = unmatched.map(r => r.transaktionsdatum).sort()
@@ -628,23 +643,23 @@ export async function findMatchSuggestionsBulk(
       filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
     })
   } catch {
-    // Unchanged posture: a candidate-search failure yields no suggestions.
-    return new Map()
+    // Unchanged posture: a candidate-search failure yields no answer.
+    return null
   }
 
   // SKV rows already linked to a candidate entry, with their amounts: an
   // entry with links is only a candidate for a row that the group check
   // still accepts together with them.
+  // The window holds every verifikat on the account since the oldest open
+  // row, more ids than the gateway takes in one URL (readLinkedSkvRows).
   const candidateEntryIds = Array.from(new Set(lines.map(l => l.journal_entries.id)))
-  const { data: linked, error: linkedError } = candidateEntryIds.length
-    ? await supabase
-        .from('skattekonto_transactions')
-        .select('journal_entry_id, belopp_skatteverket')
-        .eq('company_id', companyId)
-        .in('journal_entry_id', candidateEntryIds)
-    : { data: [], error: null }
-  // Read as "none linked", a taken verifikat would be proposed again.
-  if (linkedError) return new Map()
+  let linked: LinkedSkvRow[]
+  try {
+    linked = await readLinkedSkvRows(supabase, companyId, candidateEntryIds)
+  } catch {
+    // Read as "none linked", a taken verifikat would be proposed again.
+    return null
+  }
 
   // AGI period extraction across the batch.
   const periods: Array<{ year: number; month: number }> = []
@@ -665,7 +680,7 @@ export async function findMatchSuggestionsBulk(
       : new Set()
   } catch {
     // Without the storno and settlement checks no candidate is safe to propose.
-    return new Map()
+    return null
   }
 
   const entryViews = buildEntryViews(
@@ -1060,15 +1075,11 @@ export async function findGroupMatchCandidates(
   // read throws: treating a linked entry as unlinked would offer a link the
   // write then refuses.
   const entryIds = Array.from(new Set(lines.map(l => l.journal_entries.id)))
-  const linked: Array<{ journal_entry_id: string | null; belopp_skatteverket?: number | string | null }> = []
-  for (let i = 0; i < entryIds.length; i += LINKED_ID_CHUNK) {
-    const { data: linkedData, error: linkedError } = await supabase
-      .from('skattekonto_transactions')
-      .select('journal_entry_id, belopp_skatteverket')
-      .eq('company_id', companyId)
-      .in('journal_entry_id', entryIds.slice(i, i + LINKED_ID_CHUNK))
-    if (linkedError) throw searchFailed(linkedError.message)
-    linked.push(...((linkedData ?? []) as typeof linked))
+  let linked: LinkedSkvRow[]
+  try {
+    linked = await readLinkedSkvRows(supabase, companyId, entryIds)
+  } catch (err) {
+    throw searchFailed(err)
   }
 
   let excluded: Set<string>
@@ -1157,8 +1168,33 @@ function searchFailed(err: unknown): Error {
   return new Error(`${SEARCH_FAILED_PREFIX}: ${err instanceof Error ? err.message : String(err)}`)
 }
 
-/** Max journal_entry ids per `.in()` filter on the link read (URL length). */
-const LINKED_ID_CHUNK = 100
+/** An SKV row already linked to a verifikat, with its amount. */
+type LinkedSkvRow = { journal_entry_id: string | null; belopp_skatteverket?: number | string | null }
+
+/**
+ * The SKV rows already linked to these verifikat, with their amounts: what
+ * the group check weighs a new row against. In slices of ID_READ_CHUNK, each
+ * paged: the ids travel in the GET query string, which the gateway refuses
+ * past its limit, and a group link puts up to 50 rows on one verifikat, so a
+ * slice can pass 1000 rows. The bulk matcher and both twin searches read
+ * through this one read, so they never disagree on what is linked. Throws
+ * when a slice cannot be read; each caller decides what that means.
+ */
+async function readLinkedSkvRows(supabase: SupabaseClient, companyId: string, entryIds: readonly string[]): Promise<LinkedSkvRow[]> {
+  const linked: LinkedSkvRow[] = []
+  for (const ids of chunk(entryIds, ID_READ_CHUNK)) {
+    linked.push(...(await fetchAllRows<LinkedSkvRow>((range) =>
+      supabase
+        .from('skattekonto_transactions')
+        .select('journal_entry_id, belopp_skatteverket')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', ids)
+        .order('id', { ascending: true })
+        .range(range.from, range.to),
+    )))
+  }
+  return linked
+}
 
 /**
  * Every candidate verifikat for each of `probes`: the ledger entries that
@@ -1344,15 +1380,11 @@ async function searchLedgerTwinWindow(
   // Rows already linked to a candidate entry, with their amounts. A failed
   // read throws: treating a linked entry as unlinked would invent a twin.
   const candidateEntryIds = Array.from(new Set(typedRows.map(r => r.journal_entries.id)))
-  const linked: Array<{ journal_entry_id: string | null; belopp_skatteverket?: number | string | null }> = []
-  for (let i = 0; i < candidateEntryIds.length; i += LINKED_ID_CHUNK) {
-    const { data, error } = await supabase
-      .from('skattekonto_transactions')
-      .select('journal_entry_id, belopp_skatteverket')
-      .eq('company_id', companyId)
-      .in('journal_entry_id', candidateEntryIds.slice(i, i + LINKED_ID_CHUNK))
-    if (error) throw searchFailed(error.message)
-    linked.push(...((data ?? []) as typeof linked))
+  let linked: LinkedSkvRow[]
+  try {
+    linked = await readLinkedSkvRows(supabase, companyId, candidateEntryIds)
+  } catch (err) {
+    throw searchFailed(err)
   }
 
   // AGI-linked entries for every period the probes name.
@@ -1569,6 +1601,8 @@ export async function matchSkattekontoToEntry(
   alsoTransactionIds: string[] = [],
   skattekontoAccount?: SkattekontoLedgerAccount,
 ): Promise<void> {
+  // Nothing is linked from a skattekonto kept outside the books.
+  await assertSkattekontoInBooks(supabase, companyId)
   const others = [...new Set(alsoTransactionIds)].filter(id => id !== transactionId)
   if (others.length > 0) {
     try {

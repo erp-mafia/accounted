@@ -105,6 +105,8 @@ const RISK_TIERS = {
   // like update_invoice: the due date and the reference steer the payment.
   update_supplier_invoice: 'medium',
   update_supplier_invoice_item_account: 'high',
+  // Byt leverantör: who the invoice is paid to, and a verifikat's text corrected inline.
+  change_supplier_invoice_supplier: 'high',
   // Operation registry, wave 3: documents, transactions, rättelse, filing.
   delete_document: 'medium',
   delete_inbox_item: 'medium',
@@ -168,6 +170,14 @@ const RISK_TIERS = {
   // A tick on a deadline, or its undo (crm#1848): a reminder, no verifikat,
   // period or filing.
   complete_deadline: 'low',
+  // A deadline off the list: deleted when added by hand, dismissed when
+  // generated. A reminder: no verifikat, period or filing.
+  delete_deadline: 'low',
+  // A learned booking rule (categorization_templates): renamed, paused,
+  // resumed or set to always ask for a review. Changes proposals from then
+  // on, never a verifikat; each change is undone in one call.
+  rename_counterparty_template: 'low',
+  update_counterparty_template: 'low',
   // Operation registry, wave 2: booking, payment files, utlägg, payroll.
   send_payslips: 'medium',
   revert_salary_run: 'low',
@@ -595,6 +605,7 @@ const RISK_TIERS = {
   create_dividend: 'medium',
   book_dividend: 'high',
   pay_dividend: 'high',
+  cancel_dividend: 'high',
   create_shareholder_contribution: 'high',
   create_capital_change: 'medium',
   book_capital_change: 'high',

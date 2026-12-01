@@ -38,6 +38,7 @@ const NOT_ON_THE_API: Record<string, string> = {
   salary_regional_support: 'payroll: dashboard switch only so far (PH 208); the PATCH /salary/settings door is a follow-up',
   finance_lease_capitalisation: 'K3 kapitel 20 opt-in: dashboard first, behind NEXT_PUBLIC_FINANCE_LEASE_ENABLED',
   direct_booking_enabled: "the company's say over one click (accounted#130): owner or admin in the dashboard, so a key cannot switch its own review off",
+  auto_book_customer_payments: "booking customer payments without a person (crm#2226): owner or admin in the dashboard, so a key cannot switch on bookings nobody reviews",
 }
 
 /** Dashboard fields that are not columns but a parameter of one door's save. */
@@ -93,6 +94,33 @@ describe('settings operations: field split', () => {
     expect(field.safeParse(true).success).toBe(true)
     expect(field.safeParse('yes').success).toBe(false)
     expect(field.description).toMatch(/length digit/i)
+  })
+
+  it('lets the API and MCP read and write the first förfallodag of debiterad preliminärskatt, in the tax profile', () => {
+    expect(keys(settingsUpdateTaxProfile.input)).toContain('preliminary_tax_first_due_date')
+    expect(keys(settingsUpdate.input)).not.toContain('preliminary_tax_first_due_date')
+    expect(TAX_RELEVANT_FIELDS as readonly string[]).toContain('preliminary_tax_first_due_date')
+    expect(
+      toSettingsResource('c1', { preliminary_tax_first_due_date: '2027-02-12' } as never).preliminary_tax_first_due_date,
+    ).toBe('2027-02-12')
+    expect(toSettingsResource('c1', {} as never).preliminary_tax_first_due_date).toBeNull()
+    const field = (settingsUpdateTaxProfile.input as unknown as z.ZodObject<z.ZodRawShape>).shape
+      .preliminary_tax_first_due_date as z.ZodType
+    expect(field.safeParse('2027-02-12').success).toBe(true)
+    expect(field.safeParse(null).success).toBe(true)
+    expect(field.safeParse('2027-02-30').success).toBe(false)
+    expect(field.description).toMatch(/förfallodag/)
+  })
+
+  it('lets the API and MCP read and write the send order', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_send_order')
+    expect(toSettingsResource('c1', { invoice_send_order: ['peppol', 'email'] } as never).invoice_send_order).toEqual(['peppol', 'email'])
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_send_order ?? null).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_send_order as z.ZodType
+    expect(field.safeParse(['kivra', 'email']).success).toBe(true)
+    expect(field.safeParse(null).success).toBe(true)
+    expect(field.safeParse(['email', 'email']).success).toBe(false)
   })
 
   it('lets the API and MCP read and write the Swedbank payment-file ids, in Swedbank format only (crm#1117)', () => {

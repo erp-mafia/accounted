@@ -79,7 +79,6 @@ describe('GET /system-connection', () => {
     const res = await findRoute().handler(request(), ctx)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ available: false, mode: 'on' })
-    expect(mockGetConnection).not.toHaveBeenCalled()
   })
 
   it('reports unavailable while system auth is off', async () => {
@@ -87,6 +86,25 @@ describe('GET /system-connection', () => {
     const res = await findRoute().handler(request(), ctx)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ available: false, mode: 'off' })
+  })
+
+  it('a company whose feature ended still hears its live ombud row, so it can disconnect it: the row blocks a migration reset', async () => {
+    const { NextResponse } = await import('next/server')
+    mockRequireCapability.mockResolvedValue(NextResponse.json({ error: 'capability_blocked' }, { status: 403 }))
+    mockGetConnection.mockResolvedValue({ company_id: 'company-1', status: 'verified', org_number: '5560000000' })
+    const res = await findRoute().handler(request(), ctx)
+    expect(res.status).toBe(200)
+    // The status and nothing else of the row.
+    expect(await res.json()).toEqual({ available: false, mode: 'on', connection: { status: 'verified' } })
+    expect(mockGetConnection).toHaveBeenCalledWith('company-1', expect.any(String))
+  })
+
+  it('a revoked row is not offered again when the feature has ended', async () => {
+    const { NextResponse } = await import('next/server')
+    mockRequireCapability.mockResolvedValue(NextResponse.json({ error: 'capability_blocked' }, { status: 403 }))
+    mockGetConnection.mockResolvedValue({ company_id: 'company-1', status: 'revoked' })
+    const res = await findRoute().handler(request(), ctx)
+    expect(await res.json()).toEqual({ available: false, mode: 'on' })
   })
 
   it('links to Skatteverket\'s guide for appointing an ombud for a company, not a private person', async () => {

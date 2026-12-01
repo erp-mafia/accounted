@@ -20,6 +20,7 @@ import {
   ChatBubbleLeftIcon,
   CheckCircleIcon,
   CheckIcon,
+  ClipboardDocumentCheckIcon,
   ClipboardDocumentListIcon,
   ClockIcon,
   Cog6ToothIcon,
@@ -51,7 +52,6 @@ import {
   type Icon,
   MapIcon,
 } from '@/components/icons'
-import { EXTENSION_REQUIRED_CAPABILITY } from '@/lib/entitlements/keys'
 import type { NavGateFlags } from './nav-v2'
 
 /**
@@ -140,8 +140,6 @@ export interface NavV3Area {
   owns?: readonly string[]
 }
 
-const INBOX_CAPABILITY = EXTENSION_REQUIRED_CAPABILITY['general/invoice-inbox']
-
 /**
  * Uploading underlag: the shell opens the inbox's own upload where the
  * person is (DashboardNav, useInboxUpload), since a browser only opens a
@@ -151,8 +149,8 @@ const INBOX_CAPABILITY = EXTENSION_REQUIRED_CAPABILITY['general/invoice-inbox']
  */
 function inboxUpload(labelKey: string): NavV3Create[] {
   return [
-    { href: '/inkorg', module: 'inbox', labelKey, symbol: 'upload', action: 'upload-inbox', requiresInkorgV2: true, requiredCapability: INBOX_CAPABILITY },
-    { href: '/e/general/invoice-inbox', module: 'inbox', labelKey, symbol: 'upload', action: 'upload-inbox', requiredCapability: INBOX_CAPABILITY, hiddenWithInkorgV2: true },
+    { href: '/inkorg', module: 'inbox', labelKey, symbol: 'upload', action: 'upload-inbox', requiresInkorgV2: true },
+    { href: '/e/general/invoice-inbox', module: 'inbox', labelKey, symbol: 'upload', action: 'upload-inbox', hiddenWithInkorgV2: true },
   ]
 }
 
@@ -261,8 +259,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           // Inkommande is the company's one inbox: the new Inkorg page inside
           // its rollout, the Underlag workspace outside it. Never both.
-          { href: '/inkorg', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, requiresInkorgV2: true, requiredCapability: INBOX_CAPABILITY },
-          { href: '/e/general/invoice-inbox', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, requiredCapability: INBOX_CAPABILITY, hiddenWithInkorgV2: true },
+          { href: '/inkorg', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, requiresInkorgV2: true },
+          { href: '/e/general/invoice-inbox', module: 'inbox', labelKey: 'v3_incoming', icon: InboxIcon, hiddenWithInkorgV2: true },
           { href: '/arkiv', module: 'inbox', labelKey: 'v3_archive', icon: ArchiveBoxIcon, requiresArkiv: true },
           { href: '/arkiv/historik', module: 'inbox', labelKey: 'arkiv_history', icon: ClockIcon, requiresArkiv: true },
           { href: '/arkiv/signeringar', module: 'inbox', labelKey: 'arkiv_signings', icon: PencilSquareIcon, requiresArkiv: true, requiresSigning: true },
@@ -418,11 +416,23 @@ export const NAV_V3_AREAS: NavV3Area[] = [
       {
         // Where the agent picture is on (AGENT_PICTURE_COMPANY_IDS) the area
         // is these two rows, with no group label: the picture (Kontext) and
-        // Bokföringsregler. Every row of the two groups below hides there;
-        // what they open is reached from the picture, and each page keeps
-        // its address.
+        // Bokföringsregler. The rows the picture replaces hide there; what
+        // they open is reached from the picture or by its address. Chatt,
+        // below, follows the chat's own switch and stays. The picture is what
+        // a connected agent gets, so its row needs what Koppla en agent
+        // needs: the MCP server extension. Without it the area is
+        // Bokföringsregler, and /wiki leads there (wikiPlace).
         items: [
-          { href: '/wiki', module: 'agent', labelKey: 'v3_context', icon: RectangleGroupIcon, newBadge: true, match: ['/agent-knowledge'], requiresAgentPicture: true },
+          {
+            href: '/wiki',
+            module: 'agent',
+            labelKey: 'v3_context',
+            icon: RectangleGroupIcon,
+            newBadge: true,
+            match: ['/agent-knowledge'],
+            requiresAgentPicture: true,
+            requiresMcpExtension: true,
+          },
           { href: '/rules', module: 'transactions', labelKey: 'v2_rules', icon: AdjustmentsHorizontalIcon, requiresAgentPicture: true },
         ],
       },
@@ -450,7 +460,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         // The built-in chat will be removed: a
         // customer's own assistant connects over MCP instead (Koppla en agent
         // above). Until then the row stays, behind the switch that takes the
-        // chat away (ASSISTANT_CHAT_ENABLED, on unless switched off).
+        // chat away (ASSISTANT_CHAT_ENABLED, on unless switched off), with
+        // the agent picture on or off.
         items: [{ href: '/chat', module: 'agent', labelKey: 'v3_chat', icon: ChatBubbleLeftIcon, requiresAssistantChat: true }],
       },
     ],
@@ -478,6 +489,7 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           { href: '/byra', module: 'byra', labelKey: 'home', icon: HomeIcon },
           { href: '/clients', module: 'byra', labelKey: 'clients', icon: FolderOpenIcon },
+          { href: '/byra/tasks', module: 'byra', labelKey: 'tasks', icon: ClipboardDocumentCheckIcon },
           { href: '/byra/automations', module: 'byra', labelKey: 'automations', icon: BoltIcon },
           { href: '/byra/kpi', module: 'byra', labelKey: 'kpi', icon: ArrowTrendingUpIcon },
         ],

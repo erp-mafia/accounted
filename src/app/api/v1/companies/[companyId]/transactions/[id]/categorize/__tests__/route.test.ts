@@ -87,6 +87,21 @@ vi.mock('@/lib/processing-history/append', async (importActual) => ({
   appendProcessingHistory: appendHistoryMock,
 }))
 
+// The filed-momsperiod question (lib/transactions/filed-vat-categorize.ts,
+// tested there and in lib/vat/__tests__/filed-period-chain.test.ts): stubbed,
+// so its reads never consume the queued rows below; nothing to say by default.
+const { filedVatAsk } = vi.hoisted(() => ({ filedVatAsk: vi.fn() }))
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({ filedPeriodCategorizeWarning: filedVatAsk }))
+const FILED_WARNING = {
+  code: 'VAT_PERIOD_ALREADY_FILED',
+  message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
+  message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If the row is booked, the return may need correcting.',
+  details: {
+    entry_date: '2026-05-12',
+    filed_periods: [{ tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-12', rutor_change: { ruta48: 69.9 } }],
+  },
+}
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { BookkeepingDatabaseError, withUnusedVoucherAllocation } from '@/lib/bookkeeping/errors'
 import { POST } from '../route'
@@ -98,9 +113,9 @@ const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.f
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const TX_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 
-function makeRequest(body: unknown): Request {
+function makeRequest(body: unknown, query = ''): Request {
   return new Request(
-    `https://x.test/api/v1/companies/${COMPANY_ID}/transactions/${TX_ID}/categorize`,
+    `https://x.test/api/v1/companies/${COMPANY_ID}/transactions/${TX_ID}/categorize${query}`,
     {
       method: 'POST',
       headers: {
@@ -160,6 +175,7 @@ beforeEach(() => {
   createTxJE.mockResolvedValue({ id: 'je-fresh' })
   detectDupMock.mockReset().mockResolvedValue(null)
   appendHistoryMock.mockReset().mockResolvedValue('evt-1')
+  filedVatAsk.mockReset().mockResolvedValue(null)
   mockValidate.mockResolvedValue({
     userId: 'user-1',
     companyId: COMPANY_ID,
@@ -199,6 +215,65 @@ function happyPathSupabase(transactionOverrides: Record<string, unknown> = {}) {
     ],
   })
 }
+
+describe('POST /api/v1/.../transactions/{id}/categorize: a momsperiod already filed', () => {
+  it('books the row and says so in meta.warnings, asked before the booking with the booking\'s own options', async () => {
+    const { supabase } = happyPathSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+    filedVatAsk.mockResolvedValue(FILED_WARNING)
+
+    const res = await POST(makeRequest({ is_business: true, category: 'expense_office' }), routeParams())
+
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.data.journal_entry_created).toBe(true)
+    expect(body.meta.warnings).toEqual([
+      {
+        code: 'VAT_PERIOD_ALREADY_FILED',
+        message_sv: FILED_WARNING.message_sv,
+        message_en: FILED_WARNING.message_en,
+        details: { filed_periods: FILED_WARNING.details.filed_periods },
+      },
+    ])
+    expect(filedVatAsk).toHaveBeenCalledWith(
+      supabase,
+      'user-1',
+      COMPANY_ID,
+      TX_ID,
+      expect.objectContaining({ is_business: true, category: 'expense_office' }),
+      expect.objectContaining({ onBooked: 'update_flags', forceVia: 'api_force', reverseChargeBoxParam: 'reverse_charge_kind' }),
+    )
+    // Asked before the booking: after it the row is booked and its dry run posts nothing.
+    expect(filedVatAsk.mock.invocationCallOrder[0]).toBeLessThan(createTxJE.mock.invocationCallOrder[0])
+  })
+
+  it('carries the same warning on a dry run, and books nothing', async () => {
+    const { supabase } = happyPathSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+    filedVatAsk.mockResolvedValue(FILED_WARNING)
+
+    const res = await POST(makeRequest({ is_business: true, category: 'expense_office' }, '?dry_run=true'), routeParams())
+
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.data.dry_run).toBe(true)
+    expect(body.meta.warnings?.map((w: { code: string }) => w.code)).toEqual(['VAT_PERIOD_ALREADY_FILED'])
+    expect(createTxJE).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing about a private marking, and a clean booking carries no warnings', async () => {
+    const { supabase } = happyPathSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await POST(makeRequest({ is_business: true, category: 'expense_office' }), routeParams())
+    expect((await res.json()).meta.warnings).toBeUndefined()
+
+    filedVatAsk.mockClear()
+    mockServiceClient.mockReturnValue(happyPathSupabase().supabase)
+    await POST(makeRequest({ is_business: false }), routeParams())
+    expect(filedVatAsk).not.toHaveBeenCalled()
+  })
+})
 
 describe('POST /api/v1/.../transactions/{id}/categorize underlag propagation', () => {
   it('propagates underlag onto the fresh verifikat after a successful booking', async () => {
@@ -667,6 +742,33 @@ describe('reverse-charge basis pair (#2919)', () => {
     expect(res.status).toBe(200)
     const mapping = createTxJE.mock.calls[0][4] as { vat_lines: Array<{ account_number: string }> }
     expect(mapping.vat_lines.map((l) => l.account_number)).toEqual(expected)
+  })
+
+  // The utlägg's rule (reverseChargeAccountConflict): an account that declares
+  // another box itself, or its own ruta 20-24 for another box than the one
+  // named, takes no reverse charge.
+  it.each([
+    { account_override: '4545', reverse_charge_kind: 'non_eu_services', details: { reason: 'other_box', account_number: '4545' } },
+    { account_override: '4512', reverse_charge_kind: 'eu_services', details: { reason: 'other_box', account_number: '4512' } },
+    {
+      account_override: '4531',
+      reverse_charge_kind: 'eu_services',
+      details: { reason: 'other_kind', account_box: 'ruta22', requested_box: 'ruta21', parameter: 'reverse_charge_kind' },
+    },
+  ])('400 TX_CATEGORIZE_REVERSE_CHARGE_ACCOUNT for $reverse_charge_kind on $account_override, nothing posted', async ({ account_override, reverse_charge_kind, details }) => {
+    const { supabase } = rcSupabase({ account_number: account_override, account_class: 4, is_active: true })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await POST(
+      makeRequest({ is_business: true, category: 'expense_software', vat_treatment: 'reverse_charge', account_override, reverse_charge_kind }),
+      routeParams(),
+    )
+
+    const body = await res.json()
+    expect(res.status).toBe(400)
+    expect(body.error.code).toBe('TX_CATEGORIZE_REVERSE_CHARGE_ACCOUNT')
+    expect(body.error.details).toMatchObject(details)
+    expect(createTxJE).not.toHaveBeenCalled()
   })
 })
 

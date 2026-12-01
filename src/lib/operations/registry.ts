@@ -107,6 +107,7 @@ import {
 import { suppliersArchive, suppliersCreate, suppliersUpdate } from './suppliers'
 import { customersMerge, customersMergeUndo } from './customers'
 import {
+  supplierInvoicesChangeSupplier,
   supplierInvoicesDelete,
   supplierInvoicesMarkBankEntered,
   supplierInvoicesUncredit,
@@ -143,6 +144,7 @@ import {
   paymentsVerificationStart,
 } from './payment-orders'
 import { paymentsCompanyGiroNumbers, paymentsLookupCreditor } from './bankgiro-lookup'
+import { companyLookupGet } from './company-lookup'
 import { supplierPayeesConfirm } from './supplier-payees'
 import {
   documentsDelete,
@@ -162,11 +164,13 @@ import {
   inboxItemsUnmatchTransaction,
   inboxItemsUpdateExtractedData,
 } from './inbox-items'
+import { inboxItemsListInboundMail } from './inbox-inbound-mail'
 import {
   inboxItemsMatchSupplier,
   inboxItemsMatchTransaction,
 } from './inbox-matches'
 import { inboxItemsSetPurchaseCategory } from './inbox-purchase-category'
+import { documentsSearch } from './document-search'
 import {
   transactionsBulkBook,
   transactionsDelete,
@@ -175,6 +179,7 @@ import {
   transactionsRefreshExchangeRate,
   transactionsUpdate,
 } from './transactions'
+import { exchangeRatesGet } from './exchange-rates'
 import {
   importsBankUndo,
   importsOpeningBalanceReviewAcknowledge,
@@ -224,7 +229,9 @@ import {
 import { vatCheckReviewsMark } from './vat-check-reviews'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
-import { deadlinesComplete, deadlinesList } from './deadlines'
+import { deadlinesComplete, deadlinesDelete, deadlinesList } from './deadlines'
+import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
+import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
 import {
   arsredovisningAddSignatory,
   arsredovisningCreateVersion,
@@ -396,6 +403,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierInvoicesUncredit,
   supplierInvoicesUpdate,
   supplierInvoicesUpdateItemAccount,
+  supplierInvoicesChangeSupplier,
   supplierInvoicesMarkBankEntered,
   // expense-claims
   expenseClaimsList,
@@ -421,6 +429,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP): reads only.
   paymentsLookupCreditor,
   paymentsCompanyGiroNumbers,
+  // The public company register by organisationsnummer (v1; the register is the TIC extension's service, MCP keeps gnubok_lookup_company).
+  companyLookupGet,
   paymentsAvailability,
   paymentsUsage,
   paymentsVerification,
@@ -428,9 +438,11 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   paymentsSigningLink,
   // changed supplier bank details: MCP stages the approval, a person gives it in the web UI
   supplierPayeesConfirm,
-  // documents (set-type is MCP only: Dokument's own route calls the same service)
+  // documents (Dokument's own routes call the same services)
   documentsList,
   documentsGet,
+  // the archive's search (v1; MCP keeps its listed gnubok_search_records, both call lib/arkiv/search.ts searchArchive)
+  documentsSearch,
   documentsDelete,
   documentsSetType,
   transactionsAttachDocument,
@@ -444,6 +456,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   inboxItemsRestore,
   inboxItemsUnmatchTransaction,
   inboxItemsConvertToSupplierInvoice,
+  // the received-mail history (the Inkorg's Inkomna mejl panel)
+  inboxItemsListInboundMail,
   // inbox-matches
   inboxItemsMatchSupplier,
   inboxItemsMatchTransaction,
@@ -456,6 +470,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   transactionsLinkJournalEntry,
   transactionsMatchBatch,
   transactionsBulkBook,
+  // exchange-rates (MCP only: the app's forms read the same lookup through /api/currency/rate)
+  exchangeRatesGet,
   // imports
   importsBankUndo,
   importsSieUndo,
@@ -512,6 +528,17 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // deadlines (v1 and MCP: the dashboard ticks a deadline through the same service)
   deadlinesList,
   deadlinesComplete,
+  // MCP only: the dashboard removes a deadline through the same service.
+  deadlinesDelete,
+  // byra-tasks (v1 and MCP, written directly: the dashboard's Uppgifter writes through the same service, #4166)
+  byraTasksCreate,
+  byraTasksUpdate,
+  byraTasksRemove,
+  byraTasksComplete,
+  // counterparty-templates (MCP only: Bokföringsregler and the settings panel
+  // change a rule through the same service)
+  counterpartyTemplatesRename,
+  counterpartyTemplatesUpdate,
   // arsredovisning
   arsredovisningUpdateNarrative,
   arsredovisningUpdateCompliance,

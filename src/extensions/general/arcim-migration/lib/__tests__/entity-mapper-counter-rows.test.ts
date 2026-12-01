@@ -28,7 +28,9 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
 import { buildSupplierInvoiceCashLines } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { mapVismaToSupplierInvoice } from '@/lib/providers/visma/mapper'
 import { mapFortnoxToSupplierInvoice } from '@/lib/providers/fortnox/mapper'
+import { mapBLToSupplierInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { mapSupplierInvoice } from '../entity-mapper'
+import { nameVoucherRows } from '../voucher-row-names'
 
 const map = (dto: SupplierInvoiceDto) => mapSupplierInvoice(dto, 'user-1', 'company-1', 'supplier-1')
 
@@ -203,5 +205,91 @@ describe('mapSupplierInvoice: the voucher legs of a provider supplier invoice', 
     expect(mapped.invoice).toMatchObject({ is_credit_note: true, total: 1250 })
     expect(rowsOf(mapped.items)).toEqual([['4010', 1000, 0, 0], ['2641', 250, 0, 0]])
     expect(mapped.rowsMismatch).toBe(false)
+  })
+})
+
+/**
+ * A Björn Lundén SupplierInvoice detail (GET /supplierinvoice/byId/{id}) as
+ * BL's published schema has it: the header, and in `ledgerEntries` the rows of
+ * the invoice's own L-series voucher, signed debit positive. The shapes are
+ * the plain purchases BL booked for migrated invoices that arrived without rows.
+ */
+function bl(legs: [string, number][], over: Record<string, unknown> = {}) {
+  const total = -legs.filter(([account]) => account.startsWith('244')).reduce((sum, [, amount]) => sum + amount, 0)
+  return mapBLToSupplierInvoice({
+    entityId: 7, invoiceNumber: '5530', invoiceDate: '2026-06-01', dueDate: '2026-06-30', currency: 'SEK',
+    amountInLocalCurrency: total, amountPaidInLocalCurrency: 0, amountRemainingInLocalCurrency: total,
+    paid: false, preliminary: false, status: [0], supplierId: '1000', supplierName: 'Leverantör AB',
+    journalId: 'L', journalEntryId: 12, journalEntryDate: '2026-06-01',
+    ledgerEntries: legs.map(([accountId, amount], i) => ({ entityId: i + 1, accountId, accountName: '', amount, text: '' })),
+    ...over,
+  })
+}
+
+describe('mapSupplierInvoice: a Björn Lundén supplier invoice, from its own voucher', () => {
+  it('imports a plain purchase with its rows, and the payment books the voucher again', () => {
+    const mapped = map(bl([['2441', -1350], ['2641', 270], ['6530', 1080]]))
+
+    expect(mapped.rowsMismatch).toBe(false)
+    expect(mapped.invoice).toMatchObject({ total: 1350, subtotal: 1080, vat_amount: 270 })
+    expect(rowsOf(mapped.items)).toEqual([['6530', 1080, 0.25, 270]])
+    expect(sides(cashPayment(mapped))).toEqual([
+      ['6530', 1080, 0],
+      ['2641', 270, 0],
+      ['1930', 0, 1350],
+    ])
+  })
+
+  it('keeps the VAT a supplier rounded on its own invoice as booked', () => {
+    // 49 kr with 9,75 kr of VAT: 25 % of 39,25 would be 9,81.
+    const mapped = map(bl([['2440', -49], ['2641', 9.75], ['7690', 39.25]]))
+
+    expect(rowsOf(mapped.items)).toEqual([['7690', 39.25, 0.25, 9.75]])
+    expect(mapped.invoice).toMatchObject({ subtotal: 39.25, vat_amount: 9.75 })
+  })
+
+  it('leaves the öresavrundning in the total, and a purchase without ingående moms at 0 %', () => {
+    expect(rowsOf(map(bl([['2440', -249], ['2641', 49.75], ['3740', 0.25], ['5420', 199]])).items))
+      .toEqual([['5420', 199, 0.25, 49.75]])
+    expect(rowsOf(map(bl([['2440', -249], ['5420', 249]])).items)).toEqual([['5420', 249, 0, 0]])
+  })
+
+  // BL's detail form names nothing for the account (no accountName, no text),
+  // as `bl` states its legs. The row is its account, and is never stored blank.
+  const named = (items: Record<string, unknown>[]) => items.map((item) => [item.account_number, item.description])
+
+  it('names a row BL names nothing for by the company\'s own name for the account, as the import reads it', async () => {
+    const dto = bl([['2441', -1350], ['2641', 270], ['5410', 480], ['6530', 600]])
+    const chart = async () => new Map([['5410', 'Förbrukningsinventarier'], ['6530', 'Redovisning och bokslut']])
+
+    expect(named(map(await nameVoucherRows(dto, chart)).items))
+      .toEqual([['5410', 'Förbrukningsinventarier'], ['6530', 'Redovisning och bokslut']])
+  })
+
+  it('never maps such a row without a text: with no name for it, the row says its account', () => {
+    expect(named(map(bl([['2441', -1350], ['2641', 270], ['6530', 1080]])).items)).toEqual([['6530', '6530']])
+  })
+
+  it('names the row of a kreditfaktura the same way', async () => {
+    const credit = bl([['2441', 1350], ['2641', -270], ['6530', -1080]])
+    expect(credit.invoiceTypeCode).toBe('381')
+    const chart = async () => new Map([['6530', 'Redovisning och bokslut']])
+
+    expect(named(map(credit).items)).toEqual([['6530', '6530']])
+    const mapped = map(await nameVoucherRows(credit, chart))
+    expect(mapped.invoice).toMatchObject({ is_credit_note: true, total: 1350 })
+    expect(named(mapped.items)).toEqual([['6530', 'Redovisning och bokslut']])
+  })
+
+  it('keeps the rows a Fortnox or Visma voucher sends as they are sent, an empty text included', async () => {
+    // Their rows are the provider's own, each with its own text field: an empty one is not ours to fill.
+    const chart = async () => new Map([['4010', 'Varuinköp']])
+    const fortnoxRows = fortnox([[2440, -1250], [4010, 1000], [2641, 250]])
+    const vismaRows = visma([[2440, 0, 1250], [4010, 1000, 0], [2641, 250, 0]])
+
+    expect(await nameVoucherRows(fortnoxRows, chart)).toBe(fortnoxRows)
+    expect(await nameVoucherRows(vismaRows, chart)).toBe(vismaRows)
+    expect(named(map(fortnoxRows).items)).toEqual([['4010', ''], ['2641', '']])
+    expect(named(map(vismaRows).items)).toEqual([['4010', ''], ['2641', '']])
   })
 })

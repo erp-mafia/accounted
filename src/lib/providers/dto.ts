@@ -271,6 +271,16 @@ export interface SalesInvoiceLineDto {
   taxPercent?: number;
   taxAmount?: AmountType;
   accountNumber?: string;
+  /**
+   * Set on a row the mapper built from the invoice's own booked voucher, one
+   * per account, because the provider's invoice carries no rows of the
+   * document (Björn Lundén). Such a row is its account: one the provider sent
+   * no text for is named by `accountNumber` before it is stored, and is never
+   * stored blank (extensions/general/arcim-migration/lib/voucher-row-names.ts).
+   * A row the provider sent as a row of its own keeps its description, an
+   * empty one included.
+   */
+  voucherRow?: true;
   itemName?: string;
   articleNumber?: string;
   financialDimensions?: FinancialDimensionRef[];
@@ -307,6 +317,15 @@ export interface SalesInvoiceDto {
   allowanceCharges?: AllowanceChargeDto[];
   taxTotal?: TaxTotalDto;
   legalMonetaryTotal: LegalMonetaryTotalDto;
+  /**
+   * True when the provider stated no total in the invoice's own currency
+   * (`currencyCode`): a foreign Visma invoice without
+   * `TotalAmountInvoiceCurrency`. `payableAmount` is then 0, not the
+   * invoice's total, and the net and VAT are left unknown. The importer
+   * refuses such an invoice (MIGRATION_CURRENCY_TOTAL_MISSING) rather than
+   * store a base-currency total under the foreign code or guess one.
+   */
+  totalUnresolved?: boolean;
   paymentStatus: PaymentStatusDto;
   householdDeduction?: HouseholdDeductionDto;
   paymentTerms?: string;
@@ -334,6 +353,8 @@ export interface SupplierInvoiceLineDto {
   taxPercent?: number;
   taxAmount?: AmountType;
   accountNumber?: string;
+  /** A row built from the invoice's own booked voucher: see SalesInvoiceLineDto.voucherRow. */
+  voucherRow?: true;
   itemName?: string;
   articleNumber?: string;
   financialDimensions?: FinancialDimensionRef[];
@@ -521,9 +542,3 @@ export interface CompanyInformationDto {
   baseCurrency?: string;
   _raw?: Record<string, unknown>;
 }
-
-// ============================================
-// Payment
-// ============================================
-
-export type PaymentMethodCode = 'bank_transfer' | 'card' | 'cash' | 'autogiro' | 'bankgiro' | 'plusgiro' | 'swish' | 'other';

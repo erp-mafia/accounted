@@ -31,7 +31,7 @@ import {
   isSkattekontoLedgerAccount,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
-import { isOpenSkattekontoRow } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
@@ -118,6 +118,7 @@ import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { getCountryName } from '@/lib/vat/country-codes'
 import { resolveDetachErrorMessage } from '@/components/transactions/detach-underlag'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
@@ -182,6 +183,12 @@ const MatchVoucherDialog = dynamic(
 )
 const InvoicePicker = dynamic(() => import('@/components/transactions/InvoicePicker'), { loading: InlineDialogContentLoading })
 const MatchAllocationDialog = dynamic(() => import('@/components/transactions/MatchAllocationDialog'), { loading: DialogLoadingSkeleton })
+// The match suggestion says what the bank holds for its invoices: loaded when
+// it opens, with that read, as the other dialogs here are.
+const SupplierInvoiceMatchSuggestionDialog = dynamic(
+  () => import('@/components/transactions/SupplierInvoiceMatchSuggestionDialog'),
+  { loading: DialogLoadingSkeleton },
+)
 const BulkBookDialog = dynamic(() => import('@/components/transactions/BulkBookDialog'), { loading: DialogLoadingSkeleton })
 const TransactionBookingDialog = dynamic(() => import('@/components/transactions/TransactionBookingDialog'), { loading: DialogLoadingSkeleton })
 const TransactionAttachDocumentDialog = dynamic(
@@ -467,7 +474,6 @@ export default function TransactionsPage() {
       supplier_name: string | null
     }>
   } | null>(null)
-  const [siMatchProcessing, setSiMatchProcessing] = useState(false)
 
   // Prong B (customer side): prompt to match against an unpaid customer
   // invoice instead of categorizing direct to 1510 on an inbound bank tx.
@@ -1168,7 +1174,9 @@ export default function TransactionsPage() {
       }
       const json = await res.json()
       if (skvFetchSeqRef.current !== seq) return
-      const booked = (json.data?.booked ?? []) as SkattekontoTransactionWithSuggestion[]
+      // A skattekonto kept outside the books has no row here at all: its rows
+      // are the owner's, not the company's transactions (skattekontoRowsInBooks).
+      const booked = skattekontoRowsInBooks<SkattekontoTransactionWithSuggestion>(json.data)
       if (isSkattekontoLedgerAccount(json.data?.skattekonto_account)) setSkvAccount(json.data.skattekonto_account)
       setSkvOpeningDate(typeof json.data?.opening_balance_date === 'string' ? json.data.opening_balance_date : null)
       // Keep all booked SKV rows in state: inbox view filters to the open
@@ -1491,7 +1499,9 @@ export default function TransactionsPage() {
             .select('journal_entry_id')
             .in('journal_entry_id', chunk)
             .eq('company_id', companyId)
-            .eq('is_current_version', true),
+            .eq('is_current_version', true)
+            // A struck link is not the verifikat's underlag (lib/documents/strike-link.ts).
+            .is('link_struck_at', null),
           supabase
             .from('supplier_invoices')
             .select(
@@ -2287,16 +2297,20 @@ export default function TransactionsPage() {
           // crm#1765: the underlag shows the seller's VAT. Foreign VAT charged
           // in error still books as reverse charge, on the whole amount paid,
           // once the person says that is what it is; a Swedish seller's VAT
-          // (reason seller_vat_swedish) keeps the plain refusal below.
+          // (reason seller_vat_swedish) keeps the plain refusal below. A
+          // Swedish VAT number beside an address abroad (address_country)
+          // asks whether the seller is established in Sweden for the sale.
+          const addressCountry = result.error.details?.address_country
+          const abroad = typeof addressCountry === 'string' && addressCountry !== ''
+          const confirmLabel = abroad ? t('rc_seller_vat_se_abroad_confirm_action') : t('rc_seller_vat_confirm_action')
           toast({
             title: t('rc_seller_vat_title'),
-            description: t('rc_seller_vat_description'),
+            description: abroad
+              ? t('rc_seller_vat_se_abroad_description', { country: getCountryName(addressCountry, errorLocale) })
+              : t('rc_seller_vat_description'),
             action: (
-              <ToastAction
-                altText={t('rc_seller_vat_confirm_action')}
-                onClick={() => void runCategorize({ ...args, confirmForeignSellerVat: true })}
-              >
-                {t('rc_seller_vat_confirm_action')}
+              <ToastAction altText={confirmLabel} onClick={() => void runCategorize({ ...args, confirmForeignSellerVat: true })}>
+                {confirmLabel}
               </ToastAction>
             ),
           })
@@ -2412,52 +2426,29 @@ export default function TransactionsPage() {
     }
   }
 
-  async function handleMatchSuggestedSupplierInvoice(transactionId: string, supplierInvoiceId: string) {
-    setSiMatchProcessing(true)
-    try {
-      const response = await fetch(`/api/transactions/${transactionId}/match-supplier-invoice`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
-      })
-      const result = await response.json()
-      if (!response.ok) {
-        toast({
-          title: 'Matchning misslyckades',
-          description: getErrorMessage(result, { context: 'transaction', statusCode: response.status }),
-          variant: 'destructive',
-        })
-        setSiMatchProcessing(false)
-        return
-      }
-
-      toast({ title: t('supplier_invoice_matched_title'), description: t('supplier_invoice_matched_description') })
-      setSiMatchSuggestion(null)
-      setExitingIds((prev) => new Set(prev).add(transactionId))
-      setTimeout(() => {
-        setTransactions((prev) =>
-          prev.map((t) =>
-            t.id === transactionId
-              ? {
-                  ...t,
-                  supplier_invoice_id: supplierInvoiceId,
-                  is_business: true,
-                  journal_entry_id: result.journal_entry_id ?? t.journal_entry_id,
-                }
-              : t
-          )
+  // The suggestion dialog booked the match (SupplierInvoiceMatchSuggestionDialog): the row leaves the list.
+  function handleSuggestedSupplierInvoiceMatched(transactionId: string, supplierInvoiceId: string, journalEntryId: string | null) {
+    setSiMatchSuggestion(null)
+    setExitingIds((prev) => new Set(prev).add(transactionId))
+    setTimeout(() => {
+      setTransactions((prev) =>
+        prev.map((t) =>
+          t.id === transactionId
+            ? {
+                ...t,
+                supplier_invoice_id: supplierInvoiceId,
+                is_business: true,
+                journal_entry_id: journalEntryId ?? t.journal_entry_id,
+              }
+            : t
         )
-        setExitingIds((prev) => {
-          const next = new Set(prev)
-          next.delete(transactionId)
-          return next
-        })
-      }, 350)
-    } catch {
-      toast({ title: t('match_failed_title'), description: t('match_failed_description_retry'), variant: 'destructive' })
-    } finally {
-      setSiMatchProcessing(false)
-    }
+      )
+      setExitingIds((prev) => {
+        const next = new Set(prev)
+        next.delete(transactionId)
+        return next
+      })
+    }, 350)
   }
 
   async function handleIgnoreTransaction(tx: TransactionWithInvoice) {
@@ -4807,18 +4798,25 @@ export default function TransactionsPage() {
             )}
 
             {/* Negative margin + matching padding: the scroll container runs
-                to the panel edges while the columns keep the page padding. */}
+                to the panel edges while the columns keep the page padding.
+                On a phone (below sm) a row is its description, the amount and
+                Bokför: Datum, Kategori and Konto hide (the drawer shows them),
+                and so does the chooser that toggles them. */}
             <div className="overflow-x-auto -mx-4 px-2 md:-mx-6 md:px-4">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr>
                     <th className={cn(TH_CLASS, 'w-7 !pl-0 !pr-2')} aria-hidden="true"></th>
                     {txColumns.has('date') && (
-                      <th className={cn(TH_CLASS, '!pl-0')}>{t('th_date')}</th>
+                      <th className={cn(TH_CLASS, 'hidden !pl-0 sm:table-cell')}>{t('th_date')}</th>
                     )}
                     <th className={cn(TH_CLASS, 'w-full')}>{t('th_description')}</th>
-                    {txColumns.has('category') && <th className={TH_CLASS}>{t('th_category')}</th>}
-                    {txColumns.has('account') && <th className={TH_CLASS}>{t('th_account')}</th>}
+                    {txColumns.has('category') && (
+                      <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_category')}</th>
+                    )}
+                    {txColumns.has('account') && (
+                      <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_account')}</th>
+                    )}
                     {txColumns.has('amount') && (
                       <th className={cn(TH_CLASS, 'text-right')}>{t('th_amount')}</th>
                     )}
@@ -4833,7 +4831,7 @@ export default function TransactionsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="-my-2 ml-2 mr-2 align-middle text-muted-foreground hover:text-foreground"
+                            className="-my-2 ml-2 mr-2 hidden align-middle text-muted-foreground hover:text-foreground sm:inline-flex"
                             aria-label={t('columns_button')}
                             title={t('columns_button')}
                           >
@@ -4938,6 +4936,7 @@ export default function TransactionsPage() {
           jeUnderlagStatus={jeUnderlagStatus}
           onOpenMatchDialog={openMatchDialog}
           onOpenCategoryDialog={openCategoryDialog}
+          onOpenBookingScreen={bookingScreen ? openRowOnBookingScreen : undefined}
           onOpenAttachDocument={openAttachDocumentDialog}
           onDetachDocument={handleDetachDocument}
           onOpenMatchVoucher={openMatchVoucherDialog}
@@ -5383,62 +5382,21 @@ export default function TransactionsPage() {
       )}
 
       {/* Prong B: match-against-supplier-invoice suggestion */}
-      {siMatchSuggestion && <Dialog
-        open
-        onOpenChange={(open) => {
-          if (!open) setSiMatchSuggestion(null)
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('dialog_pick_supplier_invoice')}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              Det finns en öppen leverantörsfaktura med samma belopp från samma leverantör. Matcha mot
-              fakturan istället för att bokföra direkt på leverantörsskuldskontot, annars skapas en
-              dubblerad verifikation som måste stornas (BFL 5 kap 5 §).
-            </p>
-            <div className="space-y-2 rounded-lg p-3 bg-control shadow-raised">
-              {siMatchSuggestion?.candidates.map((c) => (
-                <div key={c.supplier_invoice_id} className="flex items-center justify-between gap-3 text-sm">
-                  <div className="min-w-0">
-                    <div className="font-medium">
-                      {c.supplier_name || 'Leverantör'}
-                      {c.invoice_number ? ` · ${c.invoice_number}` : null}
-                    </div>
-                    <div className="text-xs text-muted-foreground tabular-nums">
-                      {formatDate(c.invoice_date)} · kvar {formatCurrency(c.remaining_amount, c.currency)}
-                    </div>
-                  </div>
-                  <Button
-                    onClick={() => handleMatchSuggestedSupplierInvoice(siMatchSuggestion.transactionId, c.supplier_invoice_id)}
-                    disabled={siMatchProcessing}
-                  >
-                    Matcha
-                  </Button>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" onClick={() => setSiMatchSuggestion(null)}>
-                Avbryt
-              </Button>
-              <Button
-                variant="outline"
-                onClick={async () => {
-                  const retry = siMatchSuggestion?.retry
-                  setSiMatchSuggestion(null)
-                  if (retry) await retry()
-                }}
-                disabled={siMatchProcessing}
-              >
-                Bokför på leverantörsskulder ändå
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>}
+      {siMatchSuggestion && (
+        <SupplierInvoiceMatchSuggestionDialog
+          transactionId={siMatchSuggestion.transactionId}
+          candidates={siMatchSuggestion.candidates}
+          onMatched={(supplierInvoiceId, journalEntryId) =>
+            handleSuggestedSupplierInvoiceMatched(siMatchSuggestion.transactionId, supplierInvoiceId, journalEntryId)
+          }
+          onCancel={() => setSiMatchSuggestion(null)}
+          onBookAnyway={async () => {
+            const retry = siMatchSuggestion.retry
+            setSiMatchSuggestion(null)
+            await retry()
+          }}
+        />
+      )}
 
       {/* Prong B (customer side): match-against-customer-invoice suggestion */}
       {ciMatchSuggestion && <Dialog

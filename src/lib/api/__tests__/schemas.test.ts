@@ -16,8 +16,6 @@ import {
   JournalEntrySourceTypeSchema,
   AccountTypeSchema,
   NormalBalanceSchema,
-  MappingRuleTypeSchema,
-  RiskLevelSchema,
   DeadlineTypeSchema,
   DeadlinePrioritySchema,
   TaxDeadlineTypeSchema,
@@ -76,7 +74,6 @@ import {
   CorrectJournalEntrySchema,
   // Report query schemas
   VatDeclarationQuerySchema,
-  PaginationQuerySchema,
   // Employee schemas
   CreateEmployeeSchema,
   UpdateEmployeeSchema,
@@ -223,12 +220,6 @@ describe('Enum schemas', () => {
     }
   })
 
-  it('RiskLevelSchema accepts all risk levels', () => {
-    for (const r of ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'VERY_HIGH']) {
-      expect(RiskLevelSchema.safeParse(r).success).toBe(true)
-    }
-  })
-
   it('InvoiceDocumentTypeSchema accepts all document types', () => {
     for (const t of ['invoice', 'proforma', 'delivery_note']) {
       expect(InvoiceDocumentTypeSchema.safeParse(t).success).toBe(true)
@@ -269,12 +260,9 @@ describe('Enum schemas', () => {
     expect(TaxDeadlineTypeSchema.safeParse('bokslut').success).toBe(false)
   })
 
-  it('NormalBalanceSchema and MappingRuleTypeSchema', () => {
+  it('NormalBalanceSchema', () => {
     for (const b of ['debit', 'credit']) {
       expect(NormalBalanceSchema.safeParse(b).success).toBe(true)
-    }
-    for (const t of ['mcc_code', 'merchant_name', 'description_pattern', 'amount_threshold', 'combined']) {
-      expect(MappingRuleTypeSchema.safeParse(t).success).toBe(true)
     }
   })
 
@@ -2999,6 +2987,60 @@ describe('MatchBatchSchema', () => {
       ).toBe(true)
     })
   })
+
+  // The customer side: a deposit also pays invoices issued in the bookkeeping
+  // kept before, so its rest is booked against the 1510 balance.
+  describe('customer_receivables', () => {
+    const supplierAllocations = (n: number) =>
+      Array.from({ length: n }, () => ({ kind: 'supplier_invoice' as const, supplier_invoice_id: crypto.randomUUID(), amount: 100 }))
+    const receivable = (account: string, amount: number, description?: string) => ({
+      account,
+      amount,
+      ...(description ? { description } : {}),
+    })
+
+    it('takes 151x rows on a customer batch, larger than the invoices, with an optional text', () => {
+      const result = MatchBatchSchema.safeParse({
+        allocations: allocations(1),
+        customer_receivables: [receivable('1510', 1250, 'Faktura 9001'), receivable('1518', 1)],
+      })
+      expect(result.success).toBe(true)
+    })
+
+    it('refuses receivable rows on a supplier batch', () => {
+      const result = MatchBatchSchema.safeParse({ allocations: supplierAllocations(2), customer_receivables: [receivable('1510', 50)] })
+      expect(result.success).toBe(false)
+      expect(result.error?.issues[0].path).toEqual(['customer_receivables'])
+    })
+
+    it('refuses an account outside 151x, a number account, a zero or negative amount and a long text', () => {
+      for (const account of ['1930', '2440', '1520', '151']) {
+        expect(
+          MatchBatchSchema.safeParse({ allocations: allocations(1), customer_receivables: [receivable(account, 1)] }).success,
+        ).toBe(false)
+      }
+      const refused = [
+        [{ account: 1510, amount: 1 }],
+        [receivable('1510', 0)],
+        [receivable('1510', -5)],
+        [{ account: '1510', amount: 1, description: 'x'.repeat(101) }],
+      ]
+      for (const customer_receivables of refused) {
+        expect(MatchBatchSchema.safeParse({ allocations: allocations(1), customer_receivables }).success).toBe(false)
+      }
+    })
+
+    it('refuses a sixth extra row, fee and receivable rows together', () => {
+      const fees = Array.from({ length: 3 }, () => ({ account: '6570', amount: 1 }))
+      const threeRows = Array.from({ length: 3 }, () => receivable('1510', 1))
+      const result = MatchBatchSchema.safeParse({ allocations: allocations(2), fees, customer_receivables: threeRows })
+      expect(result.success).toBe(false)
+      expect(result.error?.issues[0].path).toEqual(['customer_receivables'])
+      expect(
+        MatchBatchSchema.safeParse({ allocations: allocations(2), fees, customer_receivables: threeRows.slice(1) }).success,
+      ).toBe(true)
+    })
+  })
 })
 
 // ============================================================
@@ -3083,41 +3125,6 @@ describe('VatDeclarationQuerySchema', () => {
       year: '2025',
       period: '1',
     })
-    expect(result.success).toBe(false)
-  })
-})
-
-describe('PaginationQuerySchema', () => {
-  it('accepts valid pagination', () => {
-    const result = PaginationQuerySchema.safeParse({ limit: '25', offset: '50' })
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.limit).toBe(25)
-      expect(result.data.offset).toBe(50)
-    }
-  })
-
-  it('applies defaults when empty', () => {
-    const result = PaginationQuerySchema.safeParse({})
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.limit).toBe(50)
-      expect(result.data.offset).toBe(0)
-    }
-  })
-
-  it('rejects limit above 100', () => {
-    const result = PaginationQuerySchema.safeParse({ limit: '101' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects limit below 1', () => {
-    const result = PaginationQuerySchema.safeParse({ limit: '0' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects negative offset', () => {
-    const result = PaginationQuerySchema.safeParse({ offset: '-1' })
     expect(result.success).toBe(false)
   })
 })
@@ -3933,6 +3940,7 @@ describe('salary calculation policy and engångsskatt shapes', () => {
       expect(result.data.salary_calculation_policy).toEqual({
         partial_month: 'workdays',
         sick_rate: 'annual_hourly',
+        short_leave_rate: 'daily_divisor',
         long_leave: 'workdays',
         leave_context: 'all_registered',
         net_rounding: 'up',

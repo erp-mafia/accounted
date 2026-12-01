@@ -2,7 +2,7 @@
 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -28,7 +28,8 @@ import {
   ShieldExclamationIcon,
   SpinnerIcon,
 } from '@/components/icons'
-import type { VatDeclarationCheck } from '@/lib/reports/vat-declaration-checks'
+import type { PassedVatCheckGroup, VatDeclarationCheck } from '@/lib/reports/vat-declaration-checks'
+import { StatusGlyph } from '@/components/ui/status-glyph'
 import type { RcBasisGap } from '@/lib/reports/rc-basis-gaps'
 import type { RcBasisGapWithDefault } from '@/lib/vat/rc-basis-supplier-default'
 import {
@@ -110,6 +111,10 @@ const rowKey = (gap: RcBasisGap) => `${gap.entryId}:${gap.rcOutputAccount}`
  * action. When the RC basis gaps are advisory (`rcBasisAdvisory`: the period
  * matches per momssats) the worklist offers no Korrigera: the basis is
  * already booked in another verifikat and would be counted twice.
+ *
+ * The checks that passed (`passed`, passedVatDeclarationChecks) read as muted
+ * lines with the ok glyph. Beside a finding they fold behind one "N
+ * kontroller stämmer" line, so the finding stays the one thing to act on.
  */
 export function VatChecksCard({
   checks,
@@ -121,6 +126,7 @@ export function VatChecksCard({
   reviewInputs = null,
   rcBasisAdvisory = false,
   onReviewsChanged,
+  passed = [],
 }: {
   checks: VatDeclarationCheck[]
   periodType: VatPeriodType
@@ -132,8 +138,9 @@ export function VatChecksCard({
   reviewInputs?: VatCheckReviewInputs | null
   rcBasisAdvisory?: boolean
   onReviewsChanged?: () => void
+  /** The checks that ran and found nothing, in the order to show them. */
+  passed?: PassedVatCheckGroup[]
 }) {
-  const router = useRouter()
   const t = useTranslations('reports')
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
@@ -174,6 +181,7 @@ export function VatChecksCard({
   const [reviewingCode, setReviewingCode] = useState<string | null>(null)
   const [reviewNote, setReviewNote] = useState('')
   const [reviewBusy, setReviewBusy] = useState<string | null>(null)
+  const [passedOpen, setPassedOpen] = useState(false)
 
   // Render-phase adjustment: a new period resets the per-row working state.
   const [appliedGapsKey, setAppliedGapsKey] = useState<string | null>(null)
@@ -186,6 +194,7 @@ export function VatChecksCard({
     setShowAll(false)
     setReviewingCode(null)
     setReviewNote('')
+    setPassedOpen(false)
   }
 
   const gapsFetched = gapsResult !== null && gapsResult.key === gapsKey
@@ -326,11 +335,8 @@ export function VatChecksCard({
       title: `Verifikation ${formatVoucher({ voucher_series: gap.voucherSeries, voucher_number: gap.voucherNumber })} korrigerad`,
       description: 'Storno + ny verifikation skapad.',
       action: correctedId ? (
-        <ToastAction
-          altText="Visa verifikat"
-          onClick={() => router.push(`/bookkeeping/${correctedId}`)}
-        >
-          Visa verifikat
+        <ToastAction altText="Visa verifikat" asChild>
+          <Link href={`/bookkeeping/${correctedId}`}>Visa verifikat</Link>
         </ToastAction>
       ) : undefined,
     })
@@ -495,9 +501,28 @@ export function VatChecksCard({
   const previewIds = new Set([...new Set(gaps.map((g) => g.entryId))].slice(0, GAP_PREVIEW_COUNT))
   const visibleGaps = showAll ? gaps : gaps.filter((g) => previewIds.has(g.entryId))
 
+  const passedLabels: Record<PassedVatCheckGroup, string> = {
+    ruta49: t('vat_check_passed_ruta49'),
+    sales: t('vat_check_passed_sales'),
+    reverse_charge: t('vat_check_passed_reverse_charge'),
+    import: t('vat_check_passed_import'),
+    ledger: t('vat_check_passed_ledger'),
+  }
+  const passedList = (
+    <ul className="space-y-1">
+      {passed.map((group) => (
+        <li key={group} className="flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
+          <StatusGlyph tone="ok" />
+          {passedLabels[group]}
+        </li>
+      ))}
+    </ul>
+  )
+
   return (
     <div className="space-y-4">
-        {checks.length === 0 && (
+        {checks.length === 0 && passed.length > 0 && passedList}
+        {checks.length === 0 && passed.length === 0 && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <CheckCircleIcon className="h-4 w-4 text-success" />
             Inga fel hittades i underlaget för perioden.
@@ -855,6 +880,27 @@ export function VatChecksCard({
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {/* Beside a finding the passed checks fold away: the finding is
+            the one line to act on. */}
+        {checks.length > 0 && passed.length > 0 && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              aria-expanded={passedOpen}
+              onClick={() => setPassedOpen((open) => !open)}
+              className="inline-flex items-center gap-1 rounded-md text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+            >
+              {passedOpen ? (
+                <ChevronDownIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronRightIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {t('vat_checks_passed_count', { count: passed.length })}
+            </button>
+            {passedOpen && passedList}
           </div>
         )}
       <DestructiveConfirmDialog {...dialogProps} />

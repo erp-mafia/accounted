@@ -15,6 +15,10 @@ import type { AbsenceDay } from './derive-absence-line-items'
  *     exactly the monthly salary (times the common extent), never 31/365 of
  *     a year's pay.
  *
+ * Under short_leave_rate = annual_hourly the short episodes are priced per
+ * hour instead (shortEpisodeHourlyRate): the absent hours at månadslön × 12 /
+ * (52 × veckoarbetstid); the longer ones stay per calendar day.
+ *
  * Episodes are built from the actual dated rows. Rows outside the period
  * (prior or, depending on leave_context, following month) only decide how
  * long an episode is; the deduction covers the in-period days alone, so a
@@ -34,6 +38,12 @@ export interface CalendarLeaveInput {
   days: AbsenceDay[]
   /** Sick day 15+ (Försäkringskassan period) is always priced per calendar day. */
   calendarFromStart?: boolean
+  /**
+   * short_leave_rate = annual_hourly: an episode of at most five working days
+   * deducts its absent hours (extent × hoursPerDay) at this timlön instead of
+   * the daily rate. Omitted: the daily rate, as always.
+   */
+  shortEpisodeHourlyRate?: number
 }
 
 const DAY_MS = 86_400_000
@@ -45,6 +55,21 @@ export function calendarLeaveDeduction(input: CalendarLeaveInput): number {
   const { monthlySalary, hoursPerDay, dailyDivisor, periodStart, periodEnd } = input
   if (!(hoursPerDay > 0) || !(dailyDivisor > 0) || periodStart > periodEnd) {
     throw new Error('Ogiltig period eller arbetsschema för kalenderdagsavdrag')
+  }
+
+  // A window over more than one calendar month (explicit dates, or one that
+  // also reads the month the previous run left unread) is priced month by
+  // month, so a full month away still deducts exactly one monthly salary.
+  if (periodStart.slice(0, 7) !== periodEnd.slice(0, 7)) {
+    let total = 0
+    let partStart = periodStart
+    while (partStart <= periodEnd) {
+      const monthEnd = toIso(Date.UTC(Number(partStart.slice(0, 4)), Number(partStart.slice(5, 7)), 0))
+      const partEnd = monthEnd < periodEnd ? monthEnd : periodEnd
+      total += calendarLeaveDeduction({ ...input, periodStart: partStart, periodEnd: partEnd })
+      partStart = toIso(toMs(partEnd) + DAY_MS)
+    }
+    return roundOre(total)
   }
 
   // One extent per date: several rows on the same date add up, capped at a
@@ -96,11 +121,18 @@ export function calendarLeaveDeduction(input: CalendarLeaveInput): number {
   const calendarRate = roundOre((monthlySalary * 12) / 365)
   let deduction = 0
   for (const episode of episodes) {
+    // An episode counts when its span reaches into the period, even when the
+    // period holds only its weekend days (a part of a window over two months
+    // can be just a Saturday): those calendar days are this period's.
+    if (episode[episode.length - 1].date < periodStart || episode[0].date > periodEnd) continue
     const inPeriod = episode.filter(d => d.date >= periodStart && d.date <= periodEnd)
-    if (inPeriod.length === 0) continue
     const workdaysInEpisode = episode.filter(d => isWorkday(toMs(d.date))).length
     if (!input.calendarFromStart && workdaysInEpisode <= 5) {
-      deduction += roundOre(dailyRate * inPeriod.reduce((sum, d) => sum + d.extent, 0))
+      const extentDays = inPeriod.reduce((sum, d) => sum + d.extent, 0)
+      deduction +=
+        input.shortEpisodeHourlyRate !== undefined
+          ? roundOre(input.shortEpisodeHourlyRate * extentDays * hoursPerDay)
+          : roundOre(dailyRate * extentDays)
     } else {
       const start = Math.max(toMs(episode[0].date), toMs(periodStart))
       const end = Math.min(toMs(episode[episode.length - 1].date), toMs(periodEnd))

@@ -7,19 +7,20 @@
  *
  * Which verifikat the declaration reads is decided in SQL, over posted
  * verifikat only (vat_declaration_special_entries, latest definition in
- * migration 20261023094030). A staged voucher is not in the ledger yet, so
+ * migration 20261130120000). A staged voucher is not in the ledger yet, so
  * the per-verifikat part of that decision is restated here over its lines.
  * Only that part: a manual voucher is never tagged vat_settlement, never a
  * kontantmetod cut-off reversal and never the posted bokslut, so what is left
- * is the two momsredovisning shapes (line for line the shape_flags predicates)
+ * is the three momsredovisning shapes (line for line the shape_flags predicates)
  * and the opening-balance rule. The account lists are the ones the app passes
  * to the SQL (VAT_ACCOUNTS, VAT_SETTLEMENT_NET_ACCOUNTS, and the SQL's own
  * skattekonto_shape_accounts), so a list can never differ; the predicate
  * cases are those the pg tests pin on the SQL
- * (tests/pg/vat-skattekonto-counter-entries.pg.test.ts and
- * tests/pg/vat-totals-shape-pass.pg.test.ts), repeated in this module's unit
- * test. A change to the shapes in SQL must change momsredovisningShapeOfLines
- * with it.
+ * (tests/pg/vat-skattekonto-counter-entries.pg.test.ts,
+ * tests/pg/vat-totals-shape-pass.pg.test.ts and
+ * tests/pg/vat-net-shape-sales-base.pg.test.ts), repeated in this module's
+ * unit test. A change to the shapes in SQL must change
+ * momsredovisningShapeOfLines with it.
  *
  * The rutor a counted voucher moves come from vatRutaContributions, the fold
  * rutorFromTotals files, over the voucher's own account totals: the same
@@ -31,10 +32,13 @@ import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
 import {
+  ACCOUNT_RUTA,
   formatPeriodLabel,
   isMomsAccount,
   RUTA_49_TERMS,
   VAT_ACCOUNTS,
+  VAT_INPUT_ACCOUNTS,
+  VAT_OUTPUT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
   vatRutaContributions,
   type MomsredovisningDetection,
@@ -57,9 +61,14 @@ export type VoucherMomsredovisningShape = Exclude<MomsredovisningDetection, 'tag
 
 /**
  * Why the declaration would leave the voucher out:
- *   - `net_account_shape`: a line on a declaration account AND one on 2650/1650;
+ *   - `net_account_shape`: a line on a declaration account AND one on
+ *     2650/1650, unless it is a sale or a purchase next to a same-side
+ *     2650/1650 line;
  *   - `tax_account_shape`: only 26xx, the skattekonto and 3740, with a 26xx
  *     declaration line and a skattekonto line;
+ *   - `moms_clearing_shape`: only 26xx declaration accounts and 3740, every
+ *     output VAT line in debit and every input VAT line in credit, one of them
+ *     self-assessed (a storno the other way);
  *   - `opening_balance`: an ingående balans dated on the VAT period's first
  *     day, which carries only earlier periods.
  */
@@ -67,34 +76,91 @@ export type VoucherVatExclusion = VoucherMomsredovisningShape | 'opening_balance
 
 const DECLARATION_ACCOUNTS: ReadonlySet<string> = new Set(VAT_ACCOUNTS)
 const NET_ACCOUNTS: ReadonlySet<string> = new Set(VAT_SETTLEMENT_NET_ACCOUNTS)
+const OUTPUT_VAT_ACCOUNTS: ReadonlySet<string> = new Set(VAT_OUTPUT_ACCOUNTS)
+const INPUT_VAT_ACCOUNTS: ReadonlySet<string> = new Set(VAT_INPUT_ACCOUNTS)
+/** Self-assessed output VAT (rutor 30-32 and 60-62): 2614/2624/2634, 2615/2625/2635. */
+const SELF_ASSESSED_OUTPUT_ACCOUNTS: ReadonlySet<string> = new Set(
+  Object.entries(ACCOUNT_RUTA)
+    .filter(([, mapping]) => ['ruta30', 'ruta31', 'ruta32', 'ruta60', 'ruta61', 'ruta62'].includes(mapping.box))
+    .map(([account]) => account),
+)
 
 /**
- * The momsredovisning shape of a verifikat with these line accounts, or null
- * when it is an ordinary verifikat the rutor read. The shape_flags predicates
- * of vat_declaration_special_entries over one verifikat:
+ * The side a line stands on, as the SQL reads it: debit when debit exceeds
+ * credit, credit the other way round, none for a zero line.
+ */
+function sideOfLine(line: VoucherImpactLine): 'debit' | 'credit' | null {
+  const debit = Number(line.debit_amount) || 0
+  const credit = Number(line.credit_amount) || 0
+  return debit > credit ? 'debit' : debit < credit ? 'credit' : null
+}
+
+/**
+ * The momsredovisning shape of a verifikat with these lines, or null when it
+ * is an ordinary verifikat the rutor read. The shape_flags predicates of
+ * vat_declaration_special_entries over one verifikat:
  *
- *   net_shape: a line on a declaration account AND a line on 2650/1650.
+ *   net_shape: a line on a declaration account AND a line on 2650/1650,
+ *     unless no declaration-account line stands against a 2650/1650 line
+ *     (one in debit, the other in credit) and a declaration line is a sales
+ *     or purchase base (a declaration account outside 26xx, on a side): a
+ *     sale or a purchase with a 2650/1650 line next to it, which the rutor
+ *     read. Only 26xx declaration lines next to a same-side 2650/1650 line
+ *     move VAT balances and keep the shape.
  *   tax_shape: a 26xx declaration line, a skattekonto line, no 2650/1650
  *     line, and nothing else but 26xx, the skattekonto and 3740.
+ *   clearing_shape: no 2650/1650 or skattekonto line, every line on a 26xx
+ *     declaration account or 3740, every output VAT line in debit and every
+ *     input VAT line in credit, with a self-assessed output line (rutor 30-32,
+ *     60-62) and an input line among them: a momsredovisning that nets to
+ *     zero. A storno (`storno`, reverses_id set) is read the other way round.
  *
  * `taxAccounts` is skattekonto_shape_accounts for the company: 1630, plus
- * 2012 for an enskild firma. The shapes are disjoint on the 2650/1650 line.
+ * 2012 for an enskild firma. The shapes are disjoint on the 2650/1650 and the
+ * skattekonto line.
  */
 export function momsredovisningShapeOfLines(
-  accounts: readonly string[],
+  lines: readonly VoucherImpactLine[],
   taxAccounts: readonly string[],
+  { storno = false }: { storno?: boolean } = {},
 ): VoucherMomsredovisningShape | null {
   const tax = new Set(taxAccounts)
+  const accounts = lines.map((line) => line.account_number)
   const netLine = accounts.some((a) => NET_ACCOUNTS.has(a))
   if (netLine) {
-    return accounts.some((a) => DECLARATION_ACCOUNTS.has(a)) ? 'net_account_shape' : null
+    if (!accounts.some((a) => DECLARATION_ACCOUNTS.has(a))) return null
+    const stands = (on: ReadonlySet<string>, side: 'debit' | 'credit') =>
+      lines.some((line) => on.has(line.account_number) && sideOfLine(line) === side)
+    const against =
+      (stands(DECLARATION_ACCOUNTS, 'debit') && stands(NET_ACCOUNTS, 'credit')) ||
+      (stands(DECLARATION_ACCOUNTS, 'credit') && stands(NET_ACCOUNTS, 'debit'))
+    const baseLine = lines.some((line) =>
+      DECLARATION_ACCOUNTS.has(line.account_number) &&
+      !isMomsAccount(line.account_number) &&
+      sideOfLine(line) !== null,
+    )
+    return against || !baseLine ? 'net_account_shape' : null
   }
   const momsDeclarationLine = accounts.some((a) => DECLARATION_ACCOUNTS.has(a) && isMomsAccount(a))
   const taxLine = accounts.some((a) => tax.has(a))
   const otherLine = accounts.some(
     (a) => !isMomsAccount(a) && !tax.has(a) && a !== ORE_ROUNDING_ACCOUNT,
   )
-  return momsDeclarationLine && taxLine && !otherLine ? 'tax_account_shape' : null
+  if (taxLine) return momsDeclarationLine && !otherLine ? 'tax_account_shape' : null
+  const undeclaredLine = accounts.some(
+    (a) => !(DECLARATION_ACCOUNTS.has(a) && isMomsAccount(a)) && a !== ORE_ROUNDING_ACCOUNT,
+  )
+  if (undeclaredLine) return null
+  const stands = (on: ReadonlySet<string>, side: 'debit' | 'credit') =>
+    lines.some((line) => on.has(line.account_number) && sideOfLine(line) === side)
+  const [outputSide, inputSide] = storno ? (['credit', 'debit'] as const) : (['debit', 'credit'] as const)
+  const opposite = (side: 'debit' | 'credit') => (side === 'debit' ? 'credit' : 'debit')
+  const clears =
+    stands(SELF_ASSESSED_OUTPUT_ACCOUNTS, outputSide) &&
+    stands(INPUT_VAT_ACCOUNTS, inputSide) &&
+    !stands(OUTPUT_VAT_ACCOUNTS, opposite(outputSide)) &&
+    !stands(INPUT_VAT_ACCOUNTS, opposite(inputSide))
+  return clears ? 'moms_clearing_shape' : null
 }
 
 type RutaKey = keyof VatDeclarationRutor
@@ -238,7 +304,7 @@ export function voucherVatDeclarationImpact(input: {
     }
   }
 
-  const shape = momsredovisningShapeOfLines(lines.map((l) => l.account_number), input.taxAccounts)
+  const shape = momsredovisningShapeOfLines(lines, input.taxAccounts)
   if (shape) {
     return {
       ...base,
@@ -247,7 +313,9 @@ export function voucherVatDeclarationImpact(input: {
       rutor_change: {},
       summary: shape === 'net_account_shape'
         ? `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet har en rad på ett momsdeklarationskonto och en på 2650/1650 och räknas därför som momsredovisning. Ingen ruta ändras.`
-        : `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet flyttar bara moms mellan momskonton och skattekontot och räknas därför som momsredovisning. Ingen ruta ändras.`,
+        : shape === 'tax_account_shape'
+          ? `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet flyttar bara moms mellan momskonton och skattekontot och räknas därför som momsredovisning. Ingen ruta ändras.`
+          : `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet nollställer utgående moms mot ingående moms och räknas därför som momsredovisning. Ingen ruta ändras.`,
     }
   }
 

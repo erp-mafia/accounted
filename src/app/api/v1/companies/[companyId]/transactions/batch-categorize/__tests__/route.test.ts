@@ -101,6 +101,24 @@ vi.mock('@/lib/processing-history/append', async (importActual) => ({
   appendProcessingHistory: appendHistoryMock,
 }))
 
+// The filed-momsperiod question (lib/transactions/filed-vat-categorize.ts,
+// tested there and in lib/vat/__tests__/filed-period-chain.test.ts): stubbed,
+// so its reads never consume the queued rows below; nothing to say by default.
+const { filedVatAsk, filedRows } = vi.hoisted(() => ({ filedVatAsk: vi.fn(), filedRows: vi.fn() }))
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
+  filedPeriodCategorizeWarning: filedVatAsk,
+  transactionsInFiledVatPeriods: filedRows,
+}))
+const FILED_WARNING = {
+  code: 'VAT_PERIOD_ALREADY_FILED',
+  message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
+  message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If the row is booked, the return may need correcting.',
+  details: {
+    entry_date: '2026-05-12',
+    filed_periods: [{ tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-12', rutor_change: { ruta48: 69.9 } }],
+  },
+}
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { withUnusedVoucherAllocation } from '@/lib/bookkeeping/errors'
 import { POST } from '../route'
@@ -136,6 +154,8 @@ beforeEach(() => {
   detectDupMock.mockReset().mockResolvedValue(null)
   appendHistoryMock.mockReset().mockResolvedValue('evt-1')
   categoryMappingOverride.current = null
+  filedVatAsk.mockReset().mockResolvedValue(null)
+  filedRows.mockReset().mockResolvedValue(new Set())
   mockValidate.mockResolvedValue({
     userId: 'user-1',
     companyId: COMPANY_ID,
@@ -530,6 +550,56 @@ describe('POST batch-categorize', () => {
       TX_A,
       'je-fresh',
     )
+  })
+
+  it('books an item dated in a filed momsperiod and says so on that item only', async () => {
+    const txRow = (id: string) => ({
+      data: { id, company_id: COMPANY_ID, date: '2026-05-12', amount: -100, currency: 'SEK', merchant_name: 'ICA', cash_account_id: null, journal_entry_id: null },
+      error: null,
+    })
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        transactions: [txRow(TX_A), { data: [{ id: TX_A }], error: null }, txRow(TX_B), { data: [{ id: TX_B }], error: null }],
+        company_settings: { data: { entity_type: 'enskild_firma' }, error: null },
+        fiscal_periods: [
+          { data: { id: 'period-1', is_closed: false, locked_at: null }, error: null }, { data: [{ id: 'period-1' }], error: null },
+          { data: { id: 'period-1', is_closed: false, locked_at: null }, error: null }, { data: [{ id: 'period-1' }], error: null },
+        ],
+      }).supabase,
+    )
+    // Only TX_A is dated in a filed period: TX_B is never asked.
+    filedRows.mockResolvedValue(new Set([TX_A]))
+    filedVatAsk.mockResolvedValue(FILED_WARNING)
+
+    const res = await POST(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/transactions/batch-categorize`, {
+        items: [
+          { transaction_id: TX_A, categorization: { is_business: true, category: 'expense_office' } },
+          { transaction_id: TX_B, categorization: { is_business: true, category: 'expense_office' } },
+        ],
+      }),
+      batchParams(),
+    )
+
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.data.summary).toEqual({ total: 2, succeeded: 2, failed: 0 })
+    expect(body.data.results[0].warnings).toEqual([
+      {
+        code: 'VAT_PERIOD_ALREADY_FILED',
+        message_sv: FILED_WARNING.message_sv,
+        message_en: FILED_WARNING.message_en,
+        details: { filed_periods: FILED_WARNING.details.filed_periods },
+      },
+    ])
+    expect(body.data.results[1].warnings).toBeUndefined()
+    // One read of the rows' dates for the batch; the question asked of the filed row only, with its booking's options.
+    expect(filedRows).toHaveBeenCalledTimes(1)
+    expect(filedRows.mock.calls[0][2]).toEqual([TX_A, TX_B])
+    expect(filedVatAsk).toHaveBeenCalledTimes(1)
+    expect(filedVatAsk.mock.calls[0][3]).toBe(TX_A)
+    expect(filedVatAsk.mock.calls[0][5]).toMatchObject({ onBooked: 'update_flags', exclude: { excludeTransactionIds: [], excludeJournalEntryIds: [] } })
   })
 
   it('isolates a settlement lookup failure to its item and continues the batch', async () => {
@@ -1023,6 +1093,65 @@ describe('POST batch-categorize reverse-charge basis pair', () => {
     expect(res.status).toBe(200)
     const mapping = createTxJE.mock.calls[0][4] as { vat_lines: Array<{ account_number: string }> }
     expect(mapping.vat_lines.map((l) => l.account_number)).toEqual(['2645', '2614', '4531', '4598'])
+  })
+
+  // The utlägg's rule (reverseChargeAccountConflict), per item as on
+  // :categorize: a named box that the cost account's own momskod contradicts,
+  // and an account that declares the import basis itself, take no reverse charge.
+  it('refuses an item whose cost account reports another box, and books nothing for it', async () => {
+    const txRow = (id: string) => ({
+      data: {
+        id, company_id: COMPANY_ID, date: '2026-05-12', amount: -1000, currency: 'SEK',
+        merchant_name: 'SAAS', cash_account_id: null, journal_entry_id: null,
+      },
+      error: null,
+    })
+    const { supabase, payloads } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      transactions: [txRow(TX_A), txRow(TX_B)],
+      company_settings: { data: { entity_type: 'aktiebolag' }, error: null },
+      chart_of_accounts: [
+        // TX_A: the company's momskoder (5420 reports ruta 21 itself).
+        { data: [{ account_number: '5420', default_vat_treatment: 'reverse_charge_eu_services', default_vat_rate: 0.25 }], error: null },
+        // TX_B: the override's chart row (the momskoder are read once per batch).
+        { data: { account_number: '4545', account_class: 4, is_active: true }, error: null },
+      ],
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await POST(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/transactions/batch-categorize`, {
+        items: [
+          {
+            transaction_id: TX_A,
+            categorization: { is_business: true, category: 'expense_software', vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services' },
+          },
+          {
+            transaction_id: TX_B,
+            categorization: {
+              is_business: true, category: 'expense_software', vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services', account_override: '4545',
+            },
+          },
+        ],
+      }),
+      batchParams(),
+    )
+
+    const body = await res.json()
+    expect(body.data.results[0]).toMatchObject({
+      ok: false,
+      error: {
+        code: 'TX_CATEGORIZE_REVERSE_CHARGE_ACCOUNT',
+        message: expect.stringContaining('Konto 5420 redovisar själv ruta 21, men reverse_charge_kind anger ruta 22'),
+        details: { reason: 'other_kind', account_number: '5420', account_box: 'ruta21', requested_box: 'ruta22' },
+      },
+    })
+    expect(body.data.results[1]).toMatchObject({
+      ok: false,
+      error: { code: 'TX_CATEGORIZE_REVERSE_CHARGE_ACCOUNT', details: { reason: 'other_box', account_number: '4545', account_box: 'ruta50' } },
+    })
+    expect(createTxJE).not.toHaveBeenCalled()
+    expect(payloads('transactions', 'update')).toEqual([])
   })
 })
 

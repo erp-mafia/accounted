@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
@@ -29,6 +29,8 @@ import {
 } from '@/components/icons'
 import { cn } from '@/lib/utils'
 import { Kbd } from '@/components/ui/count-tile'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { useAssistantChatEnabled, useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
 import { useAgentSheet } from '@/components/agent/AgentSheetProvider'
@@ -40,6 +42,17 @@ import { groupPalettePages, paletteOpensForRole, palettePages, paletteStartPages
 import { INBOX_SEARCH_KEYWORDS, INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { PALETTE_WORD_ALIASES } from '@/lib/navigation/palette-aliases'
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import {
+  RECORD_SEARCH_GROUPS,
+  RECORD_SEARCH_MAX_LENGTH,
+  RECORD_SEARCH_MIN_LENGTH,
+  recordKindsForPages,
+  recordSearchGroup,
+  type RecordHit,
+  type RecordSearchGroup,
+  type RecordSearchKind,
+} from '@/lib/navigation/record-search-query'
 
 type Entry = {
   id: string
@@ -50,6 +63,19 @@ type Entry = {
   keywords?: string
   /** The extension a page outside /e/ needs, for the capability gate below. */
   extension?: { sector: string; id: string }
+  /** A record found by the record search: its hint is a date and an amount. */
+  record?: boolean
+}
+
+/** How long typing pauses before the record search asks. */
+const RECORD_SEARCH_DEBOUNCE_MS = 150
+
+const RECORD_ICONS: Record<RecordSearchKind, AppIcon> = {
+  voucher: BookOpenIcon,
+  invoice: DocumentTextIcon,
+  supplier_invoice: WalletIcon,
+  customer: UsersIcon,
+  supplier: TruckIcon,
 }
 
 const ACTION_ENTRIES: Entry[] = [
@@ -148,7 +174,7 @@ export const PAGE_ALIASES: PageAlias[] = [
   { id: 'avstamning', label: 'Avstämning', hint: 'Stäm av bank och skattekonto', icon: ScaleIcon, href: '/accounts', keywords: 'avstämning stäm av bank skattekonto matcha reconcile reconciliation 1630 1930' },
   { id: 'rapport-bankavstamning', label: 'Bankavstämning', hint: 'Stäm av bank mot bokföring', icon: ArrowsRightLeftIcon, href: '/accounts', keywords: 'avstämning stäm av bank matcha banktransaktioner reconcile reconciliation 1930' },
   { id: 'importera', label: 'Importera', icon: ArrowUpTrayIcon, href: '/import' },
-  { id: 'granskning', label: 'Granskning', icon: ClipboardDocumentCheckIcon, href: '/pending', keywords: 'agentförslag förslag pending review' },
+  { id: 'granskning', label: 'Granskning', icon: ClipboardDocumentCheckIcon, href: '/pending', keywords: 'rutin agentförslag förslag godkänn pending review approve' },
   { id: 'löner', label: 'Löner', icon: BanknotesIcon, href: '/salary' },
   { id: 'anställda', label: 'Anställda', icon: UsersIcon, href: '/salary/employees' },
   // The inbox, on whichever page the menu puts it (lib/inkorg/flag.ts): both
@@ -192,6 +218,12 @@ export default function CommandPalette({
   const bookingScreen = useBookingScreenEnabled()
   const { identity } = useAgentSheet()
   const assistantChatEnabled = useAssistantChatEnabled()
+  const { periodId } = useFiscalScope()
+  // The record search's last answer, under the request it answers.
+  const [records, setRecords] = useState<{ key: string; hits: RecordHit[] } | null>(null)
+  // Enter pressed on the top row while the record search was on its way: the
+  // request it waits for, and where to go when that brings no record.
+  const enterWaiting = useRef<{ key: string; fallbackHref: string | null } | null>(null)
   const tSwitcher = useTranslations('company_switcher')
   const tNav = useTranslations('nav')
   const t = useTranslations('command_palette')
@@ -216,8 +248,18 @@ export default function CommandPalette({
     if (!next) {
       setQuery('')
       setActiveIndex(0)
+      setRecords(null)
+      enterWaiting.current = null
     }
   }
+
+  const openHref = useCallback(
+    (href: string) => {
+      setOpen(false)
+      router.push(href)
+    },
+    [router],
+  )
 
   // Global ⌘K / Ctrl+K
   useEffect(() => {
@@ -277,6 +319,77 @@ export default function CommandPalette({
     () => (q ? pages.filter(e => matches(e, q)) : paletteStartPages(pages)),
     [q, pages],
   )
+
+  // Records: a kind is searched only while its list page is offered (the
+  // same gates as the pages), and never for the invoicing-only role, whose
+  // routes do not include the search.
+  const recordKinds = useMemo(
+    () => (isInvoicerRole(role) ? [] : recordKindsForPages(new Set(pages.map((page) => page.href)))),
+    [pages, role],
+  )
+  const recordKindsParam = recordKinds.join(',')
+  const recordQuery = query.trim()
+  const recordSearchOn =
+    recordKindsParam !== '' &&
+    recordQuery.length >= RECORD_SEARCH_MIN_LENGTH &&
+    recordQuery.length <= RECORD_SEARCH_MAX_LENGTH
+  // The request an answer belongs to: the kinds, the year and the needle.
+  const recordKey = recordSearchOn ? JSON.stringify([recordKindsParam, periodId, recordQuery]) : ''
+  const recordsPending = recordKey !== '' && records?.key !== recordKey
+
+  // Debounced, one request at a time: a newer needle aborts the older one.
+  // A failed request reads as no records; the pages stay as they are.
+  useEffect(() => {
+    if (!open || !recordKey) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      const params = new URLSearchParams({ q: recordQuery, kinds: recordKindsParam })
+      if (periodId) params.set('period', periodId)
+      let hits: RecordHit[] = []
+      try {
+        const response = await fetch(`/api/search/records?${params.toString()}`, { signal: controller.signal })
+        if (response.ok) hits = ((await response.json()) as { data?: RecordHit[] }).data ?? []
+      } catch {
+        // Aborted or offline: no records.
+      }
+      if (controller.signal.aborted) return
+      setRecords({ key: recordKey, hits })
+      const waiting = enterWaiting.current
+      if (waiting?.key === recordKey) {
+        enterWaiting.current = null
+        const href = hits[0]?.href ?? waiting.fallbackHref
+        if (href) openHref(href)
+      }
+    }, RECORD_SEARCH_DEBOUNCE_MS)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, recordKey, recordQuery, recordKindsParam, periodId, openHref])
+
+  // The last answer stays while a newer needle is on its way, so the list
+  // does not flicker as the person types.
+  const recordEntries: (Entry & { group: RecordSearchGroup })[] = useMemo(
+    () =>
+      (recordKey && records ? records.hits : [])
+        .filter((hit) => paletteOpensForRole(role, hit.href))
+        .map((hit) => ({
+          id: `record:${hit.kind}:${hit.id}`,
+          label: hit.title,
+          hint: hit.subtitle ?? undefined,
+          icon: RECORD_ICONS[hit.kind],
+          href: hit.href,
+          record: true,
+          group: recordSearchGroup(hit.kind),
+        })),
+    [recordKey, records, role],
+  )
+  const recordGroupTitles: Record<RecordSearchGroup, string> = {
+    vouchers: t('section_vouchers'),
+    invoices: t('section_invoices'),
+    supplier_invoices: t('section_supplier_invoices'),
+    parties: t('section_parties'),
+  }
   // Typed: the hits under their area. Nothing typed: one row per area.
   const pageGroups = q ? groupPalettePages(filteredPages) : [{ group: t('section_pages'), pages: filteredPages }]
 
@@ -287,7 +400,7 @@ export default function CommandPalette({
   // same gates as the FAB.
   const assistantName = identity.displayName?.trim() || t('assistant_default_name')
   // With no hit it is the one entry; with hits it follows them.
-  const noHits = filteredActions.length === 0 && filteredPages.length === 0
+  const noHits = filteredActions.length === 0 && filteredPages.length === 0 && recordEntries.length === 0
   const assistantFallback: Entry | null = !assistantChatEnabled || !identity.isVerified || !q || !paletteOpensForRole(role, '/chat/new')
     ? null
     : {
@@ -298,11 +411,15 @@ export default function CommandPalette({
       }
 
   // One list for the arrow keys: the order the sections below draw.
-  const flatEntries: Entry[] = [...filteredActions, ...filteredPages, ...(assistantFallback ? [assistantFallback] : [])]
+  const flatEntries: Entry[] = [
+    ...filteredActions,
+    ...filteredPages,
+    ...recordEntries,
+    ...(assistantFallback ? [assistantFallback] : []),
+  ]
 
   function commit(entry: Entry) {
-    setOpen(false)
-    router.push(entry.href)
+    openHref(entry.href)
   }
 
   const row = (entry: Entry) => {
@@ -319,6 +436,12 @@ export default function CommandPalette({
       setActiveIndex(i => Math.max(0, i - 1))
     } else if (e.key === 'Enter') {
       e.preventDefault()
+      // No page or action matched and the records are still on their way:
+      // the top row is not decided yet, so Enter opens it once they land.
+      if (recordsPending && activeIndex === 0 && filteredActions.length === 0 && filteredPages.length === 0) {
+        enterWaiting.current = { key: recordKey, fallbackHref: assistantFallback?.href ?? null }
+        return
+      }
       const target = flatEntries[activeIndex]
       if (target) commit(target)
     }
@@ -342,9 +465,9 @@ export default function CommandPalette({
             <input
               ref={inputRef}
               value={query}
-              onChange={e => { setQuery(e.target.value); setActiveIndex(0) }}
+              onChange={e => { setQuery(e.target.value); setActiveIndex(0); enterWaiting.current = null }}
               onKeyDown={onInputKey}
-              placeholder={t('placeholder')}
+              placeholder={recordKinds.length > 0 ? t('placeholder_records') : t('placeholder')}
               aria-label={t('search_label')}
               className="w-full bg-transparent text-[15px] placeholder:text-muted-foreground outline-none"
             />
@@ -359,8 +482,23 @@ export default function CommandPalette({
                 </Section>
               ),
             )}
+            {RECORD_SEARCH_GROUPS.map((group) => {
+              const groupEntries = recordEntries.filter((entry) => entry.group === group)
+              return groupEntries.length === 0 ? null : (
+                <Section key={`record:${group}`} title={recordGroupTitles[group]}>
+                  {groupEntries.map(row)}
+                </Section>
+              )
+            })}
+            {/* Only where nothing else is listed yet, and only past 300 ms. */}
+            {recordsPending && filteredActions.length === 0 && filteredPages.length === 0 && recordEntries.length === 0 && (
+              <LateReveal className="flex min-h-7.5 items-center gap-3 px-3 py-1.5">
+                <Skeleton className="h-4 w-4 flex-shrink-0" />
+                <Skeleton className="h-3 w-40" />
+              </LateReveal>
+            )}
             {assistantFallback && <Section title={assistantName}>{row(assistantFallback)}</Section>}
-            {flatEntries.length === 0 && (
+            {flatEntries.length === 0 && !recordsPending && (
               <div className="px-4 py-8 text-center text-sm text-muted-foreground">
                 {t('empty')}
               </div>
@@ -413,7 +551,11 @@ function Row({
     >
       <Icon className="h-4 w-4 text-muted-foreground flex-shrink-0" />
       <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-      {entry.hint && <span className="text-xs text-muted-foreground">{entry.hint}</span>}
+      {entry.hint && (
+        <span className={cn('text-xs text-muted-foreground', entry.record && 'flex-shrink-0 whitespace-nowrap tabular-nums')}>
+          {entry.hint}
+        </span>
+      )}
       {active && <ArrowRightIcon className="h-3.5 w-3.5 text-muted-foreground" />}
     </button>
   )

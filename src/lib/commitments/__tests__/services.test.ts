@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { createAgreement, endAgreement, listAgreements, updateAgreement, type AgreementRow } from '../agreements'
+import { agreementView, createAgreement, endAgreement, listAgreements, updateAgreement, type AgreementRow } from '../agreements'
 import { createSecurity, listSecurities } from '../securities'
 import { createGroupLink } from '../group-links'
 
@@ -49,6 +49,30 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+})
+
+describe('agreementView', () => {
+  const loan: AgreementRow = { ...manualRow, id: 'loan-1', kind: 'loan', origin: 'derived', title: 'Lån 123', amount: '10417.00', period: 'monthly', principal: '500000.00' }
+  const obligation = (id: string, kind: string, due_on: string, amount: number, estimate = false) => ({
+    id, agreement_id: 'loan-1', kind, due_on, amount, currency: 'SEK', direction: 'out' as const, status: 'expected' as const, amount_is_estimate: estimate, transaction_id: null,
+  })
+
+  it('gives the next payment as everything due that day: interest and amortisation together', () => {
+    const view = agreementView(loan, [
+      obligation('i1', 'interest', '2026-11-30', 1250.5, true),
+      obligation('a1', 'amortisation', '2026-11-30', 10_417, true),
+      obligation('i2', 'interest', '2026-12-31', 1200, true),
+    ], new Map(), TODAY)
+    expect(view.next_payment).toEqual({ due_on: '2026-11-30', amount: 11_667.5, currency: 'SEK', status: 'expected', direction: 'out', amount_is_estimate: true })
+    expect(view.direction).toBe('out')
+    // The instalment the archive worked out from the principal is an estimate.
+    expect(view.amount_is_estimate).toBe(true)
+  })
+
+  it('takes the direction from the kind when there are no payments', () => {
+    expect(agreementView({ ...manualRow, kind: 'customer' }, [], new Map(), TODAY)).toMatchObject({ direction: 'in', amount_is_estimate: false, next_payment: null })
+    expect(agreementView(manualRow, [], new Map(), TODAY).direction).toBe('out')
+  })
 })
 
 describe('the rollout gate', () => {

@@ -16,6 +16,9 @@ import { ISO_DATE_RE } from '@/lib/invariants'
 import { sumAccountBalance } from '@/lib/reconciliation/gl-balance'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { mapWithConcurrency } from '@/lib/concurrency'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { amountToOre } from '@/lib/transactions/external-id'
 import { TIME_BUDGET_MS } from '@/lib/webshop-orders/order-cron'
 import type { RawTransaction, TransactionMethod } from '@/types'
 import { connectedAccountOptions, isRevokedConnectionError } from './connect'
@@ -39,6 +42,16 @@ const defaultLog = createLogger('stripe/transaction-sync')
  * deducted a fee. The feed then sums to Stripe's actual balance movements
  * (+gross -fee per charge, -net per payout), which is what makes the cash
  * account reconcile against the real Stripe balance.
+ *
+ * Managed Payments: on a sale Stripe made as the seller to the end customer
+ * (Stripe Managed Payments, "Sold through Link"), Stripe collects the end
+ * customer's VAT or sales tax, pays it on itself, and counts it inside the
+ * transaction's fee (fee_details type `withheld_tax`). That tax gets a row of
+ * its own, and the fee row keeps only Stripe's fees; the rows still sum to the
+ * balance movement. Every row of such a sale (and of its refund) carries
+ * `stripe_managed_payments`, read from the sale's PaymentIntent, so an agent
+ * and the person can tell it from a sale the company made itself. How such a
+ * sale is booked is not decided here.
  *
  * Cursor: stripe_connections.last_balance_txn_synced_at, re-polled with a
  * 24h overlap, which a run reads first as one window. From the cursor on it
@@ -180,6 +193,11 @@ export function stripeFeeExternalId(stripeAccountId: string, balanceTxnId: strin
   return `stripe_${stripeAccountId}_${balanceTxnId}_fee`
 }
 
+/** Row id for the tax Stripe withheld on a Managed Payments sale (see stripeExternalId). */
+export function stripeWithheldTaxExternalId(stripeAccountId: string, balanceTxnId: string): string {
+  return `stripe_${stripeAccountId}_${balanceTxnId}_withheld_tax`
+}
+
 export interface StripeTransactionSyncSummary {
   /** Balance transactions listed from Stripe. */
   fetched: number
@@ -226,9 +244,12 @@ export type BalanceTxnLike = Pick<Stripe.BalanceTransaction, 'id' | 'type' | 'fe
   description?: string | null
   reporting_category?: string
   source?: Stripe.BalanceTransaction['source']
+  /** Stripe's breakdown of `fee`; live objects always carry it. */
+  fee_details?: Array<Pick<Stripe.BalanceTransaction.FeeDetail, 'amount' | 'currency' | 'type'>>
 }
 
-function sourceId(source: BalanceTxnLike['source']): string | null {
+/** The id of an expandable Stripe reference: the id itself, or the expanded object's. */
+function sourceId(source: string | { id: string } | null | undefined): string | null {
   if (!source) return null
   return typeof source === 'string' ? source : source.id
 }
@@ -238,6 +259,57 @@ function chargeOf(txn: BalanceTxnLike): Stripe.Charge | null {
   const source = txn.source
   if (!source || typeof source === 'string') return null
   return source.object === 'charge' ? (source as Stripe.Charge) : null
+}
+
+/**
+ * The tax Stripe withheld inside a balance transaction's fee, in Stripe's
+ * minor unit: the end customer's VAT or sales tax on a Managed Payments sale,
+ * which Stripe collects as the seller and pays on itself (Stripe's reports:
+ * "This amount is already included within the fee column"). 0 on every other
+ * transaction. Only details in the transaction's own currency count, so the
+ * split rows always sum to the balance movement.
+ */
+export function withheldTaxOf(txn: Pick<BalanceTxnLike, 'currency' | 'fee_details'>): number {
+  let withheld = 0
+  for (const detail of txn.fee_details ?? []) {
+    if (detail.type === 'withheld_tax' && detail.currency.toLowerCase() === txn.currency.toLowerCase()) {
+      withheld += detail.amount
+    }
+  }
+  return withheld
+}
+
+/**
+ * The PaymentIntent behind a sale or a refund on the balance, from the
+ * expanded source: a charge's or a refund's own payment_intent. Null on every
+ * other transaction, and on a charge made without one.
+ */
+function paymentIntentIdOf(txn: BalanceTxnLike): string | null {
+  const source = txn.source
+  if (!source || typeof source === 'string') return null
+  if (source.object !== 'charge' && source.object !== 'refund') return null
+  return sourceId((source as Stripe.Charge | Stripe.Refund).payment_intent)
+}
+
+/** An ISO 3166-1 alpha-2 code as Stripe states it, upper case; null for anything else. */
+function countryCode(value: string | null | undefined): string | null {
+  const code = (value ?? '').trim().toUpperCase()
+  return /^[A-Z]{2}$/.test(code) ? code : null
+}
+
+/**
+ * The buyer's two countries on the charge behind a sale: the billing
+ * address's and the card's. Kept apart, never folded into one: they can
+ * differ, and the moms of the sale needs to see when they do. Null where
+ * the charge states none, and on every row that is no sale (a refund's
+ * charge is not expanded, a fee or payout has no buyer).
+ */
+function buyerCountries(txn: BalanceTxnLike): { billing_country: string | null; card_country: string | null } {
+  const charge = chargeOf(txn)
+  return {
+    billing_country: countryCode(charge?.billing_details?.address?.country),
+    card_country: countryCode(charge?.payment_method_details?.card?.country),
+  }
 }
 
 /**
@@ -307,42 +379,172 @@ function methodForBalanceTxn(txn: BalanceTxnLike): TransactionMethod | null {
 
 /**
  * Map one balance transaction to its feed row(s): a main row for the gross
- * amount and, when Stripe deducted a fee, a separate negative fee row. Dates
- * use `created` (when the money moved: the economic event), NOT
- * `available_on` (Stripe's internal settlement schedule, days later): booked
- * entries, invoice matching, and month boundaries all want the payment date.
+ * amount, a separate negative fee row when Stripe deducted a fee of its own,
+ * and a negative row for the tax Stripe withheld inside that fee on a Managed
+ * Payments sale. Dates use `created` (when the money moved: the economic
+ * event), NOT `available_on` (Stripe's internal settlement schedule, days
+ * later): booked entries, invoice matching, and month boundaries all want the
+ * payment date.
+ *
+ * `managedPayments` marks every row of a sale Stripe made as the seller (the
+ * sync reads it off the PaymentIntent). `keepFeeWhole` maps a transaction
+ * whose fee row was stored, tax inside, before the feed split the tax out:
+ * a tax row beside that fee row would count the tax twice.
  */
 export function mapBalanceTransaction(
   stripeAccountId: string,
   txn: BalanceTxnLike,
+  options: { managedPayments?: boolean; keepFeeWhole?: boolean } = {},
 ): RawTransaction[] {
-  const date = isoDate(txn.created)
-  const currency = txn.currency.toUpperCase()
   const description = describeBalanceTxn(txn)
-
+  const base = {
+    date: isoDate(txn.created),
+    currency: txn.currency.toUpperCase(),
+    import_source: STRIPE_IMPORT_SOURCE,
+    ...(options.managedPayments ? { stripe_managed_payments: true } : {}),
+  }
+  const withheld = options.keepFeeWhole ? 0 : withheldTaxOf(txn)
   const rows: RawTransaction[] = [
     {
-      date,
+      ...base,
       description,
       amount: roundOre(txn.amount / 100),
-      currency,
       external_id: stripeExternalId(stripeAccountId, txn.id),
-      import_source: STRIPE_IMPORT_SOURCE,
       transaction_method: methodForBalanceTxn(txn),
+      ...buyerCountries(txn),
     },
   ]
-  if (txn.fee) {
+  /** A deduction Stripe made from the transaction, on a row of its own. */
+  const deduction = (minor: number, label: string, externalId: string): void => {
+    if (!minor) return
     rows.push({
-      date,
-      description: `Stripe-avgift (${description})`,
-      amount: roundOre(-txn.fee / 100),
-      currency,
-      external_id: stripeFeeExternalId(stripeAccountId, txn.id),
-      import_source: STRIPE_IMPORT_SOURCE,
+      ...base,
+      description: `${label} (${description})`,
+      amount: roundOre(-minor / 100),
+      external_id: externalId,
       transaction_method: 'fee',
     })
   }
+  // Stripe's own fees: the fee less the tax it withheld inside it.
+  deduction(txn.fee - withheld, 'Stripe-avgift', stripeFeeExternalId(stripeAccountId, txn.id))
+  deduction(withheld, 'Moms som Stripe redovisar', stripeWithheldTaxExternalId(stripeAccountId, txn.id))
   return rows
+}
+
+/** PaymentIntents read from Stripe at a time while marking Managed Payments sales. */
+const PAYMENT_INTENT_LOOKUP_CONCURRENCY = 8
+/**
+ * Checkout Sessions the probe reads: the account's newest. One with Managed
+ * Payments switched on is enough, and most accounts answer no every run, so
+ * the page is kept short.
+ */
+const MANAGED_PAYMENTS_PROBE_SESSIONS = 10
+
+/** What one chunk's transactions need beside their own data. */
+interface ManagedPaymentsMarks {
+  /** Transactions of a sale Stripe made under Managed Payments: every row is marked. */
+  managed: Set<string>
+  /** Transactions whose fee row is stored whole, tax inside (mapBalanceTransaction keepFeeWhole). */
+  wholeFee: Set<string>
+}
+
+const NO_MARKS: ManagedPaymentsMarks = { managed: new Set(), wholeFee: new Set() }
+
+/**
+ * Managed Payments for one run: which sales Stripe made as the seller, read
+ * per chunk. The PaymentIntent says so (`managed_payments.enabled`); the
+ * balance transaction does not, and `withheld_tax` alone misses a sale on
+ * which Stripe withheld nothing (one to a business).
+ *
+ * - The intents are read only for an account that uses Managed Payments:
+ *   one whose transactions carry withheld tax, or whose newest Checkout
+ *   Sessions have it switched on. That probe is one call per run, made only
+ *   when a chunk has a sale. A probe that fails for any reason but a severed
+ *   connection counts as no, the feed as it was before Managed Payments.
+ * - One read of the rows already stored: a sale with no row left to store
+ *   (the 24h overlap, a re-read) needs no PaymentIntent, and a fee row
+ *   stored whole keeps its tax inside it.
+ * - Every call is bounded by the run's deadline. When the deadline comes
+ *   before every intent is read, the answer is null and the chunk is not
+ *   ingested: the cursor stays, and the next run marks the sale instead of
+ *   storing it unmarked for good. A failed read fails the run for the same
+ *   reason.
+ *
+ * Not one expand of data.source.payment_intent on the listing: Stripe
+ * documents a nested expansion through `source` only for one source type at
+ * a time, and the listing mixes charges, refunds and payouts; an expansion
+ * Stripe refused would stop the feed for every Stripe company.
+ */
+function managedPaymentsMarks(
+  stripe: Pick<Stripe, 'checkout' | 'paymentIntents'>,
+  supabase: SupabaseClient,
+  connection: StripeConnection,
+  requestOptions: Stripe.RequestOptions,
+  deadlineMs: number | undefined,
+  log: Logger,
+): (txns: BalanceTxnLike[]) => Promise<ManagedPaymentsMarks | null> {
+  const account = connection.stripe_account_id!
+  let usesIt: Promise<boolean> | null = null
+  const intents = new Map<string, boolean>()
+
+  const probe = async (): Promise<boolean> => {
+    try {
+      const page = await stripe.checkout.sessions.list({ limit: MANAGED_PAYMENTS_PROBE_SESSIONS }, requestOptions)
+      return page.data.some((session) => session.managed_payments?.enabled === true)
+    } catch (err) {
+      if (isRevokedConnectionError(err)) throw err
+      log.warn('managed payments probe failed; sales are left unmarked', {
+        connectionId: connection.id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return false
+    }
+  }
+
+  return async (txns) => {
+    const sales = txns.flatMap((txn) => {
+      const intent = paymentIntentIdOf(txn)
+      return intent ? [{ txn, intent }] : []
+    })
+    const taxed = txns.filter((txn) => withheldTaxOf(txn) !== 0)
+    if (taxed.length > 0) usesIt = Promise.resolve(true)
+    if (sales.length === 0 && taxed.length === 0) return NO_MARKS
+    if (!(await (usesIt ??= probe()))) return NO_MARKS
+
+    const rowIds = (txn: BalanceTxnLike, keepFeeWhole: boolean) =>
+      mapBalanceTransaction(account, txn, { keepFeeWhole }).map((row) => row.external_id)
+    const { data, error } = await readInSlices<{ external_id: string; amount: number | string }>(
+      [...new Set([...sales.map(({ txn }) => txn), ...taxed].flatMap((txn) => rowIds(txn, false)))],
+      (slice) =>
+        supabase
+          .from('transactions')
+          .select('external_id, amount')
+          .eq('company_id', connection.company_id)
+          .in('external_id', slice),
+    )
+    // Better no run than a tax counted twice: the next run reads it again.
+    if (error) throw new Error(`stored Stripe rows could not be read: ${error.message}`)
+    const stored = new Map(data.map((row) => [row.external_id, amountToOre(row.amount)]))
+    const wholeFee = new Set(
+      taxed
+        .filter((txn) => stored.get(stripeFeeExternalId(account, txn.id)) === -txn.fee)
+        .map((txn) => txn.id),
+    )
+    const toStore = sales.filter(({ txn }) => rowIds(txn, wholeFee.has(txn.id)).some((id) => !stored.has(id)))
+
+    const unread = [...new Set(toStore.map(({ intent }) => intent))].filter((id) => !intents.has(id))
+    await mapWithConcurrency(unread, PAYMENT_INTENT_LOOKUP_CONCURRENCY, async (id) => {
+      if (deadlineMs !== undefined && Date.now() >= deadlineMs) return
+      const intent = await stripe.paymentIntents.retrieve(id, {}, requestOptions)
+      intents.set(id, intent.managed_payments?.enabled === true)
+    })
+    if (unread.some((id) => !intents.has(id))) return null
+
+    return {
+      managed: new Set(toStore.filter(({ intent }) => intents.get(intent) === true).map(({ txn }) => txn.id)),
+      wholeFee,
+    }
+  }
 }
 
 /**
@@ -722,6 +924,9 @@ export async function syncStripeBalanceTransactions(
   // that (FAIR_SHARE_MS). A manual run's deadline is all its own.
   const shareEndMs = deadlineMs !== undefined && options.fairShare ? syncStartMs + FAIR_SHARE_MS : undefined
   const stopAtMs = deadlineMs === undefined ? undefined : Math.min(deadlineMs, shareEndMs ?? deadlineMs)
+  const managedPaymentsOf = managedPaymentsMarks(
+    stripe, supabase, connection, withDeadlineBounds(requestOptions, stopAtMs), stopAtMs, log,
+  )
 
   /** No run gets through: an error for us, and the message for the connection. */
   const tooLarge = (reason: string, details: Record<string, unknown>): never => {
@@ -806,8 +1011,12 @@ export async function syncStripeBalanceTransactions(
     }
   }
 
-  /** Imports one chunk's SEK rows; the rest are counted as foreignCurrency. */
-  const ingestChunk = async (chunk: BalanceTxnLike[]): Promise<void> => {
+  /**
+   * Imports one chunk's SEK rows; the rest are counted as foreignCurrency.
+   * False when the deadline came before its Managed Payments sales were
+   * read: nothing of the chunk is ingested then.
+   */
+  const ingestChunk = async (chunk: BalanceTxnLike[]): Promise<boolean> => {
     const bookable: BalanceTxnLike[] = []
     for (const txn of chunk) {
       if (isLedgerCurrency(txn)) {
@@ -818,8 +1027,13 @@ export async function syncStripeBalanceTransactions(
         summary.foreignCurrency += 1
       }
     }
+    const marks = await managedPaymentsOf(bookable)
+    if (marks === null) return false
     const rows = bookable.flatMap((txn) =>
-      mapBalanceTransaction(connection.stripe_account_id!, txn),
+      mapBalanceTransaction(connection.stripe_account_id!, txn, {
+        managedPayments: marks.managed.has(txn.id),
+        keepFeeWhole: marks.wholeFee.has(txn.id),
+      }),
     )
     // Auto-categorization is skipped on purpose: booking Stripe money is a
     // human decision in the inbox, like any bank feed. Invoice matching still
@@ -856,6 +1070,7 @@ export async function syncStripeBalanceTransactions(
         })
       }
     }
+    return true
   }
 
   /** Ingests one window's transactions, oldest first; false when the deadline stopped it. */
@@ -868,7 +1083,7 @@ export async function syncStripeBalanceTransactions(
     summary.fetched += txns.length
     for (const chunk of chunked(txns, INGEST_CHUNK_SIZE)) {
       if (stopAtMs !== undefined && Date.now() >= stopAtMs) return false
-      await ingestChunk(chunk)
+      if (!(await ingestChunk(chunk))) return false
       // Persist the cursor after each chunk so a crash or deadline stop
       // resumes from the last fully-processed chunk (the 24h overlap absorbs
       // the rest), capped by the failure floor.
@@ -920,78 +1135,79 @@ export async function syncStripeBalanceTransactions(
   let fresh = 0
   let windows = 0
   let stop: 'deadline' | 'bound' | null = null
-  while (from < untilSec) {
-    const whole = from < wholeUntil
-    const second = !whole && barrier === from
-    if (!whole && !second && fresh + MAX_TXNS_PER_WINDOW > MAX_TXNS_PER_RUN) {
-      stop = 'bound'
-      break
-    }
-    const lt = whole
-      ? Math.min(wholeUntil, untilSec)
-      : second
-        ? from + 1
-        : Math.min(from + span, barrier ?? untilSec, untilSec)
-    const unsplittable = whole || lt - from === 1
-    let listing: WindowListing
-    try {
-      listing = await listWindow(
+  // Any Stripe call in the loop (a listing, a Managed Payments read) can find
+  // the connection severed: the run then ends as endIfRevoked says.
+  try {
+    while (from < untilSec) {
+      const whole = from < wholeUntil
+      const second = !whole && barrier === from
+      if (!whole && !second && fresh + MAX_TXNS_PER_WINDOW > MAX_TXNS_PER_RUN) {
+        stop = 'bound'
+        break
+      }
+      const lt = whole
+        ? Math.min(wholeUntil, untilSec)
+        : second
+          ? from + 1
+          : Math.min(from + span, barrier ?? untilSec, untilSec)
+      const unsplittable = whole || lt - from === 1
+      const listing = await listWindow(
         stripe, { gte: from, lt }, plan.keep, requestOptions, stopAtMs,
         unsplittable ? WHOLE_WINDOW_PAGE_CAP : WINDOW_PAGE_CAP,
       )
-    } catch (err) {
-      return endIfRevoked(err)
-    }
-    if (listing.cut) {
-      stop = 'deadline'
-      break
-    }
-    if (listing.overflow) {
-      if (whole && !firstRun) {
-        // A later run's 24h overlap with more than one window holds is only a
-        // re-read of what the cursor has passed: its listed, newest part goes
-        // in, as main took it, its older part is skipped, and the run goes on
-        // from the cursor.
-        log.warn('stripe balance-transaction overlap too large to re-read whole; its older part is skipped', {
-          connectionId: connection.id,
-          skippedBefore: new Date((listing.oldest ?? from) * 1000).toISOString(),
-        })
-        windows += 1
-        if (!(await ingestWindow(listing.kept))) {
-          stop = 'deadline'
-          break
+      if (listing.cut) {
+        stop = 'deadline'
+        break
+      }
+      if (listing.overflow) {
+        if (whole && !firstRun) {
+          // A later run's 24h overlap with more than one window holds is only a
+          // re-read of what the cursor has passed: its listed, newest part goes
+          // in, as main took it, its older part is skipped, and the run goes on
+          // from the cursor.
+          log.warn('stripe balance-transaction overlap too large to re-read whole; its older part is skipped', {
+            connectionId: connection.id,
+            skippedBefore: new Date((listing.oldest ?? from) * 1000).toISOString(),
+          })
+          windows += 1
+          if (!(await ingestWindow(listing.kept))) {
+            stop = 'deadline'
+            break
+          }
+          from = lt
+          continue
         }
-        from = lt
+        if (unsplittable) {
+          tooLarge('stripe balance-transaction window that cannot be split holds more than one run reads', {
+            from: new Date(from * 1000).toISOString(),
+            to: new Date(lt * 1000).toISOString(),
+            listed: listing.listed,
+          })
+        }
+        // Stripe lists newest first, so the listed part is the window's newest,
+        // from its oldest second on. The next window ends at that second, and
+        // is half as long as the listed part took; a shorter guess than needed
+        // grows back by doubling.
+        const oldest = listing.oldest ?? from
+        barrier = oldest
+        span = Math.max(1, Math.floor((lt - oldest) / 2))
         continue
       }
-      if (unsplittable) {
-        tooLarge('stripe balance-transaction window that cannot be split holds more than one run reads', {
-          from: new Date(from * 1000).toISOString(),
-          to: new Date(lt * 1000).toISOString(),
-          listed: listing.listed,
-        })
+      windows += 1
+      if (!whole) fresh += listing.kept.filter((txn) => txn.created * 1000 >= startMs).length
+      if (!(await ingestWindow(listing.kept))) {
+        stop = 'deadline'
+        break
       }
-      // Stripe lists newest first, so the listed part is the window's newest,
-      // from its oldest second on. The next window ends at that second, and
-      // is half as long as the listed part took; a shorter guess than needed
-      // grows back by doubling.
-      const oldest = listing.oldest ?? from
-      barrier = oldest
-      span = Math.max(1, Math.floor((lt - oldest) / 2))
-      continue
+      // Listed to its end and ingested: the cursor moves to the window's end,
+      // even when its last transaction is days older.
+      await advanceTo(lt * 1000)
+      if (second) barrier = null
+      else if (!whole && listing.listed < MAX_TXNS_PER_WINDOW / 2) span *= 2
+      from = lt
     }
-    windows += 1
-    if (!whole) fresh += listing.kept.filter((txn) => txn.created * 1000 >= startMs).length
-    if (!(await ingestWindow(listing.kept))) {
-      stop = 'deadline'
-      break
-    }
-    // Listed to its end and ingested: the cursor moves to the window's end,
-    // even when its last transaction is days older.
-    await advanceTo(lt * 1000)
-    if (second) barrier = null
-    else if (!whole && listing.listed < MAX_TXNS_PER_WINDOW / 2) span *= 2
-    from = lt
+  } catch (err) {
+    return endIfRevoked(err)
   }
 
   if (stop === 'deadline') {

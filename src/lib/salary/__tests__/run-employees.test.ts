@@ -5,7 +5,7 @@
  * check, duplicate 409, snapshot semantics, base-line seeding with roundOre.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
@@ -14,6 +14,9 @@ import {
   removeEmployeeFromRun,
   setRunEmployeeSalary,
 } from '@/lib/salary/run-employees'
+
+/** The rollout as the environment had it, restored after each test that sets it. */
+const rolloutBefore = process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
 
 // The step every input write takes has its own suite (invalidate-calculation.test.ts).
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
@@ -285,6 +288,8 @@ describe('removeEmployeeFromRun', () => {
   it('removes an attached employee from a draft run', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     mock.enqueue({ data: { id: SRE_ID } })
+    mock.enqueue({ data: [] }) // late absence days
+    mock.enqueue({ data: [] }) // late worked days
     mock.enqueue({ data: null }) // delete
 
     const result = await removeEmployeeFromRun(supabase, {
@@ -323,6 +328,8 @@ describe('removeEmployeeFromRun', () => {
   it('dry-run verifies without deleting', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
     mock.enqueue({ data: { id: SRE_ID } })
+    mock.enqueue({ data: [] })
+    mock.enqueue({ data: [] })
 
     const result = await removeEmployeeFromRun(supabase, {
       companyId: COMPANY_ID,
@@ -333,7 +340,50 @@ describe('removeEmployeeFromRun', () => {
 
     expect(result.ok).toBe(true)
     const fromCalls = (mock.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-    expect(fromCalls).toEqual(['salary_runs', 'salary_run_employees'])
+    expect(fromCalls).toEqual(['salary_runs', 'salary_run_employees', 'salary_absence_days', 'salary_worked_days'])
+  })
+
+  it.each([false, true])(
+    'refuses while late days are carried to the run for the employee (dry run: %s): no run would deduct them',
+    async (dryRun) => {
+      mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+      mock.enqueue({ data: { id: SRE_ID } })
+      mock.enqueue({ data: [{ absence_date: '2026-10-20' }, { absence_date: '2026-10-19' }] })
+      mock.enqueue({ data: [{ work_date: '2026-10-21' }] })
+
+      const result = await removeEmployeeFromRun(supabase, {
+        companyId: COMPANY_ID,
+        salaryRunId: RUN_ID,
+        employeeId: EMPLOYEE_ID,
+        dryRun,
+      })
+
+      expect(result).toEqual({
+        ok: false,
+        code: 'SALARY_RUN_EMPLOYEE_HAS_LATE_DAYS',
+        details: { late_dates: ['2026-10-19', '2026-10-20', '2026-10-21'] },
+      })
+      expect(mock.findCall('salary_absence_days', 'in')).toEqual(['carried_to_run_id', [RUN_ID]])
+      expect(mock.findCalls('salary_run_employees', 'delete')).toEqual([])
+    },
+  )
+
+  it('a correction run also answers for the late days carried to the run it corrects', async () => {
+    const ORIGINAL_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', corrects_run_id: ORIGINAL_ID } })
+    mock.enqueue({ data: { id: SRE_ID } })
+    mock.enqueue({ data: { id: ORIGINAL_ID, corrects_run_id: null } }) // the chain
+    mock.enqueue({ data: [{ absence_date: '2026-10-20' }] })
+    mock.enqueue({ data: [] })
+
+    const result = await removeEmployeeFromRun(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_EMPLOYEE_HAS_LATE_DAYS' })
+    expect(mock.findCall('salary_absence_days', 'in')).toEqual(['carried_to_run_id', [RUN_ID, ORIGINAL_ID]])
   })
 })
 
@@ -754,5 +804,64 @@ describe('setRunEmployeeSalary', () => {
     }
     const fromCalls = (mock.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
     expect(fromCalls).toEqual(['salary_runs', 'salary_run_employees'])
+  })
+})
+
+describe('addEmployeeToRun: several runs in one month', () => {
+  const OTHER_RUN = {
+    id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    status: 'booked',
+    period_year: 2026,
+    period_month: 10,
+    payment_date: '2026-11-05',
+    run_number: 2,
+    corrects_run_id: null,
+  }
+  const DRAFT = { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 11, payment_date: '2026-11-26', corrects_run_id: null }
+
+  beforeEach(() => {
+    process.env.SALARY_EXTRA_RUNS_COMPANY_IDS = COMPANY_ID
+  })
+
+  afterEach(() => {
+    if (rolloutBefore === undefined) delete process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
+    else process.env.SALARY_EXTRA_RUNS_COMPANY_IDS = rolloutBefore
+  })
+
+  it('refuses an employee another run of the payout month already pays, naming that run', async () => {
+    mock.enqueue({ data: DRAFT })
+    mock.enqueue({ data: MONTHLY_EMPLOYEE })
+    mock.enqueue({ data: null }) // not on this run
+    mock.enqueue({ data: [OTHER_RUN] }) // the period's and payout month's other runs
+    mock.enqueue({ data: [{ employee_id: EMPLOYEE_ID, salary_run_id: OTHER_RUN.id }] })
+
+    const result = await addEmployeeToRun(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, employeeId: EMPLOYEE_ID })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_EMPLOYEE_IN_OTHER_RUN',
+      details: {
+        employee_ids: [EMPLOYEE_ID],
+        other_salary_run_id: OTHER_RUN.id,
+        other_run_period: '2026-10',
+        other_run_number: 2,
+        other_payment_date: '2026-11-05',
+      },
+    })
+    expect(mock.findCall('salary_run_employees', 'insert')).toBeUndefined()
+  })
+
+  it('attaches an employee no other run of the month has', async () => {
+    mock.enqueue({ data: DRAFT })
+    mock.enqueue({ data: MONTHLY_EMPLOYEE })
+    mock.enqueue({ data: null })
+    mock.enqueue({ data: [OTHER_RUN] })
+    mock.enqueue({ data: [] }) // the other run pays someone else
+    mock.enqueue({ data: { id: SRE_ID } }) // salary_run_employees insert
+    mock.enqueue({ data: null }) // base line insert
+
+    const result = await addEmployeeToRun(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, employeeId: EMPLOYEE_ID })
+
+    expect(result.ok).toBe(true)
   })
 })

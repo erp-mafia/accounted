@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  INBOX_KIND_FILTERS,
   inboxKindLabelKey,
   isOwnIssuedInvoice,
-  matchesInboxKindFilter,
   resolveInboxKind,
-  type InboxDocumentKind,
 } from '@/lib/documents/inbox-kind'
 
 describe('resolveInboxKind', () => {
@@ -80,47 +77,6 @@ describe('resolveInboxKind: credit notes (issue #2980)', () => {
   })
 })
 
-describe('matchesInboxKindFilter', () => {
-  const kinds: Array<InboxDocumentKind | null> = [
-    'receipt',
-    'supplier_invoice',
-    'credit_note',
-    'government_letter',
-    'other',
-    null,
-  ]
-
-  it("'all' passes every kind including unclassified", () => {
-    for (const kind of kinds) expect(matchesInboxKindFilter(kind, 'all')).toBe(true)
-  })
-
-  it("'supplier_invoice' passes supplier invoices and credit notes", () => {
-    expect(matchesInboxKindFilter('supplier_invoice', 'supplier_invoice')).toBe(true)
-    expect(matchesInboxKindFilter('credit_note', 'supplier_invoice')).toBe(true)
-    expect(matchesInboxKindFilter('receipt', 'supplier_invoice')).toBe(false)
-    expect(matchesInboxKindFilter('government_letter', 'supplier_invoice')).toBe(false)
-    expect(matchesInboxKindFilter('other', 'supplier_invoice')).toBe(false)
-    expect(matchesInboxKindFilter(null, 'supplier_invoice')).toBe(false)
-  })
-
-  it("'underlag' passes receipt, government_letter and other", () => {
-    expect(matchesInboxKindFilter('receipt', 'underlag')).toBe(true)
-    expect(matchesInboxKindFilter('government_letter', 'underlag')).toBe(true)
-    expect(matchesInboxKindFilter('other', 'underlag')).toBe(true)
-    expect(matchesInboxKindFilter('supplier_invoice', 'underlag')).toBe(false)
-    expect(matchesInboxKindFilter('credit_note', 'underlag')).toBe(false)
-  })
-
-  it('keeps unclassified items out of both narrow filters', () => {
-    expect(matchesInboxKindFilter(null, 'underlag')).toBe(false)
-    expect(matchesInboxKindFilter(null, 'supplier_invoice')).toBe(false)
-  })
-
-  it('exposes the three filters in menu order', () => {
-    expect(INBOX_KIND_FILTERS).toEqual(['all', 'supplier_invoice', 'underlag'])
-  })
-})
-
 describe("the company's own invoice (crm#1830)", () => {
   const own = { documentKind: 'other', sellerIsOwnCompany: true, supplier: { name: null } }
 
@@ -146,7 +102,6 @@ describe("the company's own invoice (crm#1830)", () => {
     expect(resolveInboxKind({ kind_hint: 'receipt', extracted_data: own })).toBe('other')
     // Not even with a credit's amounts: it credits nothing the company owes.
     expect(resolveInboxKind({ kind_hint: 'supplier_invoice', extracted_data: { ...own, totals: { subtotal: -100, vatAmount: -25, total: -125 } } })).toBe('other')
-    expect(matchesInboxKindFilter(resolveInboxKind({ kind_hint: 'supplier_invoice', extracted_data: own }), 'supplier_invoice')).toBe(false)
   })
 
   it('is labelled as the own invoice; everything else by its kind', () => {

@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getSuggestedTemplates, buildCounterpartySuggestion, matchedRuleProposals, rowProposal } from './category-suggestions'
+import { getSuggestedTemplates, buildCounterpartySuggestion, matchedRuleProposals } from './category-suggestions'
 import {
   bindTemplateToSettlementAccount,
   contradictsLearnedDirection,
   findCounterpartyTemplatesBatch,
   findSwitchedOffCounterpartyRules,
+  readSwitchedOffRulesByName,
+  type SwitchedOffCounterpartyRule,
   type CounterpartyTemplateMatch,
 } from '@/lib/bookkeeping/counterparty-templates'
 import { loadCounterLegTopology, type CounterLegTopology } from '@/lib/cash-accounts/service'
@@ -22,9 +24,12 @@ import { readDirectBookingSettings } from './direct-booking-settings'
 import { proposeClearings } from './clearing-proposals'
 import { loadActiveBookingReviewRules } from '@/lib/booking-review/rules'
 import { markBlockedProposals } from '@/lib/booking-review/proposals'
-import { isAutoLearnedMappingRule, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
+import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead, readsAutoLearnedMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { loadBookingPrecedents, precedentProposal, type PrecedentBooking } from './booking-precedent'
+import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
+import { isManagedPaymentsRow } from './managed-payments'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -41,6 +46,8 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * contested, which takes it off the row (contestCounterpart below). A
  * proposal the read puts in another reverse-charge box keeps its place and
  * carries the read's box, which sends it to a review (disputeReverseChargeBox).
+ * So does a learned pair whose reverse-charge box nothing confirms
+ * (markUnconfirmedReverseChargeBoxes).
  * A payment to Skatteverket is the exception to all of it: it leads with the
  * skattekonto, and no learned counterpart is offered for it (leadWithSkattekonto).
  * Money another block already booked onto a clearing account (the till's
@@ -56,6 +63,10 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * rule the company switched off silences it, as it silences the rule; a
  * payment to Skatteverket never gets one; a clearing proposal still leads
  * above it. Every other company's list is what it was.
+ *
+ * An auto-learned mapping row of a counterparty rule the company switched
+ * off proposes nothing (mappingRulesBesideSwitchedOff): the pause in Regler
+ * silences the learned row the same booking wrote.
  *
  * For a company whose auto-learned mapping rows are not read
  * (lib/bookkeeping/mapping-engine.ts readsAutoLearnedMappingRules), such a
@@ -74,7 +85,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * same row changes on purpose: a source added or dropped, the order, the
  * contest or box-dispute rules.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.6'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.7'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -117,7 +128,7 @@ export async function proposeForTransactions(
   // in one round; the proposals are then put together in the same order as
   // before. The suggestions in Transaktioner wait on this.
   const precedentOn = isBookingPrecedentEnabled(companyId)
-  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules] = await Promise.all([
+  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName] = await Promise.all([
     supabase
       .from('mapping_rules')
       .select('*')
@@ -133,7 +144,7 @@ export async function proposeForTransactions(
     readDirectBookingSettings(supabase, companyId),
     supabase
       .from('company_settings')
-      .select('entity_type')
+      .select('entity_type, vat_registered')
       .eq('company_id', companyId)
       .single(),
     // Batch counterparty template matching (1 DB query, in-memory matching)
@@ -160,6 +171,18 @@ export async function proposeForTransactions(
           return null
         })
       : Promise.resolve(null),
+    // The switched-off counterparty rules by name, read where the company's
+    // auto-learned rows are read (mappingRulesBesideSwitchedOff). Best
+    // effort: a failed read leaves the learned rows as stored.
+    readsAutoLearnedMappingRules(companyId)
+      ? readSwitchedOffRulesByName(supabase, companyId).catch((err: unknown) => {
+          log.warn('switched-off counterparty rules read failed; learned rows are read as stored', {
+            companyId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return new Map<string, SwitchedOffCounterpartyRule[]>()
+        })
+      : Promise.resolve(new Map<string, SwitchedOffCounterpartyRule[]>()),
   ])
   const storedRules = [
     ...((companyRules.data ?? []) as MappingRule[]),
@@ -167,17 +190,25 @@ export async function proposeForTransactions(
   ]
   // Without the company's auto-learned rows where they are not read
   // (lib/bookkeeping/mapping-engine.ts readsAutoLearnedMappingRules).
-  const mappingRules = mappingRulesRead(companyId, storedRules)
-  const unreadRules = mappingRules.length === storedRules.length ? [] : storedRules.filter(isAutoLearnedMappingRule)
+  const readRules = mappingRulesRead(companyId, storedRules)
+  const unreadRules = readRules.length === storedRules.length ? [] : storedRules.filter(isAutoLearnedMappingRule)
+  // Beside the switched-off counterparty rules: a learned row whose rule was paused matches nothing.
+  const mappingRules = mappingRulesBesideSwitchedOff(readRules, switchedOffByName)
 
   const entityType = (settingsRead.data?.entity_type as EntityType) || undefined
+  const vatRegistered = (settingsRead.data as { vat_registered?: boolean | null } | null)?.vat_registered
 
   // The rows an auto-learned rule that is no longer read would have proposed
   // for: the assistant's read may take the row there, but only into a review
   // (replaces_learned_rule below).
   const unreadRuleRows = new Set<string>()
+  // A company that keeps its skattekonto outside the books is offered no
+  // catalog template that books the skattekonto account
+  // (lib/company/skattekonto-in-books.ts). A failed read offers them as before.
+  const skattekontoInBooks =
+    transactions.length > 0 ? await readSkattekontoInBooksOrDefault(supabase, companyId) : true
   for (const tx of transactions) {
-    proposals[tx.id] = await getSuggestedTemplates(tx, entityType, mappingRules)
+    proposals[tx.id] = await getSuggestedTemplates(tx, entityType, mappingRules, { skattekontoInBooks })
     if (unreadRules.length > 0 && matchedRuleProposals(tx, entityType, unreadRules).length > 0) unreadRuleRows.add(tx.id)
   }
 
@@ -265,10 +296,16 @@ export async function proposeForTransactions(
     // counterpart learned as a cost is shown as the refund it books as.
     const directionMismatch = contradictsLearnedDirection(cpMatch.template, tx.amount)
     proposals[tx.id] = [
-      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch }),
+      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered }),
       ...(proposals[tx.id] || []),
     ]
   }
+
+  // A learned pair that books reverse charge stores no box and books the
+  // EU-service default: unless its cost account or the company's posted
+  // bookings of the counterparty confirm that box, it asks
+  // (reverse_charge_box_unconfirmed, ./reverse-charge-box-evidence.ts).
+  await markUnconfirmedReverseChargeBoxes(supabase, companyId, transactions, proposals)
 
   // How the company last booked the counterparty, for the rows no
   // counterparty rule matches (active or switched off) and no rule of the
@@ -320,7 +357,7 @@ export async function proposeForTransactions(
   }
 
   for (const tx of transactions) {
-    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx)
+    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks })
   }
 
   for (const [txId, clearing] of clearings) {
@@ -331,6 +368,14 @@ export async function proposeForTransactions(
     for (const tx of transactions) {
       proposals[tx.id] = markBlockedProposals(proposals[tx.id] ?? [], tx, blockRules)
     }
+  }
+
+  // A row of a sale Stripe made as the seller (Managed Payments): Stripe has
+  // handled the end customer's moms, and how the company books the row is not
+  // decided here, so every proposal above would be a guess (a card fee, a sale
+  // by the buyer's country). The person, or the agent, decides.
+  for (const tx of transactions) {
+    if (isManagedPaymentsRow(tx)) proposals[tx.id] = []
   }
 
   return { proposals, assistant_reads, direct_booking }
@@ -379,9 +424,21 @@ const SKATTEKONTO_DEPOSIT_TEMPLATE_ID = 'financial_tax_account'
  * names 1630; the booking puts it on the company's skattekonto account (2012
  * for an enskild firma that runs it there), as buildCategorizeMapping does
  * for every template on 1630.
+ *
+ * A company that keeps its skattekonto outside the books (inBooks false,
+ * lib/company/skattekonto-in-books.ts) gets no skattekonto lead, and a
+ * catalog proposal of the template is taken off: the payment is moms or the
+ * owner's own tax, and the person booking it says which.
  */
-export function leadWithSkattekonto(list: BookingProposal[], tx: Transaction): BookingProposal[] {
+export function leadWithSkattekonto(
+  list: BookingProposal[],
+  tx: Transaction,
+  options: { inBooks?: boolean } = {},
+): BookingProposal[] {
   if (!isSkatteverketPayment(tx)) return list
+  if (options.inBooks === false) {
+    return list.filter((p) => !(p.source === 'catalog' && p.template_id === SKATTEKONTO_DEPOSIT_TEMPLATE_ID))
+  }
   const own = list.find((p) => p.source === 'rule' && p.template_id === SKATTEKONTO_DEPOSIT_TEMPLATE_ID)
   const template = getTemplateById(SKATTEKONTO_DEPOSIT_TEMPLATE_ID)
   const lead = own ?? (template ? proposalFromTemplate(template, 'catalog', template.auto_match_confidence) : undefined)
@@ -425,9 +482,6 @@ export function contestCounterpart(
     return sawIt && read.account !== account ? { ...p, contested: true } : p
   })
 }
-
-/** The proposal a row wears and books from: the first that matched the row itself. */
-export { rowProposal }
 
 /**
  * The stored read as a check on the reverse-charge box (accounted#37). When

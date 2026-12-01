@@ -7,6 +7,8 @@ import { FortnoxApiError } from '@/lib/providers/fortnox/client'
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { mapBokioToSalesInvoice, mapBokioToSupplierInvoice } from '@/lib/providers/bokio/mapper'
 import { mapFortnoxToSupplierInvoice } from '@/lib/providers/fortnox/mapper'
+import { mapBLToSalesInvoice, mapBLToSupplierInvoice } from '@/lib/providers/bjornlunden/mapper'
+import { mapVismaToSalesInvoice } from '@/lib/providers/visma/mapper'
 import { enrichBokioSupplierInvoice } from '@/lib/providers/bokio/supplier-evidence'
 import { encryptCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), page: vi.fn(), hydrate: vi.fn(), probe: vi.fn(), link: vi.fn(), reconcile: vi.fn(), warn: vi.fn(), error: vi.fn(),
@@ -34,7 +36,7 @@ vi.mock('../entity-mapper', () => ({
   mapSalesInvoice: vi.fn(() => ({ invoice: { subtotal: 100, vat_amount: 25, total_sek: 125 }, items: [{ line_total: 100, vat_amount: 25 }] })),
   mapSupplierInvoice: vi.fn(() => ({ invoice: { supplier_invoice_number: 'S-1', subtotal: 100, vat_amount: 25, total_sek: 125 }, items: [{ line_total: 100, vat_amount: 25 }] })),
 }))
-import { mapCustomer, mapSalesInvoice, mapSupplier, mapSupplierInvoice } from '../entity-mapper'
+import { buildFxRateIndex, mapCustomer, mapSalesInvoice, mapSupplier, mapSupplierInvoice } from '../entity-mapper'
 import { invoicePartySourceId, migrationRpc, pairMigratedCreditNotes, runProviderMigrationWorker, withinMigrationDeadline, type MigrationChunk } from '../migration-job-worker'
 import { SIE_IMPORT_IN_PLACE_JOB_FILTER } from '@/lib/bookkeeping/sie-import-in-place'
 
@@ -203,6 +205,28 @@ describe('bounded durable worker', () => {
       p_records: [{ id: dto.id, error: 'MIGRATION_ROWS_MISMATCH' }],
     }))
   })
+  it('refuses a foreign Visma invoice without a total in its own currency, and writes nothing for it', async () => {
+    // Refused with its reason, as a row mismatch is: never imported with the
+    // SEK total under EUR, or with a total read off the rows.
+    const db = database({ phase: 'import', resources: ['salesInvoices'] })
+    const dto = mapVismaToSalesInvoice({ Id: 'eur-1', InvoiceNumber: 2001, InvoiceDate: '2026-03-10', CurrencyCode: 'EUR',
+      CurrencyRate: 11.2, TotalAmount: 112000, TotalVatAmount: 22400, TotalVatAmountInvoiceCurrency: 2000,
+      RemainingAmount: 0, PaymentStatus: 0, InvoiceCustomerName: 'Kund AB',
+      Rows: [{ LineNumber: 1, Text: 'Konsulttjänst', Quantity: 1, UnitPrice: 8000, AmountNoVat: 8000, PercentVat: 25 }] })
+    db.rows.push({ id: dto.id, source_id: dto.id, resource: 'salesInvoices', state: 'pending', ...sealMigrationPayload(dto) })
+    mocks.hydrate.mockResolvedValueOnce({ invoices: [dto], unhydratedIds: new Set(), hydration: {} })
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+    expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_records', expect.objectContaining({
+      p_records: [{ id: dto.id, error: 'MIGRATION_CURRENCY_TOTAL_MISSING' }],
+    }))
+    // Nothing is mapped, priced or matched for it, and no card is touched.
+    expect(mapSalesInvoice).not.toHaveBeenCalled()
+    expect(buildFxRateIndex).not.toHaveBeenCalled()
+    expect(db.rpc.mock.calls.map(([name]) => name)).not.toContain('adopt_provider_migration_invoice_party')
+    expect(db.updates).toEqual([])
+    expect(db.rows.find(row => row.id === dto.id)?.state).toBe('needs_attention')
+    expect(db.job.state).toBe('needs_attention')
+  })
   it.each([
     ['keeps a Bokio invoice whose rows name no account, without rows', 'bokio', undefined],
     ['refuses another provider\'s invoice whose rows name no account as missing lines', 'visma', 'MIGRATION_SOURCE_LINES_MISSING'],
@@ -333,11 +357,31 @@ describe('bounded durable worker', () => {
     const db = database({ resources: ['customers', 'supplierInvoices'], resource_index: 2, next_page: 4 })
     mocks.page.mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))
     await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
-    expect(db.job).toMatchObject({ state: 'retry_wait', error_code: 'MIGRATION_RETRY', next_page: 4, failures: 1 })
+    // The job row says what the log line says: the provider did not answer
+    // in time, not a record that could not be completed (#3137).
+    expect(db.job).toMatchObject({ state: 'retry_wait', error_code: 'PROVIDER_TIMEOUT', next_page: 4, failures: 1 })
     expect(mocks.warn).toHaveBeenCalledWith('migration yielded', expect.objectContaining({
-      code: 'MIGRATION_RETRY', needsAttention: false, phase: 'discover', resource: 'supplierInvoices', page: 4,
+      code: 'PROVIDER_TIMEOUT', needsAttention: false, phase: 'discover', resource: 'supplierInvoices', page: 4,
       errorName: 'TimeoutError', elapsedMs: expect.any(Number),
     }))
+  })
+  // Only the code is new. A timeout is tried again with the same backoff as
+  // any failure the worker has no class for, and five failed claims in a row
+  // still park the job for the user.
+  it.each([
+    ['a register page that timed out', () => new DOMException('The operation was aborted due to timeout', 'TimeoutError'), 'PROVIDER_TIMEOUT'],
+    ['a failure with no class', () => new Error('boom'), 'MIGRATION_RETRY'],
+  ])('retries %s with the same backoff and parks it after five in a row', async (_cause, failure, code) => {
+    const db = database({ next_page: 4 })
+    mocks.page.mockRejectedValue(failure())
+    for (let claim = 1; claim <= 4; claim++) {
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(db.job).toMatchObject({ state: 'retry_wait', error_code: code, failures: claim, next_page: 4 })
+    }
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+    expect(db.job).toMatchObject({ state: 'needs_attention', error_code: code, failures: 5, next_page: 4 })
+    expect(db.rpc.mock.calls.filter(([name]) => name === 'release_provider_migration_job')
+      .map(([, args]) => args.p_retry_seconds)).toEqual([15, 30, 60, 120, -1])
   })
   it('treats its own exhausted budget as a deferral after a saved page, even on a long failure streak', async () => {
     const db = database({ failures: 4, next_page: 4 })
@@ -1633,5 +1677,70 @@ describe('an invoice-only import into a hand-made customer register (crm#1294)',
     expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_records', expect.objectContaining({
       p_records: [expect.objectContaining({ id: '1002', party_source_id: '2329' })],
     }))
+  })
+})
+
+describe('a row read off a Björn Lundén invoice\'s own voucher', () => {
+  /**
+   * BL's detail forms as they answer in production: `ledgerEntries` with an
+   * account and an amount on each leg, and neither `accountName` nor `text`.
+   * The import names such a row by its account in the company's chart before
+   * it maps the invoice (nameVoucherRows), and never stores it without.
+   */
+  const sales = () => mapBLToSalesInvoice({
+    entityId: 1, invoiceNumber: 1, invoiceDate: '2026-02-11', dueDate: '2026-03-13', currency: 'SEK',
+    amount: 1250, amountInLocalCurrency: 1250, amountPaidInLocalCurrency: 0, paid: false, preliminary: false, status: [0],
+    customerId: '1000', customerName: 'Kund AB',
+    ledgerEntries: [{ entityId: 1, accountId: '1510', amount: 1250 }, { entityId: 2, accountId: '3011', amount: -1000 }, { entityId: 3, accountId: '2610', amount: -250 }],
+  })
+  const purchase = () => mapBLToSupplierInvoice({
+    entityId: 7, invoiceNumber: '5530', invoiceDate: '2026-06-01', dueDate: '2026-06-30', currency: 'SEK',
+    amountInLocalCurrency: 1350, amountPaidInLocalCurrency: 0, amountRemainingInLocalCurrency: 1350,
+    paid: false, preliminary: false, status: [0], supplierId: '1000', supplierName: 'Leverantör AB',
+    ledgerEntries: [{ entityId: 1, accountId: '2441', amount: -1350 }, { entityId: 2, accountId: '2641', amount: 270 }, { entityId: 3, accountId: '6530', amount: 1080 }],
+  })
+  function blJob(resource: 'salesInvoices' | 'supplierInvoices') {
+    const db = database({ phase: 'import', resources: [resource], provider: 'bjornlunden' })
+    mocks.resolve.mockResolvedValue({ accessToken: 'token', consent: { provider: 'bjornlunden', org_number: '556000-0000' } })
+    db.register.chart_of_accounts.push(
+      { company_id: 'company', account_number: '3011', account_name: 'Arvoden, löpande uppdrag' },
+      { company_id: 'company', account_number: '6530', account_name: 'Redovisning och bokslut' },
+      { company_id: 'another-company', account_number: '3011', account_name: 'Another company\'s name' },
+    )
+    const dto = resource === 'salesInvoices' ? sales() : purchase()
+    db.rows.push({ id: dto.id, source_id: dto.id, resource, state: 'pending', ...sealMigrationPayload(dto) })
+    mocks.hydrate.mockResolvedValueOnce({ invoices: [dto], unhydratedIds: new Set(), hydration: {} })
+    return { db, dto }
+  }
+
+  it.each([
+    ['salesInvoices', '3011', 'Arvoden, löpande uppdrag'],
+    ['supplierInvoices', '6530', 'Redovisning och bokslut'],
+  ] as const)('maps %s with the row under the company\'s own name for account %s', async (resource, account, name) => {
+    const { db, dto } = blJob(resource)
+    expect(dto.lines).toMatchObject([{ accountNumber: account, voucherRow: true }])
+    expect(dto.lines[0].description).toBeUndefined()
+
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+
+    const mapper = resource === 'salesInvoices' ? mapSalesInvoice : mapSupplierInvoice
+    expect(vi.mocked(mapper).mock.calls.map(([mapped]) => mapped.lines)).toEqual([[{ ...dto.lines[0], description: name }]])
+    expect(db.rows.find(row => row.id === dto.id)?.state).toBe('done')
+  })
+
+  it.each(['salesInvoices', 'supplierInvoices'] as const)('fails the %s record for a retry when the chart cannot be read, and maps nothing', async resource => {
+    const { db, dto } = blJob(resource)
+    const from = db.supabase.from.bind(db.supabase)
+    db.supabase.from = ((table: string) => table === 'chart_of_accounts'
+      ? { select: () => ({ eq: () => ({ in: async () => ({ data: null, error: { message: 'connection refused' } }) }) }) }
+      : from(table)) as typeof db.supabase.from
+
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+
+    expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_records', expect.objectContaining({
+      p_records: [{ id: dto.id, error: 'MIGRATION_RETRY' }],
+    }))
+    expect(mapSalesInvoice).not.toHaveBeenCalled()
+    expect(mapSupplierInvoice).not.toHaveBeenCalled()
   })
 })

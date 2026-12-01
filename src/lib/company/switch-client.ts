@@ -1,56 +1,58 @@
 'use client'
 
-import { unstable_isUnrecognizedActionError } from 'next/navigation'
-import { switchCompany } from '@/lib/company/actions'
 import {
+  COMPANY_SWITCH_PATH,
   TAB_SYNC_CHANNEL,
   TAB_SYNC_STORAGE_KEY,
   encodeStorageValue,
   markCompanySwitchInFlight,
   markSelfSwitchTarget,
 } from '@/lib/company/tab-guard'
+import { isStartPagePath } from '@/lib/company/start-page'
 
 /**
- * Client-side company switch: persists the new active company via the
- * server action, notifies sibling tabs, then hard-reloads onto the new
- * company. Shared by CompanySwitcher (mobile sheet), the sidebar user-menu
- * flyout and the byrå cockpit so all use the exact same mechanism.
+ * Client-side company switch: persists the new active company through
+ * POST /api/company/switch, notifies sibling tabs, then hard-reloads onto the
+ * new company. Shared by CompanySwitcher (mobile sheet), the sidebar
+ * user-menu flyout and the byrå cockpit so all use the exact same mechanism.
  *
- * `destination` (default '/') is where THIS tab lands after the switch: the
- * cockpit's soft switch (WL-09) enters a client directly on the target page
- * instead of bouncing via the start page. It is always a full-page load: the
- * hard navigation is what tears down React state, router cache, in-flight
- * fetches and blob URLs so nothing from the previous company survives.
+ * `destination` is where THIS tab lands after the switch: the cockpit's soft
+ * switch (WL-09) enters a client directly on the target page instead of
+ * bouncing via the start page. Without one the tab lands on the person's
+ * start page in the new company (lib/company/start-page.ts), which the switch
+ * route answers with: '/' unless they chose another. It is always a
+ * full-page load: the hard navigation is what tears down React state, router
+ * cache, in-flight fetches and blob URLs so nothing from the previous company
+ * survives.
  *
- * Returns an error code instead of navigating when the switch fails.
+ * A plain fetch to a route handler, never a server action: an action that
+ * sets cookies (the switch sets two) makes Next.js re-render the page being
+ * left and stream it back in the action's response, which the hard
+ * navigation then aborts mid-stream. Safari and Firefox reject that aborted
+ * stream, and the dashboard error boundary flashed "Något gick fel" on every
+ * client opened from the byrå client list.
+ *
+ * Returns an error code instead of navigating when the switch fails:
+ * 'not_member', 'company_locked', 'Unauthorized' (signed out) or
+ * 'persist_failed' (anything else, retryable).
  */
 export async function performCompanySwitch(
   companyId: string,
   options: { destination?: string } = {},
 ): Promise<{ error: string } | void> {
-  // The tab guard blocks server-action POSTs from a mismatched tab, but the
-  // switch action is the sanctioned exception: it is both dialog exits and
-  // the deliberate re-switch from a stale tab. Flag it around the call so the
-  // patched fetch lets exactly this action through.
+  // The tab guard blocks /api mutations from a mismatched tab, but the
+  // switch is the sanctioned exception: it is both dialog exits and the
+  // deliberate re-switch from a stale tab. Flag it around the request so the
+  // patched fetch lets exactly this request through.
   markCompanySwitchInFlight(true)
-  let result: { error?: string }
+  let persisted: { error: string } | { startPath: string }
   try {
-    result = await switchCompany(companyId)
-  } catch (err) {
-    // A tab loaded before a deploy still holds the old build's action id,
-    // which the new server does not know ("Server Action ... was not found
-    // on the server"). The switch never ran. Reloading loads the new build,
-    // where picking the company again works (Next.js docs: "Surface the
-    // error as a retry path ... so a refresh recovers the user").
-    if (unstable_isUnrecognizedActionError(err)) {
-      return reloadOnceForNewDeploy() ? undefined : { error: 'stale_client' }
-    }
-    throw err
+    persisted = await persistActiveCompany(companyId)
   } finally {
     markCompanySwitchInFlight(false)
   }
-  if (result.error) {
-    return { error: result.error }
+  if ('error' in persisted) {
+    return { error: persisted.error }
   }
   // This tab's own switch: the broadcast below loops back into this tab's
   // CompanyTabSync (BroadcastChannel delivers to every same-name channel in
@@ -82,7 +84,50 @@ export async function performCompanySwitch(
   // Hard navigation: tears down React state, router cache, in-flight
   // fetches, blob URLs, etc. This is the whole point: nothing from the
   // previous company can survive the switch.
-  window.location.assign(options.destination ?? '/')
+  window.location.assign(options.destination ?? persisted.startPath)
+}
+
+/** The switch route's refusals, as the codes every caller already handles. */
+const SWITCH_REFUSALS: Readonly<Record<string, string>> = {
+  COMPANY_SWITCH_NOT_MEMBER: 'not_member',
+  COMPANY_SWITCH_LOCKED: 'company_locked',
+}
+
+/**
+ * POST the switch. The start page to land on when the active company was
+ * saved (a known start page, else '/'), else the error code
+ * performCompanySwitch returns. Success is read from the body, not the
+ * status alone: a 200 that does not name the company (a redirect followed to
+ * a page) must not send the user on into the company they meant to leave.
+ */
+async function persistActiveCompany(companyId: string): Promise<{ error: string } | { startPath: string }> {
+  let res: Response
+  try {
+    res = await fetch(COMPANY_SWITCH_PATH, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ company_id: companyId }),
+    })
+  } catch {
+    // No answer at all (offline, a dropped connection): the switch may not
+    // have reached the server. Every caller turns this code into its own
+    // "the switch failed, try again" message, so the user can retry instead
+    // of facing a spinner that never stops.
+    return { error: 'persist_failed' }
+  }
+  if (res.status === 401) return { error: 'Unauthorized' }
+  const body = (await res.json().catch(() => null)) as {
+    data?: { company_id?: unknown; start_path?: unknown } | null
+    error?: unknown
+  } | null
+  if (res.ok && body?.data?.company_id === companyId) {
+    // Whitelisted: only a known start page is ever followed.
+    const startPath = body?.data?.start_path
+    return { startPath: isStartPagePath(startPath) ? startPath : '/' }
+  }
+  const code =
+    body?.error && typeof body.error === 'object' ? (body.error as { code?: unknown }).code : undefined
+  return { error: (typeof code === 'string' && SWITCH_REFUSALS[code]) || 'persist_failed' }
 }
 
 /**
@@ -97,29 +142,4 @@ export function companySwitchErrorKey(error: string): 'error_no_access' | 'error
   if (error === 'not_member') return 'error_no_access'
   if (error === 'company_locked') return 'error_locked'
   return 'error_switch_failed'
-}
-
-const STALE_DEPLOY_RELOAD_KEY = 'accounted:stale-deploy-reload-at'
-const STALE_DEPLOY_RELOAD_WINDOW_MS = 60_000
-
-/**
- * Reload once onto the current deploy. Returns false, without reloading,
- * when this tab already reloaded for the same reason within the last minute
- * (a server that is itself behind the client would otherwise loop us) or
- * when sessionStorage is unavailable (no guard, so no automatic reload).
- */
-function reloadOnceForNewDeploy(): boolean {
-  try {
-    const now = Date.now()
-    const last = Number(window.sessionStorage.getItem(STALE_DEPLOY_RELOAD_KEY) ?? 0)
-    if (now - last < STALE_DEPLOY_RELOAD_WINDOW_MS) return false
-    window.sessionStorage.setItem(STALE_DEPLOY_RELOAD_KEY, String(now))
-  } catch {
-    // sessionStorage unavailable (private mode, blocked storage): without the
-    // guard we cannot rule out a reload loop, so we do not reload and the
-    // caller shows its "switch failed" toast instead.
-    return false
-  }
-  window.location.reload()
-  return true
 }

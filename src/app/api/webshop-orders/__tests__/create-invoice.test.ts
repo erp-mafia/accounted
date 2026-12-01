@@ -162,6 +162,16 @@ describe('POST /api/webshop-orders/[id]/create-invoice', () => {
     expect(body.error.code).toBe('WEBSHOP_ORDER_MANUALLY_BOOKED')
   })
 
+  it('returns 409 when a person hid the order (Dölj)', async () => {
+    enqueue({ data: makeOrderRow({ hidden_at: '2026-11-29T10:00:00Z' }) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await postCreate(),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_HIDDEN')
+    expect(findCall('invoices', 'insert')).toBeUndefined()
+  })
+
   it('returns 422 when the order carries no customer data and none is chosen', async () => {
     enqueue({
       data: makeOrderRow({
@@ -693,5 +703,168 @@ describe('POST /api/webshop-orders/[id]/create-invoice: the email match is exact
     expect(mockBuildInvoiceWriteData).toHaveBeenCalledWith(
       expect.objectContaining({ customer: expect.objectContaining({ id: 'cust-1' }) }),
     )
+  })
+})
+
+/**
+ * The billing address the store sent with a WooCommerce order goes onto the
+ * customer the route creates, so the draft invoice is addressed without the
+ * user typing it in. A customer matched by email or chosen in the dialog
+ * keeps its own card: the route never writes to it.
+ */
+describe('POST /api/webshop-orders/[id]/create-invoice: the billing address', () => {
+  const CHOSEN_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+  const addressedRow = () =>
+    makeOrderRow({
+      platform: 'woocommerce',
+      customer_address_line1: 'Storgatan 1',
+      customer_address_line2: 'Lgh 1102',
+      customer_postal_code: '111 22',
+      customer_city: 'Stockholm',
+    })
+  const cardWithAddress = {
+    name: 'Testbolaget AB',
+    email: 'kund@example.se',
+    customer_type: 'swedish_business',
+    address_line1: 'Gamla vägen 5',
+    address_line2: null,
+    postal_code: '222 33',
+    city: 'Lund',
+    default_payment_terms: 30,
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    eventBus.clear()
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'test@test.se' }, supabase: mockSupabase })
+    requireWriteMock.mockResolvedValue({ ok: true })
+    mockBuildInvoiceWriteData.mockResolvedValue(okBuild)
+  })
+
+  function enqueueInvoiceWrites() {
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+  }
+
+  it('puts it on a customer the route creates', async () => {
+    enqueue({ data: addressedRow() }) // order fetch
+    enqueue({ data: null }) // email match: none
+    enqueue({ data: null }) // the company default for the new card
+    enqueue({ data: { id: 'cust-new', name: 'Testbolaget AB', customer_type: 'swedish_business', default_payment_terms: 30 } }) // customers insert
+    enqueueInvoiceWrites()
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(findCall('customers', 'insert')![0]).toMatchObject({
+      name: 'Testbolaget AB',
+      address_line1: 'Storgatan 1',
+      address_line2: 'Lgh 1102',
+      postal_code: '111 22',
+      city: 'Stockholm',
+    })
+  })
+
+  it('leaves a customer matched by email as it is', async () => {
+    enqueue({ data: addressedRow() }) // order fetch
+    enqueue({ data: { id: 'cust-1', ...cardWithAddress } }) // email match
+    enqueueInvoiceWrites()
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(findCall('customers', 'insert')).toBeUndefined()
+    expect(findCall('customers', 'update')).toBeUndefined()
+    expect(mockBuildInvoiceWriteData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer: expect.objectContaining({ id: 'cust-1', address_line1: 'Gamla vägen 5', city: 'Lund' }),
+      }),
+    )
+  })
+
+  it('leaves a customer chosen in the dialog as it is', async () => {
+    enqueue({ data: addressedRow() }) // order fetch
+    enqueue({ data: { id: CHOSEN_ID, ...cardWithAddress } }) // customer by id
+    enqueueInvoiceWrites()
+
+    expect((await parseJsonResponse(await postCreate({ customer_id: CHOSEN_ID }))).status).toBe(200)
+    expect(findCall('customers', 'insert')).toBeUndefined()
+    expect(findCall('customers', 'update')).toBeUndefined()
+    expect(mockBuildInvoiceWriteData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer: expect.objectContaining({ id: CHOSEN_ID, address_line1: 'Gamla vägen 5', city: 'Lund' }),
+      }),
+    )
+  })
+})
+
+/**
+ * Skapa kontantfaktura (crm#2322): the draft for a cash invoice is dated the
+ * day the order was paid, the day Bokför books the same order, so the sale
+ * and its VAT land on the day the customer paid (founder decision
+ * 2026-11-27). Only a paid order gets one.
+ */
+describe('POST /api/webshop-orders/[id]/create-invoice: a kontantfaktura', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'test@test.se' }, supabase: mockSupabase })
+    requireWriteMock.mockResolvedValue({ ok: true })
+    mockBuildInvoiceWriteData.mockResolvedValue(okBuild)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-27T10:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const paidOrder = () =>
+    makeOrderRow({ is_paid: true, order_date: '2026-11-19', paid_date: '2026-11-20', payment_method: 'klarna' })
+
+  it('dates the draft the day the order was paid, not today', async () => {
+    enqueue({ data: paidOrder() }) // order fetch
+    enqueue({ data: { id: 'cust-1', name: 'Testbolaget AB', email: 'kund@example.se', customer_type: 'swedish_business', default_payment_terms: 30 } }) // email match
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    const { status, body } = await parseJsonResponse<{ invoice_id: string }>(await postCreate({ paid_at_issue: true }))
+
+    expect(status).toBe(200)
+    expect(body.invoice_id).toBe('inv-1')
+    expect(mockBuildInvoiceWriteData).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ invoice_date: '2026-11-20' }) }),
+    )
+  })
+
+  it('keeps today for a plain Skapa faktura on the same order', async () => {
+    enqueue({ data: paidOrder() }) // order fetch
+    enqueue({ data: { id: 'cust-1', name: 'Testbolaget AB', email: 'kund@example.se', customer_type: 'swedish_business', default_payment_terms: 30 } }) // email match
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    const { status } = await parseJsonResponse(await postCreate())
+
+    expect(status).toBe(200)
+    expect(mockBuildInvoiceWriteData).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ invoice_date: '2026-11-27' }) }),
+    )
+  })
+
+  it('refuses an unpaid order with 409 WEBSHOP_ORDER_NOT_PAID before any customer or invoice is written', async () => {
+    enqueue({ data: makeOrderRow({ is_paid: false }) }) // order fetch
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postCreate({ paid_at_issue: true }))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_NOT_PAID')
+    expect(findCall('invoices', 'insert')).toBeUndefined()
+    expect(findCall('customers', 'insert')).toBeUndefined()
+  })
+
+  it('returns 400 for a paid_at_issue that is not a boolean', async () => {
+    const { status } = await parseJsonResponse(await postCreate({ paid_at_issue: 'yes' }))
+
+    expect(status).toBe(400)
+    expect(findCall('webshop_orders', 'select')).toBeUndefined()
   })
 })

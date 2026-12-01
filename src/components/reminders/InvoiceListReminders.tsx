@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Button } from '@/components/ui/button'
+import { AttnLine } from '@/components/ui/attn-line'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useBranding } from '@/lib/branding/brand-context'
 import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
@@ -91,25 +91,32 @@ export function useInvoiceListReminders(active: boolean) {
   }
 }
 
-/** The offer above the list: inline and dismissable, never in front of the page. */
+/**
+ * The offer above the list, as the page's one attention line (convention 6):
+ * the sentence, "Ställ in påminnelser" as its action and a quiet "Dölj" at
+ * the end. Inline and dismissable, never in front of the page.
+ */
 export function RemindersOfferRow({ count, onOpen, onDismiss }: { count: number; onOpen: () => void; onDismiss: () => void }) {
   const t = useTranslations('reminders_setup')
   const { appName } = useBranding()
   return (
-    <section
-      aria-label={t('kicker')}
-      className="flex flex-col gap-3 rounded-lg px-4 py-3 sm:flex-row sm:items-center sm:justify-between bg-control shadow-raised"
+    <AttnLine
+      action={{ label: t('offer_action'), onClick: onOpen }}
+      trailing={
+        <>
+          {' '}
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="text-muted-foreground underline underline-offset-2 hover:text-foreground print:hidden"
+          >
+            {t('offer_dismiss')}
+          </button>
+        </>
+      }
     >
-      <p className="min-w-0 text-[13px]">{t('offer', { count, appName })}</p>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button variant="outline" onClick={onOpen}>
-          {t('offer_action')}
-        </Button>
-        <Button variant="ghost" onClick={onDismiss}>
-          {t('offer_dismiss')}
-        </Button>
-      </div>
-    </section>
+      {t('offer', { count, appName })}
+    </AttnLine>
   )
 }
 

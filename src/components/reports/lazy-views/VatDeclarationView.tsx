@@ -49,7 +49,7 @@ import { partlySettledRestBooksAlone } from '@/lib/vat/partly-settled-rest'
 import { postedVatSettlements } from '@/lib/reports/vat-settlement'
 import { resolveInitialVatPeriodSelection } from '@/lib/vat/period-selection'
 import { fiscalPeriodForVatYear } from '@/lib/reports/period-dates'
-import { fiscalYearEndMonthIn, fiscalYearEndMonthOn } from '@/lib/tax/deadline-config'
+import { fiscalYearEndMonthIn, fiscalYearEndMonthOn, fiscalYearForDeadlines } from '@/lib/tax/deadline-config'
 import {
   indexVatFilings,
   vatFilingKey,
@@ -60,7 +60,7 @@ import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
 import { cn, formatAmount, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
+import { passedVatDeclarationChecks, runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
 import { rcInputTotalsFromDeclaration } from '@/lib/reports/vat-declaration'
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
 import {
@@ -900,7 +900,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const fiscalCalendar = {
     entity_type: settings?.entity_type,
     fiscal_year_start_month: settings?.fiscal_year_start_month,
-    fiscal_years: fiscalPeriods.map((p) => ({ start: p.period_start, end: p.period_end })),
+    fiscal_years: fiscalPeriods.map(fiscalYearForDeadlines),
   }
   const fiscalYearEndMonth = fiscalYearEndMonthIn(year, fiscalCalendar)
   const runningYearEndMonth = fiscalYearEndMonthOn(todayIsoStockholm(), fiscalCalendar)
@@ -1186,6 +1186,14 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const checks =
     reviewInputs && reviewsSettled ? applyVatCheckReviews(rawChecks, checkReviews.reviews, reviewInputs) : rawChecks
   const checksBlocked = isFilingBlocked(checks)
+  // The checks that had something to check and found nothing, said as such
+  // instead of only the failures.
+  const passedChecks = data
+    ? passedVatDeclarationChecks(data.rutor, checks, {
+        ledger: data.revenueAccountsWithoutRuta !== undefined && data.vatAccountsWithoutRuta !== undefined,
+        rcBasisScanned: rcBasisScan.status === 'scanned',
+      })
+    : []
   const errorCount = checks.filter((c) => c.status === 'ERROR').length
   const warningCount = checks.filter((c) => c.status === 'WARNING' && !c.review).length
   // The per-verifikat gaps are advisory (the period matches per momssats):
@@ -1364,15 +1372,20 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   // view a period under another granularity than the Skatt setting (a
   // company that switched cadence and still files an older period); it is
   // never persisted (the mount-time seed re-applies the setting), and it
-  // shows its value so it reads as the picker it is.
+  // shows its value so it reads as the picker it is. It only views: the
+  // list marks the saved momsperiod and links to Moms och skatt, the one
+  // place the momsperiod is set.
   const periodPickers = (
     <>
       <ContextPicker
-        items={PERIOD_TYPE_ITEMS}
+        items={PERIOD_TYPE_ITEMS.map((item) =>
+          item.id === settings?.moms_period ? { ...item, annotation: tReports('vat_cadence_saved') } : item,
+        )}
         value={periodType}
         onChange={(value) => handlePeriodTypeChange(value as VatPeriodType)}
         triggerLabel={PERIOD_TYPE_ITEMS.find((item) => item.id === periodType)?.label ?? 'Period'}
         ariaLabel="Periodicitet"
+        footerLink={{ href: '/settings/tax', label: tReports('vat_cadence_change') }}
       />
       {isYearly ? (
         // Annual VAT covers a räkenskapsår: picked here, not a
@@ -1493,6 +1506,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
               reviewInputs={reviewInputs}
               rcBasisAdvisory={rcBasisAdvisory}
               onReviewsChanged={() => setReviewsRefreshKey((k) => k + 1)}
+              passed={passedChecks}
             />
             </section>
           )}

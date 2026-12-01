@@ -374,7 +374,7 @@ describe('taxes', () => {
       fSkattDueDates: ['2026-11-12', '2026-12-14'],
       vat: [
         { period: '2026-09', due_date: '2026-11-12', declared: 20000, filed: true, open: false },
-        { period: '2026-10', due_date: '2026-12-14', declared: 18000, filed: false, open: false },
+        { period: '2026-10', due_date: '2026-12-14', declared: 18000, filed: false, open: true },
       ],
       agi: [{ month: '2026-10', due_date: '2026-11-12', declared: 25196, filed: true, paid: false }],
     })
@@ -383,8 +383,24 @@ describe('taxes', () => {
       ['skattekonto', '2026-11-12', 20000, false],
       // December's preliminary tax is not in Skatteverket's list yet: from the settings.
       ['f_skatt', '2026-12-14', 5000, false],
-      // Not filed: the books so far, an estimate.
+      // October is still running: the books so far, an estimate.
       ['vat', '2026-12-14', 18000, true],
+    ])
+  })
+
+  it('counts an ended moms period at its books whether or not it is filed, and only the running period as an estimate', () => {
+    const charges = taxCharges({
+      ...base,
+      vat: [
+        { period: '2026-Q3', due_date: '2026-11-12', declared: 42000, filed: true, open: false },
+        { period: '2026-09', due_date: '2026-11-12', declared: 9000, filed: false, open: false },
+        { period: '2026-Q4', due_date: '2027-01-18', declared: 7000, filed: false, open: true },
+      ],
+    })
+    expect(charges.map((c) => [c.reference, c.kind, c.estimate])).toEqual([
+      ['2026-Q3', 'known', false],
+      ['2026-09', 'known', false],
+      ['2026-Q4', 'derived', true],
     ])
   })
 
@@ -426,6 +442,12 @@ describe('taxes', () => {
       '2026-12-14',
       '2027-01-18',
     ])
+  })
+
+  it('starts F-skatt at the first förfallodag the company states', () => {
+    expect(
+      fSkattDueDates(WINDOW, { vat_registered: true, vat_taxable_base_over_40m: false, preliminary_tax_first_due_date: '2027-01-18' }),
+    ).toEqual(['2027-01-18'])
   })
 })
 

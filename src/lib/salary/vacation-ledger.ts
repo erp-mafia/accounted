@@ -31,7 +31,7 @@ import {
   getVacationYearStart,
   type VacationYearBasis,
 } from './vacation-year'
-import { todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 
 export interface VacationBalanceRow {
   id: string
@@ -204,6 +204,14 @@ export function deriveVacationLedgerRow(input: VacationLedgerDerivationInput): D
   }
 }
 
+/** One open ledger row as the sync stores it. */
+export interface OpenVacationLedgerRow extends DerivedVacationLedgerRow {
+  company_id: string
+  employee_id: string
+  vacation_year_start: string
+  status: 'open'
+}
+
 /**
  * Recompute the OPEN ledger rows for the given employees and lazy-seed the
  * current vacation year's row where none exists.
@@ -217,7 +225,46 @@ export async function syncVacationLedgerForEmployees(
   asOf?: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   if (employeeIds.length === 0) return { ok: true }
-  const asOfDate = asOf ?? todayIsoStockholm()
+  const derived = await deriveOpenVacationLedgerRows(supabase, companyId, employeeIds, { asOf })
+  if (!derived.ok) return derived
+  if (derived.rows.length === 0) return { ok: true }
+
+  try {
+    const { error: upsertErr } = await supabase
+      .from('employee_vacation_balances')
+      .upsert(derived.rows, { onConflict: 'company_id,employee_id,vacation_year_start' })
+    if (upsertErr) return { ok: false, message: upsertErr.message }
+
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'ledger sync failed' }
+  }
+}
+
+/** The run rows deriveOpenVacationLedgerRows counts, booked runs and the in-flight run alike. */
+const COUNTED_RUN_ROW_SELECT =
+  'employee_id, vacation_days_taken, vacation_paid_days_per_day_off, ' +
+  'line_items:salary_line_items(item_type, quantity, vacation_category, vacation_saved_year), ' +
+  'salary_run:salary_runs!inner(period_year, period_month, status, deviation_period_start, deviation_period_end)'
+
+/**
+ * The OPEN ledger rows the sync would store for the given employees, derived
+ * and not written: every open year recomputed, and the current vacation year
+ * seeded where it has no row yet.
+ *
+ * `inFlightRunId` counts that run as if it were booked, for a reader that
+ * needs the balance with the run included before it is booked (the payslip's
+ * semestersaldo, lib/salary/payslips/vacation-balance-snapshot.ts). A run
+ * already booked is counted once.
+ */
+export async function deriveOpenVacationLedgerRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  employeeIds: string[],
+  options: { asOf?: string; inFlightRunId?: string } = {},
+): Promise<{ ok: true; rows: OpenVacationLedgerRow[] } | { ok: false; message: string }> {
+  if (employeeIds.length === 0) return { ok: true, rows: [] }
+  const asOfDate = options.asOf ?? todayIsoStockholm()
 
   try {
     const basis = await getVacationYearBasis(supabase, companyId)
@@ -269,11 +316,7 @@ export async function syncVacationLedgerForEmployees(
     const bookedRows = await fetchAllRows<BookedRunRow>(({ from, to }) =>
       supabase
         .from('salary_run_employees')
-        .select(
-          'employee_id, vacation_days_taken, vacation_paid_days_per_day_off, ' +
-            'line_items:salary_line_items(item_type, quantity, vacation_category, vacation_saved_year), ' +
-            'salary_run:salary_runs!inner(period_year, period_month, status, deviation_period_start, deviation_period_end)',
-        )
+        .select(COUNTED_RUN_ROW_SELECT)
         .eq('company_id', companyId)
         .eq('salary_run.status', 'booked')
         .in('employee_id', employeeIds)
@@ -282,7 +325,20 @@ export async function syncVacationLedgerForEmployees(
     )
     const booked = bookedRows.filter((r) => r.salary_run?.status === 'booked')
 
-    const upserts: Array<Record<string, unknown>> = []
+    if (options.inFlightRunId) {
+      const { data: inFlightRows, error: inFlightErr } = await supabase
+        .from('salary_run_employees')
+        .select(COUNTED_RUN_ROW_SELECT)
+        .eq('company_id', companyId)
+        .eq('salary_run_id', options.inFlightRunId)
+        .in('employee_id', employeeIds)
+      if (inFlightErr) return { ok: false, message: inFlightErr.message }
+      for (const row of (inFlightRows ?? []) as unknown as BookedRunRow[]) {
+        if (row.salary_run && row.salary_run.status !== 'booked') booked.push(row)
+      }
+    }
+
+    const rows: OpenVacationLedgerRow[] = []
 
     for (const employeeId of employeeIds) {
       const employee = employeeById.get(employeeId)
@@ -294,7 +350,7 @@ export async function syncVacationLedgerForEmployees(
       const hasCurrentYearRow = rowsForEmployee.some(
         (r) => r.vacation_year_start === currentYearStart,
       )
-      const derive = (yearStart: string, seedRow: VacationLedgerDerivationInput['seedRow']) => ({
+      const derive = (yearStart: string, seedRow: VacationLedgerDerivationInput['seedRow']): OpenVacationLedgerRow => ({
         company_id: companyId,
         employee_id: employeeId,
         vacation_year_start: yearStart,
@@ -304,23 +360,16 @@ export async function syncVacationLedgerForEmployees(
 
       // Recompute every open year the employee has.
       for (const row of rowsForEmployee) {
-        upserts.push(derive(row.vacation_year_start, row))
+        rows.push(derive(row.vacation_year_start, row))
       }
 
       // Lazy-seed the current year on first touch.
       if (!hasCurrentYearRow) {
-        upserts.push(derive(currentYearStart, null))
+        rows.push(derive(currentYearStart, null))
       }
     }
 
-    if (upserts.length === 0) return { ok: true }
-
-    const { error: upsertErr } = await supabase
-      .from('employee_vacation_balances')
-      .upsert(upserts, { onConflict: 'company_id,employee_id,vacation_year_start' })
-    if (upsertErr) return { ok: false, message: upsertErr.message }
-
-    return { ok: true }
+    return { ok: true, rows }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : 'ledger sync failed' }
   }
@@ -367,15 +416,38 @@ function wholeMonthsBetween(from: string, to: string): number {
 }
 
 /**
- * Betalda semesterdagar for a semesterår, per Semesterlagen 7 §:
+ * Betalda semesterdagar for a semesterår, per Semesterlagen 7 §: the paid
+ * days its intjänandeår earns (paidDaysEarnedIn).
+ *
+ * The intjänandeår (3 §) is the twelve months immediately preceding the
+ * semesterår on the statutory basis. Under sammanfallande intjänande- och
+ * semesterår (the calendar basis, a deviation from 3 § that 2 a § allows by
+ * kollektivavtal) it is the semesterår itself. 7 § is not one of the sections
+ * an agreement may deviate from, so on either basis someone hired part-way
+ * through the intjänandeår earns proportionally fewer PAID days while keeping
+ * the right to take unpaid ones. `employmentEnd`, when given, ends the
+ * employed days the same way.
+ */
+export function computeEntitledDays(
+  basis: VacationYearBasis,
+  yearStart: string,
+  vacationDaysPerYear: number,
+  employmentStart: string,
+  employmentEnd?: string | null,
+): number {
+  const semesterBounds = getVacationYearBounds(yearStart)
+  const intjanandear =
+    basis === 'statutory_apr_mar' ? { start: shiftYear(semesterBounds.start, -1), end: semesterBounds.start } : semesterBounds
+  return paidDaysEarnedIn(intjanandear, vacationDaysPerYear, employmentStart, employmentEnd)
+}
+
+/**
+ * The paid semesterdagar an intjänandeår ([start, end), half-open) earns,
+ * per Semesterlagen 7 §:
  *
  *   anställningsdagar under intjänandeåret / dagar under intjänandeåret
  *   x semesterdagar, and "om ett brutet tal då uppstår, avrundas detta till
  *   närmast högre hela tal" (round UP, always).
- *
- * The intjänandeår is the twelve months immediately preceding the semesterår
- * (3 §), so someone hired part-way through it earns proportionally fewer PAID
- * days while keeping the right to take unpaid ones.
  *
  * Two deliberate omissions, both of which can only overstate entitlement and
  * never understate it, so neither can silently deny an employee a paid day:
@@ -386,29 +458,21 @@ function wholeMonthsBetween(from: string, to: string): number {
  *    starts after 31 August of the semesterår. That is a cap on days off,
  *    paid or unpaid, which is a different quantity from the paid days 7 §
  *    computes, so it does not belong in this number.
- *
- * Only applied on the statutory basis. Under sammanfallande semesterår the
- * employee earns and takes in the same year, commonly with förskottssemester,
- * and how a mid-year hire is treated is a collective-agreement question rather
- * than a statutory one. Those companies keep the flat entitlement until that
- * is decided.
  */
-export function computeEntitledDays(
-  basis: VacationYearBasis,
-  yearStart: string,
+export function paidDaysEarnedIn(
+  intjanandear: { start: string; end: string },
   vacationDaysPerYear: number,
   employmentStart: string,
+  employmentEnd?: string | null,
 ): number {
-  if (basis !== 'statutory_apr_mar') return vacationDaysPerYear
-  // The intjänandeår is the year immediately BEFORE this semesterår.
-  const semesterBounds = getVacationYearBounds(yearStart)
-  const earningStart = shiftYear(semesterBounds.start, -1)
-  const earningEnd = semesterBounds.start
-  if (employmentStart >= earningEnd) return 0
-  const totalDays = daysBetween(earningStart, earningEnd)
+  const { start, end } = intjanandear
+  if (employmentStart >= end) return 0
+  if (employmentEnd && employmentEnd < start) return 0
+  const totalDays = daysBetween(start, end)
   if (totalDays <= 0) return vacationDaysPerYear
-  const employedFrom = employmentStart > earningStart ? employmentStart : earningStart
-  const employedDays = daysBetween(employedFrom, earningEnd)
+  const employedFrom = employmentStart > start ? employmentStart : start
+  const dayAfterEmployment = employmentEnd ? addDaysIso(employmentEnd, 1) : end
+  const employedDays = daysBetween(employedFrom, dayAfterEmployment < end ? dayAfterEmployment : end)
   const quota = (employedDays / totalDays) * vacationDaysPerYear
   return Math.min(vacationDaysPerYear, Math.ceil(quota))
 }

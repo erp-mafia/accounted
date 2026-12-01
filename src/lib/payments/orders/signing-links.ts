@@ -34,12 +34,15 @@ import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteToke
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { sendPaymentSigningRequestMail } from '@/lib/email/send-payment-signing-request'
+import { createLogger } from '@/lib/logger'
 import { sumOre } from '@/lib/money'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { DebtorSnapshot } from './debtor'
+import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
+import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
 import type { PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
@@ -109,10 +112,11 @@ type LinkOrderRow = Pick<
   | 'reference'
   | 'outcome_unknown_at'
   | 'created_at'
+  | 'purpose'
 > & { debtor_snapshot: Partial<DebtorSnapshot> | null }
 
 const ORDER_COLUMNS =
-  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, reference_type, reference, outcome_unknown_at, created_at, debtor_snapshot'
+  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, reference_type, reference, outcome_unknown_at, created_at, purpose, debtor_snapshot'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -533,6 +537,12 @@ export interface SigningLinkPageData {
   signing: { batch_id: string; status: PaymentOrderBatchRow['status'] } | null
   /** The bank waits for another signatory and takes that signature through the API, not in its online bank (second-signature.ts). */
   second_signature_here: boolean
+  /**
+   * For a payment to the skattekonto in the basket the bank has not accepted
+   * yet: the other payments of the same amount that may already pay what it
+   * pays (skattekontoOrdersDuplicates), the basket's own among them.
+   */
+  possible_duplicates: SkattekontoPaymentWarning[]
 }
 
 function payeeLabelOf(order: LinkOrderRow): string {
@@ -588,6 +598,7 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
   // Without the bank's recorded word the page names the online bank, as it did before.
   const secondHere = secondSignatureHere(waitingForSecond, await secondSignatureViaApi(service, link.company_id, waitingForSecond).catch(() => new Set<string>()))
   const debtor = orders[0]?.debtor_snapshot ?? null
+  const possibleDuplicates = await basketDuplicates(service, link.company_id, orders)
   return {
     state,
     company_name: sender.companyName,
@@ -612,6 +623,26 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
     })),
     signing: batch ? { batch_id: batch.id, status: batch.status } : null,
     second_signature_here: secondHere,
+    possible_duplicates: possibleDuplicates,
+  }
+}
+
+/**
+ * The payments of the same amount that may already pay what a skattekonto
+ * payment in the basket pays, said on the page before the firmatecknare signs
+ * (the check Betalningar names them by). Two of the basket's own of the same
+ * amount name each other: signed together, they are the double payment. A
+ * payment named for two of them is named once. Advisory: a read that fails
+ * leaves the lines out, never the page.
+ */
+async function basketDuplicates(service: SupabaseClient, companyId: string, orders: readonly LinkOrderRow[]): Promise<SkattekontoPaymentWarning[]> {
+  const toSign = orders.filter((o) => o.purpose === 'skattekonto' && (OPEN_SKATTEKONTO_ORDER_STATUSES as readonly string[]).includes(o.status) && o.status !== 'accepted')
+  try {
+    const named = [...(await skattekontoOrdersDuplicates(service, companyId, toSign)).values()].flat()
+    return named.filter((w, i) => named.findIndex((other) => other.payment_order_id === w.payment_order_id) === i)
+  } catch (err) {
+    createLogger('betala').warn('signing link: skattekonto duplicates not read', { companyId, reason: (err as { message?: string })?.message })
+    return []
   }
 }
 

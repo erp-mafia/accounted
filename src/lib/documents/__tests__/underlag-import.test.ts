@@ -2,8 +2,17 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildUnderlagPlan, isPeriodLocked, planPermitsAttach } from '@/lib/documents/underlag-import'
+import {
+  buildUnderlagPlan,
+  isPeriodLocked,
+  planPermitsAttach,
+  underlagHeldElsewhere,
+  underlagHeldElsewhereMessages,
+  UNDERLAG_FILENAME_RULE_ID,
+  type UnderlagAttachTarget,
+} from '@/lib/documents/underlag-import'
 import type { FiscalPeriodRow, VoucherRow } from '@/lib/documents/voucher-ref-resolver'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const PERIOD_OPEN = 'period-open'
 const PERIOD_LOCKED = 'period-locked'
@@ -374,5 +383,301 @@ describe('isPeriodLocked', () => {
     expect(isPeriodLocked({ is_closed: false, locked_at: '2026-09-26T08:33:14Z' })).toBe(true)
     // An entry without a period: the trigger's lookup finds no row and lets the link through.
     expect(isPeriodLocked(undefined)).toBe(false)
+  })
+})
+
+describe('underlagHeldElsewhere', () => {
+  const HASH = 'a'.repeat(64)
+  const PERIOD_EARLIER = 'period-earlier'
+
+  /** A31 of the declared year: where the filename points. */
+  const TARGET: UnderlagAttachTarget = {
+    id: 'je-target',
+    fiscal_period_id: PERIOD_OPEN,
+    source_voucher_series: 'A',
+    source_voucher_number: 31,
+  }
+
+  interface Copy {
+    id: string
+    journal_entry_id: string
+    link_evidence: Record<string, unknown> | null
+  }
+
+  const byImport = (reference: string) => ({ rule_id: UNDERLAG_FILENAME_RULE_ID, reference })
+  const fromProvider = { source_system: 'fortnox' }
+
+  function entry(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      fiscal_period_id: PERIOD_OPEN,
+      entry_date: '2024-04-02',
+      voucher_series: 'A',
+      voucher_number: 12,
+      source_voucher_series: 'A',
+      source_voucher_number: 57,
+      ...overrides,
+    }
+  }
+
+  /** Answers the two reads by table, and records the filters each one sent. */
+  function makeHolderSupabase(opts: {
+    copies: Copy[]
+    entries?: Record<string, unknown>[]
+    copiesError?: { message: string }
+    entriesError?: { message: string }
+  }) {
+    const filters: { table: string; method: string; args: unknown[] }[] = []
+    const from = (table: string) => {
+      const result = () => {
+        if (table === 'document_attachments') {
+          return opts.copiesError ? { data: null, error: opts.copiesError } : { data: opts.copies, error: null }
+        }
+        return opts.entriesError ? { data: null, error: opts.entriesError } : { data: opts.entries ?? [], error: null }
+      }
+      const chain: Record<string, unknown> = {}
+      for (const method of ['eq', 'in', 'not']) {
+        chain[method] = (...args: unknown[]) => {
+          filters.push({ table, method, args })
+          return chain
+        }
+      }
+      for (const method of ['select', 'order']) chain[method] = () => chain
+      chain.range = () => Promise.resolve(result())
+      chain.then = (onFulfilled: (value: unknown) => unknown) => Promise.resolve(result()).then(onFulfilled)
+      return chain
+    }
+    return { supabase: { from } as unknown as SupabaseClient, filters }
+  }
+
+  it('answers null when no current underlag in the company has the bytes', async () => {
+    const { supabase } = makeHolderSupabase({ copies: [] })
+
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
+  })
+
+  it('reads only current versions on a verifikat, inside the company, by the bytes', async () => {
+    const { supabase, filters } = makeHolderSupabase({ copies: [] })
+
+    await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
+
+    expect(filters).toEqual(
+      expect.arrayContaining([
+        { table: 'document_attachments', method: 'eq', args: ['company_id', 'company-1'] },
+        { table: 'document_attachments', method: 'eq', args: ['sha256_hash', HASH] },
+        { table: 'document_attachments', method: 'eq', args: ['is_current_version', true] },
+        { table: 'document_attachments', method: 'not', args: ['journal_entry_id', 'is', null] },
+      ]),
+    )
+  })
+
+  it('names the verifikat the provider migration carried the file onto: the reported case', async () => {
+    // A31 of the earlier year, carried over with its file; the folder's copy
+    // of that file then resolved to A31 of the year picked.
+    const { supabase, filters } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-earlier', link_evidence: fromProvider }],
+      entries: [entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, entry_date: '2023-03-14', source_voucher_number: 31 })],
+    })
+
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toEqual({
+      voucher: 'A12',
+      journal_entry_id: 'je-earlier',
+      entry_date: '2023-03-14',
+      document_id: 'doc-1',
+    })
+    // The holder is read inside the company too.
+    expect(filters).toEqual(
+      expect.arrayContaining([{ table: 'journal_entries', method: 'eq', args: ['company_id', 'company-1'] }]),
+    )
+  })
+
+  it('names a copy the provider migration carried over in the same year: a supplier invoice number read as A42', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-invoice', link_evidence: fromProvider }],
+      entries: [entry('je-invoice', { source_voucher_series: 'D', source_voucher_number: 17 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_x.pdf' })
+
+    expect(held?.journal_entry_id).toBe('je-invoice')
+  })
+
+  it('never takes a bare number for the export naming a second verifikat', async () => {
+    // The folder holds the invoice twice: D17_x.pdf from the verifikat
+    // export, which the import put on D17, and 42_y.pdf named after the
+    // supplier invoice number, confirmed against A42 in a bulk tick.
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-invoice', link_evidence: byImport('D17_x.pdf') }],
+      entries: [entry('je-invoice', { source_voucher_series: 'D', source_voucher_number: 17 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_y.pdf' })
+
+    expect(held?.journal_entry_id).toBe('je-invoice')
+  })
+
+  it('never takes one bare name confirmed against two series for two names', async () => {
+    // 42_y.pdf confirmed as D42 in one run and as A42 in the next.
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-d42', link_evidence: byImport('42_y.pdf') }],
+      entries: [entry('je-d42', { source_voucher_series: 'D', source_voucher_number: 42 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_y.pdf' })
+
+    expect(held?.journal_entry_id).toBe('je-d42')
+  })
+
+  it('lets the file reach the verifikat its series name points at after a bare number placed it elsewhere', async () => {
+    // The bare number may have been the wrong guess, and that link cannot be
+    // moved: refusing here would leave the file only there.
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-a42', link_evidence: byImport('42_y.pdf') }],
+      entries: [entry('je-a42', { source_voucher_number: 42 })],
+    })
+
+    await expect(
+      underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_series: 'D', source_voucher_number: 17 }, { filename: 'D17_x.pdf' }),
+    ).resolves.toBeNull()
+  })
+
+  it('names a copy this import made from the same number in another year', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-earlier', link_evidence: byImport('A31_x.pdf') }],
+      entries: [entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, source_voucher_number: 31 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
+
+    expect(held?.journal_entry_id).toBe('je-earlier')
+  })
+
+  it('lets through a file the export lists under another verifikat too, in the year or across its end', async () => {
+    // An invoice and its payment: the old system had the file on both and
+    // exported it once per verifikat, each copy named after its own.
+    for (const fiscalPeriodId of [PERIOD_OPEN, PERIOD_EARLIER]) {
+      const { supabase } = makeHolderSupabase({
+        copies: [{ id: 'doc-1', journal_entry_id: 'je-invoice', link_evidence: byImport('A57_x.pdf') }],
+        entries: [entry('je-invoice', { fiscal_period_id: fiscalPeriodId })],
+      })
+
+      await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
+    }
+  })
+
+  it('lets through the same source verifikat in the same year: the copy a year imported again carries', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-first-copy', link_evidence: byImport('a31.pdf') }],
+      // Series compare case-insensitively, as the resolver compares them.
+      entries: [entry('je-first-copy', { source_voucher_series: 'a', source_voucher_number: 31 })],
+    })
+
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
+  })
+
+  it('names a copy a person placed, or one with no recorded basis', async () => {
+    for (const link_evidence of [null, { rule_id: 'auto_reference' }]) {
+      const { supabase } = makeHolderSupabase({
+        copies: [{ id: 'doc-1', journal_entry_id: 'je-other', link_evidence }],
+        entries: [entry('je-other')],
+      })
+
+      const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
+
+      expect(held?.journal_entry_id).toBe('je-other')
+    }
+  })
+
+  it('names even an export copy when the person picked this target by hand', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-invoice', link_evidence: byImport('A57_x.pdf') }],
+      entries: [entry('je-invoice')],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: null })
+
+    expect(held?.journal_entry_id).toBe('je-invoice')
+  })
+
+  it('answers null when the bytes are already on the target itself, whatever else holds them', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [
+        { id: 'doc-0', journal_entry_id: 'je-earlier', link_evidence: fromProvider },
+        { id: 'doc-1', journal_entry_id: TARGET.id, link_evidence: byImport('A31_x.pdf') },
+      ],
+      entries: [entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, source_voucher_number: 31 })],
+    })
+
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toBeNull()
+  })
+
+  it('names the first copy that keeps the file off, past the export copies before it', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [
+        { id: 'doc-1', journal_entry_id: 'je-invoice', link_evidence: byImport('A57_x.pdf') },
+        { id: 'doc-2', journal_entry_id: 'je-earlier', link_evidence: fromProvider },
+      ],
+      entries: [entry('je-invoice'), entry('je-earlier', { fiscal_period_id: PERIOD_EARLIER, source_voucher_number: 31 })],
+    })
+
+    const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })
+
+    expect(held).toMatchObject({ journal_entry_id: 'je-earlier', document_id: 'doc-2' })
+  })
+
+  it('still refuses a holder it cannot read, unnamed', async () => {
+    const { supabase } = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-gone', link_evidence: byImport('A57_x.pdf') }],
+      entries: [],
+    })
+
+    await expect(underlagHeldElsewhere(supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toEqual({
+      voucher: '-',
+      journal_entry_id: 'je-gone',
+      entry_date: null,
+      document_id: 'doc-1',
+    })
+  })
+
+  it('throws when either read fails, so a failure never reads as nowhere else', async () => {
+    const copiesDown = makeHolderSupabase({ copies: [], copiesError: { message: 'timeout' } })
+    await expect(
+      underlagHeldElsewhere(copiesDown.supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' }),
+    ).rejects.toThrow('timeout')
+
+    const entriesDown = makeHolderSupabase({
+      copies: [{ id: 'doc-1', journal_entry_id: 'je-other', link_evidence: fromProvider }],
+      entriesError: { message: 'timeout' },
+    })
+    await expect(
+      underlagHeldElsewhere(entriesDown.supabase, 'company-1', HASH, TARGET, { filename: 'A31_x.pdf' }),
+    ).rejects.toThrow(/holder lookup failed/)
+  })
+})
+
+describe('underlagHeldElsewhereMessages', () => {
+  it('names where the file is and where it was headed, with both dates', () => {
+    const messages = underlagHeldElsewhereMessages(
+      { voucher: 'A12', entry_date: '2023-03-14' },
+      { voucher_series: 'A', voucher_number: 47, entry_date: '2024-03-14' },
+    )
+
+    expect(messages.message_sv).toBe(
+      'Filen är redan underlag på verifikation A12 (2023-03-14) och kopplas därför inte till A47 (2024-03-14). ' +
+        'Hör filen till båda, öppna A47 och lägg till filen med Lägg till underlag.',
+    )
+    expect(messages.message_en).toBe(
+      'The file is already underlag on verifikat A12 (2023-03-14), so it was not attached to A47 (2024-03-14). ' +
+        'If it belongs to both, open A47 and add the file with Add document.',
+    )
+  })
+
+  it('is the registry text word for word when neither verifikat can be named', () => {
+    const entry = getErrorEntry('UNDERLAG_ALREADY_ELSEWHERE')
+    const messages = underlagHeldElsewhereMessages({ voucher: '-', entry_date: null }, {})
+
+    expect(entry?.httpStatus).toBe(409)
+    expect(messages.message_sv).toBe(entry?.message_sv)
+    expect(messages.message_en).toBe(entry?.message_en)
   })
 })

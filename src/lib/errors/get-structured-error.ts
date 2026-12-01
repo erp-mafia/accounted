@@ -51,6 +51,9 @@ import {
   EntryDateOutsideFiscalPeriodError,
   ImportVatWithoutBaseError,
   CorrectionBankAccountChangedError,
+  DepreciationCorrectionOwnFlowError,
+  OpeningBalanceCorrectionOwnFlowError,
+  SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
   ReversalHookMissingError,
   FiscalPeriodNotFoundError,
@@ -442,10 +445,23 @@ export function getStructuredError(
 
   const classified = classifyError(error)
   const { code } = classified
-  const message_en = classified.message_en ?? extractEnglishMessage(error)
-  const message_sv = classified.message_sv ?? getErrorMessage(error)
-
   const entry = getErrorEntry(code)
+  // A typed error thrown without a sentence of its own (an empty message, or
+  // only its code) would answer an agent "" or the bare code, and an empty one
+  // "Något gick fel" in Swedish. The registry's sentences say what is wrong
+  // and what to send instead (#3907).
+  const thrown = extractEnglishMessage(error)
+  const unworded = entry !== undefined && (thrown.trim() === '' || thrown === code)
+  const message_en = classified.message_en ?? (unworded ? entry.message_en : thrown)
+  // getErrorMessage skips the empty message of a thrown Error, and answers a
+  // plain object { code, message: code } with that message: the bare code
+  // again. An envelope { error: { code, message: '', details } } still goes
+  // through it: it words the details (the debit and credit totals, the date).
+  const said =
+    classified.message_sv ??
+    (unworded && thrown.trim() === '' && error instanceof Error ? '' : getErrorMessage(error))
+  const message_sv = unworded && (said === '' || said === code) ? entry.message_sv : said
+
   let remediation = classified.remediation ?? entry?.remediation
 
   // Specialize INSUFFICIENT_SCOPE with the actual scope name when known.
@@ -457,7 +473,7 @@ export function getStructuredError(
     remediation = {
       ...remediation,
       description: options.attemptedScope === 'pending_operations:approve'
-        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Rutin (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
+        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Att godkänna (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
         : `The current API key does not have the "${options.attemptedScope}" scope. Mint a new key with that scope or add it to the existing key in API settings.`,
     }
   }
@@ -762,6 +778,16 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof CorrectionBankAccountChangedError) {
     return { code: err.code, details: { bank_account: err.bankAccount, moved_to: err.movedTo } }
+  }
+  // The register whose own flow corrects the verifikat (own-correction-flow.ts).
+  if (err instanceof OpeningBalanceCorrectionOwnFlowError) {
+    return { code: err.code, details: { fiscalPeriodId: err.fiscalPeriodId } }
+  }
+  if (err instanceof SalaryRunCorrectionOwnFlowError) {
+    return { code: err.code, details: { salaryRunId: err.salaryRunId } }
+  }
+  if (err instanceof DepreciationCorrectionOwnFlowError) {
+    return { code: err.code, details: { assetId: err.assetId } }
   }
   // Without this arm a required-dimension refusal (account_dimension_rules)
   // fell through to the INTERNAL_ERROR default: a 500 that never said which

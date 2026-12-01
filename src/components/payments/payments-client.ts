@@ -12,9 +12,11 @@ import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
 import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from '@/lib/payments/orders/invoice-document'
+// A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
+import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 
-export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks }
+export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
   id: string
@@ -39,6 +41,8 @@ export interface PaymentsAvailability {
   accounts: PayableAccount[]
   /** The person has a BankID login on file, so signing needs no typed personnummer. */
   signer_known: boolean
+  /** Supplier invoices in another currency can be paid abroad from a SEK account. Absent from servers before it. */
+  cross_border?: boolean
   /** Where the company's verification stands; null when payments are not open or it could not be read. Absent from servers before it. */
   verification?: CompanyVerification | null
   /** What stands between the company and a signed payment (lib/payments/orders/readiness). Absent from servers before it. */
@@ -76,6 +80,9 @@ export interface PaymentOrder {
   status: PaymentOrderStatus
   amount: number
   currency: string
+  /** A payment abroad: what the bank debit moves in kronor under its quote, the fee included; null otherwise. Absent from servers before it. */
+  fx_total_amount?: number | null
+  fx_fee?: number | null
   requested_execution_date: string
   cash_account_id: string
   payee_type: PayeeType
@@ -113,6 +120,13 @@ export interface PaymentOrder {
   sign_again?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
+  /**
+   * A payment to the skattekonto the bank has not accepted yet: the payments of
+   * the same amount that may already pay what it pays, named before it is
+   * signed (lib/payments/orders/skattekonto-day skattekontoOrdersDuplicates).
+   * Absent on other payments and from servers before it.
+   */
+  possible_duplicates?: SkattekontoPaymentWarning[]
   /** The invoice paid, with what its document states (lib/payments/orders/invoice-document). */
   supplier_invoice: (InvoiceDocumentSource & {
     id: string
@@ -275,6 +289,8 @@ export interface BankPaymentsUsage {
   billed_above_included?: boolean
   /** Whether more would be offered with a subscription of its own: the company has none. */
   subscription_required?: boolean
+  /** Whether more will be offered once the company's subscription, started during the trial, has its first charge. */
+  subscription_starting?: boolean
   /** Öre exkl. moms per payment above included_payments. */
   unit_price_ore?: number
   /** Payments the month still takes. Absent from servers before the cap. */
@@ -324,6 +340,7 @@ export function allowanceRefusalOf(error: unknown): BankPaymentsAllowanceRefusal
     extra_offered: details.extra_offered === true,
     billed: details.billed === true,
     subscription_required: details.subscription_required === true,
+    subscription_starting: details.subscription_starting === true,
     unit_price_ore: typeof details.unit_price_ore === 'number' ? details.unit_price_ore : 0,
     remaining: typeof details.remaining === 'number' ? details.remaining : Math.max(0, details.included - details.used),
     requested: typeof details.requested === 'number' ? details.requested : 0,
@@ -441,23 +458,6 @@ export function preparePaymentOrders(input: {
       use_stated_payee_for: input.useStatedPayeeFor,
     }),
   })
-}
-
-/** A warning on a payment in to the skattekonto (lib/payments/orders/prepare-skattekonto). */
-export interface SkattekontoPaymentWarning {
-  code: 'late' | 'date_moved' | 'not_filed' | 'possible_duplicate' | 'same_due_date_parts'
-  due?: string
-  from?: string
-  to?: string
-  payment_order_id?: string
-  executed_at?: string | null
-  /** With several declarations in one payment: the declaration a not_filed or possible_duplicate is about. */
-  source?: 'vat_declaration' | 'agi'
-  period?: string
-  /** same_due_date_parts: the other declarations due the same day, everything due that day, and an unapproved draft replaced. */
-  parts?: SkattekontoDueDatePart[]
-  total?: number
-  replaces_draft?: boolean
 }
 
 /** One declaration in a payment of everything due on a day. */

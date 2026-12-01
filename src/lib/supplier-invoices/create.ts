@@ -50,6 +50,7 @@ import { supplierInvoiceStornoBusinessEvent } from '@/lib/bookkeeping/supplier-i
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { postingPort } from '@/lib/posting/port'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import type { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import {
   resolveSupplierInvoiceExchangeRate,
@@ -63,8 +64,17 @@ import {
   treatmentDeductsInputVat,
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat, type DocumentRateVat } from '@/lib/vat/document-vat'
-import { rateForStoredRowVat } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import {
+  rateForStoredRowVat,
+  supplierInvoiceReverseChargeAccountConflict,
+} from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
+import {
+  RELEASED_UNDERLAG_COPY_FAILED_WARNING,
+  copyReleasedUnderlag,
+  documentForRegistration,
+} from '@/lib/supplier-invoices/released-underlag'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import type { SiCreateInvalidInputReason } from '@/lib/errors/structured-errors'
@@ -301,6 +311,36 @@ export function reverseChargeLineRateRefusal(
 }
 
 /**
+ * The refusal of a reverse-charge invoice with a line on a cost account that
+ * cannot take the reverse charge (supplierInvoiceReverseChargeAccountConflict:
+ * the basis pair beside it would declare the purchase in two boxes), by the
+ * company's momskoder (`chart`). Null when no line is on such an account or
+ * the invoice is not reverse charge. Every door that stores lines asks it,
+ * before anything is written, also where the verifikat is booked later
+ * (kontantmetoden, deferred booking): the builders never refuse.
+ */
+export function reverseChargeAccountRefusal(
+  reverseCharge: boolean,
+  items: ReadonlyArray<{ account_number: string }>,
+  chart: ChartVatTreatments | null,
+): CreateSupplierInvoiceFailure | null {
+  if (!reverseCharge || !chart) return null
+  const refused = supplierInvoiceReverseChargeAccountConflict(items, chart)
+  if (!refused) return null
+  const { conflict } = refused
+  return {
+    ok: false,
+    code: 'SI_REVERSE_CHARGE_ACCOUNT',
+    details: {
+      field: `items[${refused.index}].account_number`,
+      account_number: refused.account,
+      reason: conflict.reason,
+      ...(conflict.reason === 'other_box' ? { account_box: conflict.box } : {}),
+    },
+  }
+}
+
+/**
  * What the company owes the supplier. Reverse charge: the supplier never
  * invoices VAT, so the payable equals the net; the VAT is still tracked
  * (vat_amount) for the declaration.
@@ -431,31 +471,23 @@ export async function createSupplierInvoice(
   // The model's original reading of the inbox underlag, before anything is written.
   const extractionSnapshot = inboxItem && !dryRun ? await snapshotInboxExtraction(supabase, companyId, inboxItem) : null
 
+  // The document is free, or it is the underlag of an invoice that was
+  // credited (or reversed): released, and the new registration gets its own
+  // copy when the old verifikat keeps the document (released-underlag.ts).
+  // An utlägg links its document inside the claims writer, which takes no
+  // copy, so it still needs a document nothing holds.
+  let copyUnderlag = false
   if (documentId) {
-    const { data: document, error: documentError } = await supabase
-      .from('document_attachments')
-      .select('id, journal_entry_id')
-      .eq('id', documentId)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (documentError || !document || document.journal_entry_id) {
-      return invalid('document_unavailable')
-    }
-
-    const { data: existingDocumentUse, error: existingDocumentUseError } = await supabase
-      .from('supplier_invoices')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('document_id', documentId)
-      .limit(1)
-      .maybeSingle()
-    if (existingDocumentUseError) {
-      log.error('supplier invoice document usage lookup failed', existingDocumentUseError)
+    let usable: Awaited<ReturnType<typeof documentForRegistration>>
+    try {
+      usable = await documentForRegistration(supabase, companyId, documentId)
+    } catch (err) {
+      log.error('supplier invoice document usage lookup failed', err as Error)
       return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'document_lookup' } }
     }
-    if (existingDocumentUse) {
-      return invalid('document_already_used')
-    }
+    if (!usable.ok) return invalid(usable.reason)
+    if (usable.copy && paidPrivately) return invalid('document_unavailable')
+    copyUnderlag = usable.copy
   }
 
   // Supplier, scoped to the company; an archived supplier takes no new
@@ -599,6 +631,10 @@ export async function createSupplierInvoice(
 
   const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, items)
   if (reverseChargeRefusal) return reverseChargeRefusal
+  const accountRefusal = reverseChargeAccountRefusal(
+    reverseCharge, items, reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null,
+  )
+  if (accountRefusal) return accountRefusal
 
   // Exempt (ML 10 kap) and export purchases carry no Swedish moms, so there
   // is no debiterad ingående moms to deduct: a line claiming a rate or an
@@ -1174,7 +1210,25 @@ export async function createSupplierInvoice(
 
   // The utlägg path links the document inside registerExpenseClaim.
   const primaryJournalEntryId = paymentJournalEntryId || registrationJournalEntryId
-  if (documentId && primaryJournalEntryId && !paidPrivately) {
+  // A released underlag the old verifikat keeps: the invoice's own copy, on
+  // its verifikat now or anchored by its booking later.
+  let copiedDocumentId: string | null = null
+  if (documentId && copyUnderlag && !paidPrivately) {
+    try {
+      copiedDocumentId = await copyReleasedUnderlag(supabase, companyId, userId, {
+        sourceDocumentId: documentId,
+        supplierInvoiceId: invoiceId,
+        journalEntryId: primaryJournalEntryId,
+      })
+    } catch (err) {
+      log.warn('supplier invoice got no copy of its released underlag', {
+        documentId,
+        journalEntryId: primaryJournalEntryId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      warnings.push({ ...RELEASED_UNDERLAG_COPY_FAILED_WARNING })
+    }
+  } else if (documentId && primaryJournalEntryId && !paidPrivately) {
     try {
       // The verifikat was booked from this document.
       await linkToJournalEntry(supabase, companyId, documentId, primaryJournalEntryId, linkBasisColumns('user_created'))
@@ -1221,6 +1275,7 @@ export async function createSupplierInvoice(
     registration_journal_entry_id: registrationJournalEntryId,
     payment_journal_entry_id: paymentJournalEntryId ?? invoice.payment_journal_entry_id ?? null,
     ...(selfBillingDocumentId ? { document_id: selfBillingDocumentId } : {}),
+    ...(copiedDocumentId ? { document_id: copiedDocumentId } : {}),
   } as SupplierInvoice & Record<string, unknown>
 
   try {
@@ -1364,8 +1419,10 @@ function privatelyPaidClaimFailure(
  * AccountsNotInChartError the commit answers. Every refusal is the commit's
  * own. Null when the registration posts no verifikat (kontantmetoden,
  * defer_invoice_booking): the accounts are judged when the invoice is booked.
+ * The inbox conversion's dry run (lib/operations/inbox-convert.ts) previews
+ * its registration here too, over the row its commit inserts.
  */
-async function previewRegistrationVerifikat(
+export async function previewRegistrationVerifikat(
   ctx: CreateSupplierInvoiceContext,
   args: {
     header: SupplierInvoice
@@ -1460,9 +1517,10 @@ async function previewRegistrationVerifikat(
 
 /**
  * The insert failed. The unique index on (company_id, supplier_id,
- * supplier_invoice_number) gets its own code with the existing row, and its
- * credit note when it was credited, so the dashboard can offer "undo
- * crediting" and an agent can fetch the original.
+ * supplier_invoice_number) gets its own code with the existing row
+ * (readDuplicateNumberHolder: its payment, its verifikat, and its credit note
+ * when it was credited), so the dashboard can offer "undo crediting" and an
+ * agent can fetch the original.
  */
 async function duplicateOrInsertFailure(
   ctx: CreateSupplierInvoiceContext,
@@ -1485,40 +1543,13 @@ async function duplicateOrInsertFailure(
     }
   }
 
-  const { data: existing } = await supabase
-    .from('supplier_invoices')
-    .select('id, supplier_invoice_number, status')
-    .eq('company_id', companyId)
-    .eq('supplier_id', body.supplier_id)
-    .eq('supplier_invoice_number', body.supplier_invoice_number)
-    .maybeSingle()
-
-  let creditNoteId: string | null = null
-  if (existing?.status === 'credited') {
-    const { data: creditNote } = await supabase
-      .from('supplier_invoices')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('credited_invoice_id', existing.id)
-      .eq('is_credit_note', true)
-      .maybeSingle()
-    creditNoteId = (creditNote?.id as string | undefined) ?? null
-  }
-
   return {
     ok: false,
     code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER',
     details: {
       supplier_id: body.supplier_id,
       supplier_invoice_number: body.supplier_invoice_number,
-      existing: existing
-        ? {
-            id: existing.id,
-            supplier_invoice_number: existing.supplier_invoice_number,
-            status: existing.status,
-            credit_note_id: creditNoteId,
-          }
-        : null,
+      existing: await readDuplicateNumberHolder(supabase, companyId, body.supplier_id, body.supplier_invoice_number),
     },
   }
 }
@@ -1531,7 +1562,7 @@ async function hardDeleteSupplierInvoice(
   log: Logger,
   reason: string,
 ): Promise<void> {
-  await supabase.from('supplier_invoice_items').delete().eq('supplier_invoice_id', invoiceId)
+  // Its rows go with it (ON DELETE CASCADE): a refused delete keeps them.
   const { error } = await supabase
     .from('supplier_invoices')
     .delete()

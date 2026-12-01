@@ -60,8 +60,8 @@ const SYNC = {
 }
 
 describe('AIS family contract', () => {
-  it('is dated 2026-10-17, lives under /api/connect/ais and shares the bank_sync scope', () => {
-    expect(CONTRACT_VERSION).toBe('2026-10-17')
+  it('is dated, lives under /api/connect/ais and shares the bank_sync scope', () => {
+    expect(CONTRACT_VERSION).toBe('2026-11-30')
     expect(AIS_BASE_PATH).toBe('/api/connect/ais')
     expect(AIS_SCOPE).toBe('bank_sync')
   })
@@ -291,8 +291,8 @@ const party = {
 }
 
 describe('AIS family', () => {
-  it('is the 2026-10-17 contract under /api/connect/ais with the bank_sync scope', () => {
-    expect(CONTRACT_VERSION).toBe('2026-10-17')
+  it('is the current contract under /api/connect/ais with the bank_sync scope', () => {
+    expect(CONTRACT_VERSION).toBe('2026-11-30')
     expect(AIS_BASE_PATH).toBe('/api/connect/ais')
     expect(AIS_SCOPE).toBe('bank_sync')
   })
@@ -340,7 +340,7 @@ describe('AIS family', () => {
     expect(create.safeParse({ party, replacesConsentId: 'consent-0', replacedPersonalNumber: '8001011234' }).success).toBe(false)
     // A creation without them is the previous one, under the same version.
     expect(Object.keys(create.parse({ party }))).toEqual(['party'])
-    expect(CONTRACT_VERSION).toBe('2026-10-17')
+    expect(CONTRACT_VERSION).toBe('2026-11-30')
   })
 
   it('takes the signer\'s Nordea Corporate Netbank logon id (2026-10-17): trimmed, 1 to 64 letters, digits, - or _, or null', () => {

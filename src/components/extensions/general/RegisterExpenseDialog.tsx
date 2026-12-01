@@ -124,7 +124,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     // is typed, never assumed to be 0.
     setVatInput(vat != null && vat > 0 ? formatAmountInput(vat) : vat === 0 ? '0' : '')
     // Prefilled only from VAT the receipt shows; otherwise the user answers.
-    setVatCase(vatCaseFromReceipt({ currency, vatAmount: vat, sellerVatNumber: data?.supplier?.vatNumber }))
+    setVatCase(vatCaseFromReceipt({ currency, vatAmount: vat, sellerVatNumber: data?.supplier?.vatNumber, sellerAddress: data?.supplier?.address }))
     setExpenseAccount('')
     accountPicked.current = false
     setEmployeeId('')
@@ -341,7 +341,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <Label htmlFor="re-date">{t('expense_date')}</Label>
               <Input

@@ -50,6 +50,9 @@ import { clearSettledInvoiceSuggestions } from './clear-settled-invoice-suggesti
 import { anchorCustomerInvoiceDocument } from '@/lib/core/documents/customer-invoice-underlag'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import { documentCurrency, ledgerLineSideAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
+import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
+import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
 import { postingPort } from '@/lib/posting/port'
 import type { Invoice, Customer } from '@/types'
@@ -84,6 +87,7 @@ import {
   settlesOnAccount,
   voucherBooksSale,
   vouchersBookingSale,
+  writtenOffRemainder,
   type SaleCheckLine,
 } from './invoice-settlement-side'
 import {
@@ -340,6 +344,10 @@ interface VoucherPaymentRow {
  * `amount` is the stated share of the voucher that is this invoice's, in the
  * invoice's currency (see the module header); omitted, what the voucher has
  * left must fit inside the invoice's remainder.
+ *
+ * `options.saleReceivableSek`: the link books the invoice's sale first
+ * (sale-first.ts), so no verifikat carries it yet when this runs; the SEK the
+ * sale will put on 1510 (the plan's receivableSek) is what the link clears.
  */
 export async function validateVoucherForInvoiceLink(
   supabase: SupabaseClient,
@@ -347,6 +355,7 @@ export async function validateVoucherForInvoiceLink(
   invoice: Invoice & { customer?: Customer },
   journalEntryId: string,
   amount?: number | null,
+  options: { saleReceivableSek?: number } = {},
 ): Promise<ValidateResult> {
   // A stated share is a positive amount to the öre, judged first as in the RPC.
   const statedAmount = amount == null ? null : roundOre(amount)
@@ -560,7 +569,45 @@ export async function validateVoucherForInvoiceLink(
   // From here on arCreditTotal is what the voucher has LEFT.
   arCreditTotal = roundOre(arCreditTotal - used)
 
-  if (statedAmount === null) {
+  // A SEK invoice whose own verifikat booked the öresavrundning (1510 at the
+  // rounded "Att betala", the öre on 3740) is settled in full by a voucher
+  // that has exactly what 151x carries for it left, as the RPC reads it
+  // (20261126170500): with no share, or a share of the whole remainder or of
+  // what 151x carries. A voucher with more or less left is judged on the
+  // remainder, as before. A sale booked first carries what its plan puts on
+  // 1510, which the RPC reads off the sale once it is booked.
+  const remaining = roundOre(remainingAmount)
+  const receivable = settlement.side === 'ar_credit' && !sekFallback && isKronorCurrency(invoice.currency)
+    ? options.saleReceivableSek !== undefined
+      ? bookedOreRounding(remaining, options.saleReceivableSek) !== 0 ? options.saleReceivableSek : null
+      : await bookedOreReceivable(supabase, companyId, invoice)
+    : null
+  const clearsCarried = receivable !== null
+    && Math.abs(arCreditTotal - receivable) <= AMOUNT_TOLERANCE
+    && (statedAmount === null
+      || Math.abs(statedAmount - remaining) <= AMOUNT_TOLERANCE
+      || Math.abs(statedAmount - receivable) <= AMOUNT_TOLERANCE)
+
+  // A SEK invoice read on the 19xx side whose verifikat received a few öre
+  // less than the remainder and wrote the gap off itself (3740, a write-off
+  // account) settles in full, as the RPC reads it (20261130035000,
+  // writtenOffRemainder): no other invoice on the verifikat, and no share, or
+  // a share of the whole remainder or of the money the verifikat holds. A gap
+  // of one krona or more links as before.
+  const clearsWrittenOff = !clearsCarried
+    && settlement.side === 'bank_debit'
+    && isKronorCurrency(invoice.currency)
+    && otherRows.length === 0
+    && (statedAmount === null
+      || Math.abs(statedAmount - remaining) <= AMOUNT_TOLERANCE
+      || Math.abs(statedAmount - arCreditTotal) <= AMOUNT_TOLERANCE)
+    && writtenOffRemainder(lines as SaleCheckLine[], remaining, arCreditTotal) > 0
+  const settlesInFull = clearsCarried || clearsWrittenOff
+
+  if (settlesInFull) {
+    // The voucher's rest is what 151x carries, or the money of a verifikat
+    // that wrote the rest off itself: the invoice settles in full.
+  } else if (statedAmount === null) {
     // No stated share: nothing is split on a guess. What the voucher has left
     // must fit inside the invoice's remainder.
     if (arCreditTotal > remainingAmount + AMOUNT_TOLERANCE) {
@@ -602,7 +649,11 @@ export async function validateVoucherForInvoiceLink(
     return { ok: false, code: 'LINK_VOUCHER_ALREADY_LINKED' }
   }
 
-  const paymentAmount = Math.min(statedAmount ?? arCreditTotal, arCreditTotal, roundOre(remainingAmount))
+  // A settlement in full on what 151x carries, or on a remainder the voucher
+  // wrote off itself, pays the whole remainder and takes all the voucher has
+  // left.
+  const paymentAmount = settlesInFull ? remaining : Math.min(statedAmount ?? arCreditTotal, arCreditTotal, remaining)
+  const cleared = settlesInFull ? arCreditTotal : paymentAmount
   const remainingAfter = Math.max(0, roundOre(remainingAmount - paymentAmount))
   const isFullyPaid = remainingAfter <= AMOUNT_TOLERANCE
 
@@ -614,7 +665,30 @@ export async function validateVoucherForInvoiceLink(
     remainingAfter,
     isFullyPaid,
     paymentAmount,
-    voucherRemainingAfter: roundOre(arCreditTotal - paymentAmount),
+    voucherRemainingAfter: roundOre(arCreditTotal - cleared),
+  }
+}
+
+/**
+ * What 151x carries for a SEK invoice whose issue verifikat booked the
+ * öresavrundning (carriedSekOf answers it only then), else null. A failed
+ * read answers null: the link is judged on the remainder, as before, and the
+ * RPC reads the ledger itself at commit.
+ */
+async function bookedOreReceivable(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Invoice,
+): Promise<number | null> {
+  try {
+    return await carriedSekOf(supabase, companyId, 'customer', invoice)
+  } catch (error) {
+    log.warn('carried SEK read failed; the link is judged on the remainder', {
+      companyId,
+      invoiceId: invoice.id,
+      message: error instanceof Error ? error.message : String(error),
+    })
+    return null
   }
 }
 
@@ -797,7 +871,7 @@ export async function linkInvoiceToVoucher(
   // kontantmetoden nothing else ever anchors it (there is no registration
   // verifikat), so without this the user re-uploads a file Accounted already
   // holds. Idempotent and never throws: the link has already committed.
-  await anchorCustomerInvoiceDocument(supabase, companyId, params.invoiceId)
+  await anchorCustomerInvoiceDocument(supabase, companyId, params.invoiceId, userId)
 
   // A befarad kundförlust reserve the payment made unnecessary comes back
   // (Dr 1519 / Cr 6352), as on every other payment path. Never throws.
@@ -885,7 +959,9 @@ async function bookSaleBeforeVoucherLink(
   if (!row) return { ok: true, journalEntryId: null }
 
   const invoice = row as unknown as Invoice & { customer?: Customer }
-  const validation = await validateVoucherForInvoiceLink(supabase, companyId, invoice, params.journalEntryId, params.amount)
+  const validation = await validateVoucherForInvoiceLink(supabase, companyId, invoice, params.journalEntryId, params.amount, {
+    saleReceivableSek: plan.receivableSek,
+  })
   if (!validation.ok) return { ok: false, code: validation.code, details: validation.details }
 
   const booked = await bookSaleBeforeSettlement(opCtx, plan)

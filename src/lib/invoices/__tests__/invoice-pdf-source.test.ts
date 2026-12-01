@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  deliveryHistoryEmptyState,
   findArchivedInvoiceDelivery,
   invoiceArchivedPdfUrl,
   invoiceDocumentCaveat,
   invoicePaymentConfirmationUrl,
   invoiceRerenderUrl,
+  latestSentDeliveryDocumentId,
   paymentConfirmationPdfSource,
   resolveInvoicePdfSource,
   type InvoicePdfDelivery,
@@ -343,5 +345,79 @@ describe('findArchivedInvoiceDelivery', () => {
     })
 
     expect(source).toMatchObject({ kind: 'archived', deliveryId: findArchivedInvoiceDelivery(deliveries)?.id })
+  })
+})
+
+describe('latestSentDeliveryDocumentId', () => {
+  it('takes the latest sent_at, not the first row listed', () => {
+    expect(
+      latestSentDeliveryDocumentId([
+        // Created last but sent earlier: list order is created_at, not sent_at.
+        emailDelivery({ id: 'created-last', document_attachment_id: 'earlier-send', sent_at: '2026-11-20T08:00:00.000Z' }),
+        emailDelivery({ id: 'created-first', document_attachment_id: 'later-send', sent_at: '2026-11-25T16:33:41.000Z' }),
+      ]),
+    ).toBe('later-send')
+  })
+
+  it('keeps the emailed copy past a later manual mark, unlike the download', () => {
+    const deliveries = [
+      emailDelivery({ id: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-11-26T09:00:00.000Z' }),
+      emailDelivery({ id: 'emailed' }),
+    ]
+
+    expect(latestSentDeliveryDocumentId(deliveries)).toBe(DOCUMENT_ID)
+    expect(findArchivedInvoiceDelivery(deliveries)).toBeNull()
+  })
+
+  it('is null when no delivery completed as sent with a file', () => {
+    expect(latestSentDeliveryDocumentId([])).toBeNull()
+    expect(
+      latestSentDeliveryDocumentId([
+        emailDelivery({ status: 'failed', document_attachment_id: null, sent_at: null }),
+        emailDelivery({ status: 'pending', sent_at: null }),
+        emailDelivery({ status: 'marked_sent', document_attachment_id: null }),
+      ]),
+    ).toBeNull()
+  })
+})
+
+describe('deliveryHistoryEmptyState', () => {
+  it('says a credit note issued after the history began was never emailed', () => {
+    // A kreditfaktura issued through a door that sends nothing (the MCP and
+    // v1 credit doors): status sent, no delivery row, created in November.
+    expect(
+      deliveryHistoryEmptyState({ status: 'sent', created_at: '2026-11-29T14:56:47.733Z', isCreditNote: true }),
+    ).toBe('credit_note_not_emailed')
+  })
+
+  it('says an invoice issued after the history began was never emailed', () => {
+    expect(
+      deliveryHistoryEmptyState({ status: 'paid', created_at: '2026-09-01T08:00:00.000Z', isCreditNote: false }),
+    ).toBe('not_emailed')
+  })
+
+  it('keeps the hedged text for a document created before the history began', () => {
+    expect(
+      deliveryHistoryEmptyState({ status: 'sent', created_at: '2026-07-20T10:00:00.000Z', isCreditNote: false }),
+    ).toBe('predates_history')
+    // The rollout days count as before: a send then may have left no row.
+    expect(
+      deliveryHistoryEmptyState({ status: 'credited', created_at: '2026-07-23T21:59:59.000Z', isCreditNote: false }),
+    ).toBe('predates_history')
+    expect(
+      deliveryHistoryEmptyState({ status: 'sent', created_at: '2026-07-23T22:00:00.000Z', isCreditNote: false }),
+    ).toBe('not_emailed')
+  })
+
+  it('keeps the hedged text when the creation time cannot be read', () => {
+    expect(deliveryHistoryEmptyState({ status: 'sent', created_at: '', isCreditNote: true })).toBe('predates_history')
+  })
+
+  it('shows nothing for a document that was never issued', () => {
+    for (const status of ['draft', 'cancelled']) {
+      expect(
+        deliveryHistoryEmptyState({ status, created_at: '2026-11-29T14:56:47.733Z', isCreditNote: false }),
+      ).toBeNull()
+    }
   })
 })

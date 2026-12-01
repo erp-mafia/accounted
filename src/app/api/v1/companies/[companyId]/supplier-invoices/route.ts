@@ -24,8 +24,10 @@
  * series and is preserved verbatim.
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
-import { created, paginated } from '@/lib/api/v1/response'
+import type { Logger } from '@/lib/logger'
+import { created, filedVatResponseWarning, paginated, type ResponseWarning } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import {
   decodeDefaultCursor,
@@ -39,6 +41,10 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/l
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoice } from '@/lib/supplier-invoices/create'
+import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
+import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
+import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
@@ -66,6 +72,9 @@ const OpenPayment = z.object({
       id: z.string().uuid(),
       status: z.enum(PAYMENT_ORDER_STATUSES),
       created_at: z.string(),
+      // The day the bank is asked to pay, YYYY-MM-DD. Set when the order was
+      // made: a later change of due_date does not move it.
+      requested_execution_date: z.string(),
       // What the bank last answered (RCVD: at the bank, not signed).
       provider_status: z.string().nullable(),
       // The code of a failure that holds the order (an unknown outcome).
@@ -394,7 +403,9 @@ registerEndpoint({
     'invoice_date must fall within an open fiscal period: a date covered by a locked period or the company-wide bookkeeping lock returns 400 PERIOD_LOCKED.',
     'Under faktureringsmetoden the registration JE is posted atomically with the SI row. JE failure aborts the whole call and no SI row is left behind (strict-mode).',
     'supplier_id must reference an existing, non-archived supplier in the same company: 404 SUPPLIER_NOT_FOUND otherwise.',
-    'Duplicate (supplier_id, supplier_invoice_number) returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER. Use the credit flow on the original instead of re-registering with a tweaked number.',
+    'A payment_reference (OCR) already on one other live invoice of the supplier, or on one with the same invoice_date and amount, is registered anyway, never a 409: meta.warnings carries SUPPLIER_INVOICE_REFERENCE_REUSED, on the dry run too, with supplier_invoice_id and details.payment_reference_reused naming that invoice (number or arrival_number, invoice_date, total, voucher, and payment.state: paid, in_payment, partially_paid or unpaid). It may be the same invoice registered twice: check before it is paid. On two or more invoices with other dates or amounts nothing is said: that is how a supplier invoicing through a fakturaservice looks.',
+    'A verifikat dated in a momsperiod whose declaration is already filed is posted anyway (filing locks nothing). Its date is the invoice_date, or for EU goods the 15th of the month after delivery_date when that is earlier, so an invoice dated after a filed period can still post into it. When the verifikat moves a ruta of that period, meta.warnings carries VAT_PERIOD_ALREADY_FILED with details.filed_periods, on the dry run too. The filed declaration may need a correction.',
+    'Duplicate (supplier_id, supplier_invoice_number) returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER. details.existing names the invoice that holds the number: id, status, paid_at (null until it is paid in full), remaining_amount and voucher (the verifikat it is booked on, e.g. label "A71"; null while it is not booked), so you can tell whether it is paid already. Use the credit flow on the original instead of re-registering with a tweaked number.',
     'Foreign currency: omit exchange_rate and the server fetches Riksbanken\'s rate for invoice_date (ML 8 kap 21-23 §). If no rate can be resolved the create is refused with 400 SI_FX_RATE_MISSING rather than stored unconverted: pass exchange_rate explicitly to proceed. A SEK invoice needs no rate and gets total_sek = total.',
     'exchange_rate is SEK per 1 unit of the invoice currency and must satisfy 0 < rate < 100000, the same bounds the supplier_invoices CHECK enforces. Out-of-range values return 400 VALIDATION_ERROR; passing an invoice total where a rate belongs is the usual cause.',
     'Project/cost-center tagging: pass default_dimensions ({"6":"P001"} = project, {"1":"KS01"} = kostnadsställe) for the whole invoice and/or items[].dimensions per line (per-line wins per key). Omitted default_dimensions takes the default_dimensions of the supplier; {} registers the invoice untagged. The registration JE lines are tagged accordingly. When the company has the dimension registry enabled, unknown or archived codes are rejected with 400 DIMENSION_VALIDATION_FAILED: list valid codes via GET /dimensions.',
@@ -443,6 +454,78 @@ registerEndpoint({
   request: { body: CreateSupplierInvoiceSchema },
   response: { success: dataEnvelope(SupplierInvoiceCreated) },
 })
+
+/** The verifikat a registration posted: its own, and the utlägg verifikat when a person paid. */
+async function postedVerifikat(
+  supabase: SupabaseClient,
+  companyId: string,
+  ids: Array<string | null>,
+): Promise<VoucherBlockWarningInput[]> {
+  const posted = ids.filter((id): id is string => !!id)
+  if (posted.length === 0) return []
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+    .in('id', posted)
+    .eq('company_id', companyId)
+  if (error) return []
+  return ((data ?? []) as Array<{ entry_date: string; lines: Array<{ account_number: string; debit_amount: unknown; credit_amount: unknown }> | null }>).map(
+    (entry) => ({
+      entry_date: entry.entry_date,
+      lines: (entry.lines ?? []).map((line) => ({
+        account_number: line.account_number,
+        debit_amount: Number(line.debit_amount) || 0,
+        credit_amount: Number(line.credit_amount) || 0,
+      })),
+    }),
+  )
+}
+
+/**
+ * Advice about a registration that goes through, the same on the dry run
+ * and on the created answer, and never a refusal: a key has nobody to ask.
+ *
+ *   - SUPPLIER_INVOICE_REFERENCE_REUSED (crm#2253): the payment reference is
+ *     on another invoice of the supplier in a way the editor asks a person
+ *     about (lib/supplier-invoices/reference-reuse-notice.ts); details name
+ *     that invoice and whether it is paid.
+ *   - VAT_PERIOD_ALREADY_FILED: the verifikat changes the underlag for a
+ *     momsdeklaration already filed, as the editor's hint beside the date
+ *     says (lib/vat/voucher-filed-period-warning.ts).
+ *
+ * A check that cannot be made says nothing, logged.
+ */
+async function registrationAdvice(
+  supabase: SupabaseClient,
+  companyId: string,
+  log: Logger,
+  reference: Parameters<typeof referenceReuseNotice>[2],
+  verifikat: VoucherBlockWarningInput[],
+): Promise<ResponseWarning[]> {
+  const [reuse, filed] = await Promise.all([
+    referenceReuseNotice(supabase, companyId, reference, log),
+    Promise.all(verifikat.map((entry) => filedPeriodVoucherWarning(supabase, companyId, entry, 'booking'))).catch(
+      (err: unknown): Array<VoucherWarning | null> => {
+        log.warn('filed VAT period check failed on a v1 registration (continuing)', err as Error)
+        return []
+      },
+    ),
+  ])
+  return [
+    ...(reuse
+      ? [
+          {
+            code: 'SUPPLIER_INVOICE_REFERENCE_REUSED',
+            message_sv: reuse.message_sv,
+            message_en: reuse.message_en,
+            supplier_invoice_id: reuse.reused.invoice.id,
+            details: { payment_reference_reused: reuse.reused },
+          },
+        ]
+      : []),
+    ...filed.filter((warning): warning is VoucherWarning => warning !== null).map(filedVatResponseWarning),
+  ]
+}
 
 // Swedish VAT rates per ML 2 kap 1 § + Skatteverket's 2026 satser. Allow
 // 0 (export / undantag / reverse charge), 6 (livsmedel / kultur), 12 (food
@@ -502,17 +585,57 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         details: result.details,
       })
     }
+    const advice = (
+      invoice: { id?: string; supplier_invoice_number: string | null; invoice_date: string; total: number; currency: string },
+      verifikat: VoucherBlockWarningInput[],
+    ) =>
+      registrationAdvice(
+        ctx.supabase,
+        ctx.companyId!,
+        ctx.log,
+        {
+          supplierId: body.supplier_id,
+          number: invoice.supplier_invoice_number,
+          reference: body.payment_reference ?? null,
+          invoiceDate: invoice.invoice_date,
+          total: invoice.total,
+          currency: invoice.currency,
+          ore_rounding: body.ore_rounding ?? null,
+          paidPrivately: body.paid_with_private_funds === true,
+          ...(invoice.id ? { excludeInvoiceId: invoice.id } : {}),
+        },
+        verifikat,
+      )
+
     if (result.dryRun) {
-      return dryRunPreview(result.preview, { requestId: ctx.requestId, log: ctx.log })
+      const warnings = await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [])
+      return dryRunPreview(result.preview, { requestId: ctx.requestId, log: ctx.log, ...(warnings.length > 0 ? { warnings } : {}) })
     }
 
-    // Refetch with the response projection and the items.
-    const { data: complete } = await ctx.supabase
-      .from('supplier_invoices')
-      .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SI_ITEMS_RESPONSE_COLUMNS})`)
-      .eq('company_id', ctx.companyId!)
-      .eq('id', result.invoice.id)
-      .maybeSingle()
+    // Refetch with the response projection and the items, beside the verifikat the advice reads.
+    const [{ data: complete }, posted] = await Promise.all([
+      ctx.supabase
+        .from('supplier_invoices')
+        .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SI_ITEMS_RESPONSE_COLUMNS})`)
+        .eq('company_id', ctx.companyId!)
+        .eq('id', result.invoice.id)
+        .maybeSingle(),
+      postedVerifikat(ctx.supabase, ctx.companyId!, [result.registrationJournalEntryId, result.paymentJournalEntryId]),
+    ])
+
+    const warnings = [
+      ...result.warnings,
+      ...(await advice(
+        {
+          id: result.invoice.id,
+          supplier_invoice_number: result.invoice.supplier_invoice_number ?? null,
+          invoice_date: result.invoice.invoice_date,
+          total: Number(result.invoice.total),
+          currency: result.invoice.currency ?? 'SEK',
+        },
+        posted,
+      )),
+    ]
 
     return created(
       complete ?? {
@@ -522,7 +645,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       },
       {
         requestId: ctx.requestId,
-        ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
       },
     )
   },

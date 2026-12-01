@@ -75,6 +75,16 @@ export const NOTICE_CATEGORIES = [
    */
   'pos_connection_action',
   /**
+   * A Kivra mailbox someone started to connect and never finished: Kivra has
+   * not confirmed the activation, so nothing from Kivra reaches the Inkorg.
+   * Pending:  digital_mailbox_connections for Kivra with receive_state =
+   *           'pending', started (receive_connected_at) at least
+   *           KIVRA_PENDING_NOTICE_AFTER_MS ago (lib/inkorg/kivra-activation-watch.ts).
+   * Done:     Kivra confirms (the webhook, the cron's lookup or the row's
+   *           own check turn it 'active'), or the connection is removed.
+   */
+  'kivra_activation_waiting',
+  /**
    * A connected cloud backup is failing (dead token or errored auto-sync).
    * Pending:  a cloud-backup provider connection exists in extension_data
    *           with status = 'needs_reauth', or its schedule's
@@ -133,6 +143,8 @@ export const NOTICE_PRIORITY: readonly NoticeCategory[] = [
   'skv_disconnected',
   // Sales that stop arriving are bookkeeping that goes missing; a backup is a copy.
   'pos_connection_action',
+  // Invoices that never arrive, like stopped sales; above a failing backup copy.
+  'kivra_activation_waiting',
   'backup_failing',
   'bank_connection_expiring',
   'skv_unexplained',

@@ -79,7 +79,7 @@ Verifierat mot BAS 2025 officiell kontoplan (bas.se/kontoplaner). Avvikelser fr�
 | **5410** | Förbrukningsinventarier | Datorer under halvt PBB, periferi |
 | **6230** | Datakommunikation | Fiber, internet |
 | **6540** | IT-tjänster | Löpande SaaS-verktyg, hosting under brytpunkt för aktivering |
-| **6570** | Bankkostnader | Stripe-, Adyen-, Paddle-avgifter. Ej moms (finansiell tjänst, ML 10 kap 3 §) |
+| **6570** | Bankkostnader | Stripes kortavgift, Adyen-, Paddle-avgifter. Ej moms (finansiell tjänst, ML 10 kap 33 §). Stripes Billing, Radar och Tax är momspliktiga med omvänd moms: 4535, 2614/2645 |
 | **7630/7631/7632** | Personalrepresentation (avdragsgill/ej avdragsgill) | Teamoffsites, kickoff |
 | **7699** | Övriga personalkostnader | Personaloptionskostnad K3 26.5a vid kontantreglerade. BAS 2025 har inget standardkonto för aktierelaterade ersättningar; använd 7690-gruppen + tilläggsupplysning |
 
@@ -153,7 +153,7 @@ Skatteverket: https://www4.skatteverket.se/rattsligvagledning/edition/2025.1/409
 | GitHub Inc | USA | 4531 | 2614 | 2645 |
 | Vercel Inc | USA | 4531 | 2614 | 2645 |
 
-VIES-validering av EU-leverantörers VAT-nummer ska göras periodiskt och dokumenteras (screenshot/timestamp). Stripe, Adyen, Paddle: betalningstjänst undantagen från moms (ML 10 kap 3 §, finansiell tjänst). Avgift bokas brutto på 6570 utan momsberäkning.
+VIES-validering av EU-leverantörers VAT-nummer ska göras periodiskt och dokumenteras (screenshot/timestamp). Stripes kortavgift, Adyen, Paddle: betalningstjänst undantagen från moms (ML 10 kap 33 §, finansiell tjänst). Avgift bokas brutto på 6570 utan momsberäkning. Stripes Billing, Radar och Tax är momspliktiga med omvänd moms: 4535, 2614/2645.
 
 **Periodisering API-kostnader.** Matcha mot intäkt månadsvis. Vid betydande månads-end-cutoff: upplupna kostnader 2990 baserat på dashboard-rapporter (AWS Cost Explorer, OpenAI Usage). Verifikatet ska referera till underliggande rapport, faktura kommer 3-10 dagar in i nästa månad.
 
@@ -248,7 +248,7 @@ Skatteverket: https://www4.skatteverket.se/rattsligvagledning/edition/2025.1/324
 **FoU-avdrag på arbetsgivaravgifter.** **Lag (2023:747)** om särskilt avdrag vid beräkning av arbetsgivaravgifter och allmän löneavgift för personer som arbetar med FoU, ikraft 2024-01-01 (prop. 2023/24:14). Ersatte tidigare regler i socialavgiftslagen 2 kap 29-31 §§.
 
 - Avdrag = 20% av avgiftsunderlaget för FoU-personal
-- **Sammanlagt tak per koncern och kalendermånad: 3 MSEK** (1,5 MSEK från arbetsgivaravgifterna plus resterande från allmän löneavgift), 8 § lag 2023:747
+- **Sammanlagt tak per koncern och kalendermånad: 3 MSEK** för arbetsgivaravgifterna och den allmänna löneavgiften tillsammans; avdraget görs i första hand från arbetsgivaravgifterna, 8 § lag 2023:747
 - Arbetstidskrav: minst 50% av faktisk arbetstid OCH minst 15 timmar/månad med FoU (7 § lag 2023:747; sänkt från 75% till 50% prop. 2020/21:110 ikraft 2021-07-01)
 - Får ej innebära att avgifterna understiger ålderspensionsavgiften 10,21%
 

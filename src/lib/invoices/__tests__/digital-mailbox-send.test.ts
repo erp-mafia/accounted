@@ -10,7 +10,10 @@ const renderInvoicePdfBuffer = vi.hoisted(() => vi.fn())
 const isSandboxCompany = vi.hoisted(() => vi.fn())
 const usageGateRefusal = vi.hoisted(() => vi.fn())
 
-vi.mock('@/lib/digital-mailboxes/connections', () => ({ getConnection }))
+vi.mock('@/lib/digital-mailboxes/connections', async (orig) => ({
+  ...(await orig<typeof import('@/lib/digital-mailboxes/connections')>()),
+  getConnection,
+}))
 vi.mock('@/lib/digital-mailboxes/providers', () => ({ getDigitalMailboxProviders: () => providers.value }))
 vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({ issueAndBookInvoice }))
 vi.mock('@/lib/invoices/render-invoice-pdf', () => ({ renderInvoicePdfBuffer }))
@@ -18,6 +21,7 @@ vi.mock('@/lib/sandbox/guard', () => ({ isSandboxCompany }))
 vi.mock('@/lib/usage/gate', () => ({ usageGateRefusal }))
 
 import {
+  checkInvoiceMailboxSend,
   invoiceMailboxBlock,
   invoiceMailboxPayment,
   invoiceMailboxRecipient,
@@ -173,7 +177,11 @@ describe('sendInvoiceToDigitalMailbox', () => {
 
   it('refuses without an active sender, and in the demo company', async () => {
     getConnection.mockResolvedValue(null)
-    await expect(sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')).resolves.toMatchObject({ code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' })
+    await expect(sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')).resolves.toMatchObject({
+      code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE',
+      details: { state: 'off' },
+      messageSv: expect.stringMatching(/^Utskick via Kivra är inte påslaget/),
+    })
     isSandboxCompany.mockResolvedValue(true)
     await expect(sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')).resolves.toMatchObject({ code: 'DIGITAL_MAILBOX_SANDBOX' })
     providers.value = {}
@@ -201,6 +209,59 @@ describe('sendInvoiceToDigitalMailbox', () => {
     const outcome = await sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')
     expect(outcome).toMatchObject({ ok: false, code: 'DIGITAL_MAILBOX_SEND_FAILED', details: { issued: true, journal_entry_id: 'je-1' } })
     expect(dispatches[0]).toMatchObject({ status: 'failed', error_code: 'DIGITAL_MAILBOX_SEND_FAILED' })
+  })
+
+  it('checks what the send checks, the mailbox match included, and issues, sends and logs nothing', async () => {
+    sender.isReachable.mockResolvedValue(true)
+    await expect(checkInvoiceMailboxSend(ctx(), 'inv-1', 'kivra')).resolves.toEqual({
+      ok: true,
+      data: { provider: 'kivra', recipient_kind: 'company', will_issue: true },
+    })
+    expect(sender.isReachable).toHaveBeenCalledWith('tk1', { kind: 'company', orgNumber: '4420059208' })
+    expect(usageGateRefusal).toHaveBeenCalledWith(service, 'company-1', 'kivra_send')
+    expect(issueAndBookInvoice).not.toHaveBeenCalled()
+    expect(renderInvoicePdfBuffer).not.toHaveBeenCalled()
+    expect(sender.sendInvoice).not.toHaveBeenCalled()
+    expect(dispatches).toEqual([])
+
+    invoiceRow = { ...invoiceRow, status: 'sent', invoice_number: '1042' }
+    await expect(checkInvoiceMailboxSend(ctx(), 'inv-1', 'kivra')).resolves.toMatchObject({ ok: true, data: { will_issue: false } })
+  })
+
+  it('refuses in the check with the send\'s codes', async () => {
+    sender.isReachable.mockResolvedValue(false)
+    await expect(checkInvoiceMailboxSend(ctx(), 'inv-1', 'kivra')).resolves.toEqual({
+      ok: false,
+      code: 'DIGITAL_MAILBOX_RECIPIENT_NOT_REACHABLE',
+      details: { recipient_kind: 'company' },
+    })
+    sender.isReachable.mockRejectedValue(new Error('timeout'))
+    await expect(checkInvoiceMailboxSend(ctx(), 'inv-1', 'kivra')).resolves.toMatchObject({ code: 'DIGITAL_MAILBOX_PROVIDER_FAILED' })
+    getConnection.mockResolvedValue({ send_state: 'off', tenant_ref: null, provider_meta: {} })
+    await expect(checkInvoiceMailboxSend(ctx(), 'inv-1', 'kivra')).resolves.toMatchObject({ code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' })
+    expect(dispatches).toEqual([])
+  })
+
+  it.each([
+    ['pending', /^Utskick via Kivra är påslaget men väntar på att Kivra godkänner det/, /Nothing to do but wait/],
+    ['rejected', /^Kivra nekade att Accounted skickar för företaget/, /^details\.state rejected:/],
+  ] as const)('names a sender access request that is %s, with its own message and next step, before anything else', async (status, sv, next) => {
+    getConnection.mockResolvedValue({
+      send_state: 'off',
+      tenant_ref: null,
+      provider_meta: { sender_request: { ref: 'req-1', status, requested_at: '2026-11-20T10:00:00Z', requested_by: 'user-1' } },
+    })
+    const refusal = await sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra')
+    expect(refusal).toMatchObject({
+      ok: false,
+      code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE',
+      details: { state: status },
+      messageSv: expect.stringMatching(sv),
+      remediation: { description: expect.stringMatching(next) },
+    })
+    expect(usageGateRefusal).not.toHaveBeenCalled()
+    expect(issueAndBookInvoice).not.toHaveBeenCalled()
+    expect(dispatches).toEqual([])
   })
 
   it('passes the issue path\'s refusal through untouched', async () => {

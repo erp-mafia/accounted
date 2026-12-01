@@ -24,6 +24,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
@@ -35,10 +36,14 @@ import { postingPort } from '@/lib/posting/port'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { DATE_FIXED_SOURCE_TYPES } from '@/lib/core/bookkeeping/date-fixed-source-types'
+import { LINE_RATTELSE_EXCLUDED_SOURCES } from '@/lib/core/bookkeeping/correction-paths'
+import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
+import { assertNoOwnCorrectionFlow, salaryRunOwnFlowRefusal } from '@/lib/core/bookkeeping/own-correction-flow'
 import {
   AccountsNotInChartError,
   CannotCorrectNonPostedError,
@@ -46,6 +51,7 @@ import {
   JournalEntryNotFoundError,
   MeaninglessCorrectionError,
   NoOpenPeriodForDateError,
+  SalaryRunCorrectionOwnFlowError,
   TargetPeriodClosedError,
   TargetPeriodLockedError,
   isBookkeepingError,
@@ -57,11 +63,6 @@ import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
-
-/** Entry types whose lines keep their dedicated flows (same list as the RPC). */
-const LINE_RATTELSE_EXCLUDED_SOURCES = ['storno', 'year_end', 'vat_settlement'] as const
-/** Entry types whose date carries structural meaning (same list as the RPC). */
-const DATE_FIXED_SOURCES = ['opening_balance', 'year_end', 'vat_settlement'] as const
 
 const STORNO_HINT = 'använd rättelseverifikat (storno).'
 
@@ -77,15 +78,18 @@ function voucherLabel(entry: { voucher_series?: string | null; voucher_number?: 
  * The RPCs report every rule violation as a plain RAISE EXCEPTION (P0001)
  * with a Swedish sentence, and the tenant guard as 42501. Map them to the
  * registry: the sentence rides along as messageSv so every door shows the
- * rule the database named.
+ * rule the database named. The one P0001 with a HINT of ours, a booked salary
+ * run's verifikat, answers as the error correctEntry throws for it.
  */
 function rpcFailure(
   ctx: OperationContext,
   rpc: string,
   entryId: string,
-  error: { code?: string; message?: string },
+  error: { code?: string; message?: string; hint?: string | null; details?: string | null },
 ): Failure {
   if (error.code === 'P0001') {
+    const salaryRun = salaryRunOwnFlowRefusal(error)
+    if (salaryRun) return { ok: false, code: salaryRun.code, error: salaryRun }
     const messageSv = getErrorMessage(error)
     // The RPC's own not-found (wrong company or no such entry): a 404, not a
     // refused rule, so an API caller can tell a typo from a legal refusal.
@@ -119,6 +123,7 @@ interface PostedEntryRow {
   description: string
   entry_date: string
   source_type: string
+  source_id: string | null
   fiscal_period_id: string
   voucher_series: string | null
   voucher_number: number | null
@@ -138,7 +143,7 @@ async function loadPostedEntry(
 ): Promise<{ ok: true; entry: PostedEntryRow } | Failure> {
   const { data, error } = await ctx.supabase
     .from('journal_entries')
-    .select('id, status, description, entry_date, source_type, fiscal_period_id, voucher_series, voucher_number')
+    .select('id, status, description, entry_date, source_type, source_id, fiscal_period_id, voucher_series, voucher_number')
     .eq('id', entryId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -151,7 +156,34 @@ async function loadPostedEntry(
   if (entry.status !== 'posted') {
     return { ok: false, code: 'CANNOT_CORRECT_NON_POSTED', details: { current_status: entry.status } }
   }
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
   return { ok: true, entry }
+}
+
+/**
+ * A verifikat corrected by a storno in a later open period stays 'posted'
+ * in its own year (storno-target.ts), so its status alone lets an inline
+ * rättelse through once that year is unlocked or reopened: its lines would
+ * change under the storno that already reverses them. Refused here, on the
+ * preview and the commit alike, and by both RPCs with the same sentence
+ * (migration 20261124183000), so a direct RPC call is refused too. Fails
+ * closed when the read fails.
+ */
+async function stornoedRefusal(ctx: OperationContext, entryId: string): Promise<Failure | null> {
+  let storno: { id: string } | null
+  try {
+    storno = await standingStornoOf(ctx.supabase, ctx.companyId, entryId)
+  } catch (err) {
+    ctx.log.error('failed to read the stornos of a verifikat for rättelse', toError(err), { entryId })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+  }
+  return storno
+    ? refused(
+        'Verifikationen är redan rättad med storno i en senare period. Rätta det rättade verifikatet i stället.',
+        { rule: 'stornoed_in_later_period', storno_id: storno.id },
+      )
+    : null
 }
 
 /** Open, unlocked period and entry date after the company lock date (the RPCs' envelope). */
@@ -218,6 +250,8 @@ export async function correctJournalEntryMetadata(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<Record<string, unknown>>> {
   if (options.dryRun) return previewMetadataCorrection(ctx, entryId, input)
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
 
   // The log row records WHO beside the user: the commit actor of this
   // request (a person in the app, an API key, an OAuth client, ...).
@@ -230,6 +264,14 @@ export async function correctJournalEntryMetadata(
   })
   if (error) return rpcFailure(ctx, 'correct_entry_metadata', entryId, error)
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
+}
+
+/**
+ * Whether a metadata rättelse moved the verifikat's date: the RPC answers
+ * changed with the old and the new values, or changed: false.
+ */
+export function rattelseMovedDate(data: Record<string, unknown>): boolean {
+  return data.changed === true && data.new_entry_date !== data.old_entry_date
 }
 
 async function previewMetadataCorrection(
@@ -249,7 +291,7 @@ async function previewMetadataCorrection(
   if (entry.source_type === 'storno') {
     return refused('Stornoverifikat kan inte rättas: rätta eller återför originalverifikatet i stället.')
   }
-  if (dateMoves && (DATE_FIXED_SOURCES as readonly string[]).includes(entry.source_type)) {
+  if (dateMoves && DATE_FIXED_SOURCE_TYPES.includes(entry.source_type)) {
     return refused('Datumet på den här verifikationstypen kan inte ändras.', { source_type: entry.source_type })
   }
 
@@ -261,6 +303,13 @@ async function previewMetadataCorrection(
       `Nytt datum måste ligga inom samma bokföringsperiod (${period.period_start} till ${period.period_end}). Använd "Flytta till annat datum" för att byta period.`,
       { period_start: period.period_start, period_end: period.period_end, use: 'POST /journal-entries/{id}/redate' },
     )
+  }
+
+  // A booked salary run's verifikat keeps its date, as correct_entry_metadata
+  // refuses it (migration 20261128170000); its text alone is corrected.
+  if (dateMoves) {
+    const salaryRun = await salaryRunRefusal(ctx, entry)
+    if (salaryRun) return salaryRun
   }
 
   const changed = newDescription !== entry.description || dateMoves
@@ -297,6 +346,8 @@ export async function strikeJournalEntryLines(
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<Record<string, unknown>>> {
   if (options.dryRun) return previewLineRattelse(ctx, entryId, input)
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
 
   // The RPC knows no momsrutor: the importmoms rule (#94) runs here, on the
   // verifikat as the rättelse leaves it. An entry this read cannot see is the
@@ -333,6 +384,11 @@ export async function strikeJournalEntryLines(
       credit_amount: l.credit_amount,
       line_description: l.line_description ?? null,
       dimensions: l.dimensions ?? {},
+      // Only what the caller stated: the RPC reads a line that names no
+      // currency as kronor, and refuses one beside a struck foreign line.
+      ...(l.currency !== undefined ? { currency: l.currency } : {}),
+      ...(l.amount_in_currency !== undefined ? { amount_in_currency: l.amount_in_currency } : {}),
+      ...(l.exchange_rate !== undefined ? { exchange_rate: l.exchange_rate } : {}),
     })),
     p_user_id: ctx.userId,
   })
@@ -362,6 +418,8 @@ interface LineRow {
   credit_amount: number | string
   line_description: string | null
   currency: string | null
+  amount_in_currency: number | string | null
+  exchange_rate: number | string | null
   dimensions: Record<string, string> | null
   sort_order: number
 }
@@ -372,18 +430,42 @@ interface PreviewLine {
   credit_amount: number
   line_description: string | null
   dimensions: Record<string, string>
+  /** The code as the RPC stores it: upper case, SEK for a line in kronor. */
+  currency: string
+  /** Foreign lines only: the amount in the currency, to the öre, and the rate. */
+  amount_in_currency: number | null
+  exchange_rate: number | null
 }
 
-/** Canonical key of a line, the same fields the RPC compares for "changes nothing". */
+/** The RPC's refusal of a struck foreign-currency line beside an added line that names no currency. */
+const FOREIGN_STRIKE_NEEDS_CURRENCY =
+  'Rättelsen stryker en rad i utländsk valuta. Ange valuta på varje ny rad (valutakod med belopp i valutan och kurs, eller SEK för en rad i kronor), eller använd rättelseverifikat (storno).'
+
+/** The code a line names, as the RPC stores it: upper case, SEK when it names none. */
+function storedCurrencyCode(code: string | null | undefined): string {
+  const trimmed = code?.trim()
+  return trimmed ? trimmed.toUpperCase() : 'SEK'
+}
+
+/**
+ * Canonical key of a line, the same fields the RPC compares for "changes
+ * nothing": a kronor line is plain SEK, a foreign one its code, amount in the
+ * currency and rate.
+ */
 function lineKey(l: PreviewLine): string {
   const dims = Object.keys(l.dimensions)
     .sort()
     .map((k) => `${k}=${l.dimensions[k]}`)
     .join(',')
-  return [l.account_number, roundOre(l.debit_amount), roundOre(l.credit_amount), l.line_description ?? '', dims].join('|')
+  const currency = isKronorCurrency(l.currency)
+    ? 'SEK'
+    : [l.currency, l.amount_in_currency ?? '', l.exchange_rate ?? ''].join('|')
+  return [l.account_number, roundOre(l.debit_amount), roundOre(l.credit_amount), l.line_description ?? '', dims, currency].join('|')
 }
 
 function toPreviewLine(row: LineRow): PreviewLine & { id: string } {
+  const currency = storedCurrencyCode(row.currency)
+  const foreign = !isKronorCurrency(currency)
   return {
     id: row.id,
     account_number: row.account_number,
@@ -391,6 +473,9 @@ function toPreviewLine(row: LineRow): PreviewLine & { id: string } {
     credit_amount: roundOre(Number(row.credit_amount) || 0),
     line_description: row.line_description,
     dimensions: row.dimensions ?? {},
+    currency,
+    amount_in_currency: foreign && row.amount_in_currency != null ? roundOre(Number(row.amount_in_currency)) : null,
+    exchange_rate: foreign && row.exchange_rate != null ? Number(row.exchange_rate) : null,
   }
 }
 
@@ -408,7 +493,7 @@ async function previewLineRattelse(
   if (!loaded.ok) return loaded
   const { entry } = loaded
 
-  if ((LINE_RATTELSE_EXCLUDED_SOURCES as readonly string[]).includes(entry.source_type)) {
+  if (LINE_RATTELSE_EXCLUDED_SOURCES.includes(entry.source_type)) {
     return refused('Den här verifikationstypen kan inte rättas radvis: använd dess egen rättelsefunktion.', {
       source_type: entry.source_type,
     })
@@ -417,6 +502,9 @@ async function previewLineRattelse(
 
   const open = await loadOpenPeriod(ctx, entry, [entry.entry_date])
   if (!open.ok) return open
+
+  const salaryRun = await salaryRunRefusal(ctx, entry)
+  if (salaryRun) return salaryRun
 
   if (isOpeningBalance) {
     if (open.period.opening_balance_entry_id !== entry.id) {
@@ -437,7 +525,9 @@ async function previewLineRattelse(
 
   const { data: lineData, error: linesError } = await supabase
     .from('journal_entry_lines')
-    .select('id, account_number, debit_amount, credit_amount, line_description, currency, dimensions, sort_order')
+    .select(
+      'id, account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, exchange_rate, dimensions, sort_order',
+    )
     .eq('journal_entry_id', entry.id)
     .order('sort_order', { ascending: true })
   if (linesError) {
@@ -452,8 +542,13 @@ async function previewLineRattelse(
     return refused('En eller flera rader som ska strykas hör inte till verifikationen.')
   }
   const struckRows = strikeIds.map((id) => byId.get(id)!)
-  if (struckRows.some((l) => l.currency && l.currency !== 'SEK')) {
-    return refused(`Rader i utländsk valuta kan inte strykas: ${STORNO_HINT}`)
+  // A struck foreign-currency line is replaced only by lines that name their
+  // currency, so none drops to kronor because its caller left it out.
+  if (
+    struckRows.some((l) => !isKronorCurrency(l.currency?.trim())) &&
+    input.lines.some((l) => !l.currency?.trim())
+  ) {
+    return refused(FOREIGN_STRIKE_NEEDS_CURRENCY)
   }
   if (strikeIds.length > 0) {
     const { data: linkedDocs } = await supabase
@@ -467,7 +562,8 @@ async function previewLineRattelse(
     }
   }
 
-  // Replacement lines: the same shape rules the RPC applies, SEK only.
+  // Replacement lines: the same shape rules the RPC applies. The amounts are
+  // kronor; a foreign line carries its code, amount in the currency and rate.
   const added: PreviewLine[] = []
   for (const l of input.lines) {
     const debit = roundOre(l.debit_amount || 0)
@@ -478,12 +574,25 @@ async function previewLineRattelse(
     if (debit === 0 && credit === 0) {
       return refused(`En rad måste ha ett belopp (konto ${l.account_number}).`)
     }
+    const currency = storedCurrencyCode(l.currency)
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return refused(`Valutakoden "${l.currency}" är ogiltig: ange tre bokstäver, till exempel EUR (konto ${l.account_number}).`)
+    }
+    const foreign = !isKronorCurrency(currency)
+    const amountInCurrency = foreign && l.amount_in_currency != null ? roundOre(l.amount_in_currency) : null
+    const exchangeRate = foreign ? (l.exchange_rate ?? null) : null
+    if (foreign && (amountInCurrency === null || amountInCurrency <= 0 || exchangeRate === null || exchangeRate <= 0)) {
+      return refused(`En rad i ${currency} måste ha belopp i valutan och kurs, båda över noll (konto ${l.account_number}).`)
+    }
     added.push({
       account_number: l.account_number,
       debit_amount: debit,
       credit_amount: credit,
       line_description: l.line_description?.trim() ? l.line_description.trim() : null,
       dimensions: l.dimensions ?? {},
+      currency,
+      amount_in_currency: amountInCurrency,
+      exchange_rate: exchangeRate,
     })
   }
 
@@ -594,6 +703,28 @@ async function previewLineRattelse(
         : {}),
       will: `strike ${struck.length} line(s) and add ${added.length} line(s) inside the same verifikat, logging the struck originals with who and when (BFL 5 kap 5 §); no new verifikat, no voucher number`,
     },
+  }
+}
+
+/**
+ * A booked salary run's verifikat, while Korrigera lönekörning can correct
+ * the run: refused by the rule correctEntry runs (own-correction-flow.ts), as
+ * correct_entry_lines_inline refuses it at commit (migration 20261128150000)
+ * and correct_entry_metadata a date change of it (20261128170000).
+ * Its own period is open here, so the rättelse is not moved. Asked for
+ * salary_payment only: an opening balance is corrected inline (its own flow
+ * uses this RPC), and the excluded types never reach here. Fails closed when
+ * the run cannot be read.
+ */
+async function salaryRunRefusal(ctx: OperationContext, entry: PostedEntryRow): Promise<Failure | null> {
+  if (entry.source_type !== 'salary_payment') return null
+  try {
+    await assertNoOwnCorrectionFlow(ctx.supabase, ctx.companyId, entry, { moved: false })
+    return null
+  } catch (err) {
+    if (err instanceof SalaryRunCorrectionOwnFlowError) return { ok: false, code: err.code, error: err }
+    ctx.log.error('failed to read the salary run for rättelse preview', toError(err), { entryId: entry.id })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
   }
 }
 
@@ -713,6 +844,10 @@ async function previewRedate(
     lines: FullLineRow[] | null
   }
   if (original.status !== 'posted') return bookkeepingFailure(new CannotCorrectNonPostedError(original.status))
+  // Its storno in a later open period already took it out (storno-target.ts):
+  // the redate's own storno would be refused at commit.
+  const stornoed = await stornoedRefusal(ctx, entryId)
+  if (stornoed) return stornoed
   if (input.new_entry_date === original.entry_date) {
     return bookkeepingFailure(new MeaninglessCorrectionError('no_date_change'))
   }

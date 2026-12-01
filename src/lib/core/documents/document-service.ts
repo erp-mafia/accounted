@@ -76,7 +76,7 @@ export function sanitizeFileName(name: string): string {
  * finds its company-scoped copy, is storage-key.ts: read, sign and remove a
  * row's object through it, never through the stored pointer alone.
  */
-export { documentStoragePathCandidates, downloadDocumentObject, isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
+export { documentStoragePathCandidates, downloadDocumentObject } from '@/lib/core/documents/storage-key'
 export const DOCUMENTS_BUCKET = 'documents'
 const DOCUMENTS_PATH_ROOT = 'documents'
 export const SIGNED_DOCUMENT_UPLOAD_TTL_MS = 2 * 60 * 60 * 1000
@@ -140,7 +140,7 @@ export const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024 // 10 MB
 // The upload allowlist and the declared-type reading live in one pure module
 // that the browser drop zones import too (crm#268); re-exported here so
 // server callers keep importing them from the document service.
-export { ALLOWED_DOCUMENT_TYPES, OFFICE_DOCUMENT_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
+export { ALLOWED_DOCUMENT_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
 
 /**
  * Validate file size and MIME type before upload.
@@ -936,6 +936,14 @@ export async function uploadDocument(
      */
     idempotency_key?: string
     /**
+     * The document's type when the caller already knows it
+     * (document_attachments.doc_type): a copy of a typed document. The
+     * classifier never types a booked document unprompted, so a copy archived
+     * straight onto a verifikat without it stays untyped. Omit it to leave
+     * the type to the classifier.
+     */
+    doc_type?: string
+    /**
      * Content dedupe for intake channels: before storing, look for a
      * current-version document in the same company with the same SHA-256 and
      * return it (marked `deduplicated`) instead of archiving a copy. Opt-in,
@@ -1049,6 +1057,7 @@ export async function uploadDocument(
       // payload, so an unlinked one writes exactly what it wrote before.
       link_basis: metadata.journal_entry_id && metadata.linkBasis ? metadata.linkBasis.link_basis : undefined,
       link_evidence: metadata.journal_entry_id && metadata.linkBasis ? metadata.linkBasis.link_evidence : undefined,
+      doc_type: metadata.doc_type ?? undefined,
     })
     .select()
     .single()

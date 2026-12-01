@@ -64,12 +64,19 @@ function jeChain(data: JeRow | null) {
   c.maybeSingle = () => Promise.resolve({ data, error: null })
   return c
 }
-/** Chain for the anchor lookups, terminal on `.in()`. */
+/**
+ * Chain for the anchor lookups: the paged slices end on `.order().range()`,
+ * the physical-key read on `.in()`, and the chain answers when awaited.
+ */
 function anchorChain(data: unknown[]) {
   const c: Record<string, unknown> = {}
   c.select = () => c
   c.eq = () => c
-  c.in = () => Promise.resolve({ data, error: null })
+  c.in = () => c
+  c.order = () => c
+  c.range = () => c
+  c.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+    Promise.resolve({ data, error: null }).then(resolve, reject)
   return c
 }
 function makeSupabase(
@@ -452,7 +459,12 @@ function ledgerChain(result: { data: unknown; error: unknown }) {
   c.limit = () => Promise.resolve(result)
   c.maybeSingle = () => Promise.resolve(result)
   c.single = () => Promise.resolve(result)
-  c.in = () => Promise.resolve(result) // terminal for the link-exclusion lookups
+  // The link-exclusion lookups are paged slices ending on `.order().range()`;
+  // the by-id reads end on `.in()`, so the chain answers when awaited.
+  c.in = () => c
+  c.range = () => Promise.resolve(result)
+  c.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+    Promise.resolve(result).then(resolve, reject)
   return c
 }
 
@@ -462,12 +474,12 @@ function ledgerChain(result: { data: unknown; error: unknown }) {
  * `.order('id').range(from, to)`, so `.range()` is the terminal. One short
  * page ends the paging loop.
  */
-function entryLinesChain(rows: unknown[], singleRow: unknown = null) {
+function entryLinesChain(rows: unknown[], singleRow: unknown = null, error: unknown = null) {
   const c: Record<string, unknown> = {}
   for (const m of ['select', 'eq', 'neq', 'not', 'gt', 'gte', 'lte', 'in', 'contains', 'ilike', 'filter', 'order', 'limit']) {
     c[m] = () => c
   }
-  c.range = () => Promise.resolve({ data: rows, error: null })
+  c.range = () => Promise.resolve({ data: rows, error })
   c.maybeSingle = () => Promise.resolve({ data: singleRow, error: null })
   c.single = () => Promise.resolve({ data: singleRow, error: null })
   return c
@@ -515,6 +527,12 @@ function makeLedgerSupabase(opts: {
   }[]
   transactionRows?: TxRow[] // siblings for the orchestrator fall-through
   cashAccounts?: CashRow[] // readPhysicalKeys
+  /**
+   * The bank matcher's read on the row's account (bank_account_unlinked_lines,
+   * readSecondLegs): the verifikat it lists, with linked_elsewhere. Unset:
+   * it lists none. 'error': the read fails.
+   */
+  unlinkedOnAccount?: Array<{ journal_entry_id: string; linked_elsewhere: boolean }> | 'error'
 }) {
   // Fixtures stay embed-shaped for readability; the two-step fetch reads the
   // parent entries and the bare lines separately, so split them here. The
@@ -531,6 +549,12 @@ function makeLedgerSupabase(opts: {
   }))
 
   return {
+    rpc: (fn: string) => {
+      tablesTouched.push(`rpc:${fn}`)
+      return opts.unlinkedOnAccount === 'error'
+        ? entryLinesChain([], null, { message: 'statement timeout' })
+        : entryLinesChain(opts.unlinkedOnAccount ?? [])
+    },
     from: (table: string) => {
       tablesTouched.push(table)
       switch (table) {
@@ -748,7 +772,43 @@ describe('detectLedgerDuplicateVoucher', () => {
     expect(result).toBeNull()
   })
 
-  it('still excludes a voucher whose linking transaction sits on a different known cash account', async () => {
+  it("names a transfer on the second leg's row: its first leg's row sits on the other account", async () => {
+    // 5 000 moved from 1930 to the 1940 savings account, booked from the 1930
+    // row (pointer). The 1940 row is still open, and booking it as a transfer
+    // too would move the money twice. The matcher's read lists the verifikat
+    // on 1940 as a second leg.
+    const transferLeg = jel({
+      account_number: '1940',
+      debit_amount: 5000,
+      journal_entry: {
+        ...jel().journal_entry,
+        id: 'je-transfer',
+        entry_date: '2026-03-26',
+        description: 'Överföring till sparkonto',
+        source_type: 'bank_transaction',
+        source_id: 'row-1930',
+      },
+    })
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1940',
+      lines: [transferLeg],
+      txLinks: [{
+        id: 'row-1930', date: '2026-03-26', amount: -5000, currency: 'SEK',
+        cash_account_id: 'ca-1930', journal_entry_id: 'je-transfer',
+      }],
+      unlinkedOnAccount: [{ journal_entry_id: 'je-transfer', linked_elsewhere: true }],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, {
+      id: 'row-1940', date: '2026-03-26', amount: 5000, currency: 'SEK', cash_account_id: 'ca-1940',
+    })
+    expect(result).toMatchObject({ journal_entry_id: 'je-transfer', transaction_id: null, account_number: '1940', amount: 5000 })
+    expect(tablesTouched).toContain('rpc:bank_account_unlinked_lines')
+  })
+
+  it('still excludes a voucher whose linking transaction sits on a different known cash account when the read does not call it a second leg', async () => {
+    // A row on another account holds it, but the matcher's read does not list
+    // it on this account (a row of this account holds it, or the holder sits
+    // on an account the verifikat has no line on): reconciled, as before.
     const supabase = makeLedgerSupabase({
       ledgerAccount: '1930',
       lines: [jel()],
@@ -760,9 +820,43 @@ describe('detectLedgerDuplicateVoucher', () => {
         { id: 'ca-self', iban: 'SE1111', currency: 'SEK' },
         { id: 'ca-other', iban: 'SE2222', currency: 'SEK' },
       ],
+      unlinkedOnAccount: [{ journal_entry_id: 'je-2', linked_elsewhere: false }],
     })
     const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, {
       id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-self',
+    })
+    expect(result).toBeNull()
+  })
+
+  it("asks nothing when the leg is not read on the row's own account: every link counts", async () => {
+    // No settlement account for the row: the legs span the bank range.
+    const supabase = makeLedgerSupabase({
+      lines: [jel()],
+      txLinks: [{
+        id: 'acct-1', date: '2026-03-30', amount: -98565, currency: null,
+        cash_account_id: 'ca-other', journal_entry_id: 'je-2',
+      }],
+      unlinkedOnAccount: [{ journal_entry_id: 'je-2', linked_elsewhere: true }],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, {
+      id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-self',
+    })
+    expect(result).toBeNull()
+    expect(tablesTouched).not.toContain('rpc:bank_account_unlinked_lines')
+  })
+
+  it('counts every link as before when the read fails', async () => {
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1940',
+      lines: [jel({ account_number: '1940' })],
+      txLinks: [{
+        id: 'row-1930', date: '2026-03-30', amount: -98565, currency: 'SEK',
+        cash_account_id: 'ca-1930', journal_entry_id: 'je-2',
+      }],
+      unlinkedOnAccount: 'error',
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, {
+      id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-1940',
     })
     expect(result).toBeNull()
   })

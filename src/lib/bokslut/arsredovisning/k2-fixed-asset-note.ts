@@ -56,7 +56,7 @@ import {
   type AnlaggningAsset,
   type CategoryRollforward,
 } from './anlaggningstillgangar-note'
-import { formatPdfKronor } from './pdf-format'
+import { formatNoteKronor, formatPdfKronor } from './pdf-format'
 
 export type FixedAssetBlockKey = 'cost' | 'depreciation' | 'impairment'
 
@@ -638,11 +638,9 @@ export function fixedAssetRowDisplay(block: FixedAssetNoteBlock, row: FixedAsset
   return (block.contra ? -1 : 1) * row.effect * row.amount
 }
 
-// ASCII hyphen: the note body renders in the PDF with Helvetica/WinAnsi,
-// which has no U+2212 glyph. A zero never carries a sign.
+// The note's minus sign, as in every note body. A zero never carries a sign.
 function signedKronor(amount: number): string {
-  const whole = roundWhole(amount)
-  return whole < 0 ? `-${formatPdfKronor(-whole)}` : formatPdfKronor(whole)
+  return formatNoteKronor(roundWhole(amount))
 }
 
 /** The note body the PDF prints: the same rows as the tagged tables, as text. */
@@ -677,7 +675,7 @@ export function fixedAssetOpeningCarrying(table: FixedAssetNoteTable): number {
  * instead of on a row of the year, or the other way round.
  */
 const OPENING_CAUSES =
-  'Vanliga orsaker: en tillgång som kommit in under året (köp, rörelseförvärv, fusion eller omklassificering) har ett tidigare anskaffningsdatum än dagen den kom in; redan avskrivet belopp är angivet per ett datum inne i året, och räknas då i sin helhet som ingående avskrivningar; en tillgång har flyttats till ett konto i en annan post; eller en avyttring är bokförd ett annat år än den är registrerad.'
+  'Vanliga orsaker: en tillgång som kommit in under året (köp, rörelseförvärv, fusion eller omklassificering) har ett tidigare anskaffningsdatum än dagen den kom in; redan avskrivet belopp är angivet per ett datum inne i året och postens avskrivningar kan inte stämmas av mot bokföringen, så att beloppet helt eller delvis räknas som ingående avskrivningar; en tillgång har flyttats till ett konto i en annan post; eller en avyttring är bokförd ett annat år än den är registrerad.'
 
 /** What the tie of each post to its books found (fixedAssetPostTieOut). */
 export interface FixedAssetPostTieOut {

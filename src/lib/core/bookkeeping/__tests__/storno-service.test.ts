@@ -6,8 +6,11 @@ import {
   BookkeepingDatabaseError,
   CorrectionBankAccountChangedError,
   CorrectionChainTooDeepError,
+  EntryAlreadyReversedError,
   ImportVatWithoutBaseError,
   MeaninglessCorrectionError,
+  OpeningBalanceCorrectionOwnFlowError,
+  SalaryRunCorrectionOwnFlowError,
   TargetPeriodClosedError,
   TargetPeriodLockedError,
 } from '@/lib/bookkeeping/errors'
@@ -56,13 +59,27 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
 }))
 
 // The storno target check has its own tests (storno-target.test.ts); here it
-// passes, and the locked-year test below makes it refuse.
+// passes, and the locked-year tests below make it refuse or move the storno.
+// Neither it nor the standing-storno read consumes a queued result; the
+// reference texts are the real ones.
 const mockAssertStornoTarget = vi.fn(
-  async (_supabase: unknown, _companyId: string, original: { entry_date: string }, date?: string) =>
-    date ?? original.entry_date,
+  async (
+    _supabase: unknown,
+    _companyId: string,
+    original: { entry_date: string; fiscal_period_id: string },
+    date?: string,
+    _options?: unknown,
+  ): Promise<{ date: string; fiscal_period_id: string; moved: boolean }> => ({
+    date: date ?? original.entry_date,
+    fiscal_period_id: original.fiscal_period_id,
+    moved: false,
+  }),
 )
-vi.mock('@/lib/core/bookkeeping/storno-target', () => ({
+const mockIsStandingStorno = vi.fn(async (..._args: unknown[]) => true)
+vi.mock('@/lib/core/bookkeeping/storno-target', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/core/bookkeeping/storno-target')>()),
   assertStornoTarget: (...args: Parameters<typeof mockAssertStornoTarget>) => mockAssertStornoTarget(...args),
+  isStandingStorno: (...args: unknown[]) => mockIsStandingStorno(...args),
 }))
 
 // Where a dated rättelse lands (crm#1368): only called when a caller gives
@@ -94,12 +111,27 @@ vi.mock('@/lib/core/bookkeeping/correction-bank-leg', () => ({
   assertCorrectionKeepsBankAccount: (...args: unknown[]) => mockAssertBankAccount(...args),
 }))
 
-// The invoice payment rows follow the correction (correction-payment-relink.test.ts
-// covers the queries). Consumes no queued result.
-const mockRelinkPaymentRows = vi.fn(async () => undefined)
+// The invoice payment rows and the records the verifikat books (the invoice,
+// the inbox item, the utlägg) follow the correction
+// (correction-payment-relink.test.ts covers the queries). Neither consumes a
+// queued result.
+const mockRelinkPaymentRows = vi.fn(async (): Promise<string | undefined> => undefined)
+const mockRelinkBookedRecords = vi.fn(async (): Promise<string | undefined> => undefined)
 vi.mock('@/lib/core/bookkeeping/correction-payment-relink', () => ({
   relinkPaymentRowsToEntry: (...args: unknown[]) => mockRelinkPaymentRows(...(args as [])),
+  relinkBookedRecordsToEntry: (...args: unknown[]) => mockRelinkBookedRecords(...(args as [])),
 }))
+
+// The register check (own-correction-flow.test.ts covers its rules): the real
+// one by default, which reads nothing for these tests' manual verifikat or
+// for a moved storno; a test makes it refuse.
+const mockAssertNoOwnCorrectionFlow = vi.fn()
+vi.mock('@/lib/core/bookkeeping/own-correction-flow', () => ({
+  assertNoOwnCorrectionFlow: (...args: unknown[]) => mockAssertNoOwnCorrectionFlow(...args),
+}))
+const { assertNoOwnCorrectionFlow: realAssertNoOwnCorrectionFlow } = await vi.importActual<
+  typeof import('@/lib/core/bookkeeping/own-correction-flow')
+>('@/lib/core/bookkeeping/own-correction-flow')
 
 import { correctEntry } from '../storno-service'
 import { CORRECTION_COLUMN_POLICY } from '../correction-column-policy'
@@ -127,6 +159,7 @@ beforeEach(() => {
   mockBackfill.mockResolvedValue([])
   mockAssertBankAccount.mockResolvedValue(undefined)
   mockFetchDynamic.mockResolvedValue({ mappingByAccount: new Map(), explicitAccounts: new Set() })
+  mockAssertNoOwnCorrectionFlow.mockImplementation(realAssertNoOwnCorrectionFlow)
 })
 
 describe('correctEntry', () => {
@@ -246,13 +279,232 @@ describe('correctEntry', () => {
       correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines),
     ).rejects.toBe(refusal)
 
+    // Without inFirstOpenPeriodWhenLocked the storno is never moved.
     expect(mockAssertStornoTarget).toHaveBeenCalledWith(
       supabase,
       'company-1',
       expect.objectContaining({ id: 'orig-1', fiscal_period_id: 'fp-1' }),
+      undefined,
+      undefined,
     )
     expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
     expect(inserts.filter((i) => i.table === 'journal_entries')).toEqual([])
+  })
+
+  // A verifikat a register names goes through the register's own flow while
+  // it can act (own-correction-flow.test.ts has the rule per register): the
+  // check gets the original and where its storno lands, and its refusal stops
+  // the correction before anything is written.
+  it('asks the register check with the original and where its storno lands', async () => {
+    setupResults()
+    const supabase = makeClient()
+    await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+    expect(mockAssertNoOwnCorrectionFlow).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      expect.objectContaining({ id: 'orig-1', source_type: 'manual' }),
+      expect.objectContaining({ moved: false }),
+    )
+  })
+
+  it.each([
+    ['opening_balance', null, new OpeningBalanceCorrectionOwnFlowError('fp-1')],
+    ['salary_payment', 'run-1', new SalaryRunCorrectionOwnFlowError('run-1')],
+  ])('refuses a %s verifikat its register corrects, before anything is written', async (sourceType, sourceId, refusal) => {
+    setupResults()
+    results[0] = { data: { ...originalEntry, source_type: sourceType, source_id: sourceId }, error: null }
+    mockAssertNoOwnCorrectionFlow.mockRejectedValueOnce(refusal)
+    const supabase = makeClient()
+
+    await expect(
+      correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines),
+    ).rejects.toBe(refusal)
+
+    expect(commitStornoOrCorrectionDraft).not.toHaveBeenCalled()
+    expect(inserts).toEqual([])
+  })
+
+  // The person's doors (inFirstOpenPeriodWhenLocked): a verifikat in a locked
+  // or closed year is corrected by a storno and a corrected verifikat dated
+  // in the first open period, naming the original, and nothing is written to
+  // the original or its year.
+  describe('an original whose own date is locked (moved storno)', () => {
+    const MOVED = { date: '2026-11-24', fiscal_period_id: 'fp-2026', moved: true }
+
+    function setupMovedResults() {
+      const reversalEntry = makeJournalEntry({ id: 'reversal-1', reverses_id: 'orig-1', fiscal_period_id: 'fp-2026' })
+      const correctedEntry = makeJournalEntry({ id: 'corrected-1', correction_of_id: 'orig-1', fiscal_period_id: 'fp-2026' })
+      results = [
+        // 0: fetch original (.single())
+        { data: { ...originalEntry, voucher_number: 12, entry_date: '2025-03-15' }, error: null },
+        // 1: the corrected verifikat's year, its date checked inside it
+        { data: { name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, error: null },
+        // 2: fetch accounts for corrected lines
+        { data: [{ id: 'acc-5420', account_number: '5420' }, { id: 'acc-1930', account_number: '1930' }], error: null },
+        // 3: insert reversal entry (.single())
+        { data: reversalEntry, error: null },
+        // 4: insert reversal lines
+        { data: null, error: null },
+        // 5: post reversal
+        { data: null, error: null },
+        // 6: insert corrected entry (.single())
+        { data: correctedEntry, error: null },
+        // 7: insert corrected lines
+        { data: null, error: null },
+        // 8: post corrected
+        { data: null, error: null },
+        // 9: fetch final reversal
+        { data: { ...reversalEntry, lines: [] }, error: null },
+        // 10: fetch final corrected
+        { data: { ...correctedEntry, lines: correctedLines }, error: null },
+      ]
+    }
+
+    it('dates both new verifikat in the first open period, names the original, and writes nothing to it', async () => {
+      setupMovedResults()
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      const supabase = makeClient()
+
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines, {
+        inFirstOpenPeriodWhenLocked: true,
+      })
+
+      expect(mockAssertStornoTarget).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        expect.objectContaining({ id: 'orig-1' }),
+        undefined,
+        { inFirstOpenPeriodWhenLocked: true },
+      )
+      const headers = inserts
+        .filter((i) => i.table === 'journal_entries')
+        .map((i) => i.payload as Record<string, unknown>)
+      expect(headers).toEqual([
+        expect.objectContaining({
+          source_type: 'storno',
+          reverses_id: 'orig-1',
+          fiscal_period_id: 'fp-2026',
+          entry_date: '2026-11-24',
+          description: 'Storno av verifikat A12 (2025-03-15): Test purchase',
+        }),
+        expect.objectContaining({
+          source_type: 'correction',
+          correction_of_id: 'orig-1',
+          fiscal_period_id: 'fp-2026',
+          entry_date: '2026-11-24',
+          description: 'Rättelse av verifikat A12 (2025-03-15): Test purchase',
+        }),
+      ])
+      expect(mockIsStandingStorno).toHaveBeenCalledWith(supabase, 'company-1', 'orig-1', 'reversal-1')
+      // No compare-and-set on the original, no relink out of its year.
+      expect(mockRelinkPaymentRows).not.toHaveBeenCalled()
+      expect(mockRelinkBookedRecords).not.toHaveBeenCalled()
+      expect(supabase.rpc).not.toHaveBeenCalledWith('relink_documents_to_correction', expect.anything())
+      expect(vi.mocked(supabase.from).mock.calls.map(([table]) => table)).not.toContain('transactions')
+      expect(resultIdx).toBe(11)
+      expect(result.reversal.id).toBe('reversal-1')
+      expect(result.corrected.id).toBe('corrected-1')
+      expect(result).not.toHaveProperty('transactionRelinkError')
+      expect(result).not.toHaveProperty('documentRelinkError')
+      expect(result).not.toHaveProperty('recordRelinkError')
+    })
+
+    // Korrigera lönekörning reverses on the original's own date, which takes no
+    // write here: the moved rättelse is the way, and the register is not read.
+    it('corrects a booked payroll run\'s verifikat here, with no register read', async () => {
+      setupMovedResults()
+      results[0] = {
+        data: { ...originalEntry, voucher_number: 12, entry_date: '2025-03-15', source_type: 'salary_payment', source_id: 'run-1' },
+        error: null,
+      }
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      const supabase = makeClient()
+
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines, {
+        inFirstOpenPeriodWhenLocked: true,
+      })
+
+      expect(mockAssertNoOwnCorrectionFlow).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        expect.objectContaining({ id: 'orig-1', source_type: 'salary_payment' }),
+        MOVED,
+      )
+      expect(vi.mocked(supabase.from).mock.calls.map(([table]) => table)).not.toContain('salary_runs')
+      expect(result.corrected.id).toBe('corrected-1')
+    })
+
+    it('keeps the person\'s own text and puts the reference after it', async () => {
+      setupMovedResults()
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      const supabase = makeClient()
+
+      await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines, {
+        inFirstOpenPeriodWhenLocked: true,
+        description: 'Kontorsmaterial, rätt konto',
+      })
+
+      const corrected = inserts
+        .filter((i) => i.table === 'journal_entries')
+        .map((i) => i.payload as Record<string, unknown>)[1]
+      expect(corrected.description).toBe('Kontorsmaterial, rätt konto (rättelse av verifikat A12 (2025-03-15))')
+    })
+
+    it('cancels its storno and posts no rättelse when another storno stands for the original', async () => {
+      setupMovedResults()
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      mockIsStandingStorno.mockResolvedValueOnce(false)
+      const supabase = makeClient()
+
+      await expect(
+        correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines, {
+          inFirstOpenPeriodWhenLocked: true,
+        }),
+      ).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+
+      expect(cancelOrphanedEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'reversal-1')
+      expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(1)
+    })
+
+    it('says so when the storno that does not stand cannot be cancelled', async () => {
+      setupMovedResults()
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      mockIsStandingStorno.mockResolvedValueOnce(false)
+      vi.mocked(cancelOrphanedEntry).mockResolvedValueOnce({ error: { message: 'refused' } } as never)
+      const supabase = makeClient()
+
+      const err = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines, {
+        inFirstOpenPeriodWhenLocked: true,
+      }).catch((e) => e)
+
+      expect(err).toBeInstanceOf(BookkeepingDatabaseError)
+      expect(String(err.cause)).toContain('reversal-1')
+      expect(inserts.filter((i) => i.table === 'journal_entries')).toHaveLength(1)
+    })
+
+    it('refuses the same lines again: the original still stands in its year', async () => {
+      setupMovedResults()
+      mockAssertStornoTarget.mockResolvedValueOnce(MOVED)
+      const supabase = makeClient()
+
+      const err = await correctEntry(
+        supabase as never,
+        'company-1',
+        'user-1',
+        'orig-1',
+        originalEntry.lines!.map((l) => ({
+          account_number: l.account_number,
+          debit_amount: l.debit_amount,
+          credit_amount: l.credit_amount,
+        })),
+        { inFirstOpenPeriodWhenLocked: true },
+      ).catch((e) => e)
+
+      expect(err).toBeInstanceOf(MeaninglessCorrectionError)
+      expect(err.reason).toBe('identical_to_original')
+      expect(inserts).toEqual([])
+    })
   })
 
   // A line booked before the non-negative CHECK (debit -0.25) used to be
@@ -903,12 +1155,42 @@ describe('correctEntry', () => {
       await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
 
       expect(mockRelinkPaymentRows).toHaveBeenCalledTimes(1)
-      expect(mockRelinkPaymentRows).toHaveBeenCalledWith(
-        supabase,
-        'company-1',
-        expect.objectContaining({ id: 'orig-1' }),
-        'corrected-1',
-      )
+      expect(mockRelinkPaymentRows).toHaveBeenCalledWith(supabase, 'company-1', 'orig-1', 'corrected-1')
+    })
+
+    // The records the original books follow as well, each by its own
+    // verifikat pointer: the corrected verifikat is the one that books them now.
+    it('hands the original and the corrected entry to the relink of the records it books', async () => {
+      setupResults()
+      const supabase = makeClient()
+      await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+      expect(mockRelinkBookedRecords).toHaveBeenCalledTimes(1)
+      expect(mockRelinkBookedRecords).toHaveBeenCalledWith(supabase, 'company-1', 'orig-1', 'corrected-1')
+    })
+
+    it('keeps the posted correction when the relink of the records it books fails', async () => {
+      setupResults()
+      mockRelinkBookedRecords.mockResolvedValueOnce('KONTANTMETOD_CARRY_LINK_LOCKED')
+      const supabase = makeClient()
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+      expect(result.reversal.id).toBe('reversal-1')
+      expect(result.corrected.id).toBe('corrected-1')
+      // The failure is on the result, like the bank row and underlag relinks.
+      expect(result.recordRelinkError).toBe('KONTANTMETOD_CARRY_LINK_LOCKED')
+      // The underlag still follows: the relinks do not depend on each other.
+      expect(supabase.rpc).toHaveBeenCalledWith('relink_documents_to_correction', expect.anything())
+    })
+
+    it('surfaces a payment row relink failure on the result the same way', async () => {
+      setupResults()
+      mockRelinkPaymentRows.mockResolvedValueOnce('permission denied for table invoice_payments')
+      const supabase = makeClient()
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+      expect(result.corrected.id).toBe('corrected-1')
+      expect(result.recordRelinkError).toBe('permission denied for table invoice_payments')
     })
 
     it('surfaces a junction relink failure on the result instead of throwing (correction chain stays traceable)', async () => {

@@ -16,6 +16,20 @@ import { ARCIM, arcimDebit, arcimOrder, order as paymentOrder } from '@/lib/paym
 // Mocks
 // ---------------------------------------------------------------------------
 
+// The pipeline's own log records, for the tests that say a step degraded
+// out loud (the test env prints no warn line). Every other module logs as usual.
+const { ingestLogs } = vi.hoisted(() => ({ ingestLogs: [] as Array<Record<string, unknown>> }))
+vi.mock('@/lib/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/logger')>()
+  return {
+    ...actual,
+    createLogger: (module: string, base = {}) =>
+      module === 'transactions.ingest'
+        ? actual.createTestLogger(module, ingestLogs as never, base)
+        : actual.createLogger(module, base),
+  }
+})
+
 const mockEvaluateMappingRules = vi.fn()
 vi.mock('@/lib/bookkeeping/mapping-engine', () => ({
   evaluateMappingRules: (...args: unknown[]) => mockEvaluateMappingRules(...args),
@@ -29,10 +43,31 @@ vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
 
 const mockLoadInvoiceMatchPool = vi.fn()
 const mockBestInvoiceMatch = vi.fn()
-vi.mock('@/lib/invoices/invoice-matching', () => ({
+vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => ({
+  CONFIDENCE: (await importOriginal<typeof import('@/lib/invoices/invoice-matching')>()).CONFIDENCE,
   loadInvoiceMatchPool: (...args: unknown[]) => mockLoadInvoiceMatchPool(...args),
   bestInvoiceMatch: (...args: unknown[]) => mockBestInvoiceMatch(...args),
 }))
+// The company's auto-book switch (crm#2226) is off, as for every company
+// that has not turned it on: the passes here hint, they never book. The one
+// test that turns it on says so.
+const { mockReadAutoBook, mockAutoBookSplit } = vi.hoisted(() => ({ mockReadAutoBook: vi.fn(), mockAutoBookSplit: vi.fn() }))
+vi.mock('@/lib/invoices/customer-payment-auto-book', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/customer-payment-auto-book')>()),
+  readCustomerPaymentAutoBook: (...args: unknown[]) => mockReadAutoBook(...args),
+}))
+vi.mock('@/lib/composition/deposit-split-booking', async () => {
+  const { exactReferenceSplitAllocations } = await vi.importActual<typeof import('@/lib/invoices/customer-payment-auto-book')>(
+    '@/lib/invoices/customer-payment-auto-book',
+  )
+  return {
+    DEPOSIT_SPLIT_BOOKING: {
+      isOn: (...args: unknown[]) => mockReadAutoBook(...args),
+      allocations: exactReferenceSplitAllocations,
+      book: (...args: unknown[]) => mockAutoBookSplit(...args),
+    },
+  }
+})
 // Default: no open invoices. Survives vi.clearAllMocks like the pool below.
 mockLoadInvoiceMatchPool.mockResolvedValue({ invoices: [] })
 
@@ -204,6 +239,7 @@ function makeMappingResult(overrides: Record<string, unknown> = {}) {
 describe('ingestTransactions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockReadAutoBook.mockResolvedValue(false)
   })
 
   // -----------------------------------------------------------------------
@@ -264,6 +300,49 @@ describe('ingestTransactions', () => {
 
   // desk crm#59: the v1 ingest endpoint binds by ledger without running
   // ensureManualCashAccount, so the re-enable lives at this chokepoint too.
+  it("stores a sale's billing address country and card country as two columns", async () => {
+    const { supabase, enqueue, inserts } = createQueueMockSupabase()
+    const raw = makeRaw({ amount: 500, billing_country: 'SE', card_country: 'US' })
+    const inserted = makeTransaction({ id: 'tx-1', external_id: raw.external_id })
+
+    enqueue({ data: [], error: null }) // booked map
+    enqueue({ data: [], error: null }) // unbooked map
+    enqueue({ data: [], error: null }) // supplier invoices
+    enqueue({ data: [], error: null }) // external_id dedup
+    enqueue({ data: cashAccountRows('ca-1686', '1686'), error: null }) // cash_accounts lookup
+    enqueue({ data: inserted, error: null }) // insert
+    mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [raw], { settlementAccount: '1686' })
+
+    expect(result.imported).toBe(1)
+    expect(inserts['transactions']?.[0]).toMatchObject({ billing_country: 'SE', card_country: 'US' })
+  })
+
+  it('marks a Stripe Managed Payments row, and names the column on no other row', async () => {
+    for (const [marked, expected] of [[true, true], [undefined, undefined]] as const) {
+      const { supabase, enqueue, inserts } = createQueueMockSupabase()
+      const raw = makeRaw({ amount: 500, ...(marked ? { stripe_managed_payments: marked } : {}) })
+      const inserted = makeTransaction({ id: 'tx-1', external_id: raw.external_id })
+
+      enqueue({ data: [], error: null }) // booked map
+      enqueue({ data: [], error: null }) // unbooked map
+      enqueue({ data: [], error: null }) // supplier invoices
+      enqueue({ data: [], error: null }) // external_id dedup
+      enqueue({ data: cashAccountRows('ca-1686', '1686'), error: null }) // cash_accounts lookup
+      enqueue({ data: inserted, error: null }) // insert
+      mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+      const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [raw], { settlementAccount: '1686' })
+
+      expect(result.imported).toBe(1)
+      const payload = inserts['transactions']?.[0] as Record<string, unknown>
+      expect(payload.stripe_managed_payments).toBe(expected)
+      // The column default (false) covers every other row.
+      expect('stripe_managed_payments' in payload).toBe(expected === true)
+    }
+  })
+
   it('turns a disabled account no bank connection holds back on before binding rows to it', async () => {
     const { supabase, enqueue, inserts, updates } = createQueueMockSupabase()
     const raw = makeRaw({ amount: -100 })
@@ -1672,6 +1751,32 @@ describe('ingestTransactions', () => {
     expect(result.imported).toBe(1)
   })
 
+  // The same batch when the stored-id read is refused (a gateway refused the
+  // long URL of a large batch). Nothing is reserved then: REF2 would be taken
+  // for REF1's stored twin and dropped, and REF1 turned back by the unique
+  // index, so a real movement would be missing. The batch is refused before
+  // any row is decided instead; a bank sync keeps its window and reads again.
+  it('refuses the batch, inserting nothing, when the stored external_id read fails', async () => {
+    const { supabase, enqueue, inserts } = createQueueMockSupabase()
+    const rows = [
+      makeRaw({ date: '2026-04-07', amount: -100, description: 'ICA', external_id: 'camt053_REF2', import_source: 'camt053' }),
+      makeRaw({ date: '2026-04-07', amount: -100, description: 'ICA', external_id: 'camt053_REF1', import_source: 'camt053' }),
+    ]
+
+    enqueue({
+      data: [{ id: 'tx-ref1', date: '2026-04-07', amount: -100, original_description: 'ICA', import_source: 'camt053', external_id: 'camt053_REF1' }],
+      error: null,
+    }) // booked map: REF1 stored
+    enqueue({ data: [], error: null }) // unbooked map
+    enqueue({ data: [], error: null }) // supplier invoices
+    enqueue({ data: null, error: { message: 'Request-URI Too Large' } }) // external_id dedup: refused
+
+    await expect(ingestTransactions(supabase as never, COMPANY_ID, USER_ID, rows)).rejects.toThrow(
+      'Stored external_id read failed: Request-URI Too Large',
+    )
+    expect(inserts['transactions']).toBeUndefined()
+  })
+
   it('imports a late identical-description twin that an id match already accounted for', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
     const id = (n: number) => `eb_SE47_2026-09-21_-5000_${n}`
@@ -2614,8 +2719,10 @@ describe('ingestTransactions', () => {
         ? supabase.rpc.mock.calls[0][1].p_transaction
         : inserts.transactions[0]) as Record<string, unknown>
       // `parts` is no column: the split goes to bank_transaction_parts
-      // (the "Bankgirot split" tests below).
-      const { description, parts: _split, ...columns } = raw
+      // (the "Bankgirot split" tests below). stripe_managed_payments is false
+      // here, the column default: only a Managed Payments row names it (its
+      // own test above).
+      const { description, parts: _split, stripe_managed_payments: _default, ...columns } = raw
       expect(payload).toMatchObject({ ...columns, original_description: description })
     },
   )
@@ -3164,6 +3271,30 @@ describe('ingestTransactions', () => {
       expect(mockEvaluateMappingRules).not.toHaveBeenCalled()
     })
 
+    it('still imports the batch when the stored rows of the re-read cannot be read, leaves those rows as stored and logs it', async () => {
+      const { supabase, enqueue, updates, inserts } = createQueueMockSupabase()
+      ingestLogs.length = 0
+      const stored = storedIncome()
+      const fresh = makeRaw({ date: '2026-10-12', amount: -300, description: 'Kortköp', import_source: 'open_payments', bank_connection_id: 'conn-1' })
+      enqueue({ data: [] }, { data: [] }) // booked map, unbooked map
+      enqueue({ data: [] }) // supplier invoices
+      enqueue({ data: [{ id: stored.id, external_id: stored.external_id }] }) // external_id dedup: the re-read is stored
+      enqueue({ data: null, error: { message: 'Request-URI Too Large' } }) // the stored rows of the re-read: refused
+      enqueue({ data: makeTransaction({ id: 'tx-fresh', amount: -300 }) }) // insert of the new row
+      mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+      const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [rereadIncome(), fresh])
+
+      expect(result).toMatchObject({ imported: 1, duplicates: 1, errors: 0, enriched_updated: 0, transaction_ids: ['tx-fresh'] })
+      expect(inserts['transactions']).toHaveLength(1)
+      expect(updates['transactions']).toBeUndefined()
+      expect(ingestLogs).toContainEqual(expect.objectContaining({
+        level: 'warn',
+        msg: 'stored rows of the re-read unreadable: the re-read rows stay as stored',
+        storedIds: 1,
+      }))
+    })
+
     it('keeps the hint a row already carries unless the re-read brings a reference match', async () => {
       const { supabase, enqueue, updates } = createQueueMockSupabase()
       const stored = storedIncome({ potential_invoice_id: 'inv-old' })
@@ -3309,6 +3440,42 @@ describe('ingestTransactions', () => {
       // The row is explained by its parts: no single-invoice hint, no auto-categorisation.
       expect(mockBestInvoiceMatch).not.toHaveBeenCalled()
       expect(mockEvaluateMappingRules).not.toHaveBeenCalled()
+    })
+
+    it('books a complete split whose every part names its invoice by OCR, where the company switched auto-booking on (crm#2226)', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const raw = splitDeposit({ parts: [part({ amount: 500, reference: '10017', provider_part_id: 'P1' }), part({ amount: 1000, reference: '10025', provider_part_id: 'P2' })] })
+      mockLoadInvoiceMatchPool.mockResolvedValueOnce({ invoices: [invoice1001, invoice1002] })
+      mockReadAutoBook.mockResolvedValue(true)
+      mockAutoBookSplit.mockResolvedValueOnce({ ok: true, journalEntryId: 'je-split' })
+      enqueue({ data: [] }, { data: [] }, { data: [] }, { data: [] }) // booked map, unbooked map, supplier invoices, external_id dedup
+      enqueue({ data: makeTransaction({ id: 'tx-split', external_id: raw.external_id, amount: 1500, potential_invoice_id: null }) }) // insert
+      enqueue({ data: null }, { data: null }) // parts: delete, insert
+      enqueue({ data: null }, { data: null }) // the split marker, the match log
+
+      const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [raw])
+
+      expect(result).toMatchObject({ imported: 1, errors: 0, auto_matched_invoices: 1, auto_booked_payments: 1 })
+      expect(mockAutoBookSplit).toHaveBeenCalledWith(
+        expect.objectContaining({ companyId: COMPANY_ID, userId: USER_ID }),
+        'tx-split',
+        [
+          { invoice_id: 'inv-1001', amount: 500 },
+          { invoice_id: 'inv-1002', amount: 1000 },
+        ],
+      )
+      expect(mockBestInvoiceMatch).not.toHaveBeenCalled()
+
+      // A part named in a message, not by OCR: the split stays a suggestion.
+      const mixed = createQueueMockSupabase()
+      mockLoadInvoiceMatchPool.mockResolvedValueOnce({ invoices: [invoice1001, invoice1002] })
+      mixed.enqueue({ data: [] }, { data: [] }, { data: [] }, { data: [] })
+      mixed.enqueue({ data: makeTransaction({ id: 'tx-split', external_id: raw.external_id, amount: 1500, potential_invoice_id: null }) })
+      mixed.enqueue({ data: null }, { data: null }, { data: null }, { data: null })
+      const suggested = await ingestTransactions(mixed.supabase as never, COMPANY_ID, USER_ID, [splitDeposit()])
+      expect(suggested).toMatchObject({ imported: 1, auto_matched_invoices: 1 })
+      expect(suggested.auto_booked_payments).toBeUndefined()
+      expect(mockAutoBookSplit).toHaveBeenCalledTimes(1)
     })
 
     it('stores a single part without a split marker and keeps the single-invoice path, and the parts of a payout against the supplier pool', async () => {

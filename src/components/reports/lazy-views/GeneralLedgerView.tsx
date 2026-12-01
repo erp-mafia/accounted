@@ -1,12 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { AccountNumber } from '@/components/ui/account-number'
 import { QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
@@ -14,10 +14,12 @@ import { ToolbarSearch } from '@/components/ui/toolbar-search'
 import { MagnifyingGlassIcon } from '@/components/icons'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import {
+  REPORT_FILTER_FACT_CLASS,
   ReportEmptyState,
   ReportErrorCard,
   ReportLoadingCard,
   reportQuery,
+  useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
 import { useReportPages } from '@/lib/hooks/use-report-pages'
@@ -130,7 +132,9 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
 
   // Only the request for the current parameters may land: the window changes
   // right after mount (the date-range control resolves its preset, or a
-  // drill-down's window), and the superseded answer is dropped.
+  // drill-down's window), and the superseded answer is dropped. The Excel
+  // file is asked for with the same parameters, so it holds the accounts the
+  // screen shows: a kontoanalys downloads its one account, not the whole ledger.
   const params = new URLSearchParams({ period_id: periodId })
   if (applied.from) params.set('account_from', applied.from)
   if (applied.to) params.set('account_to', applied.to)
@@ -145,6 +149,7 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
     'Kunde inte hämta huvudbok',
   )
   const t = useTranslations('general_ledger')
+  const filterSlot = useReportFilterSlot()
   // One account in range (a drill-down) opens with its lines.
   const singleAccount = applied.from !== '' && applied.from === applied.to
 
@@ -181,40 +186,55 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
     setApplied({ from: '', to: '' })
   }
 
+  // One fact line, "46 konton · 3 050 rader": the period is in the picker and
+  // each account's "Visa N rader" says how to see its rows.
+  const summary = data.accounts.length > 0
+    ? t('ledger_summary', {
+        accounts: data.accounts.length,
+        lines: data.accounts.reduce((sum, a) => sum + a.line_count, 0),
+      })
+    : null
+
+  // The account range and the fact line share the picker row (toolbar
+  // height, labels in the placeholders), so they do not stack rows of their
+  // own above the first account.
+  const accountRange = (
+    <>
+      <Input
+        type="text"
+        value={accountFrom}
+        onChange={(e) => setAccountFrom(e.target.value)}
+        placeholder={t('account_from')}
+        aria-label={t('account_from')}
+        className="w-32"
+      />
+      <Input
+        type="text"
+        value={accountTo}
+        onChange={(e) => setAccountTo(e.target.value)}
+        placeholder={t('account_to')}
+        aria-label={t('account_to')}
+        className="w-32"
+      />
+      <Button onClick={applyAccountRange} variant="outline" size="toolbar">
+        {t('apply_account_range')}
+      </Button>
+      {summary && <p className={REPORT_FILTER_FACT_CLASS}>{summary}</p>}
+    </>
+  )
+
   return (
     <div className="space-y-4">
-      <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/general-ledger/xlsx?${reportQuery(periodId, dateRange, dimensionFilter)}` }]} />
-      {/* Account range filter: flat toolbar on the panel, no box. The labels
-          are hidden (field-label) and the placeholders say what the fields are. */}
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <Label htmlFor="gl-account-from" className="field-label">Konto från</Label>
-          <Input
-            id="gl-account-from"
-            type="text"
-            value={accountFrom}
-            onChange={(e) => setAccountFrom(e.target.value)}
-            placeholder="Från konto"
-            aria-label="Konto från"
-            className="mt-1 w-32"
-          />
-        </div>
-        <div>
-          <Label htmlFor="gl-account-to" className="field-label">Konto till</Label>
-          <Input
-            id="gl-account-to"
-            type="text"
-            value={accountTo}
-            onChange={(e) => setAccountTo(e.target.value)}
-            placeholder="Till konto"
-            aria-label="Konto till"
-            className="mt-1 w-32"
-          />
-        </div>
-        <Button onClick={applyAccountRange} variant="outline">
-          Filtrera
-        </Button>
-      </div>
+      <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/general-ledger/xlsx?${params}` }]} />
+      {filterSlot ? (
+        <>
+          {createPortal(accountRange, filterSlot)}
+          {/* The picker row is hidden on paper: the fact line prints above the accounts. */}
+          {summary && <p className="hidden text-sm text-muted-foreground tabular-nums print:block">{summary}</p>}
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-3">{accountRange}</div>
+      )}
 
       {data.accounts.length === 0 && (
         <p className="px-1 py-3 text-[13px] text-muted-foreground">
@@ -222,16 +242,6 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
           <button type="button" className={QUIET_LINK_CLASS} onClick={clearAccountRange}>
             {t('clear_account_range')}
           </button>
-        </p>
-      )}
-      {data.accounts.length > 0 && data.period.start && (
-        <p className="text-sm text-muted-foreground tabular-nums">
-          Period {data.period.start} till {data.period.end} · {data.accounts.length} konton
-        </p>
-      )}
-      {data.accounts.length > 0 && !data.lines_included && (
-        <p className="text-sm text-muted-foreground">
-          {t('paged_hint', { count: data.accounts.reduce((sum, a) => sum + a.line_count, 0) })}
         </p>
       )}
 

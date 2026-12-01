@@ -10,6 +10,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { InboxIcon } from '@/components/icons'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker from '@/components/bookkeeping/InboxDocumentPicker'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
@@ -17,14 +18,15 @@ import { useHeldUnderlag } from './use-held-underlag'
 import { bankRowInitialLines } from './bank-row-lines'
 import { HeldUnderlagRows } from './HeldUnderlagRows'
 import { resolveSekAmount, buildCurrencyMetadata } from '@/lib/bookkeeping/currency-utils'
-import { applyTemplate } from '@/lib/bookkeeping/template-library'
+import { isPerLineTemplate, templateFormLines, type TemplateAccountName } from '@/lib/bookkeeping/template-library'
+import { formatAmountInput } from '@/lib/money'
 import { bankSideOf, templateBankLeg } from '@/lib/bookkeeping/bank-leg'
 import { proposalLinesToFormLines } from '@/lib/bookkeeping/proposal-lines'
 import type { ProposalLine } from '@/lib/bookkeeping/proposal-lines'
 import type { BookingTemplateLibrary } from '@/types'
 import type { TransactionWithInvoice } from './transaction-types'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
-import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 
 interface TransactionBookingDialogProps {
   open: boolean
@@ -61,6 +63,7 @@ function buildInitialLinesFromTemplate(
   transaction: TransactionWithInvoice,
   template: BookingTemplateLibrary,
   bankAccount: string = '1930',
+  accountName?: TemplateAccountName,
 ): FormLine[] {
   const sekAmount = Math.round(Math.abs(resolveSekAmount(
     transaction.amount,
@@ -68,7 +71,10 @@ function buildInitialLinesFromTemplate(
     transaction.currency,
     transaction.exchange_rate
   )) * 100) / 100
-  const lines = applyTemplate(template.lines, sekAmount)
+  // A per-line mall's lines come without amounts; its bank line takes the
+  // row's amount below, the rest are typed line by line.
+  const lines = templateFormLines(template, sekAmount, accountName)
+  const perLine = isPerLineTemplate(template)
 
   const isForeign = !!transaction.currency && transaction.currency !== 'SEK'
   const currencyMeta = isForeign
@@ -82,11 +88,15 @@ function buildInitialLinesFromTemplate(
   // The mall books the accounts it was saved with; only its bank line moves
   // to the bank this transaction came from (templateBankLeg). The FX
   // metadata goes on that line.
-  const bankLeg = templateBankLeg(template.lines, bankSideOf(transaction.amount), bankAccount)
+  const bankSide = bankSideOf(transaction.amount)
+  const bankLeg = templateBankLeg(template.lines, bankSide, bankAccount)
+  const rowAmount = formatAmountInput(sekAmount, '.')
+  const perLineBankAmount = bankSide === 'debit' ? { debit_amount: rowAmount } : { credit_amount: rowAmount }
   return lines.map((line, i) => {
     if (i !== bankLeg?.index) return line
     return {
       ...line,
+      ...(perLine ? perLineBankAmount : {}),
       ...(isForeign ? currencyMeta : {}),
       ...(bankLeg.moves ? { account_number: bankAccount } : {}),
     }
@@ -106,6 +116,7 @@ export default function TransactionBookingDialog({
 }: TransactionBookingDialogProps) {
   const t = useTranslations('tx_booking_dialog')
   const { toast } = useToast()
+  const documentSplit = useDocumentSplit()
   // The whole dialog takes a dropped file, not only the dashed box.
   const dropSurfaceRef = useRef<HTMLDivElement>(null)
   const [inboxPickerOpen, setInboxPickerOpen] = useState(false)
@@ -125,6 +136,12 @@ export default function TransactionBookingDialog({
   // on the first paint instead of after a /api/cash-accounts round trip on
   // every open. null only while the list is genuinely still loading.
   const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts()
+  // A mall line saved without text gets its account's name (templateLineLabel).
+  const { accounts } = useAccounts()
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
   const { bankAccount, bankAccountName } = useMemo(() => {
     if (!transaction || cashAccountsLoading) {
       return { bankAccount: null as string | null, bankAccountName: null as string | null }
@@ -274,11 +291,8 @@ export default function TransactionBookingDialog({
         </DialogHeader>
 
         <div
-          className={
-            viewerDocId
-              ? 'grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
-              : 'flex flex-col gap-5'
-          }
+          {...(viewerDocId ? documentSplit.gridProps : {})}
+          className={viewerDocId ? cn('grid grid-cols-1 gap-6', DOCUMENT_SPLIT_GRID.lg) : 'flex flex-col gap-5'}
         >
           {/* The underlag: a section above the form while there is none (the
               upload zone and the inkorg pick, the whole dialog takes a drop),
@@ -291,17 +305,19 @@ export default function TransactionBookingDialog({
           <div
             className={
               viewerDocId
-                ? 'flex flex-col gap-3 lg:sticky lg:top-0 lg:h-[min(72vh,calc(100dvh-15rem))] lg:self-start'
+                ? 'relative flex flex-col gap-3 lg:sticky lg:top-0 lg:h-[min(72vh,calc(100dvh-15rem))] lg:self-start'
                 : 'flex flex-col gap-2'
             }
           >
             {viewerDocId ? (
-              // The one object in the dialog: the raised surface.
+              // The one object in the dialog: the raised surface. Stacked
+              // (below lg) it is 35vh: a multi-page PDF scrolls inside it, and
+              // a taller box took most swipes on a phone before the form.
               <DocumentViewerPane
                 documentId={viewerDocId}
                 mime={viewerMime}
                 fileName={viewerName}
-                className="h-[45vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1"
+                className="h-[35vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1"
               />
             ) : (
               <>
@@ -325,6 +341,7 @@ export default function TransactionBookingDialog({
                 actions={pickFromInbox}
               />
             )}
+            {viewerDocId && <DocumentSplitDivider split={documentSplit} from="lg" gap={6} />}
           </div>
 
           {/* Booking form: its kontering lines and its own Granska step,
@@ -345,7 +362,7 @@ export default function TransactionBookingDialog({
                         settlementLineDescription: bankAccountName ?? t('bank_line_description'),
                       })
                     : preselectedTemplate
-                      ? buildInitialLinesFromTemplate(transaction, preselectedTemplate, bankAccount)
+                      ? buildInitialLinesFromTemplate(transaction, preselectedTemplate, bankAccount, (account) => accountNames.get(account))
                       : bankRowInitialLines(transaction, bankAccountName ?? t('bank_line_description'), bankAccount, preselectedAccount)
                 }
                 initialDate={transaction.date}

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { OAUTH_MCP_KEY_NAME } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
-import { aiConnection, firstTaskClient, NO_AI_CONNECTION, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
+import { aiClientsBoundTo, aiConnection, firstTaskClient, NO_AI_CONNECTION, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
 
 const log = createLogger('onboarding-ai-clients')
 
@@ -46,6 +46,28 @@ export async function loadAiConnection(supabase: SupabaseClient, userId: string)
   }
 }
 
+/**
+ * The verified clients whose connection starts in `companyId` when a hand-off
+ * names no company (aiClientsBoundTo), for a button that opens a chat with a
+ * prompt that cannot name one. Never throws: a failed read answers none, so
+ * the button is not offered, and is logged.
+ */
+export async function loadAiClientsBoundTo(supabase: SupabaseClient, userId: string, companyId: string): Promise<AiClient[]> {
+  try {
+    const { data, error } = await supabase
+      .from('api_keys')
+      .select('client, company_id')
+      .eq('user_id', userId)
+      .eq('name', OAUTH_MCP_KEY_NAME)
+      .is('revoked_at', null)
+    if (error) throw new Error(error.message)
+    return aiClientsBoundTo((data ?? []) as { client: string | null; company_id: string | null }[], companyId)
+  } catch (error) {
+    log.warn('connected AI clients of a company read failed, answering none', { userId, companyId, error })
+    return []
+  }
+}
+
 /** The verified clients from loadAiConnection, for handoff buttons. Never throws. */
 export async function loadConnectedAiClients(supabase: SupabaseClient, userId: string): Promise<AiClient[]> {
   return (await loadAiConnection(supabase, userId)).clients
@@ -58,7 +80,8 @@ export async function loadConnectedAiClients(supabase: SupabaseClient, userId: s
  * moves for a person who never asked it anything. mcp.tool_called is the
  * first row that means work (kept 180 days, so someone idle longer than that
  * reads as not yet worked and gets the same harmless offer). The read walks
- * this person's event_log rows through idx_event_log_user_seq. A failed read
+ * this person's tool calls through idx_event_log_user_type_created_company
+ * (migration 20261130221300). A failed read
  * answers true: this only decides whether to offer a prompt, and a broken
  * read must not start asking people who already work.
  */

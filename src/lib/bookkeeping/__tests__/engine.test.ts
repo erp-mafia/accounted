@@ -46,8 +46,8 @@ function createMockChain(overrides: Record<string, unknown> = {}) {
 // its own tests (lib/core/bookkeeping/__tests__/storno-target.test.ts) and is
 // a pass-through here; the reverseEntry tests below that refuse override it.
 const mockAssertStornoTarget = vi.fn(
-  async (_supabase: unknown, _companyId: string, original: { entry_date: string }, date?: string) =>
-    date ?? original.entry_date,
+  async (_supabase: unknown, _companyId: string, original: { entry_date: string; fiscal_period_id: string }, date?: string) =>
+    ({ date: date ?? original.entry_date, fiscal_period_id: original.fiscal_period_id, moved: false }),
 )
 vi.mock('@/lib/core/bookkeeping/storno-target', () => ({
   assertStornoTarget: (...args: Parameters<typeof mockAssertStornoTarget>) => mockAssertStornoTarget(...args),
@@ -1786,6 +1786,20 @@ describe('reverseEntry: storno guard', () => {
     let jeCall = 0
     const jeResults = [
       { data: original, error: null },
+      // The verifikat the correction corrects (correctedOriginalOf): a
+      // manual one, whose storno runs no rule of its own.
+      {
+        data: {
+          id: 'entry-0',
+          correction_of_id: null,
+          reverses_id: null,
+          voucher_series: 'A',
+          voucher_number: 1,
+          source_type: 'manual',
+          source_id: null,
+        },
+        error: null,
+      },
       // Chain-depth walker: follows correction_of_id to the chain root
       // (depth 1, well under the guard threshold).
       { data: { id: 'entry-0', correction_of_id: null, reverses_id: null, voucher_series: 'A', voucher_number: 1 }, error: null },

@@ -11,7 +11,7 @@ const SignoffBodySchema = z.object({
   through_date: z.string().regex(ISO_DATE_RE),
   note: z.string().max(2000).nullable().optional(),
   force: z.boolean().optional(),
-  /** Manual accounts without a system specification: the balance per the signer's underlag, ledger sign. */
+  /** Manual accounts without a system specification, and bank accounts without a bank connection: the balance per the signer's underlag (the statement), ledger sign. */
   external_balance: z.number().finite().nullable().optional(),
   dry_run: z.boolean().optional(),
 })
@@ -44,7 +44,9 @@ export const GET = withRouteContext<{ params: Promise<{ accountKey: string }> }>
  * dry_run? }. Refused (400 + code, plus details.unexplained_difference on
  * NOT_RECONCILED) unless the account is reconciled through the date, or
  * force + note is given. The dialog sends dry_run first so what it shows is
- * exactly what the real call will judge.
+ * exactly what the real call will judge. On a bank account the preview, the
+ * result and the NOT_RECONCILED details also carry bank_balance (the bank's
+ * balance against the books on the date) and warning, which never blocks.
  */
 export const POST = withRouteContext<{ params: Promise<{ accountKey: string }> }>(
   'reconciliation.accounts.signoff.create',

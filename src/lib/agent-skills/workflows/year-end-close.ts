@@ -32,7 +32,7 @@ Load a sibling with \`gnubok_load_skill\` when you reach its part.
 Answer each of these with a tool, not an assumption:
 
 1. **Which company.** \`gnubok_list_companies\`. Several: ask which one, then pass that \`company_id\` on every call, including approval. Never let the connection default decide.
-2. **Legal form, accounting method, framework.** \`gnubok_get_agent_briefing\` gives identity and \`accounting_method\` (kontantmetoden or faktureringsmetoden). This skill is for AB; if the company is an enskild firma, jump to "If the company is an enskild firma" below. K2 or K3: \`gnubok_preview_arsredovisning\` returns \`report.accounting_framework\`. K3 adds its own steps (the transition, components, nedskrivning, deferred tax): see "If the company reports under K3".
+2. **Legal form, accounting method, framework.** \`gnubok_get_agent_briefing\` gives identity and \`accounting_method\` (kontantmetoden or faktureringsmetoden). This skill is for AB; if the company is an enskild firma, jump to "If the company is an enskild firma" below. K2 or K3: \`gnubok_preview_arsredovisning\` returns \`report.accounting_framework\`; when \`framework_confirmed\` is false it is only the company default, so ask the owner which framework the year is prepared under and never decide it yourself. K3 adds its own steps (the transition, components, nedskrivning, deferred tax): see "If the company reports under K3".
 3. **Which year, and its state.** \`gnubok_list_fiscal_periods\`. Find the period the user means by its \`period_end\` (the räkenskapsår may be brutet, never assume 31 December). Status: open, locked or closed.
 4. **Earlier years.** In the same list, check every period that ends before this one. See "If a prior year is not closed".
 5. **Bank.** \`gnubok_get_reconciliation_status\` with \`date_from\`/\`date_to\` = the period. No connected bank or a difference at balansdagen means the books are not complete yet.
@@ -49,12 +49,16 @@ The opening balances of this year are the closing balances of the last one. Clos
 
 ## Step 1: Readiness
 
-\`gnubok_year_end_readiness({ fiscal_period_id })\`. Run it first to see the scope of work, and again after each fix. Blockers and what to do:
+\`gnubok_year_end_readiness({ fiscal_period_id })\` lists only what blocks the close: \`ready: true\` means the close can run, not that the bokslut is done. Run it first, and again after each fix.
+
+The scope of work is the year-end checklist: \`gnubok_get_bokslutsbilagor({ period_id })\` (search-only: through \`gnubok_call_tool\`) returns \`checklist.items\` with each step's \`state\` (bank and skattekonto signed off at balansdagen, the reskontra tie-outs, periodiseringar, avskrivningar, dispositioner, the year's tax and more) and \`checklist.summary.open\`, plus every balance account with its sign-off. Read it at the start, work the open items through Steps 2 to 5, and name the ones still open in the report. Steps the system cannot judge are ticked by the user on the Bokslut page in Accounted, not by you.
+
+Blockers and what to do:
 
 | Blocker \`kind\` | Meaning | What you do |
 |---|---|---|
 | \`unbooked_transactions\` | Bank rows in the year are neither booked nor ignored | Load \`bookkeep\`. Book or ignore each one with the user; a private one is handled per that skill, never guessed. |
-| \`draft_entries\` | Unposted drafts in the period; readiness lists them under \`drafts\` | Show the user each draft. One they say will never be booked: stage \`gnubok_cancel_draft_entry({ journal_entry_id })\` (not in tools/list: through \`gnubok_stage_tool\`). It keeps the row as cancelled and burns no voucher number. A draft with underlag is refused (\`DRAFT_HAS_DOCUMENTS\`): the user books it instead. The rest the user finishes in Accounted. Never cancel a draft on your own judgement. |
+| \`draft_entries\` | Unposted drafts in the period; readiness lists them under \`drafts\` | Show the user each draft. One they say will never be booked: stage \`gnubok_cancel_draft_entry({ journal_entry_id })\` (not in tools/list: through \`gnubok_stage_tool\`). It keeps the row as cancelled and burns no voucher number. A draft with underlag is refused (\`DRAFT_HAS_DOCUMENTS\`): the user deletes it in Accounted instead (Bokföring › the verifikat › Fler alternativ › Radera utkast), which keeps the underlag so it can be linked to another verifikat, or books it. The rest the user finishes in Accounted. Never cancel a draft on your own judgement. |
 | \`unexplained_voucher_gap\` | A gap in voucher numbering with no explanation (BFNAR 2013:2) | \`gnubok_list_voucher_gaps\`, ask the user why each gap exists, then \`gnubok_explain_voucher_gap\` with their answer in Swedish. Never invent a reason. |
 | \`kontantmetod_cutoff_required\` | Kontantmetoden: open receivables and payables must be booked at balansdagen (BFL 5 kap 2 §) | Step 3 below. |
 | \`period_locked\` | The period was locked beforehand | \`gnubok_unlock_period\` (staged, high-risk), after telling the user why: the close posts into the period and locks it itself. |
@@ -205,6 +209,7 @@ In the user's language, short groups:
 
 - \`gnubok_list_companies\`, \`gnubok_get_agent_briefing\`, \`gnubok_list_fiscal_periods\`: orientation
 - \`gnubok_year_end_readiness\`: blockers, warnings, optional closing-entry preview
+- \`gnubok_get_bokslutsbilagor\`: the year-end checklist and every balance account's sign-off (search-only, via \`gnubok_call_tool\`)
 - \`gnubok_get_reconciliation_status\`, \`gnubok_vat_close_check\`, \`gnubok_get_trial_balance\`, \`gnubok_query_journal\`: completeness checks
 - \`gnubok_list_voucher_gaps\`, \`gnubok_explain_voucher_gap\`: BFNAR 2013:2 gaps
 - \`gnubok_post_kontantmetod_cutoff\`: kontantmetoden cut-off, årsomföring per invoice (search-only, via \`gnubok_stage_tool\`)

@@ -11,8 +11,14 @@ import { VAT_ACCOUNT_TABLE } from '@/lib/vat/moms-box-mapping'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { VatCheckAccountTotals } from './vat-declaration-checks'
 import { rcBasisTotalsByRate } from './vat-filing-gate'
-import { fetchDynamicVatAccounts, type DynamicVatAccounts } from './vat-revenue-accounts'
+import {
+  fetchDynamicVatAccounts,
+  isUnclassifiedRevenueAccount,
+  type DynamicVatAccounts,
+  type VatAccountClassificationRow,
+} from './vat-revenue-accounts'
 import { createLogger } from '@/lib/logger'
+import { codedRefusal } from '@/lib/errors/refusal'
 import { calculatePeriodDates, fiscalPeriodForVatYear } from './period-dates'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isInterimBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
@@ -65,8 +71,8 @@ export const VAT_ACCOUNTS = Object.keys(ACCOUNT_RUTA)
 
 /**
  * 26xx output VAT accounts feeding rutor 10/11/12, 30/31/32 and 60/61/62.
- * Derived from ACCOUNT_RUTA so the KPI vatLiability widget can never drift
- * from the momsdeklaration (ruta 49) calculation.
+ * Derived from ACCOUNT_RUTA so the KPI vatLiability widget reads the same
+ * accounts as the momsdeklaration.
  */
 export const VAT_OUTPUT_ACCOUNTS = Object.entries(ACCOUNT_RUTA)
   .filter(([account, mapping]) => account.startsWith('26') && mapping.side === 'credit')
@@ -106,17 +112,44 @@ export const RC_INPUT_VAT_ACCOUNTS = ['2645', '2647'] as const
  * can be extended or shortened (up to 18 months for a first/changed year per
  * BFL 3 kap 3 §), so a calendar Jan-Dec span would silently drop part of an
  * extended year (e.g. a first year 2025-07-03 → 2026-12-31). When the caller
- * supplies the fiscal period we therefore use its actual bounds. If the period
- * can't be resolved we fall back to the calendar span so behaviour degrades
- * gracefully instead of erroring.
+ * supplies the fiscal period we therefore use its actual bounds, and otherwise
+ * the recorded räkenskapsår that ends in `year`, the year that names the
+ * period (the deadline calendar's recorded years, fiscalYearsEndingIn).
  *
- * `source` names the branch that answered. The yearly fallback is silent on
- * purpose (a calendar-FY company with no fiscal_periods row still works), so a
- * caller that puts the range on the wire must be able to tell a resolved
- * räkenskapsår from a guessed Jan-Dec: for a broken fiscal year the guess puts
- * both the figures and the Skatteverket redovisningsperiod on the wrong period.
+ * When the company has recorded räkenskapsår and none ends in `year`, there is
+ * no helårsmoms period `year`, and this refuses (VAT_REPORT_FISCAL_YEAR_NOT_FOUND,
+ * naming the years that exist) instead of computing January to December: an
+ * extended first year starting mid-year once got a period over the calendar
+ * year it started in, which the next year's declaration then counted again.
+ * Only a company with no räkenskapsår recorded at all still gets the calendar
+ * year: it has no verifikat (each one belongs to a fiscal period), so the
+ * figures are zero whatever the range.
+ *
+ * `source` names the branch that answered, so a caller that puts the range on
+ * the wire can tell a resolved räkenskapsår from that calendar year.
  */
 export type VatPeriodSource = 'fiscal_period' | 'calendar' | 'calendar_fallback'
+
+/** The refusal for a helårsmoms year no recorded räkenskapsår ends in. */
+function noFiscalYearEndsIn(
+  year: number,
+  recorded: readonly { period_start: string; period_end: string }[],
+): Error {
+  const named = recorded
+    .map((fy) => `${fy.period_start}..${fy.period_end} (year ${fy.period_end.slice(0, 4)})`)
+    .join(', ')
+  return codedRefusal(
+    'VAT_REPORT_FISCAL_YEAR_NOT_FOUND',
+    `No räkenskapsår ends in ${year}, so there is no helårsmoms period ${year}: helårsmoms is declared per ` +
+      `räkenskapsår (SFL 26 kap. 10-11 §§) and named by the year it ends. The company's räkenskapsår: ${named}.`,
+    {
+      description:
+        'Pass year = the year one of the company\'s räkenskapsår ends (period_type yearly, period 1). ' +
+        'gnubok_list_fiscal_periods lists them.',
+      tool: 'gnubok_list_fiscal_periods',
+    },
+  )
+}
 
 export async function resolvePeriodDates(
   supabase: SupabaseClient,
@@ -137,33 +170,34 @@ export async function resolvePeriodDates(
       if (fp?.period_start && fp?.period_end) {
         return { start: fp.period_start, end: fp.period_end, source: 'fiscal_period' }
       }
-    } else {
-      // No explicit fiscal period: resolve the räkenskapsår ending in `year`
-      // instead of assuming a calendar FY. Helårsmoms is filed per
-      // räkenskapsår (SFL 26 kap 10-11 §§), so for a broken fiscal year the
-      // calendar-year assumption would put both the redovisningsperiod and
-      // the figures on the wrong period. For calendar-FY companies this
-      // resolves to Jan-Dec of `year`, identical to the arithmetic fallback.
-      // The year the picker names (fiscalPeriodForVatYear); one that has not
-      // started only when nothing else ends in `year`.
-      const { data: endingInYear } = await supabase
-        .from('fiscal_periods')
-        .select('period_start, period_end')
-        .eq('company_id', companyId)
-        .gte('period_end', `${year}-01-01`)
-        .lte('period_end', `${year}-12-31`)
-        .order('period_end', { ascending: false })
-      const candidates = (endingInYear ?? []) as { period_start: string; period_end: string }[]
-      const fp = fiscalPeriodForVatYear(candidates, year, todayIsoStockholm()) ?? candidates[0]
-      if (fp?.period_start && fp?.period_end) {
-        return { start: fp.period_start, end: fp.period_end, source: 'fiscal_period' }
-      }
     }
+    // No fiscal period given (or not one of the company's): the räkenskapsår
+    // ending in `year`, never an assumed calendar FY. Helårsmoms is filed per
+    // räkenskapsår (SFL 26 kap 10-11 §§), so for a broken or extended year the
+    // calendar-year assumption would put both the redovisningsperiod and the
+    // figures on the wrong period. For calendar-FY companies this is Jan-Dec
+    // of `year`. The year the picker names (fiscalPeriodForVatYear); one that
+    // has not started only when nothing else ends in `year`.
+    const { data: years, error: yearsError } = await supabase
+      .from('fiscal_periods')
+      .select('period_start, period_end')
+      .eq('company_id', companyId)
+      .order('period_start', { ascending: true })
+    if (yearsError) throw new Error(`fiscal_periods read failed: ${yearsError.message}`)
+    const recorded = (years ?? []) as { period_start: string; period_end: string }[]
+    const candidates = recorded
+      .filter((fy) => fy.period_end?.startsWith(`${year}-`))
+      .sort((a, b) => (a.period_end < b.period_end ? 1 : a.period_end > b.period_end ? -1 : 0))
+    const fp = fiscalPeriodForVatYear(candidates, year, todayIsoStockholm()) ?? candidates[0]
+    if (fp?.period_start && fp?.period_end) {
+      return { start: fp.period_start, end: fp.period_end, source: 'fiscal_period' }
+    }
+    if (recorded.length > 0) throw noFiscalYearEndsIn(year, recorded)
   }
   return {
     ...calculatePeriodDates(periodType, year, period),
     // Monthly and quarterly ARE calendar periods by law; only the yearly
-    // branch landing here means a räkenskapsår was asked for and not found.
+    // branch landing here means the company has no räkenskapsår recorded.
     source: periodType === 'yearly' ? 'calendar_fallback' : 'calendar',
   }
 }
@@ -189,15 +223,20 @@ export function isMomsAccount(account: string): boolean {
  * How a verifikat kept out of the rutor was recognised as a momsredovisning,
  * as the MCP VAT report labels it:
  *   - `tagged`: source_type 'vat_settlement';
- *   - `net_account_shape`: a declaration account AND a 2650/1650 line;
- *   - `tax_account_shape`: a pure 26xx / skattekonto (/ 3740) verifikat.
+ *   - `net_account_shape`: a declaration account AND a 2650/1650 line, not
+ *     a sale or a purchase with a same-side 2650/1650 line;
+ *   - `tax_account_shape`: a pure 26xx / skattekonto (/ 3740) verifikat;
+ *   - `moms_clearing_shape`: a pure 26xx (/ 3740) verifikat that clears
+ *     output VAT in debit against input VAT in credit, a momsredovisning
+ *     that nets to zero (a storno the other way round).
  * The classification itself is get_vat_declaration_totals' (migration
- * 20260920182259); no TypeScript copy decides a posted verifikat. The one
+ * 20260920182259, shapes in vat_declaration_special_entries, newest in
+ * 20261130120000); no TypeScript copy decides a posted verifikat. The one
  * restatement, momsredovisningShapeOfLines in lib/vat/voucher-vat-impact.ts, answers
  * for a voucher not posted yet (the staged create_voucher preview, crm#1447):
  * a change to the shapes in SQL changes it too.
  */
-export type MomsredovisningDetection = 'tagged' | 'net_account_shape' | 'tax_account_shape'
+export type MomsredovisningDetection = 'tagged' | 'net_account_shape' | 'tax_account_shape' | 'moms_clearing_shape'
 
 /** A momsredovisning entry detected by shape rather than source_type. */
 export interface VatSettlementShapedEntry {
@@ -268,7 +307,7 @@ interface VatTotalsRpcPayload {
  * out the rutor the moment the settlement is booked, turning the report, its
  * exports, and a later Skatteverket submission into an empty declaration
  * (#984). Intent is not recorded on manual and imported verifikat, so beyond
- * the tag it is inferred from shape. Three detection paths, all in the SQL:
+ * the tag it is inferred from shape. Four detection paths, all in the SQL:
  *
  *   - tagged: source_type 'vat_settlement' (the app's own settlement flow),
  *     filtered in the query;
@@ -277,8 +316,14 @@ interface VatTotalsRpcPayload {
  *     settlements booked before the tagged flow existed, manual vouchers,
  *     SIE-imported settlements, and storno reversals of a settlement
  *     (source_type 'storno', which would otherwise re-inflate the rutor after
- *     annullera). Deliberately broad: every arithmetic narrowing tried against
- *     production broke real settlements (#2805), so it stays as it is;
+ *     annullera). Deliberately broad on amounts: every arithmetic narrowing
+ *     tried against production broke real settlements, so none is compared.
+ *     One kind is left to the rutor: a sale or a purchase with a 2650/1650
+ *     line next to it, read from the sides. No declaration-account line
+ *     stands against a 2650/1650 line (a momsredovisning moves balances
+ *     between them, one in debit and the other in credit) and a declaration
+ *     line is a sales or purchase base outside 26xx. Only 26xx lines next to
+ *     a same-side 2650/1650 line move VAT balances and keep the shape;
  *   - tax-account shape (#2805): an entry with a 26xx declaration account and
  *     a skattekonto line (1630), no 2650/1650 line,
  *     and NOTHING else but 26xx and 3740. VAT settled, refunded or reassessed
@@ -286,6 +331,14 @@ interface VatTotalsRpcPayload {
  *     skattekonto, not a sale or a purchase. Purity is what keeps business
  *     verifikat in: 1630 D / 3980 K (a bidrag) and 5410 D / 2641 D / 1630 K
  *     still count.
+ *   - moms clearing shape: no 2650/1650 or skattekonto line,
+ *     nothing but 26xx and 3740, and an output VAT line in debit against an
+ *     input VAT line in credit. A period whose output VAT equals its input
+ *     VAT is settled without a 2650 amount, and the SIE import drops the zero
+ *     2650 line the source system wrote. The direction keeps business
+ *     verifikat in: reverse-charge or import VAT booked on its own (2645 D /
+ *     2614 K) charges VAT and still counts. A storno is read the other way
+ *     round, so the annulled pair stays out together.
  *
  * Opening balances (crm#1333). For a company that keeps books, VAT belongs
  * to the period in which it is booked or should have been booked under god
@@ -301,9 +354,11 @@ interface VatTotalsRpcPayload {
  * corrected IB nets to nothing instead of its storno passing for a
  * momsredovisning.
  *
- * The shapes cannot tell a settlement from a business verifikat that happens
- * to touch 2650 (a supplier invoice with input VAT booked against 2650, say).
- * No rule separates that tail; it needs an explicit per-entry override.
+ * The shapes cannot tell a settlement from a business verifikat with a
+ * declaration-account line against 2650 (a supplier invoice with input VAT
+ * booked against 2650, say), or from a purchase whose only declaration line
+ * is 26xx next to a same-side 2650/1650 line. No rule separates that tail; it
+ * has the explicit per-entry override (vat_momsredovisning_marks).
  *
  * Periodiseringar on customer invoices (crm#1919): the totals of a revenue
  * account hold the sale an invoice deferred to 29xx or accrued on 17xx on
@@ -327,9 +382,9 @@ export async function fetchVatAccountTotals(
   // but deliberately NOT p_ruta_accounts. That second list is the settlement
   // SHAPE detector: an entry with a line on it plus a line on 2650/1650 (or,
   // for its 26xx members, a pure movement against the skattekonto) is
-  // classified a momsredovisning and dropped from the totals entirely. A plain
-  // sale booked 1930 / 3013 / 2650 (a company clearing moms straight off the
-  // revenue voucher) would then vanish from its own declaration. The fixed
+  // classified a momsredovisning and dropped from the totals entirely. A
+  // voucher booked 3013 D / 2650 K (a company moving moms straight off its
+  // revenue account) would then vanish from its own declaration. The fixed
   // ACCOUNT_RUTA list is what defines settlement shape; user accounts widen
   // what is measured, never what counts as a momsredovisning.
   const { data, error } = await supabase.rpc('get_vat_declaration_totals', {
@@ -704,6 +759,23 @@ const NON_TURNOVER_REVENUE_ACCOUNTS: ReadonlySet<string> = new Set([
   '3960',
 ])
 
+/** A class 3 account the declaration needs no momskod for: a ruta sums it by its number, or it carries no omsättning. */
+function isRevenueAccountReadByNumber(account: string): boolean {
+  return Boolean(ACCOUNT_RUTA[account]) || NON_TURNOVER_REVENUE_ACCOUNTS.has(account)
+}
+
+/**
+ * Whether a class 3 account needs a momskod before the declaration can read
+ * it: no momskod, no momssats (configured, or inferred from its number and
+ * name), not summed by its number and not an account without omsättning. The
+ * account's half of revenueAccountsWithoutRuta, which adds the period's
+ * balance: the same resolution fetchDynamicVatAccounts runs, for a caller
+ * that holds the kontoplan and no period (the import result of the books act).
+ */
+export function revenueAccountNeedsVatCode(row: VatAccountClassificationRow): boolean {
+  return isUnclassifiedRevenueAccount(row) && !isRevenueAccountReadByNumber(row.account_number)
+}
+
 /**
  * 3950 Återvunna, tidigare avskrivna kundfordringar. A recovery booked by
  * lib/customer-loss reaches ruta 05 through the customer-loss rule below (its
@@ -884,7 +956,7 @@ export function revenueAccountsWithoutRuta(
 ): VatRevenueAccountWithoutRuta[] {
   const result: VatRevenueAccountWithoutRuta[] = []
   for (const [account, name] of dynamicVatAccounts.unconfiguredRevenueAccounts ?? []) {
-    if (ACCOUNT_RUTA[account] || NON_TURNOVER_REVENUE_ACCOUNTS.has(account)) continue
+    if (isRevenueAccountReadByNumber(account)) continue
     const t = totals.get(account)
     if (!t) continue
     const declaredElsewhere = account === CUSTOMER_LOSS_RECOVERY_ACCOUNT ? (customerLoss?.recoveredNet ?? 0) : 0

@@ -15,6 +15,9 @@ import useSWR from 'swr'
 import { BuildingLibraryIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, LightBulbIcon } from '@/components/icons'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
+import { BookingChecksLine, useFigurePointing } from '@/components/bookkeeping/BookingFigures'
+import { useDocumentReadingFigures, useDocumentRecord } from '@/components/bookkeeping/use-document-record'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
@@ -23,7 +26,9 @@ import { bankRowInitialLines } from '@/components/transactions/bank-row-lines'
 import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
+import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
 import { bookingWalk, toBookAmountLabel, toBookFilterOfBack, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { focusKeyAction, focusPosition, neighbour } from '@/lib/inkorg/focus'
@@ -33,6 +38,7 @@ import { rowProposal, type SuggestedTemplate } from '@/lib/transactions/category
 import { fetchProposalPreview } from '@/lib/hooks/use-proposal-preview'
 import { proposalLinesToFormLines, type ProposalLine } from '@/lib/bookkeeping/proposal-lines'
 import { takePickedProposal } from '@/lib/bookkeeping/booking-screen-pick'
+import { suggestionToFill } from '@/lib/transactions/booking-screen-fill'
 import { useProposalWhy } from '@/components/transactions/proposal-why'
 import { useToBookRows } from './use-to-book-rows'
 import { useClaimNavRow } from '@/components/dashboard/nav-row-claim'
@@ -255,7 +261,22 @@ function SectionLabel({ id, children }: { id?: string; children: React.ReactNode
   )
 }
 
-/** The two-column body: the underlag on the left, sticky on a wide screen while the kontering scrolls. */
+/**
+ * The underlag viewer. From lg it fills its sticky column. Below lg it stacks
+ * above the kontering at 35vh: a multi-page PDF scrolls inside it, and a
+ * taller box took most vertical swipes on a phone, so the form under it was
+ * hard to reach.
+ *
+ * Pointing at a figure in the kontering (a row, the date, the sum, a check)
+ * marks where the underlag's record read it (BookingFigures.tsx), and the
+ * line over Bokför holds what is about to be booked against that record.
+ */
+const VIEWER_CLASS = 'h-[35vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1'
+
+/**
+ * The two-column body: the underlag on the left, sticky on a wide screen while
+ * the kontering scrolls, the width between them the person's (DocumentSplit).
+ */
 function BookingColumns({
   underlag,
   kontering,
@@ -274,20 +295,23 @@ function BookingColumns({
   split?: boolean
 }) {
   const t = useTranslations('booking_screen')
+  const documentSplit = useDocumentSplit()
   return (
     <div
       ref={dropSurfaceRef}
-      className={split ? 'grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : 'grid grid-cols-1 gap-8'}
+      {...(split ? documentSplit.gridProps : {})}
+      className={split ? cn('grid grid-cols-1 gap-8', DOCUMENT_SPLIT_GRID.lg) : 'grid grid-cols-1 gap-8'}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => e.preventDefault()}
     >
       {split ? (
         <section
           aria-labelledby="booking-screen-underlag"
-          className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-16 lg:h-[calc(100dvh-11rem)] lg:self-start"
+          className="relative flex min-w-0 flex-col gap-3 lg:sticky lg:top-16 lg:h-[calc(100dvh-11rem)] lg:self-start"
         >
           <SectionLabel id="booking-screen-underlag">{t('underlag_label')}</SectionLabel>
           {underlag}
+          <DocumentSplitDivider split={documentSplit} from="lg" gap={8} />
         </section>
       ) : null}
       <section aria-labelledby="booking-screen-kontering" className="min-w-0 space-y-3">
@@ -354,26 +378,42 @@ function TransactionBooking({
   }, [transaction, cashAccounts, cashAccountsLoading])
 
   // The row's suggestion, the one Bankrader shows, when the person has not
-  // picked an account already. Använd fills the grid with the lines the
+  // picked an account already. It fills the grid with the lines the
   // suggestion books (POST /api/bookkeeping/proposal-preview, as Bankrader's
-  // review does); nothing fills it by itself.
+  // review does): by itself when the screen opens (suggestionToFill), or on
+  // Använd when it was not filled. The person still checks it and books.
   const proposal = useRowProposal(transaction.id, account === null)
   const whyFor = useProposalWhy()
-  const [used, setUsed] = useState<{ proposal: BookingProposal; lines: ProposalLine[] } | null>(null)
+  const [used, setUsed] = useState<{ proposal: BookingProposal; lines: ProposalLine[]; filled: boolean } | null>(null)
   const [applying, setApplying] = useState(false)
+  const [filling, setFilling] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
-  const applyProposal = async (chosen: BookingProposal) => {
-    onTouched()
-    setApplying(true)
+  // The person has begun on the kontering (any press, key or focus in it):
+  // a suggestion is no longer filled in over it.
+  const personStarted = useRef(false)
+  const markStarted = () => {
+    personStarted.current = true
+  }
+  const fillTried = useRef(false)
+  const applyProposal = async (chosen: BookingProposal, filled = false) => {
+    if (!filled) {
+      markStarted()
+      onTouched()
+    }
+    const setBusy = filled ? setFilling : setApplying
+    setBusy(true)
     setApplyError(null)
     try {
       const lines = await fetchProposalPreview({ transaction_id: transaction.id, booking: categorizeBodyFor(chosen) })
-      if (lines.length > 0) setUsed({ proposal: chosen, lines })
-      else setApplyError(t('offer_failed'))
+      // Begun while the lines were read: what the person did stays.
+      if (filled && personStarted.current) return
+      if (lines.length > 0) setUsed({ proposal: chosen, lines, filled })
+      else if (!filled) setApplyError(t('offer_failed'))
     } catch {
-      setApplyError(t('offer_failed'))
+      // A fill nobody asked for fails quietly: the suggestion stays offered.
+      if (!filled) setApplyError(t('offer_failed'))
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
   const applySuggestion = () => (proposal ? applyProposal(proposal) : undefined)
@@ -396,6 +436,22 @@ function TransactionBooking({
     // Once, on opening: the pick is the row's when the screen opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // The row's own suggestion, filled in once when it arrives, into the
+  // kontering as it opened. After the pick above, which runs first.
+  useEffect(() => {
+    const chosen = suggestionToFill({
+      suggestion: proposal,
+      personStarted: personStarted.current,
+      filledOrTried: fillTried.current || used !== null || applying || filling || pickPending,
+    })
+    if (!chosen) return
+    fillTried.current = true
+    void applyProposal(chosen, true)
+    // Run when the suggestion arrives or a pick settles; the refs and
+    // suggestionToFill keep it to once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal, pickPending])
 
   const detachEarlierUnderlag = () =>
     attachments.detachEarlier({
@@ -429,18 +485,27 @@ function TransactionBooking({
   const shownDocumentId = viewer.documentId
   const hasDocument = shownDocumentId != null
 
+  // Where a figure pointed at stands on the underlag (its stored record), and
+  // the checks over Bokför (its reading, the record filling what it lacks).
+  const record = useDocumentRecord(shownDocumentId)
+  const reading = useDocumentReadingFigures(shownDocumentId)
+  const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
+  const pointing = useFigurePointing()
+
   return (
     <>
       <section aria-labelledby="booking-screen-betalning" className="space-y-2">
         <SectionLabel id="booking-screen-betalning">{t('payment_label')}</SectionLabel>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-control px-3 py-2 text-sm shadow-raised">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-control px-3 py-2 text-sm shadow-raised" {...pointing.handlers}>
           <BuildingLibraryIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium text-strong">{bankAccountName ?? bankAccount ?? t('bank_line_description')}</span>
-          <span className="date-figures text-muted-foreground">{formatDate(transaction.date)}</span>
+          <span className="date-figures text-muted-foreground" data-booking-figure="date">
+            {formatDate(transaction.date)}
+          </span>
           <span className="min-w-0 truncate text-muted-foreground" data-ph-mask="">
             {transaction.description}
           </span>
-          <span className="ml-auto tabular-nums text-strong" data-ph-mask="">
+          <span className="ml-auto tabular-nums text-strong" data-ph-mask="" data-booking-figure="total">
             {amountLabel}
           </span>
         </div>
@@ -492,7 +557,8 @@ function TransactionBooking({
                 documentId={shownDocumentId}
                 mime={viewer.mime}
                 fileName={viewer.fileName}
-                className="h-[60vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1"
+                className={VIEWER_CLASS}
+                highlight={figureRegion(record, pointing.figure)}
               />
               <HeldUnderlagRows
                 attachments={attachments}
@@ -505,15 +571,27 @@ function TransactionBooking({
         }
         kontering={
           bankAccount !== null ? (
-            <>
+            // A press, key or focus here is the person's: a suggestion still
+            // on its way is not filled in over it.
+            <div
+              className="space-y-3"
+              onPointerDownCapture={markStarted}
+              onKeyDownCapture={markStarted}
+              onFocusCapture={markStarted}
+              {...pointing.handlers}
+            >
               {used ? (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <CheckIcon className="h-4 w-4 text-success" aria-hidden="true" />
                   <span className="text-foreground/80">{t('offer_used', { name: used.proposal.name_sv })}</span>
+                  {/* Filled without a press: the why the offer showed stays beside it. */}
+                  {used.filled && <span className="text-xs text-muted-foreground">{whyFor(used.proposal)}</span>}
                   <Button variant="ghost" onClick={() => setUsed(null)}>
                     {t('offer_undo')}
                   </Button>
                 </div>
+              ) : filling ? (
+                <p className="text-sm text-muted-foreground">{t('offer_applying')}</p>
               ) : proposal ? (
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-control px-3 py-2 text-sm shadow-raised">
@@ -564,6 +642,9 @@ function TransactionBooking({
                     currency: transaction.currency ?? 'SEK',
                   }}
                   onDuplicateMatched={(journalEntryId) => void handleBooked(journalEntryId)}
+                  // The verifikat is dated the day the money moved: the date
+                  // passes inside the days the underlag may be paid on.
+                  beforeActions={(draft) => <BookingChecksLine checks={bookingChecks({ ...draft, bankRow: true }, figures)} />}
                 />
               )}
               {nextUp && (
@@ -575,7 +656,7 @@ function TransactionBooking({
                   })}
                 </p>
               )}
-            </>
+            </div>
           ) : null
         }
       />
@@ -598,6 +679,10 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
   const dropSurfaceRef = useRef<HTMLDivElement>(null)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
   const shown = uploadedFiles.find((f) => f.status === 'uploaded' && f.id)
+  const record = useDocumentRecord(shown?.id ?? null)
+  const reading = useDocumentReadingFigures(shown?.id ?? null)
+  const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
+  const pointing = useFigurePointing()
 
   return (
     <>
@@ -615,18 +700,22 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
               documentId={shown.id}
               mime={shown.file.type || null}
               fileName={shown.fileName}
-              className="h-[60vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1"
+              className={VIEWER_CLASS}
+              highlight={figureRegion(record, pointing.figure)}
             />
           ) : null
         }
         kontering={
-          <JournalEntryForm
-            bare
-            onPage
-            onEntryCreated={() => onDone()}
-            onUploadedFilesChange={setUploadedFiles}
-            uploadDropSurfaceRef={dropSurfaceRef}
-          />
+          <div {...pointing.handlers}>
+            <JournalEntryForm
+              bare
+              onPage
+              onEntryCreated={() => onDone()}
+              onUploadedFilesChange={setUploadedFiles}
+              uploadDropSurfaceRef={dropSurfaceRef}
+              beforeActions={(draft) => <BookingChecksLine checks={bookingChecks(draft, figures)} />}
+            />
+          </div>
         }
       />
     </>

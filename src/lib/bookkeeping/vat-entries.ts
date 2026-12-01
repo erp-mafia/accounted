@@ -39,6 +39,7 @@ export function getVatRate(treatment: VatTreatment): number {
     case 'reverse_charge_domestic':
     case 'export':
     case 'exempt':
+    case 'outside_scope':
       return 0
     default:
       return 0.25
@@ -552,6 +553,11 @@ export function outputVatTreatmentOfAccount(account: string): 'standard_25' | 'r
   const role = bookingVatRole(account)
   return role === 'standard_25' || role === 'reduced_12' || role === 'reduced_6' ? role : null
 }
+
+// The same rule for a fiktiv-moms output account (2614 is 25 %, 2624 12 %),
+// defined beside the ruta table it is read off, and the offset of a basis
+// pair, beside the basis accounts.
+export { fiktivOutputVatRate, isBasisOffsetAccount } from '@/lib/vat/moms-box-mapping'
 
 /**
  * Which kind of booking a moms account belongs to: utgående moms is a sale's,

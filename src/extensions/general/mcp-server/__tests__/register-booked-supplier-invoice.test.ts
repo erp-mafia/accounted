@@ -103,7 +103,7 @@ describe('gnubok_register_booked_supplier_invoice: staging', () => {
     expect(isRegisterBookedInvoiceParams(staged.params)).toBe(true)
     // Exactly what the commit re-validates: a staged row the executor would refuse is a broken approval.
     expect(RegisterBookedSupplierInvoiceParamsSchema.parse(staged.params)).toEqual({ mode: 'register_booked', ...ARGS })
-    expect(staged.title).toBe('Registrera bokförd leverantörsfaktura 7781: Leverantören AB 10000 SEK, kvar 4000 per 2026-03-31 (verifikat D45)')
+    expect(staged.title).toBe('Registrera bokförd leverantörsfaktura 7781: Leverantören AB, 10\u00a0000,00 SEK, kvar 4\u00a0000,00 per 2026-03-31 (verifikat D45)')
     expect(staged.preview_data).toMatchObject({
       supplier_name: 'Leverantören AB',
       supplier_invoice_number: '7781',

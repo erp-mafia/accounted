@@ -566,7 +566,11 @@ export async function correctSalaryRun(
       companyId,
       userId,
       entryId,
-      // Built only while the port is on: off, reverseEntry gets the call it always did.
+      // The run's verifikat are reversed together here, so the salary run's
+      // reversal hook, which refuses a storno of one of them alone, lets
+      // these through.
+      options: { salaryRunCorrection: true },
+      // Built only while the port is on: off, no event is recorded.
       event: () => salaryRunCorrectionBusinessEvent(runId, correctedOn, linkBasisColumns('user_created')),
       role: 'reversal',
     })
@@ -642,6 +646,11 @@ export async function correctSalaryRun(
       is_correction: true,
       corrects_run_id: originalRun.id,
       notes: correctionNotes(originalRun),
+      // An extra run's correction keeps its number (several runs in one
+      // month): the original is 'corrected' and out of the period index.
+      ...(typeof originalRun.run_number === 'number' && originalRun.run_number > 1
+        ? { run_number: originalRun.run_number }
+        : {}),
     })
     .select()
     .single()

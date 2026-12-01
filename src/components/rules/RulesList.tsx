@@ -28,6 +28,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { ruleCategoryAccount, ruleOneClick, type RuleMode, type RuleOneClick, type RuleRow } from '@/lib/rules/model'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { accountLabel, counterpartyTitle, ruleTitle } from './rule-text'
+import { PauseRuleDialog } from './PauseRuleDialog'
 
 const LADDER: RuleMode[] = ['proposed', 'propose', 'auto', 'paused']
 type Filter = 'all' | RuleMode
@@ -55,6 +56,7 @@ export function oneClickText(t: (key: string, values?: Record<string, number>) =
     import: 'one_click_import',
     paused: 'one_click_paused',
     proposed: 'one_click_proposed',
+    vat_unknown: 'one_click_vat_unknown',
   }
   return t(keys[oneClick.kind])
 }
@@ -140,6 +142,9 @@ export default function RulesList() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
+  // The rule the pause dialog asks about; kept while it closes so its title stays.
+  const [pauseTarget, setPauseTarget] = useState<RuleRow | null>(null)
+  const [pausing, setPausing] = useState(false)
 
   const rows = useMemo(() => {
     const all = data ?? []
@@ -339,7 +344,15 @@ export default function RulesList() {
                           {r.mode === 'paused' ? (
                             <DropdownMenuItem disabled={!canWrite} onClick={() => void setMode(r, 'propose')}>{t('resume')}</DropdownMenuItem>
                           ) : (
-                            <DropdownMenuItem disabled={!canWrite} onClick={() => void setMode(r, 'paused')}>{t('pause')}</DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={!canWrite}
+                              onClick={() => {
+                                setPauseTarget(r)
+                                setPausing(true)
+                              }}
+                            >
+                              {t('pause')}
+                            </DropdownMenuItem>
                           )}
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -351,6 +364,18 @@ export default function RulesList() {
           </tbody>
         </table>
       </div>
+
+      {pauseTarget && (
+        <PauseRuleDialog
+          open={pausing}
+          onOpenChange={setPausing}
+          rule={pauseTarget}
+          onPaused={async () => {
+            toast({ title: t('toast_paused') })
+            await mutate()
+          }}
+        />
+      )}
     </div>
   )
 }

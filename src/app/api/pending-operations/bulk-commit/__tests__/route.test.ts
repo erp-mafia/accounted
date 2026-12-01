@@ -42,7 +42,8 @@ vi.mock('@/lib/supplier-invoices/attest-decision-notify', () => ({
   createAttestDecisionBatch: () => attestBatch,
 }))
 
-import { POST } from '../route'
+import { POST, maxDuration } from '../route'
+import { BULK_COMMIT_START_BUDGET_MS } from '@/lib/pending-operations/bulk-commit-budget'
 
 const emptyParams = { params: Promise.resolve({}) }
 
@@ -192,6 +193,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       failed: 1,
       skipped: 0,
       rejected: 0,
+      not_started: 0,
     })
     expect(mockCommit).not.toHaveBeenCalled()
   })
@@ -231,6 +233,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       failed: 0,
       skipped: 2,
       rejected: 0,
+      not_started: 0,
     })
     expect(mockCommit).not.toHaveBeenCalled()
     expect(mockRecordAppApproval).not.toHaveBeenCalled()
@@ -454,6 +457,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       failed: 0,
       skipped: 0,
       rejected: 0,
+      not_started: 0,
     })
     expect(mockCommit).toHaveBeenCalledTimes(2)
     expect(mockCommit).toHaveBeenCalledWith(
@@ -555,6 +559,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       failed: 0,
       skipped: 0,
       rejected: 1,
+      not_started: 0,
     })
   })
 
@@ -630,7 +635,59 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       failed: 2,
       skipped: 1,
       rejected: 1,
+      not_started: 0,
     })
     expect(mockCommit).toHaveBeenCalledTimes(3)
+  })
+  describe('the start budget: never cut off mid-commit', () => {
+    it('leaves the route at least 120 s of its ceiling for the last proposal and the attest mails', () => {
+      expect(maxDuration * 1000 - BULK_COMMIT_START_BUDGET_MS).toBeGreaterThanOrEqual(120_000)
+    })
+
+    it('stops claiming once the budget is spent and answers the rest not_started, unclaimed', async () => {
+      let clock = 0
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+      try {
+        enqueue({
+          data: [
+            makeOp({ id: VALID_ID_1, created_at: '2026-11-29T10:00:01Z' }),
+            makeOp({ id: VALID_ID_2, created_at: '2026-11-29T10:00:02Z' }),
+            makeOp({ id: VALID_ID_3, created_at: '2026-11-29T10:00:03Z' }),
+            makeOp({ id: VALID_ID_4, status: 'committed', created_at: '2026-11-29T10:00:04Z' }),
+          ],
+        })
+        // Each approval takes 100 s: the second ends past the 180 s budget.
+        mockCommit.mockImplementation(async () => {
+          clock += 100_000
+          return { status: 'committed', data: {} }
+        })
+
+        const request = createMockRequest('/api/pending-operations/bulk-commit', {
+          method: 'POST',
+          body: { ids: [VALID_ID_1, VALID_ID_2, VALID_ID_3, VALID_ID_4] },
+        })
+        const { status, body } = await parseJsonResponse<{
+          data: {
+            results: Array<{ id: string; status: string; error?: string }>
+            summary: Record<string, number>
+          }
+        }>(await POST(request, emptyParams))
+
+        expect(status).toBe(200)
+        expect(body.data.results).toEqual([
+          { id: VALID_ID_1, status: 'committed' },
+          { id: VALID_ID_2, status: 'committed' },
+          { id: VALID_ID_3, status: 'not_started' },
+          // An already handled one still gets its answer past the budget: nothing is claimed for it.
+          { id: VALID_ID_4, status: 'skipped', error: 'Redan hanterad (godkänd)' },
+        ])
+        expect(body.data.summary).toMatchObject({ total: 4, committed: 2, skipped: 1, not_started: 1 })
+        expect(mockCommit).toHaveBeenCalledTimes(2)
+        expect(mockRecordAppApproval).toHaveBeenCalledTimes(2)
+        expect(attestBatch.flush).toHaveBeenCalledTimes(1)
+      } finally {
+        nowSpy.mockRestore()
+      }
+    })
   })
 })

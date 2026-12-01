@@ -117,27 +117,6 @@ export async function exchangeSkvCode(code: string, redirectUri: string, codeVer
   return postToken(body, SKATTEVERKET_EXCHANGE_TIMEOUT_MS, 'Skatteverket token exchange')
 }
 
-/**
- * SKV's terminal dead-refresh-token dialects, matched against the error
- * message postToken throws (which embeds status + body). The same set the
- * instance-side extension classifies as SESSION_EXPIRED on the direct path:
- * 404 id_not_found / "refresh token is not found", 400 "Refresh Token status
- * is expired", and OAuth2's standard 400 invalid_grant. `per`-flow refresh
- * tokens live 65 minutes, so this is the DOMINANT refresh outcome, not an
- * edge case: the broker must distinguish it from transient failures or every
- * connector instance loses its reconnect flow (skeptic refutation on PR6b-2).
- * Config-shaped 400s (invalid_client, invalid_scope) deliberately do NOT
- * match: a reconnect cannot fix those.
- */
-export function isSkvDeadRefreshTokenError(message: string): boolean {
-  return (
-    (/\b404\b/.test(message) && /id_not_found|refresh token is not found/i.test(message)) ||
-    (/\b400\b/.test(message) &&
-      (/refresh token status is expired/i.test(message) ||
-        /"error"\s*:\s*"invalid_grant"/i.test(message)))
-  )
-}
-
 export async function refreshSkvToken(refreshToken: string): Promise<SkvTokenResponse> {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -173,36 +152,4 @@ export function generatePkcePair(): { verifier: string; challenge: string } {
   const verifier = crypto.randomBytes(64).toString('base64url')
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
   return { verifier, challenge }
-}
-
-/**
- * The Skatteverket data-API base URLs, keyed by the short service segment the
- * connector proxy exposes. One integrator, several backing APIs; the instance
- * addresses them as /api/connect/skv/api/<service>/<path>.
- */
-export const SKV_API_BASES: Record<string, () => string> = {
-  moms: () => requireHttpsUrl(process.env.SKATTEVERKET_API_BASE_URL || 'https://api.test.skatteverket.se/momsdeklaration/v1', 'SKATTEVERKET_API_BASE_URL'),
-  skattekonto: () => requireHttpsUrl(process.env.SKATTEVERKET_SKATTEKONTO_API_BASE_URL || 'https://api.test.skatteverket.se/beskattning/skattekonto/v2', 'SKATTEVERKET_SKATTEKONTO_API_BASE_URL'),
-  'agd-inlamning': () => requireHttpsUrl(process.env.SKATTEVERKET_AGD_INLAMNING_API_BASE_URL || 'https://api.test.skatteverket.se/arbetsgivardeklaration/inlamning/v1', 'SKATTEVERKET_AGD_INLAMNING_API_BASE_URL'),
-  'agd-period': () => requireHttpsUrl(process.env.SKATTEVERKET_AGD_PERIOD_API_BASE_URL || 'https://api.test.skatteverket.se/arbetsgivardeklaration/hanteraredovisningsperiod/v1', 'SKATTEVERKET_AGD_PERIOD_API_BASE_URL'),
-}
-
-function apigwClientId(): string {
-  const v = process.env.SKATTEVERKET_APIGW_CLIENT_ID
-  if (!v) throw new Error('SKATTEVERKET_APIGW_CLIENT_ID is required')
-  return v
-}
-function apigwClientSecret(): string {
-  const v = process.env.SKATTEVERKET_APIGW_CLIENT_SECRET
-  if (!v) throw new Error('SKATTEVERKET_APIGW_CLIENT_SECRET is required')
-  return v
-}
-
-/** The API-gateway headers Arcim's registered client must add to every SKV data call. */
-export function skvGatewayHeaders(): Record<string, string> {
-  return {
-    Client_Id: apigwClientId(),
-    Client_Secret: apigwClientSecret(),
-    skv_client_correlation_id: crypto.randomUUID(),
-  }
 }

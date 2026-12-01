@@ -26,6 +26,7 @@ import {
   toBookListHref,
   toBookRowDoor,
   toBookScreenSubject,
+  toBookShowsPaymentColumn,
   TO_BOOK_FILTER_PARAM,
   TO_BOOK_FILTERS,
   type ToBookFilter,
@@ -84,6 +85,10 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
 
   const counts = useMemo(() => toBookCounts(rows), [rows])
   const shown = rows.filter((r) => inToBookFilter(r, filter))
+  // Betalning only while the rows on screen come from more than one source:
+  // with one bank account it said the same name on every row. The booking
+  // screen a row opens still names the account.
+  const showPayment = toBookShowsPaymentColumn(shown)
   const filterLabel: Record<ToBookFilter, string> = {
     all: t('filter_all'),
     missing: t('filter_missing'),
@@ -150,19 +155,25 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
     <div className="space-y-4">
       <PageHeader title={t('title')} />
 
-      <SegmentedControl
-        aria-label={t('filter_label')}
-        value={filter}
-        onChange={setFilter}
-        // Skattekonto and Att matcha are filters only where there are such rows.
-        options={TO_BOOK_FILTERS.filter(
-          (f) => (f !== 'skattekonto' && f !== 'suggested') || counts[f] > 0 || filter === f,
-        ).map((f) => ({
-          value: f,
-          label: filterLabel[f],
-          count: counts[f],
-        }))}
-      />
+      {/* Each chip keeps its label on one line, and the row scrolls on its
+          own when it is wider than a phone: the page never grows wider than
+          the screen. */}
+      <div className="overflow-x-auto">
+        <SegmentedControl
+          aria-label={t('filter_label')}
+          value={filter}
+          onChange={setFilter}
+          className="whitespace-nowrap"
+          // Skattekonto and Att matcha are filters only where there are such rows.
+          options={TO_BOOK_FILTERS.filter(
+            (f) => (f !== 'skattekonto' && f !== 'suggested') || counts[f] > 0 || filter === f,
+          ).map((f) => ({
+            value: f,
+            label: filterLabel[f],
+            count: counts[f],
+          }))}
+        />
+      </div>
 
       {failed ? (
         <LoadError title={t('load_error')} onRetry={() => void retry()} />
@@ -182,14 +193,16 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
         />
       ) : (
         <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
-          <table className="w-full min-w-[720px] border-collapse text-sm">
+          {/* On a phone (below sm) the row is Datum, Vad and Belopp: Betalning
+              and Underlag hide, and the table drops its minimum width. */}
+          <table className="w-full border-collapse text-sm sm:min-w-[720px]">
             <thead>
               <tr>
                 <th className={TH_CLASS}>{t('col_date')}</th>
                 {/* w-full: the name takes the width the other columns leave, and truncates only past it. */}
                 <th className={cn(TH_CLASS, 'w-full')}>{t('col_what')}</th>
-                <th className={TH_CLASS}>{t('col_payment')}</th>
-                <th className={TH_CLASS}>{t('col_underlag')}</th>
+                {showPayment && <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_payment')}</th>}
+                <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('col_underlag')}</th>
                 <th className={cn(TH_CLASS, 'text-right')}>{t('col_amount')}</th>
                 <th className={cn(TH_CLASS, 'w-8')} aria-hidden="true" />
               </tr>
@@ -229,16 +242,18 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
                       )}
                     </div>
                   </td>
-                  <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
-                    {row.kind === 'bank' ? (
-                      <span className="text-foreground/80">{accountName(row.cashAccountId) ?? t('payment_bank')}</span>
-                    ) : row.kind === 'skattekonto' ? (
-                      <span className="text-foreground/80">{t('payment_skattekonto')}</span>
-                    ) : (
-                      <Badge variant="secondary">{t('payment_none')}</Badge>
-                    )}
-                  </td>
-                  <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
+                  {showPayment && (
+                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>
+                      {row.kind === 'bank' ? (
+                        <span className="text-foreground/80">{accountName(row.cashAccountId) ?? t('payment_bank')}</span>
+                      ) : row.kind === 'skattekonto' ? (
+                        <span className="text-foreground/80">{t('payment_skattekonto')}</span>
+                      ) : (
+                        <Badge variant="secondary">{t('payment_none')}</Badge>
+                      )}
+                    </td>
+                  )}
+                  <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>
                     {/* Missing is most rows, so it is muted text; the chip
                         marks the exception, a receipt found for the row. */}
                     {row.underlag === 'missing' ? (

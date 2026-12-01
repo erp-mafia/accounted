@@ -561,7 +561,10 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     deductibility: 'full',
     special_rules_sv: 'Persontransport har 6% moms (flyg, tåg, taxi)',
     mcc_codes: [3000, 3001, 3002, 3003, 4511, 4011, 4111, 4112, 4131, 4121],
-    keywords: ['flyg', 'sas', 'norwegian', 'bra', 'flight', 'tåg', 'train', 'sj', 'sl', 'västtrafik', 'skånetrafiken', 'kollektivtrafik', 'taxi', 'uber', 'bolt', 'cab'],
+    // Ride apps as whole words ("HUBER", "Boltzmann" are not rides), and not
+    // their meal deliveries (Uber Eats, Bolt Food), which are no persontransport.
+    keywords: ['flyg', 'sas', 'norwegian', 'bra', 'flight', 'tåg', 'train', 'sj', 'sl', 'västtrafik', 'skånetrafiken', 'kollektivtrafik', 'taxi', '=uber', '=bolt', 'cab'],
+    excluded_keywords: ['=eats', '=food'],
     risk_level: 'LOW',
     requires_review: false,
     impact_score: 7,
@@ -893,6 +896,18 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
       'Transaktionsavgifter är en momsfri betaltjänst (ML 10 kap. 33 §), även från Irland: ingen omvänd moms och inget i momsdeklarationen. Stripes programvara (Billing, Radar, Tax) är momspliktig och bokförs separat.',
     mcc_codes: [],
     keywords: ['stripe'],
+    // Stripe's software, as its own balance rows name it ("Stripe: Billing -
+    // Usage Fee", "Stripe: Automatic Taxes", "Stripe: Tax Api Calculation")
+    // or a bank row does ("Stripe Tax calculation fee"): taxable, so never
+    // proposed as this exempt fee. Whole words with the product right after
+    // "Stripe", because a processing fee row carries the payer's name after
+    // "Stripe-betalning", which may read "Tax" or "Billing"
+    // (extensions/general/stripe/lib/transaction-sync.ts).
+    excluded_keywords: [
+      '=stripe billing', '=stripe automatic tax', '=stripe automatic taxes', '=stripe tax',
+      '=stripe radar', '=stripe invoicing', '=stripe sigma', '=stripe revenue recognition',
+      '=stripe identity',
+    ],
     risk_level: 'LOW',
     requires_review: false,
     impact_score: 8,
@@ -1003,21 +1018,25 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     group: 'telecom',
     direction: 'expense',
     entity_applicability: 'all',
-    debit_account: '6211',
+    debit_account: '6212',
     credit_account: '1930',
     vat_treatment: 'standard_25',
     vat_rate: 0.25,
     deductibility: 'conditional',
     deductibility_note_sv: 'Blandad användning: bara yrkesmässig del avdragsgill',
     mcc_codes: [4812, 4813, 4814],
-    keywords: ['mobil', 'tele2', 'telia', 'tre', 'telenor', 'hallon', 'comviq', 'mobilabonnemang', 'telefon', 'fast telefon', 'ip-telefoni', 'voip'],
+    keywords: ['mobil', 'tele2', 'telia', 'tre', 'telenor', 'hallon', 'comviq', 'mobilabonnemang', 'telefon'],
+    // A landline, VoIP or switchboard bill belongs on 6211 Fast telefoni, not
+    // on this template's 6212 Mobiltelefon (BAS 2026). 'växel' sits inside any
+    // switchboard compound: telefonväxel, växeltjänst, molnväxel.
+    excluded_keywords: ['fast telefon', 'fasttelefon', 'ip-telefon', 'ip telefon', 'voip', 'växel'],
     risk_level: 'LOW',
     requires_review: false,
     impact_score: 8,
     auto_match_confidence: 0.85,
     default_private: false,
     fallback_category: 'expense_other',
-    description_sv: 'Telefon och mobilabonnemang (granska yrkesmässig andel)',
+    description_sv: 'Mobilabonnemang (granska yrkesmässig andel)',
     common: true,
   },
   {
@@ -1161,6 +1180,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     deductibility: 'full',
     mcc_codes: [],
     keywords: ['preliminärskatt', 'skatt', 'tax', 'skatteverket', 'skattekonto'],
+    // A provider's fee that names a tax (Stripe Tax, a tax API, a transfer
+    // service's fee on a tax payment) is a cost, not tax paid.
+    excluded_keywords: ['stripe', '=api', '=calculation', '=fee', '=fees', '=charge', '=charges'],
     risk_level: 'NONE',
     requires_review: true,
     impact_score: 7,
@@ -1618,7 +1640,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     group: 'private_transfers',
     direction: 'transfer',
     entity_applicability: 'aktiebolag',
-    debit_account: '1680',
+    // BAS 1685 Kortfristiga fordringar hos delägare eller närstående: the
+    // owner loan register's default and the årsredovisning's shareholder loans.
+    debit_account: '1685',
     credit_account: '1930',
     vat_treatment: null,
     vat_rate: 0,
@@ -2707,6 +2731,18 @@ export function buildMappingResultFromTemplate(
   }
 }
 
+/** Whether a template names the skattekonto (1630) on either form's accounts (templateTouchesSkattekonto). */
+export function bookingTemplateTouchesSkattekonto(
+  template: Pick<BookingTemplate, 'debit_account' | 'credit_account' | 'debit_account_ab' | 'credit_account_ab'>,
+): boolean {
+  return templateTouchesSkattekonto([
+    template.debit_account,
+    template.credit_account,
+    template.debit_account_ab,
+    template.credit_account_ab,
+  ])
+}
+
 /**
  * The skattekonto account buildMappingResultFromTemplate takes for this
  * company: read (resolveSkattekontoAccount, which throws when it cannot be
@@ -2718,12 +2754,5 @@ export async function templateSkattekontoAccountFor(
   companyId: string,
   template: Pick<BookingTemplate, 'debit_account' | 'credit_account' | 'debit_account_ab' | 'credit_account_ab'>,
 ): Promise<SkattekontoLedgerAccount | undefined> {
-  return templateTouchesSkattekonto([
-    template.debit_account,
-    template.credit_account,
-    template.debit_account_ab,
-    template.credit_account_ab,
-  ])
-    ? await resolveSkattekontoAccount(supabase, companyId)
-    : undefined
+  return bookingTemplateTouchesSkattekonto(template) ? await resolveSkattekontoAccount(supabase, companyId) : undefined
 }

@@ -305,6 +305,24 @@ describe('mapTrialBalancesToK2', () => {
     expect(res.rr['HandelsvarorKostnader'].current).toBe(3_000)
   })
 
+  it('splits class 4 purchases by the BAS 2026 group tags (40-42 and 498x handelsvaror, 43-48 råvaror och förnödenheter)', () => {
+    const rows = [
+      row('3010', 'Försäljning', 0, 100_000),
+      row('4010', 'Inköp av handelsvaror i Sverige', 10_000, 0),
+      row('4075', 'Inköp av handelsvaror från annat EU-land, 25 % moms', 2_000, 0),
+      row('4211', 'Sålda handelsvaror positiv VMB 25 %', 400, 0),
+      row('4981', 'Sålda värdepappers anskaffningsvärde', 300, 0),
+      row('4310', 'Inköp av råvaror och material i Sverige', 1_000, 0),
+      row('4545', 'Import av råvaror och material, 25 % moms', 200, 0),
+      row('4610', 'Inköp av tjänster och underentreprenader', 3_000, 0),
+      row('4731', 'Erhållna kassarabatter (Råvaror och förnödenheter)', 0, 100),
+      row('4890', 'Övriga produktionskostnader', 50, 0),
+    ]
+    const res = mapTrialBalancesToK2({ full: rows, preClosing: rows }, null)
+    expect(res.rr['HandelsvarorKostnader'].current).toBe(12_700)
+    expect(res.rr['RavarorFornodenheterKostnader'].current).toBe(4_150)
+  })
+
   it('routes 77xx nedskrivningar per K2 split (7710-7733 → anläggningstillgångar, 7740/7790 → omsättningstillgångar)', () => {
     const rows = [
       row('7710', 'Nedskrivningar av immateriella anläggningstillgångar', 10_000, 0),
@@ -734,6 +752,29 @@ describe('mapTrialBalancesToK2: comparison year and its closing entry (crm#1080)
     expect(res.totals.tillgangar.previous).toBe(1_001)
     expect(res.totals.egetKapitalSkulder.previous).toBe(1_001)
     expect(res.warnings).toEqual([`${DERIVED.replace('40000', '501')} ${CHECK}`])
+  })
+
+  it('derives the current year when the caller says it has no closing entry yet, and names it instead of warning', () => {
+    const open = mapTrialBalancesToK2(NEVER_CLOSED, null, { currentYearOpen: true })
+    expect(open.br['AretsResultatEgetKapital'].current).toBe(40_000)
+    expect(open.totals.tillgangar.current).toBe(253_000)
+    expect(open.totals.egetKapitalSkulder.current).toBe(253_000)
+    expect(open.currentYearDerived).toEqual({ result: 40_000, carriedIn: 0 })
+    expect(open.warnings).toEqual([])
+
+    // An earlier year's result still on 2099 is Balanserat resultat, as for a comparison year.
+    const rows = [...withBalanserat(PREVIOUS.preClosing, 45_000), carriedIn(15_000)]
+    const carried = mapTrialBalancesToK2({ full: rows, preClosing: rows }, null, { currentYearOpen: true })
+    expect(carried.br['AretsResultatEgetKapital'].current).toBe(40_000)
+    expect(carried.br['BalanseratResultat'].current).toBe(60_000)
+    expect(carried.currentYearDerived).toEqual({ result: 40_000, carriedIn: 15_000 })
+  })
+
+  it('reads a year marked open as booked when its books are closed', () => {
+    const res = mapTrialBalancesToK2(CURRENT, PREVIOUS, { currentYearOpen: true })
+    expect(figures(res)).toEqual(figures(closed))
+    expect(res.currentYearDerived).toBeUndefined()
+    expect(res.warnings).toEqual(closed.warnings)
   })
 
   it('derives a prior year mapped on its own only when the caller says it is one', () => {

@@ -5,6 +5,10 @@ import {
   createMockRouteParams,
   createQueuedMockSupabase,
 } from '@/tests/helpers'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+
+// Route path ids are uuids: the route answers its 404 to anything else before it reads.
+const SUP_1 = '76905851-aef5-5322-b2a3-61d490564d4e'
 
 const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({
@@ -20,10 +24,10 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 
-import { GET, PUT } from '../route'
+import { DELETE, GET, PUT } from '../route'
 
 const SUPPLIER = {
-  id: 'sup-1',
+  id: SUP_1,
   company_id: 'company-1',
   name: 'Beispiel GmbH',
   default_currency: 'EUR',
@@ -41,8 +45,8 @@ describe('GET /api/suppliers/[id]', () => {
   it('returns 401 when not authenticated', async () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
 
-    const request = new Request('http://localhost/api/suppliers/sup-1')
-    const response = await GET(request, createMockRouteParams({ id: 'sup-1' }))
+    const request = new Request(`http://localhost/api/suppliers/${SUP_1}`)
+    const response = await GET(request, createMockRouteParams({ id: SUP_1 }))
     const { status } = await parseJsonResponse(response)
 
     expect(status).toBe(401)
@@ -51,8 +55,8 @@ describe('GET /api/suppliers/[id]', () => {
   it('returns 404 when the supplier does not exist', async () => {
     enqueue({ data: null, error: { message: 'not found' } })
 
-    const request = new Request('http://localhost/api/suppliers/sup-1')
-    const response = await GET(request, createMockRouteParams({ id: 'sup-1' }))
+    const request = new Request(`http://localhost/api/suppliers/${SUP_1}`)
+    const response = await GET(request, createMockRouteParams({ id: SUP_1 }))
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
 
     expect(status).toBe(404)
@@ -74,8 +78,8 @@ describe('GET /api/suppliers/[id]', () => {
       error: null,
     })
 
-    const request = new Request('http://localhost/api/suppliers/sup-1')
-    const response = await GET(request, createMockRouteParams({ id: 'sup-1' }))
+    const request = new Request(`http://localhost/api/suppliers/${SUP_1}`)
+    const response = await GET(request, createMockRouteParams({ id: SUP_1 }))
     const { status, body } = await parseJsonResponse<{
       data: { stats: { invoice_count: number; by_currency: unknown[] } }
     }>(response)
@@ -102,8 +106,8 @@ describe('GET /api/suppliers/[id]', () => {
       error: null,
     })
 
-    const request = new Request('http://localhost/api/suppliers/sup-1')
-    const response = await GET(request, createMockRouteParams({ id: 'sup-1' }))
+    const request = new Request(`http://localhost/api/suppliers/${SUP_1}`)
+    const response = await GET(request, createMockRouteParams({ id: SUP_1 }))
     const { body } = await parseJsonResponse<{
       data: { stats: { by_currency: { currency: string; total_outstanding: number }[] } }
     }>(response)
@@ -118,8 +122,8 @@ describe('GET /api/suppliers/[id]', () => {
       error: null,
     })
 
-    const request = new Request('http://localhost/api/suppliers/sup-1')
-    const response = await GET(request, createMockRouteParams({ id: 'sup-1' }))
+    const request = new Request(`http://localhost/api/suppliers/${SUP_1}`)
+    const response = await GET(request, createMockRouteParams({ id: SUP_1 }))
     const { body } = await parseJsonResponse<{
       data: { stats: { by_currency: { currency: string; total_outstanding: number }[] } }
     }>(response)
@@ -194,5 +198,96 @@ describe('PUT /api/suppliers/[id]', () => {
     expect(status).toBe(400)
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(findCall('suppliers', 'update')).toBeUndefined()
+  })
+})
+
+// A supplier that supplier invoices still point at is never deleted:
+// supplier_invoices.supplier_id is ON DELETE RESTRICT, and an invoice keeps no
+// copy of the seller's name or address. That is a refusal, not a failure: it
+// was answered 500 with "Leverantören kunde inte tas bort.", which said
+// neither why nor that retrying would not help.
+describe('DELETE /api/suppliers/[id]', () => {
+  const mockUser = { id: 'user-1', email: 'test@test.se' }
+  const del = () =>
+    DELETE(
+      createMockRequest(`/api/suppliers/${SUP_1}`, { method: 'DELETE' }),
+      createMockRouteParams({ id: SUP_1 }),
+    )
+  type ErrorBody = { error: { code: string; message: string; details?: { invoice_count?: number } } }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
+  })
+
+  it('returns 401 when not authenticated', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
+    const { status } = await parseJsonResponse(await del())
+    expect(status).toBe(401)
+  })
+
+  it('refuses a supplier with a supplier invoice with a 409 that says why, and deletes nothing', async () => {
+    enqueue({ data: null, count: 1 })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await del())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SUPPLIER_DELETE_HAS_INVOICES')
+    expect(body.error.details?.invoice_count).toBe(1)
+    // What the supplier page's toast shows (getErrorMessage on the body).
+    expect(getErrorMessage(body, { context: 'supplier' })).toBe(
+      'Leverantören kan inte tas bort eftersom den har leverantörsfakturor. Fakturorna behöver leverantörens namn och adress.',
+    )
+    expect(findCall('suppliers', 'delete')).toBeUndefined()
+  })
+
+  it('answers the same refusal when the database refuses the delete (an invoice registered in between)', async () => {
+    enqueue({ data: null, count: 0 })
+    enqueue({
+      data: null,
+      count: null,
+      error: {
+        code: '23503',
+        message:
+          'update or delete on table "suppliers" violates foreign key constraint "supplier_invoices_supplier_id_fkey" on table "supplier_invoices"',
+      },
+    })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await del())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SUPPLIER_DELETE_HAS_INVOICES')
+  })
+
+  it('returns 404 when no supplier was deleted', async () => {
+    enqueue({ data: null, count: 0 })
+    enqueue({ data: null, count: 0 })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await del())
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('SUPPLIER_NOT_FOUND')
+  })
+
+  it('keeps an unexpected database error a 500', async () => {
+    enqueue({ data: null, count: 0 })
+    enqueue({ data: null, count: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await del())
+
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('SUPPLIER_DELETE_FAILED')
+  })
+
+  it('deletes a supplier no supplier invoice points at', async () => {
+    enqueue({ data: null, count: 0 })
+    enqueue({ data: null, count: 1 })
+
+    const { status, body } = await parseJsonResponse<{ success: boolean }>(await del())
+
+    expect(status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(findCall('suppliers', 'delete')).toBeDefined()
   })
 })

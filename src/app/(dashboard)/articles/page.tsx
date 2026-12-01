@@ -208,6 +208,10 @@ function ArticlesPageInner() {
     return arr
   }, [filteredArticles, sortColumn, sortDir])
   const visibleArticles = sortedArticles.slice(0, visibleCount)
+  // No article at all, active or not: the first-time EmptyState stands alone,
+  // with no toolbar, as there is nothing to filter (design.md convention 17).
+  // A search without hits keeps the toolbar, so it can be cleared.
+  const noArticlesYet = !isLoading && !loadFailed && !searchTerm && articles.length === 0
 
   return (
     <div className="space-y-8">
@@ -249,7 +253,7 @@ function ArticlesPageInner() {
       </div>
 
       {/* Toolbar: the currency filter, then search at the right end (V7 list toolbars) */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn('flex flex-wrap items-center gap-2', noArticlesYet && 'hidden')}>
         {/* A single-currency register needs no scope: the chip would be a
             control with one meaningful position. */}
         {availableCurrencies.length > 1 && (

@@ -9,6 +9,9 @@ import type { InvoiceMatchPool } from '@/lib/invoices/invoice-matching'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { dbError } from '@/lib/errors/db-error'
+import { chunk } from '@/lib/utils'
+import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
 import { amountToOre, BANK_REDATE_MAX_DAYS, contentBucketKey, descriptionsBridge, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
 import { addDaysIso } from '@/lib/dates/iso'
 import { classifyTransactionMethod } from '@/lib/transactions/transaction-method'
@@ -17,6 +20,7 @@ import { applyTransactionSplit } from '@/lib/transactions/parts-apply'
 import { createLogger } from '@/lib/logger'
 import { INGEST_MATCHERS } from '@/lib/composition/ingest-matchers'
 import { OPEN_INVOICES } from '@/lib/composition/open-invoices'
+import { DEPOSIT_SPLIT_BOOKING } from '@/lib/composition/deposit-split-booking'
 import { INGEST_FEEDS } from '@/lib/composition/ingest-feeds'
 import { feedCarriesSplits, feedRereadsStoredRows } from '@/lib/transactions/ingest-feed'
 import { createIngestClaims, INGEST_POOL_OWNERS, startIngestMatchers, type IngestBatch } from '@/lib/transactions/ingest-matcher'
@@ -398,8 +402,48 @@ export function rekeyIncomingExternalIds<T extends DedupRow>(
 }
 
 /**
+ * A uuid in an `.in()` list in the query string: its 36 characters and the
+ * encoded comma (%2C) after it. ID_READ_CHUNK of them are the room one read
+ * may take.
+ */
+const UUID_IN_LIST_LENGTH = 39
+
+/**
+ * What one value takes in an `.in()` list in the query string: supabase-js
+ * quotes a value holding a comma or a parenthesis, and the list is
+ * form-encoded, its commas included.
+ */
+function inListLength(value: string): number {
+  const listed = /[,()]/.test(value) ? `"${value}"` : value
+  return new URLSearchParams({ v: `${listed},` }).toString().length - 'v='.length
+}
+
+/**
+ * A batch's external_ids in slices of one `.in()` read each. The ids travel
+ * in the GET query string, and the gateway refuses a long one before
+ * PostgREST sees it (ID_READ_CHUNK in lib/reconciliation/limits.ts). An
+ * external_id is no uuid: a bank feed's runs to some 80 characters and the v1
+ * API takes 200, so a slice holds as many as fit the room ID_READ_CHUNK uuids
+ * take, counted by the batch's longest id, and never more than ID_READ_CHUNK.
+ */
+function externalIdSlices(externalIds: readonly string[]): string[][] {
+  const longest = externalIds.reduce((max, id) => Math.max(max, inListLength(id)), UUID_IN_LIST_LENGTH)
+  return chunk(externalIds, Math.max(1, Math.floor((ID_READ_CHUNK * UUID_IN_LIST_LENGTH) / longest)))
+}
+
+/**
  * Which of these external_ids are already stored for the company (Layer 1),
- * mapped to the stored row's id. Chunked to stay clear of URL length limits.
+ * mapped to the stored row's id. Read in slices (externalIdSlices); a slice
+ * answers at most one row per id (the unique index on (company_id,
+ * external_id)), so none comes near PostgREST's 1000-row cap.
+ *
+ * Throws when a slice cannot be read, before any row is decided. Its rows
+ * would otherwise count as new while their stored twins stay in the content
+ * buckets (buildIngestDedupState reserves only the stored rows found here):
+ * a genuinely new row of the same day, amount and text could then be taken
+ * for one of those twins and never be imported, and the unique index only
+ * turns back the re-read row itself. A bank sync whose batch fails keeps its
+ * window, so the next sync reads the same rows again.
  */
 export async function fetchStoredExternalIds(
   supabase: SupabaseClient,
@@ -407,13 +451,13 @@ export async function fetchStoredExternalIds(
   externalIds: string[],
 ): Promise<Map<string, string | null>> {
   const stored = new Map<string, string | null>()
-  for (let i = 0; i < externalIds.length; i += 500) {
-    const chunk = externalIds.slice(i, i + 500)
-    const { data } = await supabase
+  for (const ids of externalIdSlices(externalIds)) {
+    const { data, error } = await supabase
       .from('transactions')
       .select('id, external_id')
       .eq('company_id', companyId)
-      .in('external_id', chunk)
+      .in('external_id', ids)
+    if (error) throw dbError(error, 'Stored external_id read failed')
     data?.forEach((r) => stored.set(r.external_id, r.id ?? null))
   }
   return stored
@@ -892,7 +936,8 @@ export type EnrichmentPatch = Partial<
 /**
  * The stored rows the batch's external ids name, whole, for the update on
  * re-read. Only read for an Open Payments batch, and only for the ids Layer 1
- * found stored. Chunked like fetchStoredExternalIds.
+ * found stored. Read in slices like fetchStoredExternalIds, and throws like
+ * it when a slice cannot be read.
  */
 export async function fetchStoredEnrichmentRows(
   supabase: SupabaseClient,
@@ -900,13 +945,13 @@ export async function fetchStoredEnrichmentRows(
   externalIds: string[],
 ): Promise<Map<string, Transaction>> {
   const rows = new Map<string, Transaction>()
-  for (let i = 0; i < externalIds.length; i += 500) {
-    const chunk = externalIds.slice(i, i + 500)
-    const { data } = await supabase
+  for (const ids of externalIdSlices(externalIds)) {
+    const { data, error } = await supabase
       .from('transactions')
       .select('*')
       .eq('company_id', companyId)
-      .in('external_id', chunk)
+      .in('external_id', ids)
+    if (error) throw dbError(error, 'Stored row read for the re-read failed')
     for (const row of (data ?? []) as Transaction[]) {
       if (row.external_id) rows.set(row.external_id, row)
     }
@@ -1265,11 +1310,20 @@ export async function ingestTransactions(
   // The stored rows an Open Payments re-read may update (see enrichmentPatch):
   // whole, for the ids Layer 1 found stored. Other feeds skip their Layer-1
   // duplicates exactly as before and never pay for this read.
+  // A failed read costs the update only: the re-read rows are skipped as the
+  // duplicates they are, unchanged, and the next sync re-reads the same window.
   const storedIdsOfBatch = externalIds.filter((id) => storedExternalIds.has(id))
-  const enrichable =
-    feedRereadsStoredRows(INGEST_FEEDS, rawTransactions[0]?.import_source) && storedIdsOfBatch.length > 0
-      ? await fetchStoredEnrichmentRows(supabase, companyId, storedIdsOfBatch)
-      : new Map<string, Transaction>()
+  let enrichable = new Map<string, Transaction>()
+  if (feedRereadsStoredRows(INGEST_FEEDS, rawTransactions[0]?.import_source) && storedIdsOfBatch.length > 0) {
+    try {
+      enrichable = await fetchStoredEnrichmentRows(supabase, companyId, storedIdsOfBatch)
+    } catch (error) {
+      log.warn('stored rows of the re-read unreadable: the re-read rows stay as stored', {
+        storedIds: storedIdsOfBatch.length,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
 
   // Resolve the cash account this batch settled on, once (readBatchCashAccount).
   const batchAccount = await readBatchCashAccount(supabase, companyId, options?.settlementAccount)
@@ -1327,6 +1381,17 @@ export async function ingestTransactions(
     return pending
   }
 
+  // The company's auto_book_customer_payments switch, read on the batch's
+  // first deposit split it could book (DEPOSIT_SPLIT_BOOKING, crm#2226).
+  let autoBookSwitch: Promise<boolean> | null = null
+  const customerPaymentAutoBook = (): Promise<boolean> =>
+    (autoBookSwitch ??= DEPOSIT_SPLIT_BOOKING.isOn(supabase, companyId).catch((error: unknown) => {
+      log.warn('auto-book switch unreadable; deposit splits stay suggestions', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    }))
+
   /**
    * The Bankgirot split of an Open Payments row (raw.parts), applied through
    * applyTransactionSplit (lib/transactions/parts-apply.ts, shared with the
@@ -1338,8 +1403,10 @@ export async function ingestTransactions(
    * hint it carried is cleared: the row pays several invoices, so the
    * one-click single match would only be refused. True exactly then, so the
    * caller skips the single-invoice passes and the mapping engine. A single
-   * part keeps today's single-invoice path. Suggestion only: nothing here
-   * books, and a failure leaves the row as it was and never fails the batch.
+   * part keeps today's single-invoice path. A deposit whose every part names
+   * its invoice by OCR is booked as one samlingsverifikat when the company
+   * switched auto_book_customer_payments on; everything else is a
+   * suggestion. A failure leaves the row as it was and never fails the batch.
    */
   const storePartsForRow = async (tx: Transaction, raw: RawTransaction): Promise<boolean> => {
     const parts = raw.parts
@@ -1374,6 +1441,7 @@ export async function ingestTransactions(
       }
       result.auto_matched_invoices++
       tallyPass('bankgiro-split', 'explained')
+      if (customerPool) await autoBookSplit(tx, parts, suggestions, customerPool.invoices)
       return true
     } catch (error) {
       tallyPass('bankgiro-split', 'failed')
@@ -1383,6 +1451,39 @@ export async function ingestTransactions(
         error: error instanceof Error ? error.message : String(error),
       })
       return false
+    }
+  }
+
+  /**
+   * Book a complete deposit split whose every part names its invoice by OCR,
+   * as one samlingsverifikat nobody confirmed, when the company asked for it.
+   * A refusal or a failure leaves the split's suggestion as it is.
+   */
+  const autoBookSplit = async (
+    tx: Transaction,
+    parts: NonNullable<RawTransaction['parts']>,
+    suggestions: Parameters<typeof DEPOSIT_SPLIT_BOOKING.allocations>[1],
+    invoices: InvoiceMatchPool['invoices'],
+  ): Promise<void> => {
+    try {
+      const allocations = DEPOSIT_SPLIT_BOOKING.allocations(parts, suggestions, invoices)
+      if (!allocations || !(await customerPaymentAutoBook())) return
+      const booked = await DEPOSIT_SPLIT_BOOKING.book({ supabase, companyId, userId, log }, tx.id, allocations)
+      if (booked.ok) {
+        result.auto_booked_payments = (result.auto_booked_payments ?? 0) + 1
+        log.info('deposit split booked by its OCR references', {
+          transactionId: tx.id,
+          journalEntryId: booked.journalEntryId,
+          parts: allocations.length,
+        })
+      } else {
+        log.info('deposit split left as a suggestion', { transactionId: tx.id, code: booked.code })
+      }
+    } catch (error) {
+      log.warn('deposit split auto-booking failed; the suggestion stands', {
+        transactionId: tx.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
     }
   }
 
@@ -1622,6 +1723,12 @@ export async function ingestTransactions(
         provider_transaction_id: raw.provider_transaction_id || null,
         raw_document_id: raw.raw_document_id || null,
         counterparty_org_number: raw.counterparty_org_number || null,
+        billing_country: raw.billing_country || null,
+        card_country: raw.card_country || null,
+        // Named only on a Managed Payments row: every other row takes the
+        // column default (false), so no feed write fails in the minutes the
+        // code runs before migration 20261129163917.
+        ...(raw.stripe_managed_payments === true ? { stripe_managed_payments: true } : {}),
         instructed_amount: foreignPurchase ? raw.instructed_amount : null,
         instructed_currency: foreignPurchase ? instructedCurrency : null,
         balance_after: raw.balance_after ?? null,

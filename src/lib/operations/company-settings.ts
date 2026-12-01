@@ -43,6 +43,7 @@ import { filedVatPeriodsReopenedBy } from '@/lib/vat/filed-periods-reopened'
 import { parseEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
+import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
 
 const S = UpdateSettingsSchema.shape
@@ -101,6 +102,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_late_fee_text_en',
   'invoice_credit_terms_text_en',
   'invoice_payment_links_enabled',
+  'invoice_send_order',
   'invoice_email_texts',
   'invoice_email_cc_addresses',
   'invoice_email_bcc_addresses',
@@ -156,6 +158,7 @@ export const TAX_PROFILE_FIELDS = [
   'fyllnadsinbetalning_enabled',
   'fiscal_year_start_month',
   'preliminary_tax_monthly',
+  'preliminary_tax_first_due_date',
   'pays_salaries',
   'employer_registered',
   'employer_seasonal',
@@ -243,7 +246,7 @@ const SettingsResource = z.object({
       'self_billing_prefix', 'self_billing_acceptance_text',
       'salary_vacation_year_basis', 'vat_number', 'moms_period', 'vat_filing_method',
       'periodisk_sammanstallning_period', 'periodisk_sammanstallning_filing_method', 'accounting_method',
-      'bookkeeping_locked_through',
+      'bookkeeping_locked_through', 'preliminary_tax_first_due_date',
     ].map((key) => [key, nullableString]),
   ),
   ...Object.fromEntries(
@@ -268,7 +271,7 @@ const SettingsResource = z.object({
   ),
   ...Object.fromEntries(
     [
-      'invoice_payment_accounts', 'invoice_email_texts', 'invoice_email_cc_addresses', 'invoice_email_bcc_addresses',
+      'invoice_payment_accounts', 'invoice_send_order', 'invoice_email_texts', 'invoice_email_cc_addresses', 'invoice_email_bcc_addresses',
       'reminder_text_overrides', 'default_voucher_series_per_source_type', 'voucher_series_labels',
     ].map((key) => [key, json]),
   ),
@@ -289,6 +292,8 @@ const AT_LEAST_ONE = 'At least one company setting must be supplied'
  * `preview.<field>` reads like the resource), plus what changes, what it was,
  * whether the save will regenerate the tax deadlines and whether it turns
  * dimensions on (and so registers the codes already on journal lines).
+ * A vacation-year basis that needs a kollektivavtal adds a warning saying
+ * so: the settings page asks for the confirmation, these doors cannot.
  */
 async function runSettingsWrite(
   ctx: OperationContext,
@@ -305,6 +310,7 @@ async function runSettingsWrite(
     findReopenedFiledVatPeriods: filedVatPeriodsReopenedBy,
   })
   if (!outcome.ok) return outcome
+  const agreementWarnings = vacationYearAgreementWarnings(changes.salary_vacation_year_basis)
   if (outcome.dryRun) {
     const preview = outcome.preview
     return {
@@ -316,17 +322,18 @@ async function runSettingsWrite(
         previous: publicKeys(preview.previous),
         deadlines_will_regenerate: preview.deadlines_will_regenerate,
         dimension_codes_will_import: preview.dimension_codes_will_import,
-        warnings: preview.warnings,
+        warnings: [...((preview.warnings as OperationWarning[] | undefined) ?? []), ...agreementWarnings],
       },
     }
   }
+  const warnings = [...(outcome.warnings ?? []), ...agreementWarnings]
   return {
     ok: true,
     data: {
       resource: toSettingsResource(ctx.companyId, outcome.data.settings),
       deadlines_regenerated: outcome.data.deadlines_regenerated,
     },
-    ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 
@@ -489,6 +496,9 @@ export const settingsUpdate = defineOperation({
 const TaxProfileInput = z
   .object({
     ...pickShape(S, TAX_PROFILE_FIELDS),
+    preliminary_tax_first_due_date: S.preliminary_tax_first_due_date.describe(
+      "The first förfallodag in Skatteverket's decision on debiterad preliminärskatt, YYYY-MM-DD: no F-skatt payment deadline is created for a month before it. Null clears it.",
+    ),
     accounting_method_correction_reason: S.accounting_method_correction_reason.describe(
       'Needed to change accounting_method in a fiscal year with posted verifikat: why the setting was wrong (a correction, recorded in the behandlingshistorik).',
     ),
@@ -516,6 +526,7 @@ export const settingsUpdateTaxProfile = defineOperation({
     pitfalls: [
       'Only an owner or admin of the company may change settings: other members get 403 FORBIDDEN.',
       'Saving regenerates the system tax deadlines for this year and next; completed deadlines keep their status.',
+      'preliminary_tax_first_due_date removes the open F-skatt deadlines due from today until its month; one already past due stays: remove it under Deadlines in the app or with gnubok_delete_deadline.',
       'vat_registered=true needs vat_number (SE + 12 digits) and moms_period, stored or sent.',
       'vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled.',
       'vat_taxable_base_over_40m requires moms_period=monthly; periodisk sammanställning requires VAT registration and EU trade.',

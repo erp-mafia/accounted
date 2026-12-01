@@ -213,9 +213,6 @@ export interface SyncResult {
   last_synced_at: string | null
 }
 
-/** The company is not switched on for Open Payments reading: hide every entry point. */
-export const OPEN_BANKING_NOT_AVAILABLE = 'OPEN_BANKING_NOT_AVAILABLE'
-
 /** A sync refused with 429 because one ran recently or the bank limits reads: calm, the feed runs on its own. */
 export const SYNC_COOLDOWN_CODES: ReadonlySet<string> = new Set(['BANK_SYNC_COOLDOWN', 'BANK_RATE_LIMITED'])
 
@@ -231,12 +228,6 @@ export class OpenPaymentsClientError extends Error {
   get code(): string | null {
     const code = (this.body as { error?: { code?: unknown } } | null)?.error?.code
     return typeof code === 'string' ? code : null
-  }
-
-  /** The 429 body's next_allowed_at (ISO), when the error carries one. */
-  get nextAllowedAt(): string | null {
-    const details = (this.body as { error?: { details?: { next_allowed_at?: unknown } } } | null)?.error?.details
-    return typeof details?.next_allowed_at === 'string' ? details.next_allowed_at : null
   }
 }
 
@@ -397,23 +388,6 @@ export function fetchOpenPaymentsOverview(signal?: AbortSignal): Promise<OpenPay
 
 export function fetchOpenPaymentsConnection(connectionId: string, signal?: AbortSignal): Promise<ConnectionView> {
   return sessionOpenPaymentsApi.fetchConnection(connectionId, signal)
-}
-
-export function createOpenPaymentsConnection(input: CreateConnectionInput): Promise<CreateConnectionResult> {
-  return sessionOpenPaymentsApi.createConnection(input)
-}
-
-/** The poll repeats the typed personnummer: the bank wants the PSU named on every call about the consent. */
-export function pollOpenPaymentsConnection(connectionId: string, signal?: AbortSignal, signer: Pick<SignerInput, 'personal_number' | 'psu_authoriser_id'> = {}): Promise<ConnectionPoll> {
-  return sessionOpenPaymentsApi.pollConnection(connectionId, signal, signer)
-}
-
-export function restartOpenPaymentsConnection(connectionId: string, signer: SignerInput = {}): Promise<CreateConnectionResult> {
-  return sessionOpenPaymentsApi.restartConnection(connectionId, signer)
-}
-
-export function selectOpenPaymentsAccounts(connectionId: string, accounts: AccountSelection[], signer: SignerInput = {}): Promise<SelectAccountsResult> {
-  return sessionOpenPaymentsApi.selectAccounts(connectionId, accounts, signer)
 }
 
 export function syncOpenPaymentsConnection(connectionId: string): Promise<SyncResult> {

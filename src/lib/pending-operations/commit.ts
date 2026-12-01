@@ -63,6 +63,8 @@ import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeepi
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { isReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
+import { isReverseChargeBoxParam } from '@/lib/vat/reverse-charge-box'
+import { correctionLanding } from '@/lib/vat/moved-correction-vat'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -154,13 +156,15 @@ import {
 } from '@/lib/documents/link-holder'
 import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
+import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
+import { sendInvoiceToDigitalMailbox } from '@/lib/invoices/digital-mailbox-send'
 import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
 import { userFacingCode } from '@/lib/errors/user-facing'
@@ -608,7 +612,15 @@ async function commitRegisteredOperation(
     }
   }
   if (outcome.dryRun) return { data: outcome.preview }
-  return { data: outcome.data as Record<string, unknown> }
+  // The warnings the write answers at approval (a payment the bank came to
+  // hold for the invoice since staging, say) are kept beside its data, as the
+  // executors of their own keep theirs. Data that is no object, or that
+  // carries warnings of its own, stays as it is.
+  const data = outcome.data as Record<string, unknown>
+  if (!outcome.warnings?.length || !data || typeof data !== 'object' || Array.isArray(data) || 'warnings' in data) {
+    return { data }
+  }
+  return { data: { ...data, warnings: outcome.warnings } }
 }
 
 /**
@@ -800,10 +812,25 @@ async function commitCategorizeTransaction(
     }
   }
 
+  // Whether the caller named that box at staging (the door's parameter) or
+  // it was read off the underlag: a named box is held against the cost
+  // account's own ruta 20-24 at approval too. A present but unknown value is
+  // drift, as for the kind.
+  const rawReverseChargeBoxParam = params.reverse_charge_box_param
+  if (rawReverseChargeBoxParam != null && !isReverseChargeBoxParam(rawReverseChargeBoxParam)) {
+    return {
+      error:
+        'Ogiltig reverse_charge_box_param i den stagade operationen. ' +
+        'Avvisa operationen och stagea om kategoriseringen.',
+      status: 400,
+    }
+  }
+
   return categorizeMatchedTransaction(supabase, userId, companyId, txId, {
     category,
     vatTreatment,
     reverseChargeKind: rawReverseChargeKind ?? undefined,
+    ...(rawReverseChargeBoxParam ? { reverseChargeBoxParam: rawReverseChargeBoxParam } : {}),
     vatAmount,
     notes,
     allowDuplicate: params.allow_duplicate === true,
@@ -2055,7 +2082,7 @@ function cashAccountDisabledPayeeRefusal(ledgerAccount: string): ExecutorResult 
     error:
       `Bankkontot på ${ledgerAccount} är avstängt och markerat att visas på fakturor, så transaktionen sparades inte. ` +
       'En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) ' +
-      'eller dölja det på fakturor under Inställningar → Fakturering.',
+      'eller dölja det på fakturor under Inställningar → Försäljning → Fakturor.',
     errorCode: code,
     status: getErrorEntry(code)?.httpStatus ?? 409,
     data: { ledger_account: ledgerAccount },
@@ -3043,6 +3070,39 @@ function issueRefusalResult(refusal: IssueRefusal, currency: Invoice['currency']
   return { error: entry?.message_sv ?? refusal.code, errorCode: refusal.code, status: entry?.httpStatus ?? 400 }
 }
 
+/**
+ * send_invoice staged with channel kivra or billo: the invoice page's send to
+ * the customer's digital mailbox (lib/invoices/digital-mailbox-send.ts), every
+ * check, the usage gate and the dispatch log included. A delivery that fails
+ * after a draft was booked on issue leaves the verifikat posted: the op lands
+ * in failed_partial carrying it, and sending again resends the issued invoice.
+ */
+async function commitSendInvoiceToMailbox(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  invoiceId: string,
+  provider: 'kivra' | 'billo',
+): Promise<ExecutorResult> {
+  const outcome = await sendInvoiceToDigitalMailbox(
+    { supabase, service: createServiceClient(), companyId, userId, log },
+    invoiceId,
+    provider,
+  )
+  if (outcome.ok) return { data: { invoice_id: invoiceId, channel: provider, ...outcome.data } }
+  // The engine's own refusal: the dispatcher maps it with its Swedish text.
+  if (isBookkeepingError(outcome.bookingError)) throw outcome.bookingError
+  const entry = getErrorEntry(outcome.code)
+  const journalEntryId = outcome.details?.journal_entry_id
+  return {
+    error: outcome.messageSv ?? entry?.message_sv ?? outcome.code,
+    errorCode: outcome.code,
+    status: entry?.httpStatus ?? 400,
+    ...(outcome.details ? { data: outcome.details } : {}),
+    ...(typeof journalEntryId === 'string' ? { partialPostedIds: { journal_entry_id: journalEntryId } } : {}),
+  }
+}
+
 async function commitSendInvoice(
   supabase: SupabaseClient,
   userId: string,
@@ -3051,6 +3111,13 @@ async function commitSendInvoice(
   userEmail?: string
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
+
+  // Staged by gnubok_send_invoice's channel; a row without one is an email send.
+  const channel = params.channel ?? 'email'
+  if (channel === 'kivra' || channel === 'billo') {
+    return commitSendInvoiceToMailbox(supabase, userId, companyId, invoiceId, channel)
+  }
+  if (channel !== 'email') return { error: 'Invalid channel', errorCode: 'VALIDATION_ERROR', status: 400 }
 
   const emailService = await getEmailService()
   if (!emailService.isConfigured()) {
@@ -3386,9 +3453,10 @@ async function commitMarkInvoiceSent(
   const invoiceId = params.invoice_id as string
   // The kontantfaktura (crm#1281), staged by gnubok_mark_invoice_as_sent with
   // paid_at_issue_account: the dashboard mark-sent body, the same schema.
+  // Which accounts it may be paid to (crm#2324) issueAndBookInvoice decides.
   const paidAtIssueParse = MarkInvoiceSentPaidAtIssueSchema.safeParse({ paid_at_issue: params.paid_at_issue })
   if (!paidAtIssueParse.success) {
-    return { error: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish).', status: 400 }
+    return { error: 'Betalkontot måste vara ett kontonummer med fyra siffror, till exempel 1930.', status: 400 }
   }
   const paidAtIssue = paidAtIssueParse.data.paid_at_issue ?? null
 
@@ -3420,8 +3488,9 @@ async function commitMarkInvoiceSent(
   // archived dimension value or a locked period, leaves the invoice in draft),
   // then the PDF archived as underlag, the manual delivery recorded and
   // invoice.sent emitted. A kontantfaktura is refused there for anything but
-  // a plain faktura (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED), and otherwise booked
-  // as one cash verifikat with the invoice ending paid.
+  // a plain faktura (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED) or an account outside
+  // 19xx, 1686 and the store accounts (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED),
+  // and otherwise booked as one cash verifikat with the invoice ending paid.
   const issued = await issueAndBookInvoice({
     supabase,
     companyId,
@@ -5300,11 +5369,27 @@ async function commitCreateVoucher(
   }
 }
 
+/**
+ * Whether the staged correction already moved to the first open period when
+ * it was staged: gnubok_correct_entry states the moved pair's date as
+ * preview.correction.entry_date, and only then, with the VAT advice for it
+ * (VAT_OF_MOVED_CORRECTION) among preview.warnings.
+ */
+function stagedAsMovedCorrection(preview: Record<string, unknown> | null | undefined): boolean {
+  const correction = preview?.correction
+  return (
+    correction !== null &&
+    typeof correction === 'object' &&
+    typeof (correction as Record<string, unknown>).entry_date === 'string'
+  )
+}
+
 async function commitCorrectEntry(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  preview?: Record<string, unknown> | null,
 ): Promise<ExecutorResult> {
   const entryId = params.entry_id as string
   const lines = normalizeVoucherLines(params.lines)
@@ -5313,21 +5398,27 @@ async function commitCorrectEntry(
     return { error: 'entry_id and at least two lines are required', status: 400 }
   }
 
-  // Pre-flight: verify the original is posted and its period is not locked.
-  // Falling into correctEntry without this returns a less helpful DB error and
-  // half-creates the storno before rolling back; surfacing the Swedish message
-  // here matches the period_locked UX everywhere else in the app.
-  //
-  // Period lock check is two-layer (matches the DB triggers): per-period
-  // (is_closed / locked_at) AND company-wide (bookkeeping_locked_through).
-  // The staging tool uses resolvePeriodStatusForDate; we reuse it here so the
-  // commit-time gate matches the staging-time signal.
-  const { data: original, error: origErr } = await supabase
+  // Pre-flight: verify the original is posted. Where the storno and the
+  // corrected verifikat land is correctEntry's own check (assertStornoTarget,
+  // the one the staging tool ran): on the original's date in an open year,
+  // else in the first open, unlocked period after it, refused with a typed
+  // error before anything is written when neither works.
+  const { data, error: origErr } = await supabase
     .from('journal_entries')
-    .select('id, status, entry_date, fiscal_period_id, fiscal_periods!journal_entries_fiscal_period_id_fkey!inner(is_closed, locked_at)')
+    .select(
+      'id, status, entry_date, fiscal_period_id, source_type, lines:journal_entry_lines(account_number, debit_amount, credit_amount)',
+    )
     .eq('id', entryId)
     .eq('company_id', companyId)
     .maybeSingle()
+  const original = data as unknown as {
+    id: string
+    status: string
+    entry_date: string
+    fiscal_period_id: string
+    source_type: string | null
+    lines: Array<{ account_number: string; debit_amount: number | string; credit_amount: number | string }> | null
+  } | null
 
   if (origErr || !original) {
     return { error: 'Verifikationen hittades inte.', status: 404 }
@@ -5338,40 +5429,27 @@ async function commitCorrectEntry(
       status: 409,
     }
   }
-  const period = original.fiscal_periods as { is_closed?: boolean; locked_at?: string | null } | { is_closed?: boolean; locked_at?: string | null }[] | null
-  const periodRow = Array.isArray(period) ? period[0] : period
-  if (periodRow?.is_closed || periodRow?.locked_at) {
-    return {
-      error: 'Räkenskapsperioden är låst. Öppna perioden eller använd omprövning för redan inlämnade momsdeklarationer.',
-      status: 409,
-    }
-  }
-  // resolvePeriodStatusForDate also covers the company-wide bookkeeping_locked_through
-  // gate. A DB blip here would otherwise propagate as a 500 with a raw Postgres
-  // message; wrap so the caller sees a clean Swedish 500 instead, consistent with
-  // the staging-side log-and-degrade behaviour in stagePendingOperation.
-  try {
-    const periodStatus = await resolvePeriodStatusForDate(supabase, companyId, original.entry_date)
-    if (periodStatus.status === 'locked' || periodStatus.status === 'closed') {
-      return {
-        error: 'Räkenskapsperioden är låst. Öppna perioden eller använd omprövning för redan inlämnade momsdeklarationer.',
-        status: 409,
-      }
-    }
-  } catch (err) {
-    return {
-      error: `Kunde inte verifiera periodstatus: ${err instanceof Error ? err.message : 'okänt fel'}`,
-      status: 500,
-    }
-  }
 
   try {
-    // correctEntry() posts both the storno and the corrected entry into the
-    // SAME fiscal_period_id and entry_date as the original (see
-    // lib/core/bookkeeping/storno-service.ts:99,102,195,198). So a rättelse
-    // made in May 2026 for a December 2025 voucher correctly lands in 2025,
-    // keeping that period's balances consistent. The is_closed pre-flight
-    // above is what blocks corrections to already-locked periods.
+    // The original's period was locked after this proposal was staged: the
+    // pair would now land in the first open period, and when it changes VAT
+    // the approver never saw which momsperiod the error belongs to. Refused
+    // before anything is written, so the correction is staged again and its
+    // preview carries that advice (the same landing check every correction
+    // door previews with). A proposal staged as moved carried it already.
+    if (!stagedAsMovedCorrection(preview)) {
+      const landing = await correctionLanding(supabase, companyId, original, lines)
+      if (landing.target.moved && landing.vatWarning) {
+        const entry = getErrorEntry('CORRECTION_MOVED_SINCE_STAGED')
+        return {
+          error: entry?.message_sv ?? 'Rättelsen ändrar momsen och skulle nu bokföras i första öppna period. Inget har bokförts.',
+          errorCode: 'CORRECTION_MOVED_SINCE_STAGED',
+          status: entry?.httpStatus ?? 409,
+          data: { entry_date: landing.target.date, vat_warning: landing.vatWarning },
+        }
+      }
+    }
+
     // Posting port (step 2i): ledger.storno and ledger.correction of the
     // verifikat while POSTING_EVENTS is on, this approval as evidence.
     const result = await postingPort.correctJournalEntry({
@@ -5394,9 +5472,20 @@ async function commitCorrectEntry(
           // credit swapped; without it a correction that negates the
           // original is refused here too (crm#1397).
           ...(params.sides_swapped === true ? { sidesSwapped: true } : {}),
+          // A locked or closed original is corrected in the first open
+          // period, as the staging preview said.
+          inFirstOpenPeriodWhenLocked: true,
         },
       },
     })
+    // The corrected verifikat meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, userId, result.corrected.id, log)
+    // The original's date took no write (its period was locked, perhaps
+    // after the proposal was staged): the pair landed in the first open
+    // period, and the answer says so instead of implying the original's date.
+    const moved =
+      !!original.entry_date && !!result.reversal.entry_date && result.reversal.entry_date !== original.entry_date
     return {
       data: {
         original_entry_id: entryId,
@@ -5404,6 +5493,13 @@ async function commitCorrectEntry(
         corrected_entry_id: result.corrected.id,
         storno_voucher_number: result.reversal.voucher_number,
         corrected_voucher_number: result.corrected.voucher_number,
+        ...(moved
+          ? {
+              moved_to_first_open_period: true,
+              entry_date: result.reversal.entry_date,
+              note_sv: `Originalets period var låst: stornot och rättelsen bokfördes ${result.reversal.entry_date} i första öppna period, med hänvisning till originalet.`,
+            }
+          : {}),
       },
     }
   } catch (err) {
@@ -5537,18 +5633,29 @@ async function commitCreateSalaryRun(
   try {
     const { createSalaryRunWithEmployees } = await import('@/lib/salary/create-run')
     const { SalaryDeviationPeriodError } = await import('@/lib/salary/deviation-period')
+    // An extra run beside the period's run (several runs in one month).
+    const extraRun = params.extra_run === true
     try {
       const { run, employeeCount, deviationWindow } = await createSalaryRunWithEmployees(
         supabase,
         companyId,
         userId,
-        { periodYear, periodMonth, paymentDate, deviationPeriodStart, deviationPeriodEnd, voucherSeries },
+        {
+          periodYear,
+          periodMonth,
+          paymentDate,
+          deviationPeriodStart,
+          deviationPeriodEnd,
+          voucherSeries,
+          ...(extraRun ? { extraRun: true } : {}),
+        },
       )
       return {
         data: {
           salary_run_id: (run as { id?: string }).id,
           employee_count: employeeCount,
           period: `${periodYear}-${String(periodMonth).padStart(2, '0')}`,
+          ...(extraRun ? { run_number: (run as { run_number?: number }).run_number ?? 1 } : {}),
           deviation_period_start: deviationWindow.start,
           deviation_period_end: deviationWindow.end,
         },
@@ -5559,6 +5666,10 @@ async function commitCreateSalaryRun(
           error: err.message,
           status: err.code === 'SALARY_RUN_DEVIATION_PERIOD_OVERLAP' ? 409 : 400,
         }
+      }
+      // By name, so a mocked module still matches (SalaryExtraRunError).
+      if (err instanceof Error && err.name === 'SalaryExtraRunError') {
+        return { error: err.message, status: 409 }
       }
       throw err
     }
@@ -5948,17 +6059,13 @@ async function commitUpdateEmployee(
 }
 
 /**
- * The run a register lock names, as a sentence to append to the registry
- * message: the MCP caller only sees `error`, and needs the run id to revert
- * it to draft or make a correction run. Undefined for every other code.
+ * The error a register refusal commits with: the sentence naming the run (its
+ * id included), the dates and the way out, since the MCP caller only sees
+ * `error` and needs the run id to revert it to draft or to carry a late day
+ * to it. The registry message, then the fallback, for every other code.
  */
-function registerLockDetail(result: { code: string; details?: Record<string, unknown> }): string | undefined {
-  if (result.code !== 'SALARY_REGISTER_DATES_LOCKED_BY_RUN' || !result.details) return undefined
-  const d = result.details
-  const period = `${d.period_year}-${String(d.period_month).padStart(2, '0')}`
-  const dates = Array.isArray(d.locked_dates) ? (d.locked_dates as string[]) : []
-  const span = dates.length > 1 ? `${dates[0]} till ${dates[dates.length - 1]}` : (dates[0] ?? '')
-  return `Lönekörning ${d.salary_run_id} (${period}, ${d.status}) läser ${dates.length} av datumen: ${span}.`
+function registerCommitError(result: { code: string; details?: Record<string, unknown> }, fallback: string): string {
+  return registerRefusalMessageSv(result.code, result.details, 'api') ?? getErrorEntry(result.code)?.message_sv ?? fallback
 }
 
 async function commitRegisterAbsence(
@@ -5985,6 +6092,7 @@ async function commitRegisterAbsence(
       hoursPerDay: (params.hours_per_day as number | null | undefined) ?? undefined,
       notes: (params.notes as string | null | undefined) ?? null,
       includeWeekends: (params.include_weekends as boolean | undefined) ?? false,
+      carriedToRunId: (params.carried_to_run_id as string | null | undefined) ?? null,
     })
     if (!result.ok) {
       // The user-facing message is generic Swedish; without this log the
@@ -6002,9 +6110,7 @@ async function commitRegisterAbsence(
       })
       const entry = getErrorEntry(result.code)
       return {
-        error: [entry?.message_sv ?? `Kunde inte registrera frånvaron: ${result.code}`, registerLockDetail(result)]
-          .filter(Boolean)
-          .join(' '),
+        error: registerCommitError(result, `Kunde inte registrera frånvaron: ${result.code}`),
         errorCode: result.code,
         status: entry?.httpStatus ?? 500,
       }
@@ -6126,9 +6232,7 @@ async function commitDeleteAbsence(
       })
       const entry = getErrorEntry(result.code)
       return {
-        error: [entry?.message_sv ?? `Kunde inte ta bort frånvaron: ${result.code}`, registerLockDetail(result)]
-          .filter(Boolean)
-          .join(' '),
+        error: registerCommitError(result, `Kunde inte ta bort frånvaron: ${result.code}`),
         errorCode: result.code,
         status: entry?.httpStatus ?? 500,
       }
@@ -6549,7 +6653,9 @@ async function commitReconciliationSignoff(
     )
     if (!result) return { error: `Unknown account_key ${accountKey}`, status: 404 }
     if (result.dry_run) return { error: 'Unexpected dry-run result', status: 500 }
-    return { data: { account_key: accountKey, signoff: result.signoff } }
+    return {
+      data: { account_key: accountKey, signoff: result.signoff, bank_balance: result.bank_balance, warning: result.warning },
+    }
   } catch (err) {
     const code = (err as { code?: string }).code
     return {
@@ -7073,7 +7179,7 @@ async function commitPendingOperationInner(
         result = await commitCreateVoucher(supabase, userId, companyId, pendingOp.params, opts)
         break
       case 'correct_entry':
-        result = await commitCorrectEntry(supabase, userId, companyId, pendingOp.params)
+        result = await commitCorrectEntry(supabase, userId, companyId, pendingOp.params, pendingOp.preview_data)
         break
       case 'reverse_entry':
         result = await commitReverseEntry(supabase, userId, companyId, pendingOp.params)

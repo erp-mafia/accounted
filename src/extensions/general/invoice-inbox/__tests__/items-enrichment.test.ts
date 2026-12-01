@@ -10,6 +10,7 @@ import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import {
   createPagedMockSupabase,
   createQueuedMockSupabase,
+  createTableMockSupabase,
   createMockRequest,
   manyRows,
   parseJsonResponse,
@@ -488,5 +489,48 @@ describe('GET /items/:id bank_match', () => {
     const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
     expect(status).toBe(200)
     expect(body.data.bank_match).toBeNull()
+  })
+})
+
+describe('GET /items/:id same_file_on_entry', () => {
+  const route = findRoute('GET', '/items/:id')
+  const req = () => createMockRequest('/items/i1?_id=i1', { method: 'GET' })
+  const HASH = 'f'.repeat(64)
+  const reading = { documentKind: 'supplier_invoice', supplier: { name: 'Leverantör AB' }, invoice: { dueDate: '2026-12-06', currency: 'SEK' }, totals: { total: 500 } }
+  const openItem = (overrides: Record<string, unknown> = {}) => ({
+    ...makeInvoiceInboxItem({ id: 'i1', document_id: 'doc-inbox', extracted_data: reading }),
+    bank_match_checked_at: '2026-11-26T19:30:00Z',
+    ...overrides,
+  })
+
+  it('names the posted verifikat the same file is booked on, for an item waiting for its first decision', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      invoice_inbox_items: { data: openItem() },
+      document_attachments: [{ data: { sha256_hash: HASH } }, { data: [{ journal_entry_id: 'je-158' }] }],
+      journal_entries: { data: [{ id: 'je-158', voucher_series: 'A', voucher_number: 158 }] },
+    })
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
+    expect(status).toBe(200)
+    expect(body.data.same_file_on_entry).toEqual({ journal_entry_id: 'je-158', voucher: 'A158' })
+    expect(findCalls('document_attachments', 'eq')).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it('null and still a 200 when the copies cannot be read', async () => {
+    const { supabase } = createTableMockSupabase({
+      invoice_inbox_items: { data: openItem() },
+      document_attachments: [{ data: { sha256_hash: HASH } }, { data: null, error: { message: 'timeout' } }],
+    })
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
+    expect(status).toBe(200)
+    expect(body.data.same_file_on_entry).toBeNull()
+  })
+
+  it('does not look for copies of an item that is booked or matched to a bank row', async () => {
+    for (const overrides of [{ created_journal_entry_id: 'je-9' }, { matched_transaction_id: 'tx-open' }]) {
+      const { supabase, findCalls } = createTableMockSupabase({ invoice_inbox_items: { data: openItem(overrides) } })
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
+      expect(body.data.same_file_on_entry).toBeNull()
+      expect(findCalls('document_attachments', 'neq')).toEqual([])
+    }
   })
 })

@@ -1,12 +1,23 @@
 import { getAccountName } from '@/lib/bookkeeping/client-account-names'
+import { NAME_SMALL_WORDS } from '@/lib/bookkeeping/counterparty-template-format'
 import { ruleCategoryAccount, type RuleRow } from '@/lib/rules/model'
 
-/** "google cloud emea" -> "Google Cloud Emea": the stored name is normalised lower-case. */
+/**
+ * "google cloud emea" -> "Google Cloud Emea": the stored name is normalised
+ * lower-case. A joining word inside the name stays lower case ("berg och
+ * söner" -> "Berg och Söner"), never read as an acronym ("OCH").
+ */
 export function counterpartyTitle(name: string): string {
   return name
     .split(' ')
     .filter(Boolean)
-    .map((w) => (w.length <= 3 && w === w.toLowerCase() ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+    .map((w, i) =>
+      i > 0 && NAME_SMALL_WORDS.has(w)
+        ? w
+        : w.length <= 3 && w === w.toLowerCase()
+          ? w.toUpperCase()
+          : w[0].toUpperCase() + w.slice(1),
+    )
     .join(' ')
 }
 
@@ -31,6 +42,7 @@ const VAT_KEYS: Record<string, string> = {
   reverse_charge: 'vat_reverse_charge',
   reverse_charge_eu: 'vat_reverse_charge',
   reverse_charge_non_eu: 'vat_reverse_charge',
+  unknown: 'vat_unknown',
 }
 
 /** i18n key in the `rules` namespace for a VAT treatment, or null for an unknown value. */

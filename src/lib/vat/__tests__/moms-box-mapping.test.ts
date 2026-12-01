@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest'
 import {
   ACCOUNT_TO_BOX,
   BOX_LABELS,
+  fiktivOutputVatRate,
   getBoxForAccount,
+  isBasisOffsetAccount,
   isDeclarationVatAccount,
   VAT_ACCOUNT_TABLE,
   vatBasisAccount,
@@ -10,7 +12,7 @@ import {
   type VatBasisKind,
 } from '../moms-box-mapping'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
-import { RC_BASIS_ACCOUNTS } from '@/lib/bookkeeping/vat-entries'
+import { generateReverseChargePurchaseLines, RC_BASIS_ACCOUNTS } from '@/lib/bookkeeping/vat-entries'
 import { RC_BASIS_ACCOUNTS_BY_RATE } from '@/lib/reports/vat-filing-gate'
 
 describe('ACCOUNT_TO_BOX', () => {
@@ -126,6 +128,44 @@ describe('getBoxForAccount', () => {
   it('returns undefined for unknown accounts', () => {
     expect(getBoxForAccount('9999')).toBeUndefined()
     expect(getBoxForAccount('1930')).toBeUndefined() // bank account, not VAT-related
+  })
+})
+
+describe('fiktivOutputVatRate', () => {
+  it('gives each fiktiv-moms output account the rate of the ruta it is declared in', () => {
+    const accounts = ['2614', '2624', '2634', '2615', '2625', '2635'] as const
+    expect(accounts.map((a) => [a, getBoxForAccount(a), fiktivOutputVatRate(a)])).toEqual([
+      ['2614', '30', 0.25], ['2624', '31', 0.12], ['2634', '32', 0.06],
+      ['2615', '60', 0.25], ['2625', '61', 0.12], ['2635', '62', 0.06],
+    ])
+  })
+
+  it('is the rate a generated reverse-charge purchase credits its output account at', () => {
+    for (const rate of [0.25, 0.12, 0.06]) {
+      const [, output] = generateReverseChargePurchaseLines({ base: 1000, rate, kind: 'eu_services' })
+      expect(fiktivOutputVatRate(output.account_number)).toBe(rate)
+    }
+  })
+
+  it('is null for the input legs and every other account', () => {
+    for (const account of ['2645', '2647', '2611', '2621', '2641', '2650', '4535', '1930']) {
+      expect(fiktivOutputVatRate(account)).toBeNull()
+    }
+  })
+})
+
+describe('isBasisOffsetAccount', () => {
+  it('is the 4598 a generated basis pair offsets on, and a chart\'s own 4599', () => {
+    const [, , , offset] = generateReverseChargePurchaseLines({ base: 1000, rate: 0.25, kind: 'eu_services' })
+    expect(isBasisOffsetAccount(offset.account_number)).toBe(true)
+    expect(isBasisOffsetAccount('4599')).toBe(true)
+  })
+
+  it('is no basis account, and no cost or moms account', () => {
+    const basisAccounts = Object.entries(VAT_ACCOUNT_TABLE).filter(([, row]) => row.basis).map(([account]) => account)
+    for (const account of [...basisAccounts, '4010', '4540', '4600', '6540', '2614', '1930']) {
+      expect(isBasisOffsetAccount(account)).toBe(false)
+    }
   })
 })
 

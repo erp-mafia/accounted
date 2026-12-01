@@ -65,6 +65,7 @@ import type { Transaction } from '@/types'
 import { applyProviderState } from './apply-state'
 import { linkOrderToDebit, settleOrderWithDebit, withFinishedSignings } from './auto-settle'
 import {
+  DEBIT_FEEDS,
   DEBIT_LINKABLE_ORDER_STATUSES,
   DEBIT_WINDOW_DAYS_AFTER,
   DEBIT_WINDOW_DAYS_BEFORE,
@@ -73,12 +74,19 @@ import {
   findOrderForDebit,
   isDebitLinkableOrder,
   isDebitSettleableOrder,
+  orderDebitAmount,
   type DebitLinkBasis,
   type DebitMatchBasis,
 } from './debit-match'
 import { paymentAccountContext } from './debtor'
 import { cancelForClosedInvoice, endFailedSigning, unpayableOrders } from './release'
-import { SCHEDULED_PAYMENT_AHEAD_DAYS, SCHEDULED_PAYMENT_READ_EVERY_MS, UNANSWERED_SIGNING_MINUTES, type PaymentOrderStatus } from './status'
+import {
+  BANK_HELD_PAYMENT_ORDER_STATUSES,
+  SCHEDULED_PAYMENT_AHEAD_DAYS,
+  SCHEDULED_PAYMENT_READ_EVERY_MS,
+  UNANSWERED_SIGNING_MINUTES,
+  type PaymentOrderStatus,
+} from './status'
 import { logPaymentOrderEvents, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
 /**
@@ -111,8 +119,6 @@ export const SIGNING_PASS_RESERVE_MS = 90_000
 export const CANCEL_FOLLOW_DAYS = 7
 /** An executed order is swept for its debit this long after the bank executed it. */
 export const EXECUTED_ORDER_SWEEP_DAYS = 14
-/** The bank feeds whose unbooked debits the sweep may book. */
-const DEBIT_FEEDS = ['open_payments', 'enable_banking'] as const
 /**
  * The debit read is bounded by booking date; the matcher then applies the
  * exact window to the booking date or the value date, which may lie a few
@@ -125,7 +131,7 @@ const DEBIT_READ_SLACK_DAYS = 3
  * cancelled when its invoice closed. Its signing's kept IP address stays
  * while one of its orders is in one of these.
  */
-const AT_THE_BANK: readonly PaymentOrderStatus[] = ['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']
+const AT_THE_BANK = BANK_HELD_PAYMENT_ORDER_STATUSES
 
 /** Statuses only a finished signing reaches. */
 const SIGNED: ReadonlySet<PaymentOrderStatus> = new Set(['awaiting_second_signer', 'accepted', 'executed'])
@@ -827,8 +833,8 @@ async function unbookedDebitFor(
     .select('*')
     .eq('company_id', order.company_id)
     .eq('cash_account_id', order.cash_account_id)
-    .eq('currency', order.currency)
-    .eq('amount', -Number(order.amount))
+    .eq('currency', orderDebitAmount(order).currency)
+    .eq('amount', -orderDebitAmount(order).amount)
     .is('supplier_invoice_id', null)
     .in('import_source', [...DEBIT_FEEDS])
     .gte('date', addDaysIso(order.requested_execution_date, -(DEBIT_WINDOW_DAYS_BEFORE + DEBIT_READ_SLACK_DAYS)))
@@ -894,6 +900,7 @@ async function settleExecutedOrdersByDebit(writer: SupabaseClient, log: Logger, 
         confidence: debit.confidence,
         basis: debit.basis,
         log,
+        writer,
       })
       if (outcome.ok) {
         result.settledByDebit += 1
@@ -935,8 +942,8 @@ async function linkableDebitFor(
     .select('*')
     .eq('company_id', order.company_id)
     .eq('cash_account_id', order.cash_account_id)
-    .eq('currency', order.currency)
-    .eq('amount', -Number(order.amount))
+    .eq('currency', orderDebitAmount(order).currency)
+    .eq('amount', -orderDebitAmount(order).amount)
     .is('supplier_invoice_id', null)
     .eq('is_ignored', false)
     .in('import_source', [...DEBIT_FEEDS])
@@ -1009,7 +1016,7 @@ async function linkOrdersWithoutInvoiceByDebit(writer: SupabaseClient, log: Logg
     try {
       const debit = await linkableDebitFor(writer, order, orders.filter((o) => o.company_id === order.company_id))
       if (!debit) continue
-      const outcome = await linkOrderToDebit(writer, { order, transaction: debit.transaction, basis: debit.basis, log })
+      const outcome = await linkOrderToDebit(writer, { order, transaction: debit.transaction, basis: debit.basis, log, writer })
       if (outcome.ok) {
         result.linkedByDebit += 1
         log.info('payment order without an invoice linked to its debit', {

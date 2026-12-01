@@ -4,9 +4,17 @@ import { manualVoucherBusinessEvent } from '@/lib/bookkeeping/ledger-business-ev
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { validateBody } from '@/lib/api/validate'
-import { CreateDashboardJournalEntrySchema } from '@/lib/api/schemas'
-import { applyVerifikatSearch, readVerifikatQuerySearch, verifikatSearchJoins } from '@/lib/bookkeeping/verifikat-search'
+import { validateBody, validateQuery } from '@/lib/api/validate'
+import { CreateDashboardJournalEntrySchema, JournalEntryListQuerySchema } from '@/lib/api/schemas'
+import { applyVoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
+import { readReversingVouchers } from '@/lib/bookkeeping/reversed-by'
+import {
+  applyVerifikatSearch,
+  readVerifikatQuerySearch,
+  verifikatSearchJoins,
+  verifikatSearchParams,
+  verifikatSearchReadings,
+} from '@/lib/bookkeeping/verifikat-search'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { dbError } from '@/lib/errors/db-error'
@@ -21,10 +29,13 @@ import {
 import { MAX_ROWS_PER_REQUEST } from '@/lib/lists/collect-pages'
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { gateReviewedVatSettlement, reviewedVatSettlementRaceLost } from '@/lib/reports/vat-settlement-booking'
+import { setNoDocumentRequired } from '@/lib/bookkeeping/no-doc-required'
+import type { OperationContext } from '@/lib/operations/types'
 
 // Query params are hand-parsed with per-param clamping/regex validation (see
-// each param's comment) rather than a Zod schema; response shapes are legacy
-// `{ data, count }` / `{ error: string }` for the verifikat list UI.
+// each param's comment), except `who`, read with JournalEntryListQuerySchema;
+// response shapes are legacy `{ data, count }` / `{ error: string }` for the
+// verifikat list UI.
 export const GET = withRouteContext('bookkeeping.journal_entries.list', async (request, ctx) => {
   const { supabase, companyId, log } = ctx
 
@@ -71,11 +82,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // tokens over date | voucher | total | description (single tokens, the old
   // format, stay valid). Unknown tokens are ignored, repeated columns are
   // deduped, and the list is capped at 3 keys to bound DB work. Amount keys
-  // order by the display_amount computed column (migration 20261018135300):
-  // the amount the Belopp column shows (the single money line, else the
-  // omslutning; voucherDisplayAmount), so the sort follows the number on
-  // screen (crm#1280). PostgREST evaluates it per row, which the RPC path
-  // below cannot express. sort_by overrides sort_date when present;
+  // order by the amount the Belopp column shows (the single money line, else
+  // the omslutning; voucherDisplayAmount), so the sort follows the number on
+  // screen (crm#1280): the list_verifikat_by_amount RPC below computes it for
+  // the whole scope at once. sort_by overrides sort_date when present;
   // sort_date is kept for backwards compatibility with older clients.
   const SORT_TOKEN_RE = /^(date|voucher|total|description)_(asc|desc)$/
   const MAX_SORT_KEYS = 3
@@ -100,21 +110,102 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // dialog's "Visa saknade underlag" toggle). Committed view only: the
   // predicate is posted-only, so it is meaningless for the drafts view.
   const missingUnderlag = searchParams.get('missing_underlag') === 'true' && status !== 'draft'
+  // The list's "who booked" quick filter (lib/bookkeeping/voucher-actor.ts):
+  // column filters on the direct query below. The two RPC views (the
+  // saknade-underlag set and the Belopp sort) take no such filter, so the
+  // combination is refused rather than answered unfiltered; the list
+  // never sends it (its latest choice wins).
+  const listQuery = validateQuery(request, JournalEntryListQuerySchema, { log, operation: 'bookkeeping.journal_entries.list' })
+  if (!listQuery.success) return listQuery.response
+  const who = listQuery.data.who ?? null
+  if (who && (missingUnderlag || sortKeys.some((k) => k.column === 'total'))) {
+    return errorResponseFromCode('VALIDATION_ERROR', log, {
+      requestId: ctx.requestId,
+      details: { field: 'who', conflicts_with: missingUnderlag ? 'missing_underlag' : 'sort_by' },
+      messageSv: 'Filtret på vem som bokförde går inte att kombinera med saknade underlag eller sortering på belopp.',
+      messageEn: 'The filter on who posted cannot be combined with missing documents or the amount sort.',
+    })
+  }
+  // What the needle is besides text (lib/bookkeeping/verifikat-search.ts): a
+  // voucher label, an account number (crm#1847), an amount or a
+  // bokföringsdatum. The account and the amount look at the lines, through a
+  // filtered join of their own next to `lines` (verifikatSearchJoins), which
+  // applyVerifikatSearch below asks whether it found anything. The amount is
+  // read only when a fiscal period bounds the request
+  // (isBoundedVerifikatScope): with none, a number typed is searched as it
+  // was before amounts were read.
+  const needle = search ? readVerifikatQuerySearch(search, { periodId }) : null
+  // The request's shape on its failure log lines, never the needle itself:
+  // a timeout names the query that ran into it.
+  const listLog = log.child({
+    list_query: {
+      sort_by: sortKeys.map((k) => `${k.column}_${k.ascending ? 'asc' : 'desc'}`).join(',') || null,
+      period: Boolean(periodId),
+      search: needle ? verifikatSearchReadings(needle) : null,
+      offset,
+      limit,
+    },
+  })
   // The verifikat list asks for its rows' underlag counts with the rows
   // (include_counts=true) instead of a second request to
   // /api/documents/counts per page. Best effort: when the count reads fail
   // the counts are left out and the list asks the counts route as before.
   const includeCounts = searchParams.get('include_counts') === 'true'
-  const listResponse = async (data: unknown[] | null, count: number | null) => {
-    if (!includeCounts || !data || data.length === 0) return NextResponse.json({ data, count })
+  // A reversed row names the verifikat that reversed it ("Omförd av A414"):
+  // `reversed_by`, keyed by the reversed row's id, read for the page's
+  // reversed rows only (none read when the page has none). Best effort: when
+  // the read fails the rows keep their plain marker.
+  const reversedByOf = async (rows: unknown[]) => {
     try {
-      const ids = (data as { id: string }[]).map((entry) => entry.id)
-      const { counts, invoice_references, no_doc_required } = await countUnderlagForJournalEntries(supabase, companyId, ids)
-      return NextResponse.json({ data, count, attachment_counts: counts, invoice_references, no_doc_required })
+      const reversedBy = await readReversingVouchers(
+        supabase,
+        companyId,
+        rows as { id: string; status?: string | null; reversed_by_id?: string | null }[],
+      )
+      return Object.keys(reversedBy).length > 0 ? { reversed_by: reversedBy } : {}
+    } catch (err) {
+      log.warn('reversing verifikat for the verifikat list failed', err)
+      return {}
+    }
+  }
+  const countsOf = async (rows: unknown[]) => {
+    if (!includeCounts) return {}
+    try {
+      const ids = (rows as { id: string }[]).map((entry) => entry.id)
+      const { counts, invoice_references, no_doc_required, first_document } = await countUnderlagForJournalEntries(supabase, companyId, ids)
+      // first_document: what each row's paperclip previews on hover.
+      return { attachment_counts: counts, invoice_references, no_doc_required, first_document }
     } catch (err) {
       log.warn('underlag counts for the verifikat list failed', err)
-      return NextResponse.json({ data, count })
+      return {}
     }
+  }
+  const listResponse = async (data: unknown[] | null, count: number | null) => {
+    if (!data || data.length === 0) return NextResponse.json({ data, count })
+    const [reversedBy, counts] = await Promise.all([reversedByOf(data), countsOf(data)])
+    return NextResponse.json({ data, count, ...reversedBy, ...counts })
+  }
+  // The rows of a page an RPC resolved to ids, read under the caller's RLS
+  // and put back in the page's order (the .in() read has none). In id chunks:
+  // an "Alla" chunk puts up to MAX_LIMIT ids on a page, and a single .in()
+  // with that many ids would blow PostgREST's URL length limit.
+  const pageResponse = async (pageIds: string[], total: number, context: string) => {
+    if (pageIds.length === 0) return NextResponse.json({ data: [], count: total })
+    const ROW_CHUNK = 100
+    const rowsById = new Map<string, unknown>()
+    for (let i = 0; i < pageIds.length; i += ROW_CHUNK) {
+      const chunk = pageIds.slice(i, i + ROW_CHUNK)
+      const { data: chunkRows, error } = await supabase
+        .from('journal_entries')
+        .select('*, lines:journal_entry_lines(*)')
+        .eq('company_id', companyId)
+        .in('id', chunk)
+      if (error) return errorResponse(dbError(error, context), listLog, { requestId: ctx.requestId })
+      for (const row of (chunkRows ?? []) as { id: string }[]) {
+        rowsById.set(row.id, row)
+      }
+    }
+    return listResponse(pageIds.map((id) => rowsById.get(id)).filter(Boolean), total)
   }
 
   const dateAscending = sortDate === 'asc'
@@ -148,7 +239,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       if (err instanceof MissingUnderlagQueryError) {
         // err.message is the user-facing Swedish text; the driver error is
         // what an operator needs (a gateway 414 hid behind it in #2395).
-        log.error('failed to resolve missing-underlag entries', err, { cause: err.cause })
+        listLog.error('failed to resolve missing-underlag entries', err, { cause: err.cause })
         return NextResponse.json(
           { error: 'Verifikationerna kunde inte hämtas. Försök igen.' },
           { status: 500 }
@@ -157,32 +248,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       throw err
     }
 
-    const { total, ids: pageIds } = page
-    if (pageIds.length === 0) {
-      return NextResponse.json({ data: [], count: total })
-    }
-
-    // Fetch the page's full rows in id chunks: an "Alla" chunk puts up to
-    // MAX_LIMIT ids on this page, and a single .in() with that many ids
-    // would blow PostgREST's URL length limit.
-    const ROW_CHUNK = 100
-    const rowsById = new Map<string, unknown>()
-    for (let i = 0; i < pageIds.length; i += ROW_CHUNK) {
-      const chunk = pageIds.slice(i, i + ROW_CHUNK)
-      const { data: chunkRows, error } = await supabase
-        .from('journal_entries')
-        .select('*, lines:journal_entry_lines(*)')
-        .eq('company_id', companyId)
-        .in('id', chunk)
-      if (error) return errorResponse(dbError(error, 'Missing-underlag page rows'), log, { requestId: ctx.requestId })
-      for (const row of (chunkRows ?? []) as { id: string }[]) {
-        rowsById.set(row.id, row)
-      }
-    }
-    // Reassemble in the sorted page order (the .in() fetch has no order).
-    const data = pageIds.map((id) => rowsById.get(id)).filter(Boolean)
-
-    return listResponse(data, total)
+    return pageResponse(page.ids, page.total, 'Missing-underlag page rows')
   }
 
   // Non-date sorts (and stacked sorts): the include_related RPC only orders
@@ -196,7 +262,8 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // period; the strict count is the BFL-compliant view of that year.
   // hide_reversed takes the direct path too: the RPC has no such filter, and,
   // as with search, the hidden-pairs view stays strict to the selected year.
-  if (periodId && includeRelated && (sortKeys.length === 0 || soloDateKey) && !search && !hideReversed) {
+  // The who filter takes the direct path as well, strict to the year like a search.
+  if (periodId && includeRelated && (sortKeys.length === 0 || soloDateKey) && !search && !hideReversed && !who) {
     const { data, error } = await supabase.rpc('list_fiscal_period_entries_with_related', {
       p_company_id: companyId,
       p_period_id: periodId,
@@ -214,7 +281,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       p_series: seriesFilter,
     })
 
-    if (error) return errorResponse(dbError(error, 'Fiscal period entries'), log, { requestId: ctx.requestId })
+    if (error) return errorResponse(dbError(error, 'Fiscal period entries'), listLog, { requestId: ctx.requestId })
 
     const rows = data ?? []
     const entries = rows.map((r: { entry: unknown }) => r.entry)
@@ -223,15 +290,43 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     return listResponse(entries, count)
   }
 
-  // What the needle is besides text (lib/bookkeeping/verifikat-search.ts): a
-  // voucher label, an account number (crm#1847), an amount or a
-  // bokföringsdatum. The account and the amount look at the lines, through a
-  // filtered join of their own next to `lines` (verifikatSearchJoins), which
-  // applyVerifikatSearch below asks whether it found anything. The amount is
-  // read only when a fiscal period bounds the request
-  // (isBoundedVerifikatScope): with none, a number typed is searched as it
-  // was before amounts were read.
-  const needle = search ? readVerifikatQuerySearch(search, { periodId }) : null
+  if (sortKeys.some((k) => k.column === 'total')) {
+    // Sorted by Belopp. The amount is a rule over each verifikat's lines and
+    // the company's cash ledgers, so a page needs it for every verifikat in
+    // scope. Ordering by the display_amount computed column called a
+    // function per verifikat, and each call checked the caller's companies
+    // again: every year of a large ledger passed the 8 s statement timeout.
+    // The list_verifikat_by_amount RPC checks the membership once, applies
+    // this direct query's filters below one for one, computes the amounts of
+    // the matching set in one pass and returns the page's ids in the full
+    // sort with the total; the rows are then read like the missing-underlag
+    // page's. Same rows, order, count and pages as the direct query.
+    const { data, error } = await supabase.rpc('list_verifikat_by_amount', {
+      p_company_id: companyId,
+      p_period_id: periodId || null,
+      p_status: status || null,
+      p_exclude_draft: excludeDraft,
+      p_date_from: dateFrom || null,
+      p_date_to: dateTo || null,
+      p_series: seriesFilter,
+      ...verifikatSearchParams(search, needle),
+      p_hide_reversed: hideReversed,
+      // Folded only when not hidden, as in the direct query below.
+      p_collapse_corrections: collapseCorrections && !hideReversed,
+      // The complete order as the direct query builds it (the keys, the
+      // series+number tiebreak, the id), in the RPC's order tokens.
+      p_order: missingUnderlagOrder(sortKeys, sortDate).map((t) => `${t.column}.${t.ascending ? 'asc' : 'desc'}`),
+      p_limit: limit,
+      p_offset: offset,
+    })
+    if (error) return errorResponse(dbError(error, 'Journal entries by amount'), listLog, { requestId: ctx.requestId })
+    const page = data as { ok?: boolean; code?: string; total_count?: number | string; ids?: string[] } | null
+    if (!page?.ok) {
+      const refusal = new Error(`Journal entries by amount: refused, ${page?.code ?? 'no result'}`)
+      return errorResponse(refusal, listLog, { requestId: ctx.requestId })
+    }
+    return pageResponse(page.ids ?? [], Number(page.total_count ?? 0), 'Journal entries by amount page rows')
+  }
 
   let query = supabase
     .from('journal_entries')
@@ -239,8 +334,8 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     .eq('company_id', companyId)
 
   if (sortKeys.length > 0) {
-    // Apply the priority list in order. display_amount is a computed column
-    // (a function on the row type), which PostgREST accepts in order=.
+    // Apply the priority list in order. An amount key never gets here: the
+    // Belopp sort is the RPC above.
     for (const key of sortKeys) {
       switch (key.column) {
         case 'voucher':
@@ -250,9 +345,6 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
           break
         case 'date':
           query = query.order('entry_date', { ascending: key.ascending })
-          break
-        case 'total':
-          query = query.order('display_amount', { ascending: key.ascending })
           break
         case 'description':
           query = query.order('description', { ascending: key.ascending })
@@ -318,6 +410,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     query = applyVerifikatSearch(query, search, needle)
   }
 
+  if (who) {
+    query = applyVoucherWhoFilter(query, who)
+  }
+
   // Collapse correction groups (voucher-sort / search path): fold the reversed
   // originals a posted correction replaced, and their stornos, leaving the live
   // correction. A storno with no correction stays visible: it is the only row
@@ -354,10 +450,38 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // A statement timeout answers 503 TRANSIENT_ERROR (retryable) and any
   // other database failure 500, each with its code and the database's own
   // message in the log line.
-  if (error) return errorResponse(dbError(error, 'Journal entries'), log, { requestId: ctx.requestId })
+  if (error) return errorResponse(dbError(error, 'Journal entries'), listLog, { requestId: ctx.requestId })
 
   return listResponse(data, count)
 })
+
+/**
+ * Mark a verifikat this request has posted "Inget underlag krävs", through
+ * the same function as POST /journal-entries/[id]/no-document-required (its
+ * audit_log trigger records who set it). True when the mark is stored; a
+ * refusal or a throw is logged and answered false, never thrown: the
+ * verifikat is already posted.
+ */
+async function markPostedNoDocumentRequired(
+  ctx: OperationContext,
+  journalEntryId: string,
+  reason: string | null,
+): Promise<boolean> {
+  try {
+    const outcome = await setNoDocumentRequired(ctx, journalEntryId, reason)
+    if (outcome.ok) return true
+    ctx.log.error('posted verifikat could not be marked no-document-required', undefined, {
+      journal_entry_id: journalEntryId,
+      code: outcome.code,
+    })
+    return false
+  } catch (err) {
+    ctx.log.error('posted verifikat could not be marked no-document-required', err as Error, {
+      journal_entry_id: journalEntryId,
+    })
+    return false
+  }
+}
 
 export const POST = withRouteContext(
   'bookkeeping.journal_entries.create',
@@ -372,6 +496,7 @@ export const POST = withRouteContext(
   const {
     acknowledged_warnings: acknowledgedWarnings,
     vat_settlement_period: vatSettlementPeriod,
+    no_document_required: noDocumentRequired,
     ...validBody
   } = validation.data
   let body = validBody
@@ -436,6 +561,18 @@ export const POST = withRouteContext(
         { journalEntryId: entry.id, entryDate: body.entry_date, lines: body.lines },
         log,
       )
+    }
+    // "Inget underlag krävs" chosen in the form: marked on the verifikat just
+    // posted, answered beside it. The verifikat stands either way, so a mark
+    // that failed is no_document_required: false next to the entry, never a
+    // failed booking the form would send again.
+    if (!asDraft && noDocumentRequired) {
+      const marked = await markPostedNoDocumentRequired(
+        { supabase, companyId, userId: user.id, log },
+        entry.id,
+        noDocumentRequired.reason || null,
+      )
+      return NextResponse.json({ data: entry, no_document_required: marked })
     }
     return NextResponse.json({ data: entry })
   } catch (err) {

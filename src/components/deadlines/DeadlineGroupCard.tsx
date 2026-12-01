@@ -3,9 +3,9 @@
 import { useTranslations } from 'next-intl'
 import { Deadline } from '@/types'
 import { cn } from '@/lib/utils'
-import { isDeadlineOverdue } from '@/lib/calendar/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { Button } from '@/components/ui/button'
 import { DeadlineMark, deadlineDateLabel } from './DeadlineRow'
 import { PencilIcon } from '@/components/icons'
 
@@ -50,7 +50,6 @@ export function DeadlineGroupCard({ deadlines, onEdit, onRequestToggle }: Deadli
   const t = useTranslations('deadlines')
   const { canWrite, lockedTitle } = useViewerLock()
   const first = deadlines[0]
-  const overdue = deadlines.some(isDeadlineOverdue)
 
   return (
     <div className="flex items-start gap-3 py-3 -mx-2 px-2">
@@ -63,14 +62,6 @@ export function DeadlineGroupCard({ deadlines, onEdit, onRequestToggle }: Deadli
           </span>
           <span className="text-muted-foreground"> · </span>
           <span>{t('group_skattekonto_title')}</span>
-        </p>
-        <p
-          className={cn(
-            'text-xs leading-5',
-            overdue ? 'text-destructive' : 'text-muted-foreground',
-          )}
-        >
-          {t('group_same_day', { count: deadlines.length })}
         </p>
 
         <div className="mt-1">
@@ -97,10 +88,19 @@ export function DeadlineGroupCard({ deadlines, onEdit, onRequestToggle }: Deadli
                 {t('group_mark_done')}
               </button>
               {onEdit && (
-                <PencilIcon
-                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-muted-foreground"
-                  aria-hidden="true"
-                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className={cn('-my-1 shrink-0 text-muted-foreground hover:text-foreground', HOVER_REVEAL_CLASS)}
+                  aria-label={t('edit_named', { title: deadline.title })}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onEdit(deadline)
+                  }}
+                >
+                  <PencilIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
               )}
             </div>
           ))}

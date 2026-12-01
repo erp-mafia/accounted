@@ -11,8 +11,11 @@
  *     reversal verifikat; the original's "Ångra kreditering" is the path;
  *   - only unsettled, unpaid states (registered, approved, overdue);
  *   - never an invoice with a registration verifikat, a payment row, an
- *     accrual schedule or a payment-batch row (each lookup fails CLOSED:
- *     a read error blocks the delete instead of reading as "none");
+ *     accrual schedule, a payment-batch row or payment match history (each
+ *     lookup fails CLOSED: a read error blocks the delete instead of reading
+ *     as "none");
+ *   - one statement removes the invoice, its rows going with it (ON DELETE
+ *     CASCADE), so a delete the database refuses leaves the invoice whole;
  *   - a posted verifikat is never deleted here: a booked invoice is withdrawn
  *     with a credit note (BFL 5 kap 5 §).
  *
@@ -20,6 +23,8 @@
  *   - only from the original: a credit note's own id is refused, whatever
  *     its status (it rests at 'credited' too, so the status alone cannot
  *     tell the two apart);
+ *   - never once the underlag the credit released was registered again on a
+ *     live invoice (released-underlag.ts): the purchase would be booked twice;
  *   - the credit note's posted verifikat is cancelled with a storno
  *     (reverseEntry, through the posting port), never edited or deleted; an
  *     already reversed or never posted verifikat is fine and the row cleanup
@@ -60,6 +65,8 @@ import {
   payableSupplierInvoiceStatuses,
   resolveUnsettledStatus,
 } from '@/lib/supplier-invoices/lifecycle'
+import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
+import { registeredAgainAs, type UnderlagHolder } from '@/lib/supplier-invoices/released-underlag'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -170,6 +177,21 @@ export async function deleteSupplierInvoice(
     return { ok: false, code: 'SI_DELETE_HAS_BANK_PAYMENT', details: { paymentOrderId: sentOrder.id } }
   }
 
+  // payment_match_log is the append-only trail of the bank matcher's
+  // suggestions and matches (räkenskapsinformation, BFL 7 kap). Its
+  // supplier_invoice_id is ON DELETE SET NULL and its trigger refuses that
+  // UPDATE, so the invoice DELETE would fail. Most log rows carry no
+  // company_id, which RLS hides from a session: read with the service
+  // client, by this invoice's id (its company was checked above).
+  const { data: matchLogRow, error: matchLogLookupError } = await createServiceClient()
+    .from('payment_match_log')
+    .select('id')
+    .eq('supplier_invoice_id', supplierInvoiceId)
+    .limit(1)
+    .maybeSingle()
+  if (matchLogLookupError) return failed(matchLogLookupError)
+  if (matchLogRow) return { ok: false, code: 'SI_DELETE_HAS_MATCH_HISTORY' }
+
   if (options.dryRun) {
     return {
       ok: true,
@@ -203,15 +225,18 @@ export async function deleteSupplierInvoice(
     }
   }
 
-  // Items first (the invoice row owns them), then the invoice.
-  await supabase.from('supplier_invoice_items').delete().eq('supplier_invoice_id', supplierInvoiceId)
-
+  // The rows go with the invoice in this one statement (ON DELETE CASCADE):
+  // a refused delete keeps the invoice and its rows.
   const { error } = await supabase
     .from('supplier_invoices')
     .delete()
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
   if (error) {
+    // A match-log row written after the check above.
+    if (/Audit log entries cannot be modified or deleted/i.test((error as { message?: string }).message ?? '')) {
+      return { ok: false, code: 'SI_DELETE_HAS_MATCH_HISTORY' }
+    }
     log.error('supplier invoice delete failed', error as unknown as Error, { supplierInvoiceId })
     return failed(error)
   }
@@ -325,6 +350,13 @@ export async function uncreditSupplierInvoice(
     }
   }
 
+  // The credit released the underlag and it was registered again
+  // (released-underlag.ts): undone, the credit would bring this invoice back
+  // beside the new one, the purchase booked twice. Credit the new one first.
+  // Asked here, so the dry run refuses too, and again right before the storno.
+  const registeredAgain = await registeredAgainRefusal(ctx, original)
+  if (registeredAgain) return registeredAgain
+
   // Re-crediting after an earlier uncredit leaves a reversed credit row
   // behind, so only the live (non-reversed) one counts.
   const { data: creditNote } = await supabase
@@ -393,6 +425,14 @@ export async function uncreditSupplierInvoice(
     }
   }
 
+  // The last read before the first write: a registration of the underlag
+  // that landed since the check above still stops the undo. The two are
+  // separate requests and nothing locks across them, so a registration in
+  // the milliseconds between this read and the restore below is not seen
+  // here; the restore logs it (registeredAgainAfterRestore).
+  const registeredSince = await registeredAgainRefusal(ctx, original)
+  if (registeredSince) return registeredSince
+
   let reversalEntryId: string | null = null
   if (creditNote?.registration_journal_entry_id) {
     try {
@@ -460,6 +500,7 @@ export async function uncreditSupplierInvoice(
       details: { reversal_entry_id: reversalEntryId },
     }
   }
+  await registeredAgainAfterRestore(ctx, original)
 
   try {
     await eventBus.emit({
@@ -484,6 +525,47 @@ export async function uncreditSupplierInvoice(
       changed: true,
       reversed_credit_note_id: creditNote?.id ?? null,
     },
+  }
+}
+
+/**
+ * SI_UNCREDIT_REGISTERED_AGAIN while something else books the credited
+ * invoice's underlag (a live invoice or verifikat, details name it); fails
+ * closed.
+ */
+async function registeredAgainRefusal(
+  ctx: OperationContext,
+  original: { id: string; document_id?: string | null },
+): Promise<Failure | null> {
+  let registeredAgain: UnderlagHolder | null
+  try {
+    registeredAgain = await registeredAgainAs(ctx.supabase, ctx.companyId, original)
+  } catch (err) {
+    return failed(err)
+  }
+  return registeredAgain ? { ok: false, code: 'SI_UNCREDIT_REGISTERED_AGAIN', details: { ...registeredAgain } } : null
+}
+
+/**
+ * After the restore: a registration of the same underlag that slipped in
+ * between the last check and the restore leaves two live invoices for one
+ * purchase. Nothing can be undone from here (the storno is posted), so it is
+ * logged as an error with both ids, for a person to credit one of them.
+ */
+async function registeredAgainAfterRestore(
+  ctx: OperationContext,
+  original: { id: string; document_id?: string | null },
+): Promise<void> {
+  try {
+    const registeredAgain = await registeredAgainAs(ctx.supabase, ctx.companyId, original)
+    if (registeredAgain) {
+      ctx.log.error('uncredit: the underlag was registered again while the credit was undone', new Error('two live invoices for one underlag'), {
+        supplierInvoiceId: original.id,
+        registeredAgainAs: registeredAgain,
+      })
+    }
+  } catch (err) {
+    ctx.log.warn('uncredit: the check after the restore could not run', { supplierInvoiceId: original.id, reason: err instanceof Error ? err.message : String(err) })
   }
 }
 
@@ -513,9 +595,13 @@ export async function setSupplierInvoiceBankEntered(
   if (!invoice) return NOT_FOUND
 
   // Whether a registered invoice is payable depends on the company's attest
-  // step (kontantmetoden has none, crm#1141); every other status answers the
-  // same for every company, so the method is read only when it decides.
+  // step (companyAttestsSupplierInvoices: kontantmetoden and a company without
+  // an attest policy on have none, crm#1141); every other status answers the
+  // same for every company, so the method and the policy are read only when
+  // they decide. Unread, they answer as the attest step does, so the
+  // compare-and-set keeps any other status out of 'registered'.
   let accountingMethod: string | null = null
+  let attestPolicyOn = true
   if (entered && invoice.status === 'registered') {
     const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
@@ -524,9 +610,14 @@ export async function setSupplierInvoiceBankEntered(
       .maybeSingle()
     if (settingsError) return failed(settingsError)
     accountingMethod = (settings?.accounting_method as string | null | undefined) ?? null
+    try {
+      attestPolicyOn = await loadAttestPolicyOn(supabase, companyId)
+    } catch (policyError) {
+      return failed(policyError)
+    }
   }
 
-  if (entered && !canMarkSupplierInvoiceBankEntered(invoice, accountingMethod)) {
+  if (entered && !canMarkSupplierInvoiceBankEntered(invoice, accountingMethod, attestPolicyOn)) {
     return { ok: false, code: 'SI_BANK_ENTERED_NOT_PAYABLE', details: { currentStatus: invoice.status } }
   }
   // Typing the payment into the internet bank by hand beside a bank payment
@@ -567,7 +658,7 @@ export async function setSupplierInvoiceBankEntered(
   if (entered) {
     // Compare-and-set on the eligibility just read: a payment landing in
     // between becomes zero matched rows, not a mark on a paid invoice.
-    update = update.in('status', [...payableSupplierInvoiceStatuses(accountingMethod)]).eq('is_credit_note', false)
+    update = update.in('status', [...payableSupplierInvoiceStatuses(accountingMethod, attestPolicyOn)]).eq('is_credit_note', false)
   }
   const { data, error } = await update.select('id, bank_entered_at').maybeSingle()
   if (error) {

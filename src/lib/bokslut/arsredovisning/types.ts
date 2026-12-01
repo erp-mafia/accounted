@@ -176,6 +176,14 @@ export interface ArsredovisningData {
    *  page and a richer note set) and lets the UI label the document
    *  correctly. K2 is the default for AB without an explicit election. */
   accounting_framework: 'k2' | 'k3'
+  /** The year has no closing entry yet, so its result (exact) still sits on
+   *  the result accounts: the balance sheet shows Årets resultat from the
+   *  income statement as the books stand (bokslut entries not booked yet and
+   *  the close's currency revaluation still change it), and a balance on
+   *  2099 carried in from an earlier year (`carried_in`) under Balanserat
+   *  resultat. Completeness keeps the report from being locked until the
+   *  close is booked. Absent for a closed year. */
+  result_pending_close?: { result: number; carried_in: number }
   forvaltningsberattelse: {
     /** Beskrivning av verksamheten (företaget kan editera). */
     description: string
@@ -184,6 +192,12 @@ export interface ArsredovisningData {
     /** Har kontrollbalansräkning upprättats? */
     kontrollbalans_required: boolean
     flerarsoversikt: FlerarsoversiktRow[]
+    /** The year states the flerårsöversikt's amounts in thousands of kronor
+     *  (arsredovisning_narratives.flerarsoversikt_tkr). The rows above stay
+     *  whole kronor: the PDF and the iXBRL document round them with
+     *  roundThousands. Present only when true, so the content hash of every
+     *  other report is unchanged. */
+    flerarsoversikt_tkr?: boolean
     /** The equity posts at year end (kept for versions saved before the
      *  specification; a new report prints `equity_specification`). */
     egen_kapital_changes: EgenKapitalRow[]

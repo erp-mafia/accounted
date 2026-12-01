@@ -198,7 +198,7 @@ Generating the XML stamps \`agi_generated_at\` on the salary run and emits an \`
 
 Most Swedish payrolls pay the fixed salary for the current month and take the deviations (sjukfrånvaro, VAB, föräldraledighet, tjänstledighet, worked hours for hourly staff, OB) from the **previous** month, because the current month's calendar is not complete on pay day. The run carries that window as \`deviation_period_start\` / \`deviation_period_end\`; \`:calculate\` reads \`salary_absence_days\` and \`salary_worked_days\` from it, and the AGI frånvarouppgifter follow the same window.
 
-- **Company default**: \`salary_deviation_period\` in the company's payroll settings (\`same_month\` by default, \`previous_month\` for the setup above). Set it once, before the first run: the dashboard, the MCP tool and \`POST /salary-runs\` all resolve it when no dates are passed.
+- **Company default**: \`salary_deviation_period\` in the company's payroll settings (\`same_month\` by default, \`previous_month\` for the setup above). Set it once, before the first run: the dashboard, the MCP tool and \`POST /salary-runs\` all resolve it when no dates are passed. When the previous month's run stopped reading earlier (after a switch from \`previous_month\` to \`same_month\`), the new run's window starts the day after it and reads the days between.
 - **Per run**: pass both \`deviation_period_start\` and \`deviation_period_end\` (ISO dates, at most 62 days) on \`POST /salary-runs\`. Explicit dates win over the setting.
 
 \`\`\`json
@@ -211,7 +211,7 @@ Most Swedish payrolls pay the fixed salary for the current month and take the de
 }
 \`\`\`
 
-Register the absence on the dates it happened (\`PUT /employees/{id}/absence\` with the real August dates); the September run picks them up. The window is snapshotted on the run, so changing the setting later never moves an already-calculated run. A window that overlaps another live run of the company is refused with \`409 SALARY_RUN_DEVIATION_PERIOD_OVERLAP\` (the same sick day would otherwise be deducted twice), and one date without the other, or an inverted or over-long window, with \`400 SALARY_RUN_DEVIATION_PERIOD_INVALID\`.
+Register the absence on the dates it happened (\`PUT /employees/{id}/absence\` with the real August dates); the September run picks them up. A day that becomes known only after its run was paid or its AGI filed is a late day: register it on its real date with \`carried_to_run_id\` = the next ordinary run that is neither paid nor declared, a draft with the employee on it. That run deducts it and its AGI carries the frånvarouppgift; the paid run is not corrected for it. The window is snapshotted on the run, so changing the setting later never moves an already-calculated run. A window that overlaps another live run of the company is refused with \`409 SALARY_RUN_DEVIATION_PERIOD_OVERLAP\` (the same sick day would otherwise be deducted twice), and one date without the other, or an inverted or over-long window, with \`400 SALARY_RUN_DEVIATION_PERIOD_INVALID\`.
 
 ## State machine summary
 

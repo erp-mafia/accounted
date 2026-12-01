@@ -27,7 +27,7 @@
     "payments -> invoicing": 1,
     "supplier-invoices -> invoicing": 4,
     "transactions -> collections": 1,
-    "transactions -> invoicing": 21,
+    "transactions -> invoicing": 22,
     "transactions -> skatteverket": 10,
     "transactions -> supplier-invoices": 1
   },
@@ -47,9 +47,11 @@
       "lib/reports/bokslutsbilagor.ts -> lib/composition/reconciliation-signoffs",
       "lib/reports/data-status.ts -> lib/composition/reconciliation-signoffs",
       "lib/reports/data-status.ts -> lib/composition/unbooked-bank-lines",
+      "lib/reports/vat-close-check.ts -> lib/composition/missing-underlag-errands",
       "lib/suggestion-log/classify.ts -> lib/composition/bank-line-suggestions",
       "lib/suggestion-log/record.ts -> lib/composition/bank-line-suggestions",
       "lib/transactions/categorize-core.ts -> lib/composition/open-invoices",
+      "lib/transactions/ingest.ts -> lib/composition/deposit-split-booking",
       "lib/transactions/ingest.ts -> lib/composition/ingest-feeds",
       "lib/transactions/ingest.ts -> lib/composition/ingest-matchers",
       "lib/transactions/ingest.ts -> lib/composition/open-invoices",
@@ -67,6 +69,7 @@
       "lib/composition/closing-reconciliation.ts -> lib/reconciliation/attachments-store",
       "lib/composition/closing-reconciliation.ts -> lib/reconciliation/manual-reconciliation",
       "lib/composition/closing-reconciliation.ts -> lib/reconciliation/service",
+      "lib/composition/deposit-split-booking.ts -> lib/invoices/customer-payment-auto-book",
       "lib/composition/event-consumers.ts -> lib/bookkeeping/handlers/cancel-accruals-on-origin-reversal",
       "lib/composition/event-consumers.ts -> lib/bookkeeping/handlers/unlearn-on-reversal",
       "lib/composition/event-consumers.ts -> lib/composition/async-event-consumers",
@@ -79,6 +82,7 @@
       "lib/composition/event-consumers.ts -> lib/events/handlers/inbox-bank-match-handler",
       "lib/composition/event-consumers.ts -> lib/events/handlers/inbox-companion-handler",
       "lib/composition/event-consumers.ts -> lib/invoices/supplier-invoice-handler",
+      "lib/composition/event-consumers.ts -> lib/skatteverket/handlers/tax-row-follows-correction",
       "lib/composition/event-consumers.ts -> lib/suggestions/handler",
       "lib/composition/event-consumers.ts -> lib/supplier-invoices/attest-notify",
       "lib/composition/ingest-feeds.ts -> lib/bank-feed/ingest-feed",
@@ -88,6 +92,7 @@
       "lib/composition/ingest-matchers.ts -> lib/invoices/supplier-invoice-ingest-matcher",
       "lib/composition/ingest-matchers.ts -> lib/payments/orders/ingest-matcher",
       "lib/composition/ledger-move-twins.ts -> lib/transactions/channel-twins",
+      "lib/composition/missing-underlag-errands.ts -> lib/receipt-hunt/agent-worklist",
       "lib/composition/open-invoices.ts -> lib/invoices/bank-open-invoices",
       "lib/composition/payment-attest-gate.ts -> lib/supplier-invoices/attest-policy-read",
       "lib/composition/reconciliation-signoffs.ts -> lib/reconciliation/schemas",
@@ -96,11 +101,17 @@
       "lib/composition/reversal-hooks.ts -> lib/bookkeeping/payment-sync",
       "lib/composition/reversal-hooks.ts -> lib/collections/settlement-reversal",
       "lib/composition/reversal-hooks.ts -> lib/customer-loss/reversal",
+      "lib/composition/reversal-hooks.ts -> lib/expenses/claim-verifikat-reversal",
       "lib/composition/reversal-hooks.ts -> lib/invoices/counterparty-setoff/reversal",
+      "lib/composition/reversal-hooks.ts -> lib/invoices/invoice-verifikat-reversal",
       "lib/composition/reversal-hooks.ts -> lib/invoices/migrated-deduction-reversal",
       "lib/composition/reversal-hooks.ts -> lib/invoices/rot-rut-reclaim-reversal",
+      "lib/composition/reversal-hooks.ts -> lib/salary/run-verifikat-reversal",
+      "lib/composition/reversal-hooks.ts -> lib/supplier-invoices/registration-reversal",
       "lib/composition/unbooked-bank-lines.ts -> lib/transactions/unbooked",
-      "lib/composition/voucher-block-warnings.ts -> lib/vat/voucher-filed-period-warning"
+      "lib/composition/voucher-block-warnings.ts -> lib/invoices/voucher-open-invoice-warning",
+      "lib/composition/voucher-block-warnings.ts -> lib/vat/voucher-filed-period-warning",
+      "lib/composition/voucher-block-warnings.ts -> lib/vat/voucher-rc-basis-twice-warning"
     ]
   }
 }

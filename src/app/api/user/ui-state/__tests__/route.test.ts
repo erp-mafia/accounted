@@ -226,6 +226,101 @@ describe('POST /api/user/ui-state', () => {
     expect(res.status).toBe(400)
   })
 
+  it('merges first_thing_closed per company', async () => {
+    enqueue({
+      data: {
+        ui_state: { first_thing_closed: { '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z' } },
+      },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { first_thing_closed: Record<string, string> } }
+    }>(
+      await POST(
+        request({ first_thing_closed: { '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z' } }),
+      ),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.first_thing_closed).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z',
+    })
+  })
+
+  it('returns 400 when first_thing_closed has a key that is not a company UUID', async () => {
+    const res = await POST(request({ first_thing_closed: { 'not-a-uuid': '2026-11-25T09:00:00.000Z' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when first_thing_closed is not a timestamp', async () => {
+    const res = await POST(request({ first_thing_closed: { '11111111-1111-4111-8111-111111111111': 'yes' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('merges hem_questions_passed per company', async () => {
+    enqueue({
+      data: {
+        ui_state: { hem_questions_passed: { '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z' } },
+      },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { hem_questions_passed: Record<string, string> } }
+    }>(
+      await POST(
+        request({ hem_questions_passed: { '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z' } }),
+      ),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.hem_questions_passed).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-11-25T09:00:00.000Z',
+    })
+  })
+
+  it('returns 400 when hem_questions_passed has a key that is not a company UUID', async () => {
+    const res = await POST(request({ hem_questions_passed: { 'not-a-uuid': '2026-11-25T09:00:00.000Z' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when hem_questions_passed is not a timestamp', async () => {
+    const res = await POST(request({ hem_questions_passed: { '11111111-1111-4111-8111-111111111111': 'yes' } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('merges start_page per company, so choosing for one company keeps the others', async () => {
+    enqueue({
+      data: { ui_state: { start_page: { '11111111-1111-4111-8111-111111111111': 'bookkeeping' } } },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { start_page: Record<string, string> } }
+    }>(await POST(request({ start_page: { '22222222-2222-4222-8222-222222222222': 'supplier_invoices' } })))
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.start_page).toEqual({
+      '11111111-1111-4111-8111-111111111111': 'bookkeeping',
+      '22222222-2222-4222-8222-222222222222': 'supplier_invoices',
+    })
+  })
+
+  it('returns 400 for a start page that is not one of the choices', async () => {
+    for (const page of ['payroll', '/settings', 'https://evil.example/']) {
+      const res = await POST(request({ start_page: { '11111111-1111-4111-8111-111111111111': page } }))
+      expect(res.status).toBe(400)
+    }
+  })
+
+  it('returns 400 when a start_page key is not a company UUID', async () => {
+    const res = await POST(request({ start_page: { 'not-a-uuid': 'bookkeeping' } }))
+    expect(res.status).toBe(400)
+  })
+
   it('returns 500 when the upsert fails', async () => {
     enqueue({ data: null })
     enqueue({ data: null, error: { message: 'boom' } })
@@ -325,6 +420,28 @@ describe('POST /api/user/ui-state', () => {
     expect(shown.body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, support_fab_hidden: false })
   })
 
+  it('stores the verifikat list row density beside the existing keys, and switches it back', async () => {
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] } } } })
+    enqueue({ data: null })
+    const compact = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ journal_density: 'compact' })),
+    )
+    expect(compact.status).toBe(200)
+    expect(compact.body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, journal_density: 'compact' })
+
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] }, journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const comfortable = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ journal_density: 'comfortable' })),
+    )
+    expect(comfortable.body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, journal_density: 'comfortable' })
+  })
+
+  it('returns 400 on an unknown journal_density value', async () => {
+    const res = await POST(request({ journal_density: 'tiny' }))
+    expect(res.status).toBe(400)
+  })
+
   it('returns 400 when support_fab_hidden is not a boolean', async () => {
     const res = await POST(request({ support_fab_hidden: 'yes' }))
     expect(res.status).toBe(400)
@@ -332,6 +449,28 @@ describe('POST /api/user/ui-state', () => {
 
   it('returns 400 when discord_invite_dismissed_at is not an ISO timestamp', async () => {
     const res = await POST(request({ discord_invite_dismissed_at: 'yes' }))
+    expect(res.status).toBe(400)
+  })
+
+  it('stores the hidden area sidebar beside the existing keys, and shows it again', async () => {
+    enqueue({ data: { ui_state: { nav_favorites: ['/accounts'] } } })
+    enqueue({ data: null })
+    const hidden = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ nav_side_hidden: true })),
+    )
+    expect(hidden.status).toBe(200)
+    expect(hidden.body.data.ui_state).toEqual({ nav_favorites: ['/accounts'], nav_side_hidden: true })
+
+    enqueue({ data: { ui_state: { nav_favorites: ['/accounts'], nav_side_hidden: true } } })
+    enqueue({ data: null })
+    const shown = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ nav_side_hidden: false })),
+    )
+    expect(shown.body.data.ui_state).toEqual({ nav_favorites: ['/accounts'], nav_side_hidden: false })
+  })
+
+  it('returns 400 when nav_side_hidden is not a boolean', async () => {
+    const res = await POST(request({ nav_side_hidden: 'yes' }))
     expect(res.status).toBe(400)
   })
 
@@ -407,6 +546,43 @@ describe('POST /api/user/ui-state', () => {
 
   it('returns 400 when a nav_favorites entry is longer than a route path gets', async () => {
     const res = await POST(request({ nav_favorites: [`/${'a'.repeat(200)}`] }))
+    expect(res.status).toBe(400)
+  })
+
+  it('stores the underlag width beside the existing keys, and replaces it on the next drag', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const first = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: 0.55 })),
+    )
+    expect(first.status).toBe(200)
+    expect(first.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.55 })
+
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const second = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: 0.4 })),
+    )
+    expect(second.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.4 })
+  })
+
+  it('goes back to the automatic layout when the underlag width is cleared', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const res = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: null })),
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: null })
+  })
+
+  it('returns 400 when the underlag width is outside 30 to 70 percent', async () => {
+    expect((await POST(request({ document_split: 0.2 }))).status).toBe(400)
+    expect((await POST(request({ document_split: 0.8 }))).status).toBe(400)
+  })
+
+  it('returns 400 when the underlag width is not a number', async () => {
+    const res = await POST(request({ document_split: '0.5' }))
     expect(res.status).toBe(400)
   })
 })

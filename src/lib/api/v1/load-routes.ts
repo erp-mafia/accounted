@@ -294,6 +294,7 @@ import '@/app/api/v1/companies/[companyId]/imports/deposit-specification/route'
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/uncredit/route'
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/bank-entered/route'
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/items/[itemId]/route'
+import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/change-supplier/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/match-supplier/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/match-transaction/route'
 import '@/app/api/v1/companies/[companyId]/skatteverket/agi/validate-huvuduppgift/route'
@@ -301,13 +302,18 @@ import '@/app/api/v1/companies/[companyId]/skatteverket/agi/validate-individuppg
 import '@/app/api/v1/companies/[companyId]/skattekonto/sync/route'
 // Operation registry, wave 3: documents, transactions, rättelse, filing.
 import '@/app/api/v1/companies/[companyId]/documents/[id]/route'
+// What an archived document is (documents.set-type, Dokument's "Ändra typ").
+import '@/app/api/v1/companies/[companyId]/documents/[id]/type/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/unmatch-transaction/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/removed/route'
+import '@/app/api/v1/companies/[companyId]/inbox-items/inbound-mail/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/restore/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/convert/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/purchase-category/route'
+// The archive searched by text and file name (documents.search, gnubok_search_records' answer).
+import '@/app/api/v1/companies/[companyId]/documents/search/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/attach-document/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/detach-document/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/refresh-exchange-rate/route'
@@ -398,6 +404,8 @@ import '@/app/api/v1/companies/[companyId]/payment-orders/verification/start/rou
 import '@/app/api/v1/companies/[companyId]/payment-orders/signing-link/route'
 // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP).
 import '@/app/api/v1/companies/[companyId]/payments/creditor-lookup/route'
+// The public company register by organisationsnummer (company-lookup.get).
+import '@/app/api/v1/companies/[companyId]/company-lookup/route'
 import '@/app/api/v1/companies/[companyId]/payments/giro-numbers/route'
 // The payment signing link: someone without a login signs approved payments with BankID (operation payment-signing-links.create).
 import '@/app/api/v1/companies/[companyId]/payments/signing-links/route'
@@ -422,6 +430,7 @@ import '@/app/api/v1/companies/[companyId]/ku31/[year]/route'
 import '@/app/api/v1/companies/[companyId]/dividends/route'
 import '@/app/api/v1/companies/[companyId]/dividends/[id]/book/route'
 import '@/app/api/v1/companies/[companyId]/dividends/[id]/pay/route'
+import '@/app/api/v1/companies/[companyId]/dividends/[id]/cancel/route'
 import '@/app/api/v1/companies/[companyId]/shareholder-contributions/route'
 import '@/app/api/v1/companies/[companyId]/capital-changes/route'
 import '@/app/api/v1/companies/[companyId]/capital-changes/[id]/book/route'
@@ -498,6 +507,11 @@ import '@/app/api/v1/companies/[companyId]/skatteverket/vat-declarations/route'
 
 // Portfolio: cross-company overview for multi-company keys.
 import '@/app/api/v1/portfolio/overview/route'
+// The accounting firm's recurring tasks: the week across the clients, and the writes per client (#4166).
+import '@/app/api/v1/byra/tasks/route'
+import '@/app/api/v1/companies/[companyId]/byra-tasks/route'
+import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/route'
+import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/complete/route'
 
 // crm#1367: kvittning, a customer invoice set off against a supplier invoice
 // of the same counterparty, and the counterparty's open items and net.

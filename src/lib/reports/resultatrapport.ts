@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { generateTrialBalance } from './trial-balance'
+import { generateTrialBalance, type TrialBalanceOptions } from './trial-balance'
 import { getLatestPostedVouchers } from './latest-vouchers'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import type {
@@ -8,12 +8,14 @@ import type {
   ResultatrapportReport,
   ResultatrapportRow,
   ResultatrapportGroup,
+  ResultatrapportSubgroup,
   TrialBalanceRow,
 } from '@/types'
 import { roundOre } from '@/lib/money'
 import { loadReportBudget, type LoadedReportBudget } from '@/lib/budgets/report-budget'
 import { figures } from '@/lib/budgets/budget-vs-actual'
 import { RESULT_CLASS_LABELS as CLASS_LABELS } from './result-class-labels'
+import { RESULT_AFTER_FINANCIAL_LABEL, splitClass8 } from './class-8-groups'
 
 /**
  * Resultatrapport: operational P&L report.
@@ -22,6 +24,10 @@ import { RESULT_CLASS_LABELS as CLASS_LABELS } from './result-class-labels'
  * values side by side. Unlike Resultaträkning (formal, ÅRL Bilaga 2), this
  * keeps account numbers and is meant for ongoing reconciliation, not for
  * årsbokslut/årsredovisning.
+ *
+ * Class 8 is split as the resultaträkning splits it (class-8-groups.ts):
+ * finansiella poster, the line Resultat efter finansiella poster,
+ * bokslutsdispositioner and skatter, each block with its own sum.
  *
  * Account 8999 is listed like any other class-8 account (#2455). It only
  * carries a balance when the user books or imports the omföring of årets
@@ -189,13 +195,16 @@ export async function generateResultatrapport(
   const priorByAccount = new Map<string, TrialBalanceRow>()
   for (const r of priorRows) priorByAccount.set(r.account_number, r)
 
-  const groups = buildGroups(currentRows, priorByAccount, budget?.info.applied ? budget : null)
+  const appliedBudget = budget?.info.applied ? budget : null
+  const groups = buildGroups(currentRows, priorByAccount, appliedBudget)
+  const resultAfterFinancial = resultAfterFinancialLine(groups, appliedBudget !== null)
 
   const netResultCurrent = sumNet(currentRows)
   const netResultPrior = sumNet(priorRows)
 
   return {
     groups,
+    ...(resultAfterFinancial ? { result_after_financial: resultAfterFinancial } : {}),
     net_result_current: roundOre(netResultCurrent),
     net_result_prior: roundOre(netResultPrior),
     period: { start: effectiveFromDate, end: effectiveToDate },
@@ -234,6 +243,8 @@ export async function resultatrapportRows(
     fromDate?: string
     toDate?: string
     dimensions?: Record<string, string>
+    /** The company's chart, already read: several windows of one report share one read. */
+    chart?: TrialBalanceOptions['chart']
   }
 ): Promise<TrialBalanceRow[]> {
   // Exclude year-end closing entries. Without this a closed year reads ZERO on
@@ -251,6 +262,7 @@ export async function resultatrapportRows(
     fromDate: options?.fromDate,
     toDate: options?.toDate,
     dimensions: options?.dimensions,
+    ...(options?.chart ? { chart: options.chart } : {}),
   })
   return filterPnl(tb.rows)
 }
@@ -292,14 +304,59 @@ function sumNet(rows: TrialBalanceRow[]): number {
   return rows.reduce((sum, r) => sum + signedAmount(r), 0)
 }
 
+/** Beräknat resultat of a set of the report's rows (resultatrapportRows): the sum of every row, in the report's sign. */
+export function resultatrapportNetResult(rows: TrialBalanceRow[]): number {
+  return roundOre(sumNet(rows))
+}
+
+/** One window of the report laid out by alignedResultatrapportWindows. */
+export interface AlignedResultatrapportWindow {
+  groups: ResultatrapportGroup[]
+  result_after_financial: NonNullable<ResultatrapportReport['result_after_financial']> | null
+  net_result: number
+}
+
+/**
+ * The report's groups, sums and result lines for several windows at once
+ * (each window's rows from resultatrapportRows), laid out alike: an account
+ * with an amount in any window is a row in every window, 0 where it has none,
+ * so the windows line up row by row and sum by sum. The per-month view reads
+ * its month columns and its year column here, so each column is built by this
+ * report's own grouping, class-8 blocks and Resultat efter finansiella poster,
+ * and an account whose months net to zero over the year still shows the
+ * months it moved in.
+ */
+export function alignedResultatrapportWindows(windows: TrialBalanceRow[][]): AlignedResultatrapportWindow[] {
+  // The accounts the report lists in at least one window, by its own rule.
+  const listed = new Map<string, { name: string; class: number }>()
+  for (const rows of windows) {
+    for (const group of buildGroups(rows, new Map(), null)) {
+      for (const row of group.rows) listed.set(row.account_number, { name: row.account_name, class: group.class })
+    }
+  }
+  return windows.map((rows) => {
+    const groups = buildGroups(rows, new Map(), null, listed)
+    return {
+      groups,
+      result_after_financial: resultAfterFinancialLine(groups, false) ?? null,
+      net_result: resultatrapportNetResult(rows),
+    }
+  })
+}
+
 function buildGroups(
   currentRows: TrialBalanceRow[],
   priorByAccount: Map<string, TrialBalanceRow>,
   budget: LoadedReportBudget | null,
+  /** Accounts listed even where every figure is 0 (alignedResultatrapportWindows). */
+  alwaysListed?: ReadonlyMap<string, { name: string; class: number }>,
 ): ResultatrapportGroup[] {
   const accountIndex = new Map<string, { name: string; class: number }>()
   for (const r of currentRows) {
     accountIndex.set(r.account_number, { name: r.account_name, class: r.account_class })
+  }
+  for (const [account, info] of alwaysListed ?? []) {
+    if (!accountIndex.has(account)) accountIndex.set(account, info)
   }
   for (const r of priorByAccount.values()) {
     if (!accountIndex.has(r.account_number)) {
@@ -334,7 +391,10 @@ function buildGroups(
       const currentAmount = cur ? signedAmount(cur) : 0
       const priorAmount = pr ? signedAmount(pr) : 0
       const budgetAmount = budget?.byAccount.get(account_number) ?? 0
-      if (Math.abs(currentAmount) < 0.005 && Math.abs(priorAmount) < 0.005 && Math.abs(budgetAmount) < 0.005) continue
+      if (
+        !alwaysListed?.has(account_number) &&
+        Math.abs(currentAmount) < 0.005 && Math.abs(priorAmount) < 0.005 && Math.abs(budgetAmount) < 0.005
+      ) continue
       rows.push({
         account_number,
         account_name: name,
@@ -356,9 +416,52 @@ function buildGroups(
       subtotal_current: roundOre(subtotalCurrent),
       subtotal_prior: roundOre(subtotalPrior),
       ...(budget ? { subtotal_budget: comparison(subtotalBudget, subtotalCurrent) } : {}),
+      ...(klass === 8 ? { subgroups: class8Subgroups(rows, budget !== null) } : {}),
     })
   }
 
   return groups
+}
+
+/** Class 8's rows in the resultaträkning's blocks, each summed as the class is. */
+function class8Subgroups(rows: ResultatrapportRow[], withBudget: boolean): ResultatrapportSubgroup[] {
+  return splitClass8(rows, (row) => row.account_number).map(({ group, items }) => {
+    const current = items.reduce((sum, row) => sum + row.current_period, 0)
+    return {
+      key: group.key,
+      label: group.heading,
+      total_label: group.totalLabel,
+      above_result_after_financial: group.aboveResultAfterFinancial,
+      rows: items,
+      subtotal_current: roundOre(current),
+      subtotal_prior: roundOre(items.reduce((sum, row) => sum + row.prior_period, 0)),
+      ...(withBudget
+        ? { subtotal_budget: comparison(items.reduce((sum, row) => sum + (row.budget?.budget ?? 0), 0), current) }
+        : {}),
+    }
+  })
+}
+
+/**
+ * Resultat efter finansiella poster: classes 3-7 and the class-8 blocks above
+ * that line. Null when class 8 has none, as the resultaträkning prints no such
+ * line then.
+ */
+function resultAfterFinancialLine(
+  groups: ResultatrapportGroup[],
+  withBudget: boolean,
+): ResultatrapportReport['result_after_financial'] | null {
+  const above = groups.find((g) => g.class === 8)?.subgroups?.filter((s) => s.above_result_after_financial) ?? []
+  if (above.length === 0) return null
+  const parts = [...groups.filter((g) => g.class < 8), ...above]
+  const current = parts.reduce((sum, part) => sum + part.subtotal_current, 0)
+  return {
+    label: RESULT_AFTER_FINANCIAL_LABEL,
+    current: roundOre(current),
+    prior: roundOre(parts.reduce((sum, part) => sum + part.subtotal_prior, 0)),
+    ...(withBudget
+      ? { budget: comparison(parts.reduce((sum, part) => sum + (part.subtotal_budget?.budget ?? 0), 0), current) }
+      : {}),
+  }
 }
 

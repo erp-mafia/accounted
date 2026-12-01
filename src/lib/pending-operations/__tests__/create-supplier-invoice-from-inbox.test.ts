@@ -15,6 +15,12 @@ import type { PendingOperation, SupplierInvoice, SupplierInvoiceItem } from '@/t
 // suggestion_log records each inbox decision; its reads and writes are
 // covered in lib/suggestion-log, not by this file's queued client.
 // The pair guard's own reads have their suite (lib/operations/__tests__/inbox-pair-guard.test.ts).
+// The company's momskoder, read by the reverse-charge account check
+// (reverseChargeAccountRefusal): none configured.
+vi.mock('@/lib/bookkeeping/chart-vat-treatments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/chart-vat-treatments')>()),
+  fetchChartVatTreatments: vi.fn(async () => new Map()),
+}))
 vi.mock('@/lib/operations/inbox-pair-guard', () => ({ refuseWhenPairBooked: vi.fn(async () => null) }))
 // The hard-block gate reads the company's blocks before the claim; this company has none.
 vi.mock('@/lib/booking-review/rules', async (importOriginal) => ({
@@ -432,7 +438,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       data: null,
       error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_supplier_invoices_company_supplier_number"' },
     }) // invoice insert fails
-    enqueue({ data: { id: 'inv-existing', supplier_invoice_number: 'INV-100', status: 'registered' }, error: null }) // the invoice that holds the number
+    enqueue({ data: [{ id: 'inv-existing', supplier_invoice_number: 'INV-100', status: 'registered' }], error: null }) // the invoice that holds the number
     enqueue({ data: null, error: null }) // dispatcher's reject update
 
     const result = await commitPendingOperation(

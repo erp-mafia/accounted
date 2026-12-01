@@ -13,13 +13,15 @@ import { useToast } from '@/components/ui/use-toast'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LinkVoucherPicker from '@/components/invoices/LinkVoucherPicker'
 import { RegistrationFirstCard, type RegistrationEntryPreview } from '@/components/supplier-invoices/RegistrationFirstCard'
+import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
+import { SIGNED_BANK_PAYMENT_WARNING } from '@/lib/payments/orders/bank-held-codes'
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
 import type { PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
 import { useAccounts, usePaymentBankLedger } from '@/lib/reference-data/hooks'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
-import { parseAmountInput } from '@/lib/money'
+import { formatAmountInput, parseAmountInput } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { SupplierInvoice } from '@/types'
 
@@ -81,7 +83,7 @@ export function SupplierPaymentDialog({
   const t = useTranslations('supplier_invoice_detail')
   const tMatch = useTranslations('tx_invoice_match')
   const [payTab, setPayTab] = useState<'new' | 'existing'>('new')
-  const [payAmount, setPayAmount] = useState(() => String(invoice.remaining_amount))
+  const [payAmount, setPayAmount] = useState(() => formatAmountInput(invoice.remaining_amount))
   // Foreign-currency invoice: the SEK that left the account. Empty means the
   // SEK the preview shows (paid_sek), i.e. no kursdifferens.
   const [paySek, setPaySek] = useState('')
@@ -105,6 +107,14 @@ export function SupplierPaymentDialog({
   >(null)
   const editor = usePaymentPreviewEditor(markPaidPreview?.lines, markPaidPreview?.document_dimensions)
   const { stopEditing } = editor
+  // A payment the bank holds for the invoice (Betala via banken): a signed
+  // one still goes out on its date, so a payment or a verifikat beside it is
+  // refused until it is cancelled; an unsigned one is cancelled at the bank
+  // once the invoice is paid. Read on every opening.
+  const { warnings: bankPaymentWarnings, failed: bankPaymentCheckFailed } = useBankHeldPaymentWarnings(
+    open ? [invoice.id] : [],
+    'other',
+  )
 
   // Every opening starts from the invoice as it is now: what is still owed,
   // today and the last-used account. Closing drops the edited grid and the
@@ -113,7 +123,7 @@ export function SupplierPaymentDialog({
   const [wasOpen, setWasOpen] = useState(false)
   if (open && !wasOpen) {
     setWasOpen(true)
-    setPayAmount(String(invoice.remaining_amount))
+    setPayAmount(formatAmountInput(invoice.remaining_amount))
     setPaySek('')
     setPaymentDate(todayIsoStockholm())
     if (defaultPaymentAccount) setPaymentAccount(defaultPaymentAccount)
@@ -124,6 +134,8 @@ export function SupplierPaymentDialog({
     stopEditing()
   }
 
+  // "174,50" and "174.50" both read 174.5; null when the text is not an amount.
+  const payAmountNum = parseAmountInput(payAmount)
   const isForeignInvoice = invoice.currency !== 'SEK'
   const paySekNum = isForeignInvoice ? parseAmountInput(paySek) : null
   const paySekOverride = paySekNum !== null && paySekNum > 0 ? paySekNum : undefined
@@ -138,8 +150,7 @@ export function SupplierPaymentDialog({
       setMarkPaidPreviewError(null)
       return
     }
-    const amountNum = Number(payAmount)
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    if (payAmountNum === null || payAmountNum <= 0) {
       setMarkPaidPreview(null)
       return
     }
@@ -150,7 +161,7 @@ export function SupplierPaymentDialog({
       setMarkPaidPreviewError(null)
       try {
         const qs = new URLSearchParams({
-          amount: String(amountNum),
+          amount: String(payAmountNum),
           payment_account: paymentAccount,
           payment_date: paymentDate,
           ...(paySekOverride !== undefined ? { amount_sek: String(paySekOverride) } : {}),
@@ -183,7 +194,7 @@ export function SupplierPaymentDialog({
       cancelled = true
       ctrl.abort()
     }
-  }, [open, invoice.id, payAmount, paymentAccount, paySekOverride, paymentDate])
+  }, [open, invoice.id, payAmountNum, paymentAccount, paySekOverride, paymentDate])
 
   async function handleMarkPaid(force: boolean = false) {
     setIsProcessing(true)
@@ -197,7 +208,7 @@ export function SupplierPaymentDialog({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amount: parseFloat(payAmount),
+          amount: payAmountNum,
           payment_date: paymentDate,
           payment_account: paymentAccount,
           // Edited rows already state every SEK amount.
@@ -220,7 +231,7 @@ export function SupplierPaymentDialog({
           // The paid amount is in the invoice's currency (the dialog's helper
           // text says so): the toast must not relabel it as kr.
           description: t('amount_registered_description', {
-            amount: formatCurrency(parseFloat(payAmount), invoice.currency || 'SEK'),
+            amount: formatCurrency(payAmountNum ?? 0, invoice.currency || 'SEK'),
           }),
         })
         onOpenChange(false)
@@ -241,6 +252,17 @@ export function SupplierPaymentDialog({
           <DialogHeader>
             <DialogTitle>{t('pay_dialog_title')}</DialogTitle>
           </DialogHeader>
+          <BankHeldPaymentNotes
+            warnings={
+              // The new payment's preview refuses a signed one in its own
+              // words (SI_BANK_PAYMENT_UNDER_WAY), with the same way out:
+              // said once. The existing verifikat's tab has no preview.
+              payTab === 'new'
+                ? bankPaymentWarnings.filter((warning) => warning.code !== SIGNED_BANK_PAYMENT_WARNING)
+                : bankPaymentWarnings
+            }
+            failed={bankPaymentCheckFailed}
+          />
           <Tabs value={payTab} onValueChange={(v) => setPayTab(v as 'new' | 'existing')}>
             <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="new">{t('tab_new_payment')}</TabsTrigger>
@@ -263,8 +285,7 @@ export function SupplierPaymentDialog({
                   <Label htmlFor="payment-amount">{t('payment_amount_label')}</Label>
                   <Input
                     id="payment-amount"
-                    type="number"
-                    step="0.01"
+                    inputMode="decimal"
                     value={payAmount}
                     onChange={(e) => {
                       setPayAmount(e.target.value)

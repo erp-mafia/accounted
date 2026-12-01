@@ -184,8 +184,8 @@ type DocumentMode = ArchiveScope | 'unlinked'
  * subfolders, a flat `dokument/` with manifest tagged by fiscal_period_id,
  * and an unfiltered `revision/behandlingshistorik.json`.
  *
- * The whole ZIP is held in memory: for callers with their own size cap
- * (cloud backup, the MCP audit package). Downloads use streamFullArchive.
+ * The whole ZIP is held in memory: for callers with their own size cap (the
+ * MCP audit package). Downloads and the cloud backup use streamFullArchive.
  */
 export async function generateFullArchive(
   supabase: SupabaseClient,
@@ -320,17 +320,20 @@ async function buildFullArchive(
  * everything that is not tied to a single fiscal year. Master-data JSON
  * dumps, original imported SIE files, documents no period archive carries
  * (unlinked/draft), the full behandlingshistorik and the system
- * documentation. Complements one `generateFullArchive(scope='period')` ZIP
+ * documentation. Complements one `streamFullArchive(scope='period')` ZIP
  * per räkenskapsår.
+ *
+ * Produced while it is read, like streamFullArchive: the backup sends it to
+ * the provider as it is written rather than holding it whole.
  */
-export async function generateBaseDataArchive(
+export async function* streamBaseDataArchive(
   supabase: SupabaseClient,
   companyId: string,
   options: { include_documents?: boolean } = {}
-): Promise<ArrayBuffer> {
+): AsyncGenerator<Uint8Array> {
   const archive = await withSIEPeriodRead(supabase, companyId, 'report_export', () =>
     buildBaseDataArchive(supabase, companyId, options))
-  return collectBytes(archive.zip())
+  yield* archive.zip()
 }
 
 async function buildBaseDataArchive(
@@ -373,8 +376,8 @@ async function buildBaseDataArchive(
  *
  * Sums `file_size_bytes` across all documents in scope plus a fixed overhead
  * for SIE, reports, audit trail, and system documentation. Shown before a
- * download, and the cap for callers that hold the whole ZIP in memory (cloud
- * backup, the MCP audit package).
+ * download, and the cap for a caller that holds the whole ZIP in memory (the
+ * MCP audit package).
  */
 export async function estimateArchiveSize(
   supabase: SupabaseClient,
@@ -1643,11 +1646,15 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
     'questions put to the company and how each ended; an answer worth keeping is saved as an agent_memory fact. AI assistant state, not räkenskapsinformation',
   company_question_operations:
     'which staged operations were linked to which question; the operations themselves are pending_operations rows. AI assistant state, not räkenskapsinformation',
+  byra_task_rules:
+    "a byrå team's recurring tasks for the client (title, schedule, owner, note): the firm's own planning of its work, not the company's räkenskapsinformation and not the client's to export",
+  byra_task_completions: 'who in the byrå team ticked which recurring task done, and when: the firm\'s own work log, as byra_task_rules',
   company_inbound_domains: 'inbound-mail infrastructure',
   company_inboxes: 'inbound-mail infrastructure',
   company_sending_domains: 'outbound-mail infrastructure (sender domain verification state)',
   company_invitations: 'membership state, meaningless outside the platform',
   company_members: 'membership state, meaningless outside the platform',
+  company_team_transfer_requests: "a byrå's ask to take the company into its client list and the owner's answer; membership state like company_invitations, not räkenskapsinformation",
   rattelse_actor_names: 'the name behind a platform user id, kept for the reports\' labels after the account is deleted; user identities are platform state, like company_members',
   company_subscriptions: 'billing state',
   usage_statements: "billing state: Accounted's monthly usage statements and invoice ids, not räkenskapsinformation (the usage itself is in the exported payment orders, deliveries and signings)",
@@ -1683,12 +1690,12 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
     'WORM verification log (SHA-256 recompute outcomes); failures reach the archive via audit_log in revision/behandlingshistorik.json',
   email_change_requests:
     'per-user in-flight login-email change claim (migration 20260903083000); gates token re-issue, not räkenskapsinformation',
-  event_log: '30-day TTL event bus log',
+  event_log: 'event bus log (the GET /api/events feed and agent telemetry), not räkenskapsinformation',
   agent_telemetry_daily: 'anonymous daily counts of agent telemetry across all companies; no company_id, so nothing company-scoped to archive',
   agent_tool_transitions_daily: 'anonymous daily counts of which MCP tool followed which across all companies; no company_id, so nothing company-scoped to archive',
   agent_telemetry_rollup_days: 'which days the agent telemetry rollup has counted; platform bookkeeping, no company data',
   event_outbox:
-    'event delivery queue (raw internal event payloads, pruned after 7 days; event_deliveries has no company_id), not räkenskapsinformation',
+    'event delivery queue (raw internal event payloads; event_deliveries has no company_id), not räkenskapsinformation',
   extension_data: 'extension runtime state (includes this backup\'s own state)',
   idempotency_keys: 'infrastructure',
   sandbox_seed_attempts: 'infrastructure: disposable demo seed coordination, no accounting records',
@@ -1878,24 +1885,26 @@ async function buildEntryToPeriodMap(
   const periodIds = periods.map((p) => p.id)
   if (periodIds.length === 0) return map
 
-  let query = supabase
-    .from('journal_entries')
-    .select('id, fiscal_period_id')
-    .eq('company_id', companyId)
-    .in('status', ['posted', 'reversed'])
+  // A new query for every page. fetchAllRows reads the later pages of a
+  // long read side by side, and a query is one request that `.range()`
+  // changes in place: ranged on one shared query, those pages all went out
+  // with the last one's range, and the entries between were never read.
+  const entries = await fetchAllRows<{ id: string; fiscal_period_id: string }>(({ from, to }) => {
+    let query = supabase
+      .from('journal_entries')
+      .select('id, fiscal_period_id')
+      .eq('company_id', companyId)
+      .in('status', ['posted', 'reversed'])
 
-  if (scope === 'period') {
-    query = query.eq('fiscal_period_id', periodIds[0])
-  } else {
-    query = query.in('fiscal_period_id', periodIds)
-  }
+    if (scope === 'period') {
+      query = query.eq('fiscal_period_id', periodIds[0])
+    } else {
+      query = query.in('fiscal_period_id', periodIds)
+    }
 
-  // Stable total order for correct paging (see fetch-all.ts).
-  query = query.order('id', { ascending: true })
-
-  const entries = await fetchAllRows<{ id: string; fiscal_period_id: string }>(({ from, to }) =>
-    query.range(from, to)
-  )
+    // Stable total order for correct paging (see fetch-all.ts).
+    return query.order('id', { ascending: true }).range(from, to)
+  })
 
   for (const entry of entries) {
     map.set(entry.id, entry.fiscal_period_id)

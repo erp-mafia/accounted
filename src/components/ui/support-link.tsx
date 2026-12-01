@@ -39,6 +39,7 @@ import {
   SUPPORT_MAX_ATTACHMENT_TOTAL_BYTES,
   SUPPORT_MAX_ATTACHMENT_TOTAL_MB,
   isSupportedAttachmentType,
+  pastedImageFiles,
 } from '@/lib/support/attachments'
 import { shrinkImageForUpload } from '@/lib/documents/shrink-image'
 import { isShrinkableImage } from '@/lib/documents/upload-size'
@@ -59,7 +60,8 @@ import {
   type TicketSummary,
   whenConversationsReady,
 } from '@/lib/support/conversations'
-import { dialogMaxHeight, dialogViewportStyle, fitTextarea, useVisualViewport } from '@/components/support/composer-fit'
+import { dialogMaxHeight, fitTextarea } from '@/components/support/composer-fit'
+import { dialogViewportStyle, useVisualViewport } from '@/components/ui/visual-viewport'
 import { mergeIntoDraft } from '@/lib/support/assistant-handoff'
 import { openSupportDock } from '@/lib/support/dock'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -366,6 +368,15 @@ export function SupportLink({
     }
   }
 
+  // A screenshot pasted into the message joins the attachments through the
+  // picker's own checks; a text paste lands in the box as before.
+  function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const images = pastedImageFiles(event.clipboardData)
+    if (images.length === 0) return
+    event.preventDefault()
+    void addFiles(images)
+  }
+
   function resetAttachments() {
     attachmentGenerationRef.current += 1
     setAttachments([])
@@ -620,6 +631,7 @@ export function SupportLink({
         ref={textareaRef}
         value={message}
         onChange={(e) => updateMessage(e.target.value)}
+        onPaste={handlePaste}
         placeholder={t('placeholder')}
         className="min-h-[120px] resize-none"
         maxLength={5000}

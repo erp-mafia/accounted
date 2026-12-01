@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, type ComponentProps, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from './NavLink'
+import { isCurrentPageHref } from './nav-prefetch'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
@@ -39,7 +40,7 @@ import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { SettingsRail } from '@/components/settings/SettingsRail'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
-import { AreaSidebar, type AreaRow, type AreaRowGroup } from './AreaSidebar'
+import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup } from './AreaSidebar'
 import { ShellRail, type RailCreate, type RailEntry } from './ShellRail'
 import { useNeedCount } from './need-count'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
@@ -48,6 +49,7 @@ import type { NavGateFlags } from './nav-v2'
 import { NAV_V3_AREAS, areaCreate, areaCreatePage, areaItems, createOpenForRole, gateAreas, hrefPath, resolveNavPlace, type NavAreaId, type NavV3Area, type NavV3Item } from './nav-v3'
 import { useNavRowClaim } from './nav-row-claim'
 import { useNavFavorites } from './use-nav-favorites'
+import { NavSideHiddenContext, useNavSideHidden } from './use-nav-side-hidden'
 import { openCommandPalette } from '@/components/common/open-command-palette'
 
 /** The phone bar's areas beside "Mer" (the prototype's phone shell). */
@@ -83,6 +85,11 @@ interface DashboardNavProps {
    * not per company: the sidebar draws the ones the menu shows right now.
    */
   navFavorites?: readonly string[]
+  /**
+   * The person's choice to hide the area sidebar (ui_state.nav_side_hidden),
+   * read by the layout so a hidden sidebar is never drawn on first paint.
+   */
+  navSideHidden?: boolean
   /**
    * The page panel's content (the layout's <main>). The shell draws the rail
    * on the frame and the area sidebar and the page inside one panel, so the
@@ -142,10 +149,11 @@ const sheetRowClass = (enabled: boolean, active: boolean) =>
       : 'text-muted-foreground',
   )
 
-export default function DashboardNav({ navGate, isSandbox = false, extensionNavItems = [], userName = null, userEmail = null, showDiscordInvite = false, navFavorites, children }: DashboardNavProps) {
+export default function DashboardNav({ navGate, isSandbox = false, extensionNavItems = [], userName = null, userEmail = null, showDiscordInvite = false, navFavorites, navSideHidden = false, children }: DashboardNavProps) {
   const pathname = usePathname()
   const navRowClaim = useNavRowClaim(pathname)
   const favorites = useNavFavorites(navFavorites)
+  const sideMenu = useNavSideHidden(navSideHidden)
   const { company, capabilities, byraTeam, role } = useCompany()
   // Agent identity drives the "Assistent" nav icon: when the user has
   // built their assistant we show its chosen avatar instead of the
@@ -217,7 +225,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     : null
   // Byrå-scope surfaces, not company surfaces: they must stay reachable even
   // when the active company is unresolved.
-  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/automations', '/byra/kpi'])
+  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/tasks', '/byra/automations', '/byra/kpi'])
   const isItemEnabled = (href: string) => {
     // The back-to-clients link may be absolute (cross-host cockpit); judge
     // it by its path so it stays as reachable as the relative form.
@@ -487,6 +495,12 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           groups={railGroups}
           foot={railFoot}
           disabledTitle={tNav('needs_company_tooltip')}
+          sidebarToggle={{
+            hidden: sideMenu.hidden,
+            label: tNav(sideMenu.hidden ? 'v3_menu_show' : 'v3_menu_hide'),
+            controls: AREA_SIDEBAR_ID,
+            onToggle: sideMenu.toggle,
+          }}
         />
         <div data-shell-panel="" className={SHELL_PANEL_CLASS}>
           <AreaSidebar
@@ -524,6 +538,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
             settingsLabel={tNav('settings')}
             settingsLinks={areaSettingsLinks}
             disabledTitle={tNav('needs_company_tooltip')}
+            hidden={sideMenu.hidden}
             userBlock={
               <div className="flex-shrink-0">
                 {showDiscordInvite && <DiscordInviteCard />}
@@ -542,7 +557,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           >
             {shownArea?.id === 'settings' ? <SettingsRail display="rail" /> : undefined}
           </AreaSidebar>
-          {children}
+          <NavSideHiddenContext value={sideMenu.hidden}>{children}</NavSideHiddenContext>
         </div>
       </div>
       {inboxUpload.input}
@@ -554,8 +569,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           sidebar; on default hosts the attribute matches nothing.
           Height is --bottom-nav-h (globals.css): the tab row plus the safe
           area inset, the same token every bottom-pinned bar offsets by, so
-          the nav and the bars cannot drift apart (#2738). */}
-      <nav data-mobile-nav="" data-ph-unmask className="md:hidden fixed bottom-0 left-0 right-0 z-50 h-[var(--bottom-nav-h)] border-t-hairline bg-[var(--material)] backdrop-blur-xl backdrop-saturate-[1.8] reduced-transparency:bg-background reduced-transparency:backdrop-blur-none" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} aria-label={tNav('mobile_navigation')}>
+          the nav and the bars cannot drift apart (#2738). The side insets
+          keep the tabs clear of a notch on a phone held sideways. */}
+      <nav data-mobile-nav="" data-ph-unmask className="safe-area-x-padding md:hidden fixed bottom-0 left-0 right-0 z-50 h-[var(--bottom-nav-h)] border-t-hairline bg-[var(--material)] backdrop-blur-xl backdrop-saturate-[1.8] reduced-transparency:bg-background reduced-transparency:backdrop-blur-none" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} aria-label={tNav('mobile_navigation')}>
         <div className="flex items-center justify-around h-full px-2">
           {mobileNavItems.map((item) => {
             const enabled = isItemEnabled(item.href)
@@ -565,10 +581,21 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                 enabled={enabled}
                 href={item.href}
                 aria-current={item.active ? 'page' : undefined}
+                onClick={(e) => {
+                  // A tap on the tab of the page already showing, scrolled
+                  // down: back to the top (the phone tab-bar convention)
+                  // instead of a refresh that changes nothing visible. At the
+                  // top, NavLink refreshes and the tab dims while it runs.
+                  if (window.scrollY < 8) return
+                  if (!isCurrentPageHref(item.href, window.location.pathname, window.location.search)) return
+                  e.preventDefault()
+                  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                  window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })
+                }}
                 className={cn(
                   'relative flex flex-col items-center justify-center flex-1 min-w-0 h-full text-xs',
                   enabled
-                    ? cn('transition-colors duration-150', item.active ? 'text-strong' : 'text-muted-foreground')
+                    ? cn('transition-[color,opacity] duration-150 data-[refreshing]:opacity-50', item.active ? 'text-strong' : 'text-muted-foreground')
                     : 'text-muted-foreground',
                 )}
               >
@@ -604,7 +631,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           {/* Bottom sheet */}
           <div
             className={cn(
-              "md:hidden fixed inset-x-0 bottom-0 z-50 bg-popover rounded-t-xl shadow-float overflow-y-auto overscroll-contain",
+              "safe-area-x-padding md:hidden fixed inset-x-0 bottom-0 z-50 bg-popover rounded-t-xl shadow-float overflow-y-auto overscroll-contain",
               isClosing
                 ? "animate-out slide-out-to-bottom duration-150"
                 : "animate-in slide-in-from-bottom duration-300"

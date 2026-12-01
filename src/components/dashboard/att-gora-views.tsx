@@ -10,11 +10,10 @@ import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
-import { ChevronLeftIcon, ChevronRightIcon, CheckIcon, MagnifyingGlassIcon } from '@/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon, CheckIcon } from '@/components/icons'
 import { CountTile } from '@/components/ui/count-tile'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { useClockValue } from '@/lib/hooks/use-clock-value'
-import { openCommandPalette } from '@/components/common/open-command-palette'
 import { HEM_ACTION_SLOT_ID } from './hem-slot'
 import { HemPrimaryTaken, StepSummarySink } from './need-count'
 import {
@@ -222,7 +221,6 @@ export function HemCalm({
   const tCommon = useTranslations('common')
   const tPending = useTranslations('pending')
   const router = useRouter()
-  const { canWrite, lockedTitle } = useViewerLock()
   const locale = useLocale()
   const dateLine = useClockValue((now, timeZone) => weekdayLine(now, timeZone, locale))
   // The headline counts things, not rows: "Betala 5 leverantörsfakturor" is five.
@@ -312,21 +310,10 @@ export function HemCalm({
           <h2 className={SECTION_TITLE_CLASS}>{t('rutin_title')}</h2>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="min-w-0 flex-1 basis-64 text-[13px]">{tPending('rutin_headline', { count: pendingCount })}</p>
-            <span className="flex flex-wrap gap-2">
-              <Button variant="ghost" asChild>
-                <Link href="/pending">{t('rutin_show_all')}</Link>
-              </Button>
-              {/* A read-only member reads the queue ("Visa alla"); approving is locked. */}
-              {canWrite ? (
-                <Button variant="outline" asChild>
-                  <Link href="/pending?vy=stickprov">{tPending('approve_proposals_open')}</Link>
-                </Button>
-              ) : (
-                <Button variant="outline" disabled title={lockedTitle}>
-                  {tPending('approve_proposals_open')}
-                </Button>
-              )}
-            </span>
+            {/* One way in: the queue opens on its first proposal, and a read-only member reads it there. */}
+            <Button variant="outline" asChild>
+              <Link href="/pending">{t('rutin_show_all')}</Link>
+            </Button>
           </div>
         </section>
       )}
@@ -334,8 +321,6 @@ export function HemCalm({
       {urgentFirst && setup}
 
       {resume}
-
-      <AskField label={t('ask_placeholder')} />
 
       {connections}
 
@@ -349,23 +334,6 @@ export function HemCalm({
         </Link>
       </nav>
     </div>
-  )
-}
-
-/**
- * One field for "what do you want to do": it opens the command palette, which
- * derives its entries (pages, actions, records) with the company's own gates.
- */
-function AskField({ label }: { label: string }) {
-  return (
-    <button
-      type="button"
-      onClick={openCommandPalette}
-      className="flex h-9 w-full max-w-[560px] items-center gap-2.5 rounded-lg bg-control px-3 text-left text-[13px] text-muted-foreground shadow-raised pointer-coarse:h-10 transition-shadow duration-150 hover:shadow-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
-    >
-      <MagnifyingGlassIcon className="h-3.5 w-3.5 shrink-0" />
-      {label}
-    </button>
   )
 }
 

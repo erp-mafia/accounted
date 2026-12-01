@@ -107,6 +107,7 @@ const SALARY_SETTINGS_SELECT =
 const DEFAULT_POLICY = {
   partial_month: 'workdays',
   sick_rate: 'daily_divisor',
+  short_leave_rate: 'daily_divisor',
   long_leave: 'workdays',
   leave_context: 'all_registered',
   net_rounding: 'up',
@@ -745,6 +746,9 @@ describe('PATCH /api/v1/companies/:companyId/salary/settings', () => {
     expect(JSON.parse(JSON.stringify(payload))).toEqual({
       company_id: COMPANY_ID,
       user_id: USER_ID,
+      // A company without a settings row has been paid on the calendar
+      // vacation year; its new row keeps it instead of the column default.
+      salary_vacation_year_basis: 'calendar',
       salary_pay_day: 27,
       salary_deviation_period: 'previous_month',
     })
@@ -889,6 +893,7 @@ describe('PATCH salary_calculation_policy', () => {
     const written = {
       partial_month: 'annual_calendar_days',
       sick_rate: 'annual_hourly',
+      short_leave_rate: 'daily_divisor',
       long_leave: 'workdays',
       leave_context: 'all_registered',
       net_rounding: 'up',
@@ -984,6 +989,7 @@ describe('PATCH salary_calculation_policy', () => {
     expect(body.data.preview.salary_calculation_policy).toEqual({
       ...DEFAULT_POLICY,
       sick_rate: 'annual_hourly',
+      short_leave_rate: 'daily_divisor',
       long_leave: 'calendar_after_five_workdays',
     })
     expect(supabaseMock.payloads('company_settings', 'update')).toHaveLength(0)

@@ -22,9 +22,9 @@ import {
 } from '@/lib/bookkeeping/ledger-line-amount'
 import { createLogger } from '@/lib/logger'
 import { chunk } from '@/lib/utils'
-import { mapWithConcurrency } from '@/lib/concurrency'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveLedgerSettlements } from './ledger-settlement-store'
+import { readCandidateSlices, type CandidateLineKey } from './candidate-slices'
 import { findOpeningBalanceFloor, sumAccountBalance } from './gl-balance'
 import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from './limits'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
@@ -39,13 +39,12 @@ const log = createLogger('reconciliation.bank')
 // of re-implementing it. Re-exported here unchanged: this module stayed its
 // public home for bank reconciliation and its importers.
 export { ledgerLineAmountIn }
-export type { LedgerLineAmount }
 
 // ============================================================
 // Types
 // ============================================================
 
-/** A posted journal entry line on account 1930 not yet linked to any transaction */
+/** A posted journal entry line on a bank account that no bank row of that account is linked to */
 export interface UnlinkedGLLine {
   line_id: string
   journal_entry_id: string
@@ -67,6 +66,12 @@ export interface UnlinkedGLLine {
    *  verifikat has no junction link, so its lines are the open amount. See
    *  {@link openAmountByEntry}. */
   remaining_amount?: number | string | null
+  /** True when bank rows hold the verifikat and none of them is on this
+   *  account: the line is the second leg of a verifikat on two bank-fed
+   *  accounts (a transfer between own accounts, a card or a payout account)
+   *  whose first leg is linked on the other one (20261129103517). Present on
+   *  rows from get_unlinked_gl_lines; absent reads as false. */
+  linked_elsewhere?: boolean | null
   /** FX metadata, see {@link ledgerLineAmountIn}. Optional because the two
    *  candidate RPCs (get_unlinked_gl_lines, get_account_gl_lines_for_matching)
    *  do not project these columns; callers that read journal_entry_lines
@@ -277,14 +282,19 @@ export interface ReconciliationStatus {
   /** Counted ledger lines on the account that carry no amount in `currency`
    *  (see {@link ledgerLineAmountIn}). Always 0 on a SEK account. The opening
    *  balance at the window's floor is not counted: it is outside the movement
-   *  the two sides are compared on. */
+   *  the two sides are compared on. Nor is a line booked in kronor whose
+   *  verifikat the account's own bank row books (an own transfer booked from
+   *  the SEK row, its currency row linked afterwards): the read takes that
+   *  row's amount, the figure the engine stamps on a bank line at posting
+   *  (account_line_amounts_from_bank_rows, 20261129104317). */
   unconvertible_gl_line_count: number
   /**
    * Machine-readable reason the window cannot be reconciled at all, or null
    * when it can. Currently the single code `gl_lines_missing_currency_amount`:
    * a foreign-currency account whose ledger lines hold only SEK figures with no
-   * per-row rate. There is nothing to convert with, so no difference is
-   * reported as if it meant something and `is_reconciled` is forced false.
+   * per-row rate and no bank row of the account that books them. There is
+   * nothing to convert with, so no difference is reported as if it meant
+   * something and `is_reconciled` is forced false.
    */
   not_reconcilable_reason: string | null
   /**
@@ -720,7 +730,7 @@ export async function runReconciliation(
   const candidateLines = glLines.filter((line) => !settlements.settled.has(line.journal_entry_id))
 
   // Run greedy matching, highest confidence first
-  let matches = greedyMatch(transactions, candidateLines, currency)
+  let matches = matchWithSecondLegs(transactions, candidateLines, currency)
 
   // A run for named verifikat keeps their matches only, after the full run
   // has assigned every row, and none that a row or a verifikat rivals: see
@@ -810,7 +820,7 @@ export async function runReconciliation(
         // Behandlingshistorik (BFNAR 2013:2 kap 8, BFL 7:1): every auto-applied
         // link is a match event and must land in the append-only log, exactly
         // like the invoice-match and confirm-suggestion paths. The bus event
-        // below goes to event_log (30-day TTL) and is NOT an audit record.
+        // below goes to event_log, which is NOT an audit record.
         await logMatchEvent(supabase, userId, match.transaction.id, 'matched', {
           matchConfidence: match.confidence,
           matchMethod: match.method,
@@ -2395,35 +2405,6 @@ async function tagHeldBankRow(
 // ============================================================
 
 /**
- * Verifikat one call of a candidate predicate judges. About 1 s cold and
- * 50 ms warm on the largest company's account, far inside the 8 s statement
- * timeout, and a slice of them seldom has more lines than one 1 000-row page,
- * so most slices are one request.
- */
-const CANDIDATE_ENTRY_SLICE = 500
-
-/** Slices read side by side: fetchAllRows' pages in flight, for the same pool. */
-const CANDIDATE_SLICES_IN_FLIGHT = 3
-
-type CandidateLineKey = Pick<UnlinkedGLLine, 'entry_date' | 'voucher_number' | 'line_id'>
-
-/**
- * The candidate RPCs' order: entry_date, voucher_number, line_id, ascending,
- * NULLs last, as Postgres sorts them. An ISO date sorts as its text, and a
- * uuid's lowercase text sorts as its bytes.
- */
-function compareCandidateLines(a: CandidateLineKey, b: CandidateLineKey): number {
-  if (a.entry_date !== b.entry_date) return a.entry_date < b.entry_date ? -1 : 1
-  if (a.voucher_number !== b.voucher_number) {
-    if (a.voucher_number == null) return 1
-    if (b.voucher_number == null) return -1
-    return a.voucher_number - b.voucher_number
-  }
-  if (a.line_id === b.line_id) return 0
-  return a.line_id < b.line_id ? -1 : 1
-}
-
-/**
  * One candidate list, read as the RPC's own two halves: its narrowing once,
  * then its predicate on slices of the verifikat the narrowing names.
  *
@@ -2446,32 +2427,7 @@ async function readCandidateLines<T extends CandidateLineKey>(
 ): Promise<T[]> {
   const { data, error } = await supabase.rpc(narrowing, args)
   if (error) throw dbError(error, null)
-  // One failed slice fails the read, and the slices not yet asked for are
-  // never asked: the pool is not kept busy for an answer no one will use.
-  let failed = false
-  const slices = await mapWithConcurrency(
-    chunk((data ?? []) as string[], CANDIDATE_ENTRY_SLICE),
-    CANDIDATE_SLICES_IN_FLIGHT,
-    async (entryIds) => {
-      if (failed) return []
-      try {
-        // A slice can still pass PostgREST's silent 1000-row cap (a verifikat
-        // with many lines on the account), so it pages, with line_id unique.
-        return await fetchAllRows<T>(({ from, to }) =>
-          supabase
-            .rpc(predicate, { ...args, p_entry_ids: entryIds })
-            .order('entry_date')
-            .order('voucher_number')
-            .order('line_id')
-            .range(from, to),
-        )
-      } catch (err) {
-        failed = true
-        throw err
-      }
-    },
-  )
-  return slices.flat().sort(compareCandidateLines)
+  return readCandidateSlices<T>(supabase, predicate, args, (data ?? []) as string[])
 }
 
 /**
@@ -2479,7 +2435,12 @@ async function readCandidateLines<T extends CandidateLineKey>(
  * '1930' for back-compat; multi-account customers (Plusgiro 1920, kreditkort
  * 1940, EUR-konto 1932, etc.) pass the BAS code of the account they're
  * reconciling. The reconciliation UI populates this from cash_accounts.
-
+ *
+ * Unlinked on THIS account (20261129103517): fetchGLLinesForMatching's list
+ * without the matched ones, less a verifikat a row of an account it has no
+ * line on holds. A verifikat whose bank rows all sit on its other bank
+ * accounts (the second leg of a transfer) is listed, its lines marked
+ * linked_elsewhere.
  */
 export async function fetchUnlinkedGLLines(
   supabase: SupabaseClient,
@@ -2542,10 +2503,10 @@ export interface GLLineForMatching extends UnlinkedGLLine {
 /**
  * Fetch GL lines on a settlement account as match candidates. With
  * `includeMatched=false` this returns vouchers not yet settled on the requested
- * account: unlike fetchUnlinkedGLLines, a voucher whose only links are
- * transactions on ANOTHER cash account (the second leg of an own-account
- * transfer) still surfaces, since from this account's perspective it is
- * unmatched (issue #1026). With `includeMatched=true` it also returns vouchers
+ * account: a voucher whose only links are transactions on ANOTHER cash
+ * account (the second leg of an own-account transfer) still surfaces, since
+ * from this account's perspective it is unmatched (issue #1026), as in
+ * fetchUnlinkedGLLines. With `includeMatched=true` it also returns vouchers
  * already settled on this account, each carrying `linked_transaction_count`, so
  * a second/third bank transaction can be attached to the same verifikat (N:1,
  * a salary run paid in several transfers, a supplier invoice paid in
@@ -2650,6 +2611,33 @@ function isUnrivalledMatch(
   return !glLines.some(
     (line) => line.journal_entry_id !== match.glLine.journal_entry_id && fitsAsWell(match.transaction, line),
   )
+}
+
+/**
+ * The run's pairs. A verifikat no bank row holds is paired as it always was
+ * (greedyMatch). A second leg (linked_elsewhere: a verifikat on two bank-fed
+ * accounts whose row on the other account is linked to it already, as the
+ * far side of a transfer between own accounts is) comes after, and takes only
+ * a row the first pass left open and that nothing in the run rivals
+ * (isUnrivalledMatch): two open rows of its amount on its day, or another
+ * verifikat that books the row as well, leave the row to a person, in every
+ * run. So every pair the matcher made before second legs were listed it
+ * still makes, and a second leg never guesses which row was the transfer's.
+ */
+function matchWithSecondLegs(
+  transactions: Transaction[],
+  glLines: UnlinkedGLLine[],
+  expectedCurrency: string,
+): ReconciliationMatch[] {
+  const matches = greedyMatch(transactions, glLines.filter((line) => !line.linked_elsewhere), expectedCurrency)
+  const secondLegs = glLines.filter((line) => line.linked_elsewhere)
+  if (secondLegs.length === 0) return matches
+  const taken = new Set(matches.map((m) => m.transaction.id))
+  const leftOpen = transactions.filter((tx) => !taken.has(tx.id))
+  const legs = greedyMatch(leftOpen, secondLegs, expectedCurrency).filter((m) =>
+    isUnrivalledMatch(m, transactions, glLines, expectedCurrency),
+  )
+  return [...matches, ...legs]
 }
 
 /**

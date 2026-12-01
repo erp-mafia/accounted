@@ -184,6 +184,7 @@ registerPaymentInitiationProvider({
   getBankCapabilities: noBank,
   getCompanyVerification: noBank,
   startCompanyVerification: noBank,
+  createFxQuote: noBank,
 } as PaymentInitiationProvider)
 
 type Tool = (typeof tools)[number]
@@ -325,6 +326,9 @@ function createRecordingClient(
     // Faithful to PostgREST: a query resolves to an ARRAY unless the chain
     // asked for one row. Tools that .map() or spread a list need that.
     let single = false
+    // A read for the posted storno of a verifikat (storno-target.ts) finds
+    // none: no verifikat here is corrected yet.
+    let stornoRead = false
     const chain: unknown = new Proxy(
       {},
       {
@@ -332,7 +336,7 @@ function createRecordingClient(
           if (prop === 'then') {
             return (resolve: (value: unknown) => void) =>
               resolve(
-                empty.includes(table)
+                empty.includes(table) || stornoRead
                   ? { data: single ? null : [], error: null, count: 0 }
                   : { data: single ? row : [row], error: null, count: counts[table] ?? 1 },
               )
@@ -352,6 +356,7 @@ function createRecordingClient(
           if (prop === 'eq') {
             // A read by id of a table with per-id rows answers that id's row.
             return (column: string, value: unknown) => {
+              if (column === 'reverses_id') stornoRead = true
               const byId = column === 'id' ? rowsById[table]?.[String(value)] : undefined
               if (byId) row = { ...row, id: value, ...byId }
               return chain
@@ -1016,7 +1021,9 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // real generator's lines, which reads the fiscal period and writes nothing.
   gnubok_book_invoice: { rows: DEFERRED_BOOKING_ROWS },
   gnubok_bulk_book_invoices: { rows: DEFERRED_BOOKING_ROWS },
-  gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS },
+  // No registration verifikat booked from the supplier invoice stands
+  // (lib/supplier-invoices/standing-registration.ts), so it is still to book.
+  gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS, empty: ['journal_entries'] },
   // Revoke a service account: the caller owns the company and sponsors a live
   // account with one live key; the preview reads them and writes nothing.
   gnubok_revoke_service_account: {
@@ -1066,7 +1073,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Delete: an unbooked, unpaid invoice with nothing hanging off it.
   gnubok_delete_supplier_invoice: {
     rows: { supplier_invoices: { status: 'registered', registration_journal_entry_id: null, is_credit_note: false } },
-    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items'],
+    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items', 'payment_match_log'],
   },
   // Uncredit: a credited original whose live credit note has a posted
   // verifikat in an open, unlocked 2026; the preview never calls reverseEntry.
@@ -1092,6 +1099,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // The harness answers one row per table, so the single 6580 line nets to
   // zero (800/800): no exact match, the plan splits it into 6580 credit 500 +
   // 6550 debit 500, and the corrected entry has two lines and balances.
+  // Byt leverantör on an unbooked, unpaid invoice nobody attested: the move
+  // is staged; no number, so no other invoice of the new supplier can hold it.
+  gnubok_change_supplier_invoice_supplier: {
+    rows: {
+      supplier_invoices: { supplier_id: OTHER_INVOICE_UUID, status: 'registered', is_credit_note: false, is_self_billed: false, approved_at: null, paid_amount: 0, remaining_amount: 125, bank_entered_at: null, supplier_invoice_number: null, arrival_number: 1, registration_journal_entry_id: null },
+      suppliers: { name: 'Kontorsleverantören AB', supplier_type: 'swedish_business', archived_at: null },
+    },
+    empty: ['supplier_invoice_payments', 'supplier_invoice_attestations', 'supplier_payment_batch_items', 'payment_orders'],
+  },
   gnubok_update_supplier_invoice_item_account: {
     args: { account_number: '6550' },
     rows: {
@@ -1190,6 +1206,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { deadline_id: SOME_UUID, is_completed: true },
     rows: {
       deadlines: { title: 'Skicka underlag till revisorn', due_date: '2026-11-20', is_completed: false, completed_at: null, status: 'upcoming', dismissed_at: null },
+    },
+  },
+  // A generated preliminary-tax deadline for a month before the first
+  // debitering, taken off the list (dismissed, since it is generated).
+  gnubok_delete_deadline: {
+    args: { deadline_id: SOME_UUID },
+    rows: {
+      deadlines: { title: 'Betala preliminärskatt december 2026', due_date: '2026-12-14', source: 'system', is_completed: false, tax_deadline_type: 'f_skatt', tax_period: '2026-12', dismissed_at: null },
     },
   },
   // Utlägg (expense claims): an aktiebolag owner's open claim on 2893, nothing
@@ -1424,6 +1448,17 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { is_active: false },
     rows: { account_dimension_rules: { rule_type: 'required', value_id: null } },
   },
+  // A learned booking rule: renamed, or paused. Every read of the table
+  // answers the same row, so the rename's name-twin read finds an inactive
+  // one, which never refuses (the active-template read filters in SQL).
+  gnubok_rename_counterparty_template: {
+    args: { counterparty_name: 'Hallon' },
+    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: false, mode: 'paused', always_review: false } },
+  },
+  gnubok_update_counterparty_template: {
+    args: { mode: 'paused' },
+    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: true, mode: 'propose', always_review: false } },
+  },
   // Settings are owner/admin only on every door: the preview reads the caller's role.
   gnubok_update_company_settings: { args: { phone: '08-123 45 67' }, rows: { company_members: { role: 'owner' } } },
   gnubok_update_recurring_schedule: { args: { name: 'Hyra' } },
@@ -1650,9 +1685,11 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_register_peppol_participant: { rows: PEPPOL_ROWS, empty: ['peppol_registrations'] },
   gnubok_request_peppol_access: { rows: { ...PEPPOL_ROWS, peppol_access: { status: 'none' } } },
   // Payroll over MCP, run structure: a draft run the employee is not yet on,
-  // a line on a draft run, a booked run to correct, an approved run to mark
-  // paid. The previews read and never write.
+  // an employee with no late days carried to the run, a line on a draft run,
+  // a booked run to correct, an approved run to mark paid. The previews read
+  // and never write.
   gnubok_add_salary_run_employee: { empty: ['salary_run_employees'] },
+  gnubok_remove_salary_run_employee: { empty: ['salary_absence_days', 'salary_worked_days'] },
   gnubok_delete_payslip_line: { rows: { salary_line_items: { salary_run_employee: { salary_run_id: SOME_UUID } } } },
   gnubok_correct_salary_run: {
     rows: { salary_runs: { status: 'booked', period_year: 2026, period_month: 5, payment_date: '2026-05-25', salary_entry_id: SOME_UUID } },

@@ -41,6 +41,7 @@ import { arsredovisningDatering } from '@/lib/bokslut/arsredovisning/datering'
 import { signatureDate } from '@/lib/bokslut/arsredovisning/signature-pages'
 import { effectiveDisclosureTexts } from '@/lib/bokslut/arsredovisning/register-disclosures'
 import { k2EquityTableInput } from '@/lib/bokslut/arsredovisning/equity-specification'
+import { dispositionText, statedDividend } from '@/lib/bokslut/arsredovisning/disposition-text'
 import {
   AGM_DATE_MISSING_WARNING,
   AGM_DECISION_MISSING_WARNING,
@@ -220,11 +221,8 @@ export async function buildIxbrlInput(
   // same context: the disposition row must carry the identical value
   // (TA §2.7.3), so fri överkursfond (2097) is its own row tagged with the
   // separate Overkursfond concept instead of being folded into balanserat.
-  const proposedDividend = Math.max(
-    0,
-    Math.round(
-      options.proposedDividend ?? pdfData.forvaltningsberattelse.proposed_dividend,
-    ),
+  const proposedDividend = statedDividend(
+    options.proposedDividend ?? pdfData.forvaltningsberattelse.proposed_dividend,
   )
   const dispositionAmounts = pdfData.forvaltningsberattelse.resultatdisposition_amounts
   const dispBalanserat = dispositionAmounts.retained_earnings
@@ -238,6 +236,14 @@ export async function buildIxbrlInput(
       `Föreslagen utdelning (${proposedDividend} kr) överstiger fritt eget kapital (${dispSumma} kr).`,
     )
   }
+  // The report's own sentence states the dividend this document states, also
+  // for a live draft filed with another dividend (the route's utdelning). A
+  // sentence the board wrote, or a stored one that already says it, stays as
+  // written, so the content hash stays.
+  const kommentar = dispositionText(pdfData.forvaltningsberattelse.resultatdisposition, {
+    proposed_dividend: proposedDividend,
+    total: dispSumma,
+  })
   const resultatdisposition: Resultatdisposition = {
     balanseratResultat: dispBalanserat,
     overkursfond: dispOverkursfond,
@@ -245,7 +251,7 @@ export async function buildIxbrlInput(
     summa: dispSumma,
     utdelning: proposedDividend,
     balanserasINyRakning: dispSumma - proposedDividend,
-    kommentar: pdfData.forvaltningsberattelse.resultatdisposition || null,
+    kommentar: kommentar || null,
   }
 
   // ---- underskrifter ---------------------------------------------------------
@@ -365,12 +371,26 @@ export async function buildIxbrlInput(
     rr: mapping.rr,
     br: mapping.br,
     totals: mapping.totals,
+    // Only while the result is not closed: an absent key keeps every closed
+    // year's input, and its content hash, unchanged.
+    ...(mapping.currentYearDerived ? { yearNotClosed: true as const } : {}),
     forvaltningsberattelse: {
       allmantOmVerksamheten: allmant,
       vasentligaHandelser: pdfData.forvaltningsberattelse.important_events,
       flerarsoversikt,
       flerarsPerioder,
+      // The year's choice to state the flerårsöversikt in tkr, as the PDF
+      // does; spread only when on, so every other input keeps its content hash.
+      ...(pdfData.forvaltningsberattelse.flerarsoversikt_tkr === true ? { flerarsoversiktTkr: true } : {}),
       egetKapital,
+      // K2: the specification itself, per post and kind, so the document's
+      // table is the PDF's and tags every movement (the K3 document carries
+      // its own in `k3.equity`). The adapter is K3's: the shape is the same.
+      // The K2 table shows the year only, so the jämförelseår is left out
+      // of what a version stores.
+      ...(framework === 'k3'
+        ? {}
+        : { egetKapitalSpecifikation: { ...k3EquityInput(pdfData, mapping.br, 'k2'), previous: null } }),
       resultatdisposition,
       kontrollbalansrakningUpprattad: pdfData.forvaltningsberattelse.kontrollbalans_required === true,
     },

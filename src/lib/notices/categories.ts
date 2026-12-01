@@ -24,6 +24,7 @@ import {
 } from '@/lib/reconciliation/skattekonto-latest'
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
+import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
 import { expiringBankConnectionsFrom, skvStatusNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
@@ -307,12 +308,15 @@ export function bankSwitchUncoveredNotice(state: CompanySwitchState): Notice | n
   const one = state.uncovered.length === 1 ? state.uncovered[0] : null
   const bankName = one ? one.bank_name || null : null
   const stopped = state.passed ? '_stopped' : ''
+  // Before the deadline the line names the day the feed ends.
+  const deadline: Record<string, string | number> = state.passed ? {} : { deadline: deadlineParam(state.deadline) }
+  const params: Record<string, string | number> = one ? (bankName ? { bank: bankName, ...deadline } : deadline) : { count: state.uncovered.length, ...deadline }
   return {
     id: `bank_switch_uncovered:${boundedDiscriminator(state.uncovered.map((u) => u.connection_id))}${state.passed ? ':stopped' : ''}`,
     category: 'bank_switch_uncovered',
     severity: 'warning',
     messageKey: one ? (bankName ? `bank_uncovered${stopped}_one` : `bank_uncovered${stopped}_one_unnamed`) : `bank_uncovered${stopped}_many`,
-    messageParams: one ? (bankName ? { bank: bankName } : undefined) : { count: state.uncovered.length },
+    messageParams: Object.keys(params).length > 0 ? params : undefined,
     actionKey: 'bank_uncovered_action',
     actionHref: '/import',
   }
@@ -427,6 +431,58 @@ export async function detectPosConnectionAction(
       companyId,
       err instanceof Error ? { message: err.message } : null,
     )
+  }
+}
+
+/** Where a waiting Kivra row opens Kivra again and watches for the activation. */
+export const KIVRA_WAITING_HREF = '/settings/connections'
+
+/**
+ * kivra_activation_waiting: a Kivra mailbox connected from Accounted whose
+ * activation at Kivra never came (receive_state 'pending'), started long
+ * enough ago that the person has left Kivra's page. The id carries the row
+ * and the start of this attempt, so a new attempt that also stalls surfaces
+ * again after a dismissal.
+ */
+export async function detectKivraActivationWaiting(
+  supabase: SupabaseClient,
+  companyId: string,
+  now: Date,
+): Promise<Notice | null> {
+  try {
+    const { data, error } = await supabase
+      .from('digital_mailbox_connections')
+      .select('id, receive_connected_at, created_at')
+      .eq('company_id', companyId)
+      .eq('provider', 'kivra')
+      .eq('receive_state', 'pending')
+      .limit(1)
+      .maybeSingle()
+    if (error) return logAndNull('kivra_activation_waiting', companyId, error)
+    return kivraActivationWaitingNotice(data as KivraWaitingRow | null, now)
+  } catch (err) {
+    return logAndNull('kivra_activation_waiting', companyId, err instanceof Error ? { message: err.message } : null)
+  }
+}
+
+interface KivraWaitingRow {
+  id: string
+  receive_connected_at: string | null
+  created_at: string | null
+}
+
+/** The kivra_activation_waiting notice for a waiting row (pure; the detector and the tests share it). */
+export function kivraActivationWaitingNotice(row: KivraWaitingRow | null, now: Date): Notice | null {
+  if (!row) return null
+  const since = row.receive_connected_at ?? row.created_at
+  if (!kivraPendingLongEnough(since, now)) return null
+  return {
+    id: `kivra_activation_waiting:${row.id}:${since}`,
+    category: 'kivra_activation_waiting',
+    severity: 'warning',
+    messageKey: 'kivra_waiting',
+    actionKey: 'kivra_waiting_action',
+    actionHref: KIVRA_WAITING_HREF,
   }
 }
 

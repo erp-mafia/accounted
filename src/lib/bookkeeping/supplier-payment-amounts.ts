@@ -44,7 +44,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { carriedSek, clearedSek } from '@/lib/bookkeeping/ledger-carried-sek'
-import { ORE_TOLERANCE, roundOre } from '@/lib/money'
+import { roundOre } from '@/lib/money'
 import type { SupplierInvoice } from '@/types'
 
 export const SI_PAID_SEK_UNRESOLVED = 'SI_PAID_SEK_UNRESOLVED' as const

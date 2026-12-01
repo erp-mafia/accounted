@@ -9,22 +9,25 @@ import {
   hasOpenBankPaymentOrder,
   openPaymentMarker,
   OPEN_PAYMENT_MARKER_LABEL_KEYS,
+  paymentDayApartFromDueDate,
   stageIndex,
   stagesFor,
   SUPPLIER_INVOICE_STAGES,
 } from '../stages'
 
 const base = { status: 'registered', approved_at: null, is_credit_note: false, in_open_batch: false, reconciled: false }
+/** A company with an attest step: faktureringsmetoden with the attest policy on. */
+const attesting = { ...base, accounting_method: 'accrual', attest_policy_on: true }
 
 describe('supplier invoice stages', () => {
   it('walks the ladder from registered to reconciled', () => {
-    expect(deriveStage(base)).toBe('registered')
-    expect(deriveStage({ ...base, status: 'overdue' })).toBe('registered')
-    expect(deriveStage({ ...base, approved_at: '2026-09-06T10:00:00Z' })).toBe('approved')
-    expect(deriveStage({ ...base, status: 'approved' })).toBe('approved')
-    expect(deriveStage({ ...base, approved_at: '2026-09-06T10:00:00Z', in_open_batch: true })).toBe('in_file')
-    expect(deriveStage({ ...base, status: 'paid', approved_at: '2026-09-06T10:00:00Z' })).toBe('paid')
-    expect(deriveStage({ ...base, status: 'paid', reconciled: true })).toBe('reconciled')
+    expect(deriveStage(attesting)).toBe('registered')
+    expect(deriveStage({ ...attesting, status: 'overdue' })).toBe('registered')
+    expect(deriveStage({ ...attesting, approved_at: '2026-09-06T10:00:00Z' })).toBe('approved')
+    expect(deriveStage({ ...attesting, status: 'approved' })).toBe('approved')
+    expect(deriveStage({ ...attesting, approved_at: '2026-09-06T10:00:00Z', in_open_batch: true })).toBe('in_file')
+    expect(deriveStage({ ...attesting, status: 'paid', approved_at: '2026-09-06T10:00:00Z' })).toBe('paid')
+    expect(deriveStage({ ...attesting, status: 'paid', reconciled: true })).toBe('reconciled')
   })
 
   it('takes credit notes and credited invoices off the ladder', () => {
@@ -38,38 +41,57 @@ describe('supplier invoice stages', () => {
     expect(deriveStage({ ...base, status: 'paid', in_open_batch: true })).toBe('paid')
   })
 
-  it('kontantmetod companies skip the attest step', () => {
-    expect(stagesFor('cash')).toEqual(['incoming', 'registered', 'in_file', 'paid', 'reconciled'])
-    expect(stagesFor('accrual')).toEqual([...SUPPLIER_INVOICE_STAGES])
-    expect(stagesFor(null)).toEqual([...SUPPLIER_INVOICE_STAGES])
+  it('only faktureringsmetoden with the attest policy on has the attest step', () => {
+    const withoutAttest = ['incoming', 'registered', 'in_file', 'paid', 'reconciled']
+    expect(stagesFor('cash', true)).toEqual(withoutAttest)
+    expect(stagesFor('cash', false)).toEqual(withoutAttest)
+    expect(stagesFor('accrual', true)).toEqual([...SUPPLIER_INVOICE_STAGES])
+    expect(stagesFor(null, true)).toEqual([...SUPPLIER_INVOICE_STAGES])
+    expect(stagesFor('accrual', false)).toEqual(withoutAttest)
+    expect(stagesFor('accrual', undefined)).toEqual(withoutAttest)
   })
 
   // #93: an attest on a kontantmetod invoice (from before a switch of method,
   // or given through the API) pointed at a step the cash ladder skips, so the
   // flow strip showed no current step.
   it('keeps an attested kontantmetod invoice on its own ladder', () => {
-    const cash = { ...base, accounting_method: 'cash' }
+    const cash = { ...base, accounting_method: 'cash', attest_policy_on: true }
     for (const attested of [{ approved_at: '2026-09-06T10:00:00Z' }, { status: 'approved' }, { status: 'overdue', approved_at: 'x' }]) {
       const stage = deriveStage({ ...cash, ...attested })
       expect(stage).toBe('registered')
-      expect(stagesFor('cash')).toContain(stage)
+      expect(stagesFor('cash', true)).toContain(stage)
     }
     // The later steps are the same on both ladders.
     expect(deriveStage({ ...cash, status: 'approved', in_open_batch: true })).toBe('in_file')
     expect(deriveStage({ ...cash, status: 'paid', approved_at: 'x', reconciled: true })).toBe('reconciled')
-    // Faktureringsmetoden, and a caller that does not say, still attest.
-    expect(deriveStage({ ...base, accounting_method: 'accrual', status: 'approved' })).toBe('approved')
-    expect(deriveStage({ ...base, accounting_method: null, status: 'approved' })).toBe('approved')
+    // Faktureringsmetoden with the policy on, and a caller that does not say the method, still attest.
+    expect(deriveStage({ ...base, accounting_method: 'accrual', attest_policy_on: true, status: 'approved' })).toBe('approved')
+    expect(deriveStage({ ...base, accounting_method: null, attest_policy_on: true, status: 'approved' })).toBe('approved')
+  })
+
+  // An attest given where the company has no policy on (before this rule, or
+  // through the API) keeps its mark, but the ladder has no step for it.
+  it('keeps an attested invoice of a company without an attest policy on its own ladder', () => {
+    const noPolicy = { ...base, accounting_method: 'accrual', attest_policy_on: false }
+    for (const attested of [{ approved_at: '2026-09-06T10:00:00Z' }, { status: 'approved' }, { status: 'overdue', approved_at: 'x' }]) {
+      const stage = deriveStage({ ...noPolicy, ...attested })
+      expect(stage).toBe('registered')
+      expect(stagesFor('accrual', false)).toContain(stage)
+    }
+    expect(deriveStage({ ...noPolicy, in_open_batch: true })).toBe('in_file')
+    expect(deriveStage({ ...base, accounting_method: 'accrual', status: 'approved' })).toBe('registered')
   })
 
   it('always answers a step on the company ladder (or credited)', () => {
     const statuses = ['registered', 'approved', 'overdue', 'partially_paid', 'disputed', 'paid']
     for (const accounting_method of ['cash', 'accrual'] as const) {
-      for (const status of statuses) {
-        for (const approved_at of [null, '2026-09-06T10:00:00Z']) {
-          for (const in_open_batch of [false, true]) {
-            const stage = deriveStage({ ...base, accounting_method, status, approved_at, in_open_batch })
-            expect(stagesFor(accounting_method)).toContain(stage)
+      for (const attest_policy_on of [true, false]) {
+        for (const status of statuses) {
+          for (const approved_at of [null, '2026-09-06T10:00:00Z']) {
+            for (const in_open_batch of [false, true]) {
+              const stage = deriveStage({ ...base, accounting_method, attest_policy_on, status, approved_at, in_open_batch })
+              expect(stagesFor(accounting_method, attest_policy_on)).toContain(stage)
+            }
           }
         }
       }
@@ -89,7 +111,7 @@ describe('supplier invoice stages', () => {
 })
 
 describe('openPaymentMarker (crm#1243)', () => {
-  const order = { id: 'order-1', status: 'accepted', created_at: '2026-10-15T13:54:35Z', provider_status: 'ACSP', provider_error_code: null }
+  const order = { id: 'order-1', status: 'accepted', created_at: '2026-10-15T13:54:35Z', requested_execution_date: '2026-10-20', provider_status: 'ACSP', provider_error_code: null }
   const batch = { id: 'batch-1', created_at: '2026-10-01T08:00:00Z' }
 
   it('marks an unsettled invoice a bank payment covers, before a file', () => {
@@ -114,7 +136,7 @@ describe('openPaymentMarker (crm#1243)', () => {
 })
 
 describe('a bank payment that waits for a person is a marker of its own (crm#1925)', () => {
-  const orderIn = (status: string) => ({ id: 'order-1', status, created_at: '2026-11-09T10:12:00Z', provider_status: null, provider_error_code: null })
+  const orderIn = (status: string) => ({ id: 'order-1', status, created_at: '2026-11-09T10:12:00Z', requested_execution_date: '2026-11-20', provider_status: null, provider_error_code: null })
   const invoiceWith = (status: string) => ({ status: 'approved', open_payment: { batch: null, payment_order: orderIn(status) } })
 
   it('reads an order nobody has approved or signed as unsigned, not as in payment', () => {
@@ -163,7 +185,7 @@ describe('a bank payment that waits for a person is a marker of its own (crm#192
 
 describe('the "Inlagd i banken" tick as a payment under way (crm#1824)', () => {
   const TODAY = '2026-11-12'
-  const order = { id: 'order-1', status: 'accepted', created_at: '2026-11-10T13:54:35Z', provider_status: 'ACSP', provider_error_code: null }
+  const order = { id: 'order-1', status: 'accepted', created_at: '2026-11-10T13:54:35Z', requested_execution_date: '2026-11-20', provider_status: 'ACSP', provider_error_code: null }
   const batch = { id: 'batch-1', created_at: '2026-11-01T08:00:00Z' }
   // 12 500 kr due 30 Nov, ticked on 10 Nov.
   const ticked = { status: 'approved', bank_entered_at: '2026-11-10T09:00:00Z', due_date: '2026-11-30', remaining_amount: 12500 }
@@ -209,5 +231,17 @@ describe('the "Inlagd i banken" tick as a payment under way (crm#1824)', () => {
     expect(bankEnteredHolds({ status: 'approved', bank_entered_at: ticked.bank_entered_at }, TODAY)).toBe(true)
     expect(bankEnteredHolds({ status: 'approved', bank_entered_at: ticked.bank_entered_at, due_date: '2026-11-01' }, TODAY)).toBe(false)
     expect(bankEnteredHolds({ status: 'overdue', bank_entered_at: ticked.bank_entered_at }, TODAY)).toBe(false)
+  })
+})
+
+describe('paymentDayApartFromDueDate: a bank payment keeps its day when the due date moves', () => {
+  it('answers the payment day of an order still to pay, when it is not the due date', () => {
+    // Paid already or never will: the day no longer matters.
+    const final = ['executed', 'cancelled', 'rejected', 'failed']
+    for (const status of PAYMENT_ORDER_STATUSES) {
+      const order = { status, requested_execution_date: '2026-07-20' }
+      expect(paymentDayApartFromDueDate(order, '2026-06-30'), status).toBe(final.includes(status) ? null : '2026-07-20')
+      expect(paymentDayApartFromDueDate(order, '2026-07-20'), status).toBeNull()
+    }
   })
 })

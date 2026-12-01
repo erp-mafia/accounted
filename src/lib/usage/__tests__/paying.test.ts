@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { readByraAgreements, readCompanyPayer, readCompanyPays, subscriptionPays } from '../paying'
+import { readAgreementCovered, readByraAgreements, readCompanyPayer, readCompanyPayerState, readCompanyPays, subscriptionPays, subscriptionStarting } from '../paying'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const ACTIVE = { isSandbox: false, status: 'active', customerId: 'cus_1', subscriptionId: 'sub_1' }
@@ -13,6 +13,38 @@ describe('subscriptionPays', () => {
     expect(subscriptionPays({ ...ACTIVE, subscriptionId: null })).toBe(false)
     expect(subscriptionPays({ ...ACTIVE, customerId: null })).toBe(false)
     expect(subscriptionPays({ ...ACTIVE, isSandbox: true })).toBe(false)
+  })
+})
+
+describe('subscriptionStarting', () => {
+  it('names only a trialing subscription of its own, outside a sandbox: one started during the trial, before its first charge', () => {
+    const starting = { ...ACTIVE, status: 'trialing' }
+    expect(subscriptionStarting(starting)).toBe(true)
+    for (const status of ['active', 'past_due', 'canceled', null]) expect(subscriptionStarting({ ...starting, status })).toBe(false)
+    expect(subscriptionStarting({ ...starting, subscriptionId: null })).toBe(false)
+    expect(subscriptionStarting({ ...starting, customerId: null })).toBe(false)
+    expect(subscriptionStarting({ ...starting, isSandbox: true })).toBe(false)
+  })
+})
+
+describe('readCompanyPayerState', () => {
+  it('has no payer for a subscription waiting for its first charge, and says it is starting', async () => {
+    const db = createTableMockSupabase({
+      company_subscriptions: { data: { status: 'trialing', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' } },
+      company_settings: { data: { is_sandbox: false } },
+    })
+    expect(await readCompanyPayerState(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ payer: null, subscriptionStarting: true })
+    expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
+  })
+
+  it('says nothing is starting for an active subscription or for none', async () => {
+    const active = createTableMockSupabase({
+      company_subscriptions: { data: { status: 'active', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' } },
+      company_settings: { data: { is_sandbox: false } },
+    })
+    expect(await readCompanyPayerState(active.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ payer: { kind: 'subscription' }, subscriptionStarting: false })
+    const none = createTableMockSupabase({ company_subscriptions: { data: null }, company_settings: { data: { is_sandbox: false } } })
+    expect(await readCompanyPayerState(none.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ payer: null, subscriptionStarting: false })
   })
 })
 
@@ -63,6 +95,74 @@ describe('readCompanyPayer', () => {
     expect(await readCompanyPayer(ended.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
     const sandbox = createTableMockSupabase({ ...byra, company_settings: { data: { is_sandbox: true } }, capability_grants: { data: [{ expires_at: null }] } })
     expect(await readCompanyPays(sandbox.supabase as unknown as SupabaseClient, COMPANY)).toBe(false)
+  })
+})
+
+describe('readCompanyPayer for a company covered by an agreement of its own', () => {
+  // Arcim's shape: a subscription cancelled months ago, every paid key granted by hand.
+  const own = (grants: unknown[], subscription: unknown = { status: 'canceled', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' }) =>
+    createTableMockSupabase({
+      company_subscriptions: { data: subscription },
+      company_settings: { data: { is_sandbox: false } },
+      companies: { data: { team_id: 'team-personal' } },
+      teams: { data: { name: 'Personal', kind: 'personal' } },
+      capability_grants: { data: grants },
+    })
+  const COMP = { capability_key: 'ai', source: 'comp', team_id: null, expires_at: null }
+
+  it('names the agreement for a comp or manual grant, read off the company\'s own paid-key grants', async () => {
+    const db = own([COMP, { capability_key: 'multi_user', source: 'comp', team_id: null, expires_at: null }])
+    expect(await readCompanyPayerState(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ payer: { kind: 'agreement' }, subscriptionStarting: false })
+    expect(db.findCalls('capability_grants', 'eq')).toContainEqual(['company_id', COMPANY])
+    const manual = own([{ ...COMP, source: 'manual', expires_at: '2099-01-01T00:00:00Z' }], null)
+    expect(await readCompanyPayer(manual.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'agreement' })
+  })
+
+  it('has no payer for a trial, a seat or an agreement that ended', async () => {
+    for (const grant of [
+      { ...COMP, source: 'trial', expires_at: '2099-01-01T00:00:00Z' },
+      { ...COMP, capability_key: 'multi_user' },
+      { ...COMP, source: 'manual', expires_at: '2026-01-01T00:00:00Z' },
+    ]) {
+      expect(await readCompanyPayer(own([grant]).supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
+    }
+  })
+
+  it('keeps its own subscription first, and a sandbox without a payer', async () => {
+    const subscribed = own([COMP], { status: 'active', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' })
+    expect(await readCompanyPayer(subscribed.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'subscription' })
+    const sandbox = createTableMockSupabase({ company_subscriptions: { data: null }, company_settings: { data: { is_sandbox: true } }, capability_grants: { data: [COMP] } })
+    expect(await readCompanyPayer(sandbox.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
+  })
+
+  it('throws on a failed grants read instead of guessing', async () => {
+    const db = createTableMockSupabase({
+      company_subscriptions: { data: null },
+      company_settings: { data: { is_sandbox: false } },
+      capability_grants: { data: null, error: { message: 'boom' } },
+    })
+    await expect(readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).rejects.toThrow(/capability_grants read failed/)
+  })
+})
+
+describe('readAgreementCovered', () => {
+  it('names the companies a live agreement grant covers', async () => {
+    const db = createTableMockSupabase({
+      capability_grants: {
+        data: [
+          { company_id: 'c1', capability_key: 'ai', source: 'comp', team_id: null, expires_at: null },
+          { company_id: 'c2', capability_key: 'ai', source: 'trial', team_id: null, expires_at: null },
+          { company_id: 'c2', capability_key: 'multi_user', source: 'manual', team_id: null, expires_at: null },
+          { company_id: 'c3', capability_key: 'ai', source: 'stripe', team_id: null, expires_at: null },
+        ],
+      },
+    })
+    expect(await readAgreementCovered(db.supabase as unknown as SupabaseClient, ['c1', 'c2', 'c3'])).toEqual(new Set(['c1']))
+  })
+
+  it('throws on a failed read rather than bill nobody', async () => {
+    const db = createTableMockSupabase({ capability_grants: { data: null, error: { message: 'boom' } } })
+    await expect(readAgreementCovered(db.supabase as unknown as SupabaseClient, ['c1'])).rejects.toThrow(/capability_grants read failed/)
   })
 })
 

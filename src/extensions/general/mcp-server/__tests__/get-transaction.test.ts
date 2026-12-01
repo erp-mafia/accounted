@@ -28,6 +28,9 @@ const TX_ROW = {
   counterparty_account: null,
   counterparty_iban: null,
   counterparty_org_number: null,
+  billing_country: null,
+  card_country: null,
+  stripe_managed_payments: false,
   instructed_amount: null,
   instructed_currency: null,
   balance_after: '4875.00',
@@ -95,6 +98,24 @@ const call = (args: Record<string, unknown>, client: SupabaseClient) =>
 
 describe('gnubok_get_transaction', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('reads the row without stripe_managed_payments while its migration has not run', async () => {
+    const selects: string[] = []
+    const { client } = db({
+      transactions: (calls) => {
+        const select = String(calls.find((c) => c.method === 'select')?.args[0] ?? '')
+        selects.push(select)
+        return select.includes('stripe_managed_payments')
+          ? { data: null, error: { code: '42703', message: 'column transactions.stripe_managed_payments does not exist' } }
+          : { data: TX_ROW }
+      },
+    })
+
+    const result = await call({ transaction_id: TX_ROW.id }, client)
+
+    expect(selects.filter((sel) => sel.includes('stripe_managed_payments'))).toHaveLength(1)
+    expect(result).toMatchObject({ transaction_id: TX_ROW.id })
+  })
 
   it('is a search-only read with the transactions:read scope', () => {
     expect(tool.catalogVisibility).toBe('search')

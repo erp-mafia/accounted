@@ -13,11 +13,13 @@
  *     upcoming), when the company syncs its skattekonto: debited preliminary
  *     tax and every declaration already filed are in them.
  *   - F-skatt (company_settings.preliminary_tax_monthly) on its förfallodag,
+ *     from the first one the company states (preliminary_tax_first_due_date),
  *     unless Skatteverket's upcoming debits already hold preliminary tax that
  *     day.
- *   - Each momsdeklaration due inside the horizon: as filed (known) when it is
- *     filed and the skattekonto is not synced; as the books show it so far
- *     (an estimate) when it is not filed yet, the open period included.
+ *   - Each momsdeklaration due inside the horizon, as the books show the
+ *     period (ruta 49): known once the period has ended, filed or not (left
+ *     to Skatteverket's debits once filed on a synced skattekonto); an
+ *     estimate, the books so far, for the period still running.
  *   - Each AGI due inside the horizon: as declared when it is on record and
  *     not yet paid (left to Skatteverket's debits once filed on a synced
  *     skattekonto); else the month's salary runs, or the salary estimate
@@ -27,6 +29,7 @@
  * they land on the skattekonto, not in the bank.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { hasEnded } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { resolveSkattekontoSource } from '@/lib/payments/orders/skattekonto-sources'
 import { getAgiPaymentDueDate, TAX_DEADLINE_CONFIGS, type CompanySettingsForDeadlines } from '@/lib/tax/deadline-config'
@@ -149,12 +152,14 @@ export function taxCharges(input: {
   for (const v of input.vat) {
     if (!inWindow(v.due_date) || v.declared <= 0) continue
     if (v.filed && input.synced) continue
+    // An ended period's figure is its books, whole: owed whether or not it
+    // is filed yet. Only the running period is the books so far.
     charges.push({
       due_date: v.due_date,
       amount: roundOre(v.declared),
-      kind: v.filed ? 'known' : 'derived',
+      kind: v.open ? 'derived' : 'known',
       source: 'vat',
-      estimate: !v.filed,
+      estimate: v.open,
       reference: v.period,
       ref: { type: 'vat_period', id: v.period },
     })
@@ -201,6 +206,7 @@ interface TaxSettings {
   moms_period: 'monthly' | 'quarterly' | 'yearly' | null
   vat_taxable_base_over_40m: boolean | null
   preliminary_tax_monthly: number | string | null
+  preliminary_tax_first_due_date: string | null
 }
 
 export interface LoadedTaxInputs {
@@ -219,12 +225,17 @@ const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 /** The F-skatt förfallodagar inside the window, as the deadline calendar places them, moved to a banking day. */
-export function fSkattDueDates(window: ForecastWindow, settings: Pick<TaxSettings, 'vat_registered' | 'vat_taxable_base_over_40m'>): string[] {
+export function fSkattDueDates(
+  window: ForecastWindow,
+  settings: Pick<TaxSettings, 'vat_registered' | 'vat_taxable_base_over_40m'> &
+    Partial<Pick<TaxSettings, 'preliminary_tax_first_due_date'>>,
+): string[] {
   const config = TAX_DEADLINE_CONFIGS.find((c) => c.type === 'f_skatt')
   if (!config) return []
   const generatorSettings = {
     vat_registered: settings.vat_registered === true,
     vat_taxable_base_over_40m: settings.vat_taxable_base_over_40m === true,
+    preliminary_tax_first_due_date: settings.preliminary_tax_first_due_date ?? null,
   } as CompanySettingsForDeadlines
   const years = [...new Set([Number(window.today.slice(0, 4)), Number(window.end.slice(0, 4))])]
   return years
@@ -263,6 +274,7 @@ async function loadVat(
   companyId: string,
   settings: TaxSettings,
   window: ForecastWindow,
+  endedOnly: boolean,
 ): Promise<VatPeriodDue[]> {
   if (settings.vat_registered !== true) return []
   const out: VatPeriodDue[] = []
@@ -270,6 +282,8 @@ async function loadVat(
     // A cheap look at the deadline first; only a period due inside the window is computed from the books.
     const placed = await vatPeriodDeadline(supabase, companyId, { periodType: source.periodType, year: source.year, period: source.period })
     if (!placed.due_date || placed.due_date < window.today || placed.due_date > window.end) continue
+    // The running period is an estimate (taxCharges): left uncomputed when only ended ones are asked for.
+    if (endedOnly && !hasEnded(placed.period_end, window.today)) continue
     const resolved = await resolveSkattekontoSource(supabase, companyId, source, window.today)
     if (!resolved.ok) throw Object.assign(new Error(`VAT declaration ${placed.tax_period} could not be computed`), { code: resolved.code })
     out.push({
@@ -316,11 +330,25 @@ async function loadAgi(
   return out
 }
 
-export async function loadTaxInputs(supabase: SupabaseClient, companyId: string, window: ForecastWindow): Promise<LoadedTaxInputs> {
+export interface LoadTaxInputsOptions {
+  /**
+   * Only the VAT of periods that have ended: the period still running is
+   * left out instead of computed from the books (its figure is still
+   * moving), for a reader of the known payments only.
+   */
+  endedVatOnly?: boolean
+}
+
+export async function loadTaxInputs(
+  supabase: SupabaseClient,
+  companyId: string,
+  window: ForecastWindow,
+  options: LoadTaxInputsOptions = {},
+): Promise<LoadedTaxInputs> {
   const [settingsRes, snapshotRes, upcomingRes] = await Promise.all([
     supabase
       .from('company_settings')
-      .select('vat_registered, moms_period, vat_taxable_base_over_40m, preliminary_tax_monthly')
+      .select('vat_registered, moms_period, vat_taxable_base_over_40m, preliminary_tax_monthly, preliminary_tax_first_due_date')
       .eq('company_id', companyId)
       .maybeSingle(),
     supabase
@@ -344,13 +372,17 @@ export async function loadTaxInputs(supabase: SupabaseClient, companyId: string,
     moms_period: null,
     vat_taxable_base_over_40m: null,
     preliminary_tax_monthly: null,
+    preliminary_tax_first_due_date: null,
   }) as TaxSettings
   const snapshot = snapshotRes.data?.value as { saldo?: { saldoSkatteverket?: unknown }; fetchedAt?: unknown } | null | undefined
   const rawSaldo = Number(snapshot?.saldo?.saldoSkatteverket)
   const synced = !!snapshot && Number.isFinite(rawSaldo)
   const fetchedAtMs = typeof snapshot?.fetchedAt === 'number' ? snapshot.fetchedAt : null
 
-  const [vat, agi] = await Promise.all([loadVat(supabase, companyId, settings, window), loadAgi(supabase, companyId, settings, window)])
+  const [vat, agi] = await Promise.all([
+    loadVat(supabase, companyId, settings, window, options.endedVatOnly === true),
+    loadAgi(supabase, companyId, settings, window),
+  ])
   const caveats: ForecastCaveat[] = []
   if (!synced) {
     caveats.push({
@@ -361,11 +393,11 @@ export async function loadTaxInputs(supabase: SupabaseClient, companyId: string,
         'The skattekonto is not connected to Skatteverket, so its saldo is unknown: the forecast assumes every tax is paid in from the bank.',
     })
   }
-  if (vat.some((v) => !v.filed && v.declared > 0)) {
+  if (vat.some((v) => v.open && v.declared > 0)) {
     caveats.push({
       code: 'VAT_ESTIMATED',
-      message_sv: 'Momsen för perioder som inte är deklarerade är uppskattad från bokföringen hittills.',
-      message_en: 'VAT for periods not yet declared is estimated from the books so far.',
+      message_sv: 'Momsen för perioden som pågår är uppskattad från bokföringen hittills.',
+      message_en: 'VAT for the period still running is estimated from the books so far.',
     })
   }
   return {

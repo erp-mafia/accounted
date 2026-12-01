@@ -64,6 +64,9 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
 import { openPaymentsDoor } from './switched-on'
+import { crossBorderPaymentsAdmitted } from './pilot'
+import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
+import type { ForeignPayee } from '@/lib/payments/supplier-payee'
 import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -181,7 +184,13 @@ const REBATCH_CODES: Record<string, string> = {
   ineligible: 'PAYMENT_ORDERS_INELIGIBLE',
 }
 
-function instructionFor(order: PaymentOrderRow, attempt: number): PaymentInstruction {
+/** A payment abroad as it is sent: the quote it is made under and the payee's bank and address from the card. */
+interface AbroadSend {
+  fxQuoteId: string
+  payee: ForeignPayee
+}
+
+function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadSend | null = null): PaymentInstruction {
   const payee = (() => {
     switch (order.payee_type) {
       case 'bankgiro':
@@ -191,7 +200,13 @@ function instructionFor(order: PaymentOrderRow, attempt: number): PaymentInstruc
       case 'bank_account':
         return { type: 'bank_account' as const, clearing: order.payee_clearing ?? '', account: order.payee_account ?? '', name: order.payee_name }
       case 'iban':
-        return { type: 'iban' as const, iban: order.payee_iban ?? '', bic: order.payee_bic, name: order.payee_name }
+        return {
+          type: 'iban' as const,
+          iban: order.payee_iban ?? '',
+          bic: order.payee_bic,
+          name: order.payee_name,
+          ...(abroad ? { bankName: abroad.payee.bankName, address: abroad.payee.address } : {}),
+        }
     }
   })()
   return {
@@ -203,6 +218,7 @@ function instructionFor(order: PaymentOrderRow, attempt: number): PaymentInstruc
     debtor: { iban: order.debtor_snapshot.iban ?? null, bban: order.debtor_snapshot.bban ?? null, currency: order.debtor_snapshot.currency },
     payee,
     reference: { type: order.reference_type, value: order.reference },
+    ...(abroad ? { fxQuoteId: abroad.fxQuoteId } : {}),
   }
 }
 
@@ -389,6 +405,7 @@ async function planSigning(
   party: PaymentPartyContext,
   orderCount: number,
   requested: SigningMethod,
+  abroad = false,
 ): Promise<SigningPlan> {
   let capabilities
   try {
@@ -397,6 +414,8 @@ async function planSigning(
     return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } } }
   }
   if (!capabilities.decoupled && !capabilities.redirect) return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED' } }
+  // A payment abroad goes only through a bank that lists the provider's cross-border product.
+  if (abroad && !capabilities.crossBorder) return { ok: false, outcome: { ok: false, code: 'PAYMENT_ABROAD_BANK_UNSUPPORTED' } }
   if (orderCount > 1 && !capabilities.basket.supported) {
     return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNING_BASKET_UNSUPPORTED', details: { max: 1 } } }
   }
@@ -670,12 +689,42 @@ async function beginSca(
     : claimSigning.is('provider_authorisation_id', null)
   const { data: updated } = await claimSigning.select('*').maybeSingle()
   if (!updated) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
-  await writer
+  const { data: moved, error: movedError } = await writer
     .from('payment_orders')
     .update({ status: 'awaiting_signature' })
     .eq('company_id', ctx.companyId)
     .eq('batch_id', batch.id)
     .eq('status', 'submitted')
+    .select('id')
+  if (movedError || (moved ?? []).length !== waiting.length) {
+    // An order left 'submitted' while the bank started BankID (an unsigned
+    // payment released here, a bank status applied), or nobody knows whether
+    // one did: a signature could pay a payment whose order moved on. The
+    // challenge is never handed out, and the signing ends before its payments
+    // are cancelled, so no poll offers it meanwhile (endFailedSigning).
+    const code = 'ORDER_MOVED_DURING_SIGNING_START'
+    ctx.log.warn('an order of the signing moved while BankID started', { batchId: batch.id, moved: moved?.length ?? null, expected: waiting.length, error: Boolean(movedError) })
+    // The orders as they stand now, or, when they cannot be read, the ones
+    // that waited before the bank call: cancelAndRelease reads each order
+    // again before it asks the bank, so a stale row stops nothing that moved on.
+    let toStop: readonly PaymentOrderRow[] = waiting
+    try {
+      toStop = (await loadBatch(writer, ctx.companyId, batch.id))?.orders ?? waiting
+    } catch (error) {
+      ctx.log.error('ended signing could not read its orders', error, { batchId: batch.id })
+    }
+    await endFailedSigning(
+      writer,
+      { companyId: ctx.companyId, userId: ctx.userId, log: ctx.log },
+      provider,
+      party,
+      { batchId: batch.id, authorisationId: started.providerAuthorisationId },
+      toStop,
+      { reason: code, detail: { code, stage: 'start' } },
+    )
+    if (movedError) throw movedError
+    return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
+  }
   await logPaymentOrderEvents(writer, [
     { company_id: ctx.companyId, batch_id: batch.id, event_type: 'signing_started', actor_user_id: ctx.userId, detail: { method: started.method } },
   ], ctx.log)
@@ -800,6 +849,13 @@ async function sendAndSign(
   let batch = claimed.batch
   const orders = claimed.orders
   const attempts = await createAttempts(writer, ctx.companyId, orders)
+  // Payments abroad: the payee's bank and address from the card, checked
+  // against the approved account, before anything reaches the bank.
+  const abroadPayees = orders.some(isAbroadOrder) ? await loadAbroadPayees(writer, ctx.companyId, orders) : null
+  if (abroadPayees && !abroadPayees.ok) {
+    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED')
+    return abroadPayees.outcome
+  }
   let psuKept = false
   for (const order of orders) {
     if (!(await beginCreate(writer, ctx, batch.id, order))) {
@@ -809,9 +865,31 @@ async function sendAndSign(
       await stopSigning(ctx, provider, party, batch, 'ORDER_MOVED')
       return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE', details: { payment_order_id: order.id } }
     }
+    // A payment abroad is created under a quote asked for now, in the same
+    // request as its BankID: the provider voids it after an hour.
+    let abroad: AbroadSend | null = null
+    const abroadPayee = abroadPayees?.ok ? abroadPayees.payees.get(order.id) : undefined
+    if (abroadPayee) {
+      const quoted = await quoteAbroadOrder(writer, { companyId: ctx.companyId, batchId: batch.id, log: ctx.log }, provider, party, order, abroadPayee)
+      if (!quoted.ok) {
+        const providerCode = quoted.error ? errorCodeOf(quoted.error) : null
+        await releasePaymentOrder(writer, ctx, {
+          companyId: ctx.companyId,
+          orderId: order.id,
+          batchId: batch.id,
+          providerPaymentId: null,
+          providerStatus: null,
+          reason: 'CREATE_NOT_SENT',
+          errorCode: providerCode ?? quoted.code,
+        })
+        await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', new Set([order.id]))
+        return { ok: false, code: quoted.code, details: { provider_code: providerCode, payment_order_id: order.id } }
+      }
+      abroad = { fxQuoteId: quoted.quote.fxQuoteId, payee: abroadPayee }
+    }
     let created: CreatedPayment
     try {
-      created = await provider.createPayment(party, instructionFor(order, attempts.get(order.id) ?? 1))
+      created = await provider.createPayment(party, instructionFor(order, attempts.get(order.id) ?? 1, abroad))
     } catch (error) {
       const outcome = providerWriteOutcome(error)
       const code = outcome === 'refused' ? createRefusalCode(errorCodeOf(error), order) : errorCodeOf(error)
@@ -898,6 +976,16 @@ export async function startPaymentSigning(
   if (previewOrders.some((o) => o.status !== 'approved')) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
   if (new Set(previewOrders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(previewOrders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
+  // A payment abroad: only for a company the cross-border pilot names, one
+  // per BankID (each is created under its own quote, and a bank's basket
+  // rules for the product are not known), and with the supplier card whole.
+  const abroad = previewOrders.some(isAbroadOrder)
+  if (abroad) {
+    if (!crossBorderPaymentsAdmitted(ctx.companyId)) return { ok: false, code: 'PAYMENT_ABROAD_UNAVAILABLE' }
+    if (previewOrders.length > 1) return { ok: false, code: 'PAYMENT_ABROAD_ONE_AT_A_TIME' }
+    const payees = await loadAbroadPayees(ctx.supabase, ctx.companyId, previewOrders)
+    if (!payees.ok) return payees.outcome
+  }
   // The month's cap on bank payments, before anything moves or reaches the
   // bank (lib/payments/allowance.ts). Read outside the claim: two signings
   // started at the same moment can pass it by a few payments, accepted.
@@ -916,7 +1004,7 @@ export async function startPaymentSigning(
   // enskild firma on the owner's agreement) needs one is the provider's open
   // question, and until it is answered such a
   // payment is tried, and the bank's own TPP_KYC_INVALID is shown if it comes.
-  const plan = await planSigning(provider, built.ctx, ids.length, input.method)
+  const plan = await planSigning(provider, built.ctx, ids.length, input.method, abroad)
   if (!plan.ok) return plan.outcome
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
@@ -1046,11 +1134,18 @@ export async function restartPaymentSigning(
   if (!built.ok) return built.outcome
   // The plan first: the bank's own page needs the origin to come back to
   // before anything is read or moved.
-  let plan = await planSigning(provider, built.ctx, waiting.length, input.method)
+  const abroad = waiting.some(isAbroadOrder)
+  let plan = await planSigning(provider, built.ctx, waiting.length, input.method, abroad)
   if (!plan.ok) return plan.outcome
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
   const party = { ...built, ctx: planParty(built.ctx, plan) }
+  // A payment abroad whose quote is past its hour cannot be signed as it is:
+  // it is cancelled at the bank and created again under a new quote, as after
+  // an expired signing (a cancel the bank does not confirm holds it for a person).
+  if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
+    return recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' })
+  }
 
   const unpayable = await unpayableOrders(writer, waiting)
   for (const order of waiting) {
@@ -1081,7 +1176,7 @@ export async function restartPaymentSigning(
   if (still.length === 0) return { ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' }
   if (still.length !== waiting.length) {
     // Fewer payments than planned for: the basket rules are checked again for what is left.
-    plan = await planSigning(provider, party.ctx, still.length, input.method)
+    plan = await planSigning(provider, party.ctx, still.length, input.method, abroad)
     if (!plan.ok) return plan.outcome
   }
   const { data: rebatch, error } = await writer.rpc('rebatch_payment_orders_for_signing', {

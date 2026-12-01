@@ -129,6 +129,7 @@ export const inboxItemsList = defineOperation({
       'amount is in the document\'s currency: compare with a transaction\'s amount only after converting.',
       'A matched item whose transaction is booked can still have underlag_status unlinked: the document did not reach the verifikat.',
       'The page is in data.inbox_items with data.next_cursor; a cursor that no longer decodes starts from the first page.',
+      'A mail whose attachments were all in the inbox already files no new item: GET /inbox-items/inbound-mail lists every mail received and what became of it.',
     ],
     example: { response: { data: { inbox_items: [EXAMPLE_ITEM], next_cursor: null }, meta: META } },
   },
@@ -560,7 +561,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
     doNotUseFor:
       'A receipt the company already paid (book it against the bank transaction), a purchase paid privately (POST /expense-claims), a supplier credit note (credit the invoice it references: POST /supplier-invoices/{id}/credit with inbox_item_id), or registering an invoice without an inbox item (POST /supplier-invoices).',
     pitfalls: [
-      'An item already converted returns 409 INBOX_ITEM_ALREADY_CONVERTED; a supplier invoice number the supplier already has returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER with details.existing.',
+      'An item already converted returns 409 INBOX_ITEM_ALREADY_CONVERTED; a supplier invoice number the supplier already has returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER with details.existing: that invoice\'s id, status, paid_at (null until it is paid in full), remaining_amount and voucher (the verifikat it is booked on), so you can tell whether it is paid already.',
       'Where registering posts a verifikat, an item a live verifikat books already, by its stamp or because that verifikat holds its document, returns 409 INBOX_ITEM_ALREADY_BOOKED with details.journal_entry_id: a second verifikat would book the purchase twice.',
       'A credit note (read as one, or with a negative net or VAT) returns 409 INBOX_ITEM_IS_CREDIT_NOTE with details.credit_target: the invoice it credits, or the candidates to choose from.',
       'amount is per line EXCLUDING VAT. VAT is booked per rate as the document states it: on the summed base of each rate, or the figure in vat_breakdown when it is within half an öre per line of that (else 400 VAT_BREAKDOWN_MISMATCH), spread over the lines. items[].vat_amount books a line\'s own VAT as given. Private-payment fields are not accepted here.',
@@ -616,6 +617,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
     'SI_CREATE_SLP_INVALID_ACCOUNT',
     'SI_CREATE_SLP_ACCRUAL',
     'SI_CREATE_ACCRUAL_REVERSE_CHARGE',
+    'SI_REVERSE_CHARGE_ACCOUNT',
     'VAT_BREAKDOWN_MISMATCH',
     'SI_ACCRUED_COST_PERIOD_INVALID',
     'SI_ACCRUED_COST_PERIOD_LOCKED',
