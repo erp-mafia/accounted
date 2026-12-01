@@ -778,6 +778,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── VAT, tax, ROT/RUT ──────────────────────────────────────────────
   'POST /api/reports/vat-declaration/filings': covered([`POST ${V}/reports/vat-declaration/filings`, 'gnubok_mark_vat_period_filed']),
   'DELETE /api/reports/vat-declaration/filings': covered([`DELETE ${V}/reports/vat-declaration/filings`, 'gnubok_unmark_vat_period_filed']),
+  'POST /api/reports/vat-declaration/filings/earlier': covered([`POST ${V}/reports/vat-declaration/filings`, 'gnubok_mark_vat_period_filed'], 'one period per call; the dashboard marks every earlier unfiled period in one request'),
   'POST /api/reports/vat-declaration/rc-basis-gaps/fix': gap('P3', 'add the missing reverse-charge basbelopp pair'),
   'POST /api/reports/vat-declaration/check-reviews': covered(['gnubok_mark_vat_check_reviewed'], 'staged; a person approves the agent\'s review'),
   'DELETE /api/reports/vat-declaration/check-reviews': uiOnly('taking back a VAT warning review is the reviewer\'s own act in the momsdeklaration view'),

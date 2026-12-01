@@ -34,8 +34,14 @@ interface ContextPickerProps {
   hideChevron?: boolean
   /** A link under the list, over a hairline: where the thing the picker only views is set. */
   footerLink?: { href: string; label: string }
+  /** An action under the list, over a hairline, that works on the listed items (the list closes first). */
+  footerAction?: { label: string; onSelect: () => void }
   className?: string
 }
+
+/** A row under the list: a footer link or action, quieter than the items. */
+const FOOTER_ROW_CLASS =
+  'flex min-h-7.5 w-full items-center rounded-md px-2.5 text-[13px] text-foreground/80 transition-colors duration-150 hover:bg-secondary/60 hover:text-foreground'
 
 /**
  * The context picker (convention 8): a button with a chevron that scopes the
@@ -53,6 +59,7 @@ export function ContextPicker({
   variant = 'toolbar',
   hideChevron = false,
   footerLink,
+  footerAction,
   className,
 }: ContextPickerProps) {
   const [open, setOpen] = useState(false)
@@ -184,15 +191,29 @@ export function ContextPicker({
                 </button>
               ))}
             </div>
-            {footerLink && (
+            {(footerLink || footerAction) && (
               <div className="mt-1 border-t-hairline pt-1">
-                <Link
-                  href={footerLink.href}
-                  onClick={() => setOpen(false)}
-                  className="flex min-h-7.5 w-full items-center rounded-md px-2.5 text-[13px] text-foreground/80 transition-colors duration-150 hover:bg-secondary/60 hover:text-foreground"
-                >
-                  {footerLink.label}
-                </Link>
+                {footerLink && (
+                  <Link
+                    href={footerLink.href}
+                    onClick={() => setOpen(false)}
+                    className={FOOTER_ROW_CLASS}
+                  >
+                    {footerLink.label}
+                  </Link>
+                )}
+                {footerAction && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false)
+                      footerAction.onSelect()
+                    }}
+                    className={cn(FOOTER_ROW_CLASS, 'text-left')}
+                  >
+                    {footerAction.label}
+                  </button>
+                )}
               </div>
             )}
           </div>,

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
 import {
   CheckIcon,
@@ -37,13 +38,14 @@ import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { useReportRowExpansion } from '@/components/reports/ReportRowExpansion'
 import { VatFilingStatusCard } from '@/components/reports/VatFilingStatusCard'
 import { VatFiledChangesLine } from '@/components/reports/VatFiledChangesLine'
+import { VatMarkEarlierFiledDialog } from '@/components/reports/VatMarkEarlierFiledDialog'
 import { PayDeclarationViaBankButton } from '@/components/payments/PayDeclarationViaBankButton'
 import { VatChecksCard } from '@/components/reports/VatChecksCard'
 import { SKATTEVERKET_DIRECT_FILING, SkatteverketPanel } from '@/components/reports/SkatteverketPanel'
 import { useVatSettlementProposal } from '@/components/reports/use-vat-settlement-proposal'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { mostRecentEndedVatPeriod } from '@/lib/vat/period-defaults'
+import { mostRecentEndedVatPeriod, previousVatPeriod } from '@/lib/vat/period-defaults'
 import { vatLandingStep } from '@/lib/vat/landing-step'
 import { partlySettledRestBooksAlone } from '@/lib/vat/partly-settled-rest'
 import { postedVatSettlements } from '@/lib/reports/vat-settlement'
@@ -53,7 +55,9 @@ import { fiscalYearEndMonthIn, fiscalYearEndMonthOn, fiscalYearForDeadlines } fr
 import {
   indexVatFilings,
   vatFilingKey,
+  vatFilingPeriodEnd,
   vatFilingTaxPeriod,
+  vatPeriodsOfBooks,
   type VatFilingRecord,
 } from '@/lib/vat/filing-record'
 import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
@@ -84,7 +88,7 @@ import type {
 import type { ReportSourceLine, ReportSourceFetcher } from '@/lib/reports/source-lines'
 import type { VatDeclaration, VatPeriodType } from '@/types'
 import { formatAmountInput } from '@/lib/money'
-import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { hasEnded, stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 
 // The full journal entry editor is heavy (BAS catalogue, comboboxes, review
 // dialogs): defer it until the user opens the momsverifikat dialog.
@@ -1029,6 +1033,45 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
       ? (filedByPeriod.get(vatFilingKey(periodType, year, period)) ?? null)
       : null
 
+  // Earlier periods of the books not on record as filed: a company that
+  // declared them in its previous program marks them in one step
+  // (VatMarkEarlierFiledDialog) instead of one by one. Offered in the period
+  // picker, where the periods are listed, and beside "Markera som inlämnad";
+  // the dialog's list and count come from the server.
+  const [markEarlierOpen, setMarkEarlierOpen] = useState(false)
+  const beforeSelected = periodType ? previousVatPeriod(periodType, { year, period }) : null
+  const todayIso = todayIsoStockholm()
+  const earlierUnfiled =
+    canWrite &&
+    periodType !== null &&
+    beforeSelected !== null &&
+    filedByPeriod !== null &&
+    !fiscalPeriodsLoading &&
+    vatPeriodsOfBooks(periodType, fiscalPeriods, beforeSelected).some(
+      (p) =>
+        hasEnded(
+          vatFilingPeriodEnd(periodType, p.year, p.period, fiscalYearEndMonthIn(p.year, fiscalCalendar)),
+          todayIso,
+        ) && !filedByPeriod.has(vatFilingKey(periodType, p.year, p.period)),
+    )
+  // The step after an import links here with ?mark_earlier_filed=1: the
+  // dialog opens once the page has settled on its period. Closing it drops
+  // the parameter, so a reload does not open it again.
+  const markEarlierRequested = useSearchParams().get('mark_earlier_filed') === '1'
+  const [markEarlierLinkHandled, setMarkEarlierLinkHandled] = useState(false)
+  if (markEarlierRequested && !markEarlierLinkHandled && !seedPending && periodType !== null && canWrite) {
+    setMarkEarlierLinkHandled(true)
+    setMarkEarlierOpen(true)
+  }
+  const handleMarkEarlierOpenChange = (next: boolean) => {
+    setMarkEarlierOpen(next)
+    if (!next && markEarlierRequested) {
+      const url = new URL(window.location.href)
+      url.searchParams.delete('mark_earlier_filed')
+      window.history.replaceState(window.history.state, '', url)
+    }
+  }
+
   useEffect(() => {
     setChosenStep(null)
   }, [periodType, year, period, fiscalPeriodId])
@@ -1415,6 +1458,11 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           }}
           triggerLabel={fusedLabel}
           ariaLabel="Redovisningsperiod"
+          footerAction={
+            earlierUnfiled
+              ? { label: tReports('vat_filing_earlier_open'), onSelect: () => setMarkEarlierOpen(true) }
+              : undefined
+          }
         />
       )}
     </>
@@ -1841,6 +1889,11 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                         onChanged={() => setFilingsRefreshKey((k) => k + 1)}
                       />
                     )}
+                    {earlierUnfiled && (
+                      <Button variant="ghost" onClick={() => setMarkEarlierOpen(true)}>
+                        {tReports('vat_filing_earlier_open')}
+                      </Button>
+                    )}
                   </>
                 }
                 help={<VatFilingHelp markPrompt={tReports('vat_filing_prompt')} />}
@@ -1913,6 +1966,16 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             onFilingConfirmed={() => setFilingsRefreshKey((k) => k + 1)}
           />
         </section>
+      )}
+
+      {periodType && beforeSelected && (
+        <VatMarkEarlierFiledDialog
+          open={markEarlierOpen}
+          onOpenChange={handleMarkEarlierOpenChange}
+          periodType={periodType}
+          defaultThrough={beforeSelected}
+          onMarked={() => setFilingsRefreshKey((k) => k + 1)}
+        />
       )}
     </div>
     </VatDrillContext.Provider>

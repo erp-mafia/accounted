@@ -5256,6 +5256,11 @@ const VAT_FILING: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden är inte markerad som inlämnad.',
     message_en: 'The period is not recorded as filed.',
   },
+  VAT_FILING_NOTHING_TO_MARK: {
+    httpStatus: 404,
+    message_sv: 'Det finns inga tidigare perioder att markera som inlämnade.',
+    message_en: 'There are no earlier periods to mark as filed.',
+  },
   VAT_FILING_CONFIRMED_BY_SKATTEVERKET: {
     httpStatus: 409,
     message_sv:

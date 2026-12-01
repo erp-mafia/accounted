@@ -4557,6 +4557,9 @@ function refineVatFilingPeriod(
 
 export const VatFilingPeriodSchema = z.object(vatFilingPeriodShape).superRefine(refineVatFilingPeriod)
 
+/** The cadence whose earlier periods the "mark earlier periods as filed" dialog lists. */
+export const EarlierVatPeriodsQuerySchema = z.object({ period_type: vatFilingPeriodShape.period_type })
+
 /** The period of a reviewed momsredovisning on the dashboard voucher door (CreateDashboardJournalEntrySchema). */
 export const VatSettlementPeriodSchema = z
   .object({

@@ -29,7 +29,10 @@ import { helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
 import { createLogger } from '@/lib/logger'
 import { adjustDeadlineToNextBankingDay } from '@/lib/tax/swedish-holidays'
 import { formatDateISO } from '@/lib/calendar/utils'
-import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
+import { todayIsoStockholm, isPastDue, hasEnded } from '@/lib/dates/iso'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 import {
   VAT_FILING_DEADLINE_TYPES,
   parseVatFilingReference,
@@ -39,9 +42,12 @@ import {
   vatFilingPeriodFromTaxPeriod,
   vatFilingPeriodRange,
   vatFilingTaxPeriod,
+  vatPeriodsOfBooks,
+  vatSubmissionStateKey,
   withVatFilingReference,
   type VatFilingPeriodType,
   type VatFilingRecord,
+  type VatPeriodKey,
 } from './filing-record'
 
 const log = createLogger('vat/filing-record-store')
@@ -164,6 +170,8 @@ interface FilingSettingsRow {
 
 interface FilingSettings {
   row: FilingSettingsRow | null
+  /** The recorded räkenskapsår: the span of the books. */
+  years: FiscalPeriodRowForDeadlines[]
   /** Month (1-12) the räkenskapsår ending in a year ends: places yearly periods. */
   fiscalYearEndMonth: (year: number) => number
   /** First day of the räkenskapsår ending in that month of that year, when one does. */
@@ -186,12 +194,14 @@ async function loadFilingSettings(
     .select('name, period_start, period_end')
     .eq('company_id', companyId)
   if (yearsError) throw yearsError
+  const recorded = (years ?? []) as FiscalPeriodRowForDeadlines[]
   const calendar = {
     ...row,
-    fiscal_years: ((years ?? []) as FiscalPeriodRowForDeadlines[]).map(fiscalYearForDeadlines),
+    fiscal_years: recorded.map(fiscalYearForDeadlines),
   }
   return {
     row,
+    years: recorded,
     fiscalYearEndMonth: (year) => fiscalYearEndMonthIn(year, calendar),
     fiscalYearStart: (year, endMonth) =>
       fiscalYearsEndingIn([year], calendar).find((fy) => fy.endMonth === endMonth)?.start ?? null,
@@ -557,13 +567,33 @@ async function insertCompletedPeriodRow(
   companyId: string,
   input: VatFilingPeriodInput,
   settings: FilingSettings,
-  fields: {
-    status: 'submitted' | 'confirmed'
-    completedAt: string
-    notes: string | null
-    userId: string | null
-  },
+  fields: CompletedPeriodRowFields,
 ): Promise<DeadlineRow> {
+  const row = await completedPeriodRow(supabase, companyId, input, settings, fields)
+  const { data, error } = await supabase
+    .from('deadlines')
+    .insert(row)
+    .select('id, tax_deadline_type, tax_period, is_completed, completed_at, status, notes, due_date')
+    .single()
+  if (error) throw error
+  return data as DeadlineRow
+}
+
+interface CompletedPeriodRowFields {
+  status: 'submitted' | 'confirmed'
+  completedAt: string
+  notes: string | null
+  userId: string | null
+}
+
+/** The period's moms deadline row, already completed, as insertCompletedPeriodRow writes it. */
+async function completedPeriodRow(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: VatFilingPeriodInput,
+  settings: FilingSettings,
+  fields: CompletedPeriodRowFields,
+): Promise<Record<string, unknown>> {
   const placed = await generatedDueDate(supabase, companyId, input, settings)
   // Only a yearly period can land here: its due date needs the company's
   // legal form and filing profile, and a company without a settings row has
@@ -571,32 +601,26 @@ async function insertCompletedPeriodRow(
   if (!placed) throw new Error('vat filing: no deadline instance for the VAT period')
   const { instance, dueDate } = placed
   const deadlineType = vatFilingDeadlineType(input.periodType)
-  const { data, error } = await supabase
-    .from('deadlines')
-    .insert({
-      company_id: companyId,
-      user_id: fields.userId,
-      title: `Momsdeklaration ${instance.periodLabel}`,
-      due_date: dueDate,
-      deadline_type: 'tax',
-      priority: 'important',
-      is_completed: true,
-      completed_at: fields.completedAt,
-      source: 'system',
-      status: fields.status,
-      status_changed_at: new Date().toISOString(),
-      notes: fields.notes,
-      tax_deadline_type: deadlineType,
-      tax_period: instance.period,
-      linked_report_type: 'vat',
-      linked_report_period: createLinkedReportPeriod(instance, deadlineType),
-      reminder_offsets: [14, 7, 1, 0],
-      is_auto_generated: true,
-    })
-    .select('id, tax_deadline_type, tax_period, is_completed, completed_at, status, notes, due_date')
-    .single()
-  if (error) throw error
-  return data as DeadlineRow
+  return {
+    company_id: companyId,
+    user_id: fields.userId,
+    title: `Momsdeklaration ${instance.periodLabel}`,
+    due_date: dueDate,
+    deadline_type: 'tax',
+    priority: 'important',
+    is_completed: true,
+    completed_at: fields.completedAt,
+    source: 'system',
+    status: fields.status,
+    status_changed_at: new Date().toISOString(),
+    notes: fields.notes,
+    tax_deadline_type: deadlineType,
+    tax_period: instance.period,
+    linked_report_type: 'vat',
+    linked_report_period: createLinkedReportPeriod(instance, deadlineType),
+    reminder_offsets: [14, 7, 1, 0],
+    is_auto_generated: true,
+  }
 }
 
 /**
@@ -750,4 +774,265 @@ export async function unmarkVatPeriodFiled(
       : { ok: false, code: 'VAT_FILING_NOT_FOUND' }
   }
   return { ok: true, deadline_id: existing.id }
+}
+
+/**
+ * Where an earlier period stands for "mark earlier periods as filed".
+ * `unfiled`: nothing on record, so marking gives it a filing record.
+ * `filed`: on record as filed (through the connection or by hand), left as is.
+ * `connection`: a declaration for it was started through the Skatteverket
+ * connection (a saved draft, one locked for signing, or a signed one the
+ * kvittens has not recorded yet); that flow finishes it, so the bulk mark
+ * leaves it alone.
+ */
+export type EarlierVatPeriodState = 'unfiled' | 'filed' | 'connection'
+
+export interface EarlierVatPeriod extends VatFilingPeriodPlacement {
+  state: EarlierVatPeriodState
+}
+
+export type MarkEarlierVatPeriodsFiledResult =
+  | {
+      ok: true
+      /** The filing records written, oldest period first. */
+      marked: VatFilingRecord[]
+    }
+  | {
+      ok: false
+      code:
+        | 'VAT_FILING_PERIOD_NOT_ENDED'
+        | 'VAT_FILING_DATE_BEFORE_PERIOD_END'
+        | 'VAT_FILING_DATE_IN_FUTURE'
+        | 'VAT_FILING_NOTHING_TO_MARK'
+        | 'CONFLICT'
+    }
+
+interface PlannedEarlierPeriod extends EarlierVatPeriod {
+  /** The pending deadline row an unfiled period completes; null when none exists and one is created. */
+  pendingRowId: string | null
+}
+
+/**
+ * The ended periods of the books, oldest first, up to and including
+ * `through`, each with where it stands. Two reads whatever the count: the
+ * company's moms deadline rows (the filing record and the pending rows a
+ * mark completes, as findPeriodRow reads them: any cadence, a completed row
+ * first, else the oldest pending one) and the connection's submission states.
+ */
+async function planEarlierVatPeriods(
+  supabase: SupabaseClient,
+  companyId: string,
+  settings: FilingSettings,
+  periodType: VatFilingPeriodType,
+  through: VatPeriodKey,
+  today: string,
+): Promise<PlannedEarlierPeriod[]> {
+  const placed = vatPeriodsOfBooks(periodType, settings.years, through)
+    .map((key) => placement({ periodType, year: key.year, period: key.period }, settings))
+    .filter((period) => hasEnded(period.period_end, today))
+  if (placed.length === 0) return []
+
+  const [rows, submissions] = await Promise.all([
+    fetchAllRows<{ id: string; tax_period: string | null; is_completed: boolean | null }>(({ from, to }) =>
+      supabase
+        .from('deadlines')
+        .select('id, tax_period, is_completed')
+        .eq('company_id', companyId)
+        .in('tax_deadline_type', [...VAT_FILING_DEADLINE_TYPES])
+        .is('dismissed_at', null)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows<{ id: string; key: string }>(({ from, to }) =>
+      supabase
+        .from('extension_data')
+        .select('id, key')
+        .eq('company_id', companyId)
+        .eq('extension_id', 'skatteverket')
+        .like('key', 'submission_%')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+  ])
+
+  const filed = new Set<string>()
+  const pending = new Map<string, string>()
+  for (const row of rows) {
+    if (!row.tax_period) continue
+    if (row.is_completed) filed.add(row.tax_period)
+    else if (!pending.has(row.tax_period)) pending.set(row.tax_period, row.id)
+  }
+  const started = new Set(submissions.map((row) => row.key))
+  return placed.map((period): PlannedEarlierPeriod => ({
+    ...period,
+    state: filed.has(period.tax_period)
+      ? 'filed'
+      : started.has(vatSubmissionStateKey(period.period_end))
+        ? 'connection'
+        : 'unfiled',
+    pendingRowId: pending.get(period.tax_period) ?? null,
+  }))
+}
+
+/**
+ * Every ended period of the books in one cadence, oldest first, with where
+ * each stands: what the Moms page's "mark earlier periods as filed" dialog
+ * counts from, for whichever period the person picks as the last one.
+ */
+export async function listEarlierVatPeriods(
+  supabase: SupabaseClient,
+  companyId: string,
+  periodType: VatFilingPeriodType,
+  opts: { today?: string } = {},
+): Promise<EarlierVatPeriod[]> {
+  const today = opts.today ?? todayIsoStockholm()
+  const settings = await loadFilingSettings(supabase, companyId)
+  const year = Number(today.slice(0, 4))
+  const month = Number(today.slice(5, 7))
+  // Bounded by the period running today (for yearly, any räkenskapsår ending
+  // by next year): it has not ended, so the plan leaves it out.
+  const through: VatPeriodKey =
+    periodType === 'monthly'
+      ? { year, period: month }
+      : periodType === 'quarterly'
+        ? { year, period: Math.ceil(month / 3) }
+        : { year: year + 1, period: 1 }
+  const planned = await planEarlierVatPeriods(supabase, companyId, settings, periodType, through, today)
+  return planned.map((period) => ({
+    period_type: period.period_type,
+    year: period.year,
+    period: period.period,
+    tax_period: period.tax_period,
+    period_start: period.period_start,
+    period_end: period.period_end,
+    state: period.state,
+  }))
+}
+
+/**
+ * Record every not-yet-filed period of the books, up to and including the
+ * one named, as filed outside the Skatteverket connection: for a company
+ * that declared them in its previous program or on skatteverket.se. A person
+ * asks for it; nothing marks periods on its own (an import does not show
+ * that the moms was declared). Each period gets the record a manual mark
+ * gives it (markVatPeriodFiled: status 'submitted', filed today, no
+ * reference), so every reader of the filing record, the changes to a filed
+ * period included, reads it the same. A period on record as filed, or with a
+ * declaration started through the connection, is left as is. The named
+ * period must have ended, by the manual mark's own date rule.
+ *
+ * One update per slice of pending rows and one insert for the periods that
+ * have no row, never a round trip per period. A row another writer changed
+ * between the read and the write (the kvittens cron, a regeneration, a mark
+ * in another tab) is planned again once; still moving after that is a
+ * CONFLICT, and what was written stands (marking is idempotent, so the same
+ * request finishes it).
+ */
+export async function markEarlierVatPeriodsFiled(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: VatFilingPeriodInput & { userId?: string | null },
+  opts: { today?: string } = {},
+): Promise<MarkEarlierVatPeriodsFiledResult> {
+  const today = opts.today ?? todayIsoStockholm()
+  const marked: VatFilingRecord[] = []
+  for (let pass = 0; pass < 2; pass++) {
+    const result = await markEarlierVatPeriodsFiledOnce(supabase, companyId, input, today)
+    if (!result.ok) return result
+    marked.push(...result.marked)
+    if (!result.raced) {
+      if (marked.length === 0) return { ok: false, code: 'VAT_FILING_NOTHING_TO_MARK' }
+      marked.sort((a, b) => (a.period_end < b.period_end ? -1 : a.period_end > b.period_end ? 1 : 0))
+      return { ok: true, marked }
+    }
+  }
+  return { ok: false, code: 'CONFLICT' }
+}
+
+async function markEarlierVatPeriodsFiledOnce(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: VatFilingPeriodInput & { userId?: string | null },
+  today: string,
+): Promise<
+  | Extract<MarkEarlierVatPeriodsFiledResult, { ok: false }>
+  | { ok: true; marked: VatFilingRecord[]; raced: boolean }
+> {
+  const settings = await loadFilingSettings(supabase, companyId)
+  const problem = vatFilingDateProblem({ ...input, filedOn: today }, today, settings.fiscalYearEndMonth(input.year))
+  if (problem) return { ok: false, code: problem }
+  const planned = await planEarlierVatPeriods(
+    supabase,
+    companyId,
+    settings,
+    input.periodType,
+    { year: input.year, period: input.period },
+    today,
+  )
+  const toMark = planned.filter((period) => period.state === 'unfiled')
+  if (toMark.length === 0) return { ok: true, marked: [], raced: false }
+
+  const completedAt = filedOnToCompletedAt(today)
+  const written: DeadlineRow[] = []
+  let raced = false
+
+  // A pending row is completed in place, the way a manual mark completes it
+  // (its notes stay: a mark without a reference keeps them). The filter on
+  // is_completed is the guard: a row completed under us is never relabelled.
+  const pendingIds = toMark.flatMap((period) => (period.pendingRowId ? [period.pendingRowId] : []))
+  for (const slice of chunk(pendingIds, ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('deadlines')
+      .update({
+        is_completed: true,
+        completed_at: completedAt,
+        status: 'submitted',
+        status_changed_at: new Date().toISOString(),
+      })
+      .in('id', slice)
+      .eq('company_id', companyId)
+      .eq('is_completed', false)
+      .select('id, tax_deadline_type, tax_period, is_completed, completed_at, status, notes, due_date')
+    if (error) {
+      if (!isPeriodRecordConflict(error)) throw error
+      raced = true
+      continue
+    }
+    const updated = (data ?? []) as DeadlineRow[]
+    if (updated.length !== slice.length) raced = true
+    written.push(...updated)
+  }
+
+  // A period without a row gets one, built the way a manual mark builds it.
+  const missing = toMark.filter((period) => period.pendingRowId === null)
+  if (missing.length > 0) {
+    const values = await Promise.all(
+      missing.map((period) =>
+        completedPeriodRow(
+          supabase,
+          companyId,
+          { periodType: period.period_type, year: period.year, period: period.period },
+          settings,
+          { status: 'submitted', completedAt, notes: null, userId: input.userId ?? null },
+        ),
+      ),
+    )
+    const { data, error } = await supabase
+      .from('deadlines')
+      .insert(values)
+      .select('id, tax_deadline_type, tax_period, is_completed, completed_at, status, notes, due_date')
+    if (error) {
+      if (!isPeriodRecordConflict(error)) throw error
+      raced = true
+    } else {
+      written.push(...((data ?? []) as DeadlineRow[]))
+    }
+  }
+
+  const marked = written.flatMap((row) => {
+    const record = toRecord(row, settings)
+    return record ? [record] : []
+  })
+  return { ok: true, marked, raced }
 }
