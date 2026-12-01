@@ -13678,7 +13678,7 @@
     "type_label": "Type",
     "conflicts_absence": "{count, plural, one {# day was skipped} other {# days were skipped}} — combined with existing worked time it would have exceeded 24 hours.",
     "refused_absence": "{count, plural, one {# day was not registered} other {# days were not registered}}:",
-    "bulk_absence_company_changed": "The active company was switched in another tab, so registering stopped. {registered} of {total, plural, one {# day was} other {# days were}} registered before that. Register the rest in the right company.",
+    "bulk_absence_company_changed": "The active company was switched in another tab, so registering stopped. Registered before that: {registered} of {total, plural, one {# day} other {# days}}. Register the rest in the right company.",
     "inspector_desc": "Overview of worked time and absence on this day.",
     "hours_count": "{hours} hours",
     "delete_worked_aria": "Remove worked time",

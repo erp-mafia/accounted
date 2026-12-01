@@ -80,9 +80,9 @@ describe('registerAbsenceDays', () => {
 
       const run = await registerAbsenceDays(DATES, post)
 
-      expect(run).toEqual({ stopped: true, cause: 'company_changed', at: 2, registered: 2 })
+      expect(run).toEqual({ stopped: true, cause: 'company_changed', at: 2, registered: 2, skipped: [] })
       expect(sent).toEqual(['2026-07-01', '2026-07-02', '2026-07-03'])
-      // The answer named this tab's company, so the guard is asked to check.
+      // The tab guard is asked to check which company is active.
       expect(verify).toHaveBeenCalledTimes(1)
     })
 
@@ -94,18 +94,23 @@ describe('registerAbsenceDays', () => {
         cause: 'company_changed',
         at: 1,
         registered: 1,
+        skipped: [],
       })
       expect(sent).toHaveLength(2)
     })
 
-    it('counts as registered only the days that went in before the stop', async () => {
-      const { post } = answering([overTheCap, registered, await refusedByTheDoor()])
+    it('counts as registered only the days that went in, and keeps the reasons of the days left out before the stop', async () => {
+      const { post } = answering([overTheCap, readByRun, registered, await refusedByTheDoor()])
 
       expect(await registerAbsenceDays(DATES, post)).toEqual({
         stopped: true,
         cause: 'company_changed',
-        at: 2,
+        at: 3,
         registered: 1,
+        skipped: [
+          { date: '2026-07-01', reason: 'hours_cap' },
+          { date: '2026-07-02', reason: 'refused', message: (readByRun.body as { error: string }).error },
+        ],
       })
     })
   })
@@ -143,6 +148,7 @@ describe('registerAbsenceDays', () => {
       cause: 'error',
       at: 1,
       registered: 1,
+      skipped: [],
       answer: failed,
     })
     expect(sent).toHaveLength(2)

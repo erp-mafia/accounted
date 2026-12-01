@@ -831,6 +831,8 @@ function BulkAbsenceDialog({
         })
         return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
       })
+      // The days left out before a stop keep their reasons beside it.
+      setSkipped(run.skipped)
       if (run.stopped) {
         setError(
           run.cause === 'company_changed'
@@ -839,10 +841,7 @@ function BulkAbsenceDialog({
         )
         return
       }
-      if (run.skipped.length > 0) {
-        setSkipped(run.skipped)
-        return
-      }
+      if (run.skipped.length > 0) return
       onSaved([])
     } catch (e) {
       setError(e instanceof Error ? getUserErrorMessage(e) : t('unknown_error'))

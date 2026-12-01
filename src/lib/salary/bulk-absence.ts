@@ -37,11 +37,12 @@ export type BulkAbsenceRun =
   | { stopped: false; skipped: SkippedAbsenceDay[] }
   /**
    * The run stopped at dates[at]: that day and every day after it are not
-   * registered, and `registered` of the days before it are. `answer` is the
-   * refusal it stopped at, when it was not a company switch.
+   * registered, and of the days before it all but `skipped` are
+   * (`registered`). `answer` is the refusal it stopped at, when it was not a
+   * company switch.
    */
-  | { stopped: true; cause: 'company_changed'; at: number; registered: number }
-  | { stopped: true; cause: 'error'; at: number; registered: number; answer: AbsenceDayAnswer }
+  | { stopped: true; cause: 'company_changed'; at: number; registered: number; skipped: SkippedAbsenceDay[] }
+  | { stopped: true; cause: 'error'; at: number; registered: number; skipped: SkippedAbsenceDay[]; answer: AbsenceDayAnswer }
 
 /** The code of a refusal: the route's own are flat ({ error, code }), the door's are the envelope ({ error: { code } }). */
 function refusalCode(body: unknown): unknown {
@@ -77,10 +78,10 @@ export async function registerAbsenceDays(
     const code = refusalCode(answer.body)
     if (code === ACTIVE_COMPANY_CHANGED) {
       noteActiveCompanyChanged(code)
-      return { stopped: true, cause: 'company_changed', at, registered: at - skipped.length }
+      return { stopped: true, cause: 'company_changed', at, registered: at - skipped.length, skipped }
     }
     if (answer.status !== 409) {
-      return { stopped: true, cause: 'error', at, registered: at - skipped.length, answer }
+      return { stopped: true, cause: 'error', at, registered: at - skipped.length, skipped, answer }
     }
     skipped.push(
       code === 'ABSENCE_HOURS_CONFLICT'
