@@ -14478,6 +14478,7 @@
     "underlag_done_title": "Underlagen är kopplade",
     "underlag_done_body": "{linked} kopplade, {failed} misslyckades.",
     "underlag_done_elsewhere": "{count, plural, one {1 fil är redan underlag på ett annat verifikat och kopplades inte.} other {# filer är redan underlag på andra verifikat och kopplades inte.}}",
+    "underlag_done_company_changed": "{count, plural, one {# fil kopplades inte} other {# filer kopplades inte}}: det aktiva företaget byttes i en annan flik, så importen stoppades. Kör importen igen i rätt företag. Det som redan är kopplat kopplas inte en gång till.",
     "underlag_all_ok_title": "Alla underlag kopplade",
     "underlag_all_ok_body": "Varje vald fil ligger nu som underlag på sitt verifikat.",
     "underlag_new_import": "Importera fler underlag",

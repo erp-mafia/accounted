@@ -14478,6 +14478,7 @@
     "underlag_done_title": "Receipts attached",
     "underlag_done_body": "{linked} attached, {failed} failed.",
     "underlag_done_elsewhere": "{count, plural, one {1 file is already underlag on another verifikat and was not attached.} other {# files are already underlag on other verifikat and were not attached.}}",
+    "underlag_done_company_changed": "{count, plural, one {# file was not attached} other {# files were not attached}}: the active company was switched in another tab, so the import stopped. Run the import again in the right company. What is already attached is not attached again.",
     "underlag_all_ok_title": "All receipts attached",
     "underlag_all_ok_body": "Every selected file is now attached to its verifikat.",
     "underlag_new_import": "Import more receipts",
