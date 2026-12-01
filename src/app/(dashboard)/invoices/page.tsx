@@ -983,12 +983,10 @@ export default function InvoicesPage() {
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       })
       const json = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        // A batch a company switch in another tab stopped part-way: the tab
-        // guard checks which company is active and raises its dialog.
-        noteActiveCompanyChanged(json?.error?.code)
-        throw new Error(getErrorMessage(json, { statusCode: res.status }))
-      }
+      if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch a company switch in another tab stopped part-way: the tab
+      // guard checks which company is active and raises its dialog.
+      noteActiveCompanyChanged(json.data?.stopped)
 
       const summary = json.data?.summary as { booked: number; failed: number } | undefined
       const results = (json.data?.results ?? []) as Array<{ id: string; status: string; error?: string }>

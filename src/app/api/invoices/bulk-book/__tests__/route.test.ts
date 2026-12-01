@@ -42,7 +42,7 @@ vi.mock('@/lib/invoices/book-invoice-deferred', () => ({
 import { POST } from '../route'
 import { bulkBookInvoices } from '@/lib/invoices/book-service'
 import { getActiveCompanyId } from '@/lib/company/context'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
@@ -384,25 +384,53 @@ describe('POST /api/invoices/bulk-book', () => {
           switchedTo('company-2')
           return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
         })
-        .mockResolvedValue({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
+        .mockResolvedValueOnce({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
     }
 
-    it('stops at the first invoice that failed for it, leaves the rest untouched and answers ACTIVE_COMPANY_CHANGED', async () => {
+    it('stops at the first invoice that failed for it: that one keeps its failure, the rest are not touched', async () => {
       threeDraftsSwitchingAtTheSecond()
 
       const { status, body } = await parseJsonResponse<{
-        error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+        data: {
+          results: Array<{ id: string; status: string; error_code?: string; error?: string }>
+          summary: { total: number; booked: number; failed: number }
+          stopped?: string
+        }
       }>(await bulkRequest([UUID_1, UUID_2, UUID_3]))
 
-      expect(status).toBe(409)
-      expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+      expect(status).toBe(200)
       // The third draft was never issued: it gets no F-number.
       expect(mockIssueAndBook).toHaveBeenCalledTimes(2)
-      expect(body.error.details).toMatchObject({ booked: 1, failed: 0, not_booked: 2 })
-      expect(body.error.message).toContain('1 faktura bokfördes innan dess och 2 fakturor rördes inte')
-      expect(body.error.message_en).toContain('Booked before that: 1. Not touched: 2.')
-      // What the invoices page shows.
-      expect(getErrorMessage(body, { statusCode: status })).toBe(body.error.message)
+      expect(body.data.stopped).toBe('ACTIVE_COMPANY_CHANGED')
+      expect(body.data.results).toEqual([
+        { id: UUID_1, status: 'booked', journal_entry_id: 'je-1' },
+        expect.objectContaining({ id: UUID_2, status: 'failed', error_code: 'INVOICE_MARK_SENT_RACE' }),
+        {
+          id: UUID_3,
+          status: 'failed',
+          error_code: 'ACTIVE_COMPANY_CHANGED',
+          error: getErrorEntry('ACTIVE_COMPANY_CHANGED')!.message_sv,
+        },
+      ])
+      expect(body.data.summary).toEqual({ total: 3, booked: 1, failed: 2 })
+    })
+
+    it('stops the same way on the deferred Bokför step', async () => {
+      enqueue({ data: accrualSettings, error: null })
+      const sent = (id: string) => ({ ...makeDraft(id), status: 'sent' })
+      enqueue({ data: [sent(UUID_1), sent(UUID_2), sent(UUID_3)], error: null })
+      mockBookDeferred.mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_CONFLICT' }
+      })
+
+      const { body } = await parseJsonResponse<{ data: { results: Array<{ id: string; error_code?: string }>; stopped?: string } }>(
+        await bulkRequest([UUID_1, UUID_2, UUID_3]),
+      )
+
+      expect(mockBookDeferred).toHaveBeenCalledTimes(1)
+      expect(body.data.stopped).toBe('ACTIVE_COMPANY_CHANGED')
+      expect(body.data.results.map((r) => r.error_code)).toEqual(['INVOICE_BOOK_CONFLICT', 'ACTIVE_COMPANY_CHANGED', 'ACTIVE_COMPANY_CHANGED'])
     })
 
     it('goes on past the failure for a caller that did not ask to stop (the v1 and MCP doors)', async () => {

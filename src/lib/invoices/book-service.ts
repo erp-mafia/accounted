@@ -225,6 +225,12 @@ export interface BulkBookSummary {
 export interface BulkBookResult {
   results: BulkBookItemResult[]
   summary: BulkBookSummary
+  /**
+   * Set when the batch stopped at a company switch (stopAtCompanySwitch):
+   * the invoices after the one it stopped at were not touched, and each is
+   * answered failed with that code.
+   */
+  stopped?: 'ACTIVE_COMPANY_CHANGED'
 }
 
 /** One item of a bulk dry run: what the commit would do with it. */
@@ -286,10 +292,11 @@ export async function bulkBookInvoices(
      * company decides where it may write, and a switch in another tab moves
      * it mid-batch. An invoice that fails because the session no longer
      * writes in this company (failedForCompanyContext) stops the batch: every
-     * invoice left would fail the same way. The answer is then
-     * ACTIVE_COMPANY_CHANGED with how far it got; the invoices left are not
-     * touched, so a draft among them gets no F-number. Unset for an API key,
-     * which has no active company to switch.
+     * invoice left would fail the same way. That invoice keeps its own
+     * failure; the ones after it are not touched (a draft among them gets no
+     * F-number) and are answered failed with ACTIVE_COMPANY_CHANGED, and the
+     * result says `stopped`. Unset for an API key, which has no active
+     * company to switch.
      */
     stopAtCompanySwitch?: boolean
   } = {},
@@ -418,27 +425,27 @@ export async function bulkBookInvoices(
         settings: settings as CompanySettings,
         log,
       })
-      if (!result.ok && (await companySwitched(result))) {
-        leftAtSwitch = uniqueIds.length - index
-        break
-      }
       results.push(
         result.ok ? { id, status: 'booked', journal_entry_id: result.journalEntryId } : failItem(id, result.errorCode),
       )
+      if (!result.ok && (await companySwitched(result))) {
+        leftAtSwitch = uniqueIds.length - index - 1
+        break
+      }
       continue
     }
 
     const result = await bookInvoiceDeferred({ supabase, companyId, userId, invoice, entityType, log })
-    if (!result.ok && (await companySwitched(result.kind === 'domain' ? result.error : result))) {
-      leftAtSwitch = uniqueIds.length - index
-      break
-    }
     if (result.ok) {
       results.push({ id, status: 'booked', journal_entry_id: result.journalEntryId })
     } else if (result.kind === 'domain') {
       results.push(failItemFrom(id, { ok: false, code: 'INVOICE_BOOK_FAILED', error: result.error }))
     } else {
       results.push(failItem(id, result.errorCode))
+    }
+    if (!result.ok && (await companySwitched(result.kind === 'domain' ? result.error : result))) {
+      leftAtSwitch = uniqueIds.length - index - 1
+      break
     }
   }
 
@@ -460,29 +467,17 @@ export async function bulkBookInvoices(
   }
 
   if (leftAtSwitch !== null) {
-    const booked = results.filter((r) => r.status === 'booked').length
     log.warn('bulk invoice booking stopped: the session may no longer write in this company', {
-      booked,
-      failed: results.length - booked,
+      booked: results.filter((r) => r.status === 'booked').length,
       left: leftAtSwitch,
     })
-    const invoicesSv = (n: number) => `${n} ${n === 1 ? 'faktura' : 'fakturor'}`
-    return {
-      ok: false,
-      code: 'ACTIVE_COMPANY_CHANGED',
-      details: { booked, failed: results.length - booked, not_booked: leftAtSwitch, results },
-      messageSv:
-        `Det aktiva företaget byttes i en annan flik, så bokföringen stoppades. ${invoicesSv(booked)} bokfördes innan dess ` +
-        `och ${invoicesSv(leftAtSwitch)} rördes inte. Bokför dem i rätt företag.`,
-      messageEn:
-        `The active company was switched in another tab, so booking stopped. Booked before that: ${booked}. ` +
-        `Not touched: ${leftAtSwitch}. Book those in the right company.`,
-    }
+    for (const id of uniqueIds.slice(uniqueIds.length - leftAtSwitch)) results.push(failItem(id, 'ACTIVE_COMPANY_CHANGED'))
   }
 
   return {
     ok: true,
     data: {
+      ...(leftAtSwitch !== null ? { stopped: 'ACTIVE_COMPANY_CHANGED' as const } : {}),
       results,
       summary: {
         total: results.length,

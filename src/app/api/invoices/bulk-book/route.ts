@@ -22,7 +22,7 @@ export const POST = withRouteContext(
     if (!validated.success) return validated.response
 
     // The session writes: a company switch in another tab stops the batch
-    // with ACTIVE_COMPANY_CHANGED instead of failing every invoice left.
+    // instead of failing every invoice left.
     const outcome = await bulkBookInvoices(
       { supabase, companyId, userId: user.id, log },
       validated.data.ids,
