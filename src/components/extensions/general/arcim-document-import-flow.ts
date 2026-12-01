@@ -1,4 +1,5 @@
 import { sleep } from '@/lib/utils'
+import { guardStore } from '@/lib/company/tab-guard'
 import { supportsUnderlagImport, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import {
   documentImportRunStartedAfter,
@@ -704,7 +705,15 @@ export async function requestArcimDocumentImport(
   const payload = await response.json().catch(() => null)
 
   if (!response.ok) {
-    throw new ArcimDocumentImportRequestError(problemFromPayload(payload), response.status)
+    const problem = problemFromPayload(payload)
+    // The session's active company is no longer the one this tab shows: the
+    // dispatcher refused the slice, or the import stopped part-way at a write
+    // the database refused (import-documents.ts). That second answer names
+    // this tab's company in its header, which the tab guard reads, so the
+    // guard is asked directly: it checks the server and raises its dialog,
+    // as it does for the first.
+    if (problem.code === 'ACTIVE_COMPANY_CHANGED') guardStore.verifyActiveCompany?.()
+    throw new ArcimDocumentImportRequestError(problem, response.status)
   }
 
   const result = (payload as { result?: unknown } | null)?.result
