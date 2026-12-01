@@ -1,16 +1,31 @@
-import { scryptSync } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
 import type { RateLimitConfig } from './types';
 import { getRedis, upstashRestCredentials } from '@/lib/auth/rate-limit-http';
 import { checkExecutionBudget, currentExecutionBudget, executionBudgetSignal, waitInExecutionBudget, waitForExecutionTurn } from '@/lib/http/execution-budget';
 
-// Fixed, because every process must derive the same key to share a window.
-const RATE_KEY_SALT = 'accounted:provider-rate-window';
-// scrypt takes tens of milliseconds and a client asks for the key on every
-// request, so a process keeps the keys of the credentials it has used.
-const RATE_KEY_CACHE_LIMIT = 100;
-const rateKeys = new Map<string, string>();
+let rateKeySecretCache: { secret: string | undefined; key: Buffer } | undefined;
+
+/**
+ * What the window keys are keyed with: a subkey of the secret that seals the
+ * stored provider tokens (PERSONNUMMER_ENCRYPTION_KEY, see consent-tokens.ts),
+ * so every process holding that secret names a connection's window alike.
+ * Without the secret no provider token can be stored; a process then keys its
+ * windows with a random key of its own.
+ */
+function rateKeySecret(): Buffer {
+  const secret = process.env.PERSONNUMMER_ENCRYPTION_KEY || undefined;
+  if (!rateKeySecretCache || rateKeySecretCache.secret !== secret) {
+    rateKeySecretCache = {
+      secret,
+      key: secret
+        ? Buffer.from(hkdfSync('sha256', secret, '', 'accounted:provider-rate-window/key', 32))
+        : randomBytes(32),
+    };
+  }
+  return rateKeySecretCache.key;
+}
 
 /**
  * The window key for one provider connection, derived from the credential that
@@ -18,20 +33,13 @@ const rateKeys = new Map<string, string>();
  * Lundén's per-company user key, since BL's token is shared by every company).
  * The clients get no connection row id, and the credential is what the
  * provider meters. A rotated token starts a fresh window; the raw credential
- * never reaches Redis. The key is a Redis key name, so it comes from scrypt,
- * not a plain digest: reading Redis gives no cheap test of a guessed
- * credential, whatever a provider issues as one.
+ * never reaches Redis. The key is a Redis key name, so it is keyed: HKDF-SHA256
+ * under rateKeySecret (its extract step is an HMAC with that key), so reading
+ * Redis gives no test of a guessed credential without the secret. It costs
+ * microseconds, as a key a client asks for on every request must.
  */
 export function connectionRateKey(credential: string): string {
-  const cached = rateKeys.get(credential);
-  if (cached !== undefined) return cached;
-  const key = scryptSync(credential, RATE_KEY_SALT, 16).toString('hex');
-  if (rateKeys.size >= RATE_KEY_CACHE_LIMIT) {
-    const oldest = rateKeys.keys().next();
-    if (!oldest.done) rateKeys.delete(oldest.value);
-  }
-  rateKeys.set(credential, key);
-  return key;
+  return Buffer.from(hkdfSync('sha256', credential, rateKeySecret(), 'accounted:provider-rate-window', 16)).toString('hex');
 }
 
 interface LocalBucket {
