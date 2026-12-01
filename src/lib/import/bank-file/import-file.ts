@@ -183,6 +183,14 @@ export interface ImportBankFileInput {
   account?: BankFileAccountIdentity | null
   /** A viewer's rows land raw: no matching, no categorizing, no sweep. */
   rawInsertOnly?: boolean
+  /**
+   * The session's own client writes (the dashboard door): a switch of the
+   * active company in another tab stops the import where the database first
+   * refuses a row, and it answers ACTIVE_COMPANY_CHANGED with how far it got
+   * (IngestOptions.stopAtCompanySwitch). Unset for an API key, which has no
+   * active company to switch.
+   */
+  stopAtCompanySwitch?: boolean
   /** Rows of this file the parser could not read, for a door whose caller saw no preview. */
   unreadRows?: BankFileParseIssue[]
   /** How the file came in, for its arrival. */
@@ -261,6 +269,7 @@ export async function importBankFile(
     if (settlementAccount) ingestOptions.settlementAccount = settlementAccount
     if (input.rawInsertOnly) ingestOptions.rawInsertOnly = true
     if (sieOverlap) ingestOptions.skipAutoCategorization = true
+    if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
     const ingest = await ingestTransactions(
       supabase, companyId, userId, transactions.map((tx, index) => toRawTransaction(tx, format, index)), ingestOptions,
     )
@@ -272,6 +281,48 @@ export async function importBankFile(
         details: ingest.first_error.details,
         hint: ingest.first_error.hint,
       })
+    }
+
+    // transaction.synced for the rows that entered. Best effort: the rows are in.
+    const announceEntered = async () => {
+      if (ingest.imported === 0 || ingest.transaction_ids.length === 0) return
+      try {
+        await announceSyncedTransactions(supabase, {
+          companyId, userId, transactionIds: ingest.transaction_ids, log, context: { importId },
+        })
+      } catch (err) {
+        log.warn('transaction.synced event emission failed', err as Error)
+      }
+    }
+
+    // Stopped where the session could no longer write in this company: its
+    // active company was switched in another tab. The record, the sweep and
+    // the arrival are writes it cannot make there either, so the record stays
+    // `processing`, which lets the same file through again (the parse step
+    // refuses only a completed one): imported in the right company, it skips
+    // the rows that went in and takes the rest. Those rows are announced now,
+    // as that run will skip them.
+    if (ingest.rows_left_at_company_switch !== undefined) {
+      const left = ingest.rows_left_at_company_switch
+      const total = transactions.length
+      log.warn('bank file import stopped: the session may no longer write in this company', {
+        importId,
+        imported: ingest.imported,
+        duplicates: ingest.duplicates,
+        rowsLeft: left,
+      })
+      await announceEntered()
+      return {
+        ok: false,
+        code: 'ACTIVE_COMPANY_CHANGED',
+        details: { import_id: importId, imported: ingest.imported, rows_left: left, rows: total },
+        messageSv:
+          `Det aktiva företaget byttes i en annan flik, så importen stoppades. ${left} av ${total} rader importerades inte. ` +
+          'Importera samma fil igen i rätt företag: raderna som redan finns hoppas över.',
+        messageEn:
+          `The active company was switched in another tab, so the import stopped. ${left} of ${total} rows were not imported. ` +
+          'Import the same file again in the right company: the rows already there are skipped.',
+      }
     }
 
     const everyRowFailed = ingest.errors > 0 && ingest.imported === 0
@@ -307,15 +358,7 @@ export async function importBankFile(
       await sweepOverlap(ctx, importId, dateFrom, dateTo)
     }
 
-    if (ingest.imported > 0 && ingest.transaction_ids.length > 0) {
-      try {
-        await announceSyncedTransactions(supabase, {
-          companyId, userId, transactionIds: ingest.transaction_ids, log, context: { importId },
-        })
-      } catch (err) {
-        log.warn('transaction.synced event emission failed', err as Error)
-      }
-    }
+    await announceEntered()
 
     if (!everyRowFailed) {
       await recordBankFileArrival(supabase, {
