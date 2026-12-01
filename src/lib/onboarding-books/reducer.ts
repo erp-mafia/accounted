@@ -180,6 +180,12 @@ export interface BooksEntry {
   resumeImportId: string | null
   /** Posted entries already exist: the books are here, whatever the browser remembers. */
   hasBooks: boolean
+  /**
+   * Where this person's move waits, as the server keeps it
+   * (lib/onboarding-books/move-stop): the act opened with nothing else to
+   * go on reopens there.
+   */
+  pendingMove?: { step: 'provider' | 'sie'; provider: string | null } | null
 }
 
 export function initialState(entry: BooksEntry): BooksState {
@@ -212,7 +218,11 @@ export function initialState(entry: BooksEntry): BooksState {
     return { ...base, step: 'provider', path: 'migration' }
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
+  // Kom igång's Fortsätt for a move that waits on a SIE file from any program.
+  if (entry.station === 'sie') return { ...base, step: 'sie', path: 'migration' }
   if (entry.hasBooks) return { ...base, step: 'insight', path: 'migration', imported: true }
+  // A move that waits on its login or its file reopens there, as a reload does.
+  if (entry.pendingMove) return { ...base, step: entry.pendingMove.step, path: 'migration', provider: entry.pendingMove.provider }
   return base
 }
 

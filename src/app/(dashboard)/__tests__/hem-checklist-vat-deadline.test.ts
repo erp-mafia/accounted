@@ -4,7 +4,7 @@
  * in Stockholm, in summer (UTC+2) and in winter (UTC+1).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 const { auth } = vi.hoisted(() => ({ auth: { supabase: null as unknown } }))
 
@@ -75,5 +75,44 @@ describe('HemChecklistSection: receipts and skipped steps', () => {
     expect(sources).toContain('file_upload')
     expect(sources).not.toContain('api')
     expect(mock.findCall('user_preferences', 'eq')).toEqual(['user_id', 'user-1'])
+  })
+})
+
+describe('HemChecklistSection: a move of the books that stopped part way', () => {
+  /** Every read answers empty, but this user's ui_state. */
+  function supabaseWith(uiState: unknown) {
+    return createTableMockSupabase({ user_preferences: { data: { ui_state: uiState } } }).supabase
+  }
+
+  it('hands Kom igång where this person\'s move stopped, opening the act there', async () => {
+    auth.supabase = supabaseWith({ books_move: { 'company-1': { step: 'sie', provider: 'visma' } } })
+
+    const element = (await HemChecklistSection({
+      companyId: 'company-1',
+      userId: 'user-1',
+      now: new Date('2026-12-01T08:00:00Z'),
+      initialSetup: {} as never,
+      hasMcpKey: false,
+      vatRegistered: false,
+      momsPeriod: null,
+    })) as { props: { unfinishedMove: unknown } }
+
+    expect(element.props.unfinishedMove).toEqual({ step: 'sie', provider: 'visma', href: '/onboarding/books?provider=visma' })
+  })
+
+  it('names nothing when no move stopped', async () => {
+    auth.supabase = supabaseWith({})
+
+    const element = (await HemChecklistSection({
+      companyId: 'company-1',
+      userId: 'user-1',
+      now: new Date('2026-12-01T08:00:00Z'),
+      initialSetup: {} as never,
+      hasMcpKey: false,
+      vatRegistered: false,
+      momsPeriod: null,
+    })) as { props: { unfinishedMove: unknown } }
+
+    expect(element.props.unfinishedMove).toBeNull()
   })
 })

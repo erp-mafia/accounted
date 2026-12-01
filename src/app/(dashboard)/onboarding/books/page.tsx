@@ -5,8 +5,10 @@ import { isSkatteverketOmbudEnabled } from '@/lib/skatteverket/ombud-access'
 import { isOnboardingSourcesEnabled, sourcesFlowAvailable } from '@/lib/onboarding/sources-rollout'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { resolveBooksResume, type LatestImportJob } from '@/lib/onboarding-books/resume'
+import { storedBooksMoveStop } from '@/lib/onboarding-books/move-stop'
 import { digitalMailboxAvailability } from '@/lib/digital-mailboxes/providers'
 import BooksJourney from '@/components/onboarding/books/BooksJourney'
+import type { UserUiState } from '@/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,7 +26,9 @@ export const dynamic = 'force-dynamic'
  * The act's position is browser memory; the import's is the database. On
  * every load the page reads the company's latest import job and whether
  * posted entries exist, so a reload mid-import follows the job and a reload
- * after one opens on the genomlysning (lib/onboarding-books/resume).
+ * after one opens on the genomlysning (lib/onboarding-books/resume). Where
+ * this person's move waits is read too (lib/onboarding-books/move-stop): the
+ * act keeps it current and reopens there.
  */
 export default async function BooksPage({
   searchParams,
@@ -42,7 +46,7 @@ export default async function BooksPage({
   }
 
   const companyId = await getActiveCompanyId(supabase, user.id)
-  const [{ data: latestJob, error: jobError }, { count: postedEntries, error: entriesError }] = await Promise.all([
+  const [{ data: latestJob, error: jobError }, { count: postedEntries, error: entriesError }, { data: preferences }] = await Promise.all([
     supabase
       .from('sie_imports')
       .select('id, job_state, job_kind')
@@ -56,6 +60,8 @@ export default async function BooksPage({
       .select('*', { count: 'exact', head: true })
       .eq('company_id', companyId)
       .in('status', ['posted', 'reversed']),
+    // A failed read is no stop: the act then opens as it did before the stop was kept.
+    supabase.from('user_preferences').select('ui_state').eq('user_id', user.id).maybeSingle(),
   ])
   // An unavailable read is not an empty company. Let the route boundary retry.
   if (jobError || entriesError) throw new Error('Unable to load onboarding progress')
@@ -66,6 +72,8 @@ export default async function BooksPage({
     <BooksJourney
       key={`${user.id}:${companyId}`}
       draftScope={`books:${user.id}:${companyId}`}
+      companyId={companyId}
+      moveStop={companyId ? storedBooksMoveStop(preferences?.ui_state as UserUiState | null | undefined, companyId) : null}
       resumeImportId={resume.kind === 'active' ? resume.importId : null}
       hasBooks={resume.kind === 'books'}
       initialStation={first('station') ?? null}

@@ -230,3 +230,17 @@ describe('Tillbaka never acts as a skip', () => {
     expect(booksReducer(skipped, { type: 'RESTORE', state: atBank })).toMatchObject({ step: 'bank', bankSkipped: false })
   })
 })
+
+describe('a move that waits (pendingMove, Kom igång\'s Fortsätt)', () => {
+  it('the act opened with no landing reopens a waiting move where it stopped, not at the source list', () => {
+    expect(initialState(entry({ pendingMove: { step: 'provider', provider: 'fortnox' } }))).toMatchObject({ step: 'provider', path: 'migration', provider: 'fortnox' })
+    expect(initialState(entry({ pendingMove: { step: 'sie', provider: null } }))).toMatchObject({ step: 'sie', path: 'migration' })
+    expect(initialState(entry({ hasBooks: true, pendingMove: { step: 'sie', provider: null } })).step).toBe('insight')
+    expect(initialState(entry({ provider: 'visma', pendingMove: { step: 'provider', provider: 'fortnox' } }))).toMatchObject({ step: 'sie', provider: 'visma' })
+  })
+
+  it('Fortsätt for a SIE file from any program opens the SIE step', () => {
+    expect(initialState(entry({ station: 'sie' }))).toMatchObject({ step: 'sie', path: 'migration', provider: null })
+    expect(initialState(entry({ station: 'sie', resumeImportId: 'job-1' })).step).toBe('resume')
+  })
+})

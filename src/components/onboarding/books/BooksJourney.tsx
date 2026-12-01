@@ -9,6 +9,8 @@ import { useOnboardingNavigation } from '@/lib/hooks/use-onboarding-navigation'
 import { useOnboardingStepEvent } from '@/lib/hooks/use-onboarding-step-event'
 import { reconcileBooksDraft } from '@/lib/onboarding-books/resume'
 import { booksSkip, skipShown } from '@/lib/onboarding-books/skip'
+import { booksMoveStopOf, type BooksMoveStop } from '@/lib/onboarding-books/move-stop'
+import { persistUiState } from '@/lib/ui-state/client'
 import { useBranding } from '@/lib/branding/brand-context'
 import { useCompany } from '@/contexts/CompanyContext'
 import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
@@ -37,6 +39,10 @@ const SOURCES_STATION_FRACS = [0.07, 0.242, 0.414, 0.586, 0.758, 0.93]
 
 interface BooksJourneyProps {
   draftScope: string
+  /** The company the act is for: the move's stop is kept under it. */
+  companyId: string | null
+  /** Where this person's move waits, as stored (lib/onboarding-books/move-stop). */
+  moveStop?: BooksMoveStop | null
   initialStation: string | null
   initialProvider: string | null
   /** The provider OAuth round trip landed here (the gate rewrote /import). */
@@ -99,8 +105,9 @@ export default function BooksJourney(props: BooksJourneyProps) {
       skvConnected: props.skvConnected,
       resumeImportId: props.resumeImportId,
       hasBooks: props.hasBooks,
+      pendingMove: props.moveStop ?? null,
     }),
-    [props.initialStation, props.initialProvider, props.landedFromProvider, props.selectAccounts, props.skvConnected, props.resumeImportId, props.hasBooks],
+    [props.initialStation, props.initialProvider, props.landedFromProvider, props.selectAccounts, props.skvConnected, props.resumeImportId, props.hasBooks, props.moveStop],
   )
   const [state, dispatch] = useReducer(booksReducer, entry, initialState)
   const [findings, setFindings] = useState<BooksFindings | null>(null)
@@ -126,6 +133,20 @@ export default function BooksJourney(props: BooksJourneyProps) {
     reconcileDraft: (draft) => reconcileBooksDraft(draft, entry),
   })
   const clearDraft = navigation.clear
+
+  /* ── where the move waits: kept for Hem and for the next visit ────── */
+  // Written only when it changes from what the server holds, so walking the
+  // act costs a write at the login or the file, and one when the move ends.
+  const savedStop = useRef(JSON.stringify(props.moveStop ?? null))
+  useEffect(() => {
+    if (!navigation.ready || !props.companyId) return
+    const stop = booksMoveStopOf({ step: state.step, path: state.path, provider: state.provider, working: state.working, imported: state.imported })
+    if (stop === undefined) return
+    const key = JSON.stringify(stop)
+    if (key === savedStop.current) return
+    savedStop.current = key
+    persistUiState({ books_move: { [props.companyId]: stop } })
+  }, [navigation.ready, state.step, state.path, state.provider, state.working, state.imported, props.companyId])
 
   /* ── findings: the verdict every station ends on ─────────────────── */
   // Single flight: a step change and the action that caused it both ask, and
