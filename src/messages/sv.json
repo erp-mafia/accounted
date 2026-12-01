@@ -4249,7 +4249,12 @@
     "tax_downloaded": "Betalfil för skatt nedladdad",
     "tax_mark_paid_failed_title": "Kunde inte markera som betald",
     "tax_mark_paid_timeout": "Servern svarade inte i tid. Ladda om sidan och kontrollera om markeringen sparades.",
-    "tax_mark_paid_network": "Ingen kontakt med servern. Kontrollera din internetanslutning och försök igen."
+    "tax_mark_paid_network": "Ingen kontakt med servern. Kontrollera din internetanslutning och försök igen.",
+    "fix_iban_label": "IBAN",
+    "fix_iban_help": "Kontots IBAN. Ett svenskt IBAN är SE följt av 22 siffror. Sparas på kontot, som under Inställningar → Fakturor.",
+    "fix_bic_label": "BIC/SWIFT",
+    "fix_bic_help": "Kontots bank som BIC/SWIFT-kod, 8 eller 11 tecken. Behövs när banken inte kan avgöras från kontots IBAN. Sparas på kontot, som under Inställningar → Fakturor.",
+    "fix_save": "Spara"
   },
   "settings_banking": {
     "connect_failed_title": "Anslutning misslyckades",
