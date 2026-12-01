@@ -50,7 +50,7 @@ import {
   type SkattekontoPaymentSource,
   type SkattekontoSourceDue,
 } from './skattekonto-sources'
-import { paymentOrderWaitsFor, type PaymentOrderStatus } from './status'
+import type { PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import type { PaymentOrderRow } from './types'
 import {
@@ -58,7 +58,9 @@ import {
   OPEN_SKATTEKONTO_ORDER_STATUSES,
   readOpenSkattekontoOrderOnDay,
   skattekontoPaymentDayFor,
+  skattekontoPaymentPaysDeclaration,
 } from './skattekonto-day'
+import type { SkattekontoPaymentSigning } from './skattekonto-underway'
 
 /** The name every skattekonto order carries as its payee (set by create_skattekonto_payment_order). */
 export const SKATTEKONTO_PAYEE_NAME = 'Skatteverket'
@@ -101,6 +103,13 @@ export interface SkattekontoPaymentWarning {
   /** For possible_duplicate: where the order stands, and the day it goes out. */
   status?: PaymentOrderStatus
   requested_execution_date?: string
+  /**
+   * For possible_duplicate: the order is executed or signed, so the bank pays
+   * it (skattekontoPaymentPaysDeclaration); false while it waits for a person
+   * to approve or sign it, also at the bank unsigned or after a BankID nobody
+   * finished.
+   */
+  pays_declaration?: boolean
   /** For not_filed and possible_duplicate on a payment of several declarations: the declaration meant. */
   source?: 'vat_declaration' | 'agi'
   period?: string
@@ -154,35 +163,45 @@ interface SkattekontoPaymentLike {
   amount: number | string
   requested_execution_date: string
   executed_at: string | null
+  /** The order's signing, as the signed rule reads it (skattekonto-underway.ts). */
+  signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
+  /** Executed or signed: the bank pays it (skattekontoPaymentPaysDeclaration). */
+  pays: boolean
 }
 
 /**
- * A bank payment to the skattekonto made since `since` for exactly `amount`:
- * it may already pay the declaration. Executed, or not gone out yet (from the
- * draft to accepted by the bank): the database holds one open order per
- * execution day, not one per company (create_skattekonto_payment_order), so
- * an unsigned order left by a signing that never finished takes a new payment
- * on its own day as an addition, and on another day stands beside it as a
- * second payment. Of several, the one furthest along: executed, then at the
- * bank, then one waiting for a person to approve or sign it.
+ * The bank payments to the skattekonto made since `since` for exactly
+ * `amount`: each may already pay the declaration. Executed, or not gone out
+ * yet (from the draft to accepted by the bank): the database holds one open
+ * order per execution day, not one per company (create_skattekonto_payment_order),
+ * so an unsigned order left by a signing that never finished takes a new
+ * payment on its own day as an addition, and on another day stands beside it
+ * as a second payment. Every one is answered, those the bank pays first (one
+ * signed and not yet out before one executed, which may be an earlier
+ * period's), then those waiting for a person to approve or sign them.
  */
-async function paymentLike(
+async function paymentsLike(
   supabase: SupabaseClient,
   companyId: string,
   amount: number,
   since: string,
-): Promise<SkattekontoPaymentLike | null> {
+): Promise<SkattekontoPaymentLike[]> {
   const { data, error } = await supabase
     .from('payment_orders')
-    .select('id, status, amount, requested_execution_date, executed_at')
+    .select(
+      'id, status, amount, requested_execution_date, executed_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+    )
     .eq('company_id', companyId)
     .eq('purpose', 'skattekonto')
     .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
     .gte('created_at', since)
   if (error) throw error
-  const furthest = (row: SkattekontoPaymentLike) => (row.status === 'executed' ? 0 : paymentOrderWaitsFor(row) ? 2 : 1)
-  const rows = ((data ?? []) as SkattekontoPaymentLike[]).filter((row) => roundOre(Number(row.amount)) === amount)
-  return rows.sort((a, b) => furthest(a) - furthest(b))[0] ?? null
+  const nowMs = Date.now()
+  const rows = ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>)
+    .filter((row) => roundOre(Number(row.amount)) === amount)
+    .map((row) => ({ ...row, pays: skattekontoPaymentPaysDeclaration(row, amount, nowMs) }))
+  const order = (row: SkattekontoPaymentLike) => (!row.pays ? 2 : row.status === 'executed' ? 1 : 0)
+  return rows.sort((a, b) => order(a) - order(b))
 }
 
 /** The possible_duplicate warning for a payment of the same amount. */
@@ -193,6 +212,7 @@ function duplicateOf(paid: SkattekontoPaymentLike): SkattekontoPaymentWarning {
     executed_at: paid.executed_at,
     status: paid.status,
     requested_execution_date: paid.requested_execution_date,
+    pays_declaration: paid.pays,
   }
 }
 
@@ -393,18 +413,18 @@ export async function prepareSkattekontoPaymentOrder(
     for (const part of declarations) if (!part.filed) warnings.push({ code: 'not_filed', ...which(part) })
     const since = earliestPaidFrom(declarations)
     const seen = new Set<string>()
-    const paid = since ? await paymentLike(supabase, companyId, amount, since) : null
-    if (paid) {
+    for (const paid of since ? await paymentsLike(supabase, companyId, amount, since) : []) {
       seen.add(paid.id)
       warnings.push(duplicateOf(paid))
     }
     // A declaration of the payment already paid on its own.
     if (named) {
       for (const part of declarations) {
-        const alone = await paymentLike(supabase, companyId, part.payable ?? part.declared, part.paid_from)
-        if (!alone || seen.has(alone.id)) continue
-        seen.add(alone.id)
-        warnings.push({ ...duplicateOf(alone), ...which(part) })
+        for (const alone of await paymentsLike(supabase, companyId, part.payable ?? part.declared, part.paid_from)) {
+          if (seen.has(alone.id)) continue
+          seen.add(alone.id)
+          warnings.push({ ...duplicateOf(alone), ...which(part) })
+        }
       }
     }
     // Only a declaration that asks for a payment is one to pay together with the others.
@@ -485,8 +505,18 @@ export async function prepareSkattekontoPaymentOrder(
         },
       }
     : {}
+  // A payment of the same amount this one was just added to now holds it
+  // twice, a draft again: its warning says where it stands now.
+  const mergedOrder = result.merged ? result.order : null
+  const answered = mergedOrder
+    ? warnings.map((w) =>
+        w.code === 'possible_duplicate' && w.payment_order_id === mergedOrder.id
+          ? { ...w, status: mergedOrder.status as PaymentOrderStatus, pays_declaration: false }
+          : w,
+      )
+    : warnings
   return {
     ok: true,
-    data: { order: result.order, warnings, replaced_draft_ids: [], ...merged, source, ...(combined ? { combined } : {}), balance },
+    data: { order: result.order, warnings: answered, replaced_draft_ids: [], ...merged, source, ...(combined ? { combined } : {}), balance },
   }
 }

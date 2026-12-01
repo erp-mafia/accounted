@@ -281,7 +281,14 @@ describe('prepareSkattekontoPaymentOrder from an AGI', () => {
           amount: 30568,
           requested_execution_date: '2026-12-11',
           warnings: [
-            { code: 'possible_duplicate', payment_order_id: 'first-try', status: 'approved', requested_execution_date: '2026-12-14', executed_at: null },
+            {
+              code: 'possible_duplicate',
+              payment_order_id: 'first-try',
+              status: 'approved',
+              requested_execution_date: '2026-12-14',
+              executed_at: null,
+              pays_declaration: false,
+            },
           ],
         },
       })
@@ -300,31 +307,64 @@ describe('prepareSkattekontoPaymentOrder from an AGI', () => {
         ok: true,
         preview: {
           merges_into: { payment_order_id: 'first-try', amount: 30568, total: 61136 },
-          warnings: [{ code: 'possible_duplicate', payment_order_id: 'first-try', status: 'approved', requested_execution_date: '2026-12-11' }],
+          warnings: [
+            { code: 'possible_duplicate', payment_order_id: 'first-try', status: 'approved', requested_execution_date: '2026-12-11', pays_declaration: false },
+          ],
         },
       })
     })
 
-    it('warns when one is signed and at the bank for another day, and names the one furthest along', async () => {
-      db.setTable('payment_orders', paymentOrders([], [order('unsigned', 'approved', '2026-12-14'), order('at-bank', 'accepted', '2026-12-10')]))
-      const atBank = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_NOV, today: NOV_TODAY, dryRun: true })
-      expect(atBank).toMatchObject({
-        ok: true,
-        preview: { warnings: [{ code: 'possible_duplicate', payment_order_id: 'at-bank', status: 'accepted', requested_execution_date: '2026-12-10' }] },
+    it('says, once the amount was added to it, that the order is a draft again and pays nothing yet', async () => {
+      db.setTable(
+        'payment_orders',
+        paymentOrders([{ id: 'first-try', status: 'approved', amount: 30568, batch_id: null }], [order('first-try', 'approved', '2026-12-11')]),
+      )
+      db.setTable('rpc:create_skattekonto_payment_order', {
+        data: {
+          ok: true,
+          order: { id: 'first-try', purpose: 'skattekonto', status: 'draft', amount: 61136 },
+          merged: { previous_amount: 30568, added_amount: 30568 },
+        },
       })
 
+      const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_NOV, today: NOV_TODAY })
+
+      expect(result).toMatchObject({
+        ok: true,
+        data: {
+          merged_into: { payment_order_id: 'first-try', status: 'draft', amount: 30568, total: 61136 },
+          warnings: [{ code: 'possible_duplicate', payment_order_id: 'first-try', status: 'draft', pays_declaration: false }],
+        },
+      })
+    })
+
+    it('names every payment of the same amount, those the bank pays first', async () => {
+      // A payment signed for the 10th, one executed (as an earlier month's of
+      // the same sum may be), one left unsigned for the 14th, and one the bank
+      // holds unsigned: that one never executes (status.ts) and is signed again
+      // or cancelled like any unsigned payment.
       db.setTable(
         'payment_orders',
         paymentOrders([], [
           order('unsigned', 'approved', '2026-12-14'),
-          order('at-bank', 'accepted', '2026-12-10'),
-          order('paid', 'executed', '2026-11-30', { executed_at: '2026-11-30T09:00:00Z' }),
+          order('paid', 'executed', '2026-11-11', { executed_at: '2026-11-11T09:00:00Z', created_at: '2026-11-05T09:00:00Z' }),
+          order('signed', 'accepted', '2026-12-10'),
+          order('at-bank-unsigned', 'submitted', '2026-12-09'),
         ]),
       )
-      const paid = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_NOV, today: NOV_TODAY, dryRun: true })
-      expect(paid).toMatchObject({
+
+      const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_NOV, today: NOV_TODAY, dryRun: true })
+
+      expect(result).toMatchObject({
         ok: true,
-        preview: { warnings: [{ code: 'possible_duplicate', payment_order_id: 'paid', status: 'executed', executed_at: '2026-11-30T09:00:00Z' }] },
+        preview: {
+          warnings: [
+            { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-10', pays_declaration: true },
+            { code: 'possible_duplicate', payment_order_id: 'paid', status: 'executed', executed_at: '2026-11-11T09:00:00Z', pays_declaration: true },
+            { code: 'possible_duplicate', payment_order_id: 'unsigned', status: 'approved', pays_declaration: false },
+            { code: 'possible_duplicate', payment_order_id: 'at-bank-unsigned', status: 'submitted', pays_declaration: false },
+          ],
+        },
       })
     })
 

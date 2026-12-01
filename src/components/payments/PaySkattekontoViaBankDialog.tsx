@@ -9,7 +9,6 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { parseAmountInput } from '@/lib/money'
 import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
-import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
@@ -195,7 +194,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const inSync = preview !== null && (typedAmount === null || typedAmount === preview.amount)
   const late = preview?.warnings.find((w) => w.code === 'late')
   const notFiled = preview?.warnings.filter((w) => w.code === 'not_filed') ?? []
-  const duplicate = preview?.warnings.find((w) => w.code === 'possible_duplicate')
+  // Every payment of the same amount, those the bank pays first (the server's order).
+  const duplicates = preview?.warnings.filter((w) => w.code === 'possible_duplicate') ?? []
+  const duplicate = duplicates[0]
   const sameDay = payAllDue ? undefined : preview?.warnings.find((w) => w.code === 'same_due_date_parts')
   const combined = preview?.combined ?? null
   // With every declaration due on a day, the parts list says what is paid.
@@ -207,9 +208,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const duplicateOpen = duplicate?.status !== undefined && duplicate.status !== 'executed'
 
   /**
-   * The payment of the same amount that may already pay the declaration: the
+   * A payment of the same amount that may already pay the declaration: the
    * day the bank paid it, or, not gone out yet, the day it goes out and
-   * whether it still waits for a person (prepared) or is at the bank.
+   * whether it is signed (the bank pays it) or still waits for a person.
    */
   function duplicateText(w: SkattekontoPaymentWarning): string {
     if (!w.status || w.status === 'executed') {
@@ -218,7 +219,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
     }
     const values = {
       date: w.requested_execution_date ? formatDate(w.requested_execution_date) : '',
-      state: paymentOrderWaitsFor({ status: w.status }) ? 'prepared' : 'at_bank',
+      state: w.pays_declaration ? 'signed' : 'prepared',
     }
     return w.period ? t('possible_duplicate_open_part', { ...values, name: partName(w) }) : t('possible_duplicate_open', values)
   }
@@ -403,7 +404,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {/* One attention line: a payment that may already pay the declaration outweighs a late day. */}
+      {/* One attention line: a payment that may already pay the declaration outweighs a late day; any further one follows as a quiet line. */}
       {duplicate ? (
         <AttnLine action={duplicateOpen ? { label: tb('open_payments_page'), href: '/payments' } : undefined}>
           {duplicateText(duplicate)}
@@ -411,6 +412,11 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       ) : (
         late && <AttnLine>{t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') })}</AttnLine>
       )}
+      {duplicates.slice(1).map((w) => (
+        <p key={w.payment_order_id} className="text-xs text-muted-foreground">
+          {duplicateText(w)}
+        </p>
+      ))}
       {!late &&
         !duplicate &&
         notFiled.map((w) => (
