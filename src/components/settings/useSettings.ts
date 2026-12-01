@@ -11,6 +11,7 @@ import useSWR from 'swr'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
 import { isFirstLoadPending } from '@/lib/reference-data/first-load'
+import { sessionRefused } from '@/lib/http/failed-request'
 import type { CompanySettings } from '@/types'
 
 export interface SettingsState {
@@ -30,16 +31,13 @@ export interface SettingsState {
 
 /**
  * Whether SWR asks again after a failed settings read. Not when PostgREST
- * refused the session: a signed-out tab reads as the anonymous role, which may
- * not run the company helper (42501, answered with 401), and a refused token is
- * a 401 too. Both answer the same until the user signs in again, and SWR's
- * default retry kept a signed-out tab asking for hours. Anything else (the
+ * refused the session (sessionRefused): a signed-out tab reads as the
+ * anonymous role, and a refused token is a 401 too. Anything else (the
  * network, a server error) is retried as before, the predicate form the salary
  * bank list uses (PaymentBankList).
  */
 function retriesSettingsRead(failure: unknown): boolean {
-  const { status, code } = (failure ?? {}) as { status?: unknown; code?: unknown }
-  return status !== 401 && code !== '42501'
+  return !sessionRefused(failure)
 }
 
 /**
