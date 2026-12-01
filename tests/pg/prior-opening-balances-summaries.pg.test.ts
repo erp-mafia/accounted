@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { getPool } from '@/tests/pg/setup'
@@ -18,6 +20,15 @@ import { insertAuthUser, insertDraftJournalEntry, insertFiscalPeriod, seedCompan
 //      an entry dated outside its fiscal year and a zero-amount line
 //   2. still after a storno, an inline rättelse and a date change
 //   3. the caller's access: a member reads the rows, an outsider none
+//
+// Migration 20261201170100_prior_opening_balances_reads_entry_sums.sql: for
+// a company whose locator rows carry their sums (ledger_entry_sums_ready),
+// the left-out lines are read as those sums, and the result is still the
+// line path's and the previous body's (20261025120000):
+//
+//   4. for every start and filter, before the fill (sums NULL, company not
+//      listed), after fill_ledger_entry_sums, and as written by the triggers
+//      for a new company; drift checks the sums
 
 interface Line {
   account: string
@@ -253,6 +264,44 @@ async function bothPaths(w: World): Promise<{ summary: Record<string, string[]>;
   return { summary: await read(false), lines: await read(true) }
 }
 
+/**
+ * The previous body (20261025120000), created as a session function on
+ * `client`: the oracle the new one must equal.
+ */
+async function createPreviousBody(client: Pick<PoolClient, 'query'>): Promise<void> {
+  const file = path.join(process.cwd(), 'supabase/migrations/20261025120000_derived_ib_reads_ib_only_on_year_start.sql')
+  const sql = readFileSync(file, 'utf8')
+  const start = sql.indexOf('CREATE OR REPLACE FUNCTION public.compute_prior_opening_balances(')
+  const end = sql.indexOf('$$;', start) + 3
+  expect(start).toBeGreaterThan(0)
+  const body = sql.slice(start, end)
+    .replace('FUNCTION public.compute_prior_opening_balances(', 'FUNCTION pg_temp.previous_prior_opening_balances(')
+    .replace('SECURITY DEFINER\n', '')
+  await client.query(body)
+}
+
+/** Every start and filter through `fn` (a function name taking the same arguments), on `client`. */
+async function everyStart(client: Pick<PoolClient, 'query'>, w: World, fn: string): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {}
+  for (const start of STARTS) {
+    for (const dims of FILTERS) {
+      const { rows } = await client.query<{ row: string }>(
+        `SELECT account_number || ' ' || trim_scale(debit)::text || ' ' || trim_scale(credit)::text AS row
+         FROM ${fn}($1, $2::date, $3::jsonb)
+         ORDER BY account_number`,
+        [w.companyId, start, dims === null ? null : JSON.stringify(dims)],
+      )
+      out[`${start} ${JSON.stringify(dims)}`] = rows.map((r) => r.row)
+    }
+  }
+  return out
+}
+
+async function entrySumsReady(companyId: string): Promise<boolean> {
+  const { rows } = await getPool().query<{ r: boolean }>(`SELECT public.ledger_entry_sums_ready($1) AS r`, [companyId])
+  return rows[0].r
+}
+
 describe('compute_prior_opening_balances on the summaries', () => {
   it('returns exactly the line path for every start and filter', async () => {
     const w = await world()
@@ -336,5 +385,125 @@ describe('compute_prior_opening_balances on the summaries', () => {
 
     // Without API claims (the service role, other functions) nothing is checked.
     expect(await priorIb(getPool(), w, '2026-01-01', null)).toEqual(member)
+  })
+})
+
+describe('compute_prior_opening_balances on the locator sums', () => {
+  it('equals the line path and the previous body before the fill, after it, and as the triggers write them', async () => {
+    const w = await world()
+    // An account moved only by a stornoed pair with two lines on it in each
+    // verifikat, then given an IB: the locator's rows count lines, not rows,
+    // so the pair leaves no account behind and does not drop the IB.
+    await getPool().query(
+      `INSERT INTO public.chart_of_accounts
+         (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)
+       VALUES ($1, $2, '1250', 'Konto 1250', 1, 'asset', 'debit')`,
+      [w.userId, w.companyId],
+    )
+    const twoLines: Line[] = [{ account: '1250', debit: 10 }, { account: '1250', debit: 5 }, { account: '2440', credit: 15 }]
+    const pairOnOne = await post(w, { date: '2023-02-01', lines: twoLines })
+    await storno(w, pairOnOne, twoLines, '2023-02-02')
+    await post(w, {
+      date: '2024-01-01', sourceType: 'opening_balance',
+      lines: [{ account: '1250', debit: 80 }, { account: '2081', credit: 80 }],
+    })
+    // A new company is listed at creation: every locator row it has was
+    // written with its sums.
+    expect(await entrySumsReady(w.companyId)).toBe(true)
+    const { rows: unsummed } = await getPool().query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM public.ledger_account_entries WHERE company_id = $1 AND (debit IS NULL OR credit IS NULL)`,
+      [w.companyId],
+    )
+    expect(unsummed[0].n).toBe('0')
+    const { summary, lines } = await bothPaths(w)
+    expect(summary).toEqual(lines)
+    expect(summary['2023-06-02 null'].some((row) => row.startsWith('1250 '))).toBe(false)
+    expect(summary['2025-01-01 null']).toContain('1250 80 0')
+
+    const client = await getPool().connect()
+    try {
+      await createPreviousBody(client)
+      expect(await everyStart(client, w, 'pg_temp.previous_prior_opening_balances')).toEqual(summary)
+      expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(summary)
+
+      // A company built before the sums existed: NULL sums, not listed.
+      await client.query(`UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1`, [w.companyId])
+      await client.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [w.companyId])
+      expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(summary)
+      // A write before the fill adds to NULL and keeps it NULL.
+      const late = await post(w, { date: '2025-09-10', lines: [{ account: '1930', debit: 15 }, { account: '2440', credit: 15 }] })
+      const { rows: kept } = await client.query<{ debit: string | null }>(
+        `SELECT debit::text FROM public.ledger_account_entries WHERE company_id = $1 AND journal_entry_id = $2 AND account_number = '1930'`,
+        [w.companyId, late.id],
+      )
+      expect(kept[0].debit).toBe('15')
+      const { rows: stillNull } = await client.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM public.ledger_account_entries WHERE company_id = $1 AND debit IS NULL`,
+        [w.companyId],
+      )
+      expect(Number(stillNull[0].n)).toBeGreaterThan(0)
+
+      // The night fill sums every row and lists the company.
+      const { rows: filled } = await client.query<{ n: number }>(`SELECT public.fill_ledger_entry_sums($1) AS n`, [w.companyId])
+      expect(filled[0].n).toBeGreaterThan(0)
+      expect(await entrySumsReady(w.companyId)).toBe(true)
+      const { rows: drift } = await client.query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
+      expect(drift).toEqual([])
+      const after = await everyStart(client, w, 'public.compute_prior_opening_balances')
+      expect(after).toEqual(await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'))
+      const { rows: again } = await client.query<{ n: number }>(`SELECT public.fill_ledger_entry_sums($1) AS n`, [w.companyId])
+      expect(again[0].n).toBe(0)
+    } finally {
+      client.release()
+    }
+    const both = await bothPaths(w)
+    expect(both.summary).toEqual(both.lines)
+  })
+
+  it('stays exact through storno, inline rättelse and a date change on the sums, and drift sees a wrong sum', async () => {
+    const w = await world()
+    const lines: Line[] = [{ account: '1930', debit: 333, dims: { '6': 'P1' } }, { account: '2440', credit: 333 }]
+    const entry = await post(w, { date: '2025-09-01', lines })
+    await storno(w, entry, lines, '2025-09-02')
+    const target = await post(w, { date: '2025-10-01', lines: [{ account: '1510', debit: 1000 }, { account: '2440', credit: 1000 }] })
+    await storno(w, target, [{ account: '1510', debit: 1000 }, { account: '2440', credit: 1000 }], '2025-10-02')
+    const fixed = await post(w, { date: '2025-10-03', lines: [{ account: '1510', debit: 700 }, { account: '2440', credit: 700 }] })
+    await getPool().query(
+      `SELECT public.correct_entry_lines_inline($1::uuid, $2::uuid, $3::uuid[], $4::jsonb, $5::uuid)`,
+      [w.companyId, fixed.id, [fixed.lineIds[0]],
+        JSON.stringify([{ account_number: '1930', debit_amount: 700, credit_amount: 0, line_description: 'Omföring' }]),
+        w.userId],
+    )
+    await getPool().query(
+      `SELECT public.correct_entry_metadata($1::uuid, $2::uuid, NULL, '2025-11-15'::date, $3::uuid)`,
+      [w.companyId, fixed.id, w.userId],
+    )
+    expect(await entrySumsReady(w.companyId)).toBe(true)
+    const { rows: drift } = await getPool().query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
+    expect(drift).toEqual([])
+    const { summary, lines: linePath } = await bothPaths(w)
+    expect(summary).toEqual(linePath)
+
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      // A storno's locator sum nudged by one krona shows on the sums path and
+      // in drift; delisted, the line read is back.
+      await client.query(
+        `UPDATE public.ledger_account_entries a SET debit = a.debit + 1
+         FROM public.journal_entries e
+         WHERE e.id = a.journal_entry_id AND e.reverses_id = $2 AND a.company_id = $1 AND a.account_number = '2440'`,
+        [w.companyId, target.id],
+      )
+      const { rows: seen } = await client.query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
+      expect(seen).toHaveLength(1)
+      const nudged = await priorIb(client, w, '2026-01-01', null)
+      expect(nudged).not.toEqual(summary['2026-01-01 null'])
+      await client.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [w.companyId])
+      expect(await priorIb(client, w, '2026-01-01', null)).toEqual(summary['2026-01-01 null'])
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
   })
 })

@@ -34,10 +34,10 @@ const LOCK_NOT_AVAILABLE = '55P03'
  */
 function logSkipped(
   log: Logger,
-  step: 'build' | 'compaction',
+  step: 'build' | 'compaction' | 'fill',
   companyId: string,
   error: { code?: string; message?: string },
-  table: 'ledger_account_days' | 'ledger_tagset_days' = 'ledger_account_days',
+  table: 'ledger_account_days' | 'ledger_tagset_days' | 'ledger_account_entries' = 'ledger_account_days',
 ): void {
   if (error.code === LOCK_NOT_AVAILABLE) {
     log.warn(`${table} ${step} skipped`, { companyId, code: error.code })
@@ -52,7 +52,8 @@ function stockholmHour(now: Date): number {
 }
 
 // Keeps ledger_account_days (migration 20261023093900) and ledger_tagset_days
-// (20261101121500) compact and complete.
+// (20261101121500) compact and complete, and fills the locator's sums
+// (20261201170100).
 //
 // Builds the companies that existed before it: until a company is built its
 // reports keep the line-level path, so this only makes them fast, never
@@ -155,10 +156,44 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
     }
   }
 
+  // The locator's per-verifikat sums (migration 20261201170100), which the
+  // derived opening balance reads: each company built before they existed
+  // is filled once from its journal. A fill reads the company's whole journal
+  // and its postings wait for it, as for a build, so it runs at night only.
+  // Until the migration reaches the database the listing RPC is missing and
+  // this part waits for the next run.
+  let sumsFilled = 0
+  if (night) {
+    sums: while (Date.now() - started < TIME_BUDGET_MS) {
+      const { data, error } = await supabase.rpc('ledger_entry_sums_pending', { p_limit: BATCH + failed.size })
+      if (error) {
+        if (isMissingRpcSignature(error)) break sums
+        throw error
+      }
+      const ids = ((data ?? []) as string[]).filter((id) => !failed.has(id))
+      if (ids.length === 0) break
+
+      for (const companyId of ids) {
+        if (Date.now() - started >= TIME_BUDGET_MS) break
+        const { error: fillError } = await supabase.rpc('fill_ledger_entry_sums', { p_company_id: companyId })
+        if (fillError) {
+          failed.add(companyId)
+          skipped++
+          logSkipped(ctx.log, 'fill', companyId, fillError, 'ledger_account_entries')
+          continue
+        }
+        sumsFilled++
+      }
+    }
+  }
+
   ctx.log.info('ledger_account_days build run', {
-    built, compacted, skipped, deferred, tagsetsBuilt, tagsetsCompacted, durationMs: Date.now() - started,
+    built, compacted, skipped, deferred, tagsetsBuilt, tagsetsCompacted, sumsFilled, durationMs: Date.now() - started,
   })
   return NextResponse.json({
-    data: { built, compacted, skipped, deferred, tagsets_built: tagsetsBuilt, tagsets_compacted: tagsetsCompacted },
+    data: {
+      built, compacted, skipped, deferred,
+      tagsets_built: tagsetsBuilt, tagsets_compacted: tagsetsCompacted, sums_filled: sumsFilled,
+    },
   })
 })
