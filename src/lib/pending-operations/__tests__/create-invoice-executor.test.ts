@@ -89,6 +89,8 @@ function queueFor(
     { data: { id: 'op-1' } },
     { data: forCustomer },
     { data: settings },
+    // A seller outside the VAT register: the small-business exemption read.
+    ...(settings?.vat_registered === false ? [{ data: { vat_small_business_exemption: false } }] : []),
     { data: { id: 'inv-1', invoice_number: null } },
     { data: null },
     { data: { id: 'inv-1' } },

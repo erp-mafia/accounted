@@ -171,6 +171,7 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     country: c.country,
     f_skatt: c.f_skatt,
     vat_registered: c.vat_registered,
+    vat_small_business_exemption: c.vat_small_business_exemption,
     vat_number: c.vat_number,
     moms_period: c.moms_period,
     vat_taxable_base_over_40m: c.vat_taxable_base_over_40m,
@@ -494,6 +495,15 @@ export async function updateCompanySettings(
     body.vat_taxable_base_over_40m = false
     body.vat_has_eu_trade = false
     body.periodisk_sammanstallning_enabled = false
+  }
+  // The small-business exemption (ML 18 kap.) is for a seller outside the VAT
+  // register: a registered company never has it on, so registering retires it
+  // and turning it on while registered stores off. Written only when it is or
+  // would be on, so a save reaching a database without the column yet does
+  // not name it.
+  const registeredAfter = (body.vat_registered ?? oldSettings?.vat_registered) !== false
+  if (registeredAfter && (body.vat_small_business_exemption || oldSettings?.vat_small_business_exemption)) {
+    body.vat_small_business_exemption = false
   }
   if (body.vat_has_eu_trade === false) {
     body.periodisk_sammanstallning_enabled = false
@@ -866,8 +876,9 @@ export async function withEntityTypeFallback<T extends SettingsRow>(
 /**
  * The columns of the settings.get read, but the recent one getCompanySettings
  * reads beside them while their migrations may still be on their way:
- * invoice_ocr_length_digit (20261123152500), invoice_send_order and
- * preliminary_tax_first_due_date (20261128001000). A column moves in here once its
+ * invoice_ocr_length_digit (20261123152500), invoice_send_order,
+ * preliminary_tax_first_due_date (20261128001000) and
+ * vat_small_business_exemption (20261201131000). A column moves in here once its
  * migration is applied everywhere: the read without the recent columns must
  * still return every setting that is stored.
  */
@@ -883,7 +894,7 @@ const SETTINGS_READ_COLUMNS =
 export async function getCompanySettings(ctx: OperationContext): Promise<OperationOutcome<SettingsRow>> {
   let read = await ctx.supabase
     .from('company_settings')
-    .select(`${SETTINGS_READ_COLUMNS}, invoice_ocr_length_digit, invoice_send_order, preliminary_tax_first_due_date`)
+    .select(`${SETTINGS_READ_COLUMNS}, invoice_ocr_length_digit, invoice_send_order, preliminary_tax_first_due_date, vat_small_business_exemption`)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
   if (isMissingColumnError(read.error)) {

@@ -9,6 +9,7 @@ import {
   EU_REVERSE_CHARGE_NOTICE,
   EXPORT_GOODS_NOTICE_SV,
   EXPORT_SERVICES_NOTICE_SV,
+  SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
 } from '../vat-rules'
 
 const deriveInvoiceVatHeader = (
@@ -104,6 +105,33 @@ describe('syncDraftVatHeadersForCustomer', () => {
     expect(eqs).toContainEqual(['is_self_billed', false])
     expect(mock.findCall('invoices', 'is')).toEqual(['credited_invoice_id', null])
     expect(eqs.filter((args) => args[0] === 'status')).toHaveLength(2)
+  })
+
+  it('takes the 18 kap. 4 § notice off a momsbefriad seller\'s draft once the customer is a business abroad', async () => {
+    mock.enqueueMany([
+      { data: validatedFr },
+      {
+        data: [
+          {
+            id: 'draft-1',
+            vat_treatment: 'exempt',
+            moms_ruta: null,
+            reverse_charge_text: SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
+            items: [{ vat_rate: 0, line_type: 'product', revenue_account: null }],
+          },
+        ],
+      },
+      { data: { vat_registered: false } },
+      { data: { vat_small_business_exemption: true } },
+      { data: null, error: null },
+    ])
+
+    const updated = await syncDraftVatHeadersForCustomer(supabase, 'company-1', 'customer-1')
+
+    expect(updated).toBe(1)
+    expect(mock.findCall('invoices', 'update')).toEqual([
+      { vat_treatment: 'exempt', moms_ruta: null, reverse_charge_text: null },
+    ])
   })
 
   it('writes nothing when the header already matches', async () => {

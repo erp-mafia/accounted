@@ -569,6 +569,11 @@ export interface CompanySettings {
   employer_seasonal?: boolean
   f_skatt: boolean
   vat_registered: boolean
+  // The small-business exemption of ML 18 kap. (momsbefriad), read only when
+  // vat_registered is false: it decides the VAT notice on the company's
+  // invoices (deriveInvoiceVatHeader). Optional in TS: a row read before the
+  // column's migration has it absent, which keeps the generic notice.
+  vat_small_business_exemption?: boolean
   vat_number: string | null
   moms_period: MomsPeriod | null
   periodisk_sammanstallning_period: 'monthly' | 'quarterly'

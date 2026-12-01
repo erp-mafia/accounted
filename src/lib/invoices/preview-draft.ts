@@ -11,6 +11,7 @@ import type {
   InvoicePaymentAccount,
 } from '@/types'
 import { deriveInvoiceVatHeader, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
+import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import {
@@ -502,7 +503,10 @@ async function buildDraftPreview(params: {
   // Header treatment, ruta and statutory notice from the rates the lines
   // carry, as the write path derives them.
   const lineRates = [...new Set(billable.map((item) => item.vat_rate))]
-  const vatHeader = deriveInvoiceVatHeader(vatRules, lineRates, { vatRegistered: !notVatRegistered })
+  const vatHeader = deriveInvoiceVatHeader(vatRules, lineRates, {
+    vatRegistered: !notVatRegistered,
+    smallBusinessExemption: smallBusinessExemptionApplies(company.vat_small_business_exemption === true, customer, rows),
+  })
   const vatRate = isDeliveryNote ? 0 : lineRates.length > 1 ? null : (lineRates[0] ?? vatRules.rate)
 
   const invoiceDate = input.invoice_date ?? params.today

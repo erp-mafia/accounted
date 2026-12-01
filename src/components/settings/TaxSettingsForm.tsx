@@ -89,6 +89,7 @@ export function TaxSettingsForm({
 }: TaxSettingsFormProps) {
   const t = useTranslations('settings_tax_form')
   const [vatRegistered, setVatRegistered] = useState(settings.vat_registered ?? false)
+  const [smallBusinessExemption, setSmallBusinessExemption] = useState(settings.vat_small_business_exemption ?? false)
   const [fSkatt, setFSkatt] = useState(settings.f_skatt ?? true)
   // A switch once opened stays a switch: the snapshot loads after the form,
   // and a fact must never stand over a value the person changed.
@@ -156,7 +157,9 @@ export function TaxSettingsForm({
           label={t('vat_registered_label')}
           htmlFor={vatFact ? undefined : 'vat_registered'}
           help={t('vat_registered_help')}
-          borderless={vatRegistered}
+          // A block opens below either way: the VAT block when registered,
+          // the small-business exemption when not.
+          borderless
         >
           {vatFact ? (
             <RegistryFact readAt={registryRegistrations?.readAt ?? null} onChange={() => setVatAsked(true)} />
@@ -174,6 +177,28 @@ export function TaxSettingsForm({
           )}
           <input type="hidden" name="vat_registered" value={vatRegistered ? 'true' : 'false'} />
         </SettingsRow>
+
+        {/* Momsbefriad (ML 18 kap.): only for a seller outside the VAT
+            register. It decides the VAT notice on the invoices
+            (deriveInvoiceVatHeader). */}
+        <SettingsReveal open={!vatRegistered} indent>
+          <SettingsRow
+            label={t('vat_small_business_exemption_label')}
+            htmlFor="vat_small_business_exemption"
+            help={t('vat_small_business_exemption_help')}
+          >
+            <Switch
+              id="vat_small_business_exemption"
+              checked={smallBusinessExemption}
+              onCheckedChange={(value) => setSmallBusinessExemption(value === true)}
+            />
+            <input
+              type="hidden"
+              name="vat_small_business_exemption"
+              value={smallBusinessExemption ? 'true' : 'false'}
+            />
+          </SettingsRow>
+        </SettingsReveal>
 
         {euSalesDetected && vatRegistered && (!hasEuTrade || !psEnabled) && (
           <SignalLine

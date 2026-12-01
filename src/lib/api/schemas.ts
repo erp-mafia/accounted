@@ -4117,6 +4117,10 @@ export const UpdateSettingsSchema = z.object({
   country: z.string().optional(),
   f_skatt: z.boolean().optional(),
   vat_registered: z.boolean().optional(),
+  vat_small_business_exemption: z
+    .boolean()
+    .optional()
+    .describe('true: the company is not VAT-registered and applies the small-business exemption (momsbefriad, ML 18 kap.). Its invoices to a buyer in Sweden then refer to the exemption in 18 kap. 4 § instead of saying only that the seller is not VAT-registered. Only for a company that is not VAT-registered: while vat_registered is true it is stored false, and vat_registered=true turns it off.'),
   vat_number: z.string()
     .transform(normalizeVatNumber)
     .pipe(z.string().regex(/^SE\d{12}$/, 'Momsregistreringsnummer måste vara SE följt av 12 siffror'))

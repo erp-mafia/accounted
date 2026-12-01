@@ -39,6 +39,7 @@ import {
 import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { resolveLineVatTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { consumerCreditRefusal } from '@/lib/invoices/consumer-credit'
 import {
@@ -319,6 +320,8 @@ export async function buildInvoiceWriteData(params: {
     .eq('company_id', companyId)
     .maybeSingle()
   const notVatRegistered = vatSettings?.vat_registered === false
+  // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from it.
+  const smallBusinessExemption = notVatRegistered && (await readSmallBusinessExemption(supabase, companyId))
   if (notVatRegistered && documentType !== 'delivery_note') {
     for (const item of items) item.vat_rate = 0
   }
@@ -756,6 +759,7 @@ export async function buildInvoiceWriteData(params: {
   // deriveInvoiceVatHeader for the mixed-rate and Swedish-rate rules).
   const vatHeader = deriveInvoiceVatHeader(vatRules, [...uniqueRates], {
     vatRegistered: !notVatRegistered,
+    smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items),
   })
 
   // "Härleds automatiskt" by article type (crm#1661), following the

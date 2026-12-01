@@ -22,7 +22,9 @@ import {
   getArticleVatRateAdoptionSet,
   getPermittedVatRates,
   getVatRules,
+  SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
 } from '@/lib/invoices/vat-rules'
+import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
@@ -457,6 +459,9 @@ export async function executeRecurringSchedule(
   if (notVatRegistered) {
     for (const item of items) item.vat_rate = 0
   }
+  // Momsbefriad (ML 18 kap.): the notice the spawned invoice carries, as
+  // deriveInvoiceVatHeader stamps it on the builder's path.
+  const smallBusinessExemption = notVatRegistered && (await readSmallBusinessExemption(supabase, schedule.company_id))
 
   // Öre-exact amounts, the rule buildInvoiceWriteData applies: each line net
   // is computeLineNet (whole öre) and the header sums are rounded.
@@ -561,12 +566,15 @@ export async function executeRecurringSchedule(
       total_sek: totalSek,
       remaining_amount: total,
       // Header VAT fields mirror buildInvoiceWriteData: a not-VAT-registered
-      // company stamps the sale as momsfri (treatment 'exempt', no ruta, no
-      // reverse-charge notation); every line rate is already zeroed above.
+      // company stamps the sale as momsfri (treatment 'exempt', no ruta, and
+      // the notice of the small-business exemption when it applies it, else
+      // none); every line rate is already zeroed above.
       vat_treatment: notVatRegistered ? 'exempt' : vatRules.treatment,
       vat_rate: isMixedRate ? null : (uniqueRates.values().next().value ?? vatRules.rate),
       moms_ruta: notVatRegistered ? null : vatRules.momsRuta,
-      reverse_charge_text: notVatRegistered ? null : (vatRules.reverseChargeText || null),
+      reverse_charge_text: notVatRegistered
+        ? smallBusinessExemptionApplies(smallBusinessExemption, customer, items) ? SMALL_BUSINESS_EXEMPTION_NOTICE_SV : null
+        : (vatRules.reverseChargeText || null),
       // The schedule's Er referens, else the card's Fakturareferens as it is
       // today (crm#1200), so a change to the card reaches the next invoice.
       your_reference: yourReferenceForNewInvoice(schedule.your_reference, customer),
