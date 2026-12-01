@@ -49,21 +49,6 @@
 
 -- 1 ---------------------------------------------------------------------------
 
--- Adding nullable columns without a default rewrites nothing; the lock is
--- held only for the catalog change.
-SET lock_timeout = '5s';
-
-ALTER TABLE public.ledger_account_entries
-  ADD COLUMN debit numeric,
-  ADD COLUMN credit numeric;
-
-RESET lock_timeout;
-
-COMMENT ON COLUMN public.ledger_account_entries.debit IS
-  'sum(coalesce(debit_amount, 0)) of the verifikat''s lines on the account. NULL on a row written before 20261201170100 until fill_ledger_entry_sums recomputes the company.';
-COMMENT ON COLUMN public.ledger_account_entries.credit IS
-  'sum(coalesce(credit_amount, 0)) of the verifikat''s lines on the account. NULL on a row written before 20261201170100 until fill_ledger_entry_sums recomputes the company.';
-
 CREATE TABLE public.ledger_entry_sums_companies (
   company_id uuid PRIMARY KEY REFERENCES public.companies(id) ON DELETE CASCADE,
   built_at   timestamptz NOT NULL DEFAULT now()
@@ -93,6 +78,22 @@ $$;
 
 REVOKE ALL ON FUNCTION public.ledger_entry_sums_ready(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ledger_entry_sums_ready(uuid) TO authenticated, service_role;
+
+-- Adding nullable columns without a default rewrites nothing. The
+-- ACCESS EXCLUSIVE lock it takes is held to the end of the migration, so
+-- every later statement here runs under the same lock_timeout: a wait gives
+-- up and fails the migration instead of queueing the company's postings
+-- behind it. Reset at the end of the file.
+SET lock_timeout = '5s';
+
+ALTER TABLE public.ledger_account_entries
+  ADD COLUMN debit numeric,
+  ADD COLUMN credit numeric;
+
+COMMENT ON COLUMN public.ledger_account_entries.debit IS
+  'sum(coalesce(debit_amount, 0)) of the verifikat''s lines on the account. NULL on a row written before 20261201170100 until fill_ledger_entry_sums recomputes the company.';
+COMMENT ON COLUMN public.ledger_account_entries.credit IS
+  'sum(coalesce(credit_amount, 0)) of the verifikat''s lines on the account. NULL on a row written before 20261201170100 until fill_ledger_entry_sums recomputes the company.';
 
 -- A new company's locator rows are all written with their sums, so it is
 -- listed from the start, beside ledger_account_days_companies. Body of
@@ -617,6 +618,22 @@ GRANT EXECUTE ON FUNCTION public.fill_ledger_entry_sums(uuid) TO service_role;
 COMMENT ON FUNCTION public.fill_ledger_entry_sums(uuid) IS
   'Recomputes a company''s ledger_account_entries debit and credit sums from the journal under the company''s summary lock and lists it in ledger_entry_sums_companies. Service role only (the build cron).';
 
+-- A fill reads the company's whole journal, like a build: it gets the 30 s
+-- the build gets instead of PostgREST's 8 s. Restated from 20261130183000
+-- with fill_ledger_entry_sums added.
+CREATE OR REPLACE FUNCTION public.pre_request_statement_timeout()
+RETURNS void
+LANGUAGE plpgsql
+SET search_path TO 'public'
+AS $$
+DECLARE v_path text := coalesce(current_setting('request.path', true), '');
+BEGIN
+  IF v_path ~ '/rpc/(import_sie_chunk|reconcile_sie_import|build_ledger_account_days|rollup_agent_telemetry|verifikat_without_documents|fill_ledger_entry_sums)$' THEN
+    PERFORM set_config('statement_timeout', '30s', true);
+  END IF;
+END;
+$$;
+
 -- Companies the build cron still has to fill: built, not yet summed.
 CREATE OR REPLACE FUNCTION public.ledger_entry_sums_pending(p_limit integer)
 RETURNS SETOF uuid
@@ -909,5 +926,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public.compute_prior_opening_balances(uuid, date, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.compute_prior_opening_balances(uuid, date, jsonb) TO authenticated, service_role;
+
+RESET lock_timeout;
 
 NOTIFY pgrst, 'reload schema';

@@ -430,18 +430,36 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       await client.query(`UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1`, [w.companyId])
       await client.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [w.companyId])
       expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(summary)
-      // A write before the fill adds to NULL and keeps it NULL.
+      // A new row written before the fill carries its sums; a write onto a
+      // row from before the migration adds to NULL and keeps it NULL.
       const late = await post(w, { date: '2025-09-10', lines: [{ account: '1930', debit: 15 }, { account: '2440', credit: 15 }] })
-      const { rows: kept } = await client.query<{ debit: string | null }>(
+      const { rows: fresh } = await client.query<{ debit: string | null }>(
         `SELECT debit::text FROM public.ledger_account_entries WHERE company_id = $1 AND journal_entry_id = $2 AND account_number = '1930'`,
         [w.companyId, late.id],
       )
-      expect(kept[0].debit).toBe('15')
-      const { rows: stillNull } = await client.query<{ n: string }>(
-        `SELECT count(*)::text AS n FROM public.ledger_account_entries WHERE company_id = $1 AND debit IS NULL`,
+      expect(fresh[0].debit).toBe('15')
+      const { rows: old } = await client.query<{ entry_id: string; line_id: string }>(
+        `SELECT e.id AS entry_id, l.id AS line_id
+         FROM public.journal_entries e JOIN public.journal_entry_lines l ON l.journal_entry_id = e.id
+         WHERE e.company_id = $1 AND e.entry_date = '2025-07-01' AND l.account_number = '1930'`,
         [w.companyId],
       )
-      expect(Number(stillNull[0].n)).toBeGreaterThan(0)
+      await client.query(
+        `SELECT public.correct_entry_lines_inline($1::uuid, $2::uuid, $3::uuid[], $4::jsonb, $5::uuid)`,
+        [w.companyId, old[0].entry_id, [old[0].line_id],
+          JSON.stringify([{ account_number: '1940', debit_amount: 10, credit_amount: 0, line_description: 'Rätt konto' }]),
+          w.userId],
+      )
+      const { rows: kept } = await client.query<{ debit: string | null; line_count: number }>(
+        `SELECT debit::text, line_count FROM public.ledger_account_entries
+         WHERE company_id = $1 AND journal_entry_id = $2 AND account_number = '1940'`,
+        [w.companyId, old[0].entry_id],
+      )
+      expect(kept).toEqual([{ debit: null, line_count: 2 }])
+      expect(await entrySumsReady(w.companyId)).toBe(false)
+      expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(
+        await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'),
+      )
 
       // The night fill sums every row and lists the company.
       const { rows: filled } = await client.query<{ n: number }>(`SELECT public.fill_ledger_entry_sums($1) AS n`, [w.companyId])
