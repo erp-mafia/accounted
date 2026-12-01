@@ -18481,7 +18481,7 @@
     "provider_AUTHENTICATION_SESSION_EXPIRED": "Inloggningen med BankID hos banken gick ut: du har cirka 30 sekunder på dig. Försök igen.",
     "provider_AUTHENTICATION_SESSION_PSU_CANCELLED": "Inloggningen med BankID avbröts. Försök igen utan att avbryta.",
     "provider_AUTHENTICATION_SESSION_ONGOING": "En annan inloggning med BankID pågår redan hos banken. Vänta några minuter och försök igen.",
-    "provider_BANK_SERVICE_UNAVAILABLE": "Banken har driftstörningar just nu. Försök igen om en stund.",
+    "provider_BANK_SERVICE_UNAVAILABLE": "Banken har driftstörningar just nu. Försök igen om en stund, och kontakta support@accounted.se om det fortsätter.",
     "provider_RESOURCE_UNKNOWN": "Banken känner inte längre till betalningen: den har tagits bort eller gått ut. Gör betalningen igen om den fortfarande ska betalas.",
     "provider_REFERENCE_INVALID": "Betalningens referens kunde inte skickas till banken: ett OCR-nummer har 2 till 25 siffror och ett meddelande 1 till 25 tecken. Rätta referensen och gör betalningen igen.",
     "provider_SCA_REDIRECT_UNSUPPORTED": "Banken kräver signering på sin egen sida för den här betalningen.",

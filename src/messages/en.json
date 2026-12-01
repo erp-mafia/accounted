@@ -18481,7 +18481,7 @@
     "provider_AUTHENTICATION_SESSION_EXPIRED": "The BankID login at the bank expired: you have about 30 seconds. Try again.",
     "provider_AUTHENTICATION_SESSION_PSU_CANCELLED": "The BankID login was cancelled. Try again without cancelling.",
     "provider_AUTHENTICATION_SESSION_ONGOING": "Another BankID login is already in progress at the bank. Wait a few minutes and try again.",
-    "provider_BANK_SERVICE_UNAVAILABLE": "The bank's service is down right now. Try again in a while.",
+    "provider_BANK_SERVICE_UNAVAILABLE": "The bank's service is down right now. Try again in a while, and contact support@accounted.se if it continues.",
     "provider_RESOURCE_UNKNOWN": "The bank no longer knows the payment: it was removed or expired. Make the payment again if it should still be paid.",
     "provider_REFERENCE_INVALID": "The payment's reference could not be sent to the bank: an OCR number has 2 to 25 digits and a message 1 to 25 characters. Correct the reference and make the payment again.",
     "provider_SCA_REDIRECT_UNSUPPORTED": "The bank requires signing on its own page for this payment.",
