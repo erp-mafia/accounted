@@ -2083,10 +2083,13 @@ export default function PendingOperationsPage() {
                     <span className="min-w-0 truncate font-medium" data-ph-mask="">
                       {runWho(op)}
                     </span>
-                    <span className="date-figures shrink-0 whitespace-pre">
+                    {/* .date-figures sets white-space: nowrap, which drops a
+                        plain space at the start of the span; a no-break space
+                        keeps the gap before the first dot. */}
+                    <span className="date-figures shrink-0">
                       {[stagedDay(op) ? formatDate(stagedDay(op)) : null, t('run_count', { count: run.ops.length })]
                         .filter(Boolean)
-                        .map((part) => ` · ${part}`)
+                        .map((part) => ` · ${part}`)
                         .join('')}
                     </span>
                   </p>
