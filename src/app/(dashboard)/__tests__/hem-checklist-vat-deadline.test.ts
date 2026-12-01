@@ -15,6 +15,13 @@ vi.mock('@/lib/skatteverket/ombud-access', () => ({
   isSkatteverketOmbudEnabled: vi.fn(async () => false),
   getSkatteverketOmbudAppointment: vi.fn(async () => ({ state: 'none', predatesOptIn: false })),
 }))
+// The migration extension on, whatever extensions.config.json enables where
+// the suite runs (CI's unit job builds the registry without it): a stop at an
+// old system's login or file names that system only with the extension.
+vi.mock('@/lib/extensions/_generated/enabled-extensions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/extensions/_generated/enabled-extensions')>()
+  return { ...actual, ENABLED_EXTENSION_IDS: new Set([...actual.ENABLED_EXTENSION_IDS, 'arcim-migration']) }
+})
 vi.mock('@/lib/providers/unfinished-connect', () => ({ findUnfinishedConnect: vi.fn(async () => null) }))
 vi.mock('@/components/onboarding/NewUserChecklist', () => ({ default: () => null }))
 vi.mock('@/components/dashboard/AttGoraSection', () => ({ default: () => null }))
