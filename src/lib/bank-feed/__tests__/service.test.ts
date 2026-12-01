@@ -1324,7 +1324,7 @@ describe('selectBankFeedAccounts', () => {
       takeoverAnswers(moved, moved)
       expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep() }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
       expect(takeoverCalls()).toHaveLength(2)
-      expect(ctx.log.warn).toHaveBeenCalledWith('older open payments connections not superseded', { connectionId: CONNECTION, message: 'BANK_CONFIGURATION_CHANGED' })
+      expect((ctx.log as unknown as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalledWith('older open payments connections not superseded', { connectionId: CONNECTION, message: 'BANK_CONFIGURATION_CHANGED' })
       expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
       expect(mocks.runSync).toHaveBeenCalled()
     })
