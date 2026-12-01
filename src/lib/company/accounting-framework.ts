@@ -25,6 +25,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountingFramework } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isEntityType, legalFormProfile } from './entity-type'
 
 /**
  * How reliable a stored framework is:
@@ -198,6 +199,25 @@ export async function resolveCurrentAccountingFramework(
   const year = pickCurrentFiscalYear(await listFiscalYears(supabase, companyId), todayIso)
   if (!year) return companyDefaultFramework(supabase, companyId)
   return resolveAccountingFramework(supabase, companyId, year.id)
+}
+
+/**
+ * The regelverk the company's books follow today, as a connected agent reads
+ * it: the legal form's only one when it offers one (K1 for an enskild firma),
+ * else the K2 or K3 of the year running today. Null for an unknown legal form.
+ * The agent briefing carries it, so advice for a K2 company is given by K2.
+ */
+export async function currentRegelverk(
+  supabase: SupabaseClient,
+  companyId: string,
+  entityType: string | null | undefined,
+  todayIso: string = todayIsoStockholm(),
+): Promise<'K1' | 'K2' | 'K3' | null> {
+  if (!isEntityType(entityType)) return null
+  const offered = legalFormProfile(entityType).filings.frameworks
+  if (offered.length === 1) return offered[0]!
+  const framework = (await resolveCurrentAccountingFramework(supabase, companyId, todayIso)) === 'k3' ? 'K3' : 'K2'
+  return offered.includes(framework) ? framework : null
 }
 
 export interface FiscalYearFramework extends FiscalYearRef {
