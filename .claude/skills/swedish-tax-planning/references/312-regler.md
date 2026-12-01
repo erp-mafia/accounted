@@ -47,7 +47,7 @@ Takbelopp for utdelning: 90 x IBB = 7,254,000 kr (2025), 7,506,000 kr (2026)
 - Cannot be combined with huvudregeln
 
 ### Huvudregeln
-Formula: Omkostnadsbelopp x (SLR + 9%) + Lönebaserat utrymme + Sparat utdelningsutrymme x (SLR + 3%)
+Formula: Omkostnadsbelopp x (SLR + 9%) + Lönebaserat utrymme + Sparat utdelningsutrymme x (1 + SLR + 3%)
 
 For inkomstår 2025:
 - Klyvningsränta: SLR 1.96% + 9% = **10.96%**
@@ -77,7 +77,7 @@ Lönebaserat utrymme is capped at **50 times** the owner's or närstående's own
 
 ## Sparat utdelningsutrymme
 
-Unused gränsbelopp carries forward, uppräknat with SLR + 3 procentenheter annually. Filing K10 every year, even without dividends, is essential to preserve accumulation.
+Unused gränsbelopp carries forward to the next beskattningsår as sparat utdelningsutrymme (57 kap. 13 §), and the gränsbelopp is årets gränsbelopp plus sparat utdelningsutrymme (57 kap. 10 §). From inkomstår 2026 (SFS 2025:1361, beskattningsår beginning after 2025-12-31) the act no longer raises it: it carries forward at its nominal amount. Through inkomstår 2025 the old 57 kap. 10 § raised it by SLR + 3 procentenheter (4.96 % for 2025). Filing K10 every year, even without dividends, is essential to preserve accumulation.
 
 ## Capital gains on qualified shares
 
