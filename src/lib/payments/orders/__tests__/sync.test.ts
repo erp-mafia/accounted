@@ -1384,18 +1384,24 @@ describe('isDueForStatusRead', () => {
       expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS - 1)), NOW)).toBe(true)
       expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS)), NOW)).toBe(true)
       expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS + STATUS_RUN_EVERY_MS)), NOW)).toBe(false)
-      expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS + SCHEDULED_PAYMENT_READ_EVERY_MS - 1)), NOW)).toBe(false)
-      expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS + SCHEDULED_PAYMENT_READ_EVERY_MS + 60_000)), NOW)).toBe(true)
+      expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS + SCHEDULED_PAYMENT_READ_EVERY_MS - STATUS_RUN_EVERY_MS)), NOW)).toBe(false)
+      expect(isDueForStatusRead(row(status, '2026-11-12', answered(UNANSWERED_READ_BACKOFF_MS + SCHEDULED_PAYMENT_READ_EVERY_MS)), NOW)).toBe(true)
     }
+    // Counted in cron ticks: however long after its start a run gets here, one run in six hours reads it.
+    const lastAnswer = answered(UNANSWERED_READ_BACKOFF_MS + 7 * 60_000)
+    const runs = Array.from({ length: 24 }, (_, i) => new Date(NOW.getTime() + i * STATUS_RUN_EVERY_MS + ((i * 7) % 13) * 60_000))
+    expect(runs.filter((at) => isDueForStatusRead(row('submitted', '2026-11-12', lastAnswer), at))).toHaveLength(1)
     // One whose cancel someone asked for is still read on every run.
     expect(isDueForStatusRead(row('accepted', '2027-04-01', answered(UNANSWERED_READ_BACKOFF_MS + STATUS_RUN_EVERY_MS)), NOW, true)).toBe(true)
   })
 
-  it('stops reading a payment the bank has not answered about once its date is two weeks past', () => {
+  it('stops reading a payment the bank has not answered about for two weeks once its date is two weeks past', () => {
     const silent = answered(30 * 86_400_000)
     expect(isDueForStatusRead(row('submitted', '2026-10-29', silent), NOW)).toBe(true)
     expect(isDueForStatusRead(row('submitted', '2026-10-28', silent), NOW)).toBe(false)
     expect(isDueForStatusRead(row('accepted', '2026-10-28', silent), NOW)).toBe(false)
+    // One the bank was down for half a day is still read once every six hours: only two weeks of silence end it.
+    expect(isDueForStatusRead(row('submitted', '2026-10-28', answered(UNANSWERED_READ_BACKOFF_MS + SCHEDULED_PAYMENT_READ_EVERY_MS)), NOW)).toBe(true)
     // One the bank answers about is read as before, however old its date.
     expect(isDueForStatusRead(row('submitted', '2026-10-28', answered(60_000)), NOW)).toBe(true)
     // One never answered about is read on every run.

@@ -132,8 +132,10 @@ export const STATUS_RUN_EVERY_MS = 15 * 60_000
  */
 export const UNANSWERED_READ_BACKOFF_MS = 2 * SCHEDULED_PAYMENT_READ_EVERY_MS
 /**
- * Such a payment is not asked about at all once its execution date is this
- * many days past. By then the bank has paid it or never will, and its answer
+ * Such a payment is not asked about at all once the bank has not answered
+ * about it for this many days and its execution date is this many days past:
+ * a bank that was only down for a while is asked again when it is back. By
+ * then the bank has paid it or never will, and its answer
  * would change nothing the poll can do: a debit in the bank feed still
  * settles one that was paid (ingest and the debit sweeps, which read no bank),
  * and the order keeps its status. Betalningar keeps saying since when the
@@ -352,7 +354,12 @@ interface RunLimits {
  * One the bank has not answered about for UNANSWERED_READ_BACKOFF_MS (every
  * read since refused or unanswered) is asked once every
  * SCHEDULED_PAYMENT_READ_EVERY_MS, counted from its last answer, and not at
- * all once its execution date is UNANSWERED_READ_STOP_DAYS past.
+ * all once that answer and its execution date are UNANSWERED_READ_STOP_DAYS
+ * past. The six hours are counted in cron ticks (STATUS_RUN_EVERY_MS), the
+ * run's own time and the answer's both rounded down to one: a run reaches
+ * this a varying while after its start, and on whole ticks exactly one run
+ * in six hours is the one. A run that does not happen, or leaves the payment
+ * for the next, costs it that slot.
  */
 export function isDueForStatusRead(
   order: Pick<PaymentOrderRow, 'status' | 'requested_execution_date' | 'provider_status_at'>,
@@ -363,8 +370,10 @@ export function isDueForStatusRead(
   const answered = order.provider_status_at ? Date.parse(order.provider_status_at) : Number.NaN
   const sinceAnswer = now.getTime() - answered
   if (Number.isFinite(answered) && sinceAnswer >= UNANSWERED_READ_BACKOFF_MS) {
-    if (order.requested_execution_date < addDaysIso(todayIsoStockholm(now), -UNANSWERED_READ_STOP_DAYS)) return false
-    return sinceAnswer % SCHEDULED_PAYMENT_READ_EVERY_MS < STATUS_RUN_EVERY_MS
+    const silentForDays = sinceAnswer >= UNANSWERED_READ_STOP_DAYS * 86_400_000
+    if (silentForDays && order.requested_execution_date < addDaysIso(todayIsoStockholm(now), -UNANSWERED_READ_STOP_DAYS)) return false
+    const tick = (ms: number) => Math.floor(ms / STATUS_RUN_EVERY_MS) * STATUS_RUN_EVERY_MS
+    return (tick(now.getTime()) - tick(answered)) % SCHEDULED_PAYMENT_READ_EVERY_MS === 0
   }
   if (order.status !== 'accepted') return true
   if (!(order.requested_execution_date > addDaysIso(todayIsoStockholm(now), SCHEDULED_PAYMENT_AHEAD_DAYS))) return true
