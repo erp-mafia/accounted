@@ -40,11 +40,15 @@ vi.mock('@/lib/invoices/book-invoice-deferred', () => ({
 }))
 
 import { POST } from '../route'
+import { bulkBookInvoices } from '@/lib/invoices/book-service'
+import { getActiveCompanyId } from '@/lib/company/context'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
 const UUID_1 = '11111111-1111-4111-8111-111111111111'
 const UUID_2 = '22222222-2222-4222-8222-222222222222'
+const UUID_3 = '33333333-3333-4333-8333-333333333333'
 
 const accrualSettings = makeCompanySettings({
   accounting_method: 'accrual',
@@ -359,5 +363,58 @@ describe('POST /api/invoices/bulk-book', () => {
       { id: UUID_2, status: 'booked', journal_entry_id: 'je-9' },
     ])
     expect(body.data.summary).toEqual({ total: 2, booked: 1, failed: 1 })
+  })
+
+  // The active company is one per user, shared by every tab. The invoice
+  // writes go through the session, whose policies admit only its active
+  // company, so after a switch in another tab every invoice left fails.
+  describe('the active company switched in another tab mid-batch', () => {
+    const switchedTo = (companyId: string) => vi.mocked(getActiveCompanyId).mockResolvedValue(companyId)
+
+    beforeEach(() => {
+      switchedTo('company-1')
+    })
+
+    function threeDraftsSwitchingAtTheSecond() {
+      enqueue({ data: accrualSettings, error: null })
+      enqueue({ data: [makeDraft(UUID_1), makeDraft(UUID_2), makeDraft(UUID_3)], error: null })
+      mockIssueAndBook
+        .mockResolvedValueOnce({ ok: true, journalEntryId: 'je-1', partialFailures: [] })
+        .mockImplementationOnce(async () => {
+          switchedTo('company-2')
+          return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
+        })
+        .mockResolvedValue({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
+    }
+
+    it('stops at the first invoice that failed for it, leaves the rest untouched and answers ACTIVE_COMPANY_CHANGED', async () => {
+      threeDraftsSwitchingAtTheSecond()
+
+      const { status, body } = await parseJsonResponse<{
+        error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+      }>(await bulkRequest([UUID_1, UUID_2, UUID_3]))
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+      // The third draft was never issued: it gets no F-number.
+      expect(mockIssueAndBook).toHaveBeenCalledTimes(2)
+      expect(body.error.details).toMatchObject({ booked: 1, failed: 0, not_booked: 2 })
+      expect(body.error.message).toContain('1 faktura bokfördes innan dess och 2 fakturor rördes inte')
+      expect(body.error.message_en).toContain('Booked before that: 1. Not touched: 2.')
+      // What the invoices page shows.
+      expect(getErrorMessage(body, { statusCode: status })).toBe(body.error.message)
+    })
+
+    it('goes on past the failure for a caller that did not ask to stop (the v1 and MCP doors)', async () => {
+      threeDraftsSwitchingAtTheSecond()
+
+      const outcome = await bulkBookInvoices(
+        { supabase: mockSupabase as never, companyId: 'company-1', userId: 'user-1', log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as never },
+        [UUID_1, UUID_2, UUID_3],
+      )
+
+      expect(outcome).toMatchObject({ ok: true, data: { summary: { total: 3, booked: 1, failed: 2 } } })
+      expect(mockIssueAndBook).toHaveBeenCalledTimes(3)
+    })
   })
 })

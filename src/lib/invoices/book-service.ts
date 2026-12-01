@@ -39,6 +39,7 @@ import { ACCRUAL_RELEASE_FAILED_WARNING } from '@/lib/bookkeeping/accruals/from-
 import { buildInvoiceJournalEntryInput } from '@/lib/bookkeeping/invoice-entries'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookInvoiceDeferred, INVOICE_BOOKABLE_STATUSES } from '@/lib/invoices/book-invoice-deferred'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -267,8 +268,8 @@ function failItemFrom(id: string, failure: Failure): BulkBookItemResult & { stat
  *     unbooked         -> the single-invoice rules above (bookInvoiceDeferred);
  *   - anything else    -> a per-item error.
  *
- * Partial success: a failed item never aborts the batch and never rolls back
- * the items booked before it. The answer carries one result per unique id
+ * Partial success: a failed item never aborts the batch (bar a company switch
+ * under stopAtCompanySwitch) and never rolls back the items booked before it. The answer carries one result per unique id
  * and a summary; only a whole-batch precondition (settings unreadable,
  * kontantmetoden, the invoice read failing) fails the request itself.
  *
@@ -278,7 +279,20 @@ function failItemFrom(id: string, failure: Failure): BulkBookItemResult & { stat
 export async function bulkBookInvoices(
   ctx: OperationContext,
   ids: readonly string[],
-  options: { dryRun?: boolean } = {},
+  options: {
+    dryRun?: boolean
+    /**
+     * The session's own client writes (the dashboard door), so its active
+     * company decides where it may write, and a switch in another tab moves
+     * it mid-batch. An invoice that fails because the session no longer
+     * writes in this company (failedForCompanyContext) stops the batch: every
+     * invoice left would fail the same way. The answer is then
+     * ACTIVE_COMPANY_CHANGED with how far it got; the invoices left are not
+     * touched, so a draft among them gets no F-number. Unset for an API key,
+     * which has no active company to switch.
+     */
+    stopAtCompanySwitch?: boolean
+  } = {},
 ): Promise<OperationOutcome<BulkBookResult>> {
   const { supabase, companyId, userId, log } = ctx
 
@@ -321,11 +335,18 @@ export async function bulkBookInvoices(
   const results: BulkBookItemResult[] = []
   const previews: BulkBookPreviewItem[] = []
 
+  // Whether a failed invoice failed because the session no longer writes in
+  // this company (options.stopAtCompanySwitch).
+  const companySwitched = async (failure: unknown): Promise<boolean> =>
+    options.stopAtCompanySwitch === true && (await failedForCompanyContext(supabase, userId, companyId, failure))
+  let leftAtSwitch: number | null = null
+
   // Dedupe: the loop's already-booked checks read the pre-loop snapshot, so
   // a repeated id would pass them twice and commit a second voucher that the
   // CAS claim then cancels (a cancelled verifikat + gap explanation per
   // duplicate). Each unique id is processed exactly once.
-  for (const id of [...new Set(ids)]) {
+  const uniqueIds = [...new Set(ids)]
+  for (const [index, id] of uniqueIds.entries()) {
     const invoice = invoicesById.get(id)
     const push = (item: BulkBookItemResult & { status: 'failed' }) =>
       options.dryRun ? previews.push(item) : results.push(item)
@@ -397,6 +418,10 @@ export async function bulkBookInvoices(
         settings: settings as CompanySettings,
         log,
       })
+      if (!result.ok && (await companySwitched(result))) {
+        leftAtSwitch = uniqueIds.length - index
+        break
+      }
       results.push(
         result.ok ? { id, status: 'booked', journal_entry_id: result.journalEntryId } : failItem(id, result.errorCode),
       )
@@ -404,6 +429,10 @@ export async function bulkBookInvoices(
     }
 
     const result = await bookInvoiceDeferred({ supabase, companyId, userId, invoice, entityType, log })
+    if (!result.ok && (await companySwitched(result.kind === 'domain' ? result.error : result))) {
+      leftAtSwitch = uniqueIds.length - index
+      break
+    }
     if (result.ok) {
       results.push({ id, status: 'booked', journal_entry_id: result.journalEntryId })
     } else if (result.kind === 'domain') {
@@ -427,6 +456,27 @@ export async function bulkBookInvoices(
         note:
           'Drafts (action issue_and_book) get their F-number at commit, so their preview lines carry a draft tag in place of the number. Items are booked one by one: a failed item does not stop the others.',
       },
+    }
+  }
+
+  if (leftAtSwitch !== null) {
+    const booked = results.filter((r) => r.status === 'booked').length
+    log.warn('bulk invoice booking stopped: the session may no longer write in this company', {
+      booked,
+      failed: results.length - booked,
+      left: leftAtSwitch,
+    })
+    const invoicesSv = (n: number) => `${n} ${n === 1 ? 'faktura' : 'fakturor'}`
+    return {
+      ok: false,
+      code: 'ACTIVE_COMPANY_CHANGED',
+      details: { booked, failed: results.length - booked, not_booked: leftAtSwitch, results },
+      messageSv:
+        `Det aktiva företaget byttes i en annan flik, så bokföringen stoppades. ${invoicesSv(booked)} bokfördes innan dess ` +
+        `och ${invoicesSv(leftAtSwitch)} rördes inte. Bokför dem i rätt företag.`,
+      messageEn:
+        `The active company was switched in another tab, so booking stopped. Booked before that: ${booked}. ` +
+        `Not touched: ${leftAtSwitch}. Book those in the right company.`,
     }
   }
 

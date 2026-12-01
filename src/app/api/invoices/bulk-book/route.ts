@@ -21,9 +21,12 @@ export const POST = withRouteContext(
     const validated = await validateBody(request, InvoicesBulkBookSchema)
     if (!validated.success) return validated.response
 
+    // The session writes: a company switch in another tab stops the batch
+    // with ACTIVE_COMPANY_CHANGED instead of failing every invoice left.
     const outcome = await bulkBookInvoices(
       { supabase, companyId, userId: user.id, log },
       validated.data.ids,
+      { stopAtCompanySwitch: true },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
