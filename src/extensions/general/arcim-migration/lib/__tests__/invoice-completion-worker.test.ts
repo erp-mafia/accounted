@@ -195,6 +195,26 @@ describe('resumable invoice completion', () => {
       companyId: work.company_id, provider: 'fortnox', count: 1, byReason: { provider_empty: 1 }, invoiceIds: [rows[0].id],
     }))
   })
+  it('parks a 0 kr invoice the provider holds no rows for without reporting it: no row is missing', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work); db.state.gaveUp = true
+    rows[0].total = 0; rows[0].subtotal = 0
+    detail.mockResolvedValueOnce({ ...invoice('1'), lines: [] })
+    logError.mockClear()
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000))
+      .toMatchObject({ providerEmpty: 1, gaveUp: 0, completed: 1 })
+    expect(db.receipts.get(rows[0].id)).toMatchObject({ status: 'provider_empty', gaveUp: true })
+    expect(logError).not.toHaveBeenCalled()
+  })
+  it('still reports a 0 kr invoice parked for another reason: the provider says it is not 0 kr', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work); db.state.gaveUp = true
+    rows[0].total = 0; rows[0].subtotal = 0
+    logError.mockClear()
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000))
+      .toMatchObject({ totalMismatch: 1, gaveUp: 1, completed: 1 })
+    expect(logError).toHaveBeenCalledWith('invoice lines given up on: the invoices stay without rows', expect.objectContaining({
+      count: 1, byReason: { total_mismatch: 1 }, invoiceIds: [rows[0].id],
+    }))
+  })
   it('reports nothing for a run that parked no invoice', async () => {
     const { work, rows } = fixture(); const db = database(rows, work)
     logError.mockClear()
