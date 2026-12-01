@@ -25,6 +25,11 @@ import {
   deleteSession,
   probeSessionHealth,
   startAuthorization,
+  getMaxConsentValidity,
+  resolveConsentValiditySeconds,
+  resolveConsentValidUntil,
+  MAX_PSD2_CONSENT_VALIDITY_DAYS,
+  DEFAULT_CONSENT_VALIDITY_DAYS,
   createSession,
   BANK_NOT_CONFIGURED_MESSAGE,
   type Transaction,
@@ -1642,5 +1647,131 @@ describe('PSU headers', () => {
     await getAccountBalances('acc-1')
 
     expect(sentHeaders(0).get('Psu-Ip-Address')).toBeNull()
+  })
+})
+
+describe('PSD2 consent validity', () => {
+  const DAY_S = 24 * 60 * 60
+  const NOW = new Date('2026-12-01T10:00:00.000Z')
+
+  it('constants: regulation cap is 180 days, fallback 90 days', () => {
+    expect(MAX_PSD2_CONSENT_VALIDITY_DAYS).toBe(180)
+    expect(DEFAULT_CONSENT_VALIDITY_DAYS).toBe(90)
+  })
+
+  it('caps a limit above 180 days at 180 days', () => {
+    expect(resolveConsentValiditySeconds(365 * DAY_S)).toBe(180 * DAY_S)
+  })
+
+  it('uses 180 days when the bank allows exactly 180 days', () => {
+    expect(resolveConsentValiditySeconds(180 * DAY_S)).toBe(180 * DAY_S)
+  })
+
+  it('uses a 90-day limit as is', () => {
+    expect(resolveConsentValiditySeconds(90 * DAY_S)).toBe(90 * DAY_S)
+  })
+
+  it('uses a limit below 90 days as is', () => {
+    expect(resolveConsentValiditySeconds(30 * DAY_S)).toBe(30 * DAY_S)
+  })
+
+  it('falls back to 90 days when the limit is unknown or invalid', () => {
+    expect(resolveConsentValiditySeconds(undefined)).toBe(90 * DAY_S)
+    expect(resolveConsentValiditySeconds(null)).toBe(90 * DAY_S)
+    expect(resolveConsentValiditySeconds(0)).toBe(90 * DAY_S)
+    expect(resolveConsentValiditySeconds(-5)).toBe(90 * DAY_S)
+    expect(resolveConsentValiditySeconds(Number.NaN)).toBe(90 * DAY_S)
+  })
+
+  it('resolveConsentValidUntil adds the resolved seconds to now', () => {
+    expect(resolveConsentValidUntil(undefined, NOW).toISOString()).toBe('2027-03-01T10:00:00.000Z')
+    expect(resolveConsentValidUntil(400 * DAY_S, NOW).toISOString()).toBe('2027-05-30T10:00:00.000Z')
+    expect(resolveConsentValidUntil(30 * DAY_S, NOW).toISOString()).toBe('2026-12-31T10:00:00.000Z')
+  })
+
+  describe('request body', () => {
+    let fetchSpy: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      vi.clearAllMocks()
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(NOW)
+      fetchSpy = vi.spyOn(globalThis, 'fetch')
+      fetchSpy.mockResolvedValue(
+        new Response(JSON.stringify({ url: 'https://bank/auth', authorization_id: 'a1' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+    })
+
+    afterEach(() => {
+      fetchSpy.mockRestore()
+      vi.useRealTimers()
+    })
+
+    function sentValidUntil(): string {
+      const init = fetchSpy.mock.calls[0][1] as { body: string }
+      return JSON.parse(init.body).access.valid_until
+    }
+
+    it('requests 180 days when the bank allows more', async () => {
+      await startAuthorization('Bank', 'SE', 'https://app/cb', 's', 'business', undefined, undefined, undefined, 365 * DAY_S)
+      expect(sentValidUntil()).toBe('2027-05-30T10:00:00.000Z')
+    })
+
+    it('requests the bank limit when it is below 180 days', async () => {
+      await startAuthorization('Bank', 'SE', 'https://app/cb', 's', 'business', undefined, undefined, undefined, 30 * DAY_S)
+      expect(sentValidUntil()).toBe('2026-12-31T10:00:00.000Z')
+    })
+
+    it('requests 90 days when the limit is unknown', async () => {
+      await startAuthorization('Bank', 'SE', 'https://app/cb', 's', 'business')
+      expect(sentValidUntil()).toBe('2027-03-01T10:00:00.000Z')
+    })
+  })
+
+  describe('getMaxConsentValidity', () => {
+    let fetchSpy: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      vi.clearAllMocks()
+      fetchSpy = vi.spyOn(globalThis, 'fetch')
+    })
+
+    afterEach(() => {
+      fetchSpy.mockRestore()
+    })
+
+    function aspsps(list: unknown[]): Response {
+      return new Response(JSON.stringify({ aspsps: list }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
+    it('returns the matching bank limit in seconds', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        aspsps([
+          { name: 'Other', country: 'SE', max_consent_validity: 7776000 },
+          { name: 'Bank', country: 'SE', max_consent_validity: 15552000 },
+        ])
+      )
+      expect(await getMaxConsentValidity('Bank', 'SE', 'business')).toBe(15552000)
+    })
+
+    it('returns undefined when the bank or the field is missing', async () => {
+      fetchSpy.mockResolvedValueOnce(aspsps([{ name: 'Bank', country: 'SE' }]))
+      expect(await getMaxConsentValidity('Bank', 'SE', 'business')).toBeUndefined()
+      fetchSpy.mockResolvedValueOnce(aspsps([]))
+      expect(await getMaxConsentValidity('Bank', 'SE', 'business')).toBeUndefined()
+    })
+
+    it('returns undefined instead of throwing when the lookup fails', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      fetchSpy.mockRejectedValue(new Error('network down'))
+      expect(await getMaxConsentValidity('Bank', 'SE', 'business')).toBeUndefined()
+      errorSpy.mockRestore()
+    })
   })
 })
