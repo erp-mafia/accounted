@@ -373,6 +373,9 @@ describe('POST /api/invoices/bulk-book', () => {
 
     beforeEach(() => {
       switchedTo('company-1')
+      // No queued answer of one case reaches the next.
+      mockIssueAndBook.mockReset()
+      mockBookDeferred.mockReset()
     })
 
     function threeDraftsSwitchingAtTheSecond() {
@@ -442,7 +445,10 @@ describe('POST /api/invoices/bulk-book', () => {
       )
 
       expect(outcome).toMatchObject({ ok: true, data: { summary: { total: 3, booked: 1, failed: 2 } } })
+      // The third draft is still tried after the switch.
       expect(mockIssueAndBook).toHaveBeenCalledTimes(3)
+      expect(mockIssueAndBook.mock.calls[2][0]).toMatchObject({ invoice: expect.objectContaining({ id: UUID_3 }) })
+      expect(outcome.ok && !outcome.dryRun && outcome.data).not.toHaveProperty('stopped')
     })
   })
 })
