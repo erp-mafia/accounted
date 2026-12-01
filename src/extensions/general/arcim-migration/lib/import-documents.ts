@@ -169,6 +169,7 @@ import { isPeriodLocked } from '@/lib/documents/underlag-import'
 import { createLogger } from '@/lib/logger'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
+import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 import { continuationCursor, type DocumentImportRunSummary } from './document-import-run'
 import {
   COPY_REFUSAL_RETRY_AFTER_MS,
@@ -234,21 +235,6 @@ export class ProviderConnectionRefusedError extends Error {
     super(`${provider} refused the connection (${providerStatus}): reconnect required`)
     this.name = 'ProviderConnectionRefusedError'
   }
-}
-
-/**
- * The database refused the session's own write (42501), not the file. The
- * write policies of document_attachments admit a row only in the session's
- * active company, and only while the session may write there
- * (current_active_company_id(), current_user_can_write()). The active company
- * is one per user, shared by every tab, so a switch in another tab refuses
- * every file left in the sweep this way: each was counted failed and passed,
- * though nothing was wrong with any of them. Every file after it would meet
- * the same refusal, so the sweep stops before this one, which stays next in
- * line (companyContextRefused).
- */
-function refusedByCompanyContext(error: unknown): boolean {
-  return (error as { code?: unknown } | null)?.code === '42501'
 }
 
 export interface ImportDocumentsOptions {
