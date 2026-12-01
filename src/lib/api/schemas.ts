@@ -1041,6 +1041,10 @@ const PreviewInvoiceItemSchema = z.object({
   housing_designation: z.string().max(128).nullish(),
   apartment_number: z.string().max(32).nullish(),
   brf_org_number: z.string().max(32).nullish(),
+  // The line's own account as the editor holds it, read only to tell a
+  // supply from interest income for the momsbefriad notice
+  // (smallBusinessExemptionApplies), as the write path does.
+  revenue_account: z.string().max(16).nullish(),
 })
 
 /**

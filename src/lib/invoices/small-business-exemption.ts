@@ -55,17 +55,19 @@ export type SmallBusinessBuyer = { customer_type: CustomerType; country?: string
  *    recognised is not read as Sweden.
  *  - A supply: lines that all book interest income (a räntefaktura's
  *    dröjsmålsränta, outsideScopeLineRefusal) are no supply (ML 8 kap.
- *    2-3 §§), so 18 kap. 4 § does not exempt them. A preview's lines carry
- *    no account yet, so there the räntefaktura is known by its flag.
+ *    2-3 §§), so 18 kap. 4 § does not exempt them. A sales line on a
+ *    räntefaktura is a supply, and its invoice names the exemption (17 kap.
+ *    24 § p.13): the lines decide, never the räntefaktura's flag, so the
+ *    preview, the write paths and the draft re-derivation agree.
  *  - An invoice: a delivery note (följesedel) carries no VAT notice.
  */
 export function smallBusinessExemptionApplies(
   exemption: boolean,
   customer: SmallBusinessBuyer,
   items: ReadonlyArray<{ line_type?: string | null; revenue_account?: string | null }>,
-  document: { documentType?: string | null; lateInterest?: boolean } = {},
+  document: { documentType?: string | null } = {},
 ): boolean {
-  if (document.documentType === 'delivery_note' || document.lateInterest === true) return false
+  if (document.documentType === 'delivery_note') return false
   return exemption && buyerInSweden(customer) && outsideScopeLineRefusal(items) !== null
 }
 

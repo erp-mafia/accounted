@@ -34,17 +34,19 @@ describe('smallBusinessExemptionApplies', () => {
     expect(smallBusinessExemptionApplies(true, { customer_type: 'individual', country: 'Sverige' }, product)).toBe(true)
   })
 
-  it('does not apply to a delivery note, or a räntefaktura known by its flag', () => {
+  it('does not apply to a delivery note', () => {
     const swedish = { customer_type: 'swedish_business', country: 'SE' } as const
     expect(smallBusinessExemptionApplies(true, swedish, product, { documentType: 'delivery_note' })).toBe(false)
-    expect(smallBusinessExemptionApplies(true, swedish, product, { lateInterest: true })).toBe(false)
-    expect(smallBusinessExemptionApplies(true, swedish, product, { documentType: 'invoice', lateInterest: false })).toBe(true)
+    expect(smallBusinessExemptionApplies(true, swedish, product, { documentType: 'invoice' })).toBe(true)
   })
 
-  it('does not apply to a räntefaktura: dröjsmålsränta is no supply', () => {
+  it('does not apply to a räntefaktura: dröjsmålsränta is no supply, a sales line on it is', () => {
     const swedish = { customer_type: 'swedish_business', country: 'SE' } as const
-    expect(smallBusinessExemptionApplies(true, swedish, [{ line_type: 'product', revenue_account: '8313' }])).toBe(false)
-    expect(smallBusinessExemptionApplies(true, swedish, [{ line_type: 'product', revenue_account: '8313' }, { line_type: 'product' }])).toBe(true)
+    const interest = { line_type: 'product', revenue_account: '8313' }
+    expect(smallBusinessExemptionApplies(true, swedish, [interest])).toBe(false)
+    expect(smallBusinessExemptionApplies(true, swedish, [interest, { line_type: 'text' }])).toBe(false)
+    expect(smallBusinessExemptionApplies(true, swedish, [interest, { line_type: 'product' }])).toBe(true)
+    expect(smallBusinessExemptionApplies(true, swedish, [interest, { line_type: 'product', revenue_account: '3001' }])).toBe(true)
   })
 
   it('does not apply without the exemption', () => {

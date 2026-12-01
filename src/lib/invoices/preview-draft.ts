@@ -507,7 +507,6 @@ async function buildDraftPreview(params: {
     vatRegistered: !notVatRegistered,
     smallBusinessExemption: smallBusinessExemptionApplies(company.vat_small_business_exemption === true, customer, rows, {
       documentType: docType,
-      lateInterest: input.is_late_interest_invoice === true,
     }),
   })
   const vatRate = isDeliveryNote ? 0 : lineRates.length > 1 ? null : (lineRates[0] ?? vatRules.rate)

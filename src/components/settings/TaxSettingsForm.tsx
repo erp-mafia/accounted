@@ -93,8 +93,7 @@ export function TaxSettingsForm({
   // A save that registers the company turns the exemption off on the server:
   // follow the stored value when a save changes the exemption or the
   // registration, so turning registration off later neither shows nor resends
-  // what the server cleared, also when the switch was on but never saved.
-  // A choice not yet saved stays while neither stored value changes.
+  // what the server cleared. Turning registration on clears it here too.
   const storedExemption = settings.vat_small_business_exemption ?? false
   const storedPair = `${settings.vat_registered ?? false}:${storedExemption}`
   const [followedPair, setFollowedPair] = useState(storedPair)
@@ -183,6 +182,9 @@ export function TaxSettingsForm({
               onCheckedChange={(value) => {
                 const checked = value === true
                 setVatRegistered(checked)
+                // Registered means not momsbefriad, as the row's trigger
+                // holds: the switch never comes back on by itself.
+                if (checked) setSmallBusinessExemption(false)
                 if (checked && vatTaxableBaseOver40m) setMomsPeriod('monthly')
               }}
             />
