@@ -359,8 +359,8 @@ export const POST = withRouteContext(
       // What went in before the stop is recorded above: the run's record asks
       // for membership in the company, not for it being the active one. The
       // page gets the answer the route gives a write from a tab that shows
-      // another company, says where the import stopped, and a new run on the
-      // right company picks up from there without creating anything twice.
+      // another company and stops; a new run on the right company matches
+      // the rows that went in and creates nothing twice.
       if (rowFailures.stoppedAtRow !== null) {
         opLog.warn('customer import stopped: the session may no longer write in this company', {
           stoppedAtRow: rowFailures.stoppedAtRow,
