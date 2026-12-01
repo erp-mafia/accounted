@@ -21,6 +21,7 @@ import { FiscalYearGapNotice } from '@/components/import/FiscalYearGapNotice'
 import { OpeningBalanceDifferencesTable } from '@/components/import/OpeningBalanceDifferencesTable'
 import type { ImportPreview, ImportResult } from '@/lib/import/types'
 import { resolveNotices } from '@/lib/import/notices'
+import { skippedVouchersAdjusted } from '@/lib/import/skipped-vouchers'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import type { TheaterModel } from '@/lib/import/theater-model'
 
@@ -317,6 +318,8 @@ export default function ImportResultStep({
                       {skipped.unmapped > 0 && (
                         <p>{tStep.rich('skipped_unmapped', { count: skipped.unmapped, b: strong })}</p>
                       )}
+                      {/* Only when the import booked the omföringsverifikation. */}
+                      {skippedVouchersAdjusted(result.details) && <p>{tStep('skipped_adjusted')}</p>}
                     </div>
                   </HelpPopover>
                 </span>
