@@ -343,7 +343,7 @@ describe('upsertWebshopOrders', () => {
     expect(result.frozenFlagged).toBe(1)
   })
 
-  it('refreshes an unbooked row whose net for a rate moved', async () => {
+  it('refreshes an unbooked Shopify row whose net for a rate moved', async () => {
     mock.enqueueMany([
       {
         data: [
@@ -360,7 +360,12 @@ describe('upsertWebshopOrders', () => {
     ])
 
     const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
-      makeUpsert({ total: 503.21, total_tax: 100.6, vat_breakdown: [{ rate: 25, net: 402.61, tax: 100.6 }] }),
+      makeUpsert({
+        platform: 'shopify',
+        total: 503.21,
+        total_tax: 100.6,
+        vat_breakdown: [{ rate: 25, net: 402.61, tax: 100.6 }],
+      }),
     ])
 
     expect(result.updated).toBe(1)
