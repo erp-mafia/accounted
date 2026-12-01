@@ -30,9 +30,33 @@ describe('Att bokföra: rows the previous system already booked', () => {
 
   it('waits for the list before it says anything, under the top bar', () => {
     const header = TO_BOOK.indexOf('<PageHeader')
-    const line = TO_BOOK.indexOf('previousSystemNotice}', header)
-    expect(line).toBeGreaterThan(header)
-    expect(line).toBeLessThan(TO_BOOK.indexOf('<SegmentedControl'))
-    expect(TO_BOOK.slice(header, line)).toContain('!loading && !failed')
+    const gate = TO_BOOK.indexOf('{!loading && !failed && (', header)
+    expect(gate).toBeGreaterThan(header)
+    expect(TO_BOOK.slice(gate, TO_BOOK.indexOf('<SegmentedControl'))).toContain('previousSystemNotice')
+  })
+})
+
+describe('Att bokföra: rows with a ready-made match', () => {
+  const gate = TO_BOOK.indexOf('{!loading && !failed && (')
+  const line = TO_BOOK.slice(gate, TO_BOOK.indexOf('<SegmentedControl'))
+
+  it('is the one attention line while there are any, before the previous-system line, and never for a viewer', () => {
+    expect(line).toContain('canWrite && readyMatches.length > 0 ? (')
+    expect(line.indexOf("t('ready_line'")).toBeLessThan(line.indexOf('previousSystemNotice'))
+  })
+
+  it('opens the review on the matches as they were when the line was pressed, and reads the rows again after a run', () => {
+    expect(line).toContain('onClick: () => setReviewing(readyMatches)')
+    const dialog = TO_BOOK.slice(TO_BOOK.indexOf('<ReadyMatchesDialog'), TO_BOOK.indexOf('/>', TO_BOOK.indexOf('<ReadyMatchesDialog')))
+    expect(dialog).toContain('matches={reviewing}')
+    expect(dialog).toContain('onMatched={() => void refreshBankRows()}')
+  })
+
+  it('confirms through the single-row doors only, and says up front what the press does', () => {
+    const review = read('../ReadyMatchesDialog.tsx')
+    expect(review).toContain('confirmReadyMatches(')
+    expect(review).not.toMatch(/fetch\(['`]\/api\//)
+    expect(review).toContain('<DialogConsequence>')
+    expect(review).toContain('<Checkbox')
   })
 })

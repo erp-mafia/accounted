@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Badge } from '@/components/ui/badge'
+import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
@@ -36,6 +37,8 @@ import {
 import { useToBookRows } from './use-to-book-rows'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
+import type { ReadyMatch } from '@/lib/transactions/ready-matches'
+import { useCanWrite } from '@/lib/hooks/use-can-write'
 import type { SkattekontoTransactionWithSuggestion } from '@/types/skatteverket'
 import type { MatchVoucherRow } from '@/components/transactions/MatchVoucherDialog'
 
@@ -50,6 +53,8 @@ const SkattekontoMatchDialog = dynamic(() =>
 const MatchVoucherDialog = dynamic(() =>
   import('@/components/transactions/MatchVoucherDialog').then((module) => module.MatchVoucherDialog),
 )
+// The ready-made matches' review, loaded when it is opened.
+const ReadyMatchesDialog = dynamic(() => import('./ReadyMatchesDialog').then((module) => module.ReadyMatchesDialog))
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cn, formatDate } from '@/lib/utils'
 
@@ -71,7 +76,10 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   // and its next row keep it.
   const filter = toBookFilterFromSlug(useSearchParams().get(TO_BOOK_FILTER_PARAM))
   const setFilter = (next: ToBookFilter) => router.replace(toBookListHref(next), { scroll: false })
-  const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto } = useToBookRows()
+  const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto, readyMatches } = useToBookRows()
+  const { canWrite } = useCanWrite()
+  // The ready-made matches under review, held as they were when the line was pressed.
+  const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
   // The bank row the matcher is open for, held as it was when opened: the
   // matcher reads its candidates again whenever the row it is given changes.
   const [matching, setMatching] = useState<{
@@ -167,8 +175,17 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
     <div className="space-y-4">
       <PageHeader title={t('title')} />
 
-      {/* The page's one attention line (design convention 6), once the list has read its rows. */}
-      {!loading && !failed && previousSystemNotice}
+      {/* The page's one attention line (design convention 6), once the list
+          has read its rows. Rows with a ready-made match first: a row the
+          product can match is better matched than marked as booked
+          elsewhere, as on Bankrader. */}
+      {!loading && !failed && (canWrite && readyMatches.length > 0 ? (
+        <AttnLine action={{ label: t('ready_action'), onClick: () => setReviewing(readyMatches) }}>
+          {t('ready_line', { count: readyMatches.length })}
+        </AttnLine>
+      ) : (
+        previousSystemNotice
+      ))}
 
       {/* Each chip keeps its label on one line, and the row scrolls on its
           own when it is wider than a phone: the page never grows wider than
@@ -337,6 +354,15 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
           }}
           preferredJournalEntryId={matching.preferredJournalEntryId}
           preferredNote={matching.note}
+        />
+      )}
+      {reviewing && (
+        <ReadyMatchesDialog
+          matches={reviewing}
+          onOpenChange={(open) => {
+            if (!open) setReviewing(null)
+          }}
+          onMatched={() => void refreshBankRows()}
         />
       )}
       {skvMatch && (
