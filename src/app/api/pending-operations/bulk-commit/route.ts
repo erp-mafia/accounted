@@ -69,6 +69,8 @@ export const POST = withRouteContext(
     // Where the run stopped because the session no longer writes in this
     // company (its active company was switched in another tab).
     let stoppedAt: number | null = null
+    // The answer the stopped proposal would have had on its own.
+    let stoppedOwnResult: BulkCommitItemResult | null = null
     try {
       for (const [index, id] of commitOrder.entries()) {
         const op = opsById.get(id)
@@ -118,13 +120,6 @@ export const POST = withRouteContext(
         })
         if (result.status === 'committed') {
           results.push({ id, status: 'committed' })
-        } else if (await failedForCompanyContext(supabase, user.id, companyId, result)) {
-          // Not about the proposal: every claim and write left is refused the
-          // same way (the update policy hides the rows from the session), so
-          // each was reported as already claimed by another caller. The run
-          // stops here and the proposals are answered below.
-          stoppedAt = index
-          break
         } else {
           // The executor's error strings mix Swedish user messages with raw
           // Supabase/Zod English: map to Swedish before they land in the
@@ -137,11 +132,20 @@ export const POST = withRouteContext(
           const mapped = getErrorMessage(result.error ?? null, {
             statusCode: result.http_status ?? 500,
           })
-          if (result.status === 'rejected' && result.auto_rejected) {
-            results.push({ id, status: 'rejected', error: mapped })
-          } else {
-            results.push({ id, status: 'failed', error: mapped })
+          const own: BulkCommitItemResult =
+            result.status === 'rejected' && result.auto_rejected
+              ? { id, status: 'rejected', error: mapped }
+              : { id, status: 'failed', error: mapped }
+          if (await failedForCompanyContext(supabase, user.id, companyId, result)) {
+            // Not about the proposal: every claim and write left is refused
+            // the same way (the update policy hides the rows from the
+            // session), so each was reported as already claimed by another
+            // caller. The run stops here and the proposals are answered below.
+            stoppedAt = index
+            stoppedOwnResult = own
+            break
           }
+          results.push(own)
         }
       }
     } finally {
@@ -153,7 +157,8 @@ export const POST = withRouteContext(
       // 'pending' when its claim was refused (not started, and the page's next
       // request gets the door's refusal); 'committing' when the switch came
       // while it ran, as its outcome cannot be written in this company now
-      // and the recovery sweep settles it. The ones after it were not tried.
+      // and the recovery sweep settles it. Any other stored status is its own
+      // outcome, written before the switch. The ones after it were not tried.
       const reason = getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.'
       const [stopped, ...rest] = commitOrder.slice(stoppedAt)
       const { data: stored } = await supabase
@@ -162,7 +167,12 @@ export const POST = withRouteContext(
         .eq('id', stopped)
         .eq('company_id', companyId)
         .maybeSingle()
-      results.push(outcomeAfterLostAnswer(stopped, stored?.status as PendingOperation['status'] | undefined, reason))
+      const storedStatus = stored?.status as PendingOperation['status'] | undefined
+      results.push(
+        storedStatus === 'pending' || storedStatus === 'committing' || !stoppedOwnResult
+          ? outcomeAfterLostAnswer(stopped, storedStatus, reason)
+          : stoppedOwnResult,
+      )
       for (const id of rest) results.push({ id, status: 'not_started', error: reason })
       log.warn('bulk approval stopped: the session may no longer write in this company', {
         stoppedAtOperation: stopped,
@@ -182,7 +192,11 @@ export const POST = withRouteContext(
       not_started: counts.not_started,
     }
 
-    return NextResponse.json({ data: { results, summary } })
+    // `stopped` tells the page why the rest waits, so it asks the tab guard
+    // to check the active company even when no further request is sent.
+    return NextResponse.json({
+      data: { results, summary, ...(stoppedAt !== null ? { stopped: 'ACTIVE_COMPANY_CHANGED' } : {}) },
+    })
   },
   { requireWrite: true },
 )

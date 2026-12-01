@@ -734,6 +734,25 @@ describe('POST /api/pending-operations/bulk-commit', () => {
         { id: VALID_ID_3, status: 'not_started', error: reason },
       ])
       expect(body.data.summary).toMatchObject({ committed: 1, failed: 0, not_started: 2 })
+      // The page asks the tab guard from this, even when it sends no further request.
+      expect(body.data).toMatchObject({ stopped: 'ACTIVE_COMPANY_CHANGED' })
+    })
+
+    it('keeps the own outcome of a proposal whose refusal was stored before the switch', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      enqueue({ data: { status: 'rejected' } }) // its own refusal was written before the switch
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { status: 'failed', error: 'Transaktionen är redan bokförd.', http_status: 409, operation_status: 'rejected' }
+      })
+
+      const { body } = await approveThree()
+
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'failed', error: 'Transaktionen är redan bokförd.' },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
     })
 
     it('answers the proposal the switch met mid-commit as still running: its outcome is settled by the recovery sweep', async () => {
@@ -765,6 +784,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
 
       expect(mockCommit).toHaveBeenCalledTimes(3)
       expect(body.data.results.map((r) => r.status)).toEqual(['committed', 'failed', 'committed'])
+      expect(body.data).not.toHaveProperty('stopped')
     })
   })
 })
