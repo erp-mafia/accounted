@@ -63,6 +63,7 @@ import {
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
+import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
@@ -198,8 +199,19 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
         return { type: 'bankgiro' as const, bankgiro: order.payee_bankgiro ?? '', name: order.payee_name }
       case 'plusgiro':
         return { type: 'plusgiro' as const, plusgiro: order.payee_plusgiro ?? '', name: order.payee_name }
-      case 'bank_account':
-        return { type: 'bank_account' as const, clearing: order.payee_clearing ?? '', account: order.payee_account ?? '', name: order.payee_name }
+      case 'bank_account': {
+        // The account number every rail resolves (resolveDomesticBankAccount): an
+        // account typed with its clearing in front reaches the bank with the
+        // clearing once, as the payment files have always sent it. A pair that
+        // resolves to nothing goes as stored, for the provider to refuse.
+        const resolved = resolveDomesticBankAccount(order.payee_clearing, order.payee_account)
+        return {
+          type: 'bank_account' as const,
+          clearing: resolved.ok ? resolved.clearing : (order.payee_clearing ?? ''),
+          account: resolved.ok ? resolved.account : (order.payee_account ?? ''),
+          name: order.payee_name,
+        }
+      }
       case 'iban':
         return {
           type: 'iban' as const,
