@@ -22,7 +22,7 @@ describe('Att bokföra: rows the previous system already booked', () => {
 
   it('asks again whenever the count of bank rows changes, reads the marked rows away, and shows where they went', () => {
     const call = TO_BOOK.slice(TO_BOOK.indexOf('usePreviousSystemRowsNotice({'), TO_BOOK.indexOf('})', TO_BOOK.indexOf('usePreviousSystemRowsNotice({')))
-    expect(call).toContain('openRowCount: bankRowCount')
+    expect(call).toContain('openRowCount: readyLine || readyPending ? 0 : bankRowCount')
     expect(call).toContain('onMarked: () => void refreshBankRows()')
     expect(call).toContain('onShowIgnored: () => router.push(IGNORED_ROWS_HREF)')
     expect(TO_BOOK).toContain("rows.filter((r) => r.kind === 'bank').length")
@@ -30,19 +30,25 @@ describe('Att bokföra: rows the previous system already booked', () => {
 
   it('waits for the list before it says anything, under the top bar', () => {
     const header = TO_BOOK.indexOf('<PageHeader')
-    const gate = TO_BOOK.indexOf('{!loading && !failed && (', header)
+    const gate = TO_BOOK.indexOf('{!loading && !failed && !readyPending && (', header)
     expect(gate).toBeGreaterThan(header)
     expect(TO_BOOK.slice(gate, TO_BOOK.indexOf('<SegmentedControl'))).toContain('previousSystemNotice')
   })
 })
 
 describe('Att bokföra: rows with a ready-made match', () => {
-  const gate = TO_BOOK.indexOf('{!loading && !failed && (')
+  const gate = TO_BOOK.indexOf('{!loading && !failed && !readyPending && (')
   const line = TO_BOOK.slice(gate, TO_BOOK.indexOf('<SegmentedControl'))
 
   it('is the one attention line while there are any, before the previous-system line, and never for a viewer', () => {
-    expect(line).toContain('canWrite && readyMatches.length > 0 ? (')
+    expect(TO_BOOK).toContain('const readyLine = canWrite && readyMatches.length > 0')
+    expect(line).toContain('readyLine ? (')
     expect(line.indexOf("t('ready_line'")).toBeLessThan(line.indexOf('previousSystemNotice'))
+  })
+
+  it('says nothing while the checks behind the line are read, and asks nothing of the previous-system read meanwhile', () => {
+    expect(TO_BOOK).toContain('{!loading && !failed && !readyPending && (readyLine ? (')
+    expect(TO_BOOK).toContain('openRowCount: readyLine || readyPending ? 0 : bankRowCount')
   })
 
   it('opens the review on the matches as they were when the line was pressed, and reads the rows again after a run', () => {

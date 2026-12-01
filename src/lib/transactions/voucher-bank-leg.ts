@@ -39,7 +39,7 @@
  * its rows, under the verifikat's row lock (bulk_book_transactions,
  * 20261021001900): change one, change the other.
  */
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { ledgerLineAmountIn, type LedgerLineAmount } from '@/lib/bookkeeping/ledger-line-amount'
 import { roundOre } from '@/lib/money'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
@@ -92,7 +92,7 @@ type PointerHolderRow = {
  * that cannot see who holds a verifikat must not link to it.
  */
 export async function readBankLegHolders(
-  supabase: SupabaseClient,
+  supabase: SupabaseDataClient,
   companyId: string,
   journalEntryIds: string[],
   excludeTransactionIds: string[] = [],

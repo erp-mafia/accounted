@@ -20,18 +20,23 @@ export const maxDuration = 300
  * verifikat via the ordinary manual-link path with full server-side
  * revalidation per pair; pairs that went stale between suggestion and click
  * (entry reversed, verifikat consumed by another row, row booked elsewhere)
- * are skipped and reported rather than failing the batch.
+ * are skipped and reported rather than failing the batch. A caller that
+ * reviewed the pairs names the verifikat it saw per row
+ * (expected_journal_entry_ids): a row whose suggestion has moved on is
+ * skipped as suggestion_changed.
  */
 export const POST = withRouteContext(
   'reconciliation.bank.confirm_suggestions',
   async (request, { supabase, user, companyId }) => {
     const validation = await validateBody(request, ConfirmJeSuggestionsSchema)
     if (!validation.success) return validation.response
-    const { transaction_ids, action } = validation.data
+    const { transaction_ids, action, expected_journal_entry_ids } = validation.data
 
     const result =
       action === 'confirm'
-        ? await confirmJournalEntrySuggestions(supabase, companyId, user.id, transaction_ids)
+        ? await confirmJournalEntrySuggestions(supabase, companyId, user.id, transaction_ids, {
+            expectedJournalEntryIds: expected_journal_entry_ids,
+          })
         : await rejectJournalEntrySuggestions(supabase, companyId, user.id, transaction_ids)
 
     return NextResponse.json({

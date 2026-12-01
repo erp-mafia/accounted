@@ -4778,6 +4778,9 @@ export const RunReconciliationSchema = z.object({
 export const ConfirmJeSuggestionsSchema = z.object({
   transaction_ids: z.array(uuid).min(1).max(MAX_CONFIRM_SUGGESTION_IDS),
   action: z.enum(['confirm', 'reject']),
+  // The verifikat the person reviewed per bank row: a row whose suggestion
+  // names another one at the press is skipped (suggestion_changed).
+  expected_journal_entry_ids: z.record(uuid, uuid).optional(),
 })
 
 // ============================================================

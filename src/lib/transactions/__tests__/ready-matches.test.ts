@@ -1,14 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ToBookBankRow, ToBookSuggestionSources } from '@/lib/bookkeeping/to-book'
 import {
+  applyReadyMatchChecks,
   CONFIRM_SUGGESTIONS_URL,
   confirmReadyMatches,
   selectReadyMatches,
   type ReadyCounterpartInvoice,
   type ReadyMatch,
   type ReadyMatchAnswer,
+  type ReadyMatchChecks,
   type ReadyMatchCounterparts,
+  type ReadyVoucherLine,
 } from '../ready-matches'
+import type { BankLegHolder } from '../voucher-bank-leg'
 import { MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
 import { STRONG_MATCH_CONFIDENCE } from '@/lib/reconciliation/match-strength'
 
@@ -97,6 +101,7 @@ describe('selectReadyMatches: which rows qualify', () => {
         description: 'Row tx-1',
         amount: 1250,
         currency: 'SEK',
+        cashAccountId: 'cash-1',
         kind: 'invoice',
         counterpartId: 'inv-1',
         reference: '101',
@@ -225,6 +230,116 @@ describe('selectReadyMatches: which rows qualify', () => {
   })
 })
 
+const CHECKED: ReadyMatchChecks = {
+  bankHeldSupplierInvoices: new Set(),
+  voucherHolders: new Map(),
+  voucherLines: [],
+  cashAccounts: [
+    { id: 'cash-1', ledger_account: '1930', is_primary: true },
+    { id: 'cash-2', ledger_account: '1940', is_primary: false },
+  ],
+}
+
+/** A verifikat's line on a bank account, signed like the row: debit money in, credit money out. */
+function line(journalEntryId: string, accountNumber: string, amount: number): ReadyVoucherLine {
+  return {
+    journal_entry_id: journalEntryId,
+    account_number: accountNumber,
+    debit_amount: amount > 0 ? amount : 0,
+    credit_amount: amount < 0 ? -amount : 0,
+    currency: null,
+    amount_in_currency: null,
+  }
+}
+
+function holder(transactionId: string, amount: number, cashAccountId: string | null = 'cash-1'): BankLegHolder {
+  return { transactionId, amount, currency: 'SEK', cashAccountId }
+}
+
+describe('applyReadyMatchChecks: the single-row doors\' own questions', () => {
+  const selection = (ready: ReadyMatch[]) => ({ ready, leftOut: [] })
+
+  it('keeps a supplier invoice the bank holds no payment for, and leaves out one it holds a payment order for', () => {
+    const ready = [match('tx-free', 'supplier_invoice', 'si-free'), match('tx-held', 'supplier_invoice', 'si-held')]
+    const result = applyReadyMatchChecks(selection(ready), { ...CHECKED, bankHeldSupplierInvoices: new Set(['si-held']) })
+    expect(result.ready.map((m) => m.transactionId)).toEqual(['tx-free'])
+    expect(result.leftOut).toEqual([{ transactionId: 'tx-held', reason: 'held_payment' }])
+  })
+
+  it('leaves out every supplier invoice when the bank payment check did not run, and keeps the customer invoices', () => {
+    const ready = [match('tx-si', 'supplier_invoice'), match('tx-ci', 'invoice')]
+    const result = applyReadyMatchChecks(selection(ready), { ...CHECKED, bankHeldSupplierInvoices: null })
+    expect(result.ready.map((m) => m.transactionId)).toEqual(['tx-ci'])
+    expect(result.leftOut).toEqual([{ transactionId: 'tx-si', reason: 'unchecked' }])
+  })
+
+  it('keeps a verifikat whose movement on the row\'s bank account is the row\'s amount and that no other row holds', () => {
+    const ready = [match('tx-v', 'voucher', 'je-1')]
+    const result = applyReadyMatchChecks(selection(ready), { ...CHECKED, voucherLines: [line('je-1', '1930', 100), line('je-1', '3001', -100)] })
+    expect(result.ready.map((m) => m.transactionId)).toEqual(['tx-v'])
+    expect(result.leftOut).toEqual([])
+  })
+
+  it('leaves out a verifikat another row already holds on this account in this direction (voucher_consumed)', () => {
+    const ready = [match('tx-v', 'voucher', 'je-1'), match('tx-w', 'voucher', 'je-2'), match('tx-x', 'voucher', 'je-3')]
+    const result = applyReadyMatchChecks(selection(ready), {
+      ...CHECKED,
+      voucherHolders: new Map([
+        ['je-1', [holder('tx-other', 100)]],
+        // Held the other way, or on another bank account: room is left.
+        ['je-2', [holder('tx-refund', -100)]],
+        ['je-3', [holder('tx-elsewhere', 100, 'cash-2')]],
+      ]),
+      voucherLines: [line('je-1', '1930', 100), line('je-2', '1930', 100), line('je-3', '1930', 100)],
+    })
+    expect(result.ready.map((m) => m.transactionId)).toEqual(['tx-w', 'tx-x'])
+    expect(result.leftOut).toEqual([{ transactionId: 'tx-v', reason: 'voucher_consumed' }])
+  })
+
+  it('leaves out a samlingsverifikat whose movement on the account is not the row\'s amount (amount_mismatch)', () => {
+    const ready = [match('tx-v', 'voucher', 'je-sum'), match('tx-none', 'voucher', 'je-other-account')]
+    const result = applyReadyMatchChecks(selection(ready), {
+      ...CHECKED,
+      voucherLines: [line('je-sum', '1930', 100), line('je-sum', '1930', 250), line('je-other-account', '1940', 100)],
+    })
+    expect(result.ready).toEqual([])
+    expect(result.leftOut).toEqual([
+      { transactionId: 'tx-v', reason: 'amount_mismatch' },
+      { transactionId: 'tx-none', reason: 'amount_mismatch' },
+    ])
+  })
+
+  it('reads a row without a cash account on the primary account, as the confirm does', () => {
+    const ready = [{ ...match('tx-v', 'voucher', 'je-1'), cashAccountId: null }]
+    const result = applyReadyMatchChecks(selection(ready), {
+      ...CHECKED,
+      cashAccounts: [
+        { id: 'cash-1', ledger_account: '1930', is_primary: false },
+        { id: 'cash-2', ledger_account: '1920', is_primary: true },
+      ],
+      voucherLines: [line('je-1', '1920', 100)],
+    })
+    expect(result.ready.map((m) => m.transactionId)).toEqual(['tx-v'])
+  })
+
+  it('leaves out every verifikat when a read behind the checks failed', () => {
+    const ready = [match('tx-v', 'voucher', 'je-1'), match('tx-ci', 'invoice')]
+    for (const failed of [{ voucherHolders: null }, { voucherLines: null }, { cashAccounts: null }]) {
+      const result = applyReadyMatchChecks(selection(ready), { ...CHECKED, voucherLines: [line('je-1', '1930', 100)], ...failed })
+      expect(result.ready.map((m) => m.transactionId)).toEqual(['tx-ci'])
+      expect(result.leftOut).toEqual([{ transactionId: 'tx-v', reason: 'unchecked' }])
+    }
+  })
+
+  it('keeps what the selection left out, with its reasons', () => {
+    const result = applyReadyMatchChecks(
+      { ready: [match('tx-ci', 'invoice')], leftOut: [{ transactionId: 'tx-old', reason: 'stale' }] },
+      CHECKED,
+    )
+    expect(result.leftOut).toEqual([{ transactionId: 'tx-old', reason: 'stale' }])
+  })
+})
+
 function match(transactionId: string, kind: ReadyMatch['kind'], counterpartId = `cp-${transactionId}`): ReadyMatch {
   return {
     transactionId,
@@ -232,6 +347,7 @@ function match(transactionId: string, kind: ReadyMatch['kind'], counterpartId = 
     description: transactionId,
     amount: kind === 'supplier_invoice' ? -100 : 100,
     currency: 'SEK',
+    cashAccountId: 'cash-1',
     kind,
     counterpartId,
     reference: null,
@@ -264,7 +380,15 @@ describe('confirmReadyMatches: the single-row doors', () => {
     const run = await confirmReadyMatches(matches, post, describeAnswer)
 
     expect(post.mock.calls).toEqual([
-      [CONFIRM_SUGGESTIONS_URL, { transaction_ids: ['tx-v1', 'tx-v2'], action: 'confirm' }],
+      [
+        CONFIRM_SUGGESTIONS_URL,
+        {
+          transaction_ids: ['tx-v1', 'tx-v2'],
+          action: 'confirm',
+          // The verifikat each row was reviewed with: one the matcher rewrote since is skipped.
+          expected_journal_entry_ids: { 'tx-v1': 'cp-tx-v1', 'tx-v2': 'cp-tx-v2' },
+        },
+      ],
       ['/api/transactions/tx-i1/match-invoice', { invoice_id: 'cp-tx-i1' }],
       ['/api/transactions/tx-s1/match-supplier-invoice', { supplier_invoice_id: 'cp-tx-s1' }],
     ])

@@ -211,6 +211,26 @@ describe('confirmJournalEntrySuggestions', () => {
     ])
   })
 
+  it('skips a row whose suggestion now names another verifikat than the one reviewed, and confirms the one that does not', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    // TX_1: the matcher ran again after the review and now suggests another verifikat.
+    enqueue({ data: suggestionRow({ potential_journal_entry_id: 'je-rewritten' }) })
+    // TX_2: as reviewed.
+    enqueue({ data: suggestionRow({ id: TX_2 }) })
+    enqueue({ data: [] }, { data: [] })
+    enqueue({ data: { ledger_account: '1930' } })
+    enqueue({ data: matchingLegs() })
+
+    const result = await confirmJournalEntrySuggestions(supabase as never, 'company-1', 'user-1', [TX_1, TX_2], {
+      expectedJournalEntryIds: { [TX_1]: JE_1, [TX_2]: JE_1 },
+    })
+
+    expect(result.skipped).toEqual([{ transactionId: TX_1, reason: 'suggestion_changed' }])
+    expect(result.confirmed).toEqual([TX_2])
+    expect(manualLinkMock).toHaveBeenCalledTimes(1)
+    expect(manualLinkMock).toHaveBeenCalledWith(supabase, 'company-1', TX_2, JE_1, 'user-1', '1930', CONFIRMED)
+  })
+
   it('skips not-found and already-linked rows', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
     enqueue({ data: null }) // TX_1 not found

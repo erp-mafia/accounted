@@ -20,9 +20,22 @@
  * same counterpart are both left out: which of them paid it is the person's
  * call, on the row.
  *
+ * Then the questions the single-row doors ask before they confirm, on reads
+ * made for the rows that are left (applyReadyMatchChecks): a supplier invoice
+ * the bank still holds a signed or unsigned payment order for
+ * (checkBankHeldPayments, via bank_row) stays with the row's own dialog,
+ * which warns that the bank pays again if this row is not that payment; a
+ * verifikat another row already holds on this bank account in this
+ * direction, or whose movement on the account is not the row's amount (a
+ * samlingsverifikat), is left out with the reason the confirm would refuse
+ * it with (lib/reconciliation/suggestion-checks.ts, the confirm's own
+ * checks). A check that could not run leaves its rows out too.
+ *
  * Confirming runs the doors a single row is confirmed through, nothing new:
  * the verifikat proposals through the bulk confirm route that revalidates
- * each pair (POST /api/reconciliation/bank/confirm-suggestions), the invoices
+ * each pair (POST /api/reconciliation/bank/confirm-suggestions), naming the
+ * verifikat each row was reviewed with so a suggestion rewritten since is
+ * skipped instead of linked unseen, the invoices
  * one row at a time through the match routes (POST
  * /api/transactions/[id]/match-invoice, .../match-supplier-invoice). A pair
  * that went stale between the list and the press is refused by its route and
@@ -35,6 +48,14 @@ import { pickToBookSuggestion, type ToBookBankRow, type ToBookSuggestionSources 
 import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { isStrongMatch } from '@/lib/reconciliation/match-strength'
 import { MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
+import {
+  suggestionAmountProblem,
+  suggestionSettlementAccount,
+  suggestionVoucherConsumed,
+  type SettlementCashAccount,
+} from '@/lib/reconciliation/suggestion-checks'
+import type { LedgerLineAmount } from '@/lib/bookkeeping/ledger-line-amount'
+import type { BankLegHolder } from './voucher-bank-leg'
 
 export type ReadyMatchKind = 'invoice' | 'supplier_invoice' | 'voucher'
 
@@ -83,6 +104,8 @@ export interface ReadyMatch {
   description: string
   amount: number
   currency: string
+  /** The row's cash account: the bank account a verifikat is confirmed on. */
+  cashAccountId: string | null
   kind: ReadyMatchKind
   counterpartId: string
   /** The invoice's number or the verifikat's label; null for an invoice without a number. */
@@ -95,9 +118,20 @@ export interface ReadyMatch {
 /**
  * Why a row with a proposal is not among the ready ones: its pointer is
  * stale, the payment does not settle the invoice exactly, the verifikat
- * proposal is below the bar, or another open row has the same proposal.
+ * proposal is below the bar, another open row has the same proposal, the
+ * bank holds a payment order for the supplier invoice, another row already
+ * holds the verifikat on this account, the verifikat's movement on the
+ * account is not the row's amount, or a check behind it could not run.
  */
-export type ReadyMatchLeftOut = 'stale' | 'amount_differs' | 'weak' | 'shared'
+export type ReadyMatchLeftOut =
+  | 'stale'
+  | 'amount_differs'
+  | 'weak'
+  | 'shared'
+  | 'held_payment'
+  | 'voucher_consumed'
+  | 'amount_mismatch'
+  | 'unchecked'
 
 export interface ReadyMatchSelection {
   /** Newest first, as Att bokföra lists its rows. */
@@ -126,7 +160,14 @@ function candidateOf(
 ): ReadyMatch | ReadyMatchLeftOut | null {
   const shown = pickToBookSuggestion(row.id, found)
   const currency = row.currency ?? 'SEK'
-  const base = { transactionId: row.id, date: row.date, description: row.description, amount: row.amount, currency }
+  const base = {
+    transactionId: row.id,
+    date: row.date,
+    description: row.description,
+    amount: row.amount,
+    currency,
+    cashAccountId: row.cash_account_id,
+  }
   switch (shown?.kind) {
     case 'invoice': {
       const invoice = !row.invoice_id && row.potential_invoice_id ? counterparts.invoices.get(row.potential_invoice_id) : undefined
@@ -191,6 +232,56 @@ export function selectReadyMatches(
     else ready.push(m)
   }
   ready.sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1))
+  return { ready, leftOut }
+}
+
+/** A proposed verifikat's line on one of the company's bank accounts. */
+export interface ReadyVoucherLine extends LedgerLineAmount {
+  journal_entry_id: string
+  account_number: string
+}
+
+/**
+ * What the reads made for the selected rows answered: null where a read
+ * could not run, which leaves the rows it was for out ('unchecked').
+ */
+export interface ReadyMatchChecks {
+  /** The supplier invoices the bank holds a payment order for (checkBankHeldPayments, via bank_row). */
+  bankHeldSupplierInvoices: ReadonlySet<string> | null
+  /** The other rows holding each proposed verifikat (readBankLegHolders, the proposing rows left out). */
+  voucherHolders: ReadonlyMap<string, readonly BankLegHolder[]> | null
+  /** The proposed verifikat's lines on the company's bank accounts. */
+  voucherLines: readonly ReadyVoucherLine[] | null
+  /** The company's cash accounts: which ledger account a row is confirmed on. */
+  cashAccounts: readonly SettlementCashAccount[] | null
+}
+
+function checkedOut(match: ReadyMatch, checks: ReadyMatchChecks): ReadyMatchLeftOut | null {
+  if (match.kind === 'supplier_invoice') {
+    if (!checks.bankHeldSupplierInvoices) return 'unchecked'
+    return checks.bankHeldSupplierInvoices.has(match.counterpartId) ? 'held_payment' : null
+  }
+  // A customer invoice is paid to the company: no payment order of its own
+  // can pay it a second time.
+  if (match.kind !== 'voucher') return null
+  const { voucherHolders, voucherLines, cashAccounts } = checks
+  if (!voucherHolders || !voucherLines || !cashAccounts) return 'unchecked'
+  const row = { amount: match.amount, currency: match.currency, cash_account_id: match.cashAccountId }
+  if (suggestionVoucherConsumed(voucherHolders.get(match.counterpartId) ?? [], row)) return 'voucher_consumed'
+  const account = suggestionSettlementAccount(match.cashAccountId, cashAccounts)
+  const lines = voucherLines.filter((l) => l.journal_entry_id === match.counterpartId && l.account_number === account)
+  return suggestionAmountProblem(lines, row, account) === null ? null : 'amount_mismatch'
+}
+
+/** The selection with the rows the single-row doors' own questions would stop moved out. */
+export function applyReadyMatchChecks(selection: ReadyMatchSelection, checks: ReadyMatchChecks): ReadyMatchSelection {
+  const ready: ReadyMatch[] = []
+  const leftOut = [...selection.leftOut]
+  for (const match of selection.ready) {
+    const reason = checkedOut(match, checks)
+    if (reason) leftOut.push({ transactionId: match.transactionId, reason })
+    else ready.push(match)
+  }
   return { ready, leftOut }
 }
 
@@ -269,10 +360,17 @@ export async function confirmReadyMatches(
     message: answer ? describe(answer) : null,
   })
 
-  const vouchers = matches.filter((m) => m.kind === 'voucher').map((m) => m.transactionId)
+  const vouchers = matches.filter((m) => m.kind === 'voucher')
   for (let i = 0; i < vouchers.length && !stopped; i += MAX_CONFIRM_SUGGESTION_IDS) {
-    const ids = vouchers.slice(i, i + MAX_CONFIRM_SUGGESTION_IDS)
-    const answer = await send(CONFIRM_SUGGESTIONS_URL, { transaction_ids: ids, action: 'confirm' })
+    const part = vouchers.slice(i, i + MAX_CONFIRM_SUGGESTION_IDS)
+    const ids = part.map((m) => m.transactionId)
+    // The verifikat each row was reviewed with: a suggestion the matcher has
+    // rewritten since is skipped, never linked unseen.
+    const answer = await send(CONFIRM_SUGGESTIONS_URL, {
+      transaction_ids: ids,
+      action: 'confirm',
+      expected_journal_entry_ids: Object.fromEntries(part.map((m) => [m.transactionId, m.counterpartId])),
+    })
     if (switched(answer)) {
       stopped = true
       break

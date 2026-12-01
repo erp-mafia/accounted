@@ -24,15 +24,25 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { findSalaryRunPayouts } from '@/lib/transactions/salary-run-payouts'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
+import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { fetchExpensePayoutMatches, fetchPotentialMatches } from '@/components/transactions/potential-matches'
 import {
+  applyReadyMatchChecks,
   NO_READY_MATCH_COUNTERPARTS,
   selectReadyMatches,
   type ReadyCounterpartInvoice,
   type ReadyCounterpartVoucher,
   type ReadyMatch,
+  type ReadyMatchChecks,
   type ReadyMatchCounterparts,
+  type ReadyVoucherLine,
 } from '@/lib/transactions/ready-matches'
+import { askAboutBankHeldPayments } from '@/components/payments/bank-held-payments-client'
+import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
+import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-scope'
+import type { SettlementCashAccount } from '@/lib/reconciliation/suggestion-checks'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
  * The inbox rows, as Inkommande reads them (components/inkorg/use-inkorg-data.ts):
@@ -231,6 +241,71 @@ async function readLedgerExplained(): Promise<ReadonlySet<string>> {
   return explained ?? NO_ROWS_EXPLAINED
 }
 
+const READY_CHECKS_KEY = 'to-book:ready-checks'
+
+/**
+ * The questions the single-row doors ask before they confirm, read for the
+ * rows the ready-made matches selected (lib/transactions/ready-matches.ts,
+ * applyReadyMatchChecks): the payment orders the bank holds for the supplier
+ * invoices (checkBankHeldPayments through its route, as the match dialog
+ * asks), and for the verifikat proposals who else holds each verifikat
+ * (readBankLegHolders) and the verifikat's lines on the company's bank
+ * accounts (`cashAccounts`, the reference read; null when it failed). Never
+ * rejects: a read that fails answers null, and its rows are left out.
+ */
+async function readReadyMatchChecks(
+  companyId: string,
+  candidates: readonly ReadyMatch[],
+  cashAccounts: readonly SettlementCashAccount[] | null,
+): Promise<ReadyMatchChecks> {
+  const supabase = createClient()
+  const supplierInvoiceIds = [...new Set(candidates.filter((m) => m.kind === 'supplier_invoice').map((m) => m.counterpartId))]
+  const vouchers = candidates.filter((m) => m.kind === 'voucher')
+  const voucherIds = [...new Set(vouchers.map((m) => m.counterpartId))]
+
+  const bankHeld = async (): Promise<ReadonlySet<string> | null> => {
+    if (supplierInvoiceIds.length === 0) return new Set()
+    const answer = await askAboutBankHeldPayments(supplierInvoiceIds, 'bank_row')
+    if (answer.failed) return null
+    return new Set(answer.warnings.flatMap((w) => (w.supplier_invoice_id ? [w.supplier_invoice_id] : [])))
+  }
+  const voucherChecks = async (): Promise<Pick<ReadyMatchChecks, 'voucherHolders' | 'voucherLines' | 'cashAccounts'>> => {
+    if (voucherIds.length === 0) return { voucherHolders: new Map(), voucherLines: [], cashAccounts: [] }
+    // The proposing rows are open, so none of them holds a verifikat: leaving
+    // them all out leaves out each row itself, as the confirm does.
+    const held = await readBankLegHolders(supabase, companyId, voucherIds, vouchers.map((m) => m.transactionId))
+    if (!cashAccounts) return { voucherHolders: held.ok ? held.holders : null, voucherLines: null, cashAccounts: null }
+    const accounts = [
+      ...new Set([...cashAccounts.flatMap((a) => (a.ledger_account ? [a.ledger_account] : [])), DEFAULT_SETTLEMENT_ACCOUNT]),
+    ]
+    const lines = await readInSlices<ReadyVoucherLine>(voucherIds, async (slice) => ({
+      data: await fetchAllRows<ReadyVoucherLine>(({ from, to }) =>
+        supabase
+          .from('journal_entry_lines')
+          .select('id, journal_entry_id, account_number, debit_amount, credit_amount, currency, amount_in_currency')
+          .in('journal_entry_id', slice)
+          .in('account_number', accounts)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      error: null,
+    }))
+    if (lines.error) console.error('[to-book] verifikat lines read failed', lines.error)
+    return {
+      voucherHolders: held.ok ? held.holders : null,
+      voucherLines: lines.error ? null : lines.data,
+      cashAccounts,
+    }
+  }
+  const [bankHeldSupplierInvoices, voucher] = await Promise.all([bankHeld(), voucherChecks()])
+  return { bankHeldSupplierInvoices, ...voucher }
+}
+
+/** A short stand-in for the selected matches, so the checks are read again when they change. */
+function matchesSignature(matches: readonly ReadyMatch[]): string {
+  return matches.map((m) => `${m.transactionId}:${m.counterpartId}`).join(',')
+}
+
 /** The skattekonto events to book, whole, for the booking dialog the list opens them in. */
 export interface ToBookSkattekonto {
   rows: SkattekontoTransactionWithSuggestion[]
@@ -281,9 +356,11 @@ export interface ToBookRowsRead {
   /**
    * The open bank rows whose proposed match is ready to confirm as it stands
    * (lib/transactions/ready-matches.ts), newest first. Empty until the
-   * suggestions are read.
+   * suggestions and the checks behind them are read.
    */
   readyMatches: ReadyMatch[]
+  /** The checks behind the ready-made matches are still being read. */
+  readyPending: boolean
 }
 
 /** Read only when nothing is cached: the booking screen steps through rows the list already read. */
@@ -323,13 +400,33 @@ export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?
       ),
     [bankRows, docs.data, skattekonto.rows, found, ledger],
   )
-  const readyMatches = useMemo(
+  // The ready-made matches: selected on what the suggestions read answered,
+  // then the single-row doors' own questions, read for the selected rows only.
+  const readySelection = useMemo(
     () =>
       suggested.data && bankRows
-        ? selectReadyMatches(bankRows, { ...suggested.data.found, ledger }, suggested.data.counterparts).ready
-        : NO_READY_MATCHES,
+        ? selectReadyMatches(bankRows, { ...suggested.data.found, ledger }, suggested.data.counterparts)
+        : null,
     [bankRows, suggested.data, ledger],
   )
+  const readySignature = readySelection ? matchesSignature(readySelection.ready) : ''
+  // Which bank account a verifikat is confirmed on comes from the cash
+  // accounts: the checks wait for them, and a failed read checks nothing.
+  const cash = useCashAccounts()
+  const cashAccounts = cash.error ? null : cash.isLoading ? undefined : cash.cashAccounts
+  const cashSignature = cashAccounts ? cashAccounts.map((a) => `${a.id}:${a.ledger_account}:${a.is_primary}`).join(',') : String(cashAccounts)
+  const readyChecks = useSWR(
+    enabled && companyId && readySelection && readySelection.ready.length > 0 && cashAccounts !== undefined
+      ? [READY_CHECKS_KEY, companyId, readySignature, cashSignature]
+      : null,
+    () => readReadyMatchChecks(companyId as string, readySelection?.ready ?? [], cashAccounts ?? null),
+    options,
+  )
+  const readyMatches = useMemo(
+    () => (readySelection && readyChecks.data ? applyReadyMatchChecks(readySelection, readyChecks.data).ready : NO_READY_MATCHES),
+    [readySelection, readyChecks.data],
+  )
+  const readyPending = Boolean(readySelection && readySelection.ready.length > 0 && !readyChecks.data && !readyChecks.error)
   // A row opens where its suggestion says, so the list waits for the
   // suggestions of the rows it shows (never for the ledger's own answer,
   // which is the slow one and arrives on the rows when it comes).
@@ -344,5 +441,6 @@ export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?
     refreshBankRows: () => Promise.all([bank.mutate(), explained.mutate()]),
     refreshSkattekonto: () => skv.mutate(),
     readyMatches,
+    readyPending,
   }
 }

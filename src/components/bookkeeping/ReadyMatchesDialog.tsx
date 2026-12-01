@@ -26,7 +26,14 @@ import {
 import { cn, formatDate } from '@/lib/utils'
 
 /** The confirm route's skip reasons that have a sentence of their own. */
-const SKIP_REASONS_WITH_TEXT = new Set(['not_found', 'no_suggestion', 'already_linked', 'voucher_consumed', 'amount_mismatch'])
+const SKIP_REASONS_WITH_TEXT = new Set([
+  'not_found',
+  'no_suggestion',
+  'suggestion_changed',
+  'already_linked',
+  'voucher_consumed',
+  'amount_mismatch',
+])
 
 /**
  * Att bokföra's ready-made matches, reviewed and confirmed in one go

@@ -76,8 +76,11 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   // and its next row keep it.
   const filter = toBookFilterFromSlug(useSearchParams().get(TO_BOOK_FILTER_PARAM))
   const setFilter = (next: ToBookFilter) => router.replace(toBookListHref(next), { scroll: false })
-  const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto, readyMatches } = useToBookRows()
+  const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto, readyMatches, readyPending } =
+    useToBookRows()
   const { canWrite } = useCanWrite()
+  // The ready-made matches' line wins the page's one attention line.
+  const readyLine = canWrite && readyMatches.length > 0
   // The ready-made matches under review, held as they were when the line was pressed.
   const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
   // The bank row the matcher is open for, held as it was when opened: the
@@ -97,10 +100,12 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   // Bank rows from before the imported books end that the previous system
   // already booked: the line and the confirm Bankrader shows
   // (PreviousSystemRowsNotice, the same read and write), asked again whenever
-  // the count of bank rows here changes. Marked rows are read away.
+  // the count of bank rows here changes. Marked rows are read away. Not asked
+  // while the ready-made matches' line has the page (a count of 0 asks
+  // nothing), nor while the checks behind that line are read.
   const bankRowCount = useMemo(() => rows.filter((r) => r.kind === 'bank').length, [rows])
   const previousSystemNotice = usePreviousSystemRowsNotice({
-    openRowCount: bankRowCount,
+    openRowCount: readyLine || readyPending ? 0 : bankRowCount,
     onMarked: () => void refreshBankRows(),
     onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
   })
@@ -179,7 +184,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
           has read its rows. Rows with a ready-made match first: a row the
           product can match is better matched than marked as booked
           elsewhere, as on Bankrader. */}
-      {!loading && !failed && (canWrite && readyMatches.length > 0 ? (
+      {!loading && !failed && !readyPending && (readyLine ? (
         <AttnLine action={{ label: t('ready_action'), onClick: () => setReviewing(readyMatches) }}>
           {t('ready_line', { count: readyMatches.length })}
         </AttnLine>
