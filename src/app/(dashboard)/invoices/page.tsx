@@ -1086,7 +1086,7 @@ export default function InvoicesPage() {
           failed.push({ id, error: await getResponseErrorMessage(res, 'invoice', locale === 'en' ? 'en' : 'sv') })
         }
       } catch (err) {
-        failed.push({ id, error: getErrorMessage(err) })
+        failed.push({ id, error: getErrorMessage(err, { context: 'invoice', locale: locale === 'en' ? 'en' : 'sv' }) })
       }
       setBulkSendProgress({ done: sent.length + failed.length, total: ids.length })
     }
