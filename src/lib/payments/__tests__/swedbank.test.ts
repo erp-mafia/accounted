@@ -144,5 +144,8 @@ describe('swedbankClearingMissesFifthDigit', () => {
     // "8327-9 123456789" split as clearing 8327 and account 9123456789: the fifth digit (9, mod 10 of 8327) leads the account.
     expect(swedbankClearingMissesFifthDigit('8327', '9123456789', 'HANDSESS')).toBe(false)
     expect(swedbankClearingMissesFifthDigit('8327', '9-123 456 789', 'ESSESESS')).toBe(false)
+    // Typed with the clearing repeated in front: the account itself still leads with the fifth digit.
+    expect(swedbankClearingMissesFifthDigit('8327', '83279123456', 'HANDSESS')).toBe(false)
+    expect(swedbankClearingMissesFifthDigit('8327', '83271234567', 'HANDSESS')).toBe(true)
   })
 })
