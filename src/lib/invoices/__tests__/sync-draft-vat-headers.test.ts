@@ -183,6 +183,34 @@ describe('syncDraftVatHeadersForCustomer', () => {
     ])
   })
 
+  it('stamps no notice on a momsbefriad seller\'s räntefaktura, also with a sales line, as the preview does', async () => {
+    mock.enqueueMany([
+      { data: { id: 'customer-1', customer_type: 'swedish_business', country: 'SE', vat_number: null, vat_number_validated: false } },
+      {
+        data: [
+          {
+            id: 'draft-1',
+            document_type: 'invoice',
+            is_late_interest_invoice: true,
+            vat_treatment: 'exempt',
+            moms_ruta: null,
+            reverse_charge_text: SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
+            items: [{ vat_rate: 0, line_type: 'product', revenue_account: '3001' }],
+          },
+        ],
+      },
+      { data: { vat_registered: false } },
+      { data: { vat_small_business_exemption: true } },
+      { data: null, error: null },
+    ])
+
+    await syncDraftVatHeadersForCustomer(supabase, 'company-1', 'customer-1')
+
+    expect(mock.findCall('invoices', 'update')).toEqual([
+      { vat_treatment: 'exempt', moms_ruta: null, reverse_charge_text: null },
+    ])
+  })
+
   it('writes nothing when the header already matches', async () => {
     mock.enqueueMany([
       { data: validatedFr },

@@ -16,6 +16,7 @@ interface DraftRow {
   vat_treatment_override: InvoiceVatTreatmentOverride | null
   delivery_country: string | null
   document_type: string | null
+  is_late_interest_invoice?: boolean | null
   items: { vat_rate: number | null; line_type: string | null; revenue_account?: string | null }[] | null
 }
 
@@ -87,7 +88,7 @@ export async function syncDraftVatHeadersForCustomer(
     const { data: drafts } = await followingDrafts(
       supabase,
       companyId,
-      'id, vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override, delivery_country, document_type, items:invoice_items(vat_rate, line_type, revenue_account)',
+      'id, vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override, delivery_country, document_type, is_late_interest_invoice, items:invoice_items(vat_rate, line_type, revenue_account)',
     ).eq('customer_id', customerId)
     if (!drafts || drafts.length === 0) return 0
 
@@ -136,6 +137,7 @@ export async function syncDraftVatHeadersForCustomer(
         vatRegistered,
         smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, current, draft.items ?? [], {
           documentType: draft.document_type,
+          lateInterest: draft.is_late_interest_invoice === true,
         }),
       })
       if (

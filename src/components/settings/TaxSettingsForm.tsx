@@ -91,13 +91,15 @@ export function TaxSettingsForm({
   const [vatRegistered, setVatRegistered] = useState(settings.vat_registered ?? false)
   const [smallBusinessExemption, setSmallBusinessExemption] = useState(settings.vat_small_business_exemption ?? false)
   // A save that registers the company turns the exemption off on the server:
-  // follow the stored value when a save changes it, so turning registration
-  // off later neither shows nor resends what the server cleared. A choice not
-  // yet saved stays while the stored value holds.
+  // follow the stored value when a save changes the exemption or the
+  // registration, so turning registration off later neither shows nor resends
+  // what the server cleared, also when the switch was on but never saved.
+  // A choice not yet saved stays while neither stored value changes.
   const storedExemption = settings.vat_small_business_exemption ?? false
-  const [followedExemption, setFollowedExemption] = useState(storedExemption)
-  if (storedExemption !== followedExemption) {
-    setFollowedExemption(storedExemption)
+  const storedPair = `${settings.vat_registered ?? false}:${storedExemption}`
+  const [followedPair, setFollowedPair] = useState(storedPair)
+  if (storedPair !== followedPair) {
+    setFollowedPair(storedPair)
     setSmallBusinessExemption(storedExemption)
   }
   const [fSkatt, setFSkatt] = useState(settings.f_skatt ?? true)

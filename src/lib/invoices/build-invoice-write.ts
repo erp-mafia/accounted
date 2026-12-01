@@ -322,9 +322,9 @@ export async function buildInvoiceWriteData(params: {
   const notVatRegistered = vatSettings?.vat_registered === false
   // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from
   // it. A failed read refuses the write rather than store an invoice without
-  // the notice it needs.
+  // the notice it needs. A delivery note carries no notice, so it never reads it.
   let smallBusinessExemption = false
-  if (notVatRegistered) {
+  if (notVatRegistered && documentType !== 'delivery_note') {
     const exemptionRead = await readSmallBusinessExemption(supabase, companyId)
     if (!exemptionRead.ok) return { ok: false, dbError: exemptionRead.error }
     smallBusinessExemption = exemptionRead.exemption

@@ -214,6 +214,23 @@ describe('buildInvoiceWriteData', () => {
       expect(result).toMatchObject({ ok: false, dbError: { code: '08006' } })
     })
 
+    it('never reads the exemption for a delivery note, so a failed read cannot refuse it', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { vat_registered: false }, error: null })
+      const result = await call(
+        enqueue,
+        supabase as unknown as SupabaseClient,
+        makeCustomer({ customer_type: 'swedish_business' }),
+        { ...baseHeader, items: [{ description: 'Konsult', quantity: 1, unit: 'tim', unit_price: 1000 }] },
+        'delivery_note',
+      )
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.invoiceFields.reverse_charge_text).toBeNull()
+      expect(findCalls('company_settings', 'select').map((args) => args[0])).not.toContain('vat_small_business_exemption')
+    })
+
     it('reads the exemption as off while its column is not in the database yet', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: { vat_registered: false }, error: null })
