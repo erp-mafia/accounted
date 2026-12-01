@@ -351,6 +351,40 @@ describe('presentation in whole kronor', () => {
     expect(spec.warnings).toEqual([])
     expect(equitySpecificationIssues(spec, mapping)).toEqual([])
   })
+  it('never moves a krona of rounding onto a dividend or disposition booked in whole kronor', () => {
+    // Balanserat resultat closed last year on 48 316,44, and the balance
+    // sheet's comparison column shows 48 317: its own rounding put the
+    // side's krona there. This year adds last year's result of 152 103,00
+    // and pays the dividend the stämma decided, 190 000,00, to close on
+    // 10 419,44 (10 419). Printed, 48 317 + 152 103 - 190 000 is 10 420:
+    // the krona belongs to no booked amount, and the dividend stays the
+    // decided 190 000.
+    const current = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 48_316.44, 10_419.44), tb('2099', 152_103, 205_023.04)],
+      [
+        entry([['2099', 152_103, 0], ['2091', 0, 152_103]]),
+        entry([['2091', 190_000, 0], ['2898', 0, 190_000]]),
+        entry([['8999', 205_023.04, 0], ['2099', 0, 205_023.04]], { source_type: 'year_end' }),
+      ],
+    )
+    const previous = year(
+      [tb('2081', 25_000, 25_000), tb('2091', 48_316.44, 48_316.44), tb('2099', 0, 152_103)],
+      [entry([['8999', 152_103, 0], ['2099', 0, 152_103]], { source_type: 'year_end' })],
+      { fiscal_period_id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    const mapping = balanceSheet(
+      { Aktiekapital: 25_000, BalanseratResultat: 10_419, AretsResultatEgetKapital: 205_023 },
+      { Aktiekapital: 25_000, BalanseratResultat: 48_317, AretsResultatEgetKapital: 152_103 },
+    )
+    const spec = buildEquitySpecification({ posts: POSTS, current, previous, balanceSheet: mapping })
+    const post = spec.current.posts.find((p) => p.concept === 'BalanseratResultat')!
+    // The opening stays last year's printed close (the same fact in the iXBRL).
+    expect(post).toMatchObject({ opening: 48_317, closing: 10_419 })
+    expect(post.movements).toEqual({ resultatdisposition: 152_103, utdelning: -190_000, ovrigt: -1 })
+    expect(spec.current.totals.movements.utdelning).toBe(-190_000)
+    expect(spec.warnings).toEqual([])
+    expect(equitySpecificationIssues(spec, mapping)).toEqual([])
+  })
 })
 
 describe('k2EquityTableInput', () => {
