@@ -47,6 +47,7 @@ import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
 import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice'
 import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
+import { useNoMailDomains } from '@/components/invoices/use-no-mail-domains'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import { ChevronDownIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -409,6 +410,19 @@ export default function SendInvoiceDialog({
     : exceedsInvoiceEmailRecipientLimit(resolvedRecipients)
       ? t('recipient_too_many', { count: MAX_INVOICE_EMAIL_RECIPIENTS })
       : null
+  // The domains this send goes to that DNS says take no mail: a mistyped
+  // domain is said before the send, never refused. By hand, the customer's
+  // address is the one the person will have used. Bcc only where it shows.
+  const noMailDomains = useNoMailDomains(
+    mode === 'email'
+      ? [
+          ...resolvedRecipients.to,
+          ...resolvedRecipients.cc,
+          ...(canCustomizeRecipients ? resolvedRecipients.bcc : []),
+        ]
+      : [invoice.customer?.email ?? ''],
+    open,
+  )
 
   // Seed the editable grid from the proposal, and follow the proposal while
   // the user has not edited it (a refreshed company setting can change the
@@ -801,6 +815,25 @@ export default function SendInvoiceDialog({
                   </div>
                 )}
               </dl>
+            )}
+
+            {/* A recipient domain that takes no mail (DNS): said here, under
+                who gets it; the send still goes. data-ph-mask: the domain
+                is the customer's. */}
+            {noMailDomains.length > 0 && (
+              <AttnLine
+                action={
+                  invoice.customer?.id
+                    ? { label: t('recipient_domain_open_customer'), href: `/customers/${invoice.customer.id}` }
+                    : undefined
+                }
+              >
+                <span data-ph-mask="">
+                  {noMailDomains.length === 1
+                    ? t('recipient_domain_no_mail', { domain: noMailDomains[0] })
+                    : t('recipient_domains_no_mail', { domains: noMailDomains.join(', ') })}
+                </span>
+              </AttnLine>
             )}
 
             {showAttachments && (
