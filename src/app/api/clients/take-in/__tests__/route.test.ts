@@ -24,7 +24,7 @@ import { GET, POST } from '../route'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 const sessionSupabase = { tag: 'session' }
-const candidate = { companyId: COMPANY, name: 'Kundbolaget AB', orgNumber: '556677-8899', pending: false, declined: false }
+const candidate = { companyId: COMPANY, name: 'Kundbolaget AB', orgNumber: '556677-8899', pending: false, declined: false, ownedByYou: false }
 
 function post(body: unknown): Request {
   return new Request('https://app.test/api/clients/take-in', {
@@ -41,7 +41,7 @@ beforeEach(() => {
   mocks.requireAuth.mockResolvedValue({ user: { id: 'user-1' }, supabase: sessionSupabase, error: null })
   mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'admin' })
   mocks.list.mockResolvedValue([candidate])
-  mocks.request.mockResolvedValue({ ok: true, created: true, candidate: { ...candidate, pending: true } })
+  mocks.request.mockResolvedValue({ ok: true, created: true, moved: false, candidate: { ...candidate, pending: true } })
   mocks.mail.mockResolvedValue({ emailSent: true })
 })
 
@@ -127,8 +127,24 @@ describe('POST /api/clients/take-in', () => {
     )
   })
 
+  it('answers 409 when the move of a company the caller owns is refused', async () => {
+    mocks.request.mockResolvedValue({ ok: false, reason: 'refused', message: 'already a byrå client' })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post({ company_id: COMPANY })))
+    expect(status).toBe(409)
+    expect(body.error.message).toContain('ladda om')
+    expect(mocks.mail).not.toHaveBeenCalled()
+  })
+
+  it('moves a company the caller owns at once and mails nobody', async () => {
+    mocks.request.mockResolvedValue({ ok: true, created: false, moved: true, candidate: { ...candidate, ownedByYou: true } })
+    const { status, body } = await parseJsonResponse<{ data: { created: boolean; moved: boolean; email_sent: boolean } }>(await POST(post({ company_id: COMPANY })))
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ created: false, moved: true, email_sent: false })
+    expect(mocks.mail).not.toHaveBeenCalled()
+  })
+
   it('mails nobody when the ask was already open', async () => {
-    mocks.request.mockResolvedValue({ ok: true, created: false, candidate: { ...candidate, pending: true } })
+    mocks.request.mockResolvedValue({ ok: true, created: false, moved: false, candidate: { ...candidate, pending: true } })
     const { status, body } = await parseJsonResponse<{ data: { created: boolean; email_sent: boolean } }>(await POST(post({ company_id: COMPANY })))
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ created: false, email_sent: false })

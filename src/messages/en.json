@@ -10988,7 +10988,7 @@
     "bank_switch_bulk_sent": "{sent, plural, =0 {No emails sent} =1 {1 email sent} other {# emails sent}}{recent, plural, =0 {} other {, # skipped (emailed recently)}}",
     "take_in_button": "Take in existing company",
     "take_in_title": "Take in an existing company",
-    "take_in_description": "Companies where the client has already invited you. The owner gets an email and answers in the company. Once the owner approves, the company joins your clients and is added to your agreement.",
+    "take_in_description": "Companies where the client has already invited you. The owner gets an email and answers in the company. Once the owner approves, the company joins your clients and is added to your agreement. Companies you own yourself you move in directly.",
     "take_in_empty": "No companies to take in. Ask the client to invite you to their company under Settings > Users, and it will show up here.",
     "take_in_load_failed": "The companies could not be loaded. Try again.",
     "take_in_ask": "Ask the owner",
@@ -10996,7 +10996,11 @@
     "take_in_asked_mailed": "The owner has been emailed the request.",
     "take_in_asked": "The owner will find the request under Settings > Users in the company.",
     "take_in_failed": "The request could not be sent",
-    "take_in_declined": "The owner said no"
+    "take_in_declined": "The owner said no",
+    "take_in_move": "Move in",
+    "take_in_move_confirm": "The byrå's staff get access, and the company cannot be moved back in the app.",
+    "take_in_moved": "{company} is now among your clients",
+    "take_in_move_failed": "The company could not be moved in"
   },
   "byra": {
     "home_title": "Home",

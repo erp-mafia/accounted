@@ -10988,7 +10988,7 @@
     "bank_switch_bulk_sent": "{sent, plural, =0 {Inga mejl skickade} =1 {1 mejl skickat} other {# mejl skickade}}{recent, plural, =0 {} other {, # hoppades över (mejlade nyligen)}}",
     "take_in_button": "Ta in befintligt bolag",
     "take_in_title": "Ta in ett befintligt bolag",
-    "take_in_description": "Bolag där kunden redan har bjudit in dig. Ägaren får ett mejl och svarar i bolaget. När ägaren godkänner hamnar bolaget bland klienterna och läggs till i ert avtal.",
+    "take_in_description": "Bolag där kunden redan har bjudit in dig. Ägaren får ett mejl och svarar i bolaget. När ägaren godkänner hamnar bolaget bland klienterna och läggs till i ert avtal. Bolag du själv äger flyttar du in direkt.",
     "take_in_empty": "Inga bolag att ta in. Be kunden bjuda in dig till sitt bolag under Inställningar > Användare, så syns det här.",
     "take_in_load_failed": "Bolagen kunde inte hämtas. Försök igen.",
     "take_in_ask": "Fråga ägaren",
@@ -10996,7 +10996,11 @@
     "take_in_asked_mailed": "Ägaren har fått ett mejl med frågan.",
     "take_in_asked": "Frågan väntar på ägaren under Inställningar > Användare i bolaget.",
     "take_in_failed": "Frågan kunde inte skickas",
-    "take_in_declined": "Ägaren tackade nej"
+    "take_in_declined": "Ägaren tackade nej",
+    "take_in_move": "Flytta in",
+    "take_in_move_confirm": "Byråns medarbetare får tillgång, och bolaget går inte att flytta tillbaka i appen.",
+    "take_in_moved": "{company} ligger nu bland klienterna",
+    "take_in_move_failed": "Bolaget kunde inte flyttas in"
   },
   "byra": {
     "home_title": "Hem",
