@@ -123,6 +123,32 @@ describe('mapBankFeedRows', () => {
     expect(mapped.rows.map((r) => r.raw_document_id)).toEqual(['doc-1', null, null, null])
     expect(mapped.rowsWithoutPage).toBe(2)
   })
+
+  it('titles a row whose only text is the structured remittance with it, as Enable Banking did, not "Okänd transaktion"', () => {
+    // The shape the service returns for Swedbank's monthly fee and interest
+    // rows: no message, no counterparty, the text in the structured remittance.
+    const swedbank = (reference: string) => row({ description: 'Okänd transaktion', counterparty_name: null, reference, merchant_category_code: null, bank_transaction_code: null })
+    const mapped = mapBankFeedRows({
+      rows: [swedbank('Pris banktjänster enligt faktura'), swedbank('Utlåningsränta')],
+      account, connectionId: 'conn-1', archivedPageIds: [],
+    }).rows
+    expect(mapped.map((r) => r.description)).toEqual(['Pris banktjänster enligt faktura', 'Utlåningsränta'])
+    expect(mapped.map((r) => r.reference)).toEqual(['Pris banktjänster enligt faktura', 'Utlåningsränta'])
+  })
+
+  it('keeps the bank message and the counterparty name ahead of the structured remittance, and the placeholder when the bank sent no text', () => {
+    const mapped = mapBankFeedRows({
+      rows: [
+        row({ description: 'Kortköp ICA', reference: '4711000000009' }),
+        row({ booking_date: '2026-10-02', description: '', counterparty_name: 'ICA Maxi', reference: '4711000000009' }),
+        row({ booking_date: '2026-10-03', description: 'Okänd transaktion', counterparty_name: null, reference: '  ' }),
+        row({ booking_date: '2026-10-04', description: 'Okänd transaktion', counterparty_name: null, reference: null }),
+        row({ booking_date: '2026-10-05', description: 'Okänd transaktion', counterparty_name: '  ', reference: 'Sparränta' }),
+      ],
+      account, connectionId: 'conn-1', archivedPageIds: [],
+    }).rows
+    expect(mapped.map((r) => r.description)).toEqual(['Kortköp ICA', 'ICA Maxi', 'Okänd transaktion', 'Okänd transaktion', 'Sparränta'])
+  })
 })
 
 describe('syncOpenPaymentsAccount', () => {
