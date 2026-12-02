@@ -310,7 +310,7 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
       expect(voucher).toEqual({ journalEntryId: ENTRY_1, entryDate: '2026-09-01', lines: bankPayment.lines })
     })
 
-    it('hands a skattekonto inbetalning draft to the bank matcher: no flow of its own meets the row', async () => {
+    it('hands a skattekonto inbetalning draft to the bank matcher for suggestions only: no flow of its own meets the row', async () => {
       const inbetalning = {
         entry_date: '2026-11-12',
         description: 'Skattekonto: Inbetalning bokförd 261110',
@@ -330,7 +330,12 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
 
       expect((await parseJsonResponse(response)).status).toBe(200)
       expect(mockLink).toHaveBeenCalledTimes(1)
-      expect(mockLink.mock.calls[0][3]).toEqual({ journalEntryId: ENTRY_1, entryDate: '2026-11-12', lines: inbetalning.lines })
+      expect(mockLink.mock.calls[0][3]).toEqual({
+        journalEntryId: ENTRY_1,
+        entryDate: '2026-11-12',
+        lines: inbetalning.lines,
+        suggestOnly: true,
+      })
     })
 
     it('leaves a draft another flow generated alone: that flow anchors its own bank row', async () => {

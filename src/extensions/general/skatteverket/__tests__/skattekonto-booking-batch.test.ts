@@ -599,15 +599,42 @@ describe('bokforSkattekontoTransactionsBatch', () => {
     expect((vi.mocked(createDraftEntry).mock.calls[0][3] as { lines: unknown[] }).lines).toEqual(
       expect.arrayContaining([expect.objectContaining({ account_number: '1930', credit_amount: 12500 })]),
     )
-    // The posted verifikat meets the open bank rows; the failed commit posted nothing.
+    // The posted verifikat meets the open bank rows, for suggestions only (it
+    // carries Skatteverket's date); the failed commit posted nothing.
     expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledWith(
       expect.anything(),
       'company-1',
       'user-1',
-      { journalEntryId: 'je-payment', entryDate: '2026-11-12', lines: paymentLines },
+      { journalEntryId: 'je-payment', entryDate: '2026-11-12', lines: paymentLines, suggestOnly: true },
       expect.anything(),
     )
+  })
+
+  it('reports COMMIT_FAILED for a commit that answers no verifikat, books the next row, and asks the matcher about the posted one only', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row1 = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+    const row2 = makeSkvRow({ transaktionstext: 'Kostnadsränta', belopp_skatteverket: -100 })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: row1 })
+    enqueue({ data: [{ id: row1.id }] })
+    enqueue({ data: row2 })
+    enqueue({ data: [{ id: row2.id }] })
+    // The engine's read after the commit failed: no verifikat comes back.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(commitEntry).mockResolvedValueOnce(null as any)
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [row1.id, row2.id],
+    )
+
+    expect(result.results[0]).toMatchObject({ id: row1.id, ok: false, error_code: 'COMMIT_FAILED', journal_entry_id: 'je-draft-1' })
+    expect(result.results[1]).toMatchObject({ id: row2.id, ok: true })
+    expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
   })
 
   it('reports ALREADY_BOOKED for rows that already carry a journal entry', async () => {

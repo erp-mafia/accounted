@@ -180,6 +180,23 @@ describe('linkOpenBankRowsToVoucher', () => {
     expect(wroteRow(db, ROW_ID)).toBe(true)
   })
 
+  it('only suggests for a verifikat dated on another party\'s day: even a row on its very date is not linked', async () => {
+    const db = makeDb({
+      glLines: { data: [typedLine({ source_type: 'tax_account', entry_description: 'Skattekonto: Inbetalning bokförd' })] },
+      openRows: [openRow()],
+    })
+
+    const { result } = await run(db, { ...TYPED_VOUCHER, suggestOnly: true })
+
+    expect(result).toEqual({ linked: 0, suggested: 1 })
+    expect(rowWrites(db)).toHaveLength(1)
+    expect(rowWrites(db)[0]).toMatchObject({
+      potential_journal_entry_id: VOUCHER_ID,
+      potential_match_method: 'auto_exact',
+    })
+    expect(rowWrites(db)[0]).not.toHaveProperty('journal_entry_id')
+  })
+
   it('does not guess between two open rows that fit equally: both stay for a person to pick', async () => {
     const db = makeDb({
       glLines: { data: [typedLine()] },
