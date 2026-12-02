@@ -31,6 +31,15 @@ vi.mock('@/lib/questions/list', () => ({
   listQuestions: vi.fn(),
 }))
 
+// The regelverk read is its own module's (lib/company/accounting-framework.ts);
+// here only its place in the company block.
+vi.mock('@/lib/company/accounting-framework', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/accounting-framework')>()),
+  currentRegelverk: vi.fn(async (_s: unknown, _c: string, entityType: string | null | undefined) =>
+    entityType === 'aktiebolag' ? 'K2' : entityType === 'enskild_firma' ? 'K1' : null,
+  ),
+}))
+
 vi.mock('@/lib/grants/review', () => ({
   loadGrantReview: vi.fn().mockResolvedValue({ postings: [], paused: false, has_active_grants: false }),
 }))
@@ -343,7 +352,21 @@ describe('gnubok_get_agent_briefing tool', () => {
       org_number: '556677-8899',
       entity_type: 'aktiebolag',
       accounting_method: 'cash',
+      accounting_framework: 'K2',
     })
+  })
+
+  it("says the company's regelverk, null when it cannot be read", async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+    const { currentRegelverk } = await import('@/lib/company/accounting-framework')
+    vi.mocked(currentRegelverk).mockRejectedValueOnce(new Error('fiscal_periods read failed'))
+    const supabase = mockSupabase({ profile: null, company: { name: 'Acme AB', org_number: null, entity_type: 'aktiebolag' } })
+    const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+      company: { accounting_framework: string | null }
+    }
+    expect(result.company.accounting_framework).toBeNull()
+    const schema = tool.outputSchema as { properties: { company: { properties: Record<string, unknown> } } }
+    expect(schema.properties.company.properties.accounting_framework).toBeDefined()
   })
 
   it('names the company as Inställningar does after a rename: feedback seq 580571, 670221', async () => {

@@ -15,6 +15,7 @@ import {
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
+import { currentRegelverk } from '@/lib/company/accounting-framework'
 import { NextResponse, after } from 'next/server'
 import {
   TASKS_EXTENSION_ID,
@@ -8799,6 +8800,11 @@ export const tools: McpTool[] = [
               enum: ['accrual', 'cash', null],
               description: 'accrual = faktureringsmetoden: payment debits 19xx AND credits 1510 (both sides). cash = kontantmetoden: payment debits 19xx and books revenue + moms (a carried invoice clears 1510). Drives the settlement posting. Null defaults to accrual.',
             },
+            accounting_framework: {
+              type: ['string', 'null'],
+              enum: ['K1', 'K2', 'K3', null],
+              description: 'The regelverk the books follow in the fiscal year running today: K1 (förenklat årsbokslut), K2 or K3. Advise and book by this one, never by another framework\'s rules. For K1 and K2 load swedish-year-end-closing; for K3, swedish-k3-k4-judgment. Null when it could not be read.',
+            },
           },
           required: ['id', 'company_id'],
         },
@@ -9112,6 +9118,12 @@ export const tools: McpTool[] = [
         org_number: companyRow?.org_number ?? null,
         entity_type: companyRow?.entity_type ?? null,
         accounting_method: settingsRow?.accounting_method ?? null,
+        // The regelverk (K1/K2/K3): an agent advising a K2 company otherwise
+        // reaches for K3 rules. Best-effort like the rest of the block.
+        accounting_framework: await currentRegelverk(supabase, companyId, companyRow?.entity_type).catch((error: unknown) => {
+          log.warn('agent briefing: regelverk read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
+          return null
+        }),
       }
 
       // Dimensions block: skipped entirely when the registry is empty so an
