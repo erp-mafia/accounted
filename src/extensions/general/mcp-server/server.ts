@@ -16,6 +16,13 @@ import {
 } from '@/lib/company/entity-type'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { currentRegelverk } from '@/lib/company/accounting-framework'
+import {
+  REMEMBER_ORIGINS,
+  agentMemoryRequiresApproval,
+  insertAgentFact,
+  readReplacedFact,
+  touchKnownFact,
+} from '@/lib/agent-context/save-fact'
 import { NextResponse, after } from 'next/server'
 import {
   TASKS_EXTENSION_ID,
@@ -4847,37 +4854,7 @@ function classifyYearEndBlockerMessage(message: string): string {
   return 'other'
 }
 
-// ── agent_memory dedup helpers ───────────────────────────────
-// Cheap, embedding-free near-duplicate detection for gnubok_remember_fact.
-// Lowercase, strip punctuation, drop very short / stop-ish words, and
-// compare two memories by Jaccard similarity over their word sets. Good
-// enough to catch the agent re-remembering the same fact in slightly
-// different words; not a substitute for semantic embeddings, but zero-cost.
-const MEMORY_DEDUP_STOPWORDS = new Set([
-  'och', 'att', 'det', 'som', 'en', 'ett', 'är', 'för', 'med', 'på', 'av',
-  'till', 'den', 'de', 'i', 'om', 'har', 'var', 'kan', 'ska', 'samt',
-  'the', 'a', 'an', 'is', 'are', 'for', 'with', 'of', 'to', 'and', 'in',
-])
-
-function tokenizeForDedup(text: string): Set<string> {
-  const tokens = text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3 && !MEMORY_DEDUP_STOPWORDS.has(t))
-  return new Set(tokens)
-}
-
-function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0
-  let intersection = 0
-  for (const t of a) if (b.has(t)) intersection++
-  const union = a.size + b.size - intersection
-  return union === 0 ? 0 : intersection / union
-}
-
-/** How a fact reached gnubok_remember_fact (agent_memory.origin, migration 20261029122000). */
-const REMEMBER_ORIGINS = ['conversation', 'session_sync', 'onboarding_import'] as const
+// The dedup helpers and REMEMBER_ORIGINS live with the save itself (lib/agent-context/save-fact.ts).
 
 /**
  * Where a note about one purchase belongs: on its verifikat, not in memory.
@@ -8467,112 +8444,65 @@ export const tools: McpTool[] = [
       // The fact being updated must be an active fact of this company: the
       // agent read its fact_id from the briefing. A foreign or retired id is
       // refused before anything is written.
-      if (replaces) {
-        const { data: target, error: targetErr } = await supabase
-          .from('agent_memory')
-          .select('id')
-          .eq('id', replaces)
-          .eq('company_id', companyId)
-          .eq('is_active', true)
-          .maybeSingle()
-        if (targetErr || !target) {
-          throw badArgument('replaces', 'No active fact with that fact_id in this company. Read the fact_ids in memory from gnubok_get_agent_briefing.')
-        }
+      const replaced = replaces ? await readReplacedFact(supabase, companyId, replaces) : null
+      if (replaces && !replaced) {
+        throw badArgument('replaces', 'No active fact with that fact_id in this company. Read the fact_ids in memory from gnubok_get_agent_briefing.')
       }
 
       // Dedup guard: the agent re-remembers the same fact constantly (e.g.
-      // "Vercel = omvänd skattskyldighet" on every Vercel categorization).
-      // Before inserting, compare against existing active memories by
-      // word-set Jaccard similarity. A near-duplicate (≥0.82) is treated as
-      // already-known: we touch its updated_at + nudge relevance instead of
-      // writing a new row, so agent_memory doesn't fill with paraphrases.
-      // Bounded to the 300 most-recent active rows: dedup-on-write keeps
-      // the working set small enough that this stays cheap. An update
-      // (replaces) skips it: a reworded rent is the point, not a duplicate.
-      const { data: existing } = replaces
-        ? { data: [] }
-        : await supabase
-            .from('agent_memory')
-            .select('id, kind, content, created_at, relevance_score')
-            .eq('company_id', companyId)
-            .eq('is_active', true)
-            .order('created_at', { ascending: false })
-            .limit(300)
+      // "Vercel = omvänd skattskyldighet" on every Vercel categorization). A
+      // near-duplicate of an active fact is treated as already known: its
+      // relevance is nudged instead of writing a new row (touchKnownFact).
+      // An update (replaces) skips it: a reworded rent is the point.
+      const known = replaces ? null : await touchKnownFact(supabase, companyId, content, score)
+      if (known) return { ...known, fact_id: known.id, ...(await answering(known.id)) }
 
-      const incomingTokens = tokenizeForDedup(content)
-      const dupe = (existing ?? []).find(
-        (m: { content: string }) =>
-          jaccardSimilarity(incomingTokens, tokenizeForDedup(m.content)) >= 0.82,
-      ) as { id: string; kind: string; content: string; created_at: string; relevance_score: number } | undefined
+      const fact = {
+        content,
+        kind: kind as 'fact' | 'preference' | 'pattern' | 'correction',
+        relevance_score: score,
+        origin: origin as (typeof REMEMBER_ORIGINS)[number],
+        replaces,
+        source_ref: (args.source_ref as string | undefined) ?? null,
+        client: actor?.client ?? null,
+      }
 
-      if (dupe) {
-        // Already known. Bump relevance toward the new score (max) and
-        // refresh updated_at so recency-ordered recall still surfaces it.
-        await supabase
-          .from('agent_memory')
-          .update({
-            relevance_score: Math.max(dupe.relevance_score ?? 0, score),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', dupe.id)
+      // The company reviews what agents learn about it: the fact is written
+      // inactive (no agent is given it) and waits as a proposal; the approval
+      // makes it active, retires the fact it updates and answers the question
+      // (commitRememberFact). The answer keeps every key the tool has always
+      // returned.
+      if (await agentMemoryRequiresApproval(supabase, companyId)) {
+        const pending = await insertAgentFact(supabase, { companyId, userId, fact, awaitingApproval: true })
+        const staged = await stagePendingOperation(
+          supabase,
+          companyId,
+          userId,
+          'remember_fact',
+          `Minne: ${content.length > 80 ? `${content.slice(0, 79)}…` : content}`,
+          { fact_id: pending.id, replaces, answers_question_id: answersQuestionId, client: actor?.client ?? null },
+          { memory: content, ...(replaced ? { replaces_memory: replaced.content } : {}) },
+          actor,
+        ).catch(async (error: unknown) => {
+          // No proposal, no waiting fact: the inactive row goes with it.
+          const { error: dropErr } = await supabase.from('agent_memory').delete().eq('id', pending.id).eq('company_id', companyId).eq('is_active', false)
+          if (dropErr) log.warn('remember_fact: staging failed and the waiting fact could not be removed', { companyId, factId: pending.id, error: dropErr.message })
+          throw error
+        })
+        // staged, operation_id and message are undeclared in outputSchema
+        // (the tools/list budget): only a company that reviews what agents
+        // learn ever gets them, and the message says what to tell the person.
         return {
-          id: dupe.id,
-          fact_id: dupe.id,
-          kind: dupe.kind,
-          content: dupe.content,
-          created_at: dupe.created_at,
-          ...(await answering(dupe.id)),
+          ...pending,
+          fact_id: pending.id,
+          staged: true,
+          ...(staged.operation_id ? { operation_id: staged.operation_id } : {}),
+          message: 'Saved for review: the company approves what agents learn. The fact is given to agents once a person approves it under Att göra › Att godkänna.',
         }
       }
 
-      const sourceRef = (args.source_ref as string | undefined) ?? null
-      // Literal payloads, twice, so the schema guard (tests/schema) can check them.
-      let { data, error } = await supabase
-        .from('agent_memory')
-        .insert({
-          company_id: companyId,
-          kind,
-          content,
-          source: 'agent_learned',
-          source_ref: sourceRef,
-          relevance_score: score,
-          is_active: true,
-          created_by_user_id: userId,
-          origin,
-          client: actor?.client ?? null,
-        })
-        .select('id, kind, content, created_at')
-        .single()
-      // origin and client arrive with migration 20261029122000, which applies
-      // after the merge deploys: until then the fact is saved without them.
-      if (isMissingColumnError(error)) {
-        ({ data, error } = await supabase
-          .from('agent_memory')
-          .insert({
-            company_id: companyId,
-            kind,
-            content,
-            source: 'agent_learned',
-            source_ref: sourceRef,
-            relevance_score: score,
-            is_active: true,
-            created_by_user_id: userId,
-          })
-          .select('id, kind, content, created_at')
-          .single())
-      }
-      if (error || !data) throw new Error(`Failed to remember fact: ${error?.message ?? 'no row returned'}`)
-
-      if (replaces) {
-        const { error: retireErr } = await supabase
-          .from('agent_memory')
-          .update({ is_active: false, superseded_by: data.id, updated_at: new Date().toISOString() })
-          .eq('id', replaces)
-          .eq('company_id', companyId)
-        if (retireErr) throw new Error(`Saved fact ${data.id} but could not retire ${replaces}: ${retireErr.message}`)
-        return { ...data, fact_id: data.id, replaced_fact_id: replaces, ...(await answering(data.id)) }
-      }
-      return { ...data, fact_id: data.id, ...(await answering(data.id)) }
+      const saved = await insertAgentFact(supabase, { companyId, userId, fact })
+      return { ...saved, fact_id: saved.id, ...(await answering(saved.id)) }
     },
   },
 

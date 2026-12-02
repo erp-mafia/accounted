@@ -13,6 +13,7 @@ vi.mock('@/lib/email/service', async (importOriginal) => ({
 
 import { tools } from '../server'
 import { sentDocumentKind } from '../invoice-stage-preview'
+import { workflowSkills } from '../skills'
 
 const sendInvoice = tools.find((t) => t.name === 'gnubok_send_invoice')!
 
@@ -156,6 +157,26 @@ describe('gnubok_send_invoice: a credit note', () => {
       sendInvoice.execute({ invoice_id: INVOICE_ID }, 'company-1', 'user-1', supabase as never, { type: 'api_key' } as never),
     ).rejects.toMatchObject({ code: 'INVOICE_SEND_CREDIT_NOTE_INCOMPLETE' })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('the kreditfaktura skill tells the agent what this tool does with one', async () => {
+    // The skill an agent follows to credit an invoice said this tool refuses
+    // a credit note after the tool began to email one: the agent told the
+    // user no tool could send it, then sent it.
+    const { supabase } = withOriginal(CREDIT_NOTE)
+    const result = (await sendInvoice.execute(
+      { invoice_id: INVOICE_ID },
+      'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    )) as { staged: boolean }
+    expect(result.staged).toBe(true)
+
+    const body = workflowSkills.find((s) => s.slug === 'kreditfaktura-process')!.body
+    const step = body.slice(body.indexOf('## Step 3'), body.indexOf('## Step 4'))
+    expect(step).not.toMatch(/No agent tool delivers|refuses a credit note/)
+    expect(step).toContain('stage `gnubok_send_invoice({ invoice_id: <credit_note_id from the approval result> })`')
+    // Nothing refuses a second email of the same credit note, so the skill says to look first.
+    expect(step).toContain('`gnubok_get_invoice_deliveries`')
+    expect(step).toContain('`INVOICE_SEND_CREDIT_NOTE_INCOMPLETE`')
   })
 })
 

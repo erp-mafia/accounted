@@ -542,6 +542,17 @@ export async function settleInvoicePayment(
     // refuse to mark the invoice paid: flipping status with no journal entry
     // orphans the receivable and diverges the GL from the sub-ledger.
     if (!journalEntryId) {
+      // The generated entries answer null when no open period covers the
+      // payment date (a kontantfaktura dated before the company's first
+      // fiscal year). Say so, as the edited rows' check above does, instead
+      // of a BOOK_FAILED (500) that names no cause.
+      if (!customLines && !(await findFiscalPeriod(supabase, companyId, paymentDate))) {
+        return {
+          ok: false,
+          code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+          details: withSale({ paymentDate }),
+        }
+      }
       return {
         ok: false,
         code: 'INVOICE_PAID_BOOK_FAILED',
