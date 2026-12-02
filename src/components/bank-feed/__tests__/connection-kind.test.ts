@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectionKind, connectionRowState, consentState } from '../connection-kind'
+import { connectionKind, connectionRowState, consentState, replacedAccountContext } from '../connection-kind'
 
 describe('connectionKind', () => {
   it('tells an Open Payments row from an Enable Banking one by its provider', () => {
@@ -8,6 +8,17 @@ describe('connectionKind', () => {
     expect(connectionKind({ provider: 'OpenPayments' })).toBe('open_payments')
     expect(connectionKind({ provider: 'swedbank-se' })).toBe('enable_banking')
     expect(connectionKind({ provider: null })).toBe('enable_banking')
+  })
+})
+
+describe('replacedAccountContext', () => {
+  it('starts a sole trader\'s replacement on the private agreement the old row read under, and changes nothing else', () => {
+    expect(replacedAccountContext({ psu_type: 'personal' }, true)).toBe('private')
+    expect(replacedAccountContext({ psu_type: 'business' }, true)).toBeNull()
+    expect(replacedAccountContext({ psu_type: null }, true)).toBeNull()
+    expect(replacedAccountContext({}, true)).toBeNull()
+    // A company that is not a sole trader has no private agreement to offer.
+    expect(replacedAccountContext({ psu_type: 'personal' }, false)).toBeNull()
   })
 })
 

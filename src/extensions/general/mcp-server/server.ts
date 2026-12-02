@@ -418,7 +418,7 @@ import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
 import { registrationVoucherLabel } from '@/lib/invoices/register-booked-rules'
 import { effectiveQuoteStatus, quoteAwaitsSending } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, filterInvoicesByReportedStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
-import { emailRefusal } from '@/lib/invoices/issue-and-book-invoice'
+import { emailSendRefusal, type IssueRefusal } from '@/lib/invoices/issue-and-book-invoice'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
@@ -512,6 +512,8 @@ import {
   computeVatCloseCheck,
   computeVatReport,
   getScopedReconciliationStatus,
+  MOMS_PERIOD_SV,
+  readMomsPeriod,
   toCompletenessFindings,
   vatFilingVerdict,
   vatFilingVerdictWithReviews,
@@ -1345,6 +1347,37 @@ const ANNOTATIONS_WRITE_OPEN_WORLD = annotationsForEffect('additive', {
  */
 function registryError(code: string): Error {
   return Object.assign(new Error(getErrorEntry(code)?.message_sv ?? code), { code })
+}
+
+/**
+ * gnubok_send_invoice's refusal of a document it does not email
+ * (emailSendRefusal), as the agent reads it. An issued one says where to see
+ * its email attempts and how it can still reach the customer.
+ */
+function emailSendRefusalError(refusal: IssueRefusal, invoiceId: string): Error {
+  if (refusal.code === 'INVOICE_SEND_CREDIT_NOTE_ISSUED') {
+    return codedRefusal(
+      refusal.code,
+      getErrorEntry(refusal.code)?.message_en ?? refusal.code,
+      {
+        description:
+          'Get its PDF with gnubok_get_invoice_pdf for the user to send. gnubok_get_invoice_deliveries shows whether it was delivered.',
+        tool: 'gnubok_get_invoice_pdf',
+        args: { invoice_id: invoiceId },
+      },
+    )
+  }
+  if (refusal.code !== 'INVOICE_ALREADY_SENT') return registryError(refusal.code)
+  return codedRefusal(
+    refusal.code,
+    `gnubok_send_invoice only emails and issues a draft, and this invoice is ${String(refusal.details?.currentStatus)}: nothing was staged.`,
+    {
+      description:
+        'gnubok_get_invoice_deliveries lists its email attempts only, not Kivra, Billo or Peppol sends, so an empty list does not prove it never reached the customer: ask the user before sending it again. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid faktura (sent or overdue, not a quote or proforma) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and one Accounted emailed can be emailed again as a copy from its page in the app (Skicka igen).',
+      tool: 'gnubok_get_invoice_deliveries',
+      args: { invoice_id: invoiceId },
+    },
+  )
 }
 
 /** A payment_account that is not one of the company's enabled cash accounts, with the ones that are. */
@@ -3628,6 +3661,40 @@ async function documentIdsForInboxItems(
     }
   }
   return held
+}
+
+/**
+ * The other way: the inbox item holding `documentId` as its document, for a
+ * document id sent where an inbox item id belongs (gnubok_get_inbox_item).
+ * The same split of ids misleads in this direction: an agent that read a
+ * document_id off gnubok_list_inbox_items or gnubok_get_transaction asked
+ * gnubok_get_inbox_item for it and met a bare not-found, again and again.
+ * Null when no item of the company holds it. A document more than one item
+ * holds is refused naming them: either could be the one meant.
+ */
+async function inboxItemHoldingDocument(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('invoice_inbox_items')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('document_id', documentId)
+    .limit(10)
+  if (error) {
+    if (isLookupMiss(error)) return null
+    throw dbError(error)
+  }
+  const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
+  if (ids.length > 1) {
+    throw codedRefusal(
+      'VALIDATION_ERROR',
+      `${documentId} is the document of more than one inbox item (${ids.join(', ')}): send one of them as inbox_item_id.`,
+    )
+  }
+  return ids[0] ?? null
 }
 
 /** NOT_FOUND for the operation id sent to approve or reject. */
@@ -12896,8 +12963,8 @@ export const tools: McpTool[] = [
       const invoice = await fetchInvoiceWithCustomer(supabase, companyId, invoiceId)
 
       // Refused at staging by the rule the approval applies.
-      const notEmailed = emailRefusal(invoice)
-      if (notEmailed) throw registryError(notEmailed.code)
+      const refused = emailSendRefusal(invoice)
+      if (refused) throw emailSendRefusalError(refused, invoiceId)
 
       // The customer was deleted while the draft pointed at it (crm#263).
       if (invoiceLacksCustomer(invoice)) throw registryError('INVOICE_CUSTOMER_MISSING')
@@ -19097,17 +19164,30 @@ export const tools: McpTool[] = [
     outputSchema: { type: 'object' },
     annotations: ANNOTATIONS_READ_ONLY,
     async execute(args, companyId, userId, supabase) {
-      const id = args.inbox_item_id as string
+      const requested = typeof args.inbox_item_id === 'string' ? args.inbox_item_id.trim() : ''
+      const readItem = (itemId: string) =>
+        supabase
+          .from('invoice_inbox_items')
+          .select('*, document_attachments(id, file_name, mime_type, file_size_bytes, created_at, upload_source)')
+          .eq('id', itemId)
+          .eq('company_id', companyId)
+          .single()
 
-      const { data, error } = await supabase
-        .from('invoice_inbox_items')
-        .select('*, document_attachments(id, file_name, mime_type, file_size_bytes, created_at, upload_source)')
-        .eq('id', id)
-        .eq('company_id', companyId)
-        .single()
-
-      if (error) throw dbError(error)
-      if (!data) throw new Error('Inbox item not found')
+      let { data, error } = await readItem(requested)
+      if (!isLookupMiss(error)) throw dbError(error)
+      // The item's document id where the item's own id belongs: an upload's
+      // document shares its inbox item's id, a mail or WhatsApp arrival's
+      // does not (inboxItemHoldingDocument). Answered with the item, whose
+      // own id is in the answer.
+      if (!data && isUuid(requested)) {
+        const holder = await inboxItemHoldingDocument(supabase, companyId, requested)
+        if (holder) {
+          ;({ data, error } = await readItem(holder))
+          if (!isLookupMiss(error)) throw dbError(error)
+        }
+      }
+      if (!data) throw inboxItemNotFound(requested)
+      const id = data.id as string
 
       // How it came in: each delivery's sender, text and the original as it came.
       const arrivals = await readInboxItemArrivals(supabase, companyId, data, { toRequest: toSameOriginStorageRequest })
@@ -22281,6 +22361,25 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase, actor) {
       assertSkatteverketEnabled()
       const { periodType, year, period } = parseVatPeriodArgs(args)
+      // Only the company's own cadence (moms_period). Skatteverket knows a
+      // declaration by its last month alone, so one of another cadence lands
+      // in the company's period that ends that month: a quarter staged for a
+      // company that declares monthly was signed as its September, with the
+      // whole quarter's moms. A period from before a change of cadence is the
+      // person's to file, on the momsdeklaration page.
+      const momsPeriod = await readMomsPeriod(supabase, companyId)
+      if (momsPeriod !== null && momsPeriod !== periodType) {
+        throw badArgument(
+          'period_type',
+          `period_type: the company declares moms ${momsPeriod} (its moms_period), so a ${periodType} period is none of its declaration periods. ` +
+            "Skatteverket knows a declaration by its last month alone and would take this one as the company's own period ending that month. " +
+            `Stage the company's own period, period_type=${momsPeriod}. If Skatteverket has the company on another cadence, the user corrects ` +
+            'the setting first (gnubok_update_company_tax_profile, or Inställningar → Bokföring → Moms och skatt); a period from before a ' +
+            'change of cadence is filed by the user on the momsdeklaration page.',
+          `Företaget redovisar moms ${MOMS_PERIOD_SV[momsPeriod]}. Skatteverket skulle ta emot deklarationen som företagets egen ` +
+            'period som slutar samma månad. Välj företagets momsperiod, eller rätta momsperioden i inställningarna om Skatteverket har en annan.',
+        )
+      }
       // Mandatory stage-time validation: the preview carries the real
       // kontrollresultat and we never stage a declaration SKV would reject.
       // /kontrollera is read-only on SKV's side. Shares buildMomsuppgift with
