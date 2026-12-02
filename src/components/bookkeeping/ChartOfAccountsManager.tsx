@@ -39,7 +39,8 @@ import {
 import { AddAccountDialog } from './AddAccountDialog'
 import { EditAccountDialog } from './EditAccountDialog'
 import { PruneAccountsDialog } from './PruneAccountsDialog'
-import { ChevronRightIcon, FunnelIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/icons'
+import { ArrowDownTrayIcon, ChevronRightIcon, FunnelIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/icons'
+import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { cn } from '@/lib/utils'
 import type { BASAccount } from '@/types'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -143,6 +144,7 @@ export default function ChartOfAccountsManager() {
   // A deactivated account is otherwise invisible everywhere and unrecoverable.
   const [showInactive, setShowInactive] = useState(false)
   const { canWrite, lockedTitle } = useViewerLock()
+  const { pending: exportPending, download: downloadExport } = useExportDownload()
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all')
   // Row selection for the bulk inactivate (#2186) is useBulkSelection below,
   // keyed by account number (the PUT/deactivate routes key on it too).
@@ -605,6 +607,17 @@ export default function ChartOfAccountsManager() {
         {/* Which BAS edition the chart follows: a fact, not a choice, so
             muted text rather than a chip that reads as a picker (conv 8). */}
         <span className="mr-2 text-xs text-muted-foreground">{t('bas_version_chip')}</span>
+        {/* Every account with its momskod, momsruta and SRU code as CSV, so a
+            migrated chart is checked in one sheet. Read-only: viewers too. */}
+        <Button
+          variant="outline"
+          size="toolbar"
+          loading={exportPending}
+          onClick={() => void downloadExport('/api/bookkeeping/accounts/export', 'kontoplan.csv')}
+        >
+          {!exportPending && <ArrowDownTrayIcon className="h-4 w-4" />}
+          {t('export_button')}
+        </Button>
         <Button variant="outline" size="toolbar" onClick={() => setPruneDialogOpen(true)} disabled={!canWrite} title={lockedTitle}>
           <TrashIcon className="h-4 w-4" />
           {t('prune_button')}

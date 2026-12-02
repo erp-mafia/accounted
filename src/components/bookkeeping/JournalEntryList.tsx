@@ -73,9 +73,10 @@ import { planLedgerProbe } from '@/lib/bookkeeping/ledger-probe'
 import { isBoundedVerifikatScope } from '@/lib/bookkeeping/verifikat-search'
 import { useSeriesFilterLetters } from '@/components/bookkeeping/use-series-filter-letters'
 import { useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
-import { readVerifikatListQuery, writeVerifikatListQuery, type VerifikatListQuery } from '@/lib/bookkeeping/verifikat-list-query'
+import { dateBoundFromShorthand, readVerifikatListQuery, writeVerifikatListQuery, type VerifikatListQuery } from '@/lib/bookkeeping/verifikat-list-query'
 import { voucherDisplayAmount } from '@/lib/bookkeeping/voucher-display-amount'
 import { Input } from '@/components/ui/input'
+import { parseTypedDate } from '@/components/ui/typed-date'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
@@ -425,8 +426,30 @@ export default function JournalEntryList({
   const [filterOpen, setFilterOpen] = useState(false)
   const [dateFrom, setDateFrom] = useState(initialQuery.dateFrom)
   const [dateTo, setDateTo] = useState(initialQuery.dateTo)
-  const [dateFromInput, setDateFromInput] = useState(initialQuery.dateFrom)
-  const [dateToInput, setDateToInput] = useState(initialQuery.dateTo)
+  // The filter's date fields, read for the text they hold: the field itself
+  // hands over only a whole date, or '' (components/ui/input.tsx).
+  const dateFromFieldRef = useRef<HTMLInputElement>(null)
+  const dateToFieldRef = useRef<HTMLInputElement>(null)
+  const setDateBound = (bound: 'from' | 'to', date: string) => {
+    if (bound === 'from') setDateFrom(date)
+    else setDateTo(date)
+    setPage(0)
+  }
+  // '' from a field is a bound cleared (the text is empty, or the calendar
+  // was cleared under a whole date) unless the text left is not a date
+  // ("2026-0"): then the list keeps the bound it has, rather than showing
+  // every date while the field is being typed in.
+  const changeDateBound = (bound: 'from' | 'to', date: string) => {
+    const text = (bound === 'from' ? dateFromFieldRef : dateToFieldRef).current?.value ?? ''
+    if (date !== '' || parseTypedDate(text) !== null) setDateBound(bound, date)
+  }
+  // Leaving a field (or Enter) on a bare year or year-month takes the whole
+  // of it, as the filter's text fields did before the date field.
+  const settleDateShorthand = (bound: 'from' | 'to') => {
+    const text = (bound === 'from' ? dateFromFieldRef : dateToFieldRef).current?.value ?? ''
+    const date = dateBoundFromShorthand(text, bound)
+    if (date !== null) setDateBound(bound, date)
+  }
   const [seriesFilter, setSeriesFilter] = useState<string>(initialQuery.series ?? 'all')
   const seriesLetters = useSeriesFilterLetters(company?.id, seriesFilter)
   // Each letter with the name the company gave the series, or the standard
@@ -465,47 +488,6 @@ export default function JournalEntryList({
   )
   const showingAll = pageSizeChoice === 'all'
   const pageSize = showingAll ? Number.POSITIVE_INFINITY : Number(pageSizeChoice)
-
-  const normalizeDate = (v: string): string | null => {
-    const trimmed = v.trim()
-    if (!trimmed) return null
-    // YYYY
-    if (/^\d{4}$/.test(trimmed)) {
-      const y = parseInt(trimmed, 10)
-      if (y < 1900 || y > 2100) return null
-      return `${trimmed}-01-01`
-    }
-    // YYYY-MM
-    if (/^\d{4}-\d{2}$/.test(trimmed)) {
-      const [y, m] = trimmed.split('-').map(Number)
-      if (y < 1900 || y > 2100 || m < 1 || m > 12) return null
-      return `${trimmed}-01`
-    }
-    // YYYY-MM-DD
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-      const d = new Date(trimmed + 'T00:00:00')
-      if (isNaN(d.getTime())) return null
-      // Verify the date didn't roll over (e.g. 2024-02-31 → March)
-      const [y, m, day] = trimmed.split('-').map(Number)
-      if (d.getFullYear() !== y || d.getMonth() + 1 !== m || d.getDate() !== day) return null
-      return trimmed
-    }
-    return null
-  }
-
-  const applyDateFilter = () => {
-    const fromVal = dateFromInput.trim()
-    const toVal = dateToInput.trim()
-    const nextFrom = fromVal === '' ? '' : normalizeDate(fromVal) ?? dateFrom
-    const nextTo = toVal === '' ? '' : normalizeDate(toVal) ?? dateTo
-    setDateFromInput(nextFrom)
-    setDateToInput(nextTo)
-    if (nextFrom !== dateFrom || nextTo !== dateTo) {
-      setDateFrom(nextFrom)
-      setDateTo(nextTo)
-      setPage(0)
-    }
-  }
 
   // isCurrent: the caller's request-generation guard (see fetchGenRef). The
   // metadata writes land after their own awaits, so a stale list request's
@@ -1279,8 +1261,6 @@ export default function JournalEntryList({
     setCorrectionView((v) => (v === 'hide' ? 'collapse' : v))
     setDateFrom('')
     setDateTo('')
-    setDateFromInput('')
-    setDateToInput('')
     setPage(0)
   }
 
@@ -1447,40 +1427,41 @@ export default function JournalEntryList({
               {/* Datumintervall */}
               <div className="space-y-2">
                 <Label className="text-sm font-medium">{t('filter_section_date')}</Label>
+                {/* The app's date field: typed (2026-03-15, 20260315, 15/3)
+                    or picked in its calendar; a whole date applies at once.
+                    A bare year or year-month applies on leaving the field. */}
                 <div className="flex items-center gap-2">
                   <Input
-                    type="text"
+                    ref={dateFromFieldRef}
+                    type="date"
                     placeholder={t('date_from_placeholder')}
-                    value={dateFromInput}
-                    onChange={(e) => setDateFromInput(e.target.value)}
-                    onBlur={applyDateFilter}
+                    aria-label={t('date_from_placeholder')}
+                    value={dateFrom}
+                    onChange={(e) => changeDateBound('from', e.target.value)}
+                    onBlur={() => settleDateShorthand('from')}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        applyDateFilter()
-                      }
+                      if (e.key === 'Enter') settleDateShorthand('from')
                     }}
                     className="h-9 flex-1 text-sm"
                   />
                   <span className="text-sm text-muted-foreground">-</span>
                   <Input
-                    type="text"
+                    ref={dateToFieldRef}
+                    type="date"
                     placeholder={t('date_to_placeholder')}
-                    value={dateToInput}
-                    onChange={(e) => setDateToInput(e.target.value)}
-                    onBlur={applyDateFilter}
+                    aria-label={t('date_to_placeholder')}
+                    value={dateTo}
+                    onChange={(e) => changeDateBound('to', e.target.value)}
+                    onBlur={() => settleDateShorthand('to')}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        applyDateFilter()
-                      }
+                      if (e.key === 'Enter') settleDateShorthand('to')
                     }}
                     className="h-9 flex-1 text-sm"
                   />
                   {(dateFrom || dateTo) && (
                     <button
                       type="button"
-                      onClick={() => { setDateFrom(''); setDateTo(''); setDateFromInput(''); setDateToInput(''); setPage(0) }}
+                      onClick={() => { setDateFrom(''); setDateTo(''); setPage(0) }}
                       className="p-1 rounded-sm hover:bg-secondary/60 text-muted-foreground shrink-0"
                       title={t('clear_date_filter')}
                       aria-label={t('clear_date_filter')}
