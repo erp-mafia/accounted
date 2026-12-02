@@ -72,9 +72,9 @@ function writeTo(rows: Row[]): TableMockResolver {
  * A migrated company: the imported books end on CUTOFF. `open` is what
  * public.open_bank_rows holds; a booked or ignored row is simply not in it.
  */
-function seed(open: Row[], { imported = true }: { imported?: boolean } = {}) {
+function seed(open: Row[], { imported = true, imports }: { imported?: boolean; imports?: Row[] } = {}) {
   db = createRowsMockSupabase({
-    sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed' }] : [],
+    sie_imports: imports ?? (imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed' }] : []),
     journal_entries: [
       { id: 'e-1', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
     ],
@@ -185,5 +185,42 @@ describe('POST /api/transactions/previous-system', () => {
       ['a2', true],
       ['b-after', false],
     ])
+  })
+})
+
+// The relink after an import (lib/import/sie-post-import-sweep.ts) pairs bank
+// rows with their imported verifikat; until its receipt says done, nothing
+// is offered or marked here.
+describe('while the relink after a recent import still runs', () => {
+  const running = [
+    {
+      id: 'import-1',
+      company_id: COMPANY,
+      status: 'completed',
+      job_state: 'completed',
+      job_kind: 'import',
+      imported_at: new Date(Date.now() - 30_000).toISOString(),
+      updated_at: new Date(Date.now() - 20_000).toISOString(),
+      bank_sweep: { state: 'running', attempt: 1 },
+    },
+  ]
+
+  it('counts no rows', async () => {
+    seed([tx('a1', '2026-05-04')], { imports: running })
+
+    const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ cutoff: CUTOFF, count: 0, first_date: null, last_date: null })
+    expect(db.tables()).not.toContain('open_bank_rows')
+  })
+
+  it('marks nothing', async () => {
+    const rows = [tx('a1', '2026-05-04')]
+    seed(rows, { imports: running })
+
+    const { status, body } = await parseJsonResponse<{ data: unknown }>(await post({ cutoff: CUTOFF }))
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ cutoff: CUTOFF, transaction_ids: [] })
+    expect(rows[0].is_ignored).toBe(false)
   })
 })

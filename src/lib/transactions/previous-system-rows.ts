@@ -37,7 +37,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
-import { SIE_BANK_SWEEP_PENDING_WINDOW_MS } from '@/lib/import/sie-post-import-sweep'
 
 /** Ids per `.in()` filter: keeps the PostgREST URL short. */
 const ID_CHUNK = 100
@@ -123,41 +122,27 @@ async function selectRows(
   return open.filter((row) => !linked.has(row.id))
 }
 
-/**
- * Whether the relink after a recent import has yet to finish: a completed
- * import whose post-import bank sweep has no finished receipt
- * (sie_imports.bank_sweep, lib/import/sie-post-import-sweep.ts). Until it
- * has, the rows it is about to pair with their imported verifikat look
- * unpaired here, and marking them would ignore them under the sweep: its
- * link then fails on the ignored row, and the row stays ignored instead of
- * linked. Bounded by the cron's own window, so a sweep that never records
- * its receipt holds the offer back for a day at most. Throws on a failed
- * read: the selection would be a guess.
- */
-async function bankSweepPending(supabase: SupabaseClient, companyId: string): Promise<boolean> {
-  const since = new Date(Date.now() - SIE_BANK_SWEEP_PENDING_WINDOW_MS).toISOString()
-  const { data, error } = await supabase
-    .from('sie_imports')
-    .select('bank_sweep')
-    .eq('company_id', companyId)
-    .eq('job_state', 'completed')
-    .eq('job_kind', 'import')
-    .gte('imported_at', since)
-  if (error) throw dbError(error, null)
-  return ((data ?? []) as Array<{ bank_sweep: { state?: string } | null }>).some(
-    (row) => row.bank_sweep?.state !== 'done',
-  )
+export interface PreviousSystemRowsOptions {
+  /**
+   * A recent import is still being written or relinked
+   * (lib/import/sie-import-settling.ts, asked by the door). Until the relink
+   * has finished, the rows it is about to pair with their imported verifikat
+   * look unpaired here, and marking them would ignore them under it: its link
+   * then fails on the ignored row, which stays ignored instead of linked. So
+   * no row is offered or marked meanwhile.
+   */
+  relinkPending?: boolean
 }
 
-/**
- * The cut-off and the rows on or before it that the previous system booked:
- * none while a recent import's relink is still running (bankSweepPending).
- * Read only; throws on a failed read.
- */
-export async function findPreviousSystemRows(supabase: SupabaseClient, companyId: string): Promise<PreviousSystemRows> {
+/** The cut-off and the rows on or before it that the previous system booked. Read only; throws on a failed read. */
+export async function findPreviousSystemRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: PreviousSystemRowsOptions = {},
+): Promise<PreviousSystemRows> {
   const cutoff = await fetchMigrationCoverageEnd(supabase, companyId)
   if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null }
-  if (await bankSweepPending(supabase, companyId)) return { cutoff, ids: [], first_date: null, last_date: null }
+  if (options.relinkPending) return { cutoff, ids: [], first_date: null, last_date: null }
   const rows = await selectRows(supabase, companyId, cutoff)
   return {
     cutoff,
@@ -183,8 +168,9 @@ export async function markPreviousSystemRows(
   supabase: SupabaseClient,
   companyId: string,
   seenCutoff: string,
+  options: PreviousSystemRowsOptions = {},
 ): Promise<MarkPreviousSystemRowsOutcome> {
-  const { cutoff, ids } = await findPreviousSystemRows(supabase, companyId)
+  const { cutoff, ids } = await findPreviousSystemRows(supabase, companyId, options)
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
 

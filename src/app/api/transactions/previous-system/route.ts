@@ -20,6 +20,7 @@ import { validateBody } from '@/lib/api/validate'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
+import { sieImportSettling } from '@/lib/import/sie-import-settling'
 
 const MarkPreviousSystemRowsSchema = z.object({
   /** The cut-off the attention line named: the day the person confirmed. */
@@ -27,7 +28,9 @@ const MarkPreviousSystemRowsSchema = z.object({
 })
 
 export const GET = withRouteContext('transaction.previous_system_rows', async (_request, { supabase, companyId }) => {
-  const found = await findPreviousSystemRows(supabase, companyId)
+  // Nothing is offered while a recent import is still written or relinked.
+  const relinkPending = await sieImportSettling(supabase, companyId)
+  const found = await findPreviousSystemRows(supabase, companyId, { relinkPending })
   return NextResponse.json({
     data: {
       cutoff: found.cutoff,
@@ -44,7 +47,8 @@ export const POST = withRouteContext(
     const validation = await validateBody(request, MarkPreviousSystemRowsSchema)
     if (!validation.success) return validation.response
 
-    const outcome = await markPreviousSystemRows(supabase, companyId, validation.data.cutoff)
+    const relinkPending = await sieImportSettling(supabase, companyId)
+    const outcome = await markPreviousSystemRows(supabase, companyId, validation.data.cutoff, { relinkPending })
     if (!outcome.ok) {
       return errorResponseFromCode('CONFLICT', log, {
         requestId,

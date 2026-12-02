@@ -8,6 +8,8 @@ import {
 } from '@/lib/reconciliation/unattended-sweep'
 import type { SIEJob } from './sie-job-contract'
 import { runsSIEJobs } from './sie-jobs'
+// How far back the cron looks for a completed import with no finished receipt.
+import { SIE_BANK_SWEEP_PENDING_WINDOW_MS, bankSweepUnfinished } from './sie-import-settling'
 
 /**
  * The verifikat matcher run that follows a completed SIE import (issue #2835).
@@ -43,13 +45,6 @@ import { runsSIEJobs } from './sie-jobs'
  */
 
 const log = createLogger('sie-post-import-sweep')
-
-/**
- * How far back the cron looks for a completed import with no finished receipt.
- * The previous-system offer (lib/transactions/previous-system-rows.ts) waits
- * for the same receipts within the same window.
- */
-export const SIE_BANK_SWEEP_PENDING_WINDOW_MS = 24 * 60 * 60 * 1000
 
 /** Claims claim_sie_import_bank_sweep grants one import (20260921230500). */
 export const SIE_BANK_SWEEP_MAX_ATTEMPTS = 5
@@ -256,7 +251,7 @@ export async function runPendingSIEBankSweeps(
       .limit(200)
     if (error) throw new Error(error.message)
     const pending = ((data ?? []) as Array<SIEBankSweepJob & { bank_sweep: { state?: string } | null }>)
-      .filter((row) => !row.bank_sweep || row.bank_sweep.state === 'running')
+      .filter((row) => bankSweepUnfinished(row.bank_sweep))
       .slice(0, options.limit ?? 10)
     for (const row of pending) {
       if (Date.now() > deadline || !runsSIEJobs()) break
