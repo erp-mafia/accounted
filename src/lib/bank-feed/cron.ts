@@ -83,6 +83,14 @@ export function renewalDeepLink(baseUrl: string, connectionId: string): string {
   return `${baseUrl}/settings/connections?bank_connect=${encodeURIComponent(connectionId)}&renew=1`
 }
 
+/** Never synced first, then the oldest sync, then id: the order the cron works through its connections in. */
+function byOldestSyncFirst(a: CronConnection, b: CronConnection): number {
+  const synced = (row: CronConnection) => (row.last_synced_at ? new Date(row.last_synced_at).getTime() : Number.NEGATIVE_INFINITY)
+  const bySync = synced(a) - synced(b)
+  if (bySync !== 0 && !Number.isNaN(bySync)) return bySync
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
 /** Rows of one company at one bank are one connection lineage: a newer row is the renewal of an older one. */
 function lineageKey(row: { company_id: string; bic: string | null; bank_name: string | null }): string {
   return `${row.company_id}:${row.bic ?? row.bank_name ?? 'unknown'}`
@@ -200,22 +208,26 @@ export async function runOpenPaymentsCron(
     result.staleAttemptsRemoved = (removed ?? []).length
   }
 
-  // Every live connection, oldest sync first: a single read stops at
-  // PostgREST's 1000 rows without an error, so the rest is read page by page.
-  // id breaks ties (never-synced rows share a null) for a stable total order.
-  const connections = await fetchAllRows<CronConnection>(
-    ({ from, to }) =>
-      supabase
-        .from('bank_connections')
-        .select('id, company_id, user_id, bank_name, bic, status, session_id, consent_expires, last_synced_at, last_expiry_notification_at, sync_lease_until, created_at, accounts_data, consent_attempt')
-        .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
-        .in('status', ['active', 'error', 'pending_selection'])
-        .is('superseded_by', null)
-        .order('last_synced_at', { ascending: true, nullsFirst: true })
-        .order('id', { ascending: true })
-        .range(from, to),
-    { dedupeBy: (row) => row.id },
-  )
+  // Every live connection: a single read stops at PostgREST's 1000 rows
+  // without an error, so it is read page by page. Paged on id, which never
+  // changes: last_synced_at moves whenever a connection syncs, and a sync
+  // landing between two pages would shift a row past the boundary. Then
+  // sorted oldest sync first, never synced before all, as the steps below
+  // expect.
+  const connections = (
+    await fetchAllRows<CronConnection>(
+      ({ from, to }) =>
+        supabase
+          .from('bank_connections')
+          .select('id, company_id, user_id, bank_name, bic, status, session_id, consent_expires, last_synced_at, last_expiry_notification_at, sync_lease_until, created_at, accounts_data, consent_attempt')
+          .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
+          .in('status', ['active', 'error', 'pending_selection'])
+          .is('superseded_by', null)
+          .order('id', { ascending: true })
+          .range(from, to),
+      { dedupeBy: (row) => row.id },
+    )
+  ).sort(byOldestSyncFirst)
 
   // A renewal in flight: a younger row of the same company at the same bank,
   // signing (pending, swept ones excluded) or already live.
