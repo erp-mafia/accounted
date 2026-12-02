@@ -184,6 +184,7 @@ import {
   expectedNumberSuffix,
   refundEntryPreview,
   sentDocumentKind,
+  stagedVoucherSeries,
 } from './invoice-stage-preview'
 import {
   describeRefundFailure,
@@ -12791,6 +12792,8 @@ export const tools: McpTool[] = [
           dryRun: true,
         })
         if (!refund.ok) throw creditNoteRefundRefusal(refund)
+        // The refund is an invoice_paid verifikat: numbered in that type's series.
+        const refundSeries = await stagedVoucherSeries(supabase, companyId, 'invoice_paid')
         return stage({
           supabase,
           companyId,
@@ -12807,11 +12810,16 @@ export const tools: McpTool[] = [
             payment_account: refundAccount,
             refund_amount: refund.amount,
             source_type: 'invoice_paid',
-            journal_entry_preview: refundEntryPreview(refund.lines),
+            journal_entry_preview: {
+              ...refundEntryPreview(refund.lines),
+              ...(refundSeries ? { voucher_series: refundSeries } : {}),
+            },
           },
           actor,
           next: {
-            description: 'Once approved the refund clears the credit on 1510 and the kreditfaktura nets to zero in the kundreskontra.',
+            description:
+              `Once approved the refund clears the credit on 1510${refundSeries ? `, as a verifikat in series ${refundSeries},` : ''} ` +
+              'and the kreditfaktura nets to zero in the kundreskontra.',
             tool: 'gnubok_get_ar_ledger',
           },
           dateForPeriodCheck: paymentDate,

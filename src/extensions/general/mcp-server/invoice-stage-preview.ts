@@ -24,6 +24,10 @@
  *     name or address is refused by the verdict issuable gives the approval
  *     (invoicePartiesVerdict); a förenklad faktura without one is staged
  *     with a note.
+ *   - mark paid, the series: the payment names the
+ *     verifikationsserie the engine gives its source type
+ *     (resolveDefaultSeriesForSource over the company's per-type setting),
+ *     so the approver sees it before the verifikat is posted.
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -31,6 +35,7 @@ import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { buildInvoiceCashLines, buildInvoicePaymentLines } from '@/lib/bookkeeping/invoice-entries'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
+import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { dbError } from '@/lib/errors/db-error'
 import { resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
@@ -45,7 +50,14 @@ import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoi
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
-import type { CreateJournalEntryLineInput, DeductionType, Invoice, InvoiceItem, VatTreatment } from '@/types'
+import type {
+  CreateJournalEntryLineInput,
+  DeductionType,
+  Invoice,
+  InvoiceItem,
+  JournalEntrySourceType,
+  VatTreatment,
+} from '@/types'
 
 const log = createLogger('mcp-invoice-stage-preview')
 
@@ -95,9 +107,13 @@ export interface MarkPaidPreview {
     lines: PaymentPreviewLine[]
     total_debit: number
     total_credit: number
+    /** The verifikationsserie the payment is numbered in; absent when the settings could not be read. */
+    voucher_series?: string
   } | null
   /** The 19xx account the payment books on; null when it could not be resolved for the preview. */
   payment_account: string | null
+  /** The verifikationsserie the payment is numbered in (stagedVoucherSeries); null when unknown. */
+  voucher_series: string | null
   /** The next.description for the staged operation. */
   next_description: string
 }
@@ -115,6 +131,30 @@ function entryPreviewOf(lines: CreateJournalEntryLineInput[]): NonNullable<MarkP
     total_debit: roundOre(previewLines.reduce((sum, l) => sum + l.debit_amount, 0)),
     total_credit: roundOre(previewLines.reduce((sum, l) => sum + l.credit_amount, 0)),
   }
+}
+
+/**
+ * The verifikationsserie the engine numbers a verifikat of this source type
+ * in when its caller names none, as createDraftEntry resolves it: the
+ * company's per-type setting through resolveDefaultSeriesForSource, 'A'
+ * without one. null when the setting could not be read, so a preview never
+ * states a series the verifikat may not get.
+ */
+export async function stagedVoucherSeries(
+  supabase: SupabaseClient,
+  companyId: string,
+  sourceType: JournalEntrySourceType,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('company_settings')
+    .select('default_voucher_series_per_source_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) return null
+  return resolveDefaultSeriesForSource(
+    data as { default_voucher_series_per_source_type?: VoucherSeriesMap | null } | null,
+    sourceType,
+  )
 }
 
 /** "debit 1930 / credit 3001, 2611": the accounts an entry touches, read off its lines. */
@@ -159,6 +199,8 @@ export async function buildMarkPaidPreview(
   })
   const useCash = sourceType === 'invoice_cash_payment'
   const accountingMethod: 'cash' | 'accrual' = useCash ? 'cash' : 'accrual'
+  // settleInvoicePayment names no series: the engine picks it per source type.
+  const voucherSeries = await stagedVoucherSeries(supabase, companyId, sourceType)
 
   let journalEntryPreview: MarkPaidPreview['journal_entry_preview'] = null
   let paymentAccount: string | null = options.settlementAccount ?? null
@@ -190,7 +232,7 @@ export async function buildMarkPaidPreview(
       const carried_sek = options.saleFirstReceivableSek ?? (await carriedSekOf(supabase, companyId, 'customer', invoice))
       lines = buildInvoicePaymentLines({ ...(invoice as unknown as Invoice), carried_sek }, customerName, settlementAccount).lines
     }
-    journalEntryPreview = entryPreviewOf(lines)
+    journalEntryPreview = { ...entryPreviewOf(lines), ...(voucherSeries ? { voucher_series: voucherSeries } : {}) }
   } catch (err) {
     // A preview is advisory: the executor builds the same entry and refuses
     // with its own error (a foreign invoice without a rate, say).
@@ -205,10 +247,11 @@ export async function buildMarkPaidPreview(
     : options.saleFirstReceivableSek !== undefined
       ? 'against the receivable its sale verifikat books first (preview.sale_entry: the Bokför step, dated on the invoice date)'
       : 'against the receivable booked when the invoice was issued'
+  const series = voucherSeries ? `, as a verifikat in series ${voucherSeries}` : ''
   const next_description = journalEntryPreview
-    ? `Once approved, the payment is booked ${how}: ${describeAccounts(journalEntryPreview.lines)}. ` +
+    ? `Once approved, the payment is booked ${how}${series}: ${describeAccounts(journalEntryPreview.lines)}. ` +
       'preview.journal_entry_preview lists the amounts. Use gnubok_get_ar_ledger to confirm the invoice is settled.'
-    : `Once approved, the payment is booked ${how}. The lines could not be previewed; the approval builds and ` +
+    : `Once approved, the payment is booked ${how}${series}. The lines could not be previewed; the approval builds and ` +
       'checks them. Use gnubok_get_ar_ledger to confirm the invoice is settled.'
 
   return {
@@ -216,6 +259,7 @@ export async function buildMarkPaidPreview(
     source_type: sourceType,
     journal_entry_preview: journalEntryPreview,
     payment_account: paymentAccount,
+    voucher_series: voucherSeries,
     next_description,
   }
 }
