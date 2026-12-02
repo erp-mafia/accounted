@@ -18445,6 +18445,8 @@
     "personal_number_label": "Personal identity number of the person signing",
     "personal_number_hint": "12 digits, YYYYMMDDNNNN",
     "personal_number_invalid": "The personal identity number is not valid.",
+    "other_signer": "Is someone else signing? <link>Enter their personal identity number</link>",
+    "other_signer_failed": "Did someone else sign? <link>Start over with their personal identity number</link>",
     "method_qr": "Scan with the BankID app",
     "method_same_device": "Open BankID on this device",
     "method_qr_other_device": "Scan with BankID on another device",

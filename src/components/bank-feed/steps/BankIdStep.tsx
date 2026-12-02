@@ -44,6 +44,12 @@ interface BankIdStepProps {
   onRestart: () => void
   /** The second signatory of a partially authorised consent starts their own BankID. */
   onSignAsSignatory: (method: ConnectMethod) => void
+  /**
+   * Someone other than the person on file signs (a consultant beside the
+   * company's VD): the personnummer field opens, after a refusal on a new
+   * start. Absent when nothing is on file or the field is already open.
+   */
+  onOtherSigner?: () => void
   /** Leave for the bank's own page (the top window, never a popup). */
   onContinueToBank: (url: string) => void
   /** Copy the link a second signatory opens; absent where no such link exists (the signatory page), and the offer is not shown. */
@@ -75,7 +81,10 @@ const QUIET_LINK = 'text-muted-foreground underline underline-offset-2 transitio
  * consent (the bank's partiallyAuthorised: "some but not all mandated
  * authorisations have been performed"). At Nordea an optional Corporate
  * Netbank logon id sits under the personnummer wherever a BankID starts
- * (the second signatory types their own), and beside Försök igen.
+ * (the second signatory types their own), and beside Försök igen. A person
+ * with a personnummer on file is asked, before the start and under a
+ * refusal, whether someone else signs: the bank refuses a BankID that is not
+ * the number's, so that person's number is typed instead.
  */
 export function BankIdStep({
   state,
@@ -91,6 +100,7 @@ export function BankIdStep({
   onStart,
   onRestart,
   onSignAsSignatory,
+  onOtherSigner,
   onContinueToBank,
   onCopyReminder,
   onImportFile,
@@ -116,6 +126,18 @@ export function BankIdStep({
       </span>
     </label>
   )
+  const otherSignerLine = (key: 'other_signer' | 'other_signer_failed') =>
+    onOtherSigner && (
+      <p className="text-center text-xs text-muted-foreground">
+        {t.rich(key, {
+          link: (chunks) => (
+            <button type="button" onClick={onOtherSigner} className={QUIET_LINK}>
+              {chunks}
+            </button>
+          ),
+        })}
+      </p>
+    )
   const psuAuthoriserField = asksPsuAuthoriserId && (
     <PsuAuthoriserField
       value={state.psuAuthoriserId}
@@ -134,6 +156,7 @@ export function BankIdStep({
           <BankIdMark className="mx-auto" size={24} />
           <p className="text-center text-[13px] leading-relaxed">{t('redirect_intro', { bank: bankName })}</p>
           {personalNumberField}
+          {otherSignerLine('other_signer')}
           {psuAuthoriserField}
           {state.startError && <AttnLine>{state.startError}</AttnLine>}
           <DialogFooter>
@@ -156,6 +179,7 @@ export function BankIdStep({
       <div className="space-y-4">
         <BankIdMark className="mx-auto" size={24} />
         {personalNumberField}
+        {otherSignerLine('other_signer')}
         {psuAuthoriserField}
         {state.startError && <AttnLine>{state.startError}</AttnLine>}
         {/* The ways in can outgrow one line: let the footer wrap instead of clipping the first button. */}
@@ -224,6 +248,8 @@ export function BankIdStep({
               {t('try_again')}
             </Button>
           )}
+          {/* Any refusal: the BankID may not be the number's, or the person on file may lack the bank's rights. */}
+          {otherSignerLine('other_signer_failed')}
           {guideUrl && state.bank && (
             <p className="text-xs">
               <a href={guideUrl} target="_blank" rel="noopener noreferrer" className={QUIET_LINK}>

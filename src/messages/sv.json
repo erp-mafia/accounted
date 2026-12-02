@@ -18445,6 +18445,8 @@
     "personal_number_label": "Personnummer för den som signerar",
     "personal_number_hint": "12 siffror, ÅÅÅÅMMDDNNNN",
     "personal_number_invalid": "Personnumret är inte giltigt.",
+    "other_signer": "Signerar någon annan än du? <link>Ange deras personnummer</link>",
+    "other_signer_failed": "Signerade någon annan än du? <link>Börja om med deras personnummer</link>",
     "method_qr": "Skanna med BankID-appen",
     "method_same_device": "Öppna BankID på den här enheten",
     "method_qr_other_device": "Skanna med BankID på en annan enhet",
