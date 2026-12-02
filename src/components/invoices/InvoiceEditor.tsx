@@ -95,6 +95,7 @@ import CustomerForm from '@/components/customers/CustomerForm'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { BankDetailsSetupForm } from '@/components/invoices/BankDetailsSetupForm'
+import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
 import { useCompany, useCapability } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -5738,12 +5739,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 canEditCompany={isCompanyAdmin && canWrite}
                 addForm={
                   addingPayee ? (
-                    <BankDetailsSetupForm
-                      onComplete={() => void handleBankSetupComplete()}
-                      onCancel={() => {
-                        setAddingPayee(false)
-                        setQueuedIntent(null)
+                    // The one click the company's bank accounts allow (the
+                    // IBAN a bank connection knows) in front of the
+                    // first-invoice form, which keeps its numbering fold.
+                    <InvoicePaymentDetailsPanel
+                      currency={watchCurrency as Currency}
+                      canEditCompany={isCompanyAdmin && canWrite}
+                      quiet
+                      initialState={payeeState}
+                      onSaved={async (fresh) => {
+                        if (fresh) setPayeeState(fresh)
+                        await handleBankSetupComplete()
                       }}
+                      typedForm={
+                        <BankDetailsSetupForm
+                          onComplete={() => void handleBankSetupComplete()}
+                          onCancel={() => {
+                            setAddingPayee(false)
+                            setQueuedIntent(null)
+                          }}
+                        />
+                      }
                     />
                   ) : null
                 }

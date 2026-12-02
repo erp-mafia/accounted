@@ -4841,6 +4841,7 @@
     "validation_bic": "BIC/SWIFT för {currency} är ogiltigt.",
     "validation_foreign_iban": "Ange IBAN för kontot i {currency}.",
     "validation_foreign_non_iban": "Ange IBAN, eller bankkod, kontonummer och BIC/SWIFT, för kontot i {currency}.",
+    "validation_payee_missing": "Fyll i ett bankgiro, plusgiro, Swish-nummer eller clearing- och kontonummer.",
     "validation_bank_code": "Bankkoden för {currency} är ogiltig.",
     "validation_foreign_account_number": "Kontonumret för {currency} är ogiltigt.",
     "saved_title": "Sparat",
@@ -7671,6 +7672,22 @@
     "description": "Det här blir din första {doc}. Vill du ladda upp en logotyp som visas i sidhuvudet först? Du kan ändra den senare i <link>Inställningar</link>.",
     "skip": "Hoppa över",
     "done": "Klar"
+  },
+  "invoice_payment_details": {
+    "title_sek": "Fakturan behöver betalningsuppgifter, något som kunden kan betala till.",
+    "title_foreign": "Fakturan i {currency} behöver ett bankkonto som kunden kan betala till.",
+    "ask_admin": "Be en administratör lägga till dem.",
+    "use_bank_iban": "Använd {account}: {printed}",
+    "choose_account": "Välj {account} för {currency}: {printed}",
+    "type_yourself": "Fyll i själv",
+    "saved_on": "Sparas på {account} och gäller alla fakturor i {currency}.",
+    "save": "Spara",
+    "cancel": "Avbryt",
+    "saved_title": "Betalningsuppgifter sparade",
+    "saved_description": "Fakturor i {currency} visar nu {printed}.",
+    "save_failed": "Kunde inte spara.",
+    "open_settings": "Öppna Inställningar",
+    "preview": "Förhandsgranska"
   },
   "invoice_bank_setup": {
     "description_prefix": "Dessa uppgifter visas på dina fakturor. Du kan ändra dem senare i ",

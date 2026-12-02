@@ -4841,6 +4841,7 @@
     "validation_bic": "The BIC/SWIFT for {currency} is invalid.",
     "validation_foreign_iban": "Enter an IBAN for the {currency} account.",
     "validation_foreign_non_iban": "Enter an IBAN, or a bank code, account number and BIC/SWIFT, for the {currency} account.",
+    "validation_payee_missing": "Fill in a bankgiro, plusgiro, Swish number or clearing and account number.",
     "validation_bank_code": "The bank code for {currency} is invalid.",
     "validation_foreign_account_number": "The account number for {currency} is invalid.",
     "saved_title": "Saved",
@@ -7671,6 +7672,22 @@
     "description": "This will be your first {doc}. Would you like to upload a logo for the header first? You can change it later in <link>Settings</link>.",
     "skip": "Skip",
     "done": "Done"
+  },
+  "invoice_payment_details": {
+    "title_sek": "The invoice needs payment details: something the customer can pay to.",
+    "title_foreign": "The {currency} invoice needs a bank account the customer can pay to.",
+    "ask_admin": "Ask an administrator to add them.",
+    "use_bank_iban": "Use {account}: {printed}",
+    "choose_account": "Choose {account} for {currency}: {printed}",
+    "type_yourself": "Enter them yourself",
+    "saved_on": "Saved on {account} and used on every invoice in {currency}.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "saved_title": "Payment details saved",
+    "saved_description": "Invoices in {currency} now show {printed}.",
+    "save_failed": "Could not save.",
+    "open_settings": "Open Settings",
+    "preview": "Preview"
   },
   "invoice_bank_setup": {
     "description_prefix": "These details are shown on your invoices. You can change them later in ",
