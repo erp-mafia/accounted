@@ -1,4 +1,4 @@
--- The invoice PDF's layout, chosen under Inställningar > Fakturering.
+-- The invoice PDF's layout, chosen under Inställningar > Försäljning > Fakturor.
 --
 --   standard  the layout every invoice has had: logo left, title right,
 --             three columns of dates, seller and buyer; rows on hairlines

@@ -553,7 +553,7 @@ export async function recipientDomainNote(
 
   const found = domains.filter((domain) => noMail.has(domain))
   if (found.length === 0) return null
-  const fix = "Check with the user before approval: gnubok_update_customer corrects the customer's address and copies; the company's fixed copies are set under Inställningar > Fakturering."
+  const fix = "Check with the user before approval: gnubok_update_customer corrects the customer's address and copies; the company's fixed copies are set under Inställningar > Utskick."
   return found.length === 1
     ? `RECIPIENT_DOMAIN_NO_MAIL: the domain ${found[0]} of an address this invoice is emailed to receives no email (DNS has no mail server for it), so the invoice would not arrive there. ${fix}`
     : `RECIPIENT_DOMAIN_NO_MAIL: the domains ${found.join(', ')} of addresses this invoice is emailed to receive no email (DNS has no mail server for them), so the invoice would not arrive there. ${fix}`
