@@ -904,6 +904,26 @@ summary,
 .stagger-enter > *:nth-child(9) { animation-delay: 240ms; }
 .stagger-enter > *:nth-child(n+10) { animation-delay: 270ms; }
 
+/* Table rows enter with opacity alone and let go of the animation when it
+   ends. Safari gives an animated <tr> a layer of its own while the table
+   paints the collapsed hairlines between rows, and with filter and transform
+   on the row and a `both` fill that keeps the finished animation applied for
+   good, an iPad showed one row left faded and blurred mid-entrance, with a
+   stray line on the hairline above it, after the rows below it had settled.
+   `backwards` still holds the row at opacity 0 through its delay; once the
+   animation ends nothing of it applies, so a row that dims itself with an
+   opacity class shows that instead of the filled 100%. Longhands only, so the
+   duration and the nth-child delays above still apply. */
+.stagger-enter > tr:not([data-no-stagger]) {
+  animation-name: rise-row;
+  animation-fill-mode: backwards;
+}
+@keyframes rise-row {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Stil v3 entry: 3px rise with a 2px blur that clears, so content settles
    instead of sliding. */
 @keyframes rise {
@@ -999,7 +1019,7 @@ summary,
    animate height directly, so fixed-height cell content (action pill,
    badges) carries .row-collapsible: a numeric max-height at rest, so the
    transition to 0 interpolates instead of snapping. The stagger-enter
-   animation on the same row has long finished; `both` fill keeps it inert.
+   animation on the same row has long finished and no longer applies to it.
    All timings stay inside the 350ms removal window.
    pointer-events only guards the pointer: the exiting row also carries the
    `inert` attribute (set by the row components) so keyboard focus and

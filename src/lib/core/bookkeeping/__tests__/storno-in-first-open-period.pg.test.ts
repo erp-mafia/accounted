@@ -281,4 +281,53 @@ describe('storno of a locked verifikat in the first open period (pg-real)', () =
     expect(await entry(stornoId)).toMatchObject({ status: 'posted', entry_date: '2026-07-01', reverses_id: originalId })
     expect(await entry(originalId)).toMatchObject({ status: 'posted', reversed_by_id: null })
   })
+
+  // reverseEntry with a reversal_date (the reverse_entry approval, the v1
+  // reverse route): the storno is dated after the company lock date in the
+  // original's own open year, then the original is marked reversed. The lock
+  // date guards entry dates, so that flip goes through for an original dated
+  // on or before it, while its date stays where it was booked.
+  it('marks an original dated on or before the company lock date reversed by a storno dated after it', async () => {
+    const { userId, companyId, fiscalPeriodId: fp2026 } = await seedCompany()
+    const originalId = await insertDraft({
+      userId,
+      companyId,
+      fiscalPeriodId: fp2026,
+      entryDate: '2026-03-15',
+      sourceType: 'manual',
+    })
+    await insertLines(originalId, '6110', '1930', 400)
+    await commit(companyId, originalId)
+    await getPool().query(
+      `INSERT INTO public.company_settings (user_id, company_id, bookkeeping_locked_through)
+       VALUES ($1, $2, '2026-06-30'::date)
+       ON CONFLICT (company_id) DO UPDATE SET bookkeeping_locked_through = '2026-06-30'::date`,
+      [userId, companyId],
+    )
+
+    const stornoId = await insertDraft({
+      userId,
+      companyId,
+      fiscalPeriodId: fp2026,
+      entryDate: '2026-11-25',
+      sourceType: 'storno',
+      reversesId: originalId,
+    })
+    await insertLines(stornoId, '1930', '6110', 400)
+    await commit(companyId, stornoId)
+    // The engine's flip, compare-and-set on 'posted' (engine.ts reverseEntry).
+    const flipped = await getPool().query(
+      `UPDATE public.journal_entries SET status = 'reversed', reversed_by_id = $2
+        WHERE id = $1 AND status = 'posted' RETURNING id`,
+      [originalId, stornoId],
+    )
+    expect(flipped.rowCount).toBe(1)
+
+    expect(await entry(originalId)).toMatchObject({ status: 'reversed', reversed_by_id: stornoId, entry_date: '2026-03-15' })
+    expect(await entry(stornoId)).toMatchObject({ status: 'posted', entry_date: '2026-11-25', reverses_id: originalId })
+    // The original's date itself stays behind the lock.
+    await expect(
+      getPool().query(`UPDATE public.journal_entries SET entry_date = '2026-07-01' WHERE id = $1`, [originalId]),
+    ).rejects.toThrow()
+  })
 })
