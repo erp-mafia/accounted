@@ -125,6 +125,19 @@ describe('durable SIE HTTP boundaries',()=>{
     expect(response.status).toBe(409)
     expect((await response.json()).error.code).toBe('SIE_IMPORT_PERIOD_ALREADY_IMPORTED')
   })
+  // The active company switched in another tab after the door let the upload
+  // in: the year's räkenskapsår insert runs in the other company's session and
+  // the database refuses it (42501). Nothing started; the answer says why.
+  it('answers a write the database refused for a company switch as ACTIVE_COMPANY_CHANGED', async () => {
+    submit.mockRejectedValueOnce({ code: '42501', details: null, hint: null,
+      message: 'new row violates row-level security policy for table "fiscal_periods"' })
+    const form = new FormData()
+    form.set('file', new File(['#SIETYP 4\n#RAR 0 20260101 20261231'], 'switched.se'))
+    form.set('mappings', '[]')
+    const response = await routes.execute(new Request('https://example.test/api/import/sie/execute', { method: 'POST', body: form }))
+    expect(response.status).toBe(409)
+    expect((await response.json()).error.code).toBe('ACTIVE_COMPANY_CHANGED')
+  })
   // crm#1272: a hand-booked IB in the target year, with the IB toggle on.
   it('answers a year with a booked IB with its own 409 code and the sentence naming the verifikat', async () => {
     const { jobDatabaseError } = await import('@/lib/import/sie-jobs')

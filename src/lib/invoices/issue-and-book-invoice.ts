@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
   createSchedulesForCustomerInvoice,
@@ -91,6 +92,42 @@ export function issuable(
  */
 export function emailRefusal(invoice: Pick<Invoice, 'document_type'>): IssueRefusal | null {
   return invoice.document_type === 'delivery_note' ? { code: 'INVOICE_SEND_DELIVERY_NOTE' } : null
+}
+
+/**
+ * Which refusal a credit note gets at a door that issues ordinary invoices
+ * (the agent's send and mark-sent): a credit note has its own issue step.
+ */
+export function creditNoteDoorRefusal(
+  invoice: Pick<Invoice, 'status' | 'credited_invoice_id'>,
+): IssueRefusal {
+  // A cancelled credit note is not a valid document: no PDF goes to anyone.
+  if (invoice.status === 'cancelled') return { code: 'INVOICE_SEND_CANCELLED' }
+  if (invoice.status !== 'draft') return { code: 'INVOICE_SEND_CREDIT_NOTE_ISSUED' }
+  return {
+    code: invoice.credited_invoice_id ? 'INVOICE_SEND_CREDIT_NOTE_DRAFT' : 'INVOICE_CREDIT_NOTE_NOT_ISSUABLE',
+  }
+}
+
+/**
+ * Which refusal the agent's email send (gnubok_send_invoice) gives this
+ * document: the code its staging and its approval (commitSendInvoice) both
+ * refuse with, so the agent hears it before a person approves, not after.
+ * That send emails and issues a draft. A credit note has its own step, a
+ * följesedel is marked sent (emailRefusal), an issued invoice is issued
+ * already, and a cancelled one is no faktura.
+ */
+export function emailSendRefusal(
+  invoice: Pick<Invoice, 'status' | 'document_type' | 'credited_invoice_id' | 'total'>,
+): IssueRefusal | null {
+  if (isCreditNoteDocument(invoice)) return creditNoteDoorRefusal(invoice)
+  const notEmailed = emailRefusal(invoice)
+  if (notEmailed) return notEmailed
+  if (invoice.status === 'cancelled') return { code: 'INVOICE_SEND_CANCELLED' }
+  if (!(NON_ISSUED_INVOICE_STATUSES as readonly string[]).includes(invoice.status)) {
+    return { code: 'INVOICE_ALREADY_SENT', details: { currentStatus: invoice.status } }
+  }
+  return null
 }
 
 /**

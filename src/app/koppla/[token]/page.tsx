@@ -60,7 +60,7 @@ export default async function KopplaPage({ params }: { params: Promise<{ token: 
       soleTrader={soleTrader}
       mode={replaced ? replaced.kind : 'new'}
       bic={invite.bic ?? replaced?.bic ?? null}
-      replace={replaced ? { connectionId: replaced.connection_id, bankName: replaced.bank_name } : null}
+      replace={replaced ? { connectionId: replaced.connection_id, bankName: replaced.bank_name, psuType: replaced.psu_type } : null}
       offerPayments={invite.offer_payments}
     />
   )

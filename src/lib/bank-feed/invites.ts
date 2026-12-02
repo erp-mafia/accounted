@@ -308,8 +308,8 @@ export interface InviteDescription {
   companyName: string
   /** Who asked: the byrå's name when the sender acts through the company's team, else the company's own name. */
   requester: string
-  /** The connection the link replaces, when it does: its bank and whether it is an Enable Banking row (a switch) or an Open Payments one (a renewal). */
-  replaced: { connection_id: string; bank_name: string | null; bic: string | null; kind: 'switch' | 'renew' } | null
+  /** The connection the link replaces, when it does: its bank, the agreement it reads under (psu_type), and whether it is an Enable Banking row (a switch) or an Open Payments one (a renewal). */
+  replaced: { connection_id: string; bank_name: string | null; bic: string | null; psu_type: string | null; kind: 'switch' | 'renew' } | null
 }
 
 /** What the public page (and the mail) say about a link: the company, who asked and the bank being replaced. */
@@ -327,16 +327,17 @@ export async function describeInvite(
   if (invite.replace_connection_id) {
     const { data: row } = await service
       .from('bank_connections')
-      .select('id, bank_name, bic, aggregator, provider, status')
+      .select('id, bank_name, bic, aggregator, provider, status, psu_type')
       .eq('id', invite.replace_connection_id)
       .eq('company_id', invite.company_id)
       .maybeSingle()
-    const connection = row as { id: string; bank_name: string | null; bic: string | null; aggregator?: string | null; provider?: string | null; status: string } | null
+    const connection = row as { id: string; bank_name: string | null; bic: string | null; aggregator?: string | null; provider?: string | null; status: string; psu_type?: string | null } | null
     if (connection && connection.status !== 'revoked') {
       replaced = {
         connection_id: connection.id,
         bank_name: connection.bank_name,
         bic: connection.bic,
+        psu_type: connection.psu_type ?? null,
         kind: aggregatorOf(connection) === 'open_payments' ? 'renew' : 'switch',
       }
     }

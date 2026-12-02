@@ -1268,6 +1268,9 @@ function SIEImportWizard({
       const data = await res.json()
 
       if (!res.ok) {
+        // A company switch in another tab stopped the import before it
+        // started: the tab guard checks which company is active.
+        noteActiveCompanyChanged(data?.error?.code)
         // The route's sentence, its details and the reference for support.
         // The theater's last narration line is not the failing step.
         const failure = describeImportResponseFailure({ status: res.status, body: data })
