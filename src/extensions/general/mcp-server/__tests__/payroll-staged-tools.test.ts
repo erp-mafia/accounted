@@ -984,7 +984,7 @@ describe('gnubok_create_employee', () => {
     await expect(
       createEmployee.execute(
         { ...validArgs, tax_municipality: undefined },
-        'company-1', 'user-1', supabase as never, { type: 'agent_chat' },
+        'company-1', 'user-1', supabase as never, { type: 'user' },
       ),
     ).rejects.toThrow(/tax_municipality/)
   })
