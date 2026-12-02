@@ -529,8 +529,49 @@ describe('POST /salary-runs/:id/revert', () => {
     expect((await res.json()).data).toEqual({ salary_run_id: RUN_ID, status: 'draft' })
     const update = writesTo(c, 'salary_runs', 'update')
     expect(update).toHaveLength(1)
-    expect(update[0].args[0]).toEqual({ status: 'draft' })
+    // No AGI is filed, so the generation stamp goes with the figures it was taken from.
+    expect(update[0].args[0]).toEqual({ status: 'draft', agi_generated_at: null })
     expect(c.calls).toContainEqual({ table: 'salary_runs', method: 'eq', args: ['status', 'review'] })
+    expect(writesTo(c, 'agi_declarations', 'delete')).toHaveLength(0)
+  })
+
+  it('200: deletes the AGI generated in review and not filed, after the status moves', async () => {
+    const c = makeClient({
+      company_members: MEMBER,
+      salary_runs: [
+        { data: { id: RUN_ID, status: 'review', is_correction: false, agi_submitted_at: null }, error: null },
+        { data: { id: RUN_ID, status: 'draft' }, error: null },
+      ],
+      agi_declarations: [
+        { data: [{ id: AGI_ID, status: 'generated' }], error: null },
+        { data: [{ id: AGI_ID }], error: null },
+      ],
+    })
+    mockServiceClient.mockReturnValue(c)
+    const res = await post()
+    expect(res.status).toBe(200)
+    expect(writesTo(c, 'agi_declarations', 'delete')).toHaveLength(1)
+    expect(c.calls).toContainEqual({ table: 'agi_declarations', method: 'eq', args: ['id', AGI_ID] })
+    const order = c.calls
+      .filter((call) => BOOKS.has(call.table) && WRITES.has(call.method))
+      .map((call) => `${call.table}.${call.method}`)
+    expect(order).toEqual(['salary_runs.update', 'agi_declarations.delete'])
+  })
+
+  it('200: a declaration in signing stays, and so does the generation stamp', async () => {
+    const c = makeClient({
+      company_members: MEMBER,
+      salary_runs: [
+        { data: { id: RUN_ID, status: 'review', is_correction: false, agi_submitted_at: null }, error: null },
+        { data: { id: RUN_ID, status: 'draft' }, error: null },
+      ],
+      agi_declarations: { data: [{ id: AGI_ID, status: 'pending_signature' }], error: null },
+    })
+    mockServiceClient.mockReturnValue(c)
+    const res = await post()
+    expect(res.status).toBe(200)
+    expect(writesTo(c, 'agi_declarations', 'delete')).toHaveLength(0)
+    expect(writesTo(c, 'salary_runs', 'update')[0].args[0]).toEqual({ status: 'draft' })
   })
 
   it('409 SALARY_RUN_STATUS_CHANGED when the run moves on between the check and the write', async () => {

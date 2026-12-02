@@ -156,7 +156,7 @@ export const salaryRunsRevert = defineOperation({
   docs: {
     summary: 'Send a salary run in review back to draft so it can be edited.',
     description:
-      'Moves the run from `review` to `draft`. Nothing is deleted or booked: the calculated figures stay on the run until it is recalculated, and payslip lines, employees and salaries become editable again. Run POST /salary-runs/{id}/calculate afterwards to get back to review. Idempotent. Dry-runnable.',
+      'Moves the run from `review` to `draft`. Nothing is booked: the calculated figures stay on the run until it is recalculated, and payslip lines, employees and salaries become editable again. An AGI generated from the run in review and not filed is deleted, since the recalculation (or a new payment date, which moves the redovisningsperiod) replaces its figures; one Skatteverket has or is signing is left as it is. Run POST /salary-runs/{id}/calculate afterwards to get back to review. Idempotent. Dry-runnable.',
     useWhen:
       'A calculated run needs a change before approval: a missing line, an employee added or removed, a corrected salary or absence in the deviation period.',
     doNotUseFor:

@@ -22,6 +22,15 @@
  * (generated/exported) AGI declaration, which now carries stale amounts
  * (a correction run's is kept: it is the period's row).
  *
+ * Revert does the same with that declaration, since an AGI can be generated
+ * from review: a draft holds none. Its figures are about to be recalculated,
+ * and a draft is where the payment date moves (Godkänn's "move the date"
+ * walks review -> draft -> new date -> review), which moves the run's payout
+ * month: a declaration left behind kept the run's pay in a month the run is
+ * no longer paid in, where it was answered as that month's declaration and
+ * refused the month's own run AGI_PERIOD_CONFLICT. A declaration Skatteverket
+ * has or is signing is left as it is.
+ *
  * A dry run reads and checks and answers what would change; it writes
  * nothing (it is also the MCP staging preview).
  */
@@ -32,11 +41,154 @@ import { isSalaryInBankPaymentError } from '@/lib/salary/payment/in-bank-payment
 
 /** AGI declaration states that mean Skatteverket has (or is about to have) it. */
 const AGI_FILED_STATUSES = ['pending_signature', 'submitted', 'accepted']
-/** AGI declaration states that are local only and go stale on unapprove. */
+/** AGI declaration states that are local only and go stale on a step back. */
 const AGI_STALE_STATUSES = ['generated', 'exported']
 
 function isNoRowsError(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'PGRST116'
+}
+
+// ---------------------------------------------------------------------------
+// The run's AGI declaration on a step back
+// ---------------------------------------------------------------------------
+
+/** A declaration of the run, as a step back reads it. */
+interface RunAgiDeclaration {
+  id: string
+  status: string
+  salary_run_id?: string | null
+  salary_run_ids?: string[] | null
+}
+
+/**
+ * Every declaration of the run, not .single(): nothing makes salary_run_id
+ * unique there, and .single() answers both "none" and "more than one" with
+ * the same error, so a run with two rows read as having none. A failed read
+ * is an error for the caller to refuse on: whether the AGI is filed is then
+ * unknown (accounted#58).
+ * A month summed over several runs (SALARY_EXTRA_RUNS_COMPANY_IDS) is the
+ * declaration of every run it lists, whichever run holds the row.
+ */
+async function readRunAgiDeclarations(
+  supabase: OperationContext['supabase'],
+  companyId: string,
+  salaryRunId: string,
+  severalRuns: boolean,
+): Promise<{ ok: true; declarations: RunAgiDeclaration[] } | { ok: false; error: unknown }> {
+  const { data, error } = severalRuns
+    ? await supabase
+        .from('agi_declarations')
+        .select('id, status, salary_run_id, salary_run_ids')
+        .eq('company_id', companyId)
+        .or(`salary_run_id.eq.${salaryRunId},salary_run_ids.cs.{${salaryRunId}}`)
+    : await supabase
+        .from('agi_declarations')
+        .select('id, status')
+        .eq('company_id', companyId)
+        .eq('salary_run_id', salaryRunId)
+  if (error) return { ok: false, error }
+  return { ok: true, declarations: (data ?? []) as RunAgiDeclaration[] }
+}
+
+/** What a step back does with the run's AGI declarations. */
+interface AgiStepBack {
+  /** A declaration Skatteverket has, or is about to have. */
+  filed: RunAgiDeclaration | null
+  /** The run's one generated but unfiled declaration: its figures go stale. */
+  unfiled: RunAgiDeclaration | null
+  /** `unfiled` when it is deleted: a correction run's is the period's row and stays. */
+  stale: RunAgiDeclaration | null
+  /** The month's declaration of several runs: left covering no run, never deleted. */
+  keepMonthDeclaration: boolean
+}
+
+function planAgiStepBack(
+  declarations: RunAgiDeclaration[],
+  salaryRunId: string,
+  isCorrection: boolean,
+  severalRuns: boolean,
+): AgiStepBack {
+  const filed = declarations.find((row) => AGI_FILED_STATUSES.includes(row.status)) ?? null
+  // Only a run's one declaration is replaced as stale; with several, none is
+  // deleted, as before.
+  const agi = filed ?? (declarations.length === 1 ? declarations[0] : null)
+  // A correction run's declaration is the period's one row, taken over from
+  // the run it corrects (generate-declaration.ts): it carries the period's
+  // tax payment tracking and stays. Its XML goes stale like any other, but the
+  // cleared agi_generated_at makes the panel and the submit regenerate it.
+  const unfiled = agi && AGI_STALE_STATUSES.includes(agi.status) ? agi : null
+  const stale = unfiled && !isCorrection ? unfiled : null
+  // The month's declaration of several runs is not deleted with one of them:
+  // it carries the month's tax payment tracking. It is left covering no run
+  // instead (salary_run_ids empty): its totals still hold the recalled run's
+  // pay, so it is neither paid nor answered as filed until the month is
+  // generated again (agi-payable-declaration.ts, decideMonthAgiWrite). A
+  // correction run's month declaration too: kept, as above, and left
+  // covering no run like any other run's. One already left covering no run
+  // stays too: the month's other run was recalled first, or this run's own
+  // recall cleared it and then stopped before the status moved.
+  const monthCovered = unfiled
+    ? (unfiled.salary_run_ids ?? (unfiled.salary_run_id ? [unfiled.salary_run_id] : []))
+    : []
+  const listedRuns = unfiled?.salary_run_ids
+  const coversNoRun = Array.isArray(listedRuns) && listedRuns.length === 0
+  const keepMonthDeclaration = severalRuns && (coversNoRun || monthCovered.some((id) => id !== salaryRunId))
+  return { filed, unfiled, stale, keepMonthDeclaration }
+}
+
+/**
+ * Before the status moves: the month's declaration of several runs is left
+ * covering no run. The safe direction if the flip then fails (it only waits
+ * to be generated again). `moved`: the clear matched no row, so the
+ * declaration moved on since the read (to signing, say) and the run is not
+ * stepped back.
+ */
+async function uncoverMonthDeclaration(
+  ctx: OperationContext,
+  declaration: RunAgiDeclaration,
+): Promise<{ outcome: 'done' | 'moved' } | { outcome: 'failed'; error: unknown }> {
+  const { data: uncovered, error } = await ctx.supabase
+    .from('agi_declarations')
+    .update({ salary_run_ids: [] })
+    .eq('id', declaration.id)
+    .eq('company_id', ctx.companyId)
+    .in('status', AGI_STALE_STATUSES)
+    .select('id')
+  if (error) {
+    ctx.log.error('month AGI declaration uncover failed', error as Error)
+    return { outcome: 'failed', error }
+  }
+  return { outcome: !uncovered || uncovered.length === 0 ? 'moved' : 'done' }
+}
+
+/**
+ * After the status moves: the stale declaration is deleted so its XML can't
+ * be exported. Deliberately after the status flip: the reverse order could
+ * destroy the declaration and then fail the transition, leaving the run at
+ * its old status with its AGI gone. If this delete misses instead,
+ * agi_generated_at is already null and regeneration on the forward path
+ * upserts over the orphaned row. The status filter makes the delete a no-op
+ * if the declaration advanced (e.g. to pending_signature) since the read. A
+ * rejected declaration is kept: it documents the rejection. Answers the id
+ * deleted, or null.
+ */
+async function deleteStaleAgiDeclaration(
+  ctx: OperationContext,
+  declaration: RunAgiDeclaration,
+): Promise<string | null> {
+  const { data: deletedRows, error } = await ctx.supabase
+    .from('agi_declarations')
+    .delete()
+    .eq('id', declaration.id)
+    .in('status', AGI_STALE_STATUSES)
+    .select('id')
+  if (error) {
+    ctx.log.warn('stale AGI declaration delete failed', {
+      agiDeclarationId: declaration.id,
+      error: error.message,
+    })
+  }
+  return deletedRows?.length ? declaration.id : null
 }
 
 // ---------------------------------------------------------------------------
@@ -46,6 +198,8 @@ function isNoRowsError(error: unknown): boolean {
 export interface RevertedSalaryRun {
   /** The updated salary_runs row (the dashboard merges it into its state). */
   run: Record<string, unknown>
+  /** The generated-but-unfiled AGI declaration removed as stale, if any. */
+  deletedAgiDeclarationId: string | null
 }
 
 export async function revertSalaryRunToDraft(
@@ -53,19 +207,33 @@ export async function revertSalaryRunToDraft(
   salaryRunId: string,
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<RevertedSalaryRun>> {
-  const { supabase, companyId } = ctx
+  const { supabase, companyId, log } = ctx
 
   const { data: existing } = await supabase
     .from('salary_runs')
-    .select('id, status')
+    .select('id, status, is_correction, agi_submitted_at')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (!existing) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
-  const status = (existing as { status: string }).status
-  if (status !== 'review') {
-    return { ok: false, code: 'SALARY_RUN_REVERT_NOT_REVIEW', details: { current_status: status } }
+  const runRow = existing as { status: string; is_correction?: boolean | null; agi_submitted_at?: string | null }
+  if (runRow.status !== 'review') {
+    return { ok: false, code: 'SALARY_RUN_REVERT_NOT_REVIEW', details: { current_status: runRow.status } }
   }
+
+  // The AGI generated from review (see the module comment). A failed read
+  // refuses: a declaration that cannot be read cannot be told filed or not.
+  const severalRuns = isSalaryExtraRunsEnabled(companyId)
+  const read = await readRunAgiDeclarations(supabase, companyId, salaryRunId, severalRuns)
+  if (!read.ok) {
+    log.error('salary run revert: AGI declaration read failed', read.error as Error)
+    return { ok: false, code: 'UNKNOWN_ERROR', error: read.error }
+  }
+  const agi = planAgiStepBack(read.declarations, salaryRunId, Boolean(runRow.is_correction), severalRuns)
+  // What Skatteverket has, or is signing, stays exactly as it is.
+  const agiFiled = Boolean(runRow.agi_submitted_at) || agi.filed !== null
+  const uncover = !agiFiled && agi.unfiled && agi.keepMonthDeclaration ? agi.unfiled : null
+  const remove = !agiFiled && agi.stale && !agi.keepMonthDeclaration ? agi.stale : null
 
   if (options.dryRun) {
     return {
@@ -75,14 +243,25 @@ export async function revertSalaryRunToDraft(
         salary_run_id: salaryRunId,
         would_change_status_from: 'review',
         would_change_status_to: 'draft',
-        note: 'The calculated amounts stay until the run is recalculated; nothing is booked or deleted.',
+        would_delete_agi_declaration_id: remove?.id ?? null,
+        note: remove
+          ? 'The calculated amounts stay until the run is recalculated; nothing is booked. The AGI generated from them and not filed is deleted: the recalculation replaces its figures.'
+          : 'The calculated amounts stay until the run is recalculated; nothing is booked or deleted.',
       },
+    }
+  }
+
+  if (uncover) {
+    const uncovered = await uncoverMonthDeclaration(ctx, uncover)
+    if (uncovered.outcome === 'failed') return { ok: false, code: 'UNKNOWN_ERROR', error: uncovered.error }
+    if (uncovered.outcome === 'moved') {
+      return { ok: false, code: 'SALARY_RUN_STATUS_CHANGED', details: { expected_status: 'review' } }
     }
   }
 
   const { data: run, error } = await supabase
     .from('salary_runs')
-    .update({ status: 'draft' })
+    .update(agiFiled ? { status: 'draft' } : { status: 'draft', agi_generated_at: null })
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .eq('status', 'review')
@@ -97,7 +276,9 @@ export async function revertSalaryRunToDraft(
     return { ok: false, code: 'UNKNOWN_ERROR', error }
   }
 
-  return { ok: true, data: { run: run as Record<string, unknown> } }
+  const deletedAgiDeclarationId = remove ? await deleteStaleAgiDeclaration(ctx, remove) : null
+
+  return { ok: true, data: { run: run as Record<string, unknown>, deletedAgiDeclarationId } }
 }
 
 // ---------------------------------------------------------------------------
@@ -139,69 +320,29 @@ export async function unapproveSalaryRun(
     return { ok: false, code: 'SALARY_RUN_UNAPPROVE_NOT_APPROVED', details: { current_status: runRow.status } }
   }
 
-  // Every declaration of the run, not .single(): nothing makes salary_run_id
-  // unique there, and .single() answers both "none" and "more than one" with
-  // the same error, so a run with two rows read as having none. A failed read
-  // refuses: whether the AGI is filed is unknown, and recalling a filed run
-  // is what this check exists to stop (accounted#58).
-  // A month summed over several runs (SALARY_EXTRA_RUNS_COMPANY_IDS) is the
-  // declaration of every run it lists, whichever run holds the row.
+  // A failed read refuses: whether the AGI is filed is unknown, and recalling
+  // a filed run is what this check exists to stop (accounted#58).
   const severalRuns = isSalaryExtraRunsEnabled(companyId)
-  const { data: agiRows, error: agiError } = severalRuns
-    ? await supabase
-        .from('agi_declarations')
-        .select('id, status, salary_run_id, salary_run_ids')
-        .eq('company_id', companyId)
-        .or(`salary_run_id.eq.${salaryRunId},salary_run_ids.cs.{${salaryRunId}}`)
-    : await supabase
-        .from('agi_declarations')
-        .select('id, status')
-        .eq('company_id', companyId)
-        .eq('salary_run_id', salaryRunId)
-  if (agiError) {
-    log.error('salary run unapprove: AGI declaration read failed', agiError as Error)
+  const read = await readRunAgiDeclarations(supabase, companyId, salaryRunId, severalRuns)
+  if (!read.ok) {
+    log.error('salary run unapprove: AGI declaration read failed', read.error as Error)
     return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
   }
-  const declarations = (agiRows ?? []) as Array<{
-    id: string
-    status: string
-    salary_run_id?: string | null
-    salary_run_ids?: string[] | null
-  }>
-  const filedAgi = declarations.find((row) => AGI_FILED_STATUSES.includes(row.status))
-  // Only a run's one declaration is replaced as stale; with several, none is
-  // deleted, as before.
-  const agi = filedAgi ?? (declarations.length === 1 ? declarations[0] : null)
+  const declarations = read.declarations
+  const { filed: filedAgi, unfiled: unfiledAgi, stale: staleAgi, keepMonthDeclaration } = planAgiStepBack(
+    declarations,
+    salaryRunId,
+    Boolean(runRow.is_correction),
+    severalRuns,
+  )
 
   if (runRow.agi_submitted_at || filedAgi) {
     return {
       ok: false,
       code: 'SALARY_RUN_UNAPPROVE_AGI_FILED',
-      details: { agi_status: (agi ?? declarations[0])?.status ?? null, agi_submitted_at: runRow.agi_submitted_at },
+      details: { agi_status: (filedAgi ?? declarations[0])?.status ?? null, agi_submitted_at: runRow.agi_submitted_at },
     }
   }
-
-  // A correction run's declaration is the period's one row, taken over from
-  // the run it corrects (generate-declaration.ts): it carries the period's
-  // tax payment tracking and stays. Its XML goes stale like any other, but the
-  // cleared agi_generated_at makes the panel and the submit regenerate it.
-  const unfiledAgi = agi && AGI_STALE_STATUSES.includes(agi.status) ? agi : null
-  const staleAgi = unfiledAgi && !runRow.is_correction ? unfiledAgi : null
-  // The month's declaration of several runs is not deleted with one of them:
-  // it carries the month's tax payment tracking. It is left covering no run
-  // instead (salary_run_ids empty): its totals still hold the recalled run's
-  // pay, so it is neither paid nor answered as filed until the month is
-  // generated again (agi-payable-declaration.ts, decideMonthAgiWrite). A
-  // correction run's month declaration too: kept, as above, and left
-  // covering no run like any other run's. One already left covering no run
-  // stays too: the month's other run was recalled first, or this run's own
-  // recall cleared it and then stopped before the status moved.
-  const monthCovered = unfiledAgi
-    ? (unfiledAgi.salary_run_ids ?? (unfiledAgi.salary_run_id ? [unfiledAgi.salary_run_id] : []))
-    : []
-  const listedRuns = unfiledAgi?.salary_run_ids
-  const coversNoRun = Array.isArray(listedRuns) && listedRuns.length === 0
-  const keepMonthDeclaration = severalRuns && (coversNoRun || monthCovered.some((id) => id !== salaryRunId))
 
   if (options.dryRun) {
     // Payslips already emailed are not recalled by this; the approver should
@@ -237,23 +378,12 @@ export async function unapproveSalaryRun(
   }
 
   // The month's declaration of several runs is left covering no run before
-  // the status moves: the safe direction if the flip then fails (it only
-  // waits to be generated again), and a failed clear stops the recall. A
-  // clear that matches no row means the declaration moved on since the read
-  // (to signing, say): the run is not recalled.
+  // the status moves (uncoverMonthDeclaration); a failed clear stops the
+  // recall, and so does a declaration that moved on since the read.
   if (unfiledAgi && keepMonthDeclaration) {
-    const { data: uncovered, error: uncoverError } = await supabase
-      .from('agi_declarations')
-      .update({ salary_run_ids: [] })
-      .eq('id', unfiledAgi.id)
-      .eq('company_id', companyId)
-      .in('status', AGI_STALE_STATUSES)
-      .select('id')
-    if (uncoverError) {
-      log.error('month AGI declaration uncover failed', uncoverError as Error)
-      return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
-    }
-    if (!uncovered || uncovered.length === 0) {
+    const uncovered = await uncoverMonthDeclaration(ctx, unfiledAgi)
+    if (uncovered.outcome === 'failed') return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
+    if (uncovered.outcome === 'moved') {
       return { ok: false, code: 'SALARY_RUN_STATUS_CHANGED', details: { expected_status: 'approved' } }
     }
   }
@@ -299,31 +429,10 @@ export async function unapproveSalaryRun(
     return { ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' }
   }
 
-  // A generated-but-unfiled AGI now carries stale amounts: delete it so the
-  // stale XML can't be exported. Deliberately after the status flip: the
-  // reverse order could destroy the declaration and then fail the
-  // transition, leaving an approved run with its AGI gone. If this delete
-  // misses instead, agi_generated_at is already null and regeneration on the
-  // forward path upserts over the orphaned row. The status filter makes the
-  // delete a no-op if the declaration advanced (e.g. to pending_signature)
-  // since the read. A rejected declaration is kept: it documents the
-  // rejection.
-  let deletedAgiDeclarationId: string | null = null
-  if (staleAgi && !keepMonthDeclaration) {
-    const { data: deletedRows, error: deleteError } = await supabase
-      .from('agi_declarations')
-      .delete()
-      .eq('id', staleAgi.id)
-      .in('status', AGI_STALE_STATUSES)
-      .select('id')
-    deletedAgiDeclarationId = deletedRows?.length ? staleAgi.id : null
-    if (deleteError) {
-      log.warn('stale AGI declaration delete failed', {
-        agiDeclarationId: staleAgi.id,
-        error: deleteError.message,
-      })
-    }
-  }
+  // A generated-but-unfiled AGI now carries stale amounts: deleted after the
+  // status flip (deleteStaleAgiDeclaration).
+  const deletedAgiDeclarationId =
+    staleAgi && !keepMonthDeclaration ? await deleteStaleAgiDeclaration(ctx, staleAgi) : null
 
   await eventBus.emit({
     type: 'salary_run.approval_reverted',
