@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Badge } from '@/components/ui/badge'
+import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
@@ -34,6 +35,10 @@ import {
   type ToBookSuggestion,
 } from '@/lib/bookkeeping/to-book'
 import { useToBookRows } from './use-to-book-rows'
+import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
+import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
+import type { ReadyMatch } from '@/lib/transactions/ready-matches'
+import { useCanWrite } from '@/lib/hooks/use-can-write'
 import type { SkattekontoTransactionWithSuggestion } from '@/types/skatteverket'
 import type { MatchVoucherRow } from '@/components/transactions/MatchVoucherDialog'
 
@@ -48,6 +53,8 @@ const SkattekontoMatchDialog = dynamic(() =>
 const MatchVoucherDialog = dynamic(() =>
   import('@/components/transactions/MatchVoucherDialog').then((module) => module.MatchVoucherDialog),
 )
+// The ready-made matches' review, loaded when it is opened.
+const ReadyMatchesDialog = dynamic(() => import('./ReadyMatchesDialog').then((module) => module.ReadyMatchesDialog))
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cn, formatDate } from '@/lib/utils'
 
@@ -69,7 +76,13 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   // and its next row keep it.
   const filter = toBookFilterFromSlug(useSearchParams().get(TO_BOOK_FILTER_PARAM))
   const setFilter = (next: ToBookFilter) => router.replace(toBookListHref(next), { scroll: false })
-  const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto } = useToBookRows()
+  const { rows, skattekonto, loading, failed, retry, refreshBankRows, refreshSkattekonto, readyMatches, readyPending } =
+    useToBookRows()
+  const { canWrite } = useCanWrite()
+  // The ready-made matches' line wins the page's one attention line.
+  const readyLine = canWrite && readyMatches.length > 0
+  // The ready-made matches under review, held as they were when the line was pressed.
+  const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
   // The bank row the matcher is open for, held as it was when opened: the
   // matcher reads its candidates again whenever the row it is given changes.
   const [matching, setMatching] = useState<{
@@ -84,6 +97,18 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   const inboxBase = inkorgV2Enabled ? INKORG_HREF : LEGACY_INBOX_HREF
 
   const counts = useMemo(() => toBookCounts(rows), [rows])
+  // Bank rows from before the imported books end that the previous system
+  // already booked: the line and the confirm Bankrader shows
+  // (PreviousSystemRowsNotice, the same read and write), asked again whenever
+  // the count of bank rows here changes. Marked rows are read away. Not asked
+  // while the ready-made matches' line has the page (a count of 0 asks
+  // nothing), nor while the checks behind that line are read.
+  const bankRowCount = useMemo(() => rows.filter((r) => r.kind === 'bank').length, [rows])
+  const previousSystemNotice = usePreviousSystemRowsNotice({
+    openRowCount: readyLine || readyPending ? 0 : bankRowCount,
+    onMarked: () => void refreshBankRows(),
+    onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
+  })
   const shown = rows.filter((r) => inToBookFilter(r, filter))
   // Betalning only while the rows on screen come from more than one source:
   // with one bank account it said the same name on every row. The booking
@@ -154,6 +179,18 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   return (
     <div className="space-y-4">
       <PageHeader title={t('title')} />
+
+      {/* The page's one attention line (design convention 6), once the list
+          has read its rows. Rows with a ready-made match first: a row the
+          product can match is better matched than marked as booked
+          elsewhere, as on Bankrader. */}
+      {!loading && !failed && !readyPending && (readyLine ? (
+        <AttnLine action={{ label: t('ready_action'), onClick: () => setReviewing(readyMatches) }}>
+          {t('ready_line', { count: readyMatches.length })}
+        </AttnLine>
+      ) : (
+        previousSystemNotice
+      ))}
 
       {/* Each chip keeps its label on one line, and the row scrolls on its
           own when it is wider than a phone: the page never grows wider than
@@ -322,6 +359,15 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
           }}
           preferredJournalEntryId={matching.preferredJournalEntryId}
           preferredNote={matching.note}
+        />
+      )}
+      {reviewing && (
+        <ReadyMatchesDialog
+          matches={reviewing}
+          onOpenChange={(open) => {
+            if (!open) setReviewing(null)
+          }}
+          onMatched={() => void refreshBankRows()}
         />
       )}
       {skvMatch && (

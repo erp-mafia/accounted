@@ -29,6 +29,14 @@ import { MAX_ROWS_PER_REQUEST } from '@/lib/lists/collect-pages'
 export const MAX_BANK_ROW_SPLIT = Math.floor((MAX_ROWS_PER_REQUEST - 1) / 2)
 
 /**
+ * Most bank rows one confirm-suggestions request names (the matcher's
+ * persisted verifikat proposals, confirmed in bulk): each is revalidated one
+ * after the other, so the route's time budget bounds it. A caller with more
+ * sends them in parts.
+ */
+export const MAX_CONFIRM_SUGGESTION_IDS = 500
+
+/**
  * Most verifikat ids one links request may name across all its pairs: the
  * bound that 200 pairs of at most 50 verifikat gave before the split cap
  * rose, kept so a larger split does not make the whole request, and the

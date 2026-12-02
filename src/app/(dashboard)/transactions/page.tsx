@@ -143,6 +143,7 @@ function revalidateUnderlag(transactionId: string): Promise<unknown> {
 const ASSISTANT_WARM_LIMIT = 8
 const ASSISTANT_WARM_WINDOW = 30
 import { isImportedTransaction } from '@/lib/transactions/origin'
+import { HISTORY_FILTER_PARAM, historyFilterFromParam } from '@/lib/transactions/history-filter'
 import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactions/underlag-status'
 import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
 import { withLivePointer } from '@/lib/transactions/is-booked'
@@ -346,6 +347,12 @@ export default function TransactionsPage() {
     [companyId],
   )
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all')
+  // A link to Alla on one chip (?view=history&filter=ignored: Att bokföra's
+  // "Visa ignorerade" after rows were marked) opens on that chip.
+  const urlHistoryFilter = searchParams.get('view') === 'history' ? historyFilterFromParam(searchParams.get(HISTORY_FILTER_PARAM)) : null
+  useEffect(() => {
+    if (urlHistoryFilter) setHistoryFilter(urlHistoryFilter)
+  }, [urlHistoryFilter])
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [templateSuggestions, setTemplateSuggestions] = useState<Record<string, SuggestedTemplate[]>>({})

@@ -14,8 +14,9 @@ const LIST_COLUMNS =
   'id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, reference, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, document_id'
 // An open row also answers what the matcher pointed it at, so a list of open
 // work can name the suggestion beside the row (components/transactions/
-// potential-matches.ts revalidates the pointers before they are shown).
-const OPEN_ROW_COLUMNS = `${LIST_COLUMNS}, is_business, invoice_id, supplier_invoice_id, potential_invoice_id, potential_supplier_invoice_id, potential_rot_rut_payout_request_id, potential_journal_entry_id`
+// potential-matches.ts revalidates the pointers before they are shown), and
+// how sure it was of a verifikat proposal (Att bokföra's ready-made matches).
+const OPEN_ROW_COLUMNS = `${LIST_COLUMNS}, is_business, invoice_id, supplier_invoice_id, potential_invoice_id, potential_supplier_invoice_id, potential_rot_rut_payout_request_id, potential_journal_entry_id, potential_match_confidence`
 
 // withRouteContext enforces auth (MFA on hosted) and resolves companyId; the
 // previous hand-rolled session lookup in this handler skipped the MFA gate.

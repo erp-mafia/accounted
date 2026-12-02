@@ -96,7 +96,7 @@ import {
   supplierLineAccrualRefusals,
 } from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
-import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
+import { MAX_BANK_ROW_SPLIT, MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
 import {
   ARTICLE_HOUSEWORK_TYPE_VALUES,
   DEDUCTION_LINE_ERRORS,
@@ -4776,8 +4776,11 @@ export const RunReconciliationSchema = z.object({
 // (transactions.potential_journal_entry_id). Each pair is revalidated
 // server-side at confirm time; stale pairs are skipped, never failing the batch.
 export const ConfirmJeSuggestionsSchema = z.object({
-  transaction_ids: z.array(uuid).min(1).max(500),
+  transaction_ids: z.array(uuid).min(1).max(MAX_CONFIRM_SUGGESTION_IDS),
   action: z.enum(['confirm', 'reject']),
+  // The verifikat the person reviewed per bank row: a row whose suggestion
+  // names another one at the press is skipped (suggestion_changed).
+  expected_journal_entry_ids: z.record(uuid, uuid).optional(),
 })
 
 // ============================================================

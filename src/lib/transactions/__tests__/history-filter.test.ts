@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   bankRowMatchesHistoryFilter,
+  HISTORY_FILTER_PARAM,
+  historyFilterFromParam,
+  IGNORED_ROWS_HREF,
   skattekontoRowMatchesHistoryFilter,
 } from '../history-filter'
 
@@ -42,6 +45,33 @@ describe('skattekontoRowMatchesHistoryFilter', () => {
     expect(skattekontoRowMatchesHistoryFilter({ is_ignored: false }, 'ignored')).toBe(false)
     expect(skattekontoRowMatchesHistoryFilter({ is_ignored: false }, 'business')).toBe(false)
     expect(skattekontoRowMatchesHistoryFilter({ is_ignored: true }, 'private')).toBe(false)
+  })
+})
+
+describe('a link to Alla on one chip', () => {
+  it('reads the chip an address names, and nothing for an unknown or missing one', () => {
+    expect(historyFilterFromParam('ignored')).toBe('ignored')
+    expect(historyFilterFromParam('business')).toBe('business')
+    expect(historyFilterFromParam('all')).toBe('all')
+    expect(historyFilterFromParam('IGNORED')).toBeNull()
+    expect(historyFilterFromParam('')).toBeNull()
+    expect(historyFilterFromParam(null)).toBeNull()
+    expect(historyFilterFromParam(undefined)).toBeNull()
+  })
+
+  it('leads Att bokföra\'s "Visa ignorerade" to Alla under Ignorerade on Transaktioner', () => {
+    const url = new URL(IGNORED_ROWS_HREF, 'https://app.example')
+    expect(url.pathname).toBe('/transactions')
+    expect(url.searchParams.get('view')).toBe('history')
+    expect(historyFilterFromParam(url.searchParams.get(HISTORY_FILTER_PARAM))).toBe('ignored')
+  })
+
+  it('is opened by Transaktioner only together with the Alla view', () => {
+    const page = readFileSync(join(__dirname, '../../../app/(dashboard)/transactions/page.tsx'), 'utf8')
+    expect(page).toContain(
+      "searchParams.get('view') === 'history' ? historyFilterFromParam(searchParams.get(HISTORY_FILTER_PARAM)) : null",
+    )
+    expect(page).toContain('if (urlHistoryFilter) setHistoryFilter(urlHistoryFilter)')
   })
 })
 

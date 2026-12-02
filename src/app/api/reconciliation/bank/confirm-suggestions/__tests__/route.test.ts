@@ -40,6 +40,7 @@ import { POST } from '../route'
 const emptyParams = { params: Promise.resolve({}) }
 const TX_1 = '11111111-1111-4111-8111-111111111111'
 const TX_2 = '22222222-2222-4222-8222-222222222222'
+const JE_1 = '33333333-3333-4333-8333-333333333333'
 
 describe('POST /api/reconciliation/bank/confirm-suggestions', () => {
   beforeEach(() => {
@@ -130,8 +131,34 @@ describe('POST /api/reconciliation/bank/confirm-suggestions', () => {
     expect(body.data.skipped).toEqual([
       { transaction_id: TX_2, reason: 'voucher_consumed', message: undefined },
     ])
-    expect(confirmMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [TX_1, TX_2])
+    expect(confirmMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [TX_1, TX_2], {
+      expectedJournalEntryIds: undefined,
+    })
     expect(rejectMock).not.toHaveBeenCalled()
+  })
+
+  it('passes the verifikat the caller reviewed per row on to the confirm', async () => {
+    const reviewed = { [TX_1]: JE_1 }
+    const request = createMockRequest('/api/reconciliation/bank/confirm-suggestions', {
+      method: 'POST',
+      body: { transaction_ids: [TX_1], action: 'confirm', expected_journal_entry_ids: reviewed },
+    })
+
+    const response = await POST(request, emptyParams)
+
+    expect(response.status).toBe(200)
+    expect(confirmMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [TX_1], { expectedJournalEntryIds: reviewed })
+  })
+
+  it('rejects a reviewed verifikat that is not an id with 400', async () => {
+    const request = createMockRequest('/api/reconciliation/bank/confirm-suggestions', {
+      method: 'POST',
+      body: { transaction_ids: [TX_1], action: 'confirm', expected_journal_entry_ids: { [TX_1]: 'A-12' } },
+    })
+
+    const response = await POST(request, emptyParams)
+    expect(response.status).toBe(400)
+    expect(confirmMock).not.toHaveBeenCalled()
   })
 
   it('routes action=reject to the reject service', async () => {
