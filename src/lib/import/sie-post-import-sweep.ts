@@ -6,6 +6,7 @@ import {
   toSweepSummary,
   type SieSweepSummary,
 } from '@/lib/reconciliation/unattended-sweep'
+import { PENDING_WINDOW_MS, isBankSweepPending } from './sie-bank-sweep-pending'
 import type { SIEJob } from './sie-job-contract'
 import { runsSIEJobs } from './sie-jobs'
 
@@ -43,9 +44,6 @@ import { runsSIEJobs } from './sie-jobs'
  */
 
 const log = createLogger('sie-post-import-sweep')
-
-/** How far back the cron looks for a completed import with no finished receipt. */
-const PENDING_WINDOW_MS = 24 * 60 * 60 * 1000
 
 /** Claims claim_sie_import_bank_sweep grants one import (20260921230500). */
 export const SIE_BANK_SWEEP_MAX_ATTEMPTS = 5
@@ -252,7 +250,7 @@ export async function runPendingSIEBankSweeps(
       .limit(200)
     if (error) throw new Error(error.message)
     const pending = ((data ?? []) as Array<SIEBankSweepJob & { bank_sweep: { state?: string } | null }>)
-      .filter((row) => !row.bank_sweep || row.bank_sweep.state === 'running')
+      .filter((row) => isBankSweepPending(row.bank_sweep))
       .slice(0, options.limit ?? 10)
     for (const row of pending) {
       if (Date.now() > deadline || !runsSIEJobs()) break
