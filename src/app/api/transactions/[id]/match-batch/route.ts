@@ -4,6 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { MatchBatchSchema } from '@/lib/api/schemas'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { matchTransactionBatch } from '@/lib/transactions/match-batch'
+import { batchRotRutPayoutDoor } from '@/lib/invoices/batch-rot-rut-payouts'
 
 // A batch of MAX_BANK_ROW_SPLIT invoices (lib/reconciliation/limits.ts) emits
 // its per-invoice events one by one after the RPC, about 70 ms each: too close
@@ -43,7 +44,8 @@ export const POST = withRouteContext(
       { supabase, companyId: companyId!, userId: user.id, log },
       transactionId,
       validation.data,
-      { via: 'dashboard_force', dryRun },
+      // A ROT/RUT payout row is planned by the invoicing block.
+      { via: 'dashboard_force', dryRun, rotRutPayouts: batchRotRutPayoutDoor },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log.child({ transactionId }), requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

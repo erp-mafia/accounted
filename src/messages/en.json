@@ -6757,6 +6757,13 @@
     "receivable_remove_aria": "Remove receivable row {n}",
     "receivable_account_invalid": "Choose an active customer receivable account, 1510 to 1519.",
     "receivable_note": "For invoices sent from the earlier system: the row reduces the customer receivables that came over from it. No VAT: it was booked with the invoice.",
+    "remainder_as_rot_rut_payout": "Payout from Skatteverket: {name} ({amount})",
+    "payout_source": "Skatteverket",
+    "payout_invoices": "invoice {numbers}",
+    "payout_remove_aria": "Remove the payout for {name}",
+    "payout_note": "Booked as when the payout is matched on its own: against 1513, or under the cash method as sales and VAT. The request is marked as paid out.",
+    "payouts_label": "From Skatteverket",
+    "consequence_payouts": "{count, plural, one {The request is marked as paid out.} other {The requests are marked as paid out.}}",
     "invoices_label": "Invoices",
     "net_label": "Against the bank row",
     "preview_title": "The verifikat"

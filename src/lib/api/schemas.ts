@@ -96,7 +96,7 @@ import {
   supplierLineAccrualRefusals,
 } from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
-import { MAX_BANK_ROW_SPLIT, MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
+import { MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS, MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
 import {
   ARTICLE_HOUSEWORK_TYPE_VALUES,
   DEDUCTION_LINE_ERRORS,
@@ -3611,6 +3611,25 @@ export const MatchBatchSchema = z
         }),
       )
       .optional(),
+    // Skatteverket's ROT/RUT payout of a begäran that reached the bank in the
+    // same deposit as the customers' payments
+    // (lib/invoices/batch-rot-rut-payouts.ts): the begäran and what
+    // Skatteverket paid on it, exactly its decided_total (else
+    // requested_total). The verifikat books the payout's own lines (1513, or
+    // under kontantmetoden the share's försäljning and moms). Customer
+    // batches only; bare in the listed MCP schema, the rule in the refusals.
+    rot_rut_payouts: z
+      .array(
+        z.object({
+          request_id: uuid,
+          amount: z.number().refine((amount) => amount > 0, 'Payout amount must be greater than 0'),
+        }),
+      )
+      .refine(
+        (payouts) => payouts.length <= MAX_BATCH_ROT_RUT_PAYOUTS,
+        `At most ${MAX_BATCH_ROT_RUT_PAYOUTS} ROT/RUT payout rows`,
+      )
+      .optional(),
   })
   .superRefine((data, ctx) => {
     if (data.force && !(data.expected_journal_entry_ids?.length)) {
@@ -3643,6 +3662,23 @@ export const MatchBatchSchema = z
         path: ['customer_receivables'],
         message: 'customer_receivables go with customer_invoice allocations only (an incoming payment)',
       })
+    }
+    if (data.rot_rut_payouts?.length) {
+      if (data.allocations.some((a) => a.kind !== 'customer_invoice')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rot_rut_payouts'],
+          message: 'rot_rut_payouts go with customer_invoice allocations only (an incoming payment)',
+        })
+      }
+      const requestIds = data.rot_rut_payouts.map((payout) => payout.request_id)
+      if (new Set(requestIds).size !== requestIds.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rot_rut_payouts'],
+          message: 'Each ROT/RUT begäran at most once',
+        })
+      }
     }
     // At most five extra rows on the verifikat, fees and the rows from before together, as the RPC.
     const debtRows = data.supplier_debts?.length ?? 0
