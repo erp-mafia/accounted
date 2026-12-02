@@ -86,6 +86,7 @@ import {
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
 import { hasMedelantalOverride, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
+import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
   ArsredovisningData,
   EgenKapitalRow,
@@ -662,10 +663,9 @@ export async function buildArsredovisningReport(
         `Datum för ${meetingLabel} (${persistedAgmDate}) ligger på eller före räkenskapsårets slut (${period.period_end}): fastställelseintyget blir juridiskt felaktigt. Kontrollera datumet.`,
       )
     } else {
-      const periodEndDate = new Date(`${period.period_end}T00:00:00Z`)
-      const deadline = new Date(periodEndDate)
-      deadline.setUTCMonth(deadline.getUTCMonth() + 6)
-      const deadlineIso = deadline.toISOString().slice(0, 10)
+      // The last day of the sixth month, the limit the page and the deadline
+      // calendar show: a year ending 31 December runs to 30 June.
+      const deadlineIso = deadlineAfterYearEnd(period.period_end, ANNUAL_MEETING_MONTHS)
       if (persistedAgmDate > deadlineIso) {
         warnings.push(
           `Datum för ${meetingLabel} (${persistedAgmDate}) är efter 6-månadersgränsen (${deadlineIso}). ${isForening ? 'Ordinarie föreningsstämma' : 'Årsstämman'} ska hållas inom 6 månader från räkenskapsårets slut (${meetingRule}).`,
