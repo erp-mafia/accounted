@@ -587,11 +587,15 @@ const RISK_TIERS = {
   // the votes and with them the verkliga huvudmän, medium; an LRVH
   // assessment is a legal record and may raise a filing, medium. Roles, a
   // new class and the firmateckning are end-dated or superseded later: low.
+  // Correcting or removing a role entered wrong touches no protocol and no
+  // LRVH record (those rows refuse it): low.
   register_share_event: 'medium',
   create_share_class: 'low',
   update_share_class: 'medium',
   add_company_role: 'low',
   end_company_role: 'low',
+  correct_company_role: 'low',
+  remove_company_role: 'low',
   set_signatory_rule: 'low',
   confirm_beneficial_owners: 'medium',
 
