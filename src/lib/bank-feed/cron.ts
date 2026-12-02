@@ -40,6 +40,7 @@ import { mapWithConcurrency } from '@/lib/concurrency'
 import { getCompanyIdsWithCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { Logger } from '@/lib/logger'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { AIS_CONNECT_TIMEOUT_MS, AIS_SYNC_TIMEOUT_MS, getBankFeedConnect } from './connect'
 import { bankFeedPilotAdmits } from './door'
 import { CONSENT_EXPIRED_MESSAGE, runOpenPaymentsSync } from './feed'
@@ -199,15 +200,22 @@ export async function runOpenPaymentsCron(
     result.staleAttemptsRemoved = (removed ?? []).length
   }
 
-  const { data: rows, error } = await supabase
-    .from('bank_connections')
-    .select('id, company_id, user_id, bank_name, bic, status, session_id, consent_expires, last_synced_at, last_expiry_notification_at, sync_lease_until, created_at, accounts_data, consent_attempt')
-    .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
-    .in('status', ['active', 'error', 'pending_selection'])
-    .is('superseded_by', null)
-    .order('last_synced_at', { ascending: true, nullsFirst: true })
-  if (error) throw error
-  const connections = (rows ?? []) as CronConnection[]
+  // Every live connection, oldest sync first: a single read stops at
+  // PostgREST's 1000 rows without an error, so the rest is read page by page.
+  // id breaks ties (never-synced rows share a null) for a stable total order.
+  const connections = await fetchAllRows<CronConnection>(
+    ({ from, to }) =>
+      supabase
+        .from('bank_connections')
+        .select('id, company_id, user_id, bank_name, bic, status, session_id, consent_expires, last_synced_at, last_expiry_notification_at, sync_lease_until, created_at, accounts_data, consent_attempt')
+        .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
+        .in('status', ['active', 'error', 'pending_selection'])
+        .is('superseded_by', null)
+        .order('last_synced_at', { ascending: true, nullsFirst: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    { dedupeBy: (row) => row.id },
+  )
 
   // A renewal in flight: a younger row of the same company at the same bank,
   // signing (pending, swept ones excluded) or already live.
