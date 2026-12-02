@@ -78,6 +78,14 @@ const EXTENSION_TYPES: Record<string, string> = {
 const CSV_ALIASES = new Set(['application/vnd.ms-excel', 'text/plain', 'application/csv', 'text/x-csv', 'text/comma-separated-values'])
 
 /**
+ * Spellings of a JPEG's type that are not image/jpeg: image/jpg, which mail
+ * clients send for a photo (a .JPG receipt mailed to the inbox, prod
+ * 2026-11-24), and Internet Explorer's image/pjpeg. The bytes are a JPEG, and
+ * the server's content check reads them as one under image/jpeg.
+ */
+const JPEG_ALIASES = new Set(['image/jpg', 'image/pjpeg'])
+
+/**
  * What the invoice inbox takes, and with it every flow that hands a receipt or
  * an invoice to its extraction (Utlägg, a new supplier invoice's underlag):
  * PDFs and photos, never office files. The inbox upload route checks this
@@ -129,12 +137,13 @@ function extensionOf(name: string | null | undefined): string {
   return dot >= 0 ? lower.slice(dot + 1) : ''
 }
 
-/** The declared type, or the one the file extension implies when the browser declared none, only the generic one, or a known alias of CSV. */
+/** The declared type, or the one the file extension implies when the browser declared none, only the generic one, or a known alias of CSV; a known alias of JPEG reads as image/jpeg. */
 export function declaredDocumentType(file: { name?: string | null; type?: string | null }): string {
   const ext = extensionOf(file.name)
   if (ext === 'csv' && (!file.type || file.type === 'application/octet-stream' || CSV_ALIASES.has(file.type))) {
     return 'text/csv'
   }
+  if (file.type && JPEG_ALIASES.has(file.type.toLowerCase())) return 'image/jpeg'
   if (file.type && file.type !== 'application/octet-stream') return file.type
   return EXTENSION_TYPES[ext] ?? file.type ?? ''
 }
