@@ -18,6 +18,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import { isAccountingMethod } from '@/lib/company/accounting-method'
 import { dbError } from '@/lib/errors/db-error'
 import type { Invoice } from '@/types'
 
@@ -56,9 +57,10 @@ export function creditNoteEmailRefusal(
   }
   if (creditNote.status !== 'sent' || !originalId) return 'INVOICE_SEND_CREDIT_NOTE_ISSUED'
   if (!original) return 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND'
-  // An unreadable method reads as faktureringsmetoden, which asks for the
-  // verifikat: the stricter answer.
-  const needsEntry = creditNoteNeedsJournalEntry(accountingMethod || 'accrual', original)
+  // An unreadable method asks for the verifikat, as faktureringsmetoden
+  // does: the stricter answer.
+  const needsEntry =
+    !isAccountingMethod(accountingMethod) || creditNoteNeedsJournalEntry(accountingMethod, original)
   const finished = original.status === 'credited' && (!needsEntry || !!creditNote.journal_entry_id)
   return finished ? null : 'INVOICE_SEND_CREDIT_NOTE_INCOMPLETE'
 }
