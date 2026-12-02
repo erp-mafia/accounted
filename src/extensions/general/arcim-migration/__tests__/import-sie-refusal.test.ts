@@ -112,6 +112,23 @@ describe('POST /import-sie: job refusals', () => {
     expect(ctx.log.error).not.toHaveBeenCalled()
   })
 
+  // 2026-12-01: a person created a second company in another tab while the
+  // migration imported its next year. Creating it made the new one active, so
+  // the year's räkenskapsår insert ran in another company's session and the
+  // database refused it (42501). Nothing started, but the wizard said the
+  // outcome could not be confirmed, and that year was never imported.
+  it('409 ACTIVE_COMPANY_CHANGED when the database refuses the session because the active company was switched', async () => {
+    ;(submitSIEJob as Mock).mockRejectedValueOnce({
+      code: '42501', details: null, hint: null,
+      message: 'new row violates row-level security policy for table "fiscal_periods"',
+    })
+    const { status, body } = await parseJsonResponse<Envelope>(await post(BODY))
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    expect(body.error.message).not.toContain('kunde inte bekräftas')
+    expect(ctx.log.error).not.toHaveBeenCalled()
+  })
+
   it('still answers an unexpected failure as SIE_IMPORT_UNEXPECTED', async () => {
     ;(submitSIEJob as Mock).mockRejectedValueOnce(new Error('socket hang up'))
     const { status, body } = await parseJsonResponse<Envelope>(await post(BODY))
