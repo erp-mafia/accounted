@@ -11,7 +11,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { useMediaQuery } from '@/lib/hooks/use-media-query'
 import { resolveBankByName, type SigningApproach } from './bank-help'
 import { sparbankParent, type SparbankGroup } from './bank-search-results'
-import { displayBankName, flowAccountContext, flowReducer, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, type FlowAction, type FlowState } from './connect-flow-reducer'
+import { displayBankName, flowAccountContext, flowReducer, offersOtherSigner, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, type FlowAction, type FlowState } from './connect-flow-reducer'
 import {
   isBankBusy,
   isSecondConsent,
@@ -92,7 +92,7 @@ export interface BankConnectController {
   dispatch: (action: FlowAction) => void
   /** Nothing to type: a personnummer is on file and the person on file signs. */
   signerKnown: boolean
-  /** A personnummer is on file and someone else may sign instead: the step offers to type theirs. */
+  /** A personnummer is on file and someone else may sign instead: the step offers to type theirs (never on a resumed connection). */
   otherSignerOffered: boolean
   personalNumberInvalid: boolean
   /** The chosen bank is Nordea: the optional Corporate Netbank logon id is offered under the personnummer. */
@@ -586,7 +586,7 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
     state,
     dispatch,
     signerKnown: signerOnFile,
-    otherSignerOffered: signerOnFile,
+    otherSignerOffered: offersOtherSigner(state, signerKnown),
     personalNumberInvalid,
     asksPsuAuthoriserId,
     psuAuthoriserIdInvalid,

@@ -47,7 +47,8 @@ interface BankIdStepProps {
   /**
    * Someone other than the person on file signs (a consultant beside the
    * company's VD): the personnummer field opens, after a refusal on a new
-   * start. Absent when nothing is on file or the field is already open.
+   * start. Absent when nothing is on file, the field is already open or the
+   * connection is resumed (offersOtherSigner).
    */
   onOtherSigner?: () => void
   /** Leave for the bank's own page (the top window, never a popup). */

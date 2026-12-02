@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
+import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, offersOtherSigner, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
 import { replacedAccountContext } from '../connection-kind'
 import type { BankIdChallenge, ConnectionAttempt, ConnectionPoll, ConnectionView, OpenPaymentsBankDetails, PolledAccount } from '../open-payments-client'
 import { selectionBlocker } from '../account-selection'
@@ -524,6 +524,21 @@ describe('someone other than the person on file signs', () => {
     const over = run(again, { type: 'poll_gave_up', reason: 'refused', text: 'x' }, { type: 'start_over' })
     expect(over.otherSigner).toBe(true)
     expect(over.personalNumber).toBe('199001011234')
+  })
+
+  it('is offered to a person with a number on file, until the field is open', () => {
+    expect(offersOtherSigner(atBankId, true)).toBe(true)
+    expect(offersOtherSigner(atBankId, false)).toBe(false)
+    expect(offersOtherSigner(flowReducer(atBankId, { type: 'other_signer' }), true)).toBe(false)
+    expect(offersOtherSigner(openFlow('switch', { bank: SWEDBANK, replaceConnectionId: 'old' }), true)).toBe(true)
+    expect(offersOtherSigner(openFlow('renew', { bank: SWEDBANK, replaceConnectionId: 'old' }), true)).toBe(true)
+  })
+
+  it('is never offered on a resumed connection: starting over would leave the first signatory\'s consent behind', () => {
+    const second = flowReducer(openFlow('resume', { connectionId: 'c-1' }), { type: 'polled', poll: poll({ state: 'failed' }) })
+    expect(consentRefused(second)).toBe(true)
+    expect(offersOtherSigner(second, true)).toBe(false)
+    expect(offersOtherSigner(openFlow('resume', { connectionId: 'c-1', returned: { result: 'error', code: 'SCA_FAILED' } }), true)).toBe(false)
   })
 })
 

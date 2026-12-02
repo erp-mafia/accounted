@@ -295,6 +295,18 @@ export function removesConnectionOnClose(state: Pick<FlowState, 'connectionId' |
 }
 
 /**
+ * Whether the BankID step asks if someone other than the person on file
+ * signs. Never on a resumed connection: a second signatory is signing the
+ * first one's consent, which starting over would leave behind (and the next
+ * start would sweep), and a return from the bank's page no longer knows which
+ * connection a switch or a renewal replaces. There the person closes and
+ * starts again, and is asked before that start.
+ */
+export function offersOtherSigner(state: Pick<FlowState, 'mode' | 'otherSigner'>, signerKnown: boolean): boolean {
+  return signerKnown && !state.otherSigner && state.mode !== 'resume'
+}
+
+/**
  * The bank has refused the consent (or the person came back from its page
  * with an error): nothing is running at the bank, and the step shows the
  * reason and what to do next.
