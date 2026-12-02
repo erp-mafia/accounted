@@ -31,6 +31,7 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /** BAS "kassa och bank" range. 1910-1919 = kassa, 1920-1949 = bank/giro. */
 const BANK_ACCOUNT_LOW = 1910
@@ -690,17 +691,25 @@ export async function detectExplainingVoucherSets(
   // the scaffolding verifikat and every verifikat fetchExplainedVoucherIds
   // would report as explained, and keeps the legs' line order. The single
   // detector keeps its own reads.
+  //
+  // Paged: the union of the rows' windows can hold thousands of legs (a
+  // migrated year scanned over the whole bank range), and PostgREST answers
+  // one read with at most 1000 rows and no error, so the legs past the
+  // thousandth were never searched. The function orders its rows by line id,
+  // a total order, so consecutive pages neither repeat nor skip a leg. A
+  // failed page throws and fails open like the single read did.
+  const legArgs = {
+    p_company_id: args.companyId,
+    p_account_number: args.bankAccountNumber?.trim() || null,
+    p_low: lowDate,
+    p_high: highDate,
+    p_own_transaction_ids: prepared.map((p) => p.row.id),
+  }
   let legRows: UnexplainedLegRow[]
   try {
-    const { data, error } = await supabase.rpc('get_unexplained_bank_legs', {
-      p_company_id: args.companyId,
-      p_account_number: args.bankAccountNumber?.trim() || null,
-      p_low: lowDate,
-      p_high: highDate,
-      p_own_transaction_ids: prepared.map((p) => p.row.id),
-    })
-    if (error) return result
-    legRows = (data ?? []) as UnexplainedLegRow[]
+    legRows = await fetchAllRows<UnexplainedLegRow>(({ from, to }) =>
+      supabase.rpc('get_unexplained_bank_legs', legArgs).range(from, to),
+    )
   } catch {
     return result
   }
