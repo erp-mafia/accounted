@@ -744,6 +744,77 @@ describe('POST /inbound', () => {
     expect(fetchInboundAttachment).toHaveBeenCalledWith('em_123', 'att_photo')
   })
 
+  describe('an attachment whose type is spelled another way (prod 2026-11-24)', () => {
+    // The prod mail: a phone photo of a receipt, IMG_xxxx.JPG, declared
+    // image/jpg by the sender's mail client. It was refused as "filtypen
+    // image/jpg stöds inte" and nothing was filed.
+    function mailWith(attachment: { id: string; filename: string; content_type: string }) {
+      return {
+        object: 'email',
+        id: 'em_123',
+        to: ['acme-ab-x7f2@arcim.io'],
+        from: 'anna@example.se',
+        created_at: '2026-11-24T15:26:00Z',
+        subject: 'Kvitto',
+        bcc: null,
+        cc: null,
+        reply_to: null,
+        html: null,
+        text: 'Kvitto bifogat',
+        headers: {},
+        message_id: '<msg@x>',
+        raw: null,
+        attachments: [{ ...attachment, size: 1_800_000, content_id: null, content_disposition: 'attachment' }],
+      }
+    }
+
+    function deliver(attachment: { id: string; filename: string; content_type: string }, buffer: ArrayBuffer) {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent() as never)
+      const queued = createQueuedMockSupabase()
+      queued.enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      queued.enqueue({ data: { created_by: 'user-owner-1' } })
+      queued.enqueue({ data: null }) // per-attachment dup check finds nothing
+      queued.enqueue({ data: null }) // rejection-row insert, when refused
+      vi.mocked(createClient).mockReturnValue(queued.supabase as never)
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-photo-1' } as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(mailWith(attachment) as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({
+        id: attachment.id,
+        filename: attachment.filename,
+        contentType: attachment.content_type,
+        buffer,
+      })
+      return webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    }
+
+    const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer as ArrayBuffer
+    const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer as ArrayBuffer
+
+    it('files a JPEG declared image/jpg as image/jpeg', async () => {
+      const res = await deliver({ id: 'att_jpg', filename: 'IMG_4711.JPG', content_type: 'image/jpg' }, JPEG)
+      const body = await res.json()
+      expect(res.status).toBe(200)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_jpg', inbox_item_id: 'item-photo-1' }])
+      const [, , , file] = vi.mocked(uploadAndExtract).mock.calls[0]
+      expect(file).toMatchObject({ name: 'IMG_4711.JPG', type: 'image/jpeg' })
+    })
+
+    it('files a PDF sent as application/octet-stream by its extension', async () => {
+      const res = await deliver({ id: 'att_pdf', filename: 'faktura-1020.pdf', content_type: 'application/octet-stream' }, PDF)
+      const body = await res.json()
+      expect(body.data.results).toEqual([{ attachment_id: 'att_pdf', inbox_item_id: 'item-photo-1' }])
+      const [, , , file] = vi.mocked(uploadAndExtract).mock.calls[0]
+      expect(file).toMatchObject({ name: 'faktura-1020.pdf', type: 'application/pdf' })
+    })
+
+    it('still refuses application/octet-stream with no extension that names a type', async () => {
+      const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, PDF)
+      const body = await res.json()
+      expect(body.data.results[0].error).toBe('Unsupported type application/octet-stream')
+      expect(uploadAndExtract).not.toHaveBeenCalled()
+    })
+  })
+
   describe('a receipt whose logos are marked attachment but embedded by cid (Booking.com, 2026-10-28)', () => {
     // The prod mail's shape: MIME::Lite::HTML gives every part its HTML shows
     // a content id, `Content-Disposition: attachment` and no filename. Each
