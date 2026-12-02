@@ -101,11 +101,13 @@ export async function updateConnection(
 }
 
 /**
- * How long a run of a mailbox holds it: past the longest a run lives (the
- * sync route's 120 s, the sweep's budget), so a run that dies keeps the
- * mailbox no longer than this.
+ * How long a run of a mailbox holds it. A run lives at most as long as the
+ * function it runs in (the sync route's maxDuration of 120 s, the cron
+ * route's 300 s), however long its scan of the mailbox takes, so the lease
+ * outlasts the longest of them by a minute and a run ends before its lease
+ * does. A run that dies keeps the mailbox no longer than this.
  */
-export const RECEIVE_SYNC_LEASE_MS = 5 * 60 * 1000
+export const RECEIVE_SYNC_LEASE_MS = 6 * 60 * 1000
 
 /** receive_sync_lease_until of a mailbox no run holds. */
 const RECEIVE_SYNC_FREE = '1970-01-01T00:00:00.000Z'
