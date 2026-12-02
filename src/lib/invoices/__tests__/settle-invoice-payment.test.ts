@@ -599,8 +599,9 @@ describe('settleInvoicePayment', () => {
       expectNothingBooked()
     })
 
-    it('fails closed when no open period takes the installment', async () => {
+    it('fails closed when no open period takes the installment, naming the cause', async () => {
       vi.mocked(createInvoiceCashPartialEntry).mockResolvedValue(null)
+      vi.mocked(findFiscalPeriod).mockResolvedValueOnce(null)
       const { supabase, findCalls } = createQueuedMockSupabase()
       const result = await settleInvoicePayment(
         supabase as unknown as SupabaseClient,
@@ -611,8 +612,8 @@ describe('settleInvoicePayment', () => {
 
       expect(result).toMatchObject({
         ok: false,
-        code: 'INVOICE_PAID_BOOK_FAILED',
-        details: { reason: 'no_journal_entry_created' },
+        code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+        details: { paymentDate: '2026-07-12' },
       })
       expect(findCalls('invoice_payments', 'insert')).toHaveLength(0)
       expect(findCalls('invoices', 'update')).toHaveLength(0)

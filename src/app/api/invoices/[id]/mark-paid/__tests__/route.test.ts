@@ -450,7 +450,10 @@ describe('POST /api/invoices/[id]/mark-paid', () => {
     // Deliberately NO status-update enqueued: the route must fail closed BEFORE
     // touching the invoice row when nothing was booked.
 
-    // Helper returns null without throwing (e.g. a closed/locked fiscal period).
+    // Helper returns null without throwing although an open period covers the
+    // date (no open period is INVOICE_PAID_NO_FISCAL_PERIOD, pinned in
+    // lib/invoices/__tests__/settle-invoice-payment-open-period.test.ts).
+    mockFindFiscalPeriod.mockResolvedValue('fp-1')
     mockCreateInvoicePaymentJournalEntry.mockResolvedValue(null)
 
     const request = createMockRequest('/api/invoices/inv-1/mark-paid', { method: 'POST' })
