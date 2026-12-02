@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { HelpPopover } from '@/components/ui/help-popover'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
-import { SettingsRow } from '@/components/settings/SettingsRows'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
@@ -62,14 +62,22 @@ export function AgentMemoryApprovalRow() {
     }
   }
 
+  // One line at every width, label left and switch at the end: a
+  // SettingsRow stacks below 640px of its own width, which put the switch on
+  // a line of its own in the agent picture's 560px panel.
   return (
-    <SettingsRow label={t('memory_approval_label')} help={t('memory_approval_help')}>
+    <div className="flex items-center gap-2 border-b-hairline py-3">
+      <span data-ph-unmask="" className="text-[13px] text-foreground">
+        {t('memory_approval_label')}
+      </span>
+      <HelpPopover className="shrink-0">{t('memory_approval_help')}</HelpPopover>
       <Switch
+        className="ml-auto"
         checked={on}
         disabled={!loaded || saving || !canChange}
         aria-label={t('memory_approval_label')}
         onCheckedChange={(next) => void change(next)}
       />
-    </SettingsRow>
+    </div>
   )
 }

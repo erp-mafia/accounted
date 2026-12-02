@@ -14532,8 +14532,13 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   COMPANY_ROLE_DUPLICATE: {
     httpStatus: 409,
-    message_sv: 'Personen har redan den rollen.',
-    message_en: 'The person already holds that role.',
+    message_sv: 'Personen har redan den rollen under en del av den tiden.',
+    message_en: 'The person already holds that role for part of that time.',
+  },
+  COMPANY_ROLE_NOT_CORRECTABLE: {
+    httpStatus: 409,
+    message_sv: 'Rollen kommer från ett protokoll eller från bedömningen av verkliga huvudmän och kan bara avslutas.',
+    message_en: 'The role comes from a protocol or from the beneficial owner assessment and can only be ended.',
   },
   COMPANY_ROLE_ALREADY_ENDED: {
     httpStatus: 409,
@@ -14542,8 +14547,8 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   COMPANY_ROLE_APPEND_ONLY: {
     httpStatus: 409,
-    message_sv: 'En roll avslutas, den ändras eller tas inte bort.',
-    message_en: 'A role is ended, never changed or deleted.',
+    message_sv: 'Rollen kan bara avslutas.',
+    message_en: 'The role can only be ended.',
   },
   BENEFICIAL_OWNER_INVALID: {
     httpStatus: 400,
