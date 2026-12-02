@@ -2210,6 +2210,45 @@ describe('skatteavdrag only from cash pay (SFL 10 kap. 3 §)', () => {
     expect(r.extraTaxWithheld).toBe(0)
     expect(r.netSalary).toBe(0)
   })
+
+  // A net row that repays the employee is paid out, but it is not pay for
+  // work: no tax, extra or statutory, is taken from it.
+  const repayment = lineItem({
+    itemType: 'net_deduction_other',
+    amount: 500,
+    isTaxable: false,
+    isAvgiftBasis: false,
+    isVacationBasis: false,
+    isNetDeduction: true,
+  })
+
+  it('takes no förhöjt skatteavdrag from a repayment when there is no cash pay', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 0, extraTaxAmount: 500, lineItems: [carBenefit(6615), repayment] }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(0)
+    expect(r.extraTaxWithheld).toBe(0)
+    expect(r.netSalary).toBe(500)
+  })
+
+  it('keeps the statutory and extra tax together within the cash pay beside a repayment', () => {
+    const r = calculateSalary(
+      makeBasicInput({
+        taxTableNumber: 32,
+        monthlySalary: 1000,
+        extraTaxAmount: 500,
+        lineItems: [baseLineItem(1000), carBenefit(6615), repayment],
+      }),
+      config2026,
+      rates,
+    )
+    // 700 statutory + 300 extra = the 1 000 kr cash pay; the 500 kr repayment is paid out whole.
+    expect(r.taxWithheld).toBe(1000)
+    expect(r.extraTaxWithheld).toBe(300)
+    expect(r.netSalary).toBe(500)
+  })
 })
 
 describe('förhöjt skatteavdrag (SFL 11 kap. 22 §)', () => {
