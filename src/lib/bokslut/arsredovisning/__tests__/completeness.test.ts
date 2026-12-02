@@ -203,8 +203,8 @@ describe('validateAnnualReportCompleteness', () => {
     )
   })
 
-  // ABL 7 kap. 10 §: within six months from the end of the year, the last
-  // day of the sixth month, the limit the deadline calendar draws.
+  // Within six months from the end of the year, counted to the last day of
+  // the sixth month: the limit the deadline calendar draws.
   it.each([
     ['2025-07-01', '2026-06-30', '2026-12-31', false],
     ['2025-10-01', '2026-09-30', '2027-03-31', false],

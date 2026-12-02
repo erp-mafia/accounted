@@ -596,7 +596,8 @@ export function validateAnnualReportCompleteness(
         'Årsstämman har registrerats före den senaste underskriften av årsredovisningen.',
       )
     }
-    // The last day of the sixth month (ABL 7 kap. 10 §), the limit the deadline calendar draws.
+    // Six months from the year end, counted to the last day of the sixth month:
+    // the limit the årsredovisning page and the deadline calendar draw.
     if (agmDate && periodEnd && toIsoDate(agmDate) > deadlineAfterYearEnd(toIsoDate(periodEnd), ANNUAL_MEETING_MONTHS)) {
       push(
         issues,
