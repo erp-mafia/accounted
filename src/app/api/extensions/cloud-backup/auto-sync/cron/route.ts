@@ -256,10 +256,11 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
   // Any request a company's backup is still waiting on here is given up: one
   // that never answered held the run until the platform killed it at
   // maxDuration, and the company's retry waited for the next run to find its
-  // claim. Late enough that a file started before the cutoff has its time,
-  // early enough to record the outcome before the kill. Self-hosted has no
-  // such limit, and a large upload there runs as long as it takes.
-  const requestDeadline = selfHosted ? null : now.getTime() + (maxDuration - 20) * 1000
+  // claim. Late enough that a file started at the cutoff keeps the ~140 s an
+  // archive has taken (START_CUTOFF_MS), early enough to record the outcome
+  // and close the run's ledger row before the kill. Self-hosted has no such
+  // limit, and a large upload there runs as long as it takes.
+  const requestDeadline = selfHosted ? null : now.getTime() + (maxDuration - 10) * 1000
   const skip = (candidate: Candidate, reason: string) =>
     results.push({
       companyId: candidate.companyId,

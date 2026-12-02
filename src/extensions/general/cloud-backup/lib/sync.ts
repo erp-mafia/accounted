@@ -642,20 +642,24 @@ async function* untilDeadline(source: AsyncIterable<Uint8Array>): AsyncGenerator
     yield* source
     return
   }
-  const deadline = new Promise<never>((_, reject) => {
-    const stop = () => reject(new ExecutionBudgetExceeded('cloud backup archive'))
-    if (signal.aborted) stop()
-    else signal.addEventListener('abort', stop, { once: true })
-  })
-  deadline.catch(() => undefined) // observed through the race below
   const iterator = source[Symbol.asyncIterator]()
   let waiting = false
   try {
     for (;;) {
-      const next = iterator.next()
-      next.catch(() => undefined) // a read given up may still fail later, unobserved
       waiting = true
-      const step = await Promise.race([next, deadline])
+      // One listener per step, removed when the step settles. Racing every
+      // step against one promise that waits for the deadline kept each step,
+      // and the bytes in it, reachable until the deadline: the whole file.
+      const step = await new Promise<IteratorResult<Uint8Array>>((resolve, reject) => {
+        const stop = () => reject(new ExecutionBudgetExceeded('cloud backup archive'))
+        if (signal.aborted) return stop()
+        signal.addEventListener('abort', stop, { once: true })
+        // A read given up may still settle later; nobody is waiting for it then.
+        iterator
+          .next()
+          .then(resolve, reject)
+          .finally(() => signal.removeEventListener('abort', stop))
+      })
       waiting = false
       if (step.done) return
       yield step.value

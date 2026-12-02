@@ -759,7 +759,7 @@ describe('cloud-backup auto-sync cron', () => {
 
   describe('a request that never answers', () => {
     /** Where the run gives up a request: inside the function's 300 s, with time to record it. */
-    const DEADLINE = NOW.getTime() + 280_000
+    const DEADLINE = NOW.getTime() + 290_000
 
     it('is bounded by a deadline inside the function limit; a run whose requests answer is unchanged', async () => {
       mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow()]))
@@ -787,7 +787,7 @@ describe('cloud-backup auto-sync cron', () => {
       mockPerformSync.mockImplementationOnce(() => queryInExecutionBudget(neverAnswers()) as never)
 
       const run = GET(makeRequest())
-      await vi.advanceTimersByTimeAsync(280_000)
+      await vi.advanceTimersByTimeAsync(290_000)
       const body = await (await run).json()
 
       expect(body).toMatchObject({ timedOut: 1, errors: 0 })
@@ -833,7 +833,7 @@ describe('cloud-backup auto-sync cron', () => {
       mockPerformSync.mockImplementationOnce(() => queryInExecutionBudget(neverAnswers()) as never)
 
       const run = GET(makeRequest())
-      await vi.advanceTimersByTimeAsync(280_000)
+      await vi.advanceTimersByTimeAsync(290_000)
       const body = await (await run).json()
 
       expect(body).toMatchObject({ timedOut: 0, errors: 1 })
