@@ -964,7 +964,7 @@ const CREATE_INVOICE_ITEM_SCHEMA = {
   properties: {
     description: { type: 'string' },
     quantity: { type: 'number' },
-    unit: { type: 'string', description: 'st, tim, dag, mån' },
+    unit: { type: 'string', description: 'st, tim, dag, mån. Required unless article_id is set or line_type is text' },
     unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
     discount_percent: { type: 'number', description: 'Line discount 0-100 (rabatt); line total and VAT computed net of it' },
     vat_rate: { type: 'number', description: 'VAT rate 0-100 (optional override)' },
@@ -23538,7 +23538,7 @@ export const tools: McpTool[] = [
         hourly_rate: { type: 'number' },
         tax_table_number: { type: 'number', description: '29-42; required for A-skatt non-sidoinkomst' },
         tax_column: { type: 'number' },
-        tax_municipality: { type: 'string' },
+        tax_municipality: { type: 'string', description: 'Folkbokföringskommun; required when tax_table_number is set' },
         is_sidoinkomst: { type: 'boolean' },
         f_skatt_status: { type: 'string', enum: ['a_skatt', 'f_skatt', 'fa_skatt', 'not_verified'] },
         clearing_number: { type: 'string' },
