@@ -993,6 +993,11 @@ describe('settleInvoicePayment', () => {
 
       expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1' })
       expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
+      // The override's record reads the candidates the caller was shown: it
+      // is written before the link takes one of them out of the open rows.
+      expect(vi.mocked(recordInvoiceDuplicateGuardBypass).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(linkOpenBankRowsToVoucher).mock.invocationCallOrder[0],
+      )
     })
 
     it('asks nothing for a verifikat it cancelled: a lost race takes no row', async () => {

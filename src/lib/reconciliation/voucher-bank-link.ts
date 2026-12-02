@@ -58,9 +58,10 @@
  * is committed, for the account it debits or credits. The row gets no
  * invoice tag: the payment row names the verifikat, and the verifikat holds
  * the row, so a storno or koppla bort leaves nothing behind on it. The
- * duplicate-payment guard reads a row held by a recorded payment as that
- * invoice's money (duplicate-payment-candidates.ts). The refund of a
- * kreditfaktura through the same button is not asked.
+ * duplicate-payment guard reads a row held by a recorded payment, whose text
+ * names that invoice's counterparty, as that invoice's money
+ * (duplicate-payment-candidates.ts). The refund of a kreditfaktura through
+ * the same button is not asked.
  *
  * Best-effort: the verifikat is posted whatever happens here. A failure is
  * logged and the row stays open for Matcha mot befintlig verifikation.

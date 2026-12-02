@@ -20,11 +20,13 @@
  *
  * The row gets no invoice tag, so a storno or koppla bort leaves nothing
  * behind on it. The duplicate-payment guard instead reads a row whose
- * verifikat a payment row names as that invoice's money
+ * verifikat a payment row names, and whose text names that invoice's
+ * counterparty, as that invoice's money
  * (lib/invoices/duplicate-payment-candidates.ts): it is no warning when the
  * same counterparty's next invoice of that amount is paid, however the row
- * came to hold the verifikat, while a row booked straight from the bank side
- * still is.
+ * came to hold the verifikat. A row booked straight from the bank side still
+ * is, and so is a row that names another customer than the one whose payment
+ * took it: the matcher links on amount and date alone.
  *
  * The judge is the bank row itself, read back from the database. The doors
  * run as the signed-in owner under RLS, as "Markera som betald" does. The
@@ -138,11 +140,11 @@ async function rowBookedFromBankSide(b: Books, amount: number, date: string, des
   return row
 }
 
-/** The guard as the mark-paid doors ask it for the same customer's next invoice of that amount. */
-function nextCustomerInvoiceGuard(b: Books) {
+/** The guard as the mark-paid doors ask it for a customer's next invoice of that amount. */
+function nextCustomerInvoiceGuard(b: Books, customerName = 'Kund AB') {
   return findDuplicatePaymentCandidatesForInvoice(b.client, {
     companyId: b.companyId,
-    invoice: { invoice_number: 'F-next', customer_name: 'Kund AB', currency: 'SEK', total: TOTAL, total_sek: null, exchange_rate: null },
+    invoice: { invoice_number: 'F-next', customer_name: customerName, currency: 'SEK', total: TOTAL, total_sek: null, exchange_rate: null },
     paymentAmount: TOTAL,
     paymentDate: '2026-04-20',
   })
@@ -391,13 +393,36 @@ describe('the linked row and the same customer\'s next invoice of that amount', 
   it('a row booked straight from the bank side is still the warning it was', async () => {
     const b = await company()
     const march = await customerInvoice(b)
-    await openRow(b, TOTAL, PAID_ON, 'Kund AB')
-    await markPaid(b, march)
+    const row = await openRow(b, TOTAL, PAID_ON, 'Kund AB')
+    const outcome = await markPaid(b, march)
+    if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
     const booked = await rowBookedFromBankSide(b, TOTAL, '2026-04-18', 'Kund AB')
 
     const candidates = await nextCustomerInvoiceGuard(b)
 
     expect(candidates.map((c) => [c.id, c.match_reason])).toEqual([[booked, 'already_booked']])
+  })
+
+  // The matcher links on amount and date alone. Another customer's payment,
+  // the only open row of that amount that day, is taken by this invoice's
+  // verifikat; when that customer's own invoice is then marked paid, the row
+  // that names them is the warning: paying would book the bank account twice
+  // for one row.
+  it('a row that names another customer than the one whose payment took it is still the warning', async () => {
+    const b = await company()
+    const kundInvoice = await customerInvoice(b)
+    const betaRow = await openRow(b, TOTAL, PAID_ON, 'Beta Måleri AB')
+
+    const outcome = await markPaid(b, kundInvoice)
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
+    expect(await rowState(betaRow)).toEqual(linkedTo(outcome.journalEntryId))
+    const candidates = await nextCustomerInvoiceGuard(b, 'Beta Måleri AB')
+    expect(candidates.map((c) => [c.id, c.match_reason, c.journal_entry_id])).toEqual([
+      [betaRow, 'already_booked', outcome.journalEntryId],
+    ])
   })
 })
 

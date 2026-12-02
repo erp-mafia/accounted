@@ -380,6 +380,9 @@ describe('bookSupplierSettlement: one write path', () => {
     expect(result).toMatchObject({ ok: true, journalEntryId: 'je-pay' })
     expect(mocks.bypass).toHaveBeenCalledTimes(1)
     expect(mocks.link).toHaveBeenCalledTimes(1)
+    // The override's record reads the candidates the caller was shown: it is
+    // written before the link takes one of them out of the open rows.
+    expect(mocks.bypass.mock.invocationCallOrder[0]).toBeLessThan(mocks.link.mock.invocationCallOrder[0])
   })
 
   it('a verifikat that was cancelled meets no bank row', async () => {
