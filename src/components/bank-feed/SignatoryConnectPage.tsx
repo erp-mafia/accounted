@@ -24,6 +24,7 @@ import type { FlowMode } from './flow-steps'
 import type { OpenPaymentsBank } from './open-payments-client'
 import { parseBankConnectReturn, stripBankConnectReturn } from './return-link'
 import { createSignatoryBackend, recallSignatoryPersonalNumber } from './signatory-client'
+import { replacedAccountContext } from './connection-kind'
 import { useBankConnectController } from './use-bank-connect-controller'
 import type { BankConnectSession } from './use-bank-connect-flow'
 
@@ -37,8 +38,8 @@ export interface SignatoryConnectPageProps {
   mode: FlowMode
   /** The bank the link names, by BIC; the name comes from the bank list. Null lets the firmatecknare pick. */
   bic: string | null
-  /** The connection a switch or a renewal replaces, with the bank as its row names it. */
-  replace: { connectionId: string; bankName: string | null } | null
+  /** The connection a switch or a renewal replaces, with the bank as its row names it and the agreement it reads under (psu_type). */
+  replace: { connectionId: string; bankName: string | null; psuType?: string | null } | null
   offerPayments: boolean
 }
 
@@ -114,8 +115,9 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
       const match = banks?.find((b) => b.bic.toUpperCase() === props.bic!.toUpperCase()) ?? null
       bank = match ? { bic: match.bic, name: match.name, decoupled: match.decoupled, redirect: match.redirect } : null
     }
-    return { key: 1, mode: props.mode, options: { bank, replaceConnectionId: props.replace?.connectionId ?? null }, returnTo: BANK_CONNECT_SIGNATORY_TARGET }
-  }, [returnedFrom, props.bic, props.mode, props.replace, banks, banksFailed])
+    const context = props.replace ? replacedAccountContext({ psu_type: props.replace.psuType }, props.soleTrader) : null
+    return { key: 1, mode: props.mode, options: { bank, replaceConnectionId: props.replace?.connectionId ?? null, context }, returnTo: BANK_CONNECT_SIGNATORY_TARGET }
+  }, [returnedFrom, props.bic, props.mode, props.replace, props.soleTrader, banks, banksFailed])
 
   return (
     <StandalonePage width="link" brand={false}>
