@@ -118,6 +118,15 @@ export function unreadRows(result: BankFileParseResult): BankFileParseIssue[] {
 }
 
 /**
+ * What a parser warns about the file as a whole rather than a row (row 0),
+ * such as dates that read both month first and day first. The app shows them
+ * on the preview; a door whose caller saw none returns them with the result.
+ */
+export function fileWarnings(result: BankFileParseResult): BankFileParseIssue[] {
+  return result.issues.filter((issue) => issue.severity === 'warning' && issue.row <= 0)
+}
+
+/**
  * Generate a stable external_id for a parsed bank transaction.
  *
  * For CSV files: SHA-256 of (format + date + description + amount + row_index)
@@ -144,6 +153,11 @@ export function generateExternalId(
 
   if (formatId === 'wise_statement' && tx.raw_line) {
     return `wise_${tx.raw_line}`
+  }
+
+  // PayPal: the transaction id and the row's currency (formats/paypal.ts).
+  if (formatId === 'paypal' && tx.raw_line) {
+    return `paypal_${tx.raw_line}`
   }
 
   // For CSV formats, create a composite hash

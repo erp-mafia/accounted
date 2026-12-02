@@ -6684,6 +6684,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'wise',
   'wise_statement',
   'mynt',
+  'paypal',
   'generic_csv',
   'camt053',
 ] as const satisfies readonly BankFileFormatId[]
@@ -6720,6 +6721,16 @@ export const BankFileCheckDuplicatesSchema = z.object({
   // A 19xx bank ledger or a company card's liability ledger (execute's rule).
   settlement_account: z.string().regex(CASH_OR_CARD_LEDGER_PATTERN).optional(),
 })
+
+/**
+ * The ledger each currency of a bank file goes to, sent with the bank-file
+ * execute request for a file holding several (a PayPal or Wise download): an
+ * ISO currency code to a 19xx bank ledger or a company card's ledger.
+ */
+export const BankFileCurrencyAccountsSchema = z.record(
+  z.string().regex(/^[A-Z]{3}$/, 'Expected an ISO currency code (USD)'),
+  z.string().regex(CASH_OR_CARD_LEDGER_PATTERN, 'Expected a BAS 19xx bank account or a company card account number'),
+)
 
 /**
  * The statement's own bank account as the parse route read it from the file

@@ -11270,6 +11270,10 @@
     "import_card_purchase_date": "Köpdatum",
     "import_card_target": "Importeras till {card} ({ledger})",
     "import_card_submit": "Importera {count} rader till {card} ({ledger})",
+    "import_currency_target_label": "Konto för {currency}",
+    "import_currency_target_placeholder": "Välj konto",
+    "import_currency_target_new": "Nytt konto i {currency}",
+    "import_currency_target_hint": "Varje valuta bokförs på ett eget konto i den valutan. Välj ett konto för varje valuta.",
     "import_card_book_purchases": "Bokför kortköpen",
     "import_card_charges": "Köp och avgifter",
     "import_card_credits": "Inbetalningar och krediteringar",
@@ -12461,6 +12465,8 @@
     "add_zettle": "Zettle",
     "add_card": "Företagskort",
     "add_card_desc": "Köpen från kortfakturan, ett verifikat per köp. CSV eller Excel.",
+    "add_currency_account": "PayPal eller valutakonto",
+    "add_currency_account_desc": "Ett konto i en valuta, utan bankuppgifter. Transaktionerna kommer med tjänstens fil.",
       "title": "Konton och saldo",
       "help": "Alla konton med en sanning utanför bokföringen: bankkonton, skattekontot och övriga balanskonton. Raden visar när kontot senast lästes, till vilket datum det är avstämt, hur många rader som väntar och vad som är oförklarat från 1 januari till i dag. Klicka på ett konto för att stämma av det, månad för månad. Ett konto som kopplats in av misstag och aldrig bokförts tar du bort under Inställningar → Bokföring.",
         "load_failed": "Kontona kunde inte hämtas.",
@@ -14492,6 +14498,7 @@
     "bank_export_northmill": "Logga in → Konto → Kontoutdrag → Ladda ner (CSV)",
     "bank_export_lansforsakringar": "Transaktionerna som CSV, eller kontoutdragen som Excel-filer (.xls), en fil per månad.",
     "bank_export_mynt": "Logga in → Bokföring & Export → Redo för Export → lägg utläggen i en rapport → ladda ner rapporten (CSV eller Excel)",
+    "bank_export_paypal": "Logga in på paypal.com → Rapporter → Aktivitetsrapport (Activity download) → Alla transaktioner, CSV → ladda ner. Alla valutor kommer i samma fil.",
     "csv_data_title": "CSV eller Excel",
     "csv_data_description": "Ingående balanser, kunder, leverantörer och artiklar",
     "csv_chip_opening_balances": "Ingående balanser",
@@ -20978,6 +20985,15 @@
     "col_interest_invoice": "Räntefaktura",
     "interest_invoice_not_fully_paid": "Inte slutbetald",
     "total": "Summa"
+  },
+  "currency_accounts": {
+    "title": "Lägg till betaltjänst eller valutakonto",
+    "description": "Ett konto i en valuta, till exempel PayPal i USD. Inga bankuppgifter behövs: transaktionerna kommer med tjänstens fil.",
+    "name_label": "Namn",
+    "currency_label": "Valuta",
+    "ledger_hint": "Kontot bokförs på valutans eget 19xx-konto, till exempel 1933 för USD, eller nästa lediga.",
+    "submit": "Lägg till konto",
+    "created_toast": "{name} har lagts till på {ledger}"
   },
   "card_accounts": {
     "title": "Lägg till företagskort",
