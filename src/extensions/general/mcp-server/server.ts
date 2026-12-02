@@ -1350,7 +1350,7 @@ function registryError(code: string): Error {
 /**
  * gnubok_send_invoice's refusal of a document it does not email
  * (emailSendRefusal), as the agent reads it. An issued one says where to see
- * whether it reached the customer and how it still can.
+ * its email attempts and how it can still reach the customer.
  */
 function emailSendRefusalError(refusal: IssueRefusal, invoiceId: string): Error {
   if (refusal.code === 'INVOICE_SEND_CREDIT_NOTE_ISSUED') {
@@ -1371,7 +1371,7 @@ function emailSendRefusalError(refusal: IssueRefusal, invoiceId: string): Error 
     `gnubok_send_invoice only emails and issues a draft, and this invoice is ${String(refusal.details?.currentStatus)}: nothing was staged.`,
     {
       description:
-        'gnubok_get_invoice_deliveries shows whether and how it reached the customer; none listed means nothing was delivered from Accounted. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid invoice (sent or overdue) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and one Accounted emailed can be emailed again as a copy from its page in the app (Skicka igen).',
+        'gnubok_get_invoice_deliveries lists its email attempts only, not Kivra, Billo or Peppol sends, so an empty list does not prove it never reached the customer: ask the user before sending it again. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid faktura (sent or overdue, not a quote or proforma) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and one Accounted emailed can be emailed again as a copy from its page in the app (Skicka igen).',
       tool: 'gnubok_get_invoice_deliveries',
       args: { invoice_id: invoiceId },
     },

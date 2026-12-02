@@ -75,6 +75,10 @@ describe('gnubok_send_invoice: an invoice that already went out is refused at st
     expect(envelope.message_sv).toBe('Fakturan har redan skickats eller betalats.')
     expect(envelope.message_en).toContain('this invoice is sent: nothing was staged')
     expect(envelope.remediation?.description).toContain('gnubok_get_invoice_pdf')
+    // The deliveries tool lists email attempts only: an empty list is no proof
+    // that nothing reached the customer (Kivra, Billo and Peppol are elsewhere).
+    expect(envelope.remediation?.description).toContain('does not prove it never reached the customer')
+    expect(envelope.remediation?.description).not.toContain('none listed means nothing was delivered')
   })
 
   it('a draft passes the rule and reaches the staging insert', async () => {
