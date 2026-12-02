@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { uploadDocument } from '@/lib/core/documents/document-service'
+import { detectFileMagic, uploadDocument } from '@/lib/core/documents/document-service'
 import { INBOX_UPLOAD_TYPES } from '@/lib/documents/upload-types'
 import { extractInvoiceFields, emptyResult, fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 import type { ExtractionEmailContext } from '@/lib/documents/inbox-extraction/email-date-context'
@@ -145,6 +145,22 @@ export const UPLOAD_ALLOWED_MIME_TYPES = new Set(INBOX_UPLOAD_TYPES)
 // NOT added to UPLOAD_ALLOWED_MIME_TYPES: HTML only enters through the
 // inbound webhook, where the preview surfaces render it fully sandboxed.
 export const EMAIL_ALLOWED_MIME_TYPES = new Set([...UPLOAD_ALLOWED_MIME_TYPES, 'text/html'])
+
+/**
+ * The type a mailed attachment is filed as. The sender's mail client names
+ * it, and some name a JPEG `image/jpg` or any file `application/octet-stream`:
+ * the inbox takes neither name, so it refused a photo of a receipt it reads
+ * every day, and sending it again changed nothing (seen 2026-11-24). When the
+ * named type is not one the inbox takes, the bytes decide if they are a
+ * format it does take, as the migration's underlag import trusts the bytes
+ * over a provider's metadata. Otherwise the named type stands and is refused
+ * as before.
+ */
+export function mailAttachmentType(declared: string, bytes: ArrayBuffer | Uint8Array): string {
+  if (EMAIL_ALLOWED_MIME_TYPES.has(declared)) return declared
+  const sniffed = detectFileMagic(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+  return sniffed && UPLOAD_ALLOWED_MIME_TYPES.has(sniffed) ? sniffed : declared
+}
 
 /**
  * Wrap HTML in a minimal document shell unless it already is a full document.

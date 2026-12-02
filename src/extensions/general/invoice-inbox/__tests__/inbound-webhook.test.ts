@@ -1928,6 +1928,80 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(receivedEvents()[0].payload).toMatchObject({ outcome: 'rate_limited' })
   })
 
+  // Production, 2026-11-24: a photo of a receipt mailed with the type image/jpg, which
+  // the mail client chose and the sender cannot change, was refused, and so was every
+  // resend. The bytes of a JPEG name its type when the mail does not.
+  describe('an attachment whose mail names a type the inbox does not take', () => {
+    const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).buffer as ArrayBuffer
+    const JPG_PART = { id: 'att_jpg', filename: 'kvitto.jpg', size: 10, content_type: 'image/jpg', content_id: null, content_disposition: 'attachment' }
+
+    it('is filed as what its bytes are: a JPEG named image/jpg', async () => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent() as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // dup check
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(['acme-ab-x7f2@arcim.io'], [JPG_PART]) as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({ id: 'att_jpg', filename: 'kvitto.jpg', contentType: 'image/jpg', buffer: JPEG_BYTES })
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-jpg', skip_reason: null } as never)
+
+      const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      const body = await res.json()
+      expect(res.status).toBe(200)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_jpg', inbox_item_id: 'item-jpg' }])
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][3]).toMatchObject({ name: 'kvitto.jpg', type: 'image/jpeg' })
+      expect(calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'insert')).toBeUndefined()
+    })
+
+    it('is filed as a PDF when it is one, though the mail calls it application/octet-stream', async () => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent() as never)
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // dup check
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(
+        fullEmailFor(['acme-ab-x7f2@arcim.io'], [{ ...PDF_ATTACHMENT, content_type: 'application/octet-stream' }]) as never,
+      )
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({
+        ...PDF_DOWNLOAD,
+        contentType: 'application/octet-stream',
+        buffer: new TextEncoder().encode('%PDF-1.7\n%\u00e2\u00e3\n1 0 obj').buffer as ArrayBuffer,
+      })
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-pdf', skip_reason: null } as never)
+
+      const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      expect(res.status).toBe(200)
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][3]).toMatchObject({ type: 'application/pdf' })
+    })
+
+    it('keeps its rejection when the bytes are no format the inbox takes either', async () => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent() as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // dup check
+      enqueue({ data: { id: 'rejected-bin' } }) // rejection-row insert
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(
+        fullEmailFor(['acme-ab-x7f2@arcim.io'], [{ ...JPG_PART, id: 'att_bin', filename: 'data.bin', content_type: 'application/octet-stream' }]) as never,
+      )
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({
+        id: 'att_bin',
+        filename: 'data.bin',
+        contentType: 'application/octet-stream',
+        buffer: new TextEncoder().encode('not a document').buffer as ArrayBuffer,
+      })
+
+      const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      expect(res.status).toBe(200)
+      expect(uploadAndExtract).not.toHaveBeenCalled()
+      const insert = calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'insert')
+      expect((insert?.args[0] as { error_message: string }).error_message).toBe('Avvisad: filtypen application/octet-stream stöds inte')
+    })
+  })
+
   describe('a text/plain part (crm#1783)', () => {
     const TEXT_PART = { id: 'att_txt', filename: null, size: 400, content_type: 'text/plain', content_id: null, content_disposition: 'attachment' }
 

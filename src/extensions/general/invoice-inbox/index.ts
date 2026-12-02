@@ -45,6 +45,7 @@ import {
   UPLOAD_ALLOWED_MIME_TYPES,
   EMAIL_ALLOWED_MIME_TYPES,
   ensureHtmlDocument,
+  mailAttachmentType,
 } from './lib/upload-and-extract'
 import {
   contentIdsReferencedByHtml,
@@ -2061,7 +2062,9 @@ export const invoiceInboxExtension: Extension = {
                     attachmentOutcomes.push({ id: innerId, outcome: 'duplicate', inbox_item_id: filedPartId })
                     continue
                   }
-                  if (!EMAIL_ALLOWED_MIME_TYPES.has(innerType)) {
+                  // What the bytes are when the forwarded mail named the type wrongly (mailAttachmentType).
+                  const innerFiledType = mailAttachmentType(innerType, innerBuffer)
+                  if (!EMAIL_ALLOWED_MIME_TYPES.has(innerFiledType)) {
                     const rejectedId = await logRejection(innerId, innerName, innerType, `Avvisad bilaga från vidarebefordrat mejl: filtypen ${innerType} stöds inte`)
                     results.push({ attachment_id: innerId, error: `Unsupported type ${innerType}` })
                     attachmentOutcomes.push({ id: innerId, outcome: 'rejected', reason: 'unsupported_type', mime: innerType, inbox_item_id: rejectedId })
@@ -2074,14 +2077,14 @@ export const invoiceInboxExtension: Extension = {
                     continue
                   }
                   const innerArrayBuffer =
-                    innerType === 'text/html'
+                    innerFiledType === 'text/html'
                       ? ensureHtmlDocument(innerBuffer.toString('utf8'))
                       : new Uint8Array(innerBuffer).buffer
                   const innerResult = await uploadAndExtract(
                     serviceSupabase,
                     userId,
                     companyId,
-                    { name: innerName, buffer: innerArrayBuffer, type: innerType },
+                    { name: innerName, buffer: innerArrayBuffer, type: innerFiledType },
                     'email',
                     {
                       from: innerFrom,
@@ -2099,7 +2102,9 @@ export const invoiceInboxExtension: Extension = {
                 continue
               }
 
-              if (!EMAIL_ALLOWED_MIME_TYPES.has(download.contentType)) {
+              // What the bytes are when the sender's mail client named the type wrongly (mailAttachmentType).
+              const contentType = mailAttachmentType(download.contentType, download.buffer)
+              if (!EMAIL_ALLOWED_MIME_TYPES.has(contentType)) {
                 const rejectedId = await logRejection(att.id, download.filename, download.contentType, `Avvisad: filtypen ${download.contentType} stöds inte`)
                 results.push({ attachment_id: att.id, error: `Unsupported type ${download.contentType}` })
                 attachmentOutcomes.push({ id: att.id, outcome: 'rejected', reason: 'unsupported_type', mime: sanitiseMime(download.contentType), inbox_item_id: rejectedId })
@@ -2115,7 +2120,7 @@ export const invoiceInboxExtension: Extension = {
               // Attached .html invoices are often fragments; wrap them into a
               // self-contained document so the archive holds a renderable file.
               const attachmentBuffer =
-                download.contentType === 'text/html'
+                contentType === 'text/html'
                   ? ensureHtmlDocument(Buffer.from(download.buffer).toString('utf8'))
                   : download.buffer
 
@@ -2123,7 +2128,7 @@ export const invoiceInboxExtension: Extension = {
                 serviceSupabase,
                 userId,
                 companyId,
-                { name: download.filename, buffer: attachmentBuffer, type: download.contentType },
+                { name: download.filename, buffer: attachmentBuffer, type: contentType },
                 'email',
                 {
                   from,
