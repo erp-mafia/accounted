@@ -20,10 +20,23 @@
  * Both detectors run twice: a SEK invoice (one kronor sweep) and a EUR invoice
  * with a stored rate (a EUR sweep and a kronor sweep), and the ids PostgREST
  * actually returned are read at the transport as well.
+ *
+ * The last block proves the two reads behind "a booked row that is another
+ * invoice's recorded payment": each embeds the payment's invoice and that
+ * invoice's counterparty (invoice_payments -> invoices -> customers,
+ * supplier_invoice_payments -> supplier_invoices -> suppliers). A relationship
+ * PostgREST cannot resolve is an error the detector answers by keeping the
+ * row, so only a real PostgREST can tell a working read from a dead one.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { seedCompany } from '@/tests/pg/fixtures'
+import { insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
+import {
+  insertCustomerInvoice,
+  insertSupplierInvoice,
+  seedCashCompany,
+  type CashCompany,
+} from '@/tests/pg/kontantmetod-carry-fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient, TOOL_PG_REST_URL } from '@/tests/tool-pg/client'
 import {
@@ -263,5 +276,133 @@ describe('duplicate-payment sweep against real PostgREST', () => {
     const sekSweep = sweeps.find((s) => s.url.searchParams.getAll('or')[0]?.includes('currency.eq.SEK'))
     expect(eurSweep!.ids).toEqual([rows.inEurHit])
     expect(sekSweep!.ids).toEqual([])
+  })
+})
+
+describe('a booked row held by a recorded invoice payment, against real PostgREST', () => {
+  let company: CashCompany
+  const held: Record<string, string> = {}
+  const PAID_ON = '2026-11-20'
+
+  /** A posted verifikat on the bank account: + money in, - money out. */
+  function bankVerifikat(amount: number, counterAccount: string): Promise<string> {
+    const lines =
+      amount > 0
+        ? [
+            { accountNumber: '1930', debitAmount: amount, creditAmount: 0 },
+            { accountNumber: counterAccount, debitAmount: 0, creditAmount: amount },
+          ]
+        : [
+            { accountNumber: counterAccount, debitAmount: -amount, creditAmount: 0 },
+            { accountNumber: '1930', debitAmount: 0, creditAmount: -amount },
+          ]
+    return insertPostedJournalEntry({
+      userId: company.userId,
+      companyId: company.companyId,
+      fiscalPeriodId: company.fiscalPeriodId,
+      entryDate: PAID_ON,
+      lines,
+    })
+  }
+
+  /** A bank row a verifikat already holds, as a link by the matcher or a person leaves it. */
+  async function bookedRow(amount: number, description: string, journalEntryId: string): Promise<string> {
+    const id = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.transactions
+         (id, company_id, user_id, currency, amount, date, description, is_business, category, journal_entry_id)
+       VALUES ($1, $2, $3, 'SEK', $4, $5, $6, true, 'uncategorized', $7)`,
+      [id, company.companyId, company.userId, amount, PAID_ON, description, journalEntryId],
+    )
+    return id
+  }
+
+  beforeAll(async () => {
+    company = await seedCashCompany('accrual')
+
+    // Two paid invoices of the customer "Kund AB", 1 250 kr each, each with
+    // its payment verifikat named by a payment row.
+    for (const key of ['ownRow', 'otherCustomersRow'] as const) {
+      const invoiceId = await insertCustomerInvoice(company)
+      const payment = await bankVerifikat(1250, '1510')
+      await getPool().query(
+        `INSERT INTO public.invoice_payments
+           (user_id, company_id, invoice_id, payment_date, amount, currency, journal_entry_id)
+         VALUES ($1, $2, $3, $4, 1250, 'SEK', $5)`,
+        [company.userId, company.companyId, invoiceId, PAID_ON, payment],
+      )
+      // One holds the row that names its own customer, the other a row that
+      // names someone else: the matcher links on amount and date alone.
+      held[key] = await bookedRow(1250, key === 'ownRow' ? 'Kund AB' : 'Beta Måleri AB', payment)
+    }
+    // Booked straight from the bank side: the verifikat is no invoice payment.
+    held.bookedFromBank = await bookedRow(1250, 'Kund AB', await bankVerifikat(1250, '3001'))
+
+    // A paid invoice of the supplier "Leverantör AB", 500 kr, the same way.
+    const supplierInvoiceId = await insertSupplierInvoice(company)
+    const supplierPayment = await bankVerifikat(-500, '2440')
+    await getPool().query(
+      `INSERT INTO public.supplier_invoice_payments
+         (user_id, company_id, supplier_invoice_id, payment_date, amount, currency, journal_entry_id)
+       VALUES ($1, $2, $3, $4, 500, 'SEK', $5)`,
+      [company.userId, company.companyId, supplierInvoiceId, PAID_ON, supplierPayment],
+    )
+    held.supplierOwnRow = await bookedRow(-500, 'Leverantör AB', supplierPayment)
+    // Rows and posted verifikat are left in place: every read here is by company.
+  }, 30_000)
+
+  const customerGuard = (customerName: string) =>
+    findDuplicatePaymentCandidatesForInvoice(client, {
+      companyId: company.companyId,
+      invoice: { invoice_number: 'F-next', customer_name: customerName, currency: 'SEK', total: 1250, total_sek: 1250, exchange_rate: null },
+      paymentAmount: 1250,
+      paymentDate: '2026-11-25',
+    })
+
+  it('the embeds resolve (self-test: an unresolved relationship is an error, not an empty answer)', async () => {
+    const customerSide = await client
+      .from('invoice_payments')
+      .select('journal_entry_id, invoice:invoices(customer:customers(name))')
+      .eq('company_id', company.companyId)
+    expect(customerSide.error).toBeNull()
+    expect(customerSide.data).toHaveLength(2)
+    expect(customerSide.data?.[0]).toMatchObject({ invoice: { customer: { name: 'Kund AB' } } })
+
+    const supplierSide = await client
+      .from('supplier_invoice_payments')
+      .select('journal_entry_id, supplier_invoice:supplier_invoices(supplier:suppliers(name))')
+      .eq('company_id', company.companyId)
+    expect(supplierSide.error).toBeNull()
+    expect(supplierSide.data).toMatchObject([{ supplier_invoice: { supplier: { name: 'Leverantör AB' } } }])
+  })
+
+  it('customer side: the row its own customer\'s payment holds is dropped, the one booked from the bank side is the warning', async () => {
+    const candidates = await customerGuard('Kund AB')
+
+    expect(candidates.map((c) => [c.id, c.match_reason])).toEqual([[held.bookedFromBank, 'already_booked']])
+  })
+
+  it('customer side: a row that names another customer than the one whose payment holds it stays the warning', async () => {
+    const candidates = await customerGuard('Beta Måleri AB')
+
+    expect(candidates.map((c) => [c.id, c.match_reason])).toEqual([[held.otherCustomersRow, 'already_booked']])
+  })
+
+  it('supplier side: the row its own supplier\'s payment holds is dropped', async () => {
+    const candidates = await findDuplicatePaymentCandidatesForSupplierInvoice(client, {
+      companyId: company.companyId,
+      invoice: {
+        supplier_invoice_number: 'LF-next',
+        supplier_name: 'Leverantör AB',
+        currency: 'SEK',
+        total: 500,
+        total_sek: 500,
+        exchange_rate: null,
+      },
+      paymentAmount: 500,
+      paymentDate: '2026-11-25',
+    })
+
+    expect(candidates).toEqual([])
   })
 })
