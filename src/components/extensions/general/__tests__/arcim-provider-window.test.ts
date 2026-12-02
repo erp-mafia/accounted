@@ -62,10 +62,13 @@ describe('openArcimProviderWindow', () => {
       expect(call[0]).toBe('/api/extensions/ext/arcim-migration/connect')
       expect(JSON.parse(String(call[1].body))).toEqual({ provider: 'bjornlunden' })
     }
-    // Opened blank inside the click (a window opened after the request is
-    // popup-blocked), and pointed only at the URL its own /connect minted.
+    // Opened blank inside the click, before the request (a window opened
+    // after it is popup-blocked), and pointed only at the URL its own
+    // /connect minted.
     expect(open).toHaveBeenCalledTimes(2)
     for (const call of open.mock.calls as unknown as string[][]) expect(call[0]).toBe('')
+    expect(open.mock.invocationCallOrder[0]).toBeLessThan(fetchConnect.mock.invocationCallOrder[0])
+    expect(open.mock.invocationCallOrder[1]).toBeLessThan(fetchConnect.mock.invocationCallOrder[1])
   })
 
   it('repeats a reconnect as a reconnect, so the state lands on the connection being renewed', async () => {
@@ -125,5 +128,12 @@ describe('the connect step', () => {
   it('never reopens a login or activation URL kept from an earlier /connect', () => {
     expect(source).not.toMatch(/onOpenProviderWindow\(\s*(authUrl|activationUrl)\s*\)/)
     expect(source).toContain('await openArcimProviderWindow(request)')
+  })
+
+  it('repeats the request that opened the step: a first connect as one, a reconnect as a reconnect', () => {
+    // Repeated as a first connect, a Björn Lundén reconnect would meet the
+    // connected-already answer and go back to the preview with the dead key.
+    expect(source).toContain('connectRequestRef.current = { provider }')
+    expect(source).toContain('connectRequestRef.current = { provider, reconnect: true }')
   })
 })
