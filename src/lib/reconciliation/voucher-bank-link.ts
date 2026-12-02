@@ -63,6 +63,12 @@
  * (duplicate-payment-candidates.ts). The refund of a kreditfaktura through
  * the same button is not asked.
  *
+ * A skattekonto event booked against the bank account (an inbetalning or an
+ * utbetalning, bokforSkattekontoTransactionsBatch and its draft's commit)
+ * asks the same, for suggestions only (suggestOnly): its verifikat carries
+ * Skatteverket's date, a day or more from the bank's, so a row on that very
+ * date is as likely another payment of the same amount as this one.
+ *
  * Best-effort: the verifikat is posted whatever happens here. A failure is
  * logged and the row stays open for Matcha mot befintlig verifikation.
  */
@@ -78,6 +84,12 @@ export interface PostedTypedVoucher {
   journalEntryId: string
   entryDate: string
   lines: ReadonlyArray<{ account_number: string }>
+  /**
+   * The verifikat is dated on another party's day, not the bank's: the run
+   * leaves every match it finds as a suggestion for a person to confirm and
+   * links nothing.
+   */
+  suggestOnly?: boolean
 }
 
 export interface VoucherBankLinkResult {
@@ -102,6 +114,9 @@ export async function linkOpenBankRowsToVoucher(
       dateTo: addDaysIso(voucher.entryDate, MATCH_DATE_RANGE_DAYS),
       ledgerAccounts,
       journalEntryIds: [voucher.journalEntryId],
+      // No match reaches 1 (the top tier, auto_exact, is 0.95): every one
+      // stays below the floor, a suggestion.
+      ...(voucher.suggestOnly ? { confidenceThreshold: 1 } : {}),
     })
     if (sweep.errors > 0) {
       log.warn('verifikat posted, the bank matcher ran with errors; a bank row may still be open', {
