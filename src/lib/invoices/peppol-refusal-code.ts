@@ -23,6 +23,11 @@ export function peppolRefusalCode(transportCode: string | null, verdict: string)
 
 const VERDICT_CODES = new Set(['PEPPOL_REGISTRATION_REJECTED', 'PEPPOL_REGISTRATION_FAILED'])
 
+/** A transport's verdict on a registration (REJECTED: retrying cannot help; FAILED: retry later). */
+export function isPeppolVerdictCode(code: string): boolean {
+  return VERDICT_CODES.has(code)
+}
+
 /**
  * The sentences for a verdict response whose details name the transport's
  * code ({ reason, code }, as the settings route and peppol.register answer):
@@ -33,11 +38,14 @@ export function peppolRefusalMessages(
   code: string,
   details: unknown,
 ): { message_sv: string; message_en: string } | null {
-  if (!VERDICT_CODES.has(code) || !details || typeof details !== 'object') return null
+  if (!isPeppolVerdictCode(code) || !details || typeof details !== 'object') return null
   const transportCode = (details as { code?: unknown }).code
   if (typeof transportCode !== 'string' || transportCode === '') return null
   const speaking = peppolRefusalCode(transportCode, code)
   if (speaking === code) return null
   const entry = getErrorEntry(speaking)
-  return entry ? { message_sv: entry.message_sv, message_en: entry.message_en } : null
+  // The registry is a plain object: a code like "constructor" finds an
+  // inherited property, not an entry, and must keep the verdict's text.
+  if (typeof entry?.message_sv !== 'string' || typeof entry.message_en !== 'string') return null
+  return { message_sv: entry.message_sv, message_en: entry.message_en }
 }

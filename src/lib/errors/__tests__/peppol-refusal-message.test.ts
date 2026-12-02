@@ -69,6 +69,11 @@ describe('a refused Peppol registration says what was refused', () => {
     expect(getErrorMessage(none.error)).toBe(getErrorEntry('PEPPOL_REGISTRATION_FAILED')!.message_sv)
   })
 
+  it('keeps the verdict text for a code that only names an inherited property', async () => {
+    const { error } = await refusal('PEPPOL_REGISTRATION_REJECTED', { reason: null, code: 'constructor' })
+    expect(getErrorMessage(error)).toBe(getErrorEntry('PEPPOL_REGISTRATION_REJECTED')!.message_sv)
+  })
+
   it('leaves any other code alone, whatever its details name', async () => {
     const res = errorResponseFromCode('PEPPOL_TRANSPORT_UNAVAILABLE', quiet, {
       details: { reason: null, code: 'CONNECTOR_PEPPOL_PARTICIPANT_PUBLISHED_ELSEWHERE' },
