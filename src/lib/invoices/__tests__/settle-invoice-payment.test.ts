@@ -893,6 +893,9 @@ describe('settleInvoicePayment', () => {
   })
 
   it('fails closed when no journal entry is produced', async () => {
+    // An open period covers the date: without one the refusal is
+    // INVOICE_PAID_NO_FISCAL_PERIOD (settle-invoice-payment-open-period.test.ts).
+    vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
     vi.mocked(createInvoicePaymentJournalEntry).mockResolvedValue(null)
     const { supabase } = createQueuedMockSupabase()
     const result = await settleInvoicePayment(
