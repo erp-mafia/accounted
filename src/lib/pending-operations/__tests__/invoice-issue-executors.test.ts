@@ -538,3 +538,92 @@ describe('commitPendingOperation: what no door issues as an ordinary invoice', (
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * A kreditfaktura made through the agent is issued and booked by the credit
+ * itself, and was never emailed: the customer got it only when someone
+ * downloaded the PDF and mailed it by hand. send_invoice now emails one that
+ * is issued, linked and finished, as it stands, the way the dashboard send
+ * delivers a credit note already sent.
+ */
+describe('commitPendingOperation: send_invoice on an issued credit note', () => {
+  function creditNote(overrides: Record<string, unknown> = {}) {
+    return makeInvoice({
+      id: 'invoice-1',
+      status: 'sent',
+      invoice_number: 'KR-2026001',
+      credited_invoice_id: 'original-1',
+      journal_entry_id: 'je-credit',
+      document_type: 'invoice',
+      total: -1250,
+      customer,
+      items: [],
+      ...overrides,
+    })
+  }
+  const ORIGINAL = {
+    id: 'original-1',
+    invoice_number: 'F-2026001',
+    external_invoice_number: null,
+    status: 'credited',
+    journal_entry_id: 'je-original',
+    paid_at: null,
+    paid_amount: 0,
+    total: 1250,
+  }
+
+  it('emails it with the original on the PDF: no number, no verifikat, no status change', async () => {
+    const { InvoicePDF } = await import('@/lib/invoices/pdf-template')
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: creditNote(), error: null })
+    enqueue({ data: ORIGINAL, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({ message: 'Credit note KR-2026001 sent to kund@example.se' })
+    expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ invoiceId: 'invoice-1', to: ['kund@example.se'] }),
+    )
+    expect(vi.mocked(InvoicePDF)).toHaveBeenCalledWith(expect.objectContaining({ originalInvoiceNumber: 'F-2026001' }))
+    expect(ensureInvoiceNumber).not.toHaveBeenCalled()
+    expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toEqual([])
+    // The delivered PDF is underlag on the credit's own verifikat.
+    expect(mocks.linkToJournalEntry).toHaveBeenCalledWith(
+      expect.anything(), 'company-1', 'document-1', 'je-credit', { link_basis: 'system_derived', link_evidence: null },
+    )
+  })
+
+  it('refuses one whose issue did not finish (original not yet credited) and emails nothing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: creditNote(), error: null })
+    enqueue({ data: { ...ORIGINAL, status: 'sent' }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.status).toBe('rejected')
+    expect(result.code).toBe('INVOICE_SEND_CREDIT_NOTE_INCOMPLETE')
+    expect(result.error).toContain('Slutför bokföring')
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('refuses a draft credit note: it is issued and sent from its page', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: creditNote({ status: 'draft', journal_entry_id: null }), error: null })
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.status).toBe('rejected')
+    expect(result.code).toBe('INVOICE_SEND_CREDIT_NOTE_DRAFT')
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+})

@@ -3281,6 +3281,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       "The credit note is already issued, and Accounted does not email it afterwards. Download its PDF from the credit note's page and send it to the customer yourself.",
   },
+  // An agent's send of an issued credit note whose issue did not finish
+  // (lib/invoices/credit-note-email.ts): the send books nothing, so the
+  // person completes it first.
+  INVOICE_SEND_CREDIT_NOTE_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv:
+      'Kreditfakturans bokföring är inte klar, så den skickas inte. Välj Slutför bokföring på kreditfakturans sida i Accounted och skicka den sedan.',
+    message_en:
+      "The credit note's bookkeeping is not complete, so it is not sent. Choose Complete bookkeeping on the credit note's page in Accounted, then send it.",
+  },
   INVOICE_SEND_CANCELLED: {
     httpStatus: 400,
     message_sv: 'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
@@ -4635,7 +4645,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_en: 'The fiscal year cannot be removed: only an empty first fiscal year can be removed.',
     remediation: {
       description:
-        'details.blockers lists each reason (code, message_sv): not_first_year, only_year, period_closed, period_locked, company_lock_date, sie_import_hold, opening_balance_review, has_entries (any verifikat or draft), voucher_numbers_issued, sie_import, linked_records (tables), annual_filing.',
+        'details.blockers lists each reason (code, message_sv): not_first_year, only_year, period_closed, period_locked, company_lock_date, sie_import_hold, opening_balance_review, has_entries (any verifikat or draft), voucher_numbers_issued, sie_import, linked_records (tables), annual_filing. ' +
+        'A year with verifikat is first reset (Nollställ) by the company owner or an admin in the app under Inställningar > Bokföring > Räkenskapsår; no tool does that.',
     },
   },
   FISCAL_PERIOD_CREATE_FAILED: {

@@ -46,7 +46,7 @@ import {
   type ApiKeyMode,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys'
-import { checkRateLimit } from '@/lib/auth/rate-limit-http'
+import { checkRateLimit, type RateLimitResult } from '@/lib/auth/rate-limit-http'
 import { getCanonicalBaseUrl, resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { createCompanyCore } from '@/lib/company/create-company'
 import { defaultTeamForNewCompany } from '@/lib/company/default-team'
@@ -88,6 +88,8 @@ import {
   ANONYMOUS_RATE_LIMIT,
   anonymousRateLimitIdentifier,
   isPublicTool,
+  isUncountedMcpMethod,
+  UNCOUNTED_RATE_LIMIT,
 } from './public-tools'
 import { isEagerAuthRequested } from './auth-mode'
 import { mirrorToolCallToPostHog } from './posthog-tool-call'
@@ -184,6 +186,7 @@ import {
   expectedNumberSuffix,
   refundEntryPreview,
   sentDocumentKind,
+  stagedVoucherSeries,
 } from './invoice-stage-preview'
 import {
   describeRefundFailure,
@@ -419,6 +422,8 @@ import { registrationVoucherLabel } from '@/lib/invoices/register-booked-rules'
 import { effectiveQuoteStatus, quoteAwaitsSending } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, filterInvoicesByReportedStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
 import { emailSendRefusal, type IssueRefusal } from '@/lib/invoices/issue-and-book-invoice'
+import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
+import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
@@ -12793,6 +12798,8 @@ export const tools: McpTool[] = [
           dryRun: true,
         })
         if (!refund.ok) throw creditNoteRefundRefusal(refund)
+        // The refund is an invoice_paid verifikat: numbered in that type's series.
+        const refundSeries = await stagedVoucherSeries(supabase, companyId, 'invoice_paid')
         return stage({
           supabase,
           companyId,
@@ -12809,11 +12816,16 @@ export const tools: McpTool[] = [
             payment_account: refundAccount,
             refund_amount: refund.amount,
             source_type: 'invoice_paid',
-            journal_entry_preview: refundEntryPreview(refund.lines),
+            journal_entry_preview: {
+              ...refundEntryPreview(refund.lines),
+              ...(refundSeries ? { voucher_series: refundSeries } : {}),
+            },
           },
           actor,
           next: {
-            description: 'Once approved the refund clears the credit on 1510 and the kreditfaktura nets to zero in the kundreskontra.',
+            description:
+              `Once approved the refund clears the credit on 1510${refundSeries ? `, as a verifikat in series ${refundSeries},` : ''} ` +
+              'and the kreditfaktura nets to zero in the kundreskontra.',
             tool: 'gnubok_get_ar_ledger',
           },
           dateForPeriodCheck: paymentDate,
@@ -12922,7 +12934,7 @@ export const tools: McpTool[] = [
     // Wire bytes are frozen (payload-size.bench): channel is bare, named in the description.
     // The last sentence is the isEditableInvoiceDraft rule, said before the
     // send so the user does not learn it from gnubok_update_invoice's refusal.
-    description: "Stage emailing the invoice PDF (needs customer email) or sending it to the customer's Kivra/Billo mailbox (channel). Tell the user before approval that a sent invoice (not a quote) is final: a change then takes gnubok_credit_invoice and a new invoice.",
+    description: "Stage emailing the invoice or issued credit note PDF (needs customer email) or sending it to the customer's Kivra/Billo mailbox (channel). Tell the user before approval that a sent invoice (not a quote) is final: a change then takes gnubok_credit_invoice and a new invoice.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -12965,8 +12977,21 @@ export const tools: McpTool[] = [
       const invoice = await fetchInvoiceWithCustomer(supabase, companyId, invoiceId)
 
       // Refused at staging by the rule the approval applies.
-      const refused = emailSendRefusal(invoice)
-      if (refused) throw emailSendRefusalError(refused, invoiceId)
+      // A kreditfaktura is emailed issued, linked and finished; the approval
+      // checks the same (lib/invoices/credit-note-email.ts). Every other
+      // document is refused by the rule the approval applies (emailSendRefusal).
+      const isCreditNote = isCreditNoteDocument(invoice)
+      if (isCreditNote) {
+        const original = await readCreditNoteEmailOriginal(supabase, companyId, invoice)
+        const method = original
+          ? (await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle()).data
+          : null
+        const refusedCredit = creditNoteEmailRefusal(invoice, original, (method as { accounting_method?: string } | null)?.accounting_method)
+        if (refusedCredit) throw registryError(refusedCredit)
+      } else {
+        const refused = emailSendRefusal(invoice)
+        if (refused) throw emailSendRefusalError(refused, invoiceId)
+      }
 
       // The customer was deleted while the draft pointed at it (crm#263).
       if (invoiceLacksCustomer(invoice)) throw registryError('INVOICE_CUSTOMER_MISSING')
@@ -13032,6 +13057,12 @@ export const tools: McpTool[] = [
           ? {
               description: 'A quote books nothing and is never paid. When the customer answers, record it with gnubok_set_quote_status, or turn the accepted quote into an invoice or kundorder with gnubok_convert_invoice.',
               tool: 'gnubok_set_quote_status',
+              args: { invoice_id: invoiceId },
+            }
+          : isCreditNote
+          ? {
+              description: 'Once approved the credit note is emailed as issued; nothing is booked. gnubok_get_invoice_deliveries shows whether it was delivered.',
+              tool: 'gnubok_get_invoice_deliveries',
               args: { invoice_id: invoiceId },
             }
           : {
@@ -26875,11 +26906,12 @@ export const tools: McpTool[] = [
         },
         actor,
         next: {
-          description: booksOriginalFirst
+          description: (booksOriginalFirst
             ? 'After approval the original is booked on its invoice date, then the credit note posts and the kundfordring is cleared.'
             : postsJournalEntry
             ? 'After approval the credit note posts and the kundfordring is cleared. If a refund is owed to the customer, book the outbound payment when it leaves the bank.'
-            : 'After approval the credit note is created without a verifikat: the unpaid kontantmetod original never reached the ledger, so there is nothing to reverse.',
+            : 'After approval the credit note is created without a verifikat: the unpaid kontantmetod original never reached the ledger, so there is nothing to reverse.') +
+            ' Nothing is sent to the customer: gnubok_send_invoice with the credit note id (credit_note_id in the approval result) emails it.',
           tool: 'gnubok_get_ar_ledger',
         },
         // The credit note is dated today: its verifikat needs an open period.
@@ -32222,8 +32254,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // (validated against membership and the allowlist below, per request).
   let pinnedCompanyId: string | null = null
   let pinnedCompanyName: string | null = null
+  // The handshake and the catalog are authenticated like every call but not
+  // counted against the key's per-minute limit (isUncountedMcpMethod).
+  const countedCall = !isUncountedMcpMethod(body.method)
   if (token) {
-    const authResult = await validateApiKey(token)
+    const authResult = await validateApiKey(token, { count: countedCall })
     if ('error' in authResult) {
       const status = authResult.status
       if (status === 429) {
@@ -32323,6 +32358,20 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     credential = credentialActor(authResult)
     // The provider also labels telemetry for a connector URL without ?client=.
     if (credential.type === 'mcp_oauth') oauthProvider = authResult.client ?? null
+    // An uncounted request still meets a ceiling per key, so a client that
+    // reconnects in a loop is stopped. It fails open: an unreachable Redis
+    // never refuses a handshake.
+    if (!countedCall && apiKeyId) {
+      const rl = await checkRateLimit({
+        prefix: 'mcp:uncounted',
+        identifier: apiKeyId,
+        ...UNCOUNTED_RATE_LIMIT,
+      }).catch((err: unknown): RateLimitResult => {
+        log.warn('uncounted MCP request ceiling unavailable', { error: err instanceof Error ? err.message : String(err) })
+        return { ok: true }
+      })
+      if (!rl.ok && rl.response) return rl.response
+    }
   } else {
     // Anonymous traffic has no key to rate-limit on: per truncated IP instead.
     // No-op without Upstash (self-hosted), like the OAuth register endpoint.

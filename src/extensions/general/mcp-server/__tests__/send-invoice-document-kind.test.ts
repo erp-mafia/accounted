@@ -87,6 +87,78 @@ describe('gnubok_send_invoice: the document it delivers', () => {
   })
 })
 
+/**
+ * A credit note made through the agent (gnubok_credit_invoice) is issued and
+ * booked but never sent. gnubok_send_invoice stages emailing it, as it stages
+ * an invoice; the approval checks the same rule.
+ */
+describe('gnubok_send_invoice: a credit note', () => {
+  const ORIGINAL = {
+    id: ORIGINAL_ID,
+    invoice_number: 'F-1001',
+    external_invoice_number: null,
+    status: 'credited',
+    journal_entry_id: 'je-original',
+    paid_at: null,
+    paid_amount: 0,
+    total: 12500,
+  }
+  const CREDIT_NOTE = {
+    ...DOCUMENT,
+    invoice_number: 'KR-1001',
+    status: 'sent',
+    document_type: 'invoice',
+    credited_invoice_id: ORIGINAL_ID,
+    journal_entry_id: 'je-credit',
+    total: -12500,
+  }
+
+  // The credit note by its own id, the original by the link.
+  function withOriginal(creditNote: Record<string, unknown>, original: Record<string, unknown> = ORIGINAL) {
+    const mock = setup(creditNote)
+    mock.setTable('invoices', (chain) =>
+      chain.some((c) => c.method === 'eq' && c.args[0] === 'id' && c.args[1] === ORIGINAL_ID)
+        ? { data: original }
+        : { data: creditNote },
+    )
+    return mock
+  }
+
+  it('stages emailing an issued credit note: named as one, nothing booked', async () => {
+    const { supabase, findCall } = withOriginal(CREDIT_NOTE)
+
+    const result = (await sendInvoice.execute(
+      { invoice_id: INVOICE_ID },
+      'company-1', 'user-1', supabase as never, { type: 'api_key' } as never,
+    )) as { staged: boolean; title: string; preview: Record<string, unknown>; next?: { tool: string } }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview).toMatchObject({ document_kind: 'credit_note', will_post_journal_entry: false, invoice_number: 'KR-1001' })
+    expect(result.next?.tool).toBe('gnubok_get_invoice_deliveries')
+    const staged = findCall('pending_operations', 'insert')![0] as { title: string; params: Record<string, unknown> }
+    expect(staged.title).toBe('Skicka: KR-1001 till ekonomi@example.com')
+    expect(staged.params).toEqual({ invoice_id: INVOICE_ID })
+  })
+
+  it('refuses a draft credit note with where it is sent from, and stages nothing', async () => {
+    const { supabase, findCall } = withOriginal({ ...CREDIT_NOTE, status: 'draft', journal_entry_id: null })
+
+    await expect(
+      sendInvoice.execute({ invoice_id: INVOICE_ID }, 'company-1', 'user-1', supabase as never, { type: 'api_key' } as never),
+    ).rejects.toMatchObject({ code: 'INVOICE_SEND_CREDIT_NOTE_DRAFT', message: expect.stringContaining('kreditfakturans sida') })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('refuses one whose issue did not finish: the original is not credited yet', async () => {
+    const { supabase, findCall } = withOriginal(CREDIT_NOTE, { ...ORIGINAL, status: 'sent' })
+
+    await expect(
+      sendInvoice.execute({ invoice_id: INVOICE_ID }, 'company-1', 'user-1', supabase as never, { type: 'api_key' } as never),
+    ).rejects.toMatchObject({ code: 'INVOICE_SEND_CREDIT_NOTE_INCOMPLETE' })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
+
 describe('sentDocumentKind', () => {
   it('reads the document type, and a credit note by the one rule that says what a credit note is', () => {
     expect(sentDocumentKind({ document_type: 'quote', credited_invoice_id: null, total: 100 })).toBe('quote')

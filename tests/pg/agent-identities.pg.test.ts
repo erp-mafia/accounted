@@ -594,7 +594,7 @@ describe('agent identities (pg)', () => {
            'public.api_key_refusal(text)',
            'public.pause_agent_identity(uuid)',
            'public.resume_agent_identity(uuid)',
-           'public.validate_and_increment_api_key(text)',
+           'public.validate_and_increment_api_key(text, boolean)',
            'public.rotate_mcp_refresh_token(text, text, text, text, integer)',
            'public.agent_identity_for_key(uuid, text, text, boolean, uuid)'
          ]) AS f`,
@@ -603,7 +603,7 @@ describe('agent identities (pg)', () => {
     expect(byFn['public.api_key_refusal(text)']).toMatchObject({ anon: false, authenticated: false, service: true })
     expect(byFn['public.pause_agent_identity(uuid)']).toMatchObject({ anon: false, authenticated: true })
     expect(byFn['public.resume_agent_identity(uuid)']).toMatchObject({ anon: false, authenticated: true })
-    expect(byFn['public.validate_and_increment_api_key(text)']).toMatchObject({
+    expect(byFn['public.validate_and_increment_api_key(text, boolean)']).toMatchObject({
       anon: false,
       authenticated: false,
       service: true,
