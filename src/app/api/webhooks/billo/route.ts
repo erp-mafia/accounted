@@ -3,7 +3,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { parseBilloWebhook } from '@/lib/digital-mailboxes/billo'
 import { findReceivingConnection } from '@/lib/digital-mailboxes/connections'
 import { getDigitalMailboxProviders } from '@/lib/digital-mailboxes/providers'
-import { deliverMailboxDocument, resolveInboxOwner } from '@/lib/digital-mailboxes/receive'
+import { deliverAnnouncedDocument, resolveInboxOwner } from '@/lib/digital-mailboxes/receive'
 import { verifyStandardWebhookSignature } from '@/lib/email/standard-webhook'
 import { createLogger } from '@/lib/logger'
 
@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     try {
       const ownerId = await resolveInboxOwner(service, connection)
       if (!ownerId) return
-      const outcome = await deliverMailboxDocument(service, {
+      const outcome = await deliverAnnouncedDocument(service, {
         connection,
         receiver,
         ref: documentId,

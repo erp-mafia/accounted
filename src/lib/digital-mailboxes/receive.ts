@@ -8,7 +8,9 @@
  * Arkiv), nothing booked, every document waiting in the Inkorg for a person
  * or a granted agent. Each document is an arrival under source 'kivra' or
  * 'billo' with the provider's id as source_ref, which is the idempotency key:
- * a webhook and the cron sweep that both see a document file it once.
+ * a webhook and the cron sweep that both see a document file it once. The key
+ * is read before filing and written after, so a mailbox is filed by one run at
+ * a time (connections.ts, claimReceiveSync), a webhook's delivery included.
  *
  * The first filable part (PDF or image) is the inbox item; further parts
  * (a specification, terms) are archived as underlag beside it and linked to
@@ -258,13 +260,47 @@ export async function syncConnection(
 
   // One run at a time: a run that finds the mailbox taken leaves it to the
   // run that holds it, which files what it lists (connections.ts, claimReceiveSync).
-  const lease = await claimReceiveSync(service, connection)
-  if (!lease) {
+  const read = await holdingMailbox(service, connection, log, (leaseUntil) =>
+    readMailbox(service, { ...args, account, ownerId, result, leaseUntil }),
+  )
+  if (!read) {
     log.info('mailbox is being read by another run, left to it', { companyId: connection.company_id, provider: connection.provider })
     return { ...result, more: true }
   }
+  return read.value
+}
+
+/**
+ * File one document a provider's webhook announced, as a run of its own: a
+ * webhook beside a run that lists the same document would otherwise file it
+ * twice, both reading no arrival before either records one. A mailbox another
+ * run holds is left ('left_to_run'): that run files the document when it
+ * listed it, else the cron sweep does, as it files every document the
+ * arrivals do not record.
+ */
+export async function deliverAnnouncedDocument(
+  service: SupabaseClient,
+  args: Parameters<typeof deliverMailboxDocument>[1],
+): Promise<DeliveryOutcome | 'left_to_run'> {
+  const delivered = await holdingMailbox(service, args.connection, args.log, () => deliverMailboxDocument(service, args))
+  return delivered ? delivered.value : 'left_to_run'
+}
+
+/**
+ * Run `work` while holding the mailbox (connections.ts, claimReceiveSync), and
+ * give it back after. Null when another run holds it. A lease that cannot be
+ * given back runs out by itself.
+ */
+async function holdingMailbox<T>(
+  service: SupabaseClient,
+  connection: DigitalMailboxConnection,
+  log: Logger,
+  work: (leaseUntil: string) => Promise<T>,
+): Promise<{ value: T } | null> {
+  const lease = await claimReceiveSync(service, connection)
+  if (!lease) return null
   try {
-    return await readMailbox(service, { ...args, account, ownerId, result, leaseUntil: lease })
+    return { value: await work(lease) }
   } finally {
     try {
       await releaseReceiveSync(service, connection, lease)

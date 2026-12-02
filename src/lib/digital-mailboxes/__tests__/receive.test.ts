@@ -19,7 +19,7 @@ vi.mock('@/lib/intake/arrivals', () => ({
 }))
 vi.mock('@/lib/core/documents/document-service', () => ({ uploadDocument }))
 
-import { deliverMailboxDocument, InboxUnavailableError, resolveInboxOwner, syncConnection } from '../receive'
+import { deliverAnnouncedDocument, deliverMailboxDocument, InboxUnavailableError, resolveInboxOwner, syncConnection } from '../receive'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as never
 
@@ -314,6 +314,32 @@ describe('syncConnection', () => {
       syncConnection(client, { connection: { ...connection, receive_state: 'pending' }, receiver: r, actor: { type: 'cron' }, log }),
     ).resolves.toEqual({ filed: 0, already: 0, noFile: 0, failed: 0, more: false })
     expect(r.listDocuments).not.toHaveBeenCalled()
+  })
+})
+
+describe('deliverAnnouncedDocument', () => {
+  const webhook = { type: 'webhook' as const, label: 'Kivra' }
+
+  it('files a document once when its webhook arrives while a run of the mailbox files it', async () => {
+    const { client } = serviceStub()
+    const r = receiver({ listDocuments: vi.fn(async () => [{ ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' }]) })
+    const [run, announced] = await Promise.all([
+      syncConnection(client, { connection, receiver: r, actor: { type: 'cron' }, log }),
+      deliverAnnouncedDocument(client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log }),
+    ])
+    expect(fileInboxDelivery.mock.calls.map((c) => c[1].channelContext.external_ref)).toEqual(['c1'])
+    // Whichever took the mailbox first filed it; the other left it.
+    expect(announced === 'left_to_run' || run.more).toBe(true)
+  })
+
+  it('leaves a mailbox another run holds, and gives the mailbox back after filing', async () => {
+    const held = serviceStub({ leaseUntil: new Date(Date.now() + 60_000).toISOString() })
+    const r = receiver()
+    await expect(deliverAnnouncedDocument(held.client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log })).resolves.toBe('left_to_run')
+    expect(r.getDocument).not.toHaveBeenCalled()
+    const free = serviceStub()
+    await expect(deliverAnnouncedDocument(free.client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log })).resolves.toBe('filed')
+    expect(Date.parse(free.lease.until)).toBeLessThanOrEqual(Date.now())
   })
 })
 
