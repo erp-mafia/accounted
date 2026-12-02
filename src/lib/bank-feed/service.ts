@@ -1477,7 +1477,13 @@ async function saveSelection(
   // The first import starts now, with the person present, so it gets the
   // extended history window the bank serves right after the consent; past the
   // wait it keeps going (keepAlive), and the cron retries whatever did not land.
-  const sync = runOpenPaymentsSync(ctx.supabase, {
+  // It writes through the service role, as the cron's syncs do, every query
+  // scoped to this company: the person's session writes only to their active
+  // company, so switching to another company while the import ran on refused
+  // every row left, and the cron's retry, with nobody present, gets only the
+  // ordinary window, so the older history was never imported. The selection
+  // saved above, as the person, is the write check.
+  const sync = runOpenPaymentsSync(createServiceClient(), {
     companyId: ctx.companyId, userId: ctx.userId, connectionId: connection.id, log: ctx.log,
     trigger: 'initial', signer: options.signer, now: options.now,
   })
