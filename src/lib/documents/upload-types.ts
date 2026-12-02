@@ -69,6 +69,16 @@ const EXTENSION_TYPES: Record<string, string> = {
 }
 
 /**
+ * The extension a type is known by (.xlsx for Excel's type), for telling a
+ * person which kind of file was refused. Null for a type the map does not
+ * name: the caller then speaks of the file without one.
+ */
+export function extensionForType(type: string): string | null {
+  const ext = Object.entries(EXTENSION_TYPES).find(([, t]) => t === type)?.[0]
+  return ext ? `.${ext}` : null
+}
+
+/**
  * What browsers declare for a .csv besides text/csv: Windows maps the
  * extension to Excel's type when Excel is installed, and some systems call it
  * plain text. The bytes are still CSV text, and the server's content check
