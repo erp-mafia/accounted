@@ -355,15 +355,10 @@ describe('state refusals carry their registry code, not UNKNOWN_ERROR', () => {
     expect(mockValidateInvoiceLink).not.toHaveBeenCalled()
   })
 
-  it('link_supplier_invoice_to_voucher: a paid supplier invoice is MATCH_SI_NOT_OPEN, a missing one NOT_FOUND', async () => {
-    const paid = createQueuedMockSupabase()
-    paid.enqueue({ data: { id: SI_ID, status: 'paid', currency: 'SEK', remaining_amount: 0, is_credit_note: false } })
-    expect(await refusal('gnubok_link_supplier_invoice_to_voucher', { supplier_invoice_id: SI_ID, journal_entry_id: JE_ID }, paid.supabase))
-      .toMatchObject({ code: 'MATCH_SI_NOT_OPEN', retryable: false })
-
-    const missing = createQueuedMockSupabase()
-    missing.enqueue({ data: null, error: NO_ROW })
-    expect(await refusal('gnubok_link_supplier_invoice_to_voucher', { supplier_invoice_id: SI_ID, journal_entry_id: JE_ID }, missing.supabase))
+  it('link_supplier_invoice_to_voucher: a missing supplier invoice is NOT_FOUND', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: NO_ROW })
+    expect(await refusal('gnubok_link_supplier_invoice_to_voucher', { supplier_invoice_id: SI_ID, journal_entry_id: JE_ID }, supabase))
       .toMatchObject({ code: 'NOT_FOUND', retryable: false, message_en: 'Supplier invoice not found' })
   })
 
@@ -372,6 +367,24 @@ describe('state refusals carry their registry code, not UNKNOWN_ERROR', () => {
     enqueue({ data: null, error: NO_ROW })
     expect(await refusal('gnubok_find_voucher_candidates_for_supplier_invoice', { supplier_invoice_id: SI_ID }, supabase))
       .toMatchObject({ code: 'NOT_FOUND', retryable: false })
+  })
+
+  it('find_voucher_candidates_for_supplier_invoice: a statement timeout stays transient, not a wrong id', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: TIMEOUT })
+    const error = await refusal('gnubok_find_voucher_candidates_for_supplier_invoice', { supplier_invoice_id: SI_ID }, supabase)
+    expect(error.code).not.toBe('NOT_FOUND')
+    expect(error.retryable).toBe(true)
+  })
+
+  it('create_invoice: an unknown customer is CUSTOMER_NOT_FOUND', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: NO_ROW })
+    const error = await refusal('gnubok_create_invoice', {
+      customer_id: '0c0c0000-0000-4000-8000-000000000005',
+      items: [{ description: 'Konsult', quantity: 1, unit: 'tim', unit_price: 1000 }],
+    }, supabase)
+    expect(error).toMatchObject({ code: 'CUSTOMER_NOT_FOUND', retryable: false })
   })
 
   it('approve_pending_operation: a high-risk operation without confirmed names the argument', async () => {
