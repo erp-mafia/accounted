@@ -851,6 +851,28 @@ describe('cloud-backup auto-sync cron', () => {
       expect(stored().last_alert_at).toBe(new Date(DEADLINE).toISOString())
     })
 
+    it('counts a failure that surfaces once the deadline has passed the same way', async () => {
+      mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow()]))
+      // A client that reads the answer the deadline cut off as an ordinary failure.
+      mockPerformSync.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            currentExecutionBudget()!.signal.addEventListener(
+              'abort',
+              () => reject(new Error('Dropbox /files/upload failed: 409 ')),
+              { once: true }
+            )
+          })
+      )
+
+      const run = GET(makeRequest())
+      await vi.advanceTimersByTimeAsync(290_000)
+      const body = await (await run).json()
+
+      expect(body.results).toEqual([{ companyId: 'c-1', provider: 'google_drive', status: 'timed_out' }])
+      expect(stored()).toMatchObject({ sync_started_at: null, consecutive_failures: 1, last_auto_sync_at: null })
+    })
+
     it('counts a provider call that hit its own time limit the same way', async () => {
       mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow()]))
       mockPerformSync.mockRejectedValueOnce(new TimeoutError('Google token refresh timed out after 10000ms'))

@@ -588,11 +588,18 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
           error: safeSyncError ?? undefined,
         })
       } catch (err) {
-        if (err instanceof ExecutionBudgetExceeded || isTimeoutError(err)) {
-          // A request did not answer in time. Counted as a run the platform
-          // ended, but recorded now, with the claim released: the next hourly
-          // run tries again, and a retry that runs out of time too is a
-          // failed night.
+        // A request did not answer in time: the run's deadline ended it, or a
+        // provider's own time limit did. Whatever a request cut off by the
+        // deadline ends with counts too: a client that reads the cut-off
+        // answer as an empty one fails on that instead.
+        const ranOutOfTime =
+          err instanceof ExecutionBudgetExceeded ||
+          isTimeoutError(err) ||
+          (requestDeadline !== null && Date.now() >= requestDeadline)
+        if (ranOutOfTime) {
+          // Counted as a run the platform ended, but recorded now, with the
+          // claim released: the next hourly run tries again, and a retry that
+          // runs out of time too is a failed night.
           const outcome = timedOutAttempt(claimed.value, new Date())
           const retried = outcome.last_auto_sync_at === undefined
           const failures = outcome.consecutive_failures ?? claimed.value.consecutive_failures ?? 0
