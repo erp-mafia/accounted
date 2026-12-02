@@ -78,6 +78,11 @@ beforeEach(() => {
 })
 
 describe('isUncountedMcpMethod', () => {
+  it('counts a method that is not a string, so a malformed request reaches the method-not-found answer', () => {
+    expect(isUncountedMcpMethod(1)).toBe(false)
+    expect(isUncountedMcpMethod(undefined)).toBe(false)
+  })
+
   it('leaves the handshake, the catalog and notifications out of the count, and counts the work', () => {
     for (const method of ['initialize', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'skills/list', 'skills/get', 'notifications/cancelled']) {
       expect(isUncountedMcpMethod(method), method).toBe(true)

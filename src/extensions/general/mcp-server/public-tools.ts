@@ -67,7 +67,8 @@ export const ANONYMOUS_METHODS: ReadonlySet<string> = new Set([
  * used up an agent's minute before it did any work. tools/call and every
  * other method count as before.
  */
-export function isUncountedMcpMethod(method: string): boolean {
+export function isUncountedMcpMethod(method: unknown): boolean {
+  if (typeof method !== 'string') return false
   return ANONYMOUS_METHODS.has(method) || method.startsWith('notifications/')
 }
 
