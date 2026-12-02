@@ -9184,6 +9184,8 @@
     "document_title": "Invoice document",
     "document_attached": "The supplier invoice is attached and archived.",
     "view_document": "View document",
+    "underlag_title": "Documents",
+    "underlag_count": "{count} documents",
     "notes_title": "Notes",
     "pay_dialog_title": "Mark as paid",
     "tab_new_payment": "New payment",
