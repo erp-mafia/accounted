@@ -143,10 +143,11 @@ describe('mapBankFeedRows', () => {
         row({ booking_date: '2026-10-02', description: '', counterparty_name: 'ICA Maxi', reference: '4711000000009' }),
         row({ booking_date: '2026-10-03', description: 'Okänd transaktion', counterparty_name: null, reference: '  ' }),
         row({ booking_date: '2026-10-04', description: 'Okänd transaktion', counterparty_name: null, reference: null }),
+        row({ booking_date: '2026-10-05', description: 'Okänd transaktion', counterparty_name: '  ', reference: 'Sparränta' }),
       ],
       account, connectionId: 'conn-1', archivedPageIds: [],
     }).rows
-    expect(mapped.map((r) => r.description)).toEqual(['Kortköp ICA', 'ICA Maxi', 'Okänd transaktion', 'Okänd transaktion'])
+    expect(mapped.map((r) => r.description)).toEqual(['Kortköp ICA', 'ICA Maxi', 'Okänd transaktion', 'Okänd transaktion', 'Sparränta'])
   })
 })
 

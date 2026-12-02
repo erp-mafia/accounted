@@ -156,7 +156,7 @@ function isBankText(text: string | null | undefined): text is string {
  */
 function rowTitle(tx: NormalizedBankTransaction): string {
   if (isBankText(tx.description)) return tx.description
-  if (tx.counterparty_name) return tx.counterparty_name
+  if (isBankText(tx.counterparty_name)) return tx.counterparty_name
   return isBankText(tx.reference) ? tx.reference.trim() : FALLBACK_DESCRIPTION
 }
 
