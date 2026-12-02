@@ -145,7 +145,7 @@ import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { describeRefundFailure, refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import type { SaleFirstRefusal } from '@/lib/invoices/sale-first'
-import { CREDIT_NOTE_NOT_DELIVERED, creditInvoice } from '@/lib/invoices/credit-invoice'
+import { CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE, creditInvoice } from '@/lib/invoices/credit-invoice'
 import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { matchTransactionToRotRutPayout } from '@/lib/invoices/rot-rut-match-transaction'
 import { linkRotRutPayoutVoucher } from '@/lib/invoices/rot-rut-link-voucher'
@@ -4900,7 +4900,7 @@ async function commitCreditInvoice(
       journal_entry_id: result.journalEntryId,
       // accounted#45: the deferred original was booked first, on its own date.
       ...(result.originalJournalEntryId ? { original_journal_entry_id: result.originalJournalEntryId } : {}),
-      warning: CREDIT_NOTE_NOT_DELIVERED.message,
+      warning: CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE,
     },
   }
 }
