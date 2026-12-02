@@ -2,6 +2,7 @@ import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
+import { isBankRoutingConflict } from '@/lib/transactions/bank-routing-conflict'
 import { evaluateMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { createTransactionJournalEntry } from '@/lib/bookkeeping/transaction-entries'
@@ -1783,6 +1784,12 @@ export async function ingestTransactions(
           hint: insertError.hint ?? null,
         }
       }
+      // The bank insert refused the route, not the row: every row left
+      // carries the same route and would be refused the same way, so the
+      // batch stops here. The refusal is kept above, so the caller still
+      // stops the sync on the routing change and the next sync reads the
+      // rows left.
+      if (route && isBankRoutingConflict(insertError)) break
       continue
     }
 

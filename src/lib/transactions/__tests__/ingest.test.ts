@@ -2634,6 +2634,53 @@ describe('ingestTransactions', () => {
     if (error) expect(result.first_error).toMatchObject(error)
   })
 
+  // insert_bank_transaction raises PT409 only for the route (resolve_bank_ingest_route
+  // and its token check): the connection, the account or its cash account changed,
+  // or the session no longer sees the connection because its active company was
+  // switched in another tab. Every row left carries the same route, so the first
+  // refusal stops the batch instead of sending each row left to the same refusal.
+  it('stops a bank batch at the first refusal of its route', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    const rows = [-100, -200, -300, -400].map((amount, i) =>
+      makeRaw({ amount, bank_connection_id: 'connection', import_source: 'enable_banking', external_id: `eb_${i}` }))
+    const bankRoute = { connectionId: 'connection', sessionId: 'session', accountUid: 'uid', currency: 'SEK',
+      cashAccountId: 'cash', ledgerAccount: '1930', token: 'checked-route' }
+    const routeRefused = { code: 'PT409', message: 'BANK_INGEST_CONNECTION_CHANGED' }
+    enqueue({ data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+      { data: makeTransaction({ id: 'tx-1', cash_account_id: 'cash' }) },
+      { data: null, error: routeRefused },
+      { data: null, error: routeRefused },
+      { data: null, error: routeRefused })
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, rows, {
+      rawInsertOnly: true, settlementAccount: '1930', bankRoute,
+    })
+    const insertCalls = supabase.rpc.mock.calls.filter((call) => call[0] === 'insert_bank_transaction')
+    expect(insertCalls).toHaveLength(2)
+    // The caller still sees the refusal and stops the sync on the routing change.
+    expect(result).toMatchObject({ imported: 1, errors: 1, transaction_ids: ['tx-1'] })
+    expect(result.first_error).toMatchObject(routeRefused)
+  })
+
+  it('still goes on past a bank row refused for its own reason', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    const rows = [-100, -200, -300].map((amount, i) =>
+      makeRaw({ amount, bank_connection_id: 'connection', import_source: 'enable_banking', external_id: `eb_${i}` }))
+    const bankRoute = { connectionId: 'connection', sessionId: 'session', accountUid: 'uid', currency: 'SEK',
+      cashAccountId: 'cash', ledgerAccount: '1930', token: 'checked-route' }
+    const rowRefused = { code: '22023', message: 'BANK_INGEST_TRANSACTION_INVALID' }
+    enqueue({ data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+      { data: null, error: rowRefused },
+      { data: makeTransaction({ id: 'tx-2', cash_account_id: 'cash' }) },
+      { data: makeTransaction({ id: 'tx-3', cash_account_id: 'cash' }) })
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, rows, {
+      rawInsertOnly: true, settlementAccount: '1930', bankRoute,
+    })
+    const insertCalls = supabase.rpc.mock.calls.filter((call) => call[0] === 'insert_bank_transaction')
+    expect(insertCalls).toHaveLength(3)
+    expect(result).toMatchObject({ imported: 2, errors: 1, transaction_ids: ['tx-2', 'tx-3'] })
+    expect(result.first_error).toMatchObject(rowRefused)
+  })
+
   // crm#1767: a wallet with no fixed currency (PayPal, stored as SEK) sends
   // rows in each currency it holds. The SEK rows land; the others are set
   // aside and counted instead of the whole batch being refused.

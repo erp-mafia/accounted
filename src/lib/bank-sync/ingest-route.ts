@@ -2,11 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankIngestRoute } from '@/types'
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { isBankRoutingConflict } from '@/lib/transactions/bank-routing-conflict'
 
-/** A changed route must be reloaded without marking the bank consent broken. */
-export function isBankRoutingConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'PT409'
-}
+// Defined beside the insert boundary that stops a batch on it (ingest.ts).
+export { isBankRoutingConflict }
 
 /**
  * The one routing conflict a retry never fixes: an enabled account has no
