@@ -539,7 +539,7 @@ describe('submitProviderToken', () => {
     await submitProviderToken('consent-1', 'bjornlunden', 'client_credentials', 'lundify-public-key-1234', 'company-A')
       .catch(() => undefined)
 
-    expect(mockLogWarn).toHaveBeenCalledWith('Björn Lundén refused the company key probe', {
+    expect(mockLogWarn).toHaveBeenCalledWith('Björn Lundén answered the company key probe with an error', {
       consentId: 'consent-1',
       status: 403,
       blStatus: 'FORBIDDEN',
@@ -575,7 +575,7 @@ describe('submitProviderToken', () => {
     ).catch((e: unknown) => e)
 
     expect(err).toMatchObject({ kind: 'company-key-not-found' })
-    expect(mockLogWarn).toHaveBeenCalledWith('Björn Lundén refused the company key probe', {
+    expect(mockLogWarn).toHaveBeenCalledWith('Björn Lundén answered the company key probe with an error', {
       consentId: 'consent-1',
       status: 500,
       blStatus: 'INTERNAL_SERVER_ERROR',

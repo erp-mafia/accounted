@@ -936,10 +936,11 @@ export async function submitProviderToken(
       if (error instanceof BjornLundenApiError) {
         // BL's status and its own status word and message, so a refused key
         // can be told apart afterwards: a 403 "out of allowed scope" is BL's
-        // grant, a 500 or 404 a key BL binds to no company. The routes log
+        // grant, a 500 or 404 a key BL binds to no company (a 401, 429 or
+        // 5xx above 500 is our token or BL itself, see below). The routes log
         // only the verdict. Never the key, a token or a header: the summary
         // masks and cuts BL's text.
-        log.warn('Björn Lundén refused the company key probe', {
+        log.warn('Björn Lundén answered the company key probe with an error', {
           consentId,
           status: error.statusCode,
           ...bjornLundenErrorSummary(error.body, [providerCompanyId, accessToken]),

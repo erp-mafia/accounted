@@ -92,7 +92,11 @@ export function bjornLundenErrorSummary(
   const inner = blErrorRecord(top?.body);
   const pick = (key: string): string | null => text(inner?.[key]) ?? text(top?.[key]);
   const status = pick('status') ?? pick('statusCode') ?? pick('error');
-  const keys = secrets.filter((secret): secret is string => !!secret && secret.length >= 8);
+  // Every secret, however short, longest first: a key inside a longer one
+  // must not leave the rest of the longer one readable.
+  const keys = secrets
+    .filter((secret): secret is string => !!secret?.trim())
+    .sort((a, b) => b.length - a.length);
   let message = (top ? pick('message') ?? text(top.body) : text(parsed)) ?? '';
   for (const key of keys) message = message.split(key).join('[key]');
   message = message

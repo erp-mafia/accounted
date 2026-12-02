@@ -55,6 +55,14 @@ describe('bjornLundenErrorSummary', () => {
     })
   })
 
+  it('masks a short key as well, and a key inside a longer secret leaves none of the longer one readable', () => {
+    const shortKey = JSON.stringify({ message: 'No company for key ab12' })
+    expect(bjornLundenErrorSummary(shortKey, ['ab12']).blMessage).toBe('No company for key [key]')
+
+    const nested = JSON.stringify({ message: 'Token abc-defgh refused' })
+    expect(bjornLundenErrorSummary(nested, ['abc', 'abc-defgh']).blMessage).toBe('Token [key] refused')
+  })
+
   it('drops a status that is not a plain status word, so no key or GUID rides along in it', () => {
     const key = 'lundify-public-key-1234'
     const guidStatus = JSON.stringify({ status: 500, error: 'Unknown User-Key 1f0e2d3c-4b5a-4c3d-8e2f-0123456789ab' })
