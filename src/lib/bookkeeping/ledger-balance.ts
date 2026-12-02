@@ -3,7 +3,6 @@ import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 const log = createLogger('reconciliation/gl-balance')
 
@@ -51,7 +50,8 @@ interface DebitCredit {
  *
  * Read from the ledger summaries once the company's are built (see
  * summaryAmounts): a few rows per day the account moved. A company whose
- * summaries are not built yet keeps the line read (lineAmounts).
+ * summaries are not built yet, and a window with more day rows than one read
+ * returns, keep the line read (lineAmounts).
  */
 export async function sumAccountBalance(
   supabase: SupabaseClient,
@@ -61,9 +61,10 @@ export async function sumAccountBalance(
 ): Promise<number | null> {
   let rows: DebitCredit[]
   try {
-    rows = (await ledgerSummariesReady(supabase, companyId))
+    const days = (await ledgerSummariesReady(supabase, companyId))
       ? await summaryAmounts(supabase, companyId, accountNumber, options)
-      : await lineAmounts(supabase, companyId, accountNumber, options)
+      : null
+    rows = days ?? (await lineAmounts(supabase, companyId, accountNumber, options))
   } catch (err) {
     log.warn('sumAccountBalance failed', {
       companyId,
@@ -93,6 +94,9 @@ async function ledgerSummariesReady(supabase: SupabaseClient, companyId: string)
   return data === true
 }
 
+/** The most rows one PostgREST read returns (its max-rows). */
+const DAY_ROWS_PER_READ = 1000
+
 /**
  * The account's sums per day from ledger_account_days: the same lines of
  * posted and reversed verifikat, summed per fiscal period, account and day
@@ -100,32 +104,32 @@ async function ledgerSummariesReady(supabase: SupabaseClient, companyId: string)
  * moved (plus a row per writer between compactions; readers sum them), read
  * through the primary key, instead of every verifikat of the company in the
  * window and then its lines a hundred verifikat at a time.
+ *
+ * One statement, so the rows are one snapshot. Read in pages, a compaction
+ * between two pages (compact_ledger_account_days folds a day's writer rows
+ * into one) would shift the rows under the offset and the next page would
+ * skip some: a balance short by what they hold. A window with more rows than
+ * one read returns answers null, and the caller reads the lines instead. A
+ * window from the latest ingående balans is about a year of days.
  */
-function summaryAmounts(
+async function summaryAmounts(
   supabase: SupabaseClient,
   companyId: string,
   accountNumber: string,
   options: SumAccountBalanceOptions,
-): Promise<DebitCredit[]> {
-  return fetchAllRows<DebitCredit & { fiscal_period_id: string; entry_date: string; slot: number }>(
-    ({ from, to }) => {
-      let query = supabase
-        .from('ledger_account_days')
-        .select('fiscal_period_id, entry_date, slot, debit, credit')
-        .eq('company_id', companyId)
-        .eq('account_number', accountNumber)
-      if (options.cutoffDate) query = query.lte('entry_date', options.cutoffDate)
-      if (options.fromDate) query = query.gte('entry_date', options.fromDate)
-      if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
-      // The rest of the primary key: a total order for paging.
-      return query
-        .order('fiscal_period_id', { ascending: true })
-        .order('entry_date', { ascending: true })
-        .order('slot', { ascending: true })
-        .range(from, to)
-    },
-    { dedupeBy: (row) => `${row.fiscal_period_id}|${row.entry_date}|${row.slot}` },
-  )
+): Promise<DebitCredit[] | null> {
+  let query = supabase
+    .from('ledger_account_days')
+    .select('debit, credit')
+    .eq('company_id', companyId)
+    .eq('account_number', accountNumber)
+  if (options.cutoffDate) query = query.lte('entry_date', options.cutoffDate)
+  if (options.fromDate) query = query.gte('entry_date', options.fromDate)
+  if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
+  const { data, error } = await query.range(0, DAY_ROWS_PER_READ - 1)
+  if (error) throw new Error(`ledger_account_days read failed: ${error.message}`)
+  const rows = (data ?? []) as DebitCredit[]
+  return rows.length < DAY_ROWS_PER_READ ? rows : null
 }
 
 /**

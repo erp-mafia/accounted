@@ -51,12 +51,8 @@ describe('sumAccountBalance', () => {
         ['account_number', '1630'],
       ])
       expect(findCalls('ledger_account_days', 'lte')).toEqual([['entry_date', '2026-08-20']])
-      // The primary key after company and account: a total order for paging.
-      expect(findCalls('ledger_account_days', 'order').map((c) => c[0])).toEqual([
-        'fiscal_period_id',
-        'entry_date',
-        'slot',
-      ])
+      // One statement, one snapshot: never paged (see the next test but one).
+      expect(findCalls('ledger_account_days', 'range')).toEqual([[0, 999]])
       // Never the verifikat of the company one by one.
       expect(supabase.from).not.toHaveBeenCalledWith('journal_entries')
       expect(supabase.from).not.toHaveBeenCalledWith('journal_entry_lines')
@@ -77,22 +73,22 @@ describe('sumAccountBalance', () => {
       expect(findCalls('ledger_account_days', 'lte')).toEqual([])
     })
 
-    it('counts a day row once when it shows up on two pages', async () => {
-      const { supabase, enqueue } = createQueuedMockSupabase()
+    it('reads the lines instead when the window holds more day rows than one read returns', async () => {
+      // Paged, a compaction between two pages (a day's writer rows folded
+      // into one) shifts the rows under the offset and the next page skips
+      // some. So the day rows are read in one statement or not at all.
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
       enqueue({ data: true })
-      const page1 = Array.from({ length: 1000 }, (_, i) => ({
-        fiscal_period_id: 'fp-2026',
-        entry_date: '2026-01-01',
-        slot: i,
-        debit: '1.00',
-        credit: '0',
-      }))
-      // A row written before the boundary while paging shifts the last row of
-      // page one onto page two.
-      enqueue({ data: page1 })
-      enqueue({ data: [page1[999], { ...page1[999], slot: 1000 }] })
+      enqueue({
+        data: Array.from({ length: 1000 }, (_, i) => ({ fiscal_period_id: 'fp-2026', entry_date: '2026-01-01', slot: i, debit: '1.00', credit: '0' })),
+      })
+      enqueue({ data: [{ id: 'entry-1' }] })
+      enqueue({ data: [{ id: 'line-1', journal_entry_id: 'entry-1', debit_amount: 1001, credit_amount: 0 }] })
 
-      expect(await sumAccountBalance(supabase as never, 'company-1', '1930')).toBe(1001)
+      expect(await sumAccountBalance(supabase as never, 'company-1', '1930', { cutoffDate: '2026-12-01' })).toBe(1001)
+      expect(findCalls('ledger_account_days', 'range')).toEqual([[0, 999]])
+      expect(findCalls('journal_entries', 'lte')).toEqual([['entry_date', '2026-12-01']])
+      expect(findCalls('journal_entry_lines', 'eq')).toContainEqual(['account_number', '1930'])
     })
 
     it('returns 0 when nothing is booked on the account', async () => {
