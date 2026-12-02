@@ -1816,6 +1816,7 @@
     "failed_partial_detail": "The action was interrupted after an irreversible posting had already been made. What was posted remains and may need manual correction.",
     "bulkbar_selected": "selected",
     "bulk_excluded_note": "{count, plural, one {1 needs individual review} other {# need individual review}}",
+    "bulk_waiting_apart": "{count, plural, one {One proposal still waits and is reviewed on its own} other {# proposals still wait and are reviewed one at a time}}",
     "badge_medium_risk": "Medium risk",
     "show_conversation": "Show the conversation",
     "tab_history": "History",

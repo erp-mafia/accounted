@@ -1112,6 +1112,15 @@ export default function PendingOperationsPage() {
       (op) => committedIds.has(op.id) && bulkActionKey(op) === 'create_invoice',
     )
 
+    // What the bulk approval leaves out on purpose (isBulkSelectable: high
+    // risk outside an acknowledged group, a missing field, a closed period)
+    // still waits after it. The note beside the selection is easy to miss,
+    // and a person who approved "all" then reads the rows that stay as an
+    // approval that did not take: the answer says they wait, and leads to
+    // the walk through them one at a time.
+    const waitingApart = operations.filter((op) => op.status === 'pending' && !committedIds.has(op.id) && !isBulkSelectable(op))
+    const waitingApartLine = waitingApart.length > 0 ? t('bulk_waiting_apart', { count: waitingApart.length }) : null
+
     // Why a proposal was left undone. The route's own reason (already mapped
     // to the user's words there) wins; the outcomes a lookup found after a
     // lost answer carry none of their own.
@@ -1146,7 +1155,7 @@ export default function PendingOperationsPage() {
       // Look-alike titles are told apart by the proposal's number.
       const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), op.title].filter(Boolean).join(' · ')]))
       setBulkOutcome({
-        summary: parts.join(', '),
+        summary: waitingApartLine ? `${parts.join(', ')}. ${waitingApartLine}` : parts.join(', '),
         items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: reasonOf(r) })),
         draftsHint: committedInvoiceDrafts && invoiceDraftsCtaUseful,
       })
@@ -1162,10 +1171,19 @@ export default function PendingOperationsPage() {
               </ToastAction>
             ),
           }
-        : {}
+        : waitingApart.length > 0
+          ? {
+              action: (
+                <ToastAction altText={t('review_one_by_one')} onClick={() => router.push(`/pending/${waitingApart[0]!.id}`)}>
+                  {t('review_one_by_one')}
+                </ToastAction>
+              ),
+            }
+          : {}
+      const done = committedInvoiceDrafts ? `${parts.join(', ')}. ${t('bulk_invoice_drafts_hint')}` : parts.join(', ')
       toast({
         title: 'Godkänt',
-        description: committedInvoiceDrafts ? `${parts.join(', ')}. ${t('bulk_invoice_drafts_hint')}` : parts.join(', '),
+        description: waitingApartLine ? `${done}. ${waitingApartLine}` : done,
         ...draftsCta,
       })
     }
