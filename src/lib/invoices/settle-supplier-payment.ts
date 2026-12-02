@@ -42,6 +42,7 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
 import { postingPort } from '@/lib/posting/port'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
@@ -476,6 +477,19 @@ export async function bookSupplierSettlement(
   if (newStatus === 'paid') {
     await clearSettledInvoiceSuggestions(supabase, companyId, 'supplier_invoice', invoice.id)
   }
+
+  // The payment verifikat meets the open bank row it books
+  // (lib/reconciliation/voucher-bank-link.ts): this door names no bank row,
+  // so a row the bank feed brought in already would stay under Att bokföra
+  // beside the verifikat that books it, and invite booking the same payment
+  // twice. Never throws: the payment is committed.
+  await linkOpenBankRowsToVoucher(
+    supabase,
+    companyId,
+    userId,
+    { journalEntryId, entryDate: paymentDate, lines: input.lines ?? [{ account_number: plan.paymentAccount }] },
+    log,
+  )
 
   // The kontantmetoden cash entry is the ONLY booking of the affärshändelse, so
   // its underlag hangs on THIS verifikat (BFL 5 kap 6 §); under

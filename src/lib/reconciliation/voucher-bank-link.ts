@@ -52,6 +52,11 @@
  * bill or a payout has a row of its own that would otherwise wait under Att
  * bokföra and invite a second booking of the transfer.
  *
+ * "Markera som betald" names no bank row either: the payment verifikat of a
+ * customer invoice (settleInvoicePayment, the kontantfaktura included) or a
+ * supplier invoice (bookSupplierSettlement) asks the same once the payment
+ * is committed, for the account it debits or credits.
+ *
  * Best-effort: the verifikat is posted whatever happens here. A failure is
  * logged and the row stays open for Matcha mot befintlig verifikation.
  */

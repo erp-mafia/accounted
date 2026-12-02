@@ -30,6 +30,7 @@ import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import type {
   CreateJournalEntryInput,
   CreateJournalEntryLineInput,
@@ -683,6 +684,22 @@ export async function settleInvoicePayment(
   // a bank transaction, so any pointer at it is now dead.
   if (newStatus === 'paid') {
     await clearSettledInvoiceSuggestions(supabase, companyId, 'invoice', invoice.id)
+  }
+
+  // The payment verifikat meets the open bank row it books
+  // (lib/reconciliation/voucher-bank-link.ts). No door that comes here names
+  // a bank row, so a row the bank feed brought in already would stay under
+  // Att bokföra beside the verifikat that books it, and invite booking the
+  // same money twice. Only an account that carries bank rows is asked (a
+  // clearing account such as 1689 has none). Never throws: the payment stands.
+  if (journalEntryId) {
+    await linkOpenBankRowsToVoucher(
+      supabase,
+      companyId,
+      userId,
+      { journalEntryId, entryDate: paymentDate, lines: customLines ?? [{ account_number: settlementAccountNumber }] },
+      log,
+    )
   }
 
   // Notify subscribers: invoice.paid fans out to registered webhooks and the

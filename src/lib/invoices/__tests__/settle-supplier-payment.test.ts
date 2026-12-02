@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   clear: vi.fn(async (..._args: unknown[]) => undefined),
   anchor: vi.fn(async (..._args: unknown[]) => null),
   paidEvent: vi.fn(async (..._args: unknown[]) => 'emitted'),
+  link: vi.fn(async (..._args: unknown[]) => ({ linked: 0, suggested: 0 })),
   planRegistration: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true, required: false })),
   bookRegistration: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({
     ok: true,
@@ -55,6 +56,12 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
 }))
 vi.mock('@/lib/invoices/paid-events', () => ({
   emitSupplierInvoicePaidIfSettled: (...args: unknown[]) => mocks.paidEvent(...args),
+}))
+// The bank matcher's own rule is pinned by
+// lib/reconciliation/__tests__/voucher-bank-link.test.ts and, on real Postgres,
+// by tests/pg/paid-invoice-meets-open-bank-row.pg.test.ts.
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToVoucher: (...args: unknown[]) => mocks.link(...args),
 }))
 vi.mock('@/lib/supplier-invoices/registration-first', () => ({
   planRegistrationBeforeSettlement: (...args: unknown[]) => mocks.planRegistration(...args),
@@ -344,6 +351,35 @@ describe('bookSupplierSettlement: one write path', () => {
     expect(result).toEqual({ ok: false, code: 'SI_PAID_FAILED', details: { reason: 'si_update_failed' } })
     expect(mocks.cancel).toHaveBeenCalledTimes(1)
     expect(db.findCalls('supplier_invoice_payments', 'delete')).toHaveLength(1)
+  })
+
+  // This door names no bank row, so the payment verifikat asks the bank
+  // matcher for the row the feed brought in already. Without it the row stayed
+  // under Att bokföra beside the verifikat that books it.
+  it('the payment verifikat meets its open bank row: the account credited, on the payment date', async () => {
+    const { db, book: run } = await book({ paymentDate: '2026-05-12', paymentAccount: '1931' })
+
+    const result = await run([{ data: { id: 'pay-1' } }, { data: [{ id: 'si-1' }] }])
+
+    expect(result).toMatchObject({ ok: true, journalEntryId: 'je-pay' })
+    expect(mocks.link).toHaveBeenCalledTimes(1)
+    expect(mocks.link).toHaveBeenCalledWith(
+      db.supabase,
+      'company-1',
+      'user-1',
+      { journalEntryId: 'je-pay', entryDate: '2026-05-12', lines: [{ account_number: '1931' }] },
+      log,
+    )
+  })
+
+  it('a verifikat that was cancelled meets no bank row', async () => {
+    const lostRace = await book()
+    await lostRace.book([{ data: { id: 'pay-1' } }, { data: [] }, { data: null }])
+    const noRow = await book()
+    await noRow.book([{ data: null, error: { message: 'insert failed' } }])
+
+    expect(mocks.cancel).toHaveBeenCalledTimes(2)
+    expect(mocks.link).not.toHaveBeenCalled()
   })
 
   it('a helper that posts nothing: no row, no status', async () => {
