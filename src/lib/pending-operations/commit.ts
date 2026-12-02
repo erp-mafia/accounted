@@ -33,7 +33,8 @@ import { createCustomer, PERSONAL_NUMBER_CIPHERTEXT_RE, updateCustomer } from '@
 import { toCustomerRecord } from '@/lib/customers/customer-record'
 import {
   archiveIssuedInvoicePdf,
-  emailRefusal,
+  creditNoteDoorRefusal,
+  emailSendRefusal,
   issuable,
   issueAndBookInvoice,
   markInvoiceSentAndBook,
@@ -306,7 +307,6 @@ import type {
 } from '@/types'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   ACCOUNTING_METHOD_MISSING,
@@ -3000,18 +3000,8 @@ async function commitCreditNoteRefund(
  * person's copy (approval-refusal.ts).
  */
 function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoice_id'>): ExecutorResult {
-  // A cancelled credit note is not a valid document: no PDF goes to anyone.
-  // 409 as for the other cases, so the dispatcher consumes the operation.
-  if (invoice.status === 'cancelled') {
-    const message = getErrorEntry('INVOICE_SEND_CANCELLED')?.message_sv ?? 'INVOICE_SEND_CANCELLED'
-    return { error: message, errorCode: 'INVOICE_SEND_CANCELLED', status: 409 }
-  }
-  const code =
-    invoice.status !== 'draft'
-      ? 'INVOICE_SEND_CREDIT_NOTE_ISSUED'
-      : invoice.credited_invoice_id
-        ? 'INVOICE_SEND_CREDIT_NOTE_DRAFT'
-        : 'INVOICE_CREDIT_NOTE_NOT_ISSUABLE'
+  // 409 for every case, the cancelled one too, so the dispatcher consumes the operation.
+  const { code } = creditNoteDoorRefusal(invoice)
   const entry = getErrorEntry(code)
   const agentStep =
     code === 'INVOICE_SEND_CREDIT_NOTE_ISSUED'
@@ -3092,25 +3082,14 @@ async function commitSendInvoice(
 
   if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
   if (isCreditNoteDocument(invoice)) return creditNoteSendRefusal(invoice)
-  const notEmailed = emailRefusal(invoice)
-  if (notEmailed) return issueRefusalResult(notEmailed, invoice.currency)
-  // partially_paid/credited imply the invoice was already issued too: the
-  // status flip below would regress them to 'sent' (PR #666 review, ASVS V2.3).
-  if ([...OWED_INVOICE_STATUSES, 'paid', 'credited', 'written_off'].includes(invoice.status)) {
-    return { error: 'Invoice has already been sent', status: 409 }
-  }
-  // A cancelled invoice keeps its F-series number for ML 17 kap 24§ compliance
-  // but is not a valid faktura: sending it would silently re-activate it (the
-  // status flip below has no guard) and deliver a "MAKULERAD" PDF as if live.
-  // Mirrors the send route's guard (audit C17, this agent path lacked it).
-  if (invoice.status === 'cancelled') {
-    return {
-      error:
-        getErrorEntry('INVOICE_SEND_CANCELLED')?.message_sv ??
-        'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
-      status: 400,
-    }
-  }
+  // The rule the staging applies too (emailSendRefusal). An invoice that went
+  // out, partially_paid and credited included, is issued already: the status
+  // flip below would regress it to 'sent' (PR #666 review, ASVS V2.3). A
+  // cancelled one keeps its F-series number for ML 17 kap 24§ but is no
+  // faktura: sending it would re-activate it and deliver a "MAKULERAD" PDF as
+  // if live (audit C17).
+  const notSent = emailSendRefusal(invoice)
+  if (notSent) return issueRefusalResult(notSent, invoice.currency)
 
   // The customer was deleted while the draft pointed at it (crm#263).
   if (invoiceLacksCustomer(invoice)) return customerMissingResult()
