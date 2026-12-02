@@ -241,6 +241,8 @@ describe('detectExplainingVoucherSets', () => {
     const sets = await run([row('tx', '2026-07-31', 1000)])
 
     expect(sets.size).toBe(0)
+    // Any other error is not a missing wrapper: no second read.
+    expect(supabase.rpc).toHaveBeenCalledTimes(1)
   })
 
   it('fails open (nothing) when the read throws', async () => {
@@ -305,6 +307,16 @@ describe('detectExplainingVoucherSets', () => {
     const sets = await run([row('tx-bg', '2026-07-31', 88250)])
 
     expect(sets.get('tx-bg')?.vouchers.map((v) => v.journal_entry_id).sort()).toEqual(['A57', 'A58'])
+    expect(supabase.rpc.mock.calls.map(([fn]) => fn)).toEqual(['get_unexplained_bank_legs_json', 'get_unexplained_bank_legs'])
+  })
+
+  it('falls back on a schema cache ahead of the database too, and fails open when the fallback fails', async () => {
+    enqueue({ data: null, error: { code: '42883', message: 'function public.get_unexplained_bank_legs_json does not exist' } })
+    enqueue({ data: null, error: { message: 'statement timeout' } })
+
+    const sets = await run([row('tx-bg', '2026-07-31', 88250)])
+
+    expect(sets.size).toBe(0)
     expect(supabase.rpc.mock.calls.map(([fn]) => fn)).toEqual(['get_unexplained_bank_legs_json', 'get_unexplained_bank_legs'])
   })
 })

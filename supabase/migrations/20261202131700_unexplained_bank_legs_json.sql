@@ -42,17 +42,17 @@ AS $$
         'credit_amount', l.credit_amount
       )
       -- The function's own order (line id): the detector keeps the first of
-      -- two equal legs of one verifikat on two accounts.
-      ORDER BY l.ord
+      -- two equal legs of one verifikat on two accounts. Columns are read by
+      -- name, so a column added to the function later cannot shift them.
+      ORDER BY l.ordinality
     ),
     '[]'::jsonb
   )
   FROM public.get_unexplained_bank_legs(p_company_id, p_account_number, p_low, p_high, p_own_transaction_ids)
-    WITH ORDINALITY AS l(
-      journal_entry_id, entry_date, description, voucher_series, voucher_number,
-      status, source_type, account_number, debit_amount, credit_amount, ord
-    )
+    WITH ORDINALITY AS l
 $$;
 
 REVOKE ALL ON FUNCTION public.get_unexplained_bank_legs_json(uuid, text, date, date, uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_unexplained_bank_legs_json(uuid, text, date, date, uuid[]) TO authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';

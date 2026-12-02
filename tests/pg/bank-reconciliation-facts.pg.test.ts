@@ -10,7 +10,9 @@
  *     answer, and both candidate RPCs answer what their previous bodies
  *     (20261006121002) answered;
  *   - get_bank_reconciliation_items lists the window the status counts;
- *   - get_unexplained_bank_legs leaves out what explains a verifikat;
+ *   - get_unexplained_bank_legs leaves out what explains a verifikat, and
+ *     20261202131700_unexplained_bank_legs_json.sql answers the same legs in
+ *     the same order as one jsonb row (get_unexplained_bank_legs_json);
  *   - every read answers the same once the company's ledger summaries are
  *     built (ledger_account_entries, ledger_account_days, 20261023093900) as
  *     through the journal itself, after every write the fixtures make;
