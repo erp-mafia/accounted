@@ -23,7 +23,8 @@ import type { LossCarryforwardSource } from './schemas'
  *   - computed: the previous fiscal year in the register carries a deficit
  *     forward (the roll-forward).
  *   - ink2_history: the previous fiscal year's INK2 as this app computes it
- *     from its books (INK2S 4.16, the underskott carried to the next year).
+ *     from its books (INK2 1.2: INK2S 4.16 plus 4.14 c, the underskott
+ *     carried to the next year).
  *   - tax_assessment: a slutskattebesked registered for the previous fiscal
  *     year. tax_assessment_notices holds no amounts, so it is offered as the
  *     document to read the fastställt underskott from and to link, not as a
@@ -65,7 +66,13 @@ async function ink2Figures(
   try {
     const declaration = await generateINK2Declaration(supabase, companyId, fiscalPeriodId)
     const s = declaration.ink2s
-    return { deficit: s['7770'], resultBeforeDeficit: s['7670'] - s['7770'] + s['7763'] }
+    // The deficit carried forward is INK2 1.2: 4.16 plus the
+    // koncernbidragsspärrat 4.14 c. 4.15 / 4.16 is the result less 4.14 a plus
+    // 4.14 b and c, so those come off again for the result before 4.14.
+    return {
+      deficit: s['7770'] + (s['7672'] ?? 0),
+      resultBeforeDeficit: s['7670'] - s['7770'] + s['7763'] - (s['7671'] ?? 0) - (s['7672'] ?? 0),
+    }
   } catch (error) {
     log.warn('loss-carryforward: INK2 figures unavailable', {
       fiscalPeriodId,

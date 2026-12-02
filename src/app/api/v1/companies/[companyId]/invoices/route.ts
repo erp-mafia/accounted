@@ -33,6 +33,7 @@ import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
+import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
@@ -528,7 +529,7 @@ registerEndpoint({
     'is_self_billed=true registers a self-billing invoice your CUSTOMER issued on your behalf (a sale for you). It is booked immediately (not a draft, no F-number), so external_invoice_number and received_date are required and it is NOT dry-run-free of side effects on the live call. Do NOT set it for a normal invoice you issue yourself.',
     'A self-billed sale books VAT per rate as the customer\'s document does: on the summed base of each rate, or the figure in vat_breakdown (percent rates, [{ vat_rate: 25, vat_amount: 1967.2 }]) when it lies within half an öre per line of that; else 400 VAT_BREAKDOWN_MISMATCH. vat_breakdown without is_self_billed returns 400 VALIDATION_ERROR.',
     'Project/cost-center tagging: pass default_dimensions ({"6":"P001"} = project, {"1":"KS01"} = kostnadsställe) for the whole invoice and/or items[].dimensions per line (per-line wins per key). Tags are stored on the draft and applied to the journal entry lines when the invoice is sent. When the company has the dimension registry enabled, unknown or archived codes are rejected at :send with 400 DIMENSION_VALIDATION_FAILED — list valid codes via GET /dimensions.',
-    'ROT/RUT: set items[].deduction_type ("rot"|"rut") on labor lines plus labor_hours and work_type (Skatteverket arbetstypskod). The invoice must carry deduction_personnummer AND housing info: deduction_housing_designation (fastighetsbeteckning) for småhus, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt. deduction_amount is computed server-side and cannot be set by the caller; the response exposes deduction_total and remaining_amount = total - deduction_total (Skatteverket pays the rest via 1513). Validation failures return 400 INVOICE_CREATE_ROT_RUT_VALIDATION, as does a deduction line on a quote, proforma or delivery note (a skattereduktion exists on an invoice only).',
+    'ROT/RUT: set items[].deduction_type ("rot"|"rut") on labor lines plus labor_hours and work_type (Skatteverket arbetstypskod). The invoice must carry a personnummer AND housing info: deduction_housing_designation (fastighetsbeteckning) for småhus, or deduction_apartment_number + deduction_brf_org_number for bostadsrätt. Without deduction_personnummer, the personnummer on the customer card is used when the customer is an individual and the card holds a valid one; the response shows its last four digits (deduction_personnummer_last4) as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). deduction_amount is computed server-side and cannot be set by the caller; the response exposes deduction_total and remaining_amount = total - deduction_total (Skatteverket pays the rest via 1513). Validation failures return 400 INVOICE_CREATE_ROT_RUT_VALIDATION, as does a deduction line on a quote, proforma or delivery note (a skattereduktion exists on an invoice only).',
     'Grön teknik: items[].deduction_type "gron_teknik" on the labor AND material lines of the installation, work_type INSTALLATION_SOLCELLER (15 %), INSTALLATION_LAGRING or INSTALLATION_LADDPUNKT (50 %) of the line total incl. VAT. Put labor and material on lines of their own (the invoice must show the cost of labor and of material); travel, freight, machinery, projektering and rented material stay on lines without a deduction. At a fixed price (totalentreprenad) Skatteverket counts labor and material as 97 % of the price: flag a line with 97 % of it and leave 3 % on an unflagged line. Selling material only gives no reduction. labor_hours (the hours actually worked, also at a fixed price) are required on at least one line per installation type, not on every line. Personnummer and housing info are required as for ROT. The yearly ceiling is 50 000 kr per person, separate from ROT/RUT (a warning, never an error). A grön teknik line cannot share an invoice with ROT/RUT lines (400 INVOICE_CREATE_ROT_RUT_VALIDATION). The payout file comes from POST /api/rot-rut/payout-file with deduction_type gron_teknik, uploaded in Skatteverket\'s e-tjänst for grön teknik.',
     'Articles: pass items[].article_id (from the artikelregister, GET /articles) to link a line to a catalog article; price/description are still taken from the request body (the API never auto-fills from the article: send the values you want on the invoice). items[].revenue_account is the legacy wire name for an optional BAS class 1-3 posting-account override and is validated against the chart of accounts.',
     'Per-invoice VAT treatment (vat_treatment + delivery_country): the customer decides by default; an invoice can state its own supply instead. delivery_country is the ISO code of the country the GOODS are transported to, and setting it makes the invoice a supply of goods. vat_treatment export + delivery_country outside the EU (e.g. a Swedish buyer, goods shipped to NO) = export of goods: 0 %, revenue 3105, moms_ruta 36, notice "Export, undantagen från skatteplikt, ML 10 kap. 64 §". vat_treatment reverse_charge + delivery_country in another EU member state = intra-EU supply of goods: 0 %, revenue 3108, moms_ruta 35, periodisk sammanställning, notice citing Article 138 / ML 10 kap. 42 §; it needs the customer\'s vat_number to be its VIES-validated number from a member state other than Sweden (a Swedish buyer qualifies when its card carries its number from that state; its SE number does not, and a per-invoice buyer VAT number is not supported yet). vat_treatment standard = Swedish VAT at the line rates, always allowed (e.g. no export evidence, or a consumer in another member state under the distance-sales threshold). Without delivery_country, export / reverse_charge are the services treatments (3305 ruta 40, notice "Tjänst tillhandahållen utomlands, ej svensk moms, ML 6 kap. 33 §" / 3308 ruta 39) and only accepted where the customer already gets them. delivery_country alone implies the treatment (SE = standard, EU = reverse_charge, elsewhere = export). Use XI for Northern Ireland. A goods treatment allows only 0 % on its priced lines (omit vat_rate); invoice a Swedish-VAT supply separately. Refusals are 400 INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_REQUIRED, _DELIVERY_COUNTRY_MISMATCH, _BUYER_VAT_NUMBER_REQUIRED (details.reason) and _NOT_VAT_REGISTERED: the invoice never gets 0 % without the facts. The dry run returns vat_treatment, moms_ruta, reverse_charge_text, vat_treatment_override and delivery_country: check them before sending. vat_treatment reverse_charge_domestic = omvänd betalningsskyldighet for construction services (ML 16 kap. 13 §: the buyer is a construction business and the supply a construction service, which only the seller can state): 0 %, revenue 3231, moms_ruta 41, notice "Omvänd betalningsskyldighet, byggtjänster, ML 16 kap. 13 §", the buyer\'s VAT number printed. It needs customer_type swedish_business and a Swedish vat_number (SE + 12 digits) on the customer, takes no delivery_country and allows only 0 % lines; refusals are 400 INVOICE_VAT_TREATMENT_DOMESTIC_BUYER_REQUIRED (details.reason: private_person, not_swedish_business, missing, not_swedish_vat_number) and _DELIVERY_COUNTRY_MISMATCH. vat_treatment outside_scope = no Swedish VAT and no ruta, for an amount that is not a supply: today the dröjsmålsränta of a räntefaktura (compensation for a late payment, ML 8 kap. 2-3 §§). Every priced line is 0 % with revenue_account on an interest-income account (825x, 826x, 831x or 836x, e.g. 8313), no delivery_country, notice "Utanför svensk mervärdesskatt: ingen omsättning i Sverige"; refusals are 400 INVOICE_VAT_TREATMENT_OUTSIDE_SCOPE_LINE (details.rows) and _DELIVERY_COUNTRY_MISMATCH. The Dröjsmålsränta page in the app makes such drafts from GET /invoices/late-payment-interest and marks the charged invoices; a draft made here does not.',
@@ -707,15 +708,17 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     const documentType: InvoiceDocumentType = input.document_type || 'invoice'
 
-    // Customer fetch (scoped to company). Not '*': customer PII stays out of
-    // this path. `country` was missing from this list until #2783, so an
+    // Customer fetch (scoped to company). Not '*': only the columns the
+    // builder reads. personal_number is the ROT/RUT fallback to the customer
+    // card; it stays on the server (the builder stores it encrypted with its
+    // last four digits) and the customer row is never echoed. `country` was missing from this list until #2783, so an
     // eu_business established in Sweden got 0 % reverse charge here and 25 %
     // on every other surface (#2025). It cannot go missing again silently:
     // the builder's customer type makes every field it reads a required key,
     // so dropping a column from this string no longer compiles.
     const { data: customer, error: customerErr } = await ctx.supabase
       .from('customers')
-      .select('id, customer_type, vat_number, vat_number_validated, country, invoice_reference, invoice_marking')
+      .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, invoice_reference, invoice_marking')
       .eq('company_id', ctx.companyId!)
       .eq('id', input.customer_id)
       .maybeSingle()
@@ -739,11 +742,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const build = await buildInvoiceWriteData({
       supabase: ctx.supabase,
       companyId: ctx.companyId!,
-      // personal_number is withheld on purpose (PII, see the fetch above), so
-      // the ROT/RUT fallback to the customer card does not apply on this
-      // surface: a v1 caller sends deduction_personnummer. Explicit null, not
-      // an omitted key, so the choice is visible and type-checked.
-      customer: { ...customer, personal_number: null },
+      // A ROT/RUT invoice without deduction_personnummer takes the one on an
+      // individual's customer card, as the dashboard and MCP do.
+      customer,
       documentType,
       // Er referens and Märkning: the request's, else the customer card's
       // Fakturareferens (crm#1200) and Märkning (crm#1477).
@@ -774,6 +775,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       })
     }
     const { invoiceFields, items: itemRows } = build
+    // The claim took the card's personnummer: logged as the app logs a
+    // reveal of one, the dry run included (ctx.log carries the API key).
+    if (build.personnummerFromCustomerCard) {
+      logCustomerPersonalNumberReveal(ctx.log, {
+        purpose: 'v1_api_rot_rut_fallback',
+        customerId: customer.id,
+        userId: ctx.userId,
+        companyId: ctx.companyId!,
+      })
+    }
 
     const payeeChoice = await resolveInvoicePayeeChoice(
       ctx.supabase,

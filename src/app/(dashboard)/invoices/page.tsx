@@ -40,6 +40,7 @@ import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { formatDate, formatRowAmount } from '@/lib/utils'
 import { cn } from '@/lib/utils'
@@ -983,6 +984,9 @@ export default function InvoicesPage() {
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch a company switch in another tab stopped part-way: the tab
+      // guard checks which company is active and raises its dialog.
+      noteActiveCompanyChanged(json.data?.stopped)
 
       const summary = json.data?.summary as { booked: number; failed: number } | undefined
       const results = (json.data?.results ?? []) as Array<{ id: string; status: string; error?: string }>
@@ -1041,6 +1045,13 @@ export default function InvoicesPage() {
       setIsBulkBooking(false)
     }
   }
+
+  // No quote at all, in any year: the first-time EmptyState below stands
+  // alone, with no toolbar, as there is nothing to filter (design.md
+  // convention 17). A view or a search without hits keeps the toolbar, so
+  // the filter can be cleared. The same test as that EmptyState's.
+  const noQuotesYet =
+    isQuotesList && !isLoading && !loadFailed && !searchTerm && invoices.length === 0 && !registerFacts?.anyRow
 
   // The toolbar's views: segments first, the rest behind the Status picker.
   const segmentTabs: readonly ListTab[] = isQuotesList
@@ -1180,7 +1191,7 @@ export default function InvoicesPage() {
           Alla last), the remaining status views in the Status picker, then
           the filters; sök and Mer at the right end. The year is the
           sidebar's. A view has one door: segment or picker, never both. */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn('flex flex-wrap items-center gap-2', noQuotesYet && 'hidden')}>
         {/* The segments scroll sideways on a phone instead of pushing the page wide. */}
         <div className="max-w-full overflow-x-auto rounded-lg">
           <SegmentedControl<ListTab>
@@ -1298,7 +1309,8 @@ export default function InvoicesPage() {
       {/* Coverage boundary (convention 6: one page-domain attn line). Shown
           only when posted AR verifikat predate covers_from, the date from
           which the register is complete: the list is then silently
-          incomplete for that period. */}
+          incomplete for that period. Quotes are never booked, so the
+          Offerter list does not carry it. */}
       {/* A failed refetch takes the place of the softer coverage line:
           one attention line per page. */}
       {loadFailed && invoices.length > 0 ? (
@@ -1306,6 +1318,7 @@ export default function InvoicesPage() {
           {tCommon('refresh_failed')}
         </AttnLine>
       ) : (
+        !isQuotesList &&
         registerCoverage.has_pre_register_invoices &&
         registerCoverage.covers_from && (
           <p className="attn text-xs">
@@ -1327,7 +1340,9 @@ export default function InvoicesPage() {
         </AttnLine>
       )}
 
-      {reminders.offerShown && canWrite && (
+      {/* The reminder offer is this page's attention line; a failed load's
+          line takes its place (convention 6: one per page). */}
+      {reminders.offerShown && canWrite && !loadFailed && olderRows !== 'failed' && (
         <RemindersOfferRow count={reminders.offerCount} onOpen={reminders.openSheet} onDismiss={reminders.dismiss} />
       )}
 

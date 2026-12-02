@@ -9,13 +9,27 @@
 const UPPER_SUFFIXES = new Set(['ab', 'hb', 'kb', 'ek', 'ef', 'uf'])
 
 /**
+ * Short Swedish and English joining words that stay lower case inside a
+ * name: "skärm och tillbehör" reads "Skärm och Tillbehör", never
+ * "Skärm Och Tillbehör". The first word of a name is still capitalized.
+ */
+export const NAME_SMALL_WORDS = new Set(['och', 'i', 'på', 'för', 'till', 'med', 'av', 'om', 'vid', 'and', 'of', 'the', 'for', '&'])
+
+/**
  * Capitalize a normalized counterparty name for display.
  * "telia sverige ab" → "Telia Sverige AB"
+ * "bröderna berg och söner ab" → "Bröderna Berg och Söner AB"
  */
 export function formatCounterpartyName(name: string): string {
   return name
     .split(' ')
-    .map(w => UPPER_SUFFIXES.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))
+    .map((w, i) =>
+      UPPER_SUFFIXES.has(w)
+        ? w.toUpperCase()
+        : i > 0 && NAME_SMALL_WORDS.has(w)
+          ? w
+          : w.charAt(0).toUpperCase() + w.slice(1),
+    )
     .join(' ')
 }
 

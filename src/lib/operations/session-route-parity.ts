@@ -352,9 +352,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bolaget/capital/dividends': covered([`POST ${V}/dividends`, 'gnubok_create_dividend']),
   'POST /api/bolaget/capital/dividends/:id/book': covered([`POST ${V}/dividends/:id/book`, 'gnubok_book_dividend']),
   'POST /api/bolaget/capital/dividends/:id/pay': covered([`POST ${V}/dividends/:id/pay`, 'gnubok_pay_dividend']),
-  'POST /api/bolaget/capital/dividends/:id/cancel': uiOnly(
-    'withdraws a dividend the person recorded by mistake before anything is booked; an agent stages a new decision instead',
-  ),
+  'POST /api/bolaget/capital/dividends/:id/cancel': covered([`POST ${V}/dividends/:id/cancel`, 'gnubok_cancel_dividend']),
   'POST /api/bolaget/capital/dividends/ledger': uiOnly(
     'the one-time "who received" step for a dividend booked before the aktiebok existed: the recipients are people whose personnummer is collected in the app only',
   ),

@@ -52,8 +52,10 @@ För K10 vår 2026 (inkomstår 2025, IBB 2024 = 76 200):
 
 ### Takbelopp för beskattning som inkomst av kapital
 
-- **Utdelning (57:20):** överskott över **90 IBB** under beskattningsåret beskattas som tjänsteinkomst.
-- **Kapitalvinst (57:22):** överskott över **100 IBB** under en femårsperiod beskattas som tjänst.
+Taken är tak för tjänstebeskattningen: det som ligger över taket tas inte upp i tjänst utan i inkomstslaget kapital. Paragraferna är oförändrade sedan Lag 2011:1271 och gäller även från inkomstår 2026 (SFS 2025:1361 ändrade dem inte).
+
+- **Utdelning (IL 57 kap 20 a §):** utdelning tas inte upp i tjänst till den del delägaren och närstående i samma närståendekrets under beskattningsåret från ett och samma företag sammanlagt skulle ha tagit upp mer än **90 IBB** (IBB för beskattningsåret) i tjänst.
+- **Kapitalvinst (IL 57 kap 22 §):** kapitalvinst tas inte upp i tjänst till den del delägaren och närstående under avyttringsåret och de **fem föregående beskattningsåren** från företaget sammanlagt skulle ha tagit upp mer än **100 IBB** (IBB för avyttringsåret) i tjänst.
 
 För inkomstår 2025: utdelningstak = 90 × 80 600 = **7 254 000 SEK**.
 
@@ -138,7 +140,7 @@ Brytpunkt: huvudregeln vinner när 50 % × lönesumman > 209 550 → **lönesumm
 - IL 57 kap 11a§: förenklingsregeln (utgår 2026).
 - IL 57 kap 12§: huvudregeln.
 - IL 57 kap 16-19a§§: lönebaserat utrymme + löneuttagskrav + kapitalandelskrav.
-- IL 57 kap 20§: takbelopp utdelning (90 IBB).
-- IL 57 kap 22§: takbelopp kapitalvinst (100 IBB / 5 år).
+- IL 57 kap 20 a §: tak för utdelning i tjänst (90 IBB under beskattningsåret).
+- IL 57 kap 22 §: tak för kapitalvinst i tjänst (100 IBB under avyttringsåret och de fem föregående beskattningsåren).
 - SFS 2025:1361: 2026-reformen.
 - SKV ställningstagande dnr 131 764318-09/111 (2009-11-16): lönedefinition.

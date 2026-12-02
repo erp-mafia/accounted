@@ -179,6 +179,13 @@ export function decisionText(
         .filter(Boolean)
         .join(' ')
     }
+    case 'val_ordforande_vd': {
+      const parsed = parseDecisionPayload('val_ordforande_vd', decision.payload)
+      if (!parsed.ok) return ''
+      return parsed.payload.role === 'vd'
+        ? `${who} utsåg ${parsed.payload.name} till verkställande direktör.`
+        : `${who} valde ${parsed.payload.name} till styrelsens ordförande.`
+    }
     case 'arvoden': {
       const parsed = parseDecisionPayload('arvoden', decision.payload)
       if (!parsed.ok) return ''

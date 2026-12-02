@@ -6,6 +6,7 @@ import { orgNumberKey } from '@/lib/invariants/org-number'
 import { createRegisterMatcher } from '@/lib/import/shared/register-match'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { registerRowFailures } from '@/lib/import/shared/register-row-failures'
 import { recordRegisterImportRun, snapshotRowsForUndo } from '@/lib/import/register-runs'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { Supplier } from '@/types'
@@ -61,7 +62,10 @@ export const POST = withRouteContext(
       const created: Supplier[] = []
       const updated: Supplier[] = []
       let skipped = 0
-      const errors: { row_index: number; name: string; reason: string }[] = []
+      // The rows that did not go in, and the row the batch stops at once the
+      // session no longer writes in this company (registerRowFailures).
+      const rowFailures = registerRowFailures(supabase, user.id, companyId)
+      const errors = rowFailures.errors
 
       for (const row of rows) {
         const match = matcher.resolve(row, row.confirmed_duplicate_of)
@@ -122,7 +126,7 @@ export const POST = withRouteContext(
             .single()
 
           if (error) {
-            errors.push({ row_index: row.row_index, name: row.name, reason: getUserErrorMessage(error) })
+            if (await rowFailures.stopsAt(row, error)) break
             continue
           }
           if (data) {
@@ -166,7 +170,7 @@ export const POST = withRouteContext(
             skipped++
             continue
           }
-          errors.push({ row_index: row.row_index, name: row.name, reason: getUserErrorMessage(error) })
+          if (await rowFailures.stopsAt(row, error)) break
           continue
         }
         if (data) {
@@ -183,6 +187,18 @@ export const POST = withRouteContext(
       }
 
       await recordRegisterImportRun(supabase, { companyId, userId: user.id, kind: 'suppliers', created, updated, before: beforeImport }, opLog)
+
+      // What went in before the stop is recorded above; the page gets the
+      // answer the route gives a write from a tab that shows another
+      // company, as on the customer import.
+      if (rowFailures.stoppedAtRow !== null) {
+        opLog.warn('supplier import stopped: the session may no longer write in this company', {
+          stoppedAtRow: rowFailures.stoppedAtRow,
+          created: created.length,
+          updated: updated.length,
+        })
+        return errorResponseFromCode('ACTIVE_COMPANY_CHANGED', opLog, { requestId })
+      }
 
       const response: SupplierImportExecuteResult = {
         success: errors.length === 0,

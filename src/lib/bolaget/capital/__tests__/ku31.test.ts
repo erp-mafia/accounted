@@ -56,7 +56,13 @@ const PERSON = (party_id: string, name: string, masked: string | null) => ({
   address: null,
   email: null,
 })
+const JOHN = 'party-john'
+const KARI = 'party-kari'
 const ALL_PARTIES = new Map<string, unknown>([
+  // Resident in Norway: a foreign id and no personnummer (kupongskatt, not KU31).
+  [JOHN, { ...PERSON(JOHN, 'John Hansen', null), foreign_id_masked: 'XXXXXXX4567', address: { line1: 'Storgata 1', line2: null, postal_code: '0155', city: 'Oslo', country: 'NO' } }],
+  // A Swedish personnummer and an address in Denmark: resident abroad too.
+  [KARI, { ...PERSON(KARI, 'Kari Holm', 'XXXXXXXX-5675'), address: { line1: 'Gade 2', line2: null, postal_code: '1000', city: 'København', country: 'DK' } }],
   [ANNA, PERSON(ANNA, 'Anna Ek', 'XXXXXXXX-1231')],
   [BO, PERSON(BO, 'Bo Ek', 'XXXXXXXX-2342')],
   [CIA, PERSON(CIA, 'Cia Berg', 'XXXXXXXX-3453')],
@@ -148,11 +154,45 @@ describe('loadKu31Status', () => {
     ])
   })
 
-  it('blocks until the fåmansföretag question and the contact are answered, and counts dividends only decided', async () => {
-    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' })], null)
+  it('blocks until the fåmansföretag question and the contact are answered', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1')], null)
     const status = await loadKu31Status(ctx, 2026)
     expect(status.blockers.map((b) => b.code)).toEqual(['KU31_FAMANS_UNANSWERED', 'KU31_CONTACT_MISSING'])
+  })
+
+  it('blocks the file while a dividend with a betalningsdag in the year is decided but not booked', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' }), dividendRow('d4', { status: 'decided', payment_date: '2027-05-15' })])
+    const status = await loadKu31Status(ctx, 2026)
     expect(status.unbooked_dividends).toBe(1)
+    expect(status.blockers).toEqual([expect.objectContaining({ code: 'KU31_UNBOOKED_DIVIDEND', message_sv: expect.stringContaining('Bokför eller avbryt den') })])
+    expect(status.ready).toBe(false)
+    expect(await generateKu31File(ctx, 2026)).toMatchObject({ ok: false, code: 'KU31_NOT_READY' })
+  })
+
+  it('a holder resident abroad is left out as kupongskatt and does not block the file for the Swedish ones', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 60_000 }, { dividend_id: 'd1', party_id: JOHN, amount: 30_000 }, { dividend_id: 'd1', party_id: KARI, amount: 10_000 }])
+    const status = await loadKu31Status(ctx, 2026)
+    expect(status.recipients.find((r) => r.party_id === JOHN)).toMatchObject({ reported: false, reason: 'foreign_resident', identity: 'XXXXXXX4567' })
+    expect(status.recipients.find((r) => r.party_id === KARI)).toMatchObject({ reported: false, reason: 'foreign_resident' })
+    expect(status.recipients.find((r) => r.party_id === ANNA)).toMatchObject({ reported: true, reason: null })
+    expect(status.blockers).toEqual([])
+    expect(status.ready).toBe(true)
+    vi.mocked(loadFullPersonnummer).mockResolvedValue(new Map([[ANNA, pnr('800101123')]]))
+    const file = await generateKu31File(ctx, 2026)
+    expect(file.ok && !file.dryRun && file.data.recipients).toBe(1)
+  })
+
+  it('leaves out a cancelled dividend (its verifikat reversed by storno)', async () => {
+    const rows = [{ dividend_id: 'd1', party_id: ANNA, amount: 60_000 }, { dividend_id: 'd9', party_id: BO, amount: 40_000 }]
+    setup(rows, [dividendRow('d1'), dividendRow('d9', { status: 'cancelled' })])
+    // Only the dividends asked for, as the .in() filter answers.
+    mock.setTable('dividend_distributions', (chain) => {
+      const ids = (chain.find((c) => c.method === 'in')?.args[1] ?? []) as string[]
+      return { data: rows.filter((r) => ids.includes(r.dividend_id)).map((r) => ({ ...r, share_count: 1, by_class: [] })) }
+    })
+    const status = await loadKu31Status(ctx, 2026)
+    expect(status.recipients.map((r) => r.party_id)).toEqual([ANNA])
+    expect(status.dividends.find((d) => d.dividend_id === 'd9')).toMatchObject({ status: 'cancelled' })
   })
 
   it('says the file is for inkomstår 2026 only (schema 12.0)', async () => {

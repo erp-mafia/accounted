@@ -1,4 +1,4 @@
-import { createLogger } from '@/lib/logger'
+import { createLogger, type Logger } from '@/lib/logger'
 import { decryptPersonnummer, encryptPersonnummer } from '@/lib/salary/personnummer'
 import {
   UNDECRYPTABLE_PERSONAL_NUMBER_MASK,
@@ -59,6 +59,38 @@ export function revealStoredCustomerPersonalNumber(value: string | null | undefi
   // or on a self-hosted DB) is already the answer.
   if (/^(\d{6}|\d{8})[-+]?\d{4}$/.test(value)) return value
   return decryptPersonnummer(value)
+}
+
+/**
+ * Why a customer's personnummer was decrypted. The drill-in on the customer
+ * card, a collections readiness check or handover, and the v1 API's ROT/RUT
+ * fallback to the customer card when the caller sent no
+ * deduction_personnummer.
+ */
+export type CustomerPersonalNumberRevealPurpose =
+  | 'customer_card'
+  | 'collections_check'
+  | 'collections_handover'
+  | 'v1_api_rot_rut_fallback'
+
+/**
+ * The record of a reveal: who decrypted which customer's personnummer, in
+ * which company and why, never the value. One shape for every logged reveal
+ * (the customer card's drill-in, collections, the v1 API's ROT/RUT
+ * fallback). A structured application log rather than an audit row:
+ * audit_log is written by DB triggers only.
+ */
+export function logCustomerPersonalNumberReveal(
+  revealLog: Logger,
+  reveal: {
+    purpose: CustomerPersonalNumberRevealPurpose
+    customerId: string
+    userId: string | null
+    /** When the logger does not already carry it (the v1 API's does not). */
+    companyId?: string
+  },
+): void {
+  revealLog.info('customer personal number revealed', reveal)
 }
 
 export function maskCustomerRow<T extends { personal_number?: string | null }>(row: T): T {

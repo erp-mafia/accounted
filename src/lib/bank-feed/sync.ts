@@ -323,12 +323,17 @@ export async function syncOpenPaymentsAccount(supabase: SupabaseClient, input: B
   // The balance only when the stored one has gone stale: every skipped call
   // preserves the consent's scarce unattended budget. A consent that is over
   // fails the sync; any other balance failure keeps the previous figure.
+  // A bank that reports only an available balance, no booked one, has the
+  // available balance taken, as Enable Banking takes the first balance
+  // reported (getAccountBalance): otherwise the balance never moves and
+  // every sync spends a read on asking again.
   const balanceAgeMs = account.balance_updated_at ? now - new Date(account.balance_updated_at).getTime() : Number.POSITIVE_INFINITY
   if (!(balanceAgeMs >= 0 && balanceAgeMs < BALANCE_MAX_AGE_MS)) {
     try {
       const balances = await connect.balances(companyId, { party: input.party, consentId: bankRoute.sessionId, accountUid: account.uid })
-      if (balances.booked !== null) {
-        account.balance = balances.booked
+      const balance = balances.booked ?? balances.available
+      if (balance !== null) {
+        account.balance = balance
         account.available_balance = balances.available ?? undefined
         account.balance_updated_at = new Date(now).toISOString()
       }

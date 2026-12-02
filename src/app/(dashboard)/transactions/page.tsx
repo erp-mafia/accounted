@@ -31,7 +31,7 @@ import {
   isSkattekontoLedgerAccount,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
-import { isOpenSkattekontoRow } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
@@ -1174,7 +1174,9 @@ export default function TransactionsPage() {
       }
       const json = await res.json()
       if (skvFetchSeqRef.current !== seq) return
-      const booked = (json.data?.booked ?? []) as SkattekontoTransactionWithSuggestion[]
+      // A skattekonto kept outside the books has no row here at all: its rows
+      // are the owner's, not the company's transactions (skattekontoRowsInBooks).
+      const booked = skattekontoRowsInBooks<SkattekontoTransactionWithSuggestion>(json.data)
       if (isSkattekontoLedgerAccount(json.data?.skattekonto_account)) setSkvAccount(json.data.skattekonto_account)
       setSkvOpeningDate(typeof json.data?.opening_balance_date === 'string' ? json.data.opening_balance_date : null)
       // Keep all booked SKV rows in state: inbox view filters to the open

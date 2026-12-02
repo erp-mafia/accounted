@@ -354,6 +354,7 @@ export function makeSupplier(overrides: Partial<Supplier> = {}): Supplier {
     bank_account: null,
     iban: null,
     bic: null,
+    bank_name: null,
     clearing_number: null,
     account_number: null,
     default_expense_account: '6200',
@@ -438,6 +439,7 @@ export function makeCompanySettings(
     // (ML 17 kap. 24 §). Tests exercising the missing-number state override
     // vat_number to null explicitly.
     vat_registered: true,
+    vat_small_business_exemption: false,
     vat_number: 'SE556012579001',
     moms_period: 'quarterly',
     periodisk_sammanstallning_period: 'quarterly',

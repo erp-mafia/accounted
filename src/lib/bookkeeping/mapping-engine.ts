@@ -33,6 +33,7 @@ import { createLogger } from '@/lib/logger'
 import { ownerSettlementAccount } from '@/lib/company/entity-type'
 import { vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
 import { resolveSkattekontoAccount, templateTouchesSkattekonto } from '@/lib/skatteverket/skattekonto-account'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 
 const log = createLogger('mapping-engine')
@@ -334,6 +335,10 @@ async function evaluateTemplateRules(
   const t = best.template
   let skattekontoAccount: Awaited<ReturnType<typeof resolveSkattekontoAccount>> | undefined
   if (templateTouchesSkattekonto([t.debit_account, t.credit_account, t.debit_account_ab, t.credit_account_ab])) {
+    // A company that keeps its skattekonto outside the books books a payment
+    // to Skatteverket against moms or the owner's own tax, and only the
+    // person booking knows which: no suggestion, as for an unreadable account.
+    if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return null
     try {
       skattekontoAccount = await resolveSkattekontoAccount(supabase, companyId)
     } catch {

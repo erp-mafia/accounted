@@ -32,10 +32,11 @@ export async function uploadSIEFile(file:File):Promise<string> {
   return body.data.path
 }
 
+/** A failed read throws with its HTTP status, so a poll can tell the answers that end it (failureEndsPolling). */
 export async function fetchSIEJob(importId:string, signal?:AbortSignal):Promise<SIEJob> {
   const response = await fetch(`/api/import/sie/${encodeURIComponent(importId)}?progress=true`,{signal,cache:'no-store'})
   const body = await response.json()
-  if (!response.ok) throw new Error(getErrorMessage(body))
+  if (!response.ok) throw Object.assign(new Error(getErrorMessage(body)),{status:response.status})
   return body.data
 }
 

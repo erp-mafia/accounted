@@ -542,16 +542,17 @@ POST /companies/{companyId}/share-register/events : Add a dated entry to the akt
 POST /companies/{companyId}/signatory-rules : Set the firmateckning from a date; the rule in force ends the day before [scope:companies:write risk:low idempotent dry-run]
 ```
 
-### Capital events (Bolaget) (8)
+### Capital events (Bolaget) (9)
 
 Full detail: [references/capital-events.md](references/capital-events.md)
 
 ```text
 POST /companies/{companyId}/capital-changes : Record a nyemission, fondemission or minskning av aktiekapitalet, with its allotment and its filing deadlines [scope:companies:write risk:medium idempotent dry-run]
-POST /companies/{companyId}/capital-changes/{id}/book : Book a capital change: a nyemission's payment (D bank / K 2082, 2097), or the registration of any change [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/capital-changes/{id}/book : Book a capital change: a nyemission's payment (D bank / K 2082, 2087, 2097), or the registration of any change [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/capital-events : Read the capital events: dividends with the split per holder, aktieägartillskott, and nyemission, fondemission and minskning [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/dividends : Record a dividend decided by the bolagsstämma and split it over the holders of the aktiebok [scope:companies:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/dividends/{id}/book : Book a decided dividend: D 2098 (or 2091) / K 2898 on the decision day, and freeze the split per holder [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/dividends/{id}/cancel : Cancel a dividend: withdraw a decided one, or undo a booked one by storno of its decision verifikat. A paid one is refused while its payout stands [scope:bookkeeping:write risk:high idempotent dry-run]
 POST /companies/{companyId}/dividends/{id}/pay : Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/ku31/{year} : Read the KU31 status of an inkomstår: who received a dividend, what is reported, what still blocks the file [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/shareholder-contributions : Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one [scope:bookkeeping:write risk:high idempotent dry-run]

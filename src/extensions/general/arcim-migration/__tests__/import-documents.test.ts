@@ -39,6 +39,7 @@ import {
   ProviderConnectionRefusedError,
 } from '../lib/import-documents'
 import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
+import { dbError } from '@/lib/errors/db-error'
 
 // The Bokio client is constructed but never called directly (the attachments
 // module is mocked), so a bare stub avoids touching real config/rate-limiter.
@@ -137,6 +138,18 @@ function rangeMockSupabase(byTable: Record<string, unknown[]>): SupabaseClient {
 
 function bytesOf(text: string): ArrayBuffer {
   return new TextEncoder().encode(text).buffer as ArrayBuffer
+}
+
+/**
+ * What uploadDocument throws once the session's active company is another
+ * than the run's: document_attachments_insert refuses the row, and the
+ * SQLSTATE is kept (dbError), as the production log recorded it.
+ */
+function refusedByInsertPolicy(): Error {
+  return dbError(
+    { code: '42501', message: 'new row violates row-level security policy for table "document_attachments"' },
+    'Failed to create document record',
+  )
 }
 
 beforeEach(() => {
@@ -1808,6 +1821,77 @@ describe('importProviderDocuments', () => {
       expect(shouldContinue).toHaveBeenCalledTimes(2)
       expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(1)
     })
+
+    describe('the active company switched in another tab mid-run', () => {
+      // Distinct bytes per file, so no file is skipped as already archived.
+      const wireThreeFiles = () => {
+        const supabase = wireFortnox({ connections: THREE_CONNECTIONS })
+        mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => ({
+          bytes: bytesOf('PDF-' + id),
+          contentType: 'application/pdf',
+        }))
+        return supabase
+      }
+
+      it('stops at the first refused file, leaves it next in line and counts no file failed', async () => {
+        const supabase = wireThreeFiles()
+        // file-a goes in; the switch lands before file-b.
+        mockUpload.mockResolvedValueOnce({ id: 'doc-a' } as never).mockRejectedValue(refusedByInsertPolicy())
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({
+          total: 3,
+          scanned: 1,
+          linked: 1,
+          failed: 0,
+          partial: true,
+          nextCursor: 'file-a',
+          companyContextRefused: true,
+        })
+        // file-c is never fetched: it would be refused the same way.
+        expect(mockUpload).toHaveBeenCalledTimes(2)
+        expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(2)
+      })
+
+      it('hands back the cursor it started from when the first file of the slice is refused', async () => {
+        const supabase = wireThreeFiles()
+        mockUpload.mockRejectedValue(refusedByInsertPolicy())
+
+        const result = await importProviderDocuments({
+          supabase,
+          companyId: COMPANY,
+          userId: USER,
+          consentId: 'c1',
+          cursor: 'file-a',
+        })
+
+        expect(result).toMatchObject({
+          scanned: 0,
+          linked: 0,
+          failed: 0,
+          partial: true,
+          nextCursor: 'file-a',
+          companyContextRefused: true,
+        })
+        expect(mockUpload).toHaveBeenCalledTimes(1)
+      })
+
+      it('still counts a file the database refuses for its own reason and carries on', async () => {
+        const supabase = wireThreeFiles()
+        mockUpload
+          .mockResolvedValueOnce({ id: 'doc-a' } as never)
+          .mockRejectedValueOnce(
+            dbError({ code: 'P0001', message: 'Cannot attach documents to entries in a locked/closed fiscal period' }),
+          )
+          .mockResolvedValueOnce({ id: 'doc-c' } as never)
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ scanned: 3, linked: 2, failed: 1, partial: false, nextCursor: null })
+        expect(result.companyContextRefused).toBeUndefined()
+      })
+    })
   })
 })
 
@@ -2314,6 +2398,25 @@ describe('Fortnox customer invoice copies (#165)', () => {
     expect(result).toMatchObject({ partial: true, failed: 0, scanned: 1 })
     expect(result.nextCursor).toMatch(/1001$/)
     expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, failed: 0 })
+    expect(mockRecordImportedDelivery).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops before a copy the database refuses once the active company was switched, without counting it failed', async () => {
+    mockInvoicePreview
+      .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-1'), contentType: 'application/pdf' })
+      .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-2'), contentType: 'application/pdf' })
+    mockUpload.mockResolvedValueOnce({ id: 'doc-1' } as never).mockRejectedValueOnce(refusedByInsertPolicy())
+    const { supabase } = withCustomerInvoices(
+      wireCustomerInvoices(),
+      [PAID, { id: 'inv-2', status: 'paid', journal_entry_id: 'je-b7' }],
+      { documentNumbers: { 'inv-1': '1001', 'inv-2': '1002' } },
+    )
+
+    const result = await run(supabase)
+
+    expect(result).toMatchObject({ partial: true, failed: 0, scanned: 1, linked: 1, companyContextRefused: true })
+    expect(result.nextCursor).toMatch(/1001$/)
+    expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 1, failed: 0, refused: 0 })
     expect(mockRecordImportedDelivery).toHaveBeenCalledTimes(1)
   })
 

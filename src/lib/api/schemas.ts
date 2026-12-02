@@ -1041,6 +1041,10 @@ const PreviewInvoiceItemSchema = z.object({
   housing_designation: z.string().max(128).nullish(),
   apartment_number: z.string().max(32).nullish(),
   brf_org_number: z.string().max(32).nullish(),
+  // The line's own account as the editor holds it, read only to tell a
+  // supply from interest income for the momsbefriad notice
+  // (smallBusinessExemptionApplies), as the write path does.
+  revenue_account: z.string().max(16).nullish(),
 })
 
 /**
@@ -1927,6 +1931,9 @@ export const CreateSupplierSchema = z.object({
     sv: 'BIC/SWIFT stämmer inte: den har 8 eller 11 tecken, till exempel ESSESESS.',
     en: 'Invalid BIC/SWIFT format',
   }),
+  // The bank holding the account, by name: a payment abroad names the
+  // payee's bank beside its BIC.
+  bank_name: emptyStringAsUndefined(z.string().trim().min(1).max(140).nullable()),
   clearing_number: z.string().optional(),
   account_number: z.string().optional(),
   default_expense_account: emptyStringAsUndefined(accountNumber),
@@ -1966,6 +1973,7 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().extend({
   email: emptyStringAsNull(z.string().email('Invalid email address')),
   default_expense_account: emptyStringAsNull(accountNumber),
   self_billing_agreement_ref: emptyStringAsNull(z.string().trim().min(1).max(128)),
+  bank_name: emptyStringAsNull(z.string().trim().min(1).max(140)),
 })
 
 // ============================================================
@@ -4084,9 +4092,15 @@ function swedbankIso1Agreement(notSv: string, notEn: string) {
  * allows (2012 only for an enskild firma) is the service's rule, not the
  * schema's, so the refusal names the allowed accounts.
  */
-export const SetSkattekontoAccountSchema = z.object({
-  account: z.enum(['1630', '2012']),
-})
+/**
+ * PUT /api/settings/skattekonto-account: one change per call, either the
+ * account the skattekonto runs on or whether the books run it at all
+ * (in_books false: an enskild firma whose skattekonto is the owner's own).
+ */
+export const SetSkattekontoAccountSchema = z.union([
+  z.object({ account: z.enum(['1630', '2012']) }).strict(),
+  z.object({ in_books: z.boolean() }).strict(),
+])
 
 /** POST /api/settings/skattekonto-account/transfer-draft: the draft's date, today when omitted. */
 export const SkattekontoTransferDraftSchema = z.object({
@@ -4107,6 +4121,10 @@ export const UpdateSettingsSchema = z.object({
   country: z.string().optional(),
   f_skatt: z.boolean().optional(),
   vat_registered: z.boolean().optional(),
+  vat_small_business_exemption: z
+    .boolean()
+    .optional()
+    .describe('true: the company is not VAT-registered and applies the small-business exemption (momsbefriad, ML 18 kap.). Its invoices to a buyer in Sweden then refer to the exemption in 18 kap. 4 § instead of saying only that the seller is not VAT-registered. Only for a company that is not VAT-registered: while vat_registered is true it is stored false, and vat_registered=true turns it off.'),
   vat_number: z.string()
     .transform(normalizeVatNumber)
     .pipe(z.string().regex(/^SE\d{12}$/, 'Momsregistreringsnummer måste vara SE följt av 12 siffror'))
@@ -5974,6 +5992,8 @@ export const CreateSalaryRunWithDefaultsSchema = z.object({
   notes: z.string().max(2000).optional(),
   deviation_period_start: isoDate.optional(),
   deviation_period_end: isoDate.optional(),
+  // An extra run beside the period's run (SALARY_EXTRA_RUNS_COMPANY_IDS).
+  extra_run: z.boolean().optional(),
 })
 
 // A new version of a run's pain.001 (crm#1219). The confirmation is the

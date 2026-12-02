@@ -696,6 +696,10 @@ export function PaymentOrdersPage() {
                                 ) : null
                               })()}
                               {formatRowAmount(Number(order.amount), order.currency)}
+                              {/* A payment abroad: the kronor its quote debits, the fee included. */}
+                              {order.fx_total_amount != null && (
+                                <span className="text-xs text-muted-foreground">({formatRowAmount(Number(order.fx_total_amount), 'SEK')})</span>
+                              )}
                             </span>
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right sm:table-cell')}>

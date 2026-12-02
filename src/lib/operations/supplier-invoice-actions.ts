@@ -243,6 +243,7 @@ export const supplierInvoicesUpdate = defineOperation({
       'An issued self-billing invoice keeps its number and date: 409 SI_SELF_BILL_IMMUTABLE.',
       'At least one field beside supplier_invoice_id is required: otherwise 400 VALIDATION_ERROR.',
       'A payment, attest or booking that lands between staging and approval answers 409 SI_EDIT_CONFLICT (or SI_EDIT_VERIFIKAT_LOCKED): read the invoice again and stage anew.',
+      'A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, the dry run\'s preview.warnings and the answer\'s warnings carry SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.',
     ],
     example: {
       request: { due_date: '2026-10-15' },
@@ -307,13 +308,26 @@ export const supplierInvoicesUpdate = defineOperation({
         const number = preview?.supplier_invoice_number ?? (preview?.arrival_number != null ? `ankomst ${String(preview.arrival_number)}` : '')
         return `Ändra leverantörsfaktura ${String(number)}`.trim()
       },
+      // The approver reads what the agent reads: an open bank payment that
+      // keeps its own day, or a check of it that could not run
+      // (preview.warnings), goes on the approval card.
+      extras: (_input, preview) => {
+        const notes = (Array.isArray(preview.warnings) ? preview.warnings : [])
+          .map((warning: unknown) => (warning as { message_sv?: unknown } | null)?.message_sv)
+          .filter((note): note is string => typeof note === 'string')
+        return notes.length > 0 ? { complianceNote: notes.join(' ') } : {}
+      },
     },
   },
   run: async (ctx, { supplier_invoice_id, ...patch }, { dryRun }) => {
     const outcome = await updateSupplierInvoiceHeader(ctx, supplier_invoice_id, patch, { dryRun, columns: HEADER_COLUMNS })
     if (!outcome.ok) return outcome
     if (outcome.dryRun) return { ok: true, dryRun: true, preview: toHeaderState(outcome.preview) }
-    return { ok: true, data: toHeaderState(outcome.data) as z.infer<typeof SupplierInvoiceHeaderState> }
+    return {
+      ok: true,
+      data: toHeaderState(outcome.data) as z.infer<typeof SupplierInvoiceHeaderState>,
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
+    }
   },
 })
 

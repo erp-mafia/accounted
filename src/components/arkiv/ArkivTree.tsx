@@ -252,29 +252,27 @@ export function ArkivTree({
                 </summary>
                 <div className="overflow-x-auto pb-2 pl-10">
                   {shown.length > 0 ? (
-                    <table className="w-full min-w-[46rem] table-fixed border-collapse text-[13px]">
-                      <colgroup>
-                        <col className="w-[100px]" />
-                        <col />
-                        <col className="w-[200px]" />
-                        <col className="w-[130px]" />
-                        <col className="w-[160px]" />
-                      </colgroup>
+                    // The title takes the width the other columns leave (w-full
+                    // max-w-0) and truncates only where the next filled column
+                    // starts; a column no row fills shrinks to its padding.
+                    <table className="w-full min-w-[46rem] border-collapse text-[13px]">
                       <tbody>
                         {shown.map((row) => (
                           <tr key={row.document_id} className="cursor-pointer hover:bg-secondary/35" onClick={() => router.push(row.href)}>
-                            <td className={`${TD_CLASS} pl-1 tabular-nums text-muted-foreground`}>{row.document_date ?? formatDate(row.created_at)}</td>
-                            <td className={`${TD_CLASS} truncate`} title={fileMeta(row)}>
-                              <Link href={row.href} className={`${QUIET_LINK_CLASS} text-[13px] text-foreground`}>
-                                {row.title}
-                              </Link>
-                              <span className="ml-2 text-xs text-muted-foreground">{fileMeta(row)}</span>
+                            <td className={`${TD_CLASS} whitespace-nowrap pl-1 tabular-nums text-muted-foreground`}>{row.document_date ?? formatDate(row.created_at)}</td>
+                            <td className={`${TD_CLASS} w-full max-w-0`} title={fileMeta(row)}>
+                              <span className="block truncate">
+                                <Link href={row.href} className={`${QUIET_LINK_CLASS} text-[13px] text-foreground`}>
+                                  {row.title}
+                                </Link>
+                                <span className="ml-2 text-xs text-muted-foreground">{fileMeta(row)}</span>
+                              </span>
                             </td>
-                            <td className={`${TD_CLASS} truncate text-muted-foreground`} title={row.counterparty ?? undefined}>
-                              {row.counterparty ?? ''}
+                            <td className={`${TD_CLASS} text-muted-foreground`} title={row.counterparty ?? undefined}>
+                              {row.counterparty ? <span className="block max-w-[200px] truncate">{row.counterparty}</span> : null}
                             </td>
-                            <td className={`${TD_CLASS} text-right tabular-nums`}>{amountLabel(row)}</td>
-                            <td className={`${TD_CLASS} truncate text-muted-foreground`}>{linked(row)}</td>
+                            <td className={`${TD_CLASS} whitespace-nowrap text-right tabular-nums`}>{amountLabel(row)}</td>
+                            <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`}>{linked(row)}</td>
                           </tr>
                         ))}
                       </tbody>

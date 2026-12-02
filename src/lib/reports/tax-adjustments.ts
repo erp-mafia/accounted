@@ -43,7 +43,11 @@ export interface TaxAdjustmentSums {
   items: TaxAdjustmentItem[]
   nonDeductibleExpenses: number
   nonTaxableIncome: number
-  /** Prior years' unused deficit deducted this year (INK2S 4.14 a, SRU 7763). */
+  /**
+   * Prior years' unused deficit deducted this year: INK2S 4.14 a (SRU 7763)
+   * without the underskottsregister; with a register row, 4.14 a less the
+   * 4.14 b and 4.14 c the INK2 engine files beside it.
+   */
   deficitCarryforward: number
   /** The part of nonDeductibleExpenses filed on INK2S 4.3b (write-downs of financial assets). */
   financialWriteDowns?: number

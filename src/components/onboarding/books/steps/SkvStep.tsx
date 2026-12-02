@@ -59,6 +59,49 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
   // new signing, or leaving the step, drops it.
   const ombudCheck = useRef<AbortController | null>(null)
   useEffect(() => () => ombudCheck.current?.abort(), [])
+  // Once connected, a firm whose legal form may keep the skattekonto outside
+  // the books (an enskild firma: the skattekonto is the owner's own) answers
+  // one question. null until read, or for a form without the choice.
+  const [inBooks, setInBooks] = useState<boolean | null>(null)
+  const [savingInBooks, setSavingInBooks] = useState(false)
+  useEffect(() => {
+    if (phase !== 'done') return
+    let cancelled = false
+    fetch('/api/settings/skattekonto-account')
+      .then(async (res) => {
+        if (!res.ok) return
+        const json = (await res.json()) as { data?: { in_books?: boolean; may_stay_outside_books?: boolean } }
+        if (!cancelled && json.data?.may_stay_outside_books) setInBooks(json.data.in_books !== false)
+      })
+      .catch(() => {
+        // The question is optional: unread, it is not asked and the skattekonto stays in the books.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [phase])
+
+  async function chooseInBooks(next: boolean) {
+    if (next === inBooks) return
+    setSavingInBooks(true)
+    try {
+      const res = await fetch('/api/settings/skattekonto-account', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ in_books: next }),
+      })
+      if (res.ok) {
+        setInBooks(next)
+        void loadFindings()
+      } else {
+        setAttn(t('skv_in_books_failed'))
+      }
+    } catch {
+      setAttn(t('skv_in_books_failed'))
+    } finally {
+      setSavingInBooks(false)
+    }
+  }
 
   const at = useCallback((ms: number, fn: () => void) => {
     timers.current.push(window.setTimeout(fn, ms))
@@ -270,10 +313,25 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
       {phase === 'done' ? (
         <SkvSaldo
           saldo={saldo}
-          ledger={findings?.skv.ledgerSkattekonto ?? null}
+          // Outside the books there is no ledger figure to set against the saldo.
+          ledger={inBooks === false ? null : (findings?.skv.ledgerSkattekonto ?? null)}
           account={findings?.skv.skattekontoAccount ?? '1630'}
           next={findings?.skv.nextDeadlines[0] ?? null}
         />
+      ) : null}
+      {phase === 'done' && inBooks !== null ? (
+        <div className="skv-result">
+          <p className="skv-next">{t('skv_in_books_q')}</p>
+          {attn ? <p className="jny-attn">{attn}</p> : null}
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant={inBooks ? 'default' : 'outline'} disabled={savingInBooks} onClick={() => void chooseInBooks(true)}>
+              {t('skv_in_books_yes')}
+            </Button>
+            <Button variant={inBooks ? 'outline' : 'default'} disabled={savingInBooks} onClick={() => void chooseInBooks(false)}>
+              {t('skv_in_books_no')}
+            </Button>
+          </div>
+        </div>
       ) : null}
       <div className="jny-qactions">
         {phase === 'done' ? (

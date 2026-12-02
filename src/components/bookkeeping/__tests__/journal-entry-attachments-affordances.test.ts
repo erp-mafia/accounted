@@ -65,3 +65,22 @@ describe('JournalEntryAttachments: underlag preview toggle', () => {
     expect(toggle).toContain('{doc.file_name}')
   })
 })
+
+describe('JournalEntryAttachments: overlapping refreshes', () => {
+  it('publishes only the latest refresh, so an older read cannot show a struck link as live again', () => {
+    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async () => {', '}, [journalEntryId])')
+    // Each refresh takes the next number when it starts.
+    expect(fetchDocuments).toContain('const seq = ++refreshSeqRef.current')
+    expect(fetchDocuments).toContain('const latest = () => mountedRef.current && seq === refreshSeqRef.current')
+    // The rows, the strike records and the count reach the page only from the latest refresh.
+    const publish = fetchDocuments.indexOf('if (!latest()) return')
+    expect(publish).toBeGreaterThan(-1)
+    expect(fetchDocuments.indexOf('setStrikes(')).toBeGreaterThan(publish)
+    expect(fetchDocuments.indexOf('setDocuments(')).toBeGreaterThan(publish)
+    expect(fetchDocuments.indexOf('onCountChangeRef.current?.(')).toBeGreaterThan(publish)
+    expect(fetchDocuments).not.toContain('if (!mountedRef.current) return')
+    // An older refresh that failed does not mark the newer list as failed.
+    expect(fetchDocuments).not.toMatch(/[^)] setLoadFailed\(true\)/)
+    expect(fetchDocuments.match(/if \(latest\(\)\) setLoadFailed\(true\)/g)).toHaveLength(2)
+  })
+})

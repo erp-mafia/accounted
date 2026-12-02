@@ -225,14 +225,18 @@ export function isMomsAccount(account: string): boolean {
  *   - `tagged`: source_type 'vat_settlement';
  *   - `net_account_shape`: a declaration account AND a 2650/1650 line, not
  *     a sale or a purchase with a same-side 2650/1650 line;
- *   - `tax_account_shape`: a pure 26xx / skattekonto (/ 3740) verifikat.
+ *   - `tax_account_shape`: a pure 26xx / skattekonto (/ 3740) verifikat;
+ *   - `moms_clearing_shape`: a pure 26xx (/ 3740) verifikat that clears
+ *     output VAT in debit against input VAT in credit, a momsredovisning
+ *     that nets to zero (a storno the other way round).
  * The classification itself is get_vat_declaration_totals' (migration
- * 20260920182259); no TypeScript copy decides a posted verifikat. The one
+ * 20260920182259, shapes in vat_declaration_special_entries, newest in
+ * 20261130120000); no TypeScript copy decides a posted verifikat. The one
  * restatement, momsredovisningShapeOfLines in lib/vat/voucher-vat-impact.ts, answers
  * for a voucher not posted yet (the staged create_voucher preview, crm#1447):
  * a change to the shapes in SQL changes it too.
  */
-export type MomsredovisningDetection = 'tagged' | 'net_account_shape' | 'tax_account_shape'
+export type MomsredovisningDetection = 'tagged' | 'net_account_shape' | 'tax_account_shape' | 'moms_clearing_shape'
 
 /** A momsredovisning entry detected by shape rather than source_type. */
 export interface VatSettlementShapedEntry {
@@ -303,7 +307,7 @@ interface VatTotalsRpcPayload {
  * out the rutor the moment the settlement is booked, turning the report, its
  * exports, and a later Skatteverket submission into an empty declaration
  * (#984). Intent is not recorded on manual and imported verifikat, so beyond
- * the tag it is inferred from shape. Three detection paths, all in the SQL:
+ * the tag it is inferred from shape. Four detection paths, all in the SQL:
  *
  *   - tagged: source_type 'vat_settlement' (the app's own settlement flow),
  *     filtered in the query;
@@ -327,6 +331,14 @@ interface VatTotalsRpcPayload {
  *     skattekonto, not a sale or a purchase. Purity is what keeps business
  *     verifikat in: 1630 D / 3980 K (a bidrag) and 5410 D / 2641 D / 1630 K
  *     still count.
+ *   - moms clearing shape: no 2650/1650 or skattekonto line,
+ *     nothing but 26xx and 3740, and an output VAT line in debit against an
+ *     input VAT line in credit. A period whose output VAT equals its input
+ *     VAT is settled without a 2650 amount, and the SIE import drops the zero
+ *     2650 line the source system wrote. The direction keeps business
+ *     verifikat in: reverse-charge or import VAT booked on its own (2645 D /
+ *     2614 K) charges VAT and still counts. A storno is read the other way
+ *     round, so the annulled pair stays out together.
  *
  * Opening balances (crm#1333). For a company that keeps books, VAT belongs
  * to the period in which it is booked or should have been booked under god

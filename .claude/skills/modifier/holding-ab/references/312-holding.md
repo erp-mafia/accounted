@@ -22,7 +22,7 @@ Riksdagen antog 3 december 2025; **ikraft 2026-01-01** med undantag för karenst
 | Uppräkning av sparat utdelningsutrymme | SLR + 3 % | **Slopad** |
 | Räntebaserat utrymme | SLR + 9 % på omkostnadsbelopp | **Oförändrad**, men endast på del **över 100 000 kr** |
 
-### Belopp 2026 (IBB = 80 600 kr)
+### Belopp inkomstår 2026 (IBB 2025 = 80 600 kr, året före inkomståret)
 - Grundbelopp: 4 × 80 600 = **322 400 kr per företag**.
 - Schablonavdrag löneunderlag: 8 × 80 600 = **644 800 kr per delägare**.
 

@@ -6,6 +6,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
+import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { loadCancelledEntryIds } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { fetchLiveLedgerSettlements } from '@/lib/reconciliation/ledger-settlement-store'
 import {
@@ -1600,6 +1601,8 @@ export async function matchSkattekontoToEntry(
   alsoTransactionIds: string[] = [],
   skattekontoAccount?: SkattekontoLedgerAccount,
 ): Promise<void> {
+  // Nothing is linked from a skattekonto kept outside the books.
+  await assertSkattekontoInBooks(supabase, companyId)
   const others = [...new Set(alsoTransactionIds)].filter(id => id !== transactionId)
   if (others.length > 0) {
     try {

@@ -604,7 +604,11 @@ export const peppolRegister = defineOperation({
     },
   },
   run: async (ctx, _input, { dryRun }) => {
-    const outcome = await registerPeppolParticipant(ctx, { dryRun, requireAdmin: true })
+    // Approved under Att göra, this runs as the person, whose JWT may read
+    // peppol_access but not write it or peppol_registrations: the choice and
+    // the registration go through a service-role client on every door, as
+    // the send does (crm#1641).
+    const outcome = await registerPeppolParticipant(ctx, { dryRun, requireAdmin: true, service: createServiceClient() })
     if (!outcome.ok || outcome.dryRun) return outcome
     const registration = toRegistration(outcome.data.registration)
     if (!registration) return { ok: false, code: 'INTERNAL_ERROR' }
@@ -677,7 +681,14 @@ export const peppolRequestAccess = defineOperation({
     },
   },
   run: async (ctx, input, { dryRun }) => {
-    const outcome = await requestPeppolAccessForCompany(ctx, input, { dryRun, requireAdminForReceiving: true })
+    // Approved under Att göra, this runs as the person, whose JWT may read
+    // peppol_access but not write it: the request goes through a
+    // service-role client on every door, as the send does (crm#1641).
+    const outcome = await requestPeppolAccessForCompany(ctx, input, {
+      dryRun,
+      requireAdminForReceiving: true,
+      service: createServiceClient(),
+    })
     if (!outcome.ok || outcome.dryRun) return outcome
     return { ...outcome, data: { access: toAccess(outcome.data.access), created: outcome.data.created, plan_required: outcome.data.plan_required } }
   },

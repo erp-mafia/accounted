@@ -148,15 +148,21 @@ export default function JournalEntryAttachments({
       mountedRef.current = false
     }
   }, [])
+  // Refreshes overlap (an upload's and a strike's): only the latest one
+  // started may publish, so an older read that saw a link unstruck cannot
+  // land after a newer one that saw it struck.
+  const refreshSeqRef = useRef(0)
 
   const fetchDocuments = useCallback(async () => {
+    const seq = ++refreshSeqRef.current
+    const latest = () => mountedRef.current && seq === refreshSeqRef.current
     try {
       const [documentsRes, referencesRes] = await Promise.all([
         fetch(`/api/documents?journal_entry_id=${journalEntryId}&current_only=true`),
         fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`),
       ])
       if (!documentsRes.ok) {
-        setLoadFailed(true)
+        if (latest()) setLoadFailed(true)
         return
       }
       const { data: directDocuments } = await documentsRes.json()
@@ -209,14 +215,14 @@ export default function JournalEntryAttachments({
           }
         }),
       )
-      if (!mountedRef.current) return
+      if (!latest()) return
       setStrikes(Object.fromEntries(records.filter((record) => record !== null)))
       setDocuments(allDocuments)
       // A struck link is not this verifikat's underlag: it does not count.
       onCountChangeRef.current?.(underlagCount(allDocuments))
       setLoadFailed(false)
     } catch {
-      setLoadFailed(true)
+      if (latest()) setLoadFailed(true)
     } finally {
       setLoading(false)
     }
@@ -432,6 +438,24 @@ export default function JournalEntryAttachments({
             const isExpanded = expandedDoc === doc.id
             const struck = Boolean(doc.link_struck_at)
             const strike = strikes[doc.id]
+            const preview = previewable ? (
+              <DocumentPreview
+                src={`/api/documents/${doc.id}/inline`}
+                kind={kind}
+                label={doc.file_name}
+                className="h-[60vh] w-full rounded-lg bg-control shadow-raised"
+                imageClassName="max-h-48 rounded-lg object-contain"
+                fallback={
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(doc.id)}
+                    className="block px-4 py-2 text-sm text-muted-foreground underline"
+                  >
+                    {t('download')}
+                  </button>
+                }
+              />
+            ) : null
             return (
               <div key={doc.id}>
                 <div className="flex items-center gap-2 text-sm py-1.5 px-2 rounded-sm bg-muted/50">
@@ -537,22 +561,24 @@ export default function JournalEntryAttachments({
 
                 {isExpanded && previewable && (
                   <div className="px-2 py-2">
-                    <DocumentPreview
-                      src={`/api/documents/${doc.id}/inline`}
-                      kind={kind}
-                      label={doc.file_name}
-                      className="h-[60vh] w-full rounded-lg bg-control shadow-raised"
-                      imageClassName="max-h-48 rounded-lg object-contain"
-                      fallback={
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(doc.id)}
-                          className="block px-4 py-2 text-sm text-muted-foreground underline"
-                        >
-                          {t('download')}
-                        </button>
-                      }
-                    />
+                    {kind === 'image' ? (
+                      // A photo shows as a small preview: a click opens the
+                      // file itself in a new tab, where the browser shows it
+                      // at full size and zooms it (as the underlag viewer's
+                      // "open in a new tab" does, DocumentViewerPane).
+                      <a
+                        href={`/api/documents/${doc.id}/inline?original=1`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={t('open_full_size')}
+                        className="inline-block cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {preview}
+                        <span className="sr-only">{t('open_full_size')}</span>
+                      </a>
+                    ) : (
+                      preview
+                    )}
                   </div>
                 )}
               </div>
