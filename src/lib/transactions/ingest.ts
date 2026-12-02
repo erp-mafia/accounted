@@ -13,7 +13,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
-import { amountToOre, BANK_REDATE_MAX_DAYS, contentBucketKey, descriptionsBridge, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
+import { amountToOre, BANK_REDATE_MAX_DAYS, bridgesFormerPlaceholder, contentBucketKey, descriptionsBridge, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
 import { addDaysIso } from '@/lib/dates/iso'
 import { classifyTransactionMethod } from '@/lib/transactions/transaction-method'
 import { isImportedTransaction } from '@/lib/transactions/origin'
@@ -369,6 +369,8 @@ export type DedupRow = {
   bank_connection_id?: string | null
   /** The bank's own id for the row, when the feed sent one. */
   provider_transaction_id?: string | null
+  /** RawTransaction.was_placeholder_titled */
+  was_placeholder_titled?: boolean
 }
 
 /**
@@ -395,6 +397,7 @@ export function rekeyIncomingExternalIds<T extends DedupRow>(
       source: raw.import_source ?? null,
       bankConnectionId: raw.bank_connection_id ?? null,
       providerTransactionId: raw.provider_transaction_id ?? null,
+      wasPlaceholderTitled: raw.was_placeholder_titled === true,
     })),
     [...existingMaps.booked.values(), ...existingMaps.unbookedImported.values()].flat(),
   )
@@ -842,6 +845,7 @@ export function decideIngestRow(
     if (!entries || entries.length === 0) return null
     let bestIdx = -1
     let bestLen = -1
+    let formerIdx = -1
     let crossIdx = -1
     let handIdx = -1
     for (let i = 0; i < entries.length; i++) {
@@ -870,6 +874,12 @@ export function decideIngestRow(
         bestIdx = i
         bestLen = entry.desc.length
       }
+      // A row titled from its structured remittance still bridges a copy
+      // stored under its former placeholder title, when no stored row
+      // carries its own text (bridgesFormerPlaceholder).
+      if (formerIdx === -1 && bridgesFormerPlaceholder(raw.was_placeholder_titled, entry.desc)) {
+        formerIdx = i
+      }
       // Text-independent fallback: in a cross-channel mirror bucket a stored
       // entry from a different feed is the same transaction even when the
       // descriptions don't bridge. Remember the first eligible one.
@@ -885,7 +895,7 @@ export function decideIngestRow(
         handIdx = i
       }
     }
-    const idx = bestIdx !== -1 ? bestIdx : crossIdx !== -1 ? crossIdx : handIdx
+    const idx = bestIdx !== -1 ? bestIdx : formerIdx !== -1 ? formerIdx : crossIdx !== -1 ? crossIdx : handIdx
     if (idx === -1) return null
     const [consumed] = entries.splice(idx, 1)
     return consumed

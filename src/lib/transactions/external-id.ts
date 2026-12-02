@@ -251,7 +251,7 @@ function bankIdKey(externalId: string | null, ref: BankEntryRef): BankIdKey | nu
  * visible duplicate rather than a lost row.
  */
 function pairByBankId(
-  incoming: ReadonlyArray<{ external_id: string; description: string } & BankEntryRef>,
+  incoming: ReadonlyArray<{ external_id: string; description: string; wasPlaceholderTitled?: boolean } & BankEntryRef>,
   stored: ReadonlyArray<{ externalId: string | null; desc: string } & BankEntryRef>,
 ): Map<number, string> {
   const incomingKeys = incoming.map((tx) => bankIdKey(tx.external_id, tx))
@@ -308,7 +308,10 @@ function pairByBankId(
       const twin = storedKeys[j]!
       const gap = Math.abs(daysBetweenIso(twin.date, row.date))
       if (gap > BANK_REDATE_MAX_DAYS) continue
-      if (!descriptionsBridge(incoming[i].description, stored[j].desc)) continue
+      if (
+        !descriptionsBridge(incoming[i].description, stored[j].desc) &&
+        !bridgesFormerPlaceholder(incoming[i].wasPlaceholderTitled, stored[j].desc)
+      ) continue
       const range = rangeByHead.get(twin.head)
       if (!range || twin.date < range.from || twin.date > range.to) continue
       if ((incomingByFamily.get(twin.family) ?? []).some((k) => !pairs.has(k))) continue
@@ -338,7 +341,9 @@ function pairByBankId(
  * Then, within each id family that already has stored rows, the remaining
  * incoming rows pair with the remaining stored rows by: the same id with a
  * bridging description, then any bridging description (longest stored
- * description first, as in the content bridge), then the same id alone (a
+ * description first, as in the content bridge), then a stored placeholder copy
+ * for a row that was titled with the placeholder before
+ * (bridgesFormerPlaceholder), then the same id alone (a
  * description that drifted without bridging dedups exactly as before). Paired
  * rows take the stored row's id; the rest are new and keep their id, or take
  * the lowest index no stored or paired row holds. Ids outside the stable
@@ -351,7 +356,7 @@ function pairByBankId(
  * instead of being skipped as its duplicate.
  */
 export function reconcileStableExternalIds(
-  incoming: Array<{ external_id: string; description: string } & BankEntryRef>,
+  incoming: Array<{ external_id: string; description: string; wasPlaceholderTitled?: boolean } & BankEntryRef>,
   stored: Array<{ externalId: string | null; desc: string; notBooked?: boolean } & BankEntryRef>
 ): string[] {
   const ids = incoming.map((tx) => tx.external_id)
@@ -399,8 +404,19 @@ export function reconcileStableExternalIds(
       }
       return best
     }
+    // A row titled from its structured remittance whose copy was stored under
+    // the placeholder (bridgesFormerPlaceholder): its own id first, then any.
+    // Only after every row has tried its own text, so a row whose text is the
+    // placeholder takes a stored placeholder copy before this one can.
+    const formerPlaceholderTwin = (i: number): string | null => {
+      if (!incoming[i].wasPlaceholderTitled) return null
+      const candidates = [ids[i], ...unpaired]
+      return candidates.find((storedId) =>
+        unpaired.has(storedId) && bridgesFormerPlaceholder(true, storedDesc.get(storedId))) ?? null
+    }
     let pending = members.filter((i) => !(unpaired.has(ids[i]) && bridges(i, ids[i]) && tryPair(i, ids[i])))
     pending = pending.filter((i) => !tryPair(i, longestBridging(i)))
+    pending = pending.filter((i) => !tryPair(i, formerPlaceholderTwin(i)))
     pending = pending.filter((i) => !tryPair(i, ids[i]))
 
     const taken = new Set([...storedDesc.keys(), ...members.filter((i) => !pending.includes(i)).map((i) => ids[i])])
@@ -474,6 +490,23 @@ export function descriptionsBridge(
   // A blank never wildcards a described row; only two blanks bridge each other.
   if (x === '' || y === '') return x === y
   return x.startsWith(y) || y.startsWith(x)
+}
+
+/**
+ * The bridge an incoming row keeps from its former title. A bank-feed row
+ * whose title now comes from the bank's structured remittance was titled
+ * FALLBACK_DESCRIPTION before (RawTransaction.was_placeholder_titled), and a
+ * copy stored then keeps that placeholder as its original description. Such a
+ * row also bridges what the placeholder bridged, so its re-read still pairs
+ * with that copy: exactly the pairing it had under its former title, never a
+ * wider one. Callers try it only after descriptionsBridge found no twin, so a
+ * stored row that carries the row's own text is always the better match.
+ */
+export function bridgesFormerPlaceholder(
+  wasPlaceholderTitled: boolean | null | undefined,
+  storedDesc: string | null | undefined,
+): boolean {
+  return wasPlaceholderTitled === true && descriptionsBridge(FALLBACK_DESCRIPTION, storedDesc)
 }
 
 /**
