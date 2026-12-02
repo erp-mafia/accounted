@@ -245,7 +245,7 @@ export async function syncConnection(
     maxDocuments?: number
   },
 ): Promise<SyncResult> {
-  const { connection, receiver, actor, log } = args
+  const { connection, log } = args
   const result: SyncResult = { filed: 0, already: 0, noFile: 0, failed: 0, more: false }
   const account = receiveAccountOf(connection)
   if (!account || connection.receive_state !== 'active') return result
