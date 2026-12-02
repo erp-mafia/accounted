@@ -551,13 +551,18 @@ describe('submitProviderToken', () => {
     expect(logged).not.toContain('trace-header-value')
   })
 
-  it('logs a 500 the same way and masks the key when BL echoes it in its message', async () => {
+  it('logs a 500 the same way and masks the key and the token when BL echoes them in its message', async () => {
     mock.enqueue({ data: [{ id: 'consent-1' }] })
     mockBlGet.mockRejectedValueOnce(
       new BjornLundenApiError(
         'Björn Lunden API error: 500',
         500,
-        JSON.stringify({ body: { status: 'INTERNAL_SERVER_ERROR', message: 'No company for User-Key lundify-public-key-1234' } }),
+        JSON.stringify({
+          body: {
+            status: 'INTERNAL_SERVER_ERROR',
+            message: 'No company for User-Key lundify-public-key-1234 and bearer bl-app-token',
+          },
+        }),
       ),
     )
 
@@ -574,9 +579,11 @@ describe('submitProviderToken', () => {
       consentId: 'consent-1',
       status: 500,
       blStatus: 'INTERNAL_SERVER_ERROR',
-      blMessage: 'No company for User-Key [key]',
+      blMessage: 'No company for User-Key [key] and bearer [key]',
     })
-    expect(JSON.stringify(mockLogWarn.mock.calls)).not.toContain('lundify-public-key-1234')
+    const logged = JSON.stringify(mockLogWarn.mock.calls)
+    expect(logged).not.toContain('lundify-public-key-1234')
+    expect(logged).not.toContain('bl-app-token')
   })
 
   it('keeps a 403 WITHOUT the scope wording as plain rejected credentials', async () => {

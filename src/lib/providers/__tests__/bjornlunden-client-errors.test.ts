@@ -41,25 +41,53 @@ describe('bjornLundenErrorSummary', () => {
     })
   })
 
-  it('masks the secrets it is given, any GUID and any token-like run, and cuts the message to 160 characters', () => {
+  it('masks the secrets it is given, any GUID and any token-like run', () => {
     const key = 'lundify-public-key-1234'
     const body = JSON.stringify({
       body: {
         status: 'INTERNAL_SERVER_ERROR',
-        message: `Key ${key} / 1f0e2d3c-4b5a-4c3d-8e2f-0123456789ab / Bearer eyJhbGciOiJIUzI1NiJ9abcdef0123 ${'x'.repeat(300)}`,
+        message: `Key ${key} / 1f0e2d3c-4b5a-4c3d-8e2f-0123456789ab / Bearer eyJhbGciOiJIUzI1NiJ9abcdef0123`,
       },
     })
-    const summary = bjornLundenErrorSummary(body, [key, null, undefined])
-    expect(summary.blStatus).toBe('INTERNAL_SERVER_ERROR')
-    expect(summary.blMessage).toMatch(/^Key \[key\] \/ \[guid\] \/ Bearer \[token\] x+$/)
-    expect(summary.blMessage).toHaveLength(160)
+    expect(bjornLundenErrorSummary(body, [key, null, undefined])).toEqual({
+      blStatus: 'INTERNAL_SERVER_ERROR',
+      blMessage: 'Key [key] / [guid] / Bearer [token]',
+    })
   })
 
-  it('takes a body that is not JSON as the message, and gives nothing for an empty body', () => {
+  it('drops a status that is not a plain status word, so no key or GUID rides along in it', () => {
+    const key = 'lundify-public-key-1234'
+    const guidStatus = JSON.stringify({ status: 500, error: 'Unknown User-Key 1f0e2d3c-4b5a-4c3d-8e2f-0123456789ab' })
+    const keyStatus = JSON.stringify({ body: { status: `NO_COMPANY ${key}` } })
+    const lettersKey = 'abcdefghijkl'
+    const lettersStatus = JSON.stringify({ body: { status: `NO_COMPANY ${lettersKey}` } })
+
+    expect(bjornLundenErrorSummary(guidStatus).blStatus).toBeNull()
+    expect(bjornLundenErrorSummary(keyStatus, [key]).blStatus).toBeNull()
+    expect(bjornLundenErrorSummary(lettersStatus, [lettersKey]).blStatus).toBeNull()
+  })
+
+  it('cuts a long message at a word boundary within 160 characters, so no number is cut in two', () => {
+    const sentence = 'Could not bind the company database for the service provider call '.repeat(5)
+    const message = bjornLundenErrorSummary(JSON.stringify({ message: sentence })).blMessage!
+
+    expect(message.length).toBeLessThanOrEqual(160)
+    expect(message.length).toBeGreaterThan(100)
+    expect(sentence.startsWith(message)).toBe(true)
+    expect(sentence.charAt(message.length)).toBe(' ')
+  })
+
+  it('takes a body that is text as the message, and gives nothing for an empty body', () => {
     expect(bjornLundenErrorSummary('<html><title>500 Internal Server Error</title></html>')).toEqual({
       blStatus: null,
       blMessage: '<html><title>500 Internal Server Error</title></html>',
     })
+    expect(bjornLundenErrorSummary(JSON.stringify({ body: 'No such company', statusCodeValue: 500 }))).toEqual({
+      blStatus: null,
+      blMessage: 'No such company',
+    })
+    expect(bjornLundenErrorSummary(JSON.stringify('No such company')).blMessage).toBe('No such company')
+    expect(bjornLundenErrorSummary(JSON.stringify([1, 2]))).toEqual({ blStatus: null, blMessage: null })
     expect(bjornLundenErrorSummary(undefined)).toEqual({ blStatus: null, blMessage: null })
     expect(bjornLundenErrorSummary('  ')).toEqual({ blStatus: null, blMessage: null })
   })
