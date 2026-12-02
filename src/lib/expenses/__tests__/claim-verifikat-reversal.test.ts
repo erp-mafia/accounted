@@ -214,12 +214,13 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
     })
   })
 
-  it('leaves a credited invoice as it is: its credit note stands, so it never becomes payable again', async () => {
-    // Paid privately, then credited: the credit keeps paid_amount and sets
-    // 'credited' with nothing remaining. Reopened, it would read as owed in
-    // full beside a standing credit note, and could be paid or credited twice.
+  it('keeps a credited invoice credited with nothing to pay, and drops only the payment that no longer stands', async () => {
+    // Paid privately, then credited: 'credited' with nothing remaining while
+    // its credit note stands. Reopened, it would read as owed in full beside
+    // it; left paid by the reversed verifikat, Ångra kreditering would count
+    // that payment row and put the invoice back to paid by it.
     const writes: { table: string; method: string; row: unknown }[] = []
-    const { supabase } = createRowsMockSupabase(
+    const { supabase, findCalls } = createRowsMockSupabase(
       {
         supplier_invoice_payments: [paymentRow],
         supplier_invoices: [privatelyPaidInvoice({ status: 'credited', remaining_amount: 0 })],
@@ -228,7 +229,17 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
       writes,
     )
     await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
-    expect(writes).toEqual([])
+    expect(writes).toEqual([
+      {
+        table: 'supplier_invoices',
+        method: 'update',
+        row: { paid_amount: 0, paid_at: null, payment_journal_entry_id: null },
+      },
+      { table: 'supplier_invoice_payments', method: 'delete', row: undefined },
+      { table: 'supplier_invoices', method: 'update', row: { paid_with_private_funds: false } },
+    ])
+    expect(findCalls('supplier_invoice_payments', 'in')).toEqual([['id', ['pay-1']]])
+    expect(findCalls('supplier_invoices', 'eq')).toEqual(expect.arrayContaining([['status', 'credited']]))
   })
 
   it('changes nothing for an utlägg no supplier invoice was paid by', async () => {
