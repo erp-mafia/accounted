@@ -521,14 +521,23 @@ export type CreditInvoiceResult =
     }
 
 /**
- * What the v1 and MCP doors add to a credit that went through: the one-call
- * credit issues and books the credit note and delivers nothing. The dashboard
- * sends or marks the draft itself, which records the delivery.
+ * What the v1 door adds to a credit that went through: the one-call credit
+ * issues and books the credit note and delivers nothing, and v1's send
+ * refuses a credit note. The dashboard sends or marks the draft itself,
+ * which records the delivery.
  */
 export const CREDIT_NOTE_NOT_DELIVERED = {
   code: 'CREDIT_NOTE_NOT_DELIVERED',
   message: 'Kreditfakturan är utfärdad och bokförd men har inte skickats till kunden. Skicka PDF:en själv.',
 } as const
+
+/**
+ * The same, said at the agent's approval (pending operation credit_invoice):
+ * there the agent's send emails an issued credit note
+ * (lib/invoices/credit-note-email.ts), so it names that send.
+ */
+export const CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE =
+  'Kreditfakturan är utfärdad och bokförd men har inte skickats till kunden. gnubok_send_invoice med kreditfakturans id mejlar den, eller skicka PDF:en själv.'
 
 /**
  * Credit `invoiceId` in one call: the refusal, the period of today when a
