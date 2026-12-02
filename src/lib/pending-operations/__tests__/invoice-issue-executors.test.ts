@@ -510,4 +510,31 @@ describe('commitPendingOperation: what no door issues as an ordinary invoice', (
     expect(findCalls('invoices', 'update')).toEqual([])
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
+
+  it('send_invoice refuses an invoice that went out, as its staging does: auto-rejected, nothing emailed', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), status: 'sent' }, error: null })
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject({ status: 'rejected', auto_rejected: true, http_status: 409, code: 'INVOICE_ALREADY_SENT' })
+    expect(result.error).toBe('Fakturan har redan skickats eller betalats.')
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('send_invoice refuses a cancelled invoice with 400, as before', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), status: 'cancelled' }, error: null })
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject({ status: 'failed', http_status: 400, code: 'INVOICE_SEND_CANCELLED' })
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
 })

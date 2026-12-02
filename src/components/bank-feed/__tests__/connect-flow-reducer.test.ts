@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowReducer, officeChoiceMissing, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
+import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
+import { replacedAccountContext } from '../connection-kind'
 import type { BankIdChallenge, ConnectionAttempt, ConnectionPoll, ConnectionView, OpenPaymentsBankDetails, PolledAccount } from '../open-payments-client'
 import { selectionBlocker } from '../account-selection'
 
@@ -82,6 +83,20 @@ describe('openFlow', () => {
     expect(unknown.bankLocked).toBe(false)
     // A bank that already has its BIC is left alone.
     expect(flowReducer(resolved, { type: 'bank_resolved', bic: 'OTHER' }).bank).toEqual(SWEDBANK)
+  })
+
+  it('a sole trader\'s switch from a connection on the private agreement asks the bank under that agreement', () => {
+    // The Enable Banking row read the owner's private agreement (psu_type
+    // 'personal'). The switch used to start on Företagskonto, and the bank
+    // answered PSU_ACCOUNT_MISSING on every try while the old row kept reading.
+    const switching = openFlow('switch', { bank: SWEDBANK, replaceConnectionId: 'old', context: replacedAccountContext({ psu_type: 'personal' }, true) })
+    expect(switching.context).toBe('private')
+    expect(flowAccountContext(switching)).toBe('private')
+    // The person can still pick the company agreement in the bank step.
+    expect(flowAccountContext(flowReducer(switching, { type: 'context_set', context: 'corporate' }))).toBe('corporate')
+    // Nothing carried: Företagskonto, as for a new connection.
+    expect(flowAccountContext(openFlow('switch', { bank: SWEDBANK, replaceConnectionId: 'old' }))).toBe('corporate')
+    expect(flowAccountContext(openFlow('new'))).toBe('corporate')
   })
 
   it('a resume opens at the BankID step of the named connection and polls at once', () => {

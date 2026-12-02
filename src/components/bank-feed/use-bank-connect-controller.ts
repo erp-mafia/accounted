@@ -11,7 +11,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { useMediaQuery } from '@/lib/hooks/use-media-query'
 import { resolveBankByName, type SigningApproach } from './bank-help'
 import { sparbankParent, type SparbankGroup } from './bank-search-results'
-import { displayBankName, flowReducer, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, type FlowAction, type FlowState } from './connect-flow-reducer'
+import { displayBankName, flowAccountContext, flowReducer, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, type FlowAction, type FlowState } from './connect-flow-reducer'
 import {
   isBankBusy,
   isSecondConsent,
@@ -445,7 +445,7 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
       const result = await backend.bank.createConnection({
         bic: state.bank.bic,
         affiliated_aspsp_id: state.affiliate?.id,
-        account_context: state.context ?? 'corporate',
+        account_context: flowAccountContext(state),
         method,
         personal_number: personalNumber,
         ...(typedPsuAuthoriserId ? { psu_authoriser_id: typedPsuAuthoriserId } : {}),
