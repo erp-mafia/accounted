@@ -18,6 +18,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { commitArkivProposeFact } from '@/lib/arkiv/facts/propose'
+import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
@@ -7157,6 +7158,9 @@ async function commitPendingOperationInner(
         break
       case 'arkiv_propose_fact':
         result = await commitArkivProposeFact(supabase, userId, companyId, pendingOp.params)
+        break
+      case 'remember_fact':
+        result = await commitRememberFact(supabase, userId, companyId, pendingOp.params)
         break
       case 'ignore_transaction':
         result = await commitIgnoreTransaction(supabase, companyId, pendingOp.params, userId)
