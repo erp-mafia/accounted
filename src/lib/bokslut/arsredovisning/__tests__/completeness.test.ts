@@ -203,6 +203,26 @@ describe('validateAnnualReportCompleteness', () => {
     )
   })
 
+  // ABL 7 kap. 10 §: within six months from the end of the year, the last
+  // day of the sixth month, the limit the deadline calendar draws.
+  it.each([
+    ['2025-07-01', '2026-06-30', '2026-12-31', false],
+    ['2025-10-01', '2026-09-30', '2027-03-31', false],
+    ['2025-05-01', '2026-04-30', '2026-10-31', false],
+    ['2025-09-01', '2026-08-31', '2027-02-28', false],
+    ['2025-01-01', '2025-12-31', '2026-07-01', true],
+    ['2025-07-01', '2026-06-30', '2027-01-01', true],
+  ])('a year from %s to %s holds its stämma on %s late: %s', (start, end, agm, late) => {
+    const value = input('filing')
+    value.todayIso = '2027-06-01'
+    value.report.fiscal_period = { ...value.report.fiscal_period, period_start: start, period_end: end }
+    value.report.forvaltningsberattelse.agm_date = agm
+    value.report.signatures[0].signed_at = agm
+    const codes = validateAnnualReportCompleteness(value).issues.map((issue) => issue.code)
+    if (late) expect(codes).toContain('AR-AGM-DEADLINE-PASSED')
+    else expect(codes).not.toContain('AR-AGM-DEADLINE-PASSED')
+  })
+
   describe('reads today and each signature on the Swedish calendar', () => {
     afterEach(() => vi.useRealTimers())
 

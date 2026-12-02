@@ -18,7 +18,8 @@ import { isEntityType, requiresAuditorRegardlessOfSize, requiresHousingKeyRatios
 import { dividendExceedsFreeEquity } from './dividend-equity'
 import { exceedsFiscalYearCap } from '@/lib/bookkeeping/validate-period-duration'
 import type { ShareCapitalReconciliation } from '@/lib/bolaget/reconcile'
-import { todayIsoStockholm } from '@/lib/dates/iso'
+import { todayIsoStockholm, toIsoDate } from '@/lib/dates/iso'
+import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import { signatureDate } from './signature-pages'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -31,13 +32,6 @@ function parseIsoDate(value: string | null | undefined): Date | null {
   return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart
     ? null
     : parsed
-}
-
-function addCalendarMonths(date: Date, months: number): Date {
-  const year = date.getUTCFullYear()
-  const month = date.getUTCMonth() + months
-  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
-  return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay)))
 }
 
 function push(
@@ -602,7 +596,8 @@ export function validateAnnualReportCompleteness(
         'Årsstämman har registrerats före den senaste underskriften av årsredovisningen.',
       )
     }
-    if (agmDate && periodEnd && agmDate > addCalendarMonths(periodEnd, 6)) {
+    // The last day of the sixth month (ABL 7 kap. 10 §), the limit the deadline calendar draws.
+    if (agmDate && periodEnd && toIsoDate(agmDate) > deadlineAfterYearEnd(toIsoDate(periodEnd), ANNUAL_MEETING_MONTHS)) {
       push(
         issues,
         'AR-AGM-DEADLINE-PASSED',
