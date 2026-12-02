@@ -35,7 +35,14 @@ import {
   type InvoiceInboxServices,
 } from '@/lib/intake/partner-delivery'
 import type { Logger } from '@/lib/logger'
-import { connectionError, updateConnection, type DigitalMailboxConnection } from './connections'
+import {
+  claimReceiveSync,
+  connectionError,
+  RECEIVE_SYNC_LEASE_MS,
+  releaseReceiveSync,
+  updateConnection,
+  type DigitalMailboxConnection,
+} from './connections'
 import { isDigitalMailboxApiError } from './http'
 import type { MailboxDocument, MailboxReceiver, ReceiveAccount } from './types'
 
@@ -238,7 +245,7 @@ export async function syncConnection(
     maxDocuments?: number
   },
 ): Promise<SyncResult> {
-  const { connection, receiver, actor, log } = args
+  const { connection, log } = args
   const result: SyncResult = { filed: 0, already: 0, noFile: 0, failed: 0, more: false }
   const account = receiveAccountOf(connection)
   if (!account || connection.receive_state !== 'active') return result
@@ -249,6 +256,48 @@ export async function syncConnection(
     return result
   }
 
+  // One run at a time: a run that finds the mailbox taken leaves it to the
+  // run that holds it, which files what it lists (connections.ts, claimReceiveSync).
+  const lease = await claimReceiveSync(service, connection)
+  if (!lease) {
+    log.info('mailbox is being read by another run, left to it', { companyId: connection.company_id, provider: connection.provider })
+    return { ...result, more: true }
+  }
+  try {
+    return await readMailbox(service, { ...args, account, ownerId, result, leaseUntil: lease })
+  } finally {
+    try {
+      await releaseReceiveSync(service, connection, lease)
+    } catch (err) {
+      log.warn('mailbox run lease not given back; it runs out by itself', {
+        companyId: connection.company_id,
+        provider: connection.provider,
+        reason: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+}
+
+/** One run's reading of the mailbox, while syncConnection holds it. */
+async function readMailbox(
+  service: SupabaseClient,
+  args: {
+    connection: DigitalMailboxConnection
+    receiver: MailboxReceiver
+    actor: ArrivalActor
+    log: Logger
+    maxDocuments?: number
+    account: ReceiveAccount
+    ownerId: string
+    result: SyncResult
+    leaseUntil: string
+  },
+): Promise<SyncResult> {
+  const { connection, receiver, actor, log, account, ownerId, result } = args
+  // Documents are started in the first half of the lease only; the second
+  // half covers the one being filed, so no run files past its lease, also
+  // where nothing stops the function at its maxDuration (self-hosted).
+  const startBefore = Date.parse(args.leaseUntil) - RECEIVE_SYNC_LEASE_MS / 2
   let listed
   try {
     listed = await receiver.listDocuments(account, connection.receive_since ? new Date(connection.receive_since) : null)
@@ -269,7 +318,7 @@ export async function syncConnection(
       result.already++
       continue
     }
-    if (attempted >= max) {
+    if (attempted >= max || Date.now() > startBefore) {
       result.more = true
       break
     }
