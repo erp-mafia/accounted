@@ -304,6 +304,7 @@ import {
   enrichChangedAccountMappingWithVat,
   enrichAccountMappingsWithVat,
 } from '@/lib/import/account-vat-treatment'
+import { skippedVouchersSentence } from '@/lib/import/skipped-vouchers'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { AccountMapping, ImportResult } from '@/lib/import/types'
 import type { AccountVatTreatment } from '@/lib/vat/account-vat-treatment'
@@ -2281,24 +2282,7 @@ function FiscalYearLine({ result, index }: { result: ImportResult; index: number
     : `Räkenskapsår ${index + 1}`
 
   // The one ochre sentence: vouchers the import could not carry over.
-  let skippedSentence: string | null = null
-  if (d?.skippedVouchers && d.skippedVouchers.total > 0) {
-    const parts: string[] = []
-    if (d.skippedVouchers.empty > 0) parts.push(`${d.skippedVouchers.empty} tomma`)
-    if (d.skippedVouchers.unbalanced > 0) parts.push(`${d.skippedVouchers.unbalanced} obalanserade`)
-    if (d.skippedVouchers.singleLine > 0) parts.push(`${d.skippedVouchers.singleLine} enradiga`)
-    if (d.skippedVouchers.unmapped > 0) {
-      // Name the accounts (issue #2212): a count alone sends the user to diff
-      // the general ledger against the source system by hand.
-      const perAccount = (d.skippedVouchers.unmappedAccounts ?? [])
-        .map((a) => `konto ${a.account}: ${a.vouchers}`)
-        .join(', ')
-      parts.push(
-        `${d.skippedVouchers.unmapped} med ej kopplade konton${perAccount ? ` (${perAccount})` : ''}`
-      )
-    }
-    skippedSentence = `${d.skippedVouchers.total} verifikationer hoppades över (${parts.join(', ')}): saldon har justerats automatiskt via omföringsverifikation.`
-  }
+  const skippedSentence = skippedVouchersSentence(d)
 
   const remarks = remainingWarnings(result)
   const infoLines = fiscalYearInfoLines(result)

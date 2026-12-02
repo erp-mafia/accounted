@@ -1646,11 +1646,15 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
     'questions put to the company and how each ended; an answer worth keeping is saved as an agent_memory fact. AI assistant state, not räkenskapsinformation',
   company_question_operations:
     'which staged operations were linked to which question; the operations themselves are pending_operations rows. AI assistant state, not räkenskapsinformation',
+  byra_task_rules:
+    "a byrå team's recurring tasks for the client (title, schedule, owner, note): the firm's own planning of its work, not the company's räkenskapsinformation and not the client's to export",
+  byra_task_completions: 'who in the byrå team ticked which recurring task done, and when: the firm\'s own work log, as byra_task_rules',
   company_inbound_domains: 'inbound-mail infrastructure',
   company_inboxes: 'inbound-mail infrastructure',
   company_sending_domains: 'outbound-mail infrastructure (sender domain verification state)',
   company_invitations: 'membership state, meaningless outside the platform',
   company_members: 'membership state, meaningless outside the platform',
+  company_team_transfer_requests: "a byrå's ask to take the company into its client list and the owner's answer; membership state like company_invitations, not räkenskapsinformation",
   rattelse_actor_names: 'the name behind a platform user id, kept for the reports\' labels after the account is deleted; user identities are platform state, like company_members',
   company_subscriptions: 'billing state',
   usage_statements: "billing state: Accounted's monthly usage statements and invoice ids, not räkenskapsinformation (the usage itself is in the exported payment orders, deliveries and signings)",

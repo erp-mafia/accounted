@@ -3,6 +3,10 @@ import { swedishMonthName } from '@/lib/dates/swedish-months'
 import { pdfText, pdfAmount } from '@/lib/pdf/number-text'
 import { roundOre } from '@/lib/money'
 import { getBranding } from '@/lib/branding/service'
+import {
+  payslipVacationBalanceLines,
+  type PayslipVacationBalance,
+} from '@/lib/salary/payslips/vacation-balance-lines'
 
 /**
  * Pay slip PDF template (Lönespecifikation).
@@ -16,6 +20,7 @@ import { getBranding } from '@/lib/branding/service'
  * - Gross → Tax → Net summary with tax table reference
  * - Employer cost breakdown (avgifter, vacation accrual), when employerCost is set
  * - YTD totals (cumulative year-to-date)
+ * - Vacation balance (semestersaldo) frozen with the run, when it has one
  * - Calculation breakdown (every formula step), when breakdownSteps is set
  *
  * Which of the two optional sections a copy carries is decided upstream by
@@ -250,6 +255,11 @@ export interface PayslipData {
   // Calculation breakdown. Absent when there are no steps, or on the employee
   // copy of a company that turned the section off.
   breakdownSteps?: { label: string; formula: string; output: number }[]
+
+  // Semestersaldo frozen on the run row; null (or absent) prints no block:
+  // a run not approved yet, approved before the balance was recorded, or an
+  // employee without paid semesterdagar.
+  vacationBalance?: PayslipVacationBalance | null
 }
 
 export interface PayslipEmployerCost {
@@ -414,6 +424,19 @@ export function PayslipPDF({ data }: { data: PayslipData }) {
             <Text style={styles.ytdValue}>{data.ytdNet === null ? 'Underlag saknas' : pdfAmount(data.ytdNet)}</Text>
           </View>
         </View>
+
+        {/* Vacation balance: only the kinds that apply */}
+        {data.vacationBalance && (
+          <View style={styles.ytdSection}>
+            <Text style={[styles.sectionTitle, { fontSize: 9 }]}>Semester</Text>
+            {payslipVacationBalanceLines(data.vacationBalance).map((line) => (
+              <View key={line.label} style={styles.ytdRow}>
+                <Text style={styles.ytdLabel}>{line.label}</Text>
+                <Text style={styles.ytdValue}>{pdfText(line.value)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Calculation breakdown: printed when this copy carries steps */}
         {data.breakdownSteps && data.breakdownSteps.length > 0 && (

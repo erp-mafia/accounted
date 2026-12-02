@@ -164,6 +164,22 @@ describe('pickFirstThing: the first thing', () => {
     const r = pickFirstThing(input({ counts: counts({ book_transaction: 1 }) }))
     expect(r?.lead).toBe('bank')
   })
+
+  it('prepared bookings that wait for a yes come before the bank rows', () => {
+    const r = pickFirstThing(input({ counts: counts({ pending_operations: 2, book_transaction: 12 }) }))
+    expect(r?.kind).toBe('approve_proposals')
+    // The bank rows are what comes after.
+    expect(r?.after.map((t) => t.category)).toEqual(['book_transaction'])
+  })
+
+  it('prepared bookings come before connecting the bank too', () => {
+    const r = pickFirstThing(input({ hasBankFeed: false, hasTransactions: false, counts: counts({ pending_operations: 1 }) }))
+    expect(r?.kind).toBe('approve_proposals')
+  })
+
+  it('a deadline that needs attention keeps the usual Hem although bookings wait', () => {
+    expect(pickFirstThing(input({ counts: counts({ pending_operations: 2, deadline_action: 1 }) }))).toBeNull()
+  })
 })
 
 describe('pickFirstThing: what comes after', () => {

@@ -221,7 +221,6 @@ export function HemCalm({
   const tCommon = useTranslations('common')
   const tPending = useTranslations('pending')
   const router = useRouter()
-  const { canWrite, lockedTitle } = useViewerLock()
   const locale = useLocale()
   const dateLine = useClockValue((now, timeZone) => weekdayLine(now, timeZone, locale))
   // The headline counts things, not rows: "Betala 5 leverantörsfakturor" is five.
@@ -311,21 +310,10 @@ export function HemCalm({
           <h2 className={SECTION_TITLE_CLASS}>{t('rutin_title')}</h2>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="min-w-0 flex-1 basis-64 text-[13px]">{tPending('rutin_headline', { count: pendingCount })}</p>
-            <span className="flex flex-wrap gap-2">
-              <Button variant="ghost" asChild>
-                <Link href="/pending">{t('rutin_show_all')}</Link>
-              </Button>
-              {/* A read-only member reads the queue ("Visa alla"); approving is locked. */}
-              {canWrite ? (
-                <Button variant="outline" asChild>
-                  <Link href="/pending?vy=stickprov">{tPending('approve_proposals_open')}</Link>
-                </Button>
-              ) : (
-                <Button variant="outline" disabled title={lockedTitle}>
-                  {tPending('approve_proposals_open')}
-                </Button>
-              )}
-            </span>
+            {/* One way in: the queue opens on its first proposal, and a read-only member reads it there. */}
+            <Button variant="outline" asChild>
+              <Link href="/pending">{t('rutin_show_all')}</Link>
+            </Button>
           </div>
         </section>
       )}

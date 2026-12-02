@@ -9,7 +9,7 @@ import {
   DataListEmpty,
   DataListLoading,
 } from '@/components/ui/data-list'
-import { Badge } from '@/components/ui/badge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { useCommitDraft } from '@/components/bookkeeping/use-commit-draft'
 import { Button } from '@/components/ui/button'
@@ -47,6 +47,7 @@ import {
 } from '@/components/ui/dry-table'
 import {
   AdjustmentsHorizontalIcon,
+  BoltIcon,
   BookOpenIcon,
   ChatBubbleLeftIcon,
   CheckIcon,
@@ -54,12 +55,15 @@ import {
   ChevronDoubleRightIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  Cog6ToothIcon,
   LockClosedIcon,
   NoSymbolIcon,
   PaperClipIcon,
   QueueListIcon,
+  SparklesIcon,
   SpinnerIcon,
   Square2StackIcon,
+  UserIcon,
   XMarkIcon,
 } from '@/components/icons'
 import { cn, formatAmount, formatDate, formatCurrency } from '@/lib/utils'
@@ -82,6 +86,7 @@ import CorrectionEntryDialog from '@/components/bookkeeping/CorrectionEntryDialo
 import StrikeLinesDialog from '@/components/bookkeeping/StrikeLinesDialog'
 import CorrectMetadataDialog from '@/components/bookkeeping/CorrectMetadataDialog'
 import { useEntryPeriodStatus } from '@/components/bookkeeping/use-entry-period-status'
+import { useAlignedAmountColumns } from '@/components/bookkeeping/use-aligned-amount-columns'
 import { correctionPaths, leadingCorrectionPath } from '@/lib/core/bookkeeping/correction-paths'
 import VoucherGapNotice from '@/components/bookkeeping/VoucherGapNotice'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
@@ -104,6 +109,19 @@ import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/types'
 import { collectPages } from '@/lib/lists/collect-pages'
 import type { JournalEntry, JournalEntryLine, UserUiState } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { ContextPicker } from '@/components/common/ContextPicker'
+import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
+import { refreshVoucherSeriesLine } from '@/components/bookkeeping/use-voucher-series-line'
+import { useAttribution } from '@/lib/attribution/use-attribution'
+import { useMediaQuery } from '@/lib/hooks/use-media-query'
+import {
+  VOUCHER_WHO_FILTERS,
+  VoucherWhoFilterSchema,
+  voucherActorKind,
+  type VoucherActorKind,
+  type VoucherWhoFilter,
+} from '@/lib/bookkeeping/voucher-actor'
+import type { ReversingVoucher } from '@/lib/bookkeeping/reversed-by'
 
 // The underlag picker: mounted when "Koppla underlag" is first used, so its
 // code loads then and not with the list.
@@ -208,11 +226,43 @@ function effectiveSearch(input: string): string {
   return trimmed.length >= 2 ? trimmed : ''
 }
 
+// One muted icon per kind of who booked: a person, a rule (a scheduled run),
+// an agent, the system or an import (lib/bookkeeping/voucher-actor.ts).
+const WHO_ICONS: Record<VoucherActorKind, typeof UserIcon> = {
+  person: UserIcon,
+  rule: BoltIcon,
+  agent: SparklesIcon,
+  system: Cog6ToothIcon,
+  import: Cog6ToothIcon,
+}
+
+// Rättad and the no-underlag mark show on row hover, like who booked: on
+// every row at rest they were noise. HOVER_REVEAL_CLASS keeps them visible on
+// touch, and screen readers read them at any opacity. Its focus variants need
+// focus on or inside the mark itself, which never takes focus, so the row's
+// own keyboard focus shows them too.
+const ROW_MARKER_REVEAL_CLASS = `${HOVER_REVEAL_CLASS} group-focus-visible:opacity-100`
+
+// The who filter reads the direct ledger query, which has no amount order:
+// under it the list orders by its other keys (the date when none is left),
+// and the Belopp choice comes back with Alla.
+function sortForWho(stack: SortKey[], who: VoucherWhoFilter | null): SortKey[] {
+  if (!who) return stack
+  const rest = stack.filter((key) => key.column !== 'total')
+  return rest.length > 0 ? rest : DEFAULT_SORT_STACK
+}
+
 export default function JournalEntryList({
   pristineSlot,
   refreshToken,
+  onPeriodChange,
 }: {
   pristineSlot?: ReactNode
+  /**
+   * The räkenskapsår the list shows (null: all years), once it is known: the
+   * page's series line follows it, a deep link's own year included.
+   */
+  onPeriodChange?: (periodId: string | null) => void
   /**
    * Parent-driven refresh: bump to re-fetch IN PLACE (list stays mounted,
    * dims at opacity-60). Replaces the old key={refreshKey} remount on
@@ -271,6 +321,8 @@ export default function JournalEntryList({
   const [missingCount, setMissingCount] = useState<number | null>(null)
   const [page, setPage] = useState(initialQuery.page)
   const [attachmentCounts, setAttachmentCounts] = useState<Record<string, number>>({})
+  // Each row's first underlag (the counts carry it): what its paperclip previews on hover.
+  const [firstDocument, setFirstDocument] = useState<Record<string, string>>({})
   // Entries a customer invoice points at (registration link or payment row):
   // backed by that invoice under BFL 5 kap 7 § (hänvisning), the same verdict
   // the dashboard badge (verifikat_without_documents) and the verifikat page
@@ -287,6 +339,15 @@ export default function JournalEntryList({
   const [rattelseFlags, setRattelseFlags] = useState<Set<string>>(new Set())
   const [noDocRequired, setNoDocRequired] = useState<Map<string, string | null>>(new Map())
   const [showMissingOnly, setShowMissingOnly] = useState(initialQuery.missingOnly)
+  // The "who booked" quick filter (lib/bookkeeping/voucher-actor.ts), posted
+  // verifikat only. It cannot narrow the saknade-underlag set or the Belopp
+  // order: the latest choice wins (chooseWho, the missing switch, applySort).
+  const [whoFilter, setWhoFilter] = useState<VoucherWhoFilter | null>(initialQuery.who)
+  // Each reversed row's reversing verifikat, from the list response.
+  const [reversedBy, setReversedBy] = useState<Record<string, ReversingVoucher>>({})
+  const { format: attribute } = useAttribution()
+  // On a phone the picker says "Alla", so the view, the picker and Filtrera share a row.
+  const onPhone = useMediaQuery(PHONE_QUERY)
   // Unexplained voucher gaps the VoucherGapNotice attn line is showing. The
   // page has one attn slot (convention 6) and a missing BFNAR 2013:2
   // explanation outranks the SIE import pointer, so that line yields.
@@ -318,6 +379,12 @@ export default function JournalEntryList({
   const expandedPeriod = useEntryPeriodStatus(
     canWrite && expandedEntry?.status === 'posted' ? expandedEntry.entry_date?.slice(0, 10) : null,
   )
+  // The open row's voucher lines line up with the list: Debet under Belopp,
+  // Kredit in the columns after it (measured, since the list sizes its
+  // columns to what the rows hold).
+  const expandedAmountCellRef = useRef<HTMLTableCellElement>(null)
+  const expandedLinesRef = useRef<HTMLDivElement>(null)
+  const expandedLineWidths = useAlignedAmountColumns(expandedAmountCellRef, expandedLinesRef, expandedId, entries)
   const [reverseEntryTarget, setReverseEntryTarget] = useState<JournalEntry | null>(null)
   // Vänd or Rätta on a verifikat an object owns: its own action first
   // (OwnedVoucherActionDialog), as on the verifikat page.
@@ -328,6 +395,9 @@ export default function JournalEntryList({
   } | null>(null)
   const [previewEntryId, setPreviewEntryId] = useState<string | null>(null)
   const [sortStack, setSortStack] = useState<SortKey[]>(DEFAULT_SORT_STACK)
+  // The order the list asks for and its headers show: the saved one, less
+  // the Belopp key while a who filter is on.
+  const querySort = sortForWho(sortStack, whoFilter)
   const [sortHydrated, setSortHydrated] = useState(false)
   // The year is app-wide context (the sidebar, useFiscalScope). A deep link
   // can scope this one visit, in memory only, without touching it: the
@@ -569,7 +639,7 @@ export default function JournalEntryList({
     setLoading(true)
     if (!preserveSelection) selection.clear() // selection is page-scoped, reset on reload
     const params = new URLSearchParams({
-      sort_by: serializeSortStack(sortStack),
+      sort_by: serializeSortStack(querySort),
     })
     if (listMode === 'drafts') {
       // Drafts get their own view spanning all years: they're work-in-progress
@@ -588,6 +658,7 @@ export default function JournalEntryList({
       // across ALL pages (count included). Filtering the fetched page here
       // could only ever show this page's missing rows.
       if (showMissingOnly) params.set('missing_underlag', 'true')
+      else if (whoFilter) params.set('who', whoFilter)
     }
     if (search) params.set('search', search)
 
@@ -601,6 +672,8 @@ export default function JournalEntryList({
     const carriedCounts: Record<string, number> = {}
     const carriedReferenced: string[] = []
     const carriedExempt: Record<string, string | null> = {}
+    const carriedReversedBy: Record<string, ReversingVoucher> = {}
+    const carriedFirstDocument: Record<string, string> = {}
     let countsCarried = true
     const fetchChunk = async (offset: number, limit: number) => {
       const chunkParams = new URLSearchParams(params)
@@ -609,7 +682,9 @@ export default function JournalEntryList({
       chunkParams.set('include_counts', 'true')
       const res = await fetch(`/api/bookkeeping/journal-entries?${chunkParams}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const { data, count, attachment_counts, invoice_references, no_doc_required } = await res.json()
+      const { data, count, attachment_counts, invoice_references, no_doc_required, reversed_by, first_document } = await res.json()
+      if (reversed_by && typeof reversed_by === 'object') Object.assign(carriedReversedBy, reversed_by)
+      if (first_document && typeof first_document === 'object') Object.assign(carriedFirstDocument, first_document)
       if (attachment_counts && invoice_references && no_doc_required) {
         Object.assign(carriedCounts, attachment_counts as Record<string, number>)
         carriedReferenced.push(...Object.keys(invoice_references as Record<string, number>))
@@ -634,6 +709,8 @@ export default function JournalEntryList({
       }
       setLoadFailed(false)
       setEntries(loadedEntries)
+      setReversedBy(carriedReversedBy)
+      setFirstDocument(carriedFirstDocument)
       setCount(total || 0)
       setMissingCount(showMissingOnly && listMode === 'committed' ? total || 0 : null)
       // A preserved selection needs no reconcile here: rows that left the
@@ -650,7 +727,8 @@ export default function JournalEntryList({
         // the makulerade pairs hidden says nothing about whether the ledger
         // has entries, so that view probes instead of trusting the total.
         const basePlan = planLedgerProbe({ periodId, search, seriesFilter, dateFrom, dateTo, showMissingOnly })
-        const probePlan = basePlan === 'from_total' && correctionView === 'hide' ? 'probe' : basePlan
+        // A who filter is a filter: the pristine card cannot render under it.
+        const probePlan = whoFilter ? 'skip' : basePlan === 'from_total' && correctionView === 'hide' ? 'probe' : basePlan
         await Promise.all([
           fetchDraftCount(),
           probePlan === 'from_total'
@@ -726,12 +804,17 @@ export default function JournalEntryList({
 
   // The stack serializes to a string for the dependency array: a stable
   // primitive, so refetches fire on real sort changes, not array identity.
-  const sortParam = serializeSortStack(sortStack)
+  const sortParam = serializeSortStack(querySort)
 
   useEffect(() => {
     if (!sortHydrated || !periodHydrated || !pageSizeHydrated) return
     fetchEntries()
-  }, [periodId, page, pageSize, sortParam, dateFrom, dateTo, seriesFilter, search, listMode, correctionView, showMissingOnly, sortHydrated, periodHydrated, pageSizeHydrated])
+  }, [periodId, page, pageSize, sortParam, dateFrom, dateTo, seriesFilter, search, listMode, correctionView, showMissingOnly, whoFilter, sortHydrated, periodHydrated, pageSizeHydrated])
+
+  // The page's series line follows the year this list shows.
+  useEffect(() => {
+    if (periodHydrated) onPeriodChange?.(periodId)
+  }, [periodId, periodHydrated, onPeriodChange])
 
   // The address follows the view (crm#1998): the list's own keys are
   // rewritten, every other parameter stays. The History API with no state of
@@ -745,6 +828,7 @@ export default function JournalEntryList({
     search,
     correctionView,
     missingOnly: showMissingOnly,
+    who: whoFilter,
     visitScope,
     page,
   }
@@ -834,6 +918,7 @@ export default function JournalEntryList({
         title: t('toast_posted_title'),
         description: t('toast_posted_description', { voucher: formatVoucher(posted ?? {}) }),
       })
+      refreshVoucherSeriesLine()
       await fetchEntries()
     },
     onFailed: (result) => {
@@ -856,6 +941,7 @@ export default function JournalEntryList({
   const { reverse, isReversing } = useReverseJournalEntry({
     onReversed: async () => {
       setReverseEntryTarget(null)
+      refreshVoucherSeriesLine()
       await fetchEntries()
     },
   })
@@ -1087,7 +1173,7 @@ export default function JournalEntryList({
   // When any filter or search is active we keep the filter bar mounted even
   // with zero results, so the user can edit or clear their query. The pristine
   // "no entries yet" state below only applies to an untouched, empty ledger.
-  const hasActiveFilters = Boolean(search) || activeFilterCount > 0
+  const hasActiveFilters = Boolean(search) || activeFilterCount > 0 || whoFilter !== null
 
 
   // Change how many verifikat are shown per page. Resets to the first page and
@@ -1125,6 +1211,8 @@ export default function JournalEntryList({
   // select. Resets to the first page and persists the choice per company.
   const applySort = (next: SortKey[]) => {
     setSortStack(next)
+    // Sorting by Belopp is the latest choice: the who filter gives way.
+    if (whoFilter && next.some((key) => key.column === 'total')) setWhoFilter(null)
     setPage(0)
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(
@@ -1141,37 +1229,52 @@ export default function JournalEntryList({
   // Shift-click stacks (max 3 keys): adds the column as the next priority
   // (ascending), a second shift-click flips it, a third removes it again.
   const handleHeaderSort = (column: SortColumn, additive: boolean) => {
+    // From the order on screen: under a who filter that has no Belopp key.
+    const shown = querySort
     if (additive) {
-      const index = sortStack.findIndex((k) => k.column === column)
+      const index = shown.findIndex((k) => k.column === column)
       if (index === -1) {
-        if (sortStack.length >= MAX_SORT_KEYS) return
-        applySort([...sortStack, { column, direction: 'asc' }])
-      } else if (sortStack[index].direction === 'asc') {
+        if (shown.length >= MAX_SORT_KEYS) return
+        applySort([...shown, { column, direction: 'asc' }])
+      } else if (shown[index].direction === 'asc') {
         applySort(
-          sortStack.map((k, i) => (i === index ? { column, direction: 'desc' as const } : k)),
+          shown.map((k, i) => (i === index ? { column, direction: 'desc' as const } : k)),
         )
       } else {
-        const next = sortStack.filter((_, i) => i !== index)
+        const next = shown.filter((_, i) => i !== index)
         applySort(next.length > 0 ? next : DEFAULT_SORT_STACK)
       }
       return
     }
-    const solo = sortStack.length === 1 && sortStack[0].column === column ? sortStack[0] : null
+    const solo = shown.length === 1 && shown[0].column === column ? shown[0] : null
     if (!solo) {
       applySort([{ column, direction: 'asc' }])
     } else if (solo.direction === 'asc') {
       applySort([{ column, direction: 'desc' }])
-    } else if (sortStacksEqual(sortStack, DEFAULT_SORT_STACK)) {
+    } else if (sortStacksEqual(shown, DEFAULT_SORT_STACK)) {
       applySort([{ column, direction: 'asc' }])
     } else {
       applySort(DEFAULT_SORT_STACK)
     }
   }
 
+  // The who filter, chosen in the toolbar. It is the latest choice: the
+  // saknade-underlag filter, which it cannot narrow, turns off.
+  const chooseWho = (next: VoucherWhoFilter | null) => {
+    if (next === whoFilter) return
+    setWhoFilter(next)
+    if (next && showMissingOnly) {
+      setShowMissingOnly(false)
+      setMissingCount(null)
+    }
+    setPage(0)
+  }
+
   const clearAllFilters = () => {
     // A deep link's one-visit year scope goes with the filters it came with.
     setVisitScope(null)
     setSeriesFilter('all')
+    setWhoFilter(null)
     setShowMissingOnly(false)
     setCorrectionView((v) => (v === 'hide' ? 'collapse' : v))
     setDateFrom('')
@@ -1201,7 +1304,7 @@ export default function JournalEntryList({
   // the whole component: every other empty state (a draft exists, or we're in
   // the drafts view) must fall through to the main render below so the
   // Verifikat/Utkast toggle stays reachable.
-  if (!loading && entries.length === 0 && !loadFailed && !search && dialogFilterCount === 0 && ledgerHasAnyEntry === false && listMode === 'committed' && draftCount === 0) {
+  if (!loading && entries.length === 0 && !loadFailed && !search && dialogFilterCount === 0 && whoFilter === null && ledgerHasAnyEntry === false && listMode === 'committed' && draftCount === 0) {
     if (pristineSlot) {
       return <>{pristineSlot}</>
     }
@@ -1237,6 +1340,26 @@ export default function JournalEntryList({
             { value: 'drafts', label: t('mode_drafts'), count: draftCount },
           ]}
         />
+        {/* Who booked: the quick filter after the view. A picker, not a
+            second segmented control: four choices beside the view, the
+            filter, the search and the density do not fit one row on a
+            laptop. Posted verifikat only; a draft has not been booked. */}
+        {listMode === 'committed' && (
+          <ContextPicker
+            items={[
+              { id: 'all', label: t('who_all') },
+              ...VOUCHER_WHO_FILTERS.map((filter) => ({ id: filter, label: t(`who_${filter}`) })),
+            ]}
+            value={whoFilter ?? 'all'}
+            onChange={(id) => {
+              const parsed = VoucherWhoFilterSchema.safeParse(id)
+              chooseWho(parsed.success ? parsed.data : null)
+            }}
+            triggerLabel={whoFilter ? t(`who_${whoFilter}`) : onPhone ? t('who_all') : t('who_all_trigger')}
+            ariaLabel={t('who_filter_aria')}
+            className="shrink-0"
+          />
+        )}
         <Dialog open={filterOpen} onOpenChange={setFilterOpen}>
           <DialogTrigger asChild>
             <Button
@@ -1274,7 +1397,7 @@ export default function JournalEntryList({
                     key of the stack, and picking an option resets the whole
                     stack to that one key. Stacking lives on the headers. */}
                 <Select
-                  value={`${sortStack[0].column}_${sortStack[0].direction}`}
+                  value={`${querySort[0].column}_${querySort[0].direction}`}
                   onValueChange={(v) => {
                     const parsed = parseSortStack(v)
                     if (parsed) applySort(parsed)
@@ -1379,6 +1502,8 @@ export default function JournalEntryList({
                   onCheckedChange={(on) => {
                     setShowMissingOnly(on)
                     setMissingCount(null)
+                    // The latest choice wins: the who filter cannot narrow this set.
+                    if (on) setWhoFilter(null)
                     setPage(0)
                   }}
                 />
@@ -1707,28 +1832,33 @@ export default function JournalEntryList({
                 <th className={cn(TH_CLASS, 'w-[26px] !pl-1')} aria-hidden="true"></th>
                 <SortableTh
                   label={t('th_voucher')}
-                  {...sortHeadOf(sortStack, 'voucher')}
+                  {...sortHeadOf(querySort, 'voucher')}
                   onSort={(e) => handleHeaderSort('voucher', e.shiftKey)}
                 />
                 <SortableTh
                   label={t('th_date')}
-                  {...sortHeadOf(sortStack, 'date')}
+                  {...sortHeadOf(querySort, 'date')}
                   onSort={(e) => handleHeaderSort('date', e.shiftKey)}
                   className="hidden sm:table-cell"
                 />
                 <SortableTh
                   label={t('th_description')}
-                  {...sortHeadOf(sortStack, 'description')}
+                  {...sortHeadOf(querySort, 'description')}
                   onSort={(e) => handleHeaderSort('description', e.shiftKey)}
                   className="w-full"
                 />
                 <SortableTh
                   label={t('th_amount')}
-                  {...sortHeadOf(sortStack, 'total')}
+                  {...sortHeadOf(querySort, 'total')}
                   onSort={(e) => handleHeaderSort('total', e.shiftKey)}
                   className="text-right"
                   align="right"
                 />
+                {/* Who booked: an icon column with no visible head, named for
+                    screen readers. Hidden on a phone, like the date. */}
+                <th className={cn(TH_CLASS, 'hidden w-8 sm:table-cell')}>
+                  <span className="sr-only">{t('th_who')}</span>
+                </th>
                 <th className={TH_CLASS} aria-hidden="true"></th>
               </tr>
             </thead>
@@ -1752,6 +1882,42 @@ export default function JournalEntryList({
                 // already carry the state, and dimming muted-foreground text
                 // pushes the date column under the AA contrast floor.
                 const struckCell = entry.status === 'reversed' ? 'line-through' : undefined
+                // Who booked it, named the way the verifikat page names it.
+                const whoKind = voucherActorKind(entry)
+                const whoLabel =
+                  whoKind === null
+                    ? null
+                    : whoKind === 'import'
+                      ? t('who_imported')
+                      : t('who_booked_by', {
+                          who: attribute(
+                            {
+                              actorType: entry.committed_actor_type ?? (whoKind === 'agent' ? 'api_key' : 'user'),
+                              actorLabel: entry.committed_actor_label,
+                              userId: entry.committed_by ?? entry.user_id,
+                            },
+                            { inline: true },
+                          ),
+                        })
+                const WhoIcon = whoKind ? WHO_ICONS[whoKind] : null
+                const reversingVoucher = entry.status === 'reversed' ? reversedBy[entry.id] : undefined
+                // The underlag count opens the attachments; no title on it,
+                // since its hover card is the hover and the count is on the row.
+                const paperclip = (
+                  <button
+                    type="button"
+                    aria-label={t('view_attachments')}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setPreviewEntryId(entry.id)
+                    }}
+                    className="inline-flex items-center gap-0.5 rounded-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"
+                  >
+                    <PaperClipIcon className="h-3.5 w-3.5" />
+                    <span className="text-xs tabular-nums">{attachmentCounts[entry.id]}</span>
+                  </button>
+                )
+                const firstDocumentId = firstDocument[entry.id]
 
                 return (
                   <Fragment key={entry.id}>
@@ -1830,13 +1996,29 @@ export default function JournalEntryList({
                               {t('out_of_period_label')}
                             </Badge>
                           )}
+                          {/* A reversed row names its reversal and links to it;
+                              without the name (an older reversal, a failed
+                              read) the plain marker stays. */}
+                          {reversingVoucher && (
+                            <IntentLink
+                              href={`/bookkeeping/${reversingVoucher.id}`}
+                              className={cn(badgeVariants({ variant: 'warning' }), 'shrink-0 px-1.5 py-0 text-xs hover:underline')}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => e.stopPropagation()}
+                            >
+                              {t('reversed_by', { voucher: formatVoucher(reversingVoucher) })}
+                            </IntentLink>
+                          )}
                           {(entry.status === 'reversed' || entry.status === 'draft' || entry.source_type === 'storno' || entry.source_type === 'correction') && (
-                            <JournalEntryStatusBadge entry={entry} showStatus={entry.status === 'reversed' || entry.status === 'draft'} />
+                            <JournalEntryStatusBadge
+                              entry={entry}
+                              showStatus={(entry.status === 'reversed' && !reversingVoucher) || entry.status === 'draft'}
+                            />
                           )}
                           {rattelseFlags.has(entry.id) && (
                             <Badge
                               variant="outline"
-                              className="text-xs font-normal shrink-0"
+                              className={cn('text-xs font-normal shrink-0', ROW_MARKER_REVEAL_CLASS)}
                               title={t('rattelse_badge_tooltip')}
                             >
                               {t('rattelse_badge')}
@@ -1845,6 +2027,7 @@ export default function JournalEntryList({
                         </span>
                       </td>
                       <td
+                        ref={isExpanded ? expandedAmountCellRef : undefined}
                         className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask', struckCell, cellPad)}
                         title={
                           displayAmount.amount !== displayAmount.debitTotal
@@ -1855,6 +2038,22 @@ export default function JournalEntryList({
                         }
                       >
                         {formatAmount(displayAmount.amount)}
+                      </td>
+                      {/* Who booked shows on row hover, like the row's other
+                          details: an icon on every row at rest would mark
+                          nothing. The top bar's line gives the share and the
+                          who filter finds them. */}
+                      <td className={cn(TD_CLASS, 'hidden sm:table-cell', cellPad)}>
+                        {WhoIcon && whoLabel && (
+                          <span
+                            role="img"
+                            aria-label={whoLabel}
+                            title={whoLabel}
+                            className={cn('inline-flex h-5 items-center text-muted-foreground', HOVER_REVEAL_CLASS)}
+                          >
+                            <WhoIcon className="h-4 w-4" />
+                          </span>
+                        )}
                       </td>
                       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right', controlCellPad)}>
                         <span className="inline-flex items-center justify-end gap-2">
@@ -1871,23 +2070,27 @@ export default function JournalEntryList({
                             </span>
                           )}
                           {attachmentCounts[entry.id] ? (
-                            <button
-                              type="button"
-                              aria-label={t('view_attachments')}
-                              title={t('attachment_count_tooltip', { count: attachmentCounts[entry.id] })}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setPreviewEntryId(entry.id)
-                              }}
-                              className="inline-flex items-center gap-0.5 rounded-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"
-                            >
-                              <PaperClipIcon className="h-3.5 w-3.5" />
-                              <span className="text-xs tabular-nums">{attachmentCounts[entry.id]}</span>
-                            </button>
+                            // A moment's hover shows the first underlag on a
+                            // desktop; the click opens them all, as before.
+                            firstDocumentId ? (
+                              <UnderlagHoverPreview
+                                documentId={firstDocumentId}
+                                label={t('underlag_preview_label', { voucher: formatVoucher(entry) })}
+                              >
+                                <span className="inline-flex">{paperclip}</span>
+                              </UnderlagHoverPreview>
+                            ) : (
+                              paperclip
+                            )
                           ) : (
                             attachmentCountsLoaded && NEEDS_ATTACHMENT.has(entry.source_type) && entry.status === 'posted' && !invoiceReferenced.has(entry.id) && (
                               noDocRequired.has(entry.id) ? (
-                                <span title={t('no_doc_required_indicator_tooltip')}>
+                                <span
+                                  role="img"
+                                  aria-label={t('no_doc_required_indicator_tooltip')}
+                                  title={t('no_doc_required_indicator_tooltip')}
+                                  className={ROW_MARKER_REVEAL_CLASS}
+                                >
                                   <NoSymbolIcon className="h-3.5 w-3.5 text-muted-foreground" />
                                 </span>
                               ) : (
@@ -1969,20 +2172,25 @@ export default function JournalEntryList({
                     </tr>
                     {isExpanded && (
                       <tr data-no-stagger>
-                        <td colSpan={6} className="border-b-hairline p-0">
+                        <td colSpan={7} className="border-b-hairline p-0">
                           <RowFoldout>
-                            <div className="px-1 pb-6 pt-1 sm:pl-9 sm:pr-4">
+                            {/* sm:pr-2: the foldout ends on the row's
+                                right text edge, so Kredit does too. */}
+                            <div className="px-1 pb-6 pt-1 sm:pl-9 sm:pr-2">
                               {lines.length === 0 ? (
                                 <p className="text-sm text-muted-foreground py-2">{t('no_lines')}</p>
                               ) : (
-                                <VoucherLinesTable
-                                  aria-label={formatVoucher(entry)}
-                                  showTotals
-                                  redundantTexts={[entry.description]}
-                                  lines={voucherLineViews(
-                                    lines.slice().sort((a, b) => a.sort_order - b.sort_order),
-                                  )}
-                                />
+                                <div ref={expandedLinesRef}>
+                                  <VoucherLinesTable
+                                    aria-label={formatVoucher(entry)}
+                                    showTotals
+                                    redundantTexts={[entry.description]}
+                                    amountColumnWidths={expandedLineWidths}
+                                    lines={voucherLineViews(
+                                      lines.slice().sort((a, b) => a.sort_order - b.sort_order),
+                                    )}
+                                  />
+                                </div>
                               )}
 
                               {entry.notes && (
@@ -2202,7 +2410,7 @@ export default function JournalEntryList({
           entry={correctionEntry}
           open={!!correctionEntry}
           onOpenChange={(open) => { if (!open) setCorrectionEntry(null) }}
-          onCorrected={() => { setCorrectionEntry(null); fetchEntries() }}
+          onCorrected={() => { setCorrectionEntry(null); refreshVoucherSeriesLine(); fetchEntries() }}
         />
       )}
 

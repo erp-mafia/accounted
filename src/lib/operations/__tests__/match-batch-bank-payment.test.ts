@@ -246,3 +246,23 @@ describe('gnubok_match_batch_allocate staged with a payment the bank holds', () 
     expect(extras({ allocations_kind: 'supplier_invoice' }).complianceNote).toBeUndefined()
   })
 })
+
+describe('transactionsMatchBatch: what the staged proposal carries', () => {
+  it('the verifikat it books first per deferred invoice, a supplier invoice\'s registration and a sale, beside the samlingsverifikation', () => {
+    const stage = transactionsMatchBatch.mcp!.stage!
+    const registration = { supplier_invoice_id: 'si-1', journal_entry: { entry_date: '2026-09-20', lines: [] } }
+    const sale = { invoice_id: 'inv-1', journal_entry: { entry_date: '2026-09-15', lines: [] } }
+    const staged = stage.preview!(
+      { transaction_id: 'tx-1', allocations: [] },
+      { expected_entry_date: '2026-09-27', expected_lines: [], books_registration_first: true, registration_entries: [registration], books_sale_first: true, sale_entries: [sale] },
+    )
+    expect(staged).toMatchObject({
+      expected_entry_date: '2026-09-27',
+      books_registration_first: true,
+      registration_entries: [registration],
+      books_sale_first: true,
+      sale_entries: [sale],
+    })
+    expect(stage.preview!({ transaction_id: 'tx-1', allocations: [] }, { expected_lines: [] })).not.toHaveProperty('registration_entries')
+  })
+})

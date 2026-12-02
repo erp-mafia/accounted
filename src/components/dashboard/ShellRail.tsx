@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode } from 'react'
 import { NavLink } from './NavLink'
-import { ArrowUpTrayIcon, MagnifyingGlassIcon, PlusIcon, type Icon } from '@/components/icons'
+import { ArrowUpTrayIcon, ChevronDoubleLeftIcon, ChevronDoubleRightIcon, MagnifyingGlassIcon, PlusIcon, type Icon } from '@/components/icons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
@@ -49,6 +49,20 @@ interface ShellRailProps {
   /** Pinned at the bottom, in view without scrolling: Agenter, Inställningar, Byrå. */
   foot: RailEntry[]
   disabledTitle: string
+  /**
+   * Hides and shows the area sidebar (components/dashboard/
+   * use-nav-side-hidden.ts), under the foot: the rail stays when the sidebar
+   * goes, so this is where it comes back. Absent: no button.
+   */
+  sidebarToggle?: {
+    /** The sidebar is hidden now. */
+    hidden: boolean
+    /** What a press does: "Dölj menyn" while it shows, "Visa menyn" while it is hidden. */
+    label: string
+    /** The sidebar's id. */
+    controls: string
+    onToggle: () => void
+  }
 }
 
 const RAIL_CONTROL_CLASS =
@@ -79,7 +93,7 @@ const RAIL_IDLE_CLASS = 'text-foreground/80 hover:bg-secondary/60 hover:text-for
  * button's text, so it is also its accessible name, and a tooltip appears
  * only where it says more than the name does.
  */
-export function ShellRail({ ariaLabel, creates, createLabel, searchLabel, onSearch, groups, foot, disabledTitle }: ShellRailProps) {
+export function ShellRail({ ariaLabel, creates, createLabel, searchLabel, onSearch, groups, foot, disabledTitle, sidebarToggle }: ShellRailProps) {
   const tip = (key: string, control: ReactNode, lines: (string | null | undefined)[], side: 'right' | 'bottom' = 'right') => {
     const said = lines.filter((line): line is string => !!line)
     if (said.length === 0) return <Fragment key={key}>{control}</Fragment>
@@ -188,6 +202,25 @@ export function ShellRail({ ariaLabel, creates, createLabel, searchLabel, onSear
           ))}
       </div>
       {foot.length > 0 && <div className="flex flex-shrink-0 flex-col gap-1 px-1.5">{foot.map(button)}</div>}
+      {sidebarToggle && (
+        <div className="flex flex-shrink-0 justify-center pt-1">
+          {tip(
+            'sidebar',
+            // A disclosure: its name says what a press does, aria-expanded what the sidebar is now.
+            <button
+              type="button"
+              aria-label={sidebarToggle.label}
+              aria-expanded={!sidebarToggle.hidden}
+              aria-controls={sidebarToggle.controls}
+              onClick={sidebarToggle.onToggle}
+              className={cn(RAIL_TOOL_CLASS, RAIL_IDLE_CLASS)}
+            >
+              {sidebarToggle.hidden ? <ChevronDoubleRightIcon className="h-5 w-5" /> : <ChevronDoubleLeftIcon className="h-5 w-5" />}
+            </button>,
+            [sidebarToggle.label],
+          )}
+        </div>
+      )}
     </nav>
   )
 }

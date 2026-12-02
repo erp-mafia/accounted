@@ -161,11 +161,9 @@ export async function createSchedulesForCustomerInvoice(
   originJournalEntryId: string,
   entityType: EntityType = 'enskild_firma',
 ): Promise<ScheduleCreationResult> {
-  const accrualItems = items.filter(
-    (item) => itemHasAccrual(item) && item.line_type !== 'text' && !item.deduction_type,
-  )
+  const plans = customerInvoiceAccrualPlans(invoice, items, entityType)
   const result: ScheduleCreationResult = { created: 0, failed: 0, releasesFailed: 0 }
-  if (accrualItems.length === 0) return result
+  if (plans.length === 0) return result
 
   const { data: existing } = await supabase
     .from('accrual_schedules')
@@ -182,21 +180,10 @@ export async function createSchedulesForCustomerInvoice(
   // (generatePerRateLines): item bag wins per key over the invoice default.
   const defaultDimensions = coerceDimensionsBag(invoice.default_dimensions)
 
-  for (const item of accrualItems) {
+  for (const { item, targetAccount, balanceAccount, totalSek } of plans) {
     if (item.id && covered.has(item.id)) continue
-    const target = resolveRevenueTarget(item, invoice.vat_treatment, entityType)
-    // reverse_charge/export lines keep their statutory account (3308/3305) so
-    // ruta 39/40 in the momsdeklaration stay correct: never deferred. The
-    // generator applies the same exclusion, so the net stays on 3308/3305.
-    if (target.special) continue
     let scheduleId: string
     try {
-      const targetAccount = target.account
-      const totalSek =
-        Math.round(
-          resolveSekAmount(item.line_total, null, invoice.currency, invoice.exchange_rate) *
-            100,
-        ) / 100
       const schedule = await createAccrualSchedule(
         supabase,
         companyId,
@@ -205,8 +192,7 @@ export async function createSchedulesForCustomerInvoice(
           direction: 'revenue',
           invoiceId: invoice.id,
           invoiceItemId: item.id ?? null,
-          balanceAccount:
-            item.accrual_balance_account ?? suggestBalanceAccount('revenue', targetAccount),
+          balanceAccount,
           targetAccount,
           totalAmountSek: totalSek,
           periodStart: item.accrual_period_start as string,
@@ -253,6 +239,47 @@ export async function createSchedulesForCustomerInvoice(
   }
 
   return result
+}
+
+/** One periodiserad line of a customer invoice as its schedule takes it. */
+export interface CustomerInvoiceAccrualPlan {
+  item: InvoiceItem
+  /** The revenue account each month credits. */
+  targetAccount: string
+  /** The interim account: 29xx förutbetald, 17xx upplupen. */
+  balanceAccount: string
+  totalSek: number
+}
+
+/**
+ * The lines of a customer invoice that get a schedule, each with the accounts
+ * and the amount in kronor it is created with: a line with a periodisering
+ * period, not a text row, not a ROT/RUT deduction, and not a reverse-charge
+ * or export line, whose statutory account (3308/3305) keeps ruta 39/40 right
+ * and is never deferred (the generator applies the same exclusion, so the net
+ * stays there). One rule for creating the schedules and for what a staged
+ * issue of the invoice says it posts (lib/pending-operations/filed-vat-note.ts).
+ */
+export function customerInvoiceAccrualPlans(
+  invoice: Pick<Invoice, 'vat_treatment' | 'currency' | 'exchange_rate'>,
+  items: InvoiceItem[],
+  entityType: EntityType,
+): CustomerInvoiceAccrualPlan[] {
+  return items
+    .filter((item) => itemHasAccrual(item) && item.line_type !== 'text' && !item.deduction_type)
+    .flatMap((item) => {
+      const target = resolveRevenueTarget(item, invoice.vat_treatment, entityType)
+      if (target.special) return []
+      return [
+        {
+          item,
+          targetAccount: target.account,
+          balanceAccount: item.accrual_balance_account ?? suggestBalanceAccount('revenue', target.account),
+          totalSek:
+            Math.round(resolveSekAmount(item.line_total, null, invoice.currency, invoice.exchange_rate) * 100) / 100,
+        },
+      ]
+    })
 }
 
 /**

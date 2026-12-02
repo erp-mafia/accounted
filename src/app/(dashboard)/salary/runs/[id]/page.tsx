@@ -46,16 +46,25 @@ import {
 import { TaxPaymentPanel } from '@/components/salary/TaxPaymentPanel'
 import { RunHeader } from '@/components/salary/run/RunHeader'
 import { RunProgressBar } from '@/components/salary/run/RunProgressBar'
-import { RunKpiCards } from '@/components/salary/run/RunKpiCards'
 import { RunEmployeesTable } from '@/components/salary/run/RunEmployeesTable'
 import { RunCalculationDetails } from '@/components/salary/run/RunCalculationDetails'
 import { RunJournalPreview, type PreviewData } from '@/components/salary/run/RunJournalPreview'
 import { RunFoldSection } from '@/components/salary/run/RunFoldSection'
 import { ForaReportDialog } from '@/components/salary/run/ForaReportDialog'
+import { ApprovePaydayDialog } from '@/components/salary/run/ApprovePaydayDialog'
 import { UsageLimitDialog } from '@/components/settings/UsageLimitDialog'
 import { formatRunAmount, periodLabelOf, type RunDetail } from '@/components/salary/run/types'
-import { isPaymentDateAhead, needsFuturePayoutConfirm } from '@/lib/salary/payout-date'
+import {
+  isPaymentDateAhead,
+  needsFuturePayoutConfirm,
+  needsPassedPayoutConfirm,
+  suggestedPayoutDate,
+} from '@/lib/salary/payout-date'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatDate } from '@/lib/utils'
+import { useCapability } from '@/contexts/CompanyContext'
+import { CAPABILITY } from '@/lib/entitlements/keys'
+import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import {
   agiReportingPeriod,
   formatAgiPeriodCompact,
@@ -110,6 +119,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // Non-null while the "Godkänn ändå?" dialog is open: holds the missing
   // bank-detail reasons returned by the approve route (overridable block).
   const [approveOverride, setApproveOverride] = useState<string[] | null>(null)
+  // Non-null while Godkänn's payment-date question is open (the date is today
+  // or has passed): the day it was asked and the date it proposes.
+  const [paydayPrompt, setPaydayPrompt] = useState<{ today: string; suggested: string } | null>(null)
   const [preferredPaymentFormat, setPreferredPaymentFormat] = useState<'bg_lb' | 'pain001'>('pain001')
   // undefined = settings not loaded yet, null = confirmed missing. The panel
   // only warns on null, so a failed settings fetch never shows a false alarm.
@@ -134,6 +146,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status))
   const inBankPayment = bankPayments.live.length > 0
   const [payDialogOpen, setPayDialogOpen] = useState(false)
+  // Skicka lönebesked's channel dialog, opened from the ⋯ menu or the step bar.
+  const [payslipDialogOpen, setPayslipDialogOpen] = useState(false)
+  const hasEmailSend = useCapability(CAPABILITY.email_send)
   // How the payslips can go out: the email link, plus each digital mailbox
   // (Billo, Kivra) the company sends through, read once. A failed read
   // leaves the email link alone, as before the mailboxes.
@@ -1014,6 +1029,71 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     handleAction('review')
   }
 
+  // Godkänn on or after the payment date: the net pay cannot leave the bank
+  // that day, and the date decides the verifikat date and the AGI month.
+  // Ask first, with the next banking day proposed (needsPassedPayoutConfirm);
+  // the person keeps the date or moves it, the date never moves by itself.
+  function handleApprove() {
+    if (!run) return
+    if (needsPassedPayoutConfirm(run.payment_date, noPayout)) {
+      const today = todayIsoStockholm()
+      setPaydayPrompt({ today, suggested: suggestedPayoutDate(today) })
+      return
+    }
+    void doApprove(false)
+  }
+
+  // Moving the date of a run in review: the date changes only in draft and
+  // skatteavdrag follows it, so the run goes back to draft, takes the date,
+  // is calculated again and returns to review, where Godkänn waits again
+  // with the new figures on screen. A step that fails stops the walk and
+  // shows the run as it then is.
+  async function moveDateBeforeApproval(date: string) {
+    setActionLoading('payday_move')
+    async function stoppedAt(res: Response): Promise<boolean> {
+      if (res.ok) return false
+      const result = await res.json().catch(() => ({}))
+      toast({
+        title: t('toast_status_failed'),
+        description: getErrorMessage(result, { context: 'salary', statusCode: res.status }),
+        variant: 'destructive',
+      })
+      return true
+    }
+    const post = (step: string) => fetch(`/api/salary/runs/${id}/${step}`, { method: 'POST' })
+    try {
+      if (await stoppedAt(await post('revert'))) return
+      const patched = await fetch(`/api/salary/runs/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payment_date: date }),
+      })
+      if (await stoppedAt(patched)) return
+      const calculated = await post('calculate')
+      if (await stoppedAt(calculated)) return
+      const payload = await calculated.json().catch(() => ({}))
+      const warnings = (payload.warnings as string[] | undefined) ?? []
+      if (await stoppedAt(await post('review'))) return
+      toast({
+        title: t('toast_payday_moved', { date: formatDate(date) }),
+        description: t('toast_payday_moved_hint'),
+      })
+      for (const warning of warnings) {
+        toast({ title: t('toast_calculation_warning'), description: warning })
+      }
+    } catch (err) {
+      toast({
+        title: t('toast_status_failed'),
+        description: err instanceof Error ? getErrorMessage(err) : t('unknown_error'),
+        variant: 'destructive',
+      })
+    } finally {
+      setPaydayPrompt(null)
+      await loadRun()
+      setActionLoading(null)
+    }
+  }
+
   // Markera som betald records that the net pay has left the bank; it posts
   // nothing, but Bokför then books the payout on the payment date. With that
   // date still ahead it is rarely true yet, so ask first (crm#1216). The
@@ -1078,6 +1158,47 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const bankPaymentsKnown = bankPayments.available !== null && bankPayments.orders !== null
   const payViaBankFirst = canPayViaBank && bankPaymentsKnown && !inBankPayment
 
+  // Skicka lönebesked: by email at once, or the channel dialog when a mailbox
+  // (Kivra, Billo) can carry them.
+  function startPayslipSend() {
+    if (payslipChannels.length > 1) setPayslipDialogOpen(true)
+    else void handleSendPayslips('email')
+  }
+
+  // While the bank pays out an approved run, the payslips are the one thing
+  // that can be done (they are open from Godkänd on): the step bar offers
+  // them until they have gone out.
+  const sendPayslipsStep =
+    hasEmailSend && (run.payslip_deliveries_summary?.sent ?? 0) === 0
+      ? { key: 'payslips-send', label: t('action_send_payslips'), onClick: startPayslipSend }
+      : null
+
+  // ...and says what follows: the day the bank executes the run's payments,
+  // after which the run is paid by itself, booked and declared; and the day
+  // the period's tax must be on the skattekonto (getAgiPaymentDueDate).
+  const bankPayoutDate =
+    run.status === 'approved' && inBankPayment
+      ? (bankPayments.live
+          .map((order) => order.requested_execution_date)
+          .filter(Boolean)
+          .sort()
+          .at(-1) ?? run.payment_date)
+      : null
+  const dueSettings = companySettings as unknown as { vat_registered?: boolean; vat_taxable_base_over_40m?: boolean } | null
+  const agiPeriod = agiReportingPeriod(run)
+  const taxDueDate =
+    bankPayoutDate && dueSettings
+      ? getAgiPaymentDueDate(agiPeriod.periodYear, agiPeriod.periodMonth, {
+          vat_registered: dueSettings.vat_registered === true,
+          vat_taxable_base_over_40m: dueSettings.vat_taxable_base_over_40m === true,
+        })
+      : null
+  const waitingNote = bankPayoutDate
+    ? taxDueDate
+      ? t('bank_payout_waiting_note_due', { date: formatDate(bankPayoutDate), due: formatDate(taxDueDate) })
+      : t('bank_payout_waiting_note', { date: formatDate(bankPayoutDate) })
+    : null
+
   // The one next step for the current status, mirrored as a prominent header
   // button - the rail alone buried it (nobody found Godkänn).
   const primaryAction = !canWrite
@@ -1092,7 +1213,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           }
       : run.status === 'review'
         ? isCalculated
-          ? { key: 'approve', label: t('action_approve'), onClick: () => doApprove(false) }
+          ? { key: 'approve', label: t('action_approve'), onClick: handleApprove }
           : // Godkänn would be refused: offer the step that makes it possible.
             {
               key: 'calculate',
@@ -1106,19 +1227,27 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
               ? { key: 'pay_bank', label: tBank('pay_button'), onClick: () => setPayDialogOpen(true) }
               : // A bank payment is under way: the run moves to paid by itself
                 // once the bank has executed every payment.
-                inBankPayment || !bankPaymentsKnown
-                ? null
-                : { key: 'paid', label: t('action_mark_paid'), onClick: handleMarkPaid }
+                inBankPayment
+                ? sendPayslipsStep
+                : !bankPaymentsKnown
+                  ? null
+                  : { key: 'paid', label: t('action_mark_paid'), onClick: handleMarkPaid }
           : run.status === 'paid'
             ? { key: 'book', label: t('action_book'), onClick: handleBook }
             : run.status === 'booked' && agiState !== 'signed'
               ? { key: 'agi', label: t('action_submit_agi'), onClick: scrollToAgi }
               : null
 
-  // Calculation detail and the journal preview read best side by side on the
-  // wide canvas; they stack on smaller viewports.
+  const previewEntries = preview
+    ? [preview.salaryEntry, preview.avgifterEntry, preview.vacationEntry, preview.pensionEntry].filter((entry) => entry != null)
+    : []
+  const voucherCount = previewEntries.length
+  const previewUnbalanced = previewEntries.some((entry) => entry.balanced === false)
+
+  // The underlag under the employees: the calculation per employee, then the
+  // verifikat at the full width, where each line fits one row.
   const calculationAndVouchers = (
-    <div className="grid gap-x-12 gap-y-8 lg:grid-cols-2 items-start">
+    <div className="space-y-8">
       <RunCalculationDetails
         periodYear={run.period_year}
         employees={employees}
@@ -1243,6 +1372,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onUnapprove={handleUnapprove}
         payslipChannels={payslipChannels}
         onSendPayslips={(channel) => void handleSendPayslips(channel)}
+        onStartPayslipSend={startPayslipSend}
+        payslipDialogOpen={payslipDialogOpen}
+        onPayslipDialogOpenChange={setPayslipDialogOpen}
         onDownloadPayslips={handleBulkPayslipDownload}
         onDownloadAgi={handleDownloadAgi}
         onOpenForaReport={reportsToFora ? () => setForaOpen(true) : null}
@@ -1273,9 +1405,6 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {payIsCurrent && payPanels}
       {filingPanels}
 
-      {/* Totals of a stale calculation are not the run's figures any more. */}
-      {!isStale && <RunKpiCards run={run} employees={employees} />}
-
       <RunEmployeesTable
         run={run}
         runId={id}
@@ -1292,27 +1421,33 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onAddExpenseClaims={handleAddExpenseClaims}
       />
 
-      {/* What is reviewed before approval; reference after it, folded. */}
-      {run.status === 'draft' || run.status === 'review' ? (
-        calculationAndVouchers
-      ) : (
-        <RunFoldSection kicker={t('underlag_fold_title')}>{calculationAndVouchers}</RunFoldSection>
-      )}
+      {/* The underlag is reference in every status: folded, so the employees,
+          their totals and the step fit one screen. A verifikat preview that
+          does not balance is never hidden: it opens the fold. */}
+      <RunFoldSection
+        key={previewUnbalanced ? 'unbalanced' : 'folded'}
+        kicker={voucherCount > 0 ? t('underlag_fold_title_count', { count: voucherCount }) : t('underlag_fold_title')}
+        defaultOpen={previewUnbalanced}
+      >
+        {calculationAndVouchers}
+      </RunFoldSection>
 
       {!payIsCurrent && payPanels}
 
       {/* The step's bar: the one next step for the run's status (Beräkna,
           Till granskning, Godkänn, Betala, Bokför, Lämna in AGI), fixed to
           the bottom. Everything else stays in the top bar's menu. */}
-      {primaryAction && (
-        <StepBar>
-          <Button
-            onClick={primaryAction.onClick}
-            disabled={!!actionLoading}
-            loading={actionLoading === primaryAction.key}
-          >
-            {primaryAction.label}
-          </Button>
+      {(primaryAction || waitingNote) && (
+        <StepBar note={waitingNote}>
+          {primaryAction && (
+            <Button
+              onClick={primaryAction.onClick}
+              disabled={!!actionLoading}
+              loading={actionLoading === primaryAction.key}
+            >
+              {primaryAction.label}
+            </Button>
+          )}
         </StepBar>
       )}
 
@@ -1355,6 +1490,22 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {paydayPrompt && (
+        <ApprovePaydayDialog
+          open
+          run={run}
+          today={paydayPrompt.today}
+          suggestedDate={paydayPrompt.suggested}
+          moving={actionLoading === 'payday_move'}
+          onKeep={() => {
+            setPaydayPrompt(null)
+            void doApprove(false)
+          }}
+          onMove={(date) => void moveDateBeforeApproval(date)}
+          onClose={() => setPaydayPrompt(null)}
+        />
+      )}
 
       <DestructiveConfirmDialog {...dialogProps} />
 

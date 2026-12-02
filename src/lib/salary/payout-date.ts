@@ -1,4 +1,5 @@
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
 
 /**
  * A salary run's payment date is ahead when it falls after today's Swedish
@@ -27,6 +28,33 @@ export function needsFuturePayoutConfirm(
   today: string = todayIsoStockholm(),
 ): boolean {
   return !noPayout && isPaymentDateAhead(paymentDate, today)
+}
+
+/**
+ * Godkänn asks first when the payment date is today or has passed: the net
+ * pay of a run approved on its payment date leaves the bank on a later day
+ * (a bank payment is executed on the first banking day after today at the
+ * earliest), while the verifikat and the AGI month follow the date the run
+ * carries. It asks, it never moves the date: the person keeps it or picks
+ * another, with suggestedPayoutDate as the proposal. A run with no payout
+ * has nothing to send and goes straight on.
+ */
+export function needsPassedPayoutConfirm(
+  paymentDate: string | null | undefined,
+  noPayout: boolean,
+  today: string = todayIsoStockholm(),
+): boolean {
+  return (
+    !noPayout &&
+    typeof paymentDate === 'string' &&
+    paymentDate !== '' &&
+    !isPaymentDateAhead(paymentDate, today)
+  )
+}
+
+/** The payment date Godkänn proposes in that question: the first banking day after today. */
+export function suggestedPayoutDate(today: string = todayIsoStockholm()): string {
+  return earliestExecutionDateIso(today)
 }
 
 export const PAYMENT_DATE_AHEAD_UNCONFIRMED = 'SALARY_RUN_PAYMENT_DATE_AHEAD_UNCONFIRMED' as const

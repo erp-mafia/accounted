@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/table'
 import { ArrowLeftIcon, ArrowRightIcon, ExclamationTriangleIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
-import { formatCurrency, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
 import { cardStatementStats } from '@/lib/import/bank-file/card-statement'
 import type { BankFileParseResult, BankFileDuplicateInfo } from '@/lib/import/bank-file/types'
@@ -128,8 +128,9 @@ export default function BankFilePreviewStep({
           {
             key: 'income',
             label: 'Inkomster',
+            // Money in reads green, as on the bank rows page; money out stays in the ink.
             value: (
-              <div className="space-y-1">
+              <div className="space-y-1 text-success">
                 {totalsRows.map((row) => (
                   <p key={row.currency}>{formatCurrency(row.total_income, row.currency)}</p>
                 ))}
@@ -198,7 +199,7 @@ export default function BankFilePreviewStep({
                       )}
                     </TableCell>
                     <TableCell
-                      className="text-right font-mono text-sm"
+                      className={cn('text-right font-mono text-sm', tx.amount > 0 && 'text-success')}
                     >
                       {formatRowAmount(tx.amount, tx.currency || 'SEK')}
                     </TableCell>

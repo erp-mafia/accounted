@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest'
+import { capitalize, dayHeading, shortDate, tickedAt, weekNumber, weekRange, weekdayName } from '../format'
+
+describe('the dates of the Uppgifter page', () => {
+  it('names ISO weekdays in both languages', () => {
+    expect([1, 4, 7].map((d) => weekdayName(d, 'sv'))).toEqual(['måndag', 'torsdag', 'söndag'])
+    expect([1, 4, 7].map((d) => weekdayName(d, 'en'))).toEqual(['Monday', 'Thursday', 'Sunday'])
+    expect(capitalize('torsdag')).toBe('Torsdag')
+  })
+
+  it('reads a calendar date as the day it is, in any zone', () => {
+    expect(dayHeading('2026-11-26', 'sv')).toBe('Torsdag 26 nov.')
+    expect(dayHeading('2026-11-26', 'en')).toBe('Thursday 26 Nov')
+    expect(shortDate('2027-01-01', 'sv')).toBe('1 jan.')
+    expect(weekRange('2026-11-30', '2026-12-06', 'en')).toBe('30 Nov - 6 Dec')
+  })
+
+  it('shows when a task was ticked on the Swedish clock, summer and winter', () => {
+    expect(tickedAt('2026-11-26T13:02:00Z', 'sv')).toBe('26 nov. 14:02')
+    expect(tickedAt('2026-07-01T22:30:00Z', 'en')).toBe('2 Jul, 00:30')
+  })
+
+  it('reads the week number of an ISO week label', () => {
+    expect(weekNumber('2026-W48')).toBe(48)
+    expect(weekNumber('2027-W01')).toBe(1)
+  })
+})

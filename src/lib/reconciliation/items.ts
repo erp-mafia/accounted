@@ -735,12 +735,14 @@ export async function listAccountItems(
           entry_status: 'posted',
           // mark_entry_as_opening_balance accepts only this shape: a manual or
           // imported verifikat dated on its fiscal year's first day, with no
-          // bank link. Anything else is a movement in the year, so "Märk som
-          // IB" is not offered for it (agent feedback seq 878478).
+          // bank link, on any account (a second leg's row sits on another
+          // one). Anything else is a movement in the year, so "Märk som IB"
+          // is not offered for it (agent feedback seq 878478).
           ib_eligible:
             periodStarts.has(l.entry_date) &&
             (l.source_type === 'manual' || l.source_type === 'import') &&
-            l.remaining_amount == null,
+            l.remaining_amount == null &&
+            !l.linked_elsewhere,
           // A verifikat labelled opening_balance off a year start is listed
           // so the bridge can name it, but no link may name it.
           actions: isBankMovementEntry(l) ? ['match', 'review'] : ['review'],

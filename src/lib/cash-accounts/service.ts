@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CashAccount, CashAccountSource, MappingResult } from '@/types'
 import { createLogger } from '@/lib/logger'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { ledgersWithPostedLines, pickKeeper, type TwinCandidate } from '@/lib/cash-accounts/twins'
@@ -83,49 +84,6 @@ export async function listForCompany(
     return []
   }
   return (data ?? []) as CashAccount[]
-}
-
-/**
- * Primary cash account for a company. Filters by currency when provided. Falls
- * back to the global primary (`is_primary = true`) when no currency-specific
- * match exists.
- *
- * Used by skattekonto-booking's __PRIMARY_SEK__ sentinel and by transfer-pairing
- * to identify the company's default settlement account.
- */
-export async function getPrimary(
-  supabase: SupabaseClient,
-  companyId: string,
-  currency?: string,
-): Promise<CashAccount | null> {
-  let q = supabase
-    .from('cash_accounts')
-    .select('*')
-    .eq('company_id', companyId)
-    .eq('is_primary', true)
-    .limit(1)
-
-  if (currency) q = q.eq('currency', currency.toUpperCase())
-
-  const { data, error } = await q.maybeSingle()
-  if (error) {
-    log.warn('getPrimary failed', { companyId, currency, error: error.message })
-  }
-  if (data) return data as CashAccount
-
-  if (currency) {
-    // Fall back to any-currency primary so a company without a SEK account still
-    // resolves the sentinel: rare but possible (manual cash-on-hand only).
-    const { data: anyPrimary } = await supabase
-      .from('cash_accounts')
-      .select('*')
-      .eq('company_id', companyId)
-      .eq('is_primary', true)
-      .maybeSingle()
-    if (anyPrimary) return anyPrimary as CashAccount
-  }
-
-  return null
 }
 
 /**
@@ -414,10 +372,26 @@ export function findOrphanedCounterLedger(
   return null
 }
 
+/** A counter leg on the ledger of a cash account kept in another currency. */
+export interface CurrencyCounterLeg {
+  account_number: string
+  /** The currency the cash account is kept in. */
+  currency: string
+}
+
 export interface CounterLegGuardResult {
   mappingResult: MappingResult
   /** The 19xx ledger the result must not book its counter leg on, or null. */
   refusedLedger: string | null
+  /**
+   * The counter legs on a cash account kept in another currency (an own
+   * transfer to or from it). Their lines are booked in kronor only: the
+   * engine stamps the currency figure on the line of the row being booked
+   * (withBankLegCurrency), and that account's own row is another row. The
+   * line counts in the currency once that row is linked to the verifikat
+   * (account_line_amounts_from_bank_rows), so a door can say so.
+   */
+  currencyLegs: CurrencyCounterLeg[]
 }
 
 /**
@@ -452,10 +426,10 @@ export async function guardCounterLegs(
     mappingResult.credit_account,
     ...mappingResult.vat_lines.map((l) => l.account_number),
   ].filter(isCounterCashLeg)
-  if (legs.length === 0) return { mappingResult, refusedLedger: null }
+  if (legs.length === 0) return { mappingResult, refusedLedger: null, currencyLegs: [] }
 
   const topology = await loadCashAccountTopology(supabase, companyId)
-  if (!topology) return { mappingResult, refusedLedger: null }
+  if (!topology) return { mappingResult, refusedLedger: null, currencyLegs: [] }
 
   const own = settlementCashAccountId
     ? (topology.rows.find((row) => row.id === settlementCashAccountId) ?? null)
@@ -476,7 +450,7 @@ export async function guardCounterLegs(
       })),
     }
     if (result.debit_account === settlementAccount && result.credit_account === settlementAccount) {
-      return { mappingResult, refusedLedger: rewrittenTwin }
+      return { mappingResult, refusedLedger: rewrittenTwin, currencyLegs: [] }
     }
   }
 
@@ -486,7 +460,14 @@ export async function guardCounterLegs(
     ...result.vat_lines.map((l) => l.account_number),
   ].filter(isCounterCashLeg)
   const orphaned = findOrphanedCounterLedger(remaining, settlementAccount, topology.orphaned)
-  return { mappingResult: result, refusedLedger: orphaned }
+  const currencyLegs = [...new Set(remaining)].flatMap((account): CurrencyCounterLeg[] => {
+    const currencies = new Set(
+      topology.rows.filter((row) => row.ledger_account === account).map((row) => (row.currency ?? 'SEK').toUpperCase()),
+    )
+    const [currency] = currencies
+    return currencies.size === 1 && !isKronorCurrency(currency) ? [{ account_number: account, currency }] : []
+  })
+  return { mappingResult: result, refusedLedger: orphaned, currencyLegs }
 }
 
 export interface CounterLegContext {
@@ -1328,8 +1309,8 @@ export async function resolveDefaultCashAccount(
  *     sync reads; upsertFromPsd2 rewrites it from there. Flipping only this
  *     copy would hide an account that keeps syncing, or show one the picker
  *     turned off because another company claims it.
- *   - never disable the primary: getPrimary() does not filter on enabled, so
- *     the __PRIMARY_SEK__ counter account would keep routing to a hidden row.
+ *   - never disable the primary: the primary must stay an enabled account
+ *     (lib/cash-accounts/primary.ts), not a hidden row.
  *
  * Returns null when no row qualified; the caller re-reads to say why. Open
  * transactions are the caller's check (hasOpenTransactions): they live in

@@ -76,7 +76,7 @@ Electronics >100k SEK/invoice?
 3. Customer personnummer on invoice?            → Required
 4. ROT: fastighetsbeteckning included?          → Required
 5. Skattereduktion amount calculated correctly?
-   ROT: 30% of labor incl. moms (50% May-Dec 2025)
+   ROT: 30% of labor incl. moms (50% for payments 12 May-31 Dec 2025)
    RUT: 50% of labor incl. moms
 6. Combined max per person/year:
    Standard: ROT 50k + RUT 75k, combined cap 75k

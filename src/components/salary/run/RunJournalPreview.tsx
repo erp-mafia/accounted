@@ -8,6 +8,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { CalculatorIcon, DocumentTextIcon } from '@/components/icons'
+import { previewLineTexts } from '@/lib/salary/preview-line-texts'
 import { formatRunAmount } from './types'
 
 export interface EntryPreviewLine {
@@ -92,7 +93,9 @@ export function RunJournalPreview({ preview, onRecalculate, recalculating, under
         <p className="text-sm text-muted-foreground">{t('journal_preview_nollkorning')}</p>
       ) : (
         <div className="space-y-6">
-          {entries.map((entry, idx) => (
+          {entries.map((entry, idx) => {
+            const texts = previewLineTexts(entry)
+            return (
             <div key={idx}>
               <div className="flex items-baseline justify-between gap-3">
                 <h4 className="text-sm font-medium">{entry.description}</h4>
@@ -114,11 +117,13 @@ export function RunJournalPreview({ preview, onRecalculate, recalculating, under
               <div className="overflow-x-auto">
                 <VoucherLinesTable
                   withCurrency
-                  lines={voucherLineViews(entry.lines)}
+                  lines={voucherLineViews(texts.lines)}
+                  redundantTexts={texts.redundant}
                 />
               </div>
             </div>
-          ))}
+            )
+          })}
           {benefitValues !== undefined && benefitValues > 0 && (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
               {t('journal_preview_benefits_note', { amount: formatRunAmount(benefitValues) })}

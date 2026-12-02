@@ -25,7 +25,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { JournalEntrySourceType } from '@/types'
-import { DIMENSION_RULE_POLICY, type DimensionRulePolicy } from '@/lib/bookkeeping/dimension-rule-policy'
+import { DIMENSION_RULE_POLICY } from '@/lib/bookkeeping/dimension-rule-policy'
 import {
   MandatoryDimensionMissingError,
   type MandatoryDimensionViolation,
@@ -182,7 +182,6 @@ export function assertMandatoryDimensions(
 // The per-source-type table lives in dimension-rule-policy.ts (dependency-free,
 // so lib/api/schemas.ts can read it without importing this service).
 export { DIMENSION_RULE_POLICY }
-export type { DimensionRulePolicy }
 
 /** The exempt bucket of DIMENSION_RULE_POLICY, as a set. */
 export const DIMENSION_RULE_EXEMPT_SOURCE_TYPES: ReadonlySet<string> = new Set(

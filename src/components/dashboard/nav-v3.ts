@@ -20,6 +20,7 @@ import {
   ChatBubbleLeftIcon,
   CheckCircleIcon,
   CheckIcon,
+  ClipboardDocumentCheckIcon,
   ClipboardDocumentListIcon,
   ClockIcon,
   Cog6ToothIcon,
@@ -488,6 +489,7 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           { href: '/byra', module: 'byra', labelKey: 'home', icon: HomeIcon },
           { href: '/clients', module: 'byra', labelKey: 'clients', icon: FolderOpenIcon },
+          { href: '/byra/tasks', module: 'byra', labelKey: 'tasks', icon: ClipboardDocumentCheckIcon },
           { href: '/byra/automations', module: 'byra', labelKey: 'automations', icon: BoltIcon },
           { href: '/byra/kpi', module: 'byra', labelKey: 'kpi', icon: ArrowTrendingUpIcon },
         ],

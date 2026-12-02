@@ -156,7 +156,7 @@ import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefu
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
@@ -5437,6 +5437,9 @@ async function commitCorrectEntry(
         },
       },
     })
+    // The corrected verifikat meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, userId, result.corrected.id, log)
     // The original's date took no write (its period was locked, perhaps
     // after the proposal was staged): the pair landed in the first open
     // period, and the answer says so instead of implying the original's date.
@@ -5589,18 +5592,29 @@ async function commitCreateSalaryRun(
   try {
     const { createSalaryRunWithEmployees } = await import('@/lib/salary/create-run')
     const { SalaryDeviationPeriodError } = await import('@/lib/salary/deviation-period')
+    // An extra run beside the period's run (several runs in one month).
+    const extraRun = params.extra_run === true
     try {
       const { run, employeeCount, deviationWindow } = await createSalaryRunWithEmployees(
         supabase,
         companyId,
         userId,
-        { periodYear, periodMonth, paymentDate, deviationPeriodStart, deviationPeriodEnd, voucherSeries },
+        {
+          periodYear,
+          periodMonth,
+          paymentDate,
+          deviationPeriodStart,
+          deviationPeriodEnd,
+          voucherSeries,
+          ...(extraRun ? { extraRun: true } : {}),
+        },
       )
       return {
         data: {
           salary_run_id: (run as { id?: string }).id,
           employee_count: employeeCount,
           period: `${periodYear}-${String(periodMonth).padStart(2, '0')}`,
+          ...(extraRun ? { run_number: (run as { run_number?: number }).run_number ?? 1 } : {}),
           deviation_period_start: deviationWindow.start,
           deviation_period_end: deviationWindow.end,
         },
@@ -5611,6 +5625,10 @@ async function commitCreateSalaryRun(
           error: err.message,
           status: err.code === 'SALARY_RUN_DEVIATION_PERIOD_OVERLAP' ? 409 : 400,
         }
+      }
+      // By name, so a mocked module still matches (SalaryExtraRunError).
+      if (err instanceof Error && err.name === 'SalaryExtraRunError') {
+        return { error: err.message, status: 409 }
       }
       throw err
     }

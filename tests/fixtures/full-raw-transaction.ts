@@ -43,6 +43,9 @@ export function fullRawTransaction(overrides: Partial<RawTransaction> = {}): Req
     // insert_bank_transaction leaves them out, and a bank row has none.
     billing_country: null,
     card_country: null,
+    // Only the Stripe feed marks a Managed Payments sale, through the plain
+    // insert (its own test in ingest.test.ts).
+    stripe_managed_payments: false,
     instructed_amount: -2.22,
     instructed_currency: 'EUR',
     exchange_rate: 11.26,

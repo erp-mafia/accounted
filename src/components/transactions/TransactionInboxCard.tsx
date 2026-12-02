@@ -501,6 +501,12 @@ export default function TransactionInboxCard({
                   .join(' · ')}
               </span>
             )}
+            {/* A sale Stripe made as the seller: its VAT is Stripe's, not the buyer country's. */}
+            {transaction.stripe_managed_payments && (
+              <span className="hidden shrink-0 text-xs text-muted-foreground md:inline" title={t('managed_payments_title')}>
+                {t('managed_payments_marker')}
+              </span>
+            )}
           </span>
         </td>
         {columns.has('category') && (

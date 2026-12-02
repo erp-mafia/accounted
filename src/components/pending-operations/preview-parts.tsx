@@ -38,7 +38,7 @@ export const ReviewTitleContext = createContext<string | null>(null)
 
 
 /** A text longer than this reads as a paragraph: it sits under its label, left-aligned, at a readable width. */
-const STACKED_TEXT = 90
+export const STACKED_TEXT = 90
 
 /** The mark a missing required field carries in place of its value. */
 export function MissingMark() {

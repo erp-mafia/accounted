@@ -183,6 +183,14 @@ export interface ImportBankFileInput {
   account?: BankFileAccountIdentity | null
   /** A viewer's rows land raw: no matching, no categorizing, no sweep. */
   rawInsertOnly?: boolean
+  /**
+   * The session's own client writes (the dashboard door): a switch of the
+   * active company in another tab stops the import where the database first
+   * refuses a row, and it answers ACTIVE_COMPANY_CHANGED with how far it got
+   * (IngestOptions.stopAtCompanySwitch). Unset for an API key, which has no
+   * active company to switch.
+   */
+  stopAtCompanySwitch?: boolean
   /** Rows of this file the parser could not read, for a door whose caller saw no preview. */
   unreadRows?: BankFileParseIssue[]
   /** How the file came in, for its arrival. */
@@ -261,6 +269,7 @@ export async function importBankFile(
     if (settlementAccount) ingestOptions.settlementAccount = settlementAccount
     if (input.rawInsertOnly) ingestOptions.rawInsertOnly = true
     if (sieOverlap) ingestOptions.skipAutoCategorization = true
+    if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
     const ingest = await ingestTransactions(
       supabase, companyId, userId, transactions.map((tx, index) => toRawTransaction(tx, format, index)), ingestOptions,
     )
@@ -272,6 +281,48 @@ export async function importBankFile(
         details: ingest.first_error.details,
         hint: ingest.first_error.hint,
       })
+    }
+
+    // transaction.synced for the rows that entered. Best effort: the rows are in.
+    const announceEntered = async () => {
+      if (ingest.imported === 0 || ingest.transaction_ids.length === 0) return
+      try {
+        await announceSyncedTransactions(supabase, {
+          companyId, userId, transactionIds: ingest.transaction_ids, log, context: { importId },
+        })
+      } catch (err) {
+        log.warn('transaction.synced event emission failed', err as Error)
+      }
+    }
+
+    // Stopped where the session could no longer write in this company: its
+    // active company was switched in another tab. The record, the sweep and
+    // the arrival are writes it cannot make there either, so the record stays
+    // `processing`, which lets the same file through again (the parse step
+    // refuses only a completed one): imported in the right company, it skips
+    // the rows that went in and takes the rest. Those rows are announced now,
+    // as that run will skip them.
+    if (ingest.rows_left_at_company_switch !== undefined) {
+      const left = ingest.rows_left_at_company_switch
+      const total = transactions.length
+      log.warn('bank file import stopped: the session may no longer write in this company', {
+        importId,
+        imported: ingest.imported,
+        duplicates: ingest.duplicates,
+        rowsLeft: left,
+      })
+      await announceEntered()
+      return {
+        ok: false,
+        code: 'ACTIVE_COMPANY_CHANGED',
+        details: { import_id: importId, imported: ingest.imported, rows_left: left, rows: total },
+        messageSv:
+          `Det aktiva företaget byttes i en annan flik, så importen stoppades. ${left} av ${total} rader importerades inte. ` +
+          'Importera samma fil igen i rätt företag: raderna som redan finns hoppas över.',
+        messageEn:
+          `The active company was switched in another tab, so the import stopped. ${left} of ${total} rows were not imported. ` +
+          'Import the same file again in the right company: the rows already there are skipped.',
+      }
     }
 
     const everyRowFailed = ingest.errors > 0 && ingest.imported === 0
@@ -286,7 +337,7 @@ export async function importBankFile(
       : null
     const errorMessage = [ingestProblem, unreadProblem].filter(Boolean).join('. ') || null
 
-    const { error: completionError } = await supabase
+    const { data: completedRows, error: completionError } = await supabase
       .from('bank_file_imports')
       .update({
         imported_count: ingest.imported,
@@ -297,25 +348,22 @@ export async function importBankFile(
       })
       .eq('id', importId)
       .eq('company_id', companyId)
+      .select('id')
     // The rows are in, so a failed status write fails nothing. It must not be
     // silent either: an unchecked error here once hid a phantom column, and
-    // the row stayed `processing` with zeroed counters for ever.
+    // the row stayed `processing` with zeroed counters for ever. No row
+    // matched means the session no longer writes in this company (a switch in
+    // another tab after the last row): the record stays `processing`, and
+    // importing the same file again in the right company completes it.
     if (completionError) log.warn('failed to finalize bank_file_imports record', { importId, error: completionError.message })
+    else if (!completedRows?.length) log.warn('bank_file_imports record not finalized: no row matched', { importId })
 
     // No sweep for a raw insert: it updates transactions, which a viewer cannot.
     if (sieOverlap && ingest.imported > 0 && !input.rawInsertOnly) {
       await sweepOverlap(ctx, importId, dateFrom, dateTo)
     }
 
-    if (ingest.imported > 0 && ingest.transaction_ids.length > 0) {
-      try {
-        await announceSyncedTransactions(supabase, {
-          companyId, userId, transactionIds: ingest.transaction_ids, log, context: { importId },
-        })
-      } catch (err) {
-        log.warn('transaction.synced event emission failed', err as Error)
-      }
-    }
+    await announceEntered()
 
     if (!everyRowFailed) {
       await recordBankFileArrival(supabase, {

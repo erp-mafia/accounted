@@ -3,16 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /**
- * A knowledge item's text, in the picture's Kunskap panel and on the item's
- * own page (both KnowledgeItemView) and on the catalogue's item page
- * (ItemDetail): shown from after the file's front matter, while the copy
- * control still copies the whole text the agent reads. The rule itself is
- * tested in lib/agent-skills/__tests__/front-matter.test.ts.
+ * A knowledge item's text, in the picture's Kunskap panel (KnowledgeItemView)
+ * and on the catalogue's item page (ItemDetail): shown from after the file's
+ * front matter, while the copy control still copies the whole text the agent
+ * reads. The rule itself is tested in
+ * lib/agent-skills/__tests__/front-matter.test.ts.
  */
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8')
 const VIEW_SRC = read('KnowledgeItemView.tsx')
 const DETAIL_SRC = read('ItemDetail.tsx')
-const PAGE_SRC = read('KnowledgeItemPage.tsx')
 const FOLDERS_SRC = read('KnowledgeFolders.tsx')
 
 describe('a knowledge item\'s text is shown without its front matter', () => {
@@ -29,8 +28,7 @@ describe('a knowledge item\'s text is shown without its front matter', () => {
     expect(DETAIL_SRC).not.toMatch(/CopyIcon text=\{stripFrontMatter/)
   })
 
-  it('is the one view both the panel and the item\'s own page show', () => {
-    expect(PAGE_SRC).toContain('<KnowledgeItemView option={option} companyId={companyId} />')
+  it('is the view the panel shows', () => {
     expect(FOLDERS_SRC).toContain('<KnowledgeItemView option={opened} companyId={company.id} />')
   })
 

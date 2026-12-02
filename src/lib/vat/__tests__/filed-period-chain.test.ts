@@ -36,6 +36,16 @@ function fakeSupabase(tables: Record<string, Row[]>, opts: { failTable?: string 
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as Logger
 
+/** The staged note's text, as compliance_warning carries it. */
+async function stagedNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  op: Parameters<typeof stagedFiledVatNote>[1],
+  logger: Logger,
+): Promise<string | null> {
+  return (await stagedFiledVatNote({ supabase, companyId, userId: 'u-1', log: logger }, op))?.text ?? null
+}
+
 const SETTINGS = {
   entity_type: 'aktiebolag',
   fiscal_year_start_month: 1,
@@ -228,7 +238,7 @@ describe('a rättelse of a verifikat dated in a filed momsperiod', () => {
 })
 
 describe('a staged proposal that would change a filed momsdeklaration', () => {
-  const note = (op: Parameters<typeof stagedFiledVatNote>[2]) => stagedFiledVatNote(fakeSupabase(company()), 'c-1', op, log)
+  const note = (op: Parameters<typeof stagedFiledVatNote>[1]) => stagedNote(fakeSupabase(company()), 'c-1', op, log)
   const mirrored = (lines: ReturnType<typeof purchase>) =>
     lines.map((l) => ({ ...l, debit_amount: l.credit_amount, credit_amount: l.debit_amount }))
 
@@ -277,7 +287,7 @@ describe('a staged proposal that would change a filed momsdeklaration', () => {
     const client = fakeSupabase(company({ journal_entries: [{ source_type: 'manual', lines: [kept, ...struck] }] }))
 
     expect(
-      await stagedFiledVatNote(
+      await stagedNote(
         client,
         'c-1',
         {
@@ -307,7 +317,7 @@ describe('a staged proposal that would change a filed momsdeklaration', () => {
     const client = fakeSupabase(company({ journal_entries: [{ source_type: 'manual', lines: purchase('6540', 100) }] }))
 
     expect(
-      await stagedFiledVatNote(
+      await stagedNote(
         client,
         'c-1',
         {
@@ -331,7 +341,7 @@ describe('a staged proposal that would change a filed momsdeklaration', () => {
     })
 
     expect(
-      await stagedFiledVatNote(
+      await stagedNote(
         fakeSupabase(tables),
         'c-1',
         {

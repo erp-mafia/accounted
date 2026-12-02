@@ -18,6 +18,13 @@ describe('priorYearDeficit (INK2S 4.14 a reminder)', () => {
     expect(priorYearDeficitWarning(hint!)).toContain('punkt 4.14a')
   })
 
+  it("counts last year's koncernbidragsspärrat 4.14 c with its 4.16, as point 1.2 does", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'period-0', name: 'Räkenskapsår 2024', period_end: '2024-12-31' } })
+    const hint = await priorYearDeficit(supabase as never, 'company-1', CURRENT, async () => ({ ink2s: { '7770': 50_000, '7672': 300_000 } }))
+    expect(hint).toEqual({ fiscalPeriodName: 'Räkenskapsår 2024', deficit: 350_000 })
+  })
+
   it('is quiet when last year ended in an överskott', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'period-0', name: '2024', period_end: '2024-12-31' } })

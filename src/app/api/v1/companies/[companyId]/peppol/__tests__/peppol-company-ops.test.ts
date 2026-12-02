@@ -33,10 +33,16 @@ vi.mock('@/lib/entitlements/multi-user', async () => {
   return { ...actual, getMultiUserState: vi.fn().mockResolvedValue({ state: 'active' }), isMembershipDormant: () => false }
 })
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(() => { throw new Error('no session client on the v1 door') }),
-  createServiceClient: vi.fn(() => { throw new Error('the v1 door already runs on service role') }),
-}))
+// The v1 door never reaches for a cookie-bound client. Registering and the
+// access request take their own service-role client on every door (they also
+// run as the person when approved under Att göra): here the same mock.
+vi.mock('@/lib/supabase/server', async () => {
+  const keys = await import('@/lib/auth/api-keys')
+  return {
+    createClient: vi.fn(() => { throw new Error('no session client on the v1 door') }),
+    createServiceClient: vi.fn(() => keys.createServiceClientNoCookies()),
+  }
+})
 const sendEmailMock = vi.fn()
 vi.mock('@/lib/email/service', () => ({
   getEmailService: () => ({ sendEmail: (...a: unknown[]) => sendEmailMock(...a), isConfigured: () => true }),
@@ -46,6 +52,8 @@ import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-key
 import { GET as registrationGet, POST as registrationPost } from '../registration/route'
 import { POST as accessRequestPost } from '../access-request/route'
 import { isIdempotencyClaim } from '@/tests/helpers'
+import { peppolRegister, peppolRequestAccess } from '@/lib/operations/peppol'
+import { createLogger } from '@/lib/logger'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -366,6 +374,32 @@ describe('POST /api/v1/companies/:companyId/peppol/registration', () => {
     mockServiceClient.mockReturnValue(ownerClient({ company_members: role('admin') }))
     expect((await post()).status).toBe(201)
   })
+
+  it('approved under Att göra (the operation run as the person) records the choice and registers through service role', async () => {
+    // The person's JWT reads peppol_access but may not write it, nor
+    // peppol_registrations: the old "permission denied for table peppol_access".
+    const refused = { data: null, error: { message: 'permission denied for table peppol_access', code: '42501' } }
+    const session = ownerClient({
+      peppol_access: [{ data: { ...GRANT, receive_enabled: false }, error: null }, refused],
+      peppol_registrations: refused,
+    })
+    const service = ownerClient({
+      peppol_access: [
+        { data: { ...GRANT, receive_enabled: false }, error: null },
+        { data: [{ company_id: COMPANY_ID }], error: null },
+      ],
+    })
+    mockServiceClient.mockReturnValue(service)
+    const outcome = await peppolRegister.run(
+      { supabase: session as never, companyId: COMPANY_ID, userId: 'user-1', log: createLogger('test'), pendingOperationId: 'op-1' },
+      {},
+      { dryRun: false },
+    )
+    expect(outcome).toMatchObject({ ok: true, data: { registration: { registration_id: REG_ID, status: 'registered' } } })
+    expect(session.calls.filter((c) => (c.table === 'peppol_access' || c.table === 'peppol_registrations') && WRITES.has(c.method))).toEqual([])
+    expect(service.calls).toContainEqual({ table: 'peppol_access', method: 'update', args: [{ receive_enabled: true }] })
+    expect(transport.registerRecipient).toHaveBeenCalledTimes(1)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -479,6 +513,40 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
     expect(client.calls).toContainEqual(expect.objectContaining({ table: 'peppol_access', method: 'upsert' }))
     const enable = client.calls.find((c) => c.table === 'peppol_access' && c.method === 'update')
     expect(enable?.args[0]).toMatchObject({ status: 'enabled', enabled_by: 'automatic: paid plan', max_sends: 10, receive_enabled: true })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('approved under Att göra (the operation run as the person) records the request and switches Peppol on through service role', async () => {
+    // The person's JWT reads peppol_access but may not write it: approved
+    // from the dashboard's Att göra the request answered "Failed to request
+    // Peppol access: permission denied for table peppol_access".
+    const refused = { data: null, error: { message: 'permission denied for table peppol_access', code: '42501' } }
+    const session = makeClient({
+      company_members: role('owner'),
+      company_settings: SETTINGS,
+      peppol_access: refused,
+    })
+    const service = makeClient({
+      company_settings: { data: [PARTICIPANT], error: null },
+      peppol_access: [
+        { data: null, error: null },
+        { data: { ...requestedRow, receive_enabled: false }, error: null },
+        { data: [{ ...RULE_ROW, receive_enabled: false }], error: null },
+        { data: [{ company_id: COMPANY_ID }], error: null },
+        { data: { ...ENABLED_ROW, receive_enabled: false }, error: null },
+      ],
+      companies: { data: [{ id: COMPANY_ID, team_id: null }], error: null },
+      capability_grants: { data: [STRIPE_GRANT], error: null },
+    })
+    mockServiceClient.mockReturnValue(service)
+    const outcome = await peppolRequestAccess.run(
+      { supabase: session as never, companyId: COMPANY_ID, userId: 'user-1', log: createLogger('test'), pendingOperationId: 'op-1' },
+      { wants_receiving: false },
+      { dryRun: false },
+    )
+    expect(outcome).toMatchObject({ ok: true, data: { created: true, plan_required: false, access: { status: 'enabled', send_enabled: true } } })
+    expect(session.calls.filter((c) => c.table === 'peppol_access' && WRITES.has(c.method))).toEqual([])
+    expect(service.calls).toContainEqual(expect.objectContaining({ table: 'peppol_access', method: 'upsert' }))
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
 

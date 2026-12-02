@@ -286,6 +286,10 @@ export interface UserUiState {
   // person pinned, in the order they were added. Per person, not per company:
   // the sidebar draws only the ones the open company's menu shows.
   nav_favorites?: string[]
+  // The area sidebar hidden by this person (components/dashboard/
+  // use-nav-side-hidden), so the page takes the panel's whole width; the
+  // rail stays. Per person, for every company and device.
+  nav_side_hidden?: boolean
   // Row density of the verifikat list (components/bookkeeping/
   // JournalEntryList). Per person, for every company and device: a sign-out
   // empties the browser's storage, so it is kept here.
@@ -295,6 +299,11 @@ export interface UserUiState {
   // when nothing asked for another page. Read through storedStartPages: an
   // id this build does not know reads as no choice.
   start_page?: Record<string, string>
+  // The share of the width the underlag takes beside a booking form
+  // (components/bookkeeping/DocumentSplit, lib/documents/viewer/split.ts),
+  // 0.3 to 0.7, once the person has dragged; null or absent is the automatic
+  // layout. Per person, for every company and device.
+  document_split?: number | null
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
@@ -560,6 +569,11 @@ export interface CompanySettings {
   employer_seasonal?: boolean
   f_skatt: boolean
   vat_registered: boolean
+  // The small-business exemption of ML 18 kap. (momsbefriad), read only when
+  // vat_registered is false: it decides the VAT notice on the company's
+  // invoices (deriveInvoiceVatHeader). Optional in TS: a row read before the
+  // column's migration has it absent, which keeps the generic notice.
+  vat_small_business_exemption?: boolean
   vat_number: string | null
   moms_period: MomsPeriod | null
   periodisk_sammanstallning_period: 'monthly' | 'quarterly'
@@ -868,6 +882,8 @@ export interface CompanySettings {
   salary_vacation_liability_method?: import('@/lib/salary/vacation-liability-method').VacationLiabilityMethod
   /** The ledger account the skattekonto runs on (lib/skatteverket/skattekonto-account.ts); null until chosen or derived. */
   skattekonto_account?: string | null
+  /** false: the skattekonto is not run in the books (lib/company/skattekonto-in-books.ts). */
+  skattekonto_in_books?: boolean
 
   // Sandbox
   is_sandbox: boolean
@@ -1200,6 +1216,12 @@ export interface Transaction {
   billing_country?: string | null
   card_country?: string | null
 
+  // A row of a sale Stripe made as the seller to the end customer (Stripe
+  // Managed Payments, migration 20261129163917): the sale, Stripe's fee, the
+  // tax Stripe withheld and pays on itself, and a refund of the sale. False
+  // on every other row. How such a row is booked is not decided by Accounted.
+  stripe_managed_payments?: boolean
+
   // Notes
   notes: string | null
 
@@ -1323,6 +1345,8 @@ export interface Supplier {
   bank_account: string | null
   iban: string | null
   bic: string | null
+  /** Name of the bank holding the account (beside iban and bic); a payment abroad names it. */
+  bank_name: string | null
   clearing_number: string | null
   account_number: string | null
 
@@ -1835,7 +1859,7 @@ export interface Invoice {
   total: number
   total_sek: number | null
 
-  /** Per-invoice öresavrundning override (display-only). null = inherit company_settings.ore_rounding. */
+  /** Per-invoice öresavrundning override: the printed Att betala and the issue verifikat's 1510 and 3740. null = inherit company_settings.ore_rounding. */
   ore_rounding: boolean | null
 
   // VAT
@@ -2299,6 +2323,7 @@ export interface CreateSupplierInput {
   bank_account?: string
   iban?: string
   bic?: string
+  bank_name?: string
   clearing_number?: string
   account_number?: string
   default_expense_account?: string
@@ -2796,9 +2821,16 @@ export interface CategorizationTemplate {
   mode: 'proposed' | 'propose' | 'auto' | 'paused'
   corrections: number
   paused_at: string | null
+  // Why a person paused the rule, 1 to 200 characters (migration
+  // 20261130150000); null when not paused or paused without one, cleared by
+  // the trigger when the mode leaves paused. Absent before it ran.
+  paused_reason?: string | null
   // A person set the rule to ask for a review on every booking (migration
   // 20261030131517): the row's one click and the Inkorg's open the review.
   always_review?: boolean
+  // How many times what the rule books has changed, from 1 (migration
+  // 20261128110000, raised by a trigger only). Absent before it ran.
+  version?: number
   created_at: string
   updated_at: string
 }
@@ -2815,9 +2847,18 @@ export type BookingTemplateCategory =
   | 'financial'
   | 'other'
 
+/**
+ * How a booking template's amounts are given when it is used: 'ratio' splits
+ * one total by the lines' shares (every template made before migration
+ * 20261130037000), 'per_line' takes an amount typed on each line and has no
+ * total.
+ */
+export type BookingTemplateAmountMode = 'ratio' | 'per_line'
+
 // Booking template library line
 export interface BookingTemplateLibraryLine {
   account: string
+  /** The line's text; empty books and shows the account's name (templateLineLabel). */
   label: string
   side: 'debit' | 'credit'
   type: 'business' | 'vat' | 'settlement'
@@ -2838,6 +2879,8 @@ export interface BookingTemplateLibrary {
   category: BookingTemplateCategory
   entity_type: 'all' | EntityType
   lines: BookingTemplateLibraryLine[]
+  /** Absent on a row read before the column existed, which is 'ratio'. */
+  amount_mode?: BookingTemplateAmountMode
   is_system: boolean
   is_active: boolean
   created_at: string
@@ -3739,132 +3782,6 @@ export interface WhatsAppMessage {
 }
 
 // ============================================================
-// Receipt Types
-// ============================================================
-
-// Receipt extraction status
-export type ReceiptStatus = 'pending' | 'processing' | 'extracted' | 'confirmed' | 'error'
-
-// Receipt record
-export interface Receipt {
-  id: string
-  user_id: string
-  company_id: string
-
-  // Image storage
-  image_url: string
-  image_thumbnail_url: string | null
-
-  // Extraction status
-  status: ReceiptStatus
-  extraction_confidence: number | null
-
-  // Extracted header data
-  merchant_name: string | null
-  merchant_org_number: string | null
-  merchant_vat_number: string | null
-  receipt_date: string | null
-  receipt_time: string | null
-  total_amount: number | null
-  currency: string
-  vat_amount: number | null
-
-  // Special flags
-  is_restaurant: boolean
-  is_systembolaget: boolean
-  is_foreign_merchant: boolean
-
-  // Restaurant representation data
-  representation_persons: number | null
-  representation_purpose: string | null
-  representation_business_connection: string | null
-
-  // Source tracking (for email-originated receipts)
-  source: 'upload' | 'camera' | 'email'
-  email_from: string | null
-
-  // Transaction matching
-  matched_transaction_id: string | null
-  match_confidence: number | null
-
-  // Raw extraction data
-  raw_extraction: ReceiptExtractionResult | null
-
-  created_at: string
-  updated_at: string
-
-  // Relations (populated when fetched)
-  line_items?: ReceiptLineItem[]
-  matched_transaction?: Transaction
-}
-
-// Receipt line item record
-export interface ReceiptLineItem {
-  id: string
-  receipt_id: string
-
-  // Extracted data
-  description: string
-  quantity: number
-  unit_price: number | null
-  line_total: number
-  vat_rate: number | null
-  vat_amount: number | null
-
-  // Classification
-  is_business: boolean | null
-  category: TransactionCategory | null
-  bas_account: string | null
-
-  // Confidence
-  extraction_confidence: number | null
-  suggested_category: string | null
-
-  sort_order: number
-  created_at: string
-}
-
-// AI extraction result from Claude Vision
-export interface ReceiptExtractionResult {
-  merchant: {
-    name: string | null
-    orgNumber: string | null
-    vatNumber: string | null
-    isForeign: boolean
-  }
-  receipt: {
-    date: string | null
-    time: string | null
-    currency: string
-  }
-  lineItems: ExtractedLineItem[]
-  totals: {
-    subtotal: number | null
-    vatAmount: number | null
-    total: number | null
-  }
-  flags: {
-    isRestaurant: boolean
-    isSystembolaget: boolean
-    isForeignMerchant: boolean
-  }
-  confidence: number
-  suggestedTemplateId?: string
-}
-
-// Extracted line item from AI
-export interface ExtractedLineItem {
-  description: string
-  quantity: number
-  unitPrice: number | null
-  lineTotal: number
-  vatRate: number | null
-  suggestedCategory: string | null
-  suggestedTemplateId?: string
-  confidence?: number
-}
-
-// ============================================================
 // VAT Declaration Types (Momsdeklaration)
 // ============================================================
 
@@ -4743,6 +4660,12 @@ export interface RawTransaction {
    */
   billing_country?: string | null
   card_country?: string | null
+  /**
+   * A row of a sale Stripe made as the seller to the end customer (Stripe
+   * Managed Payments), as the sale's PaymentIntent states it. Only the
+   * Stripe feed sets it.
+   */
+  stripe_managed_payments?: boolean
   /** The amount in the currency the payment was made in, when that differs from the account currency. */
   instructed_amount?: number | null
   /** The currency of instructed_amount. */
@@ -4875,6 +4798,16 @@ export interface IngestOptions {
    * duplicate. Read from the stored row's original_description.
    */
   isNotBooked?: (text: string) => boolean
+  /**
+   * The session's own client writes the rows (the dashboard's bank-file
+   * import), so the session's active company decides where it may write, and
+   * a switch in another tab moves it mid-batch. A row the database then
+   * refuses for the session, not the row (refusedByCompanyContext), stops the
+   * batch: every row left would be refused the same way. The rows from that
+   * one on are neither imported nor errors (rows_left_at_company_switch).
+   * Unset for a service-role or API-key client, which has no active company.
+   */
+  stopAtCompanySwitch?: boolean
 }
 
 /**
@@ -4937,6 +4870,12 @@ export interface IngestResult {
   other_currency?: Record<string, number>
   /** First insert error encountered, surfaced for debugging. Optional. */
   first_error?: { message: string; code?: string | null; details?: string | null; hint?: string | null }
+  /**
+   * The rows not tried because the batch stopped where the session could no
+   * longer write in the company (IngestOptions.stopAtCompanySwitch), the
+   * refused row included. Omitted when the batch ran to its end.
+   */
+  rows_left_at_company_switch?: number
 }
 
 // ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file) ──
@@ -5048,6 +4987,12 @@ export interface WebshopOrder {
    * and nothing is booked. False when the mark says it was booked outside.
    */
   manually_voided: boolean
+  /**
+   * When a person hid the open row (Dölj): it leaves the to-book set without
+   * being booked or marked, and Visa igen clears it. Null while shown.
+   */
+  hidden_at: string | null
+  hidden_by: string | null
   created_at: string
   updated_at: string
 }
@@ -5453,6 +5398,8 @@ export interface SalaryRun {
   notes: string | null
   is_correction: boolean
   corrects_run_id: string | null
+  /** The run's number in its period: 1 for the ordinary run, 2 and up for an extra run (migration 20261128090000). */
+  run_number?: number
   // Payslip sections the employee copy was issued with (migration
   // 20260930200000). All null until the payslips first go to employees;
   // written once (lib/salary/payslips/section-snapshot).

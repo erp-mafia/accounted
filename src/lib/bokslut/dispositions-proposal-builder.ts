@@ -312,8 +312,9 @@ export async function buildDispositionsProposal(
   const dividendQuestion = dividendConfirmationWarning(taxAdjustments)
   if (dividendQuestion) warnings.push(dividendQuestion)
   // The tax this step books rests on 4.14 a too: the same reminder as the
-  // declaration's when it is empty and last year ended in an underskott.
-  if (!(taxAdjustments.deficitCarryforward > 0) && !taxAdjustments.lossRegister && usesInk2(form)) {
+  // declaration's when it is empty, the register has no row for the year,
+  // and last year ended in an underskott.
+  if (!(taxAdjustments.deficitCarryforward > 0) && !taxAdjustments.lossRegister?.row && usesInk2(form)) {
     const hint = await priorYearDeficit(supabase, companyId, period, (id) =>
       generateINK2Declaration(supabase, companyId, id, { priorYearCheck: false }),
     )

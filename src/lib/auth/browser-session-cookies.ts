@@ -34,17 +34,6 @@ export function authCookieNames(cookieString: string): string[] {
   return names
 }
 
-/** Auth cookie names that occur more than once: the state the two parsers disagree on. */
-export function duplicateAuthCookieNames(cookieString: string): string[] {
-  const seen = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const name of authCookieNames(cookieString)) {
-    if (seen.has(name)) duplicates.add(name)
-    seen.add(name)
-  }
-  return [...duplicates]
-}
-
 /**
  * Every Path the browser could have scoped a cookie to that is visible on
  * `pathname`: "/" and each ancestor of the current path.

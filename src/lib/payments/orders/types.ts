@@ -51,6 +51,18 @@ export interface PaymentOrderRow {
   create_started_at: string | null
   /** Set while a create may have reached the bank but no payment id is held (see the migration's rule 1). */
   outcome_unknown_at: string | null
+  /**
+   * A payment abroad: the provider's currency exchange quote it was created
+   * under (migration 20261130190100). fx_total_amount is what the bank debit
+   * moves in the paying account's currency, the fee included; all null for a
+   * payment in the paying account's own currency. Absent on rows read before
+   * the migration.
+   */
+  fx_quote_id?: string | null
+  fx_rate?: number | string | null
+  fx_fee?: number | string | null
+  fx_total_amount?: number | string | null
+  fx_quoted_at?: string | null
   approved_by: string | null
   approved_at: string | null
   submitted_by: string | null

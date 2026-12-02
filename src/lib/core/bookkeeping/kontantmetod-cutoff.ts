@@ -1129,28 +1129,6 @@ export function cutoffPreviewFingerprint(args: {
   return createHash('sha256').update(payload).digest('hex')
 }
 
-/**
- * An aggregate verifikat still has to say which affärshändelser it covers
- * (BFL 5 kap 6-7 §: motpart and underlag must be traceable). The lines are
- * grouped by account, so the invoice references go into the entry `notes`
- * where an examiner can follow them back to the sub-ledger.
- *
- * Truncated past a sane length: the note is a pointer to the reskontra, not a
- * replacement for it, and an unbounded note on a company with thousands of
- * open invoices helps nobody.
- */
-export function buildCutoffNote(label: string, references: string[]): string {
-  const named = references.filter((ref) => ref && ref.trim().length > 0)
-  if (named.length === 0) return `${label}: inga fakturanummer registrerade`
-  const MAX = 50
-  const shown = named.slice(0, MAX).join(', ')
-  const rest = named.length - Math.min(named.length, MAX)
-  return rest > 0
-    ? `${label} (${named.length} st): ${shown} och ${rest} till. ` +
-        'Fullständig specifikation finns i reskontran per bokslutsdagen.'
-    : `${label} (${named.length} st): ${shown}`
-}
-
 function resolveHeaderSek(
   row: Record<string, unknown>,
   amountKey: string,
@@ -1273,7 +1251,12 @@ function scaleCarryLines(
  * deferAccruals off (no accrual schedule exists under kontantmetoden, so a
  * 29xx / 17xx balance would never dissolve). For ROT/RUT that includes the
  * 1513 leg: the full revenue and moms belong to the closed year, the
- * customer's share sits on 1510 and Skatteverket's on 1513.
+ * customer's share sits on 1510 and Skatteverket's on 1513. An invoice with
+ * öresavrundning is carried at its exact total, with no 3740 line (no
+ * oreRounding option): the year-2 doors clear what the carry put on 1510 and
+ * book the öre at the payment, and the paid-after rättelse
+ * (buildPaidBeforePostingCorrectionLines) clears exactly the carried figure
+ * and keeps the payment's 3740 row.
  *
  * When part of it was settled on period end (a legacy partial payment, or an
  * undated settlement the reskontra assumes), the same lines are scaled to the

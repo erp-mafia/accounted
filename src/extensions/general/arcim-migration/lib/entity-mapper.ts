@@ -40,6 +40,7 @@ import type {
   PartyDto,
 } from '@/lib/providers/dto'
 import { roundOre } from '@/lib/money'
+import { rowText } from './voucher-row-names'
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
@@ -1141,7 +1142,7 @@ function mapSalesInvoiceLine(
   if (isTextLine(line)) {
     return {
       sort_order: index + 1,
-      description: line.description || line.itemName || '',
+      description: rowText(line),
       quantity: 0,
       unit: line.unitCode || 'st',
       unit_price: 0,
@@ -1154,7 +1155,7 @@ function mapSalesInvoiceLine(
 
   return {
     sort_order: index + 1,
-    description: line.description || line.itemName || '',
+    description: rowText(line),
     quantity: sign(line.quantity || 1),
     // The source's unit, empty included ("unspecified" in Bokio is no unit,
     // not "st"); the default only when the source said nothing.
@@ -1389,7 +1390,7 @@ function mapSupplierInvoiceLine(
 
   return {
     sort_order: index + 1,
-    description: line.description || line.itemName || '',
+    description: rowText(line),
     quantity: line.quantity || 1,
     unit: line.unitCode || 'st',
     unit_price: roundOre(line.unitPrice?.value ?? line.lineExtensionAmount.value),

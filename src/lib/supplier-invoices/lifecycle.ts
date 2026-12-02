@@ -17,7 +17,6 @@ export {
   UNSETTLED_SUPPLIER_INVOICE_STATUSES,
   isOverduePayable,
   resolveUnsettledStatus,
-  type SupplierInvoiceLifecycleFacts,
   type UnsettledSupplierInvoiceStatus,
 } from '@/lib/bookkeeping/supplier-invoice-rest-status'
 

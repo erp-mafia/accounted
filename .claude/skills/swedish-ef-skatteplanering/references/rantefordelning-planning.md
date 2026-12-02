@@ -65,7 +65,7 @@ Anchored to statslåneräntan (SLR) 30 november the year before income year.
 
 | Inkomstår | SLR Nov 30 prior year | Positiv rate (SLR+6) | Negativ rate (SLR+1) |
 |---|---|---|---|
-| 2021 | 0,23% | 6,5% | 1,5% (effektivt 1,51%) |
+| 2021 | -0,10 % | 6,00 % (SLR floored to 0 %) | 1,50 % (SLR floored to 0,5 %) |
 | 2024 | 2,62 % | 8,62 % | 3,62 % |
 | 2025 | 1,96% | **7,96%** | **2,96%** |
 | 2026 | 2,55% | **8,55%** | **3,55%** |

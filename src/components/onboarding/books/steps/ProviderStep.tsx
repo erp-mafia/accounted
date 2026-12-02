@@ -182,6 +182,15 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
     return () => { l.left = true; l.popup?.close() }
   }, [])
 
+  // The register job is followed while this step is on screen: leaving it
+  // ends the polling (the job runs on, and the Import page shows it).
+  const onScreen = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    onScreen.current = controller
+    return () => controller.abort()
+  }, [])
+
   async function connect() {
     if (!providerId) return
     setError(null)
@@ -428,7 +437,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
         const results: MigrateResults = resources.length > 0
           ? await providerImportRegisters(consentId, resources, (imported, total) => {
             setRegText(total > 0 ? t('reg_progress', { imported, total }) : t('reg_running'))
-          })
+          }, onScreen.current?.signal)
           : {}
         if (opts.anl) {
           const assets = await providerMigrate(consentId, { importAssets: true }, (step) => { if (step) setRegText(step) })

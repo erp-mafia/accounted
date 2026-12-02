@@ -39,6 +39,7 @@ import {
 import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { resolveLineVatTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { consumerCreditRefusal } from '@/lib/invoices/consumer-credit'
 import {
@@ -160,7 +161,7 @@ export interface InvoiceWriteInput {
   payment_link_url?: string
   /** Per-invoice opt-out for the automatic Stripe payment link. Omitted → true. */
   payment_link_auto?: boolean
-  /** Per-invoice öresavrundning override (display-only). Omitted → null (inherit company setting). */
+  /** Per-invoice öresavrundning override (Att betala and the issue verifikat). Omitted → null (inherit company setting). */
   ore_rounding?: boolean
   /**
    * Per-invoice QR code choice (lib/invoices/payment-qr.ts). Omitted leaves
@@ -273,6 +274,12 @@ export type BuildInvoiceWriteResult =
        * `vat_warnings`) instead of composing its own sentence.
        */
       warnings: InvoiceVatWarning[]
+      /**
+       * True when the deduction personnummer is the one on the customer
+       * card (neither sent nor stored on the draft). Decrypting it is a
+       * reveal, and a surface that must record one reads it here.
+       */
+      personnummerFromCustomerCard: boolean
     }
   // Domain validation failure: map via errorResponseFromCode(code, { details }).
   | { ok: false; code: string; details?: Record<string, unknown> }
@@ -313,6 +320,15 @@ export async function buildInvoiceWriteData(params: {
     .eq('company_id', companyId)
     .maybeSingle()
   const notVatRegistered = vatSettings?.vat_registered === false
+  // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from
+  // it. A failed read refuses the write rather than store an invoice without
+  // the notice it needs. A delivery note carries no notice, so it never reads it.
+  let smallBusinessExemption = false
+  if (notVatRegistered && documentType !== 'delivery_note') {
+    const exemptionRead = await readSmallBusinessExemption(supabase, companyId)
+    if (!exemptionRead.ok) return { ok: false, dbError: exemptionRead.error }
+    smallBusinessExemption = exemptionRead.exemption
+  }
   if (notVatRegistered && documentType !== 'delivery_note') {
     for (const item of items) item.vat_rate = 0
   }
@@ -623,6 +639,7 @@ export async function buildInvoiceWriteData(params: {
   let lineDeductions: number[] = []
   let deductionPersonnummerEncrypted: string | null = null
   let deductionPersonnummerLast4: string | null = null
+  let personnummerFromCustomerCard = false
   if (documentType === 'invoice') {
     // Housing info satisfies the ROT and grön teknik requirement in either of
     // two shapes (Begaran.xsd V6 and V1): fastighetsbeteckning
@@ -733,6 +750,7 @@ export async function buildInvoiceWriteData(params: {
       // Already expanded to 12 digits and Luhn-validated above.
       deductionPersonnummerEncrypted = encryptPersonnummer(customerCardPersonnummer)
       deductionPersonnummerLast4 = extractLast4(customerCardPersonnummer)
+      personnummerFromCustomerCard = true
     }
   }
 
@@ -748,6 +766,7 @@ export async function buildInvoiceWriteData(params: {
   // deriveInvoiceVatHeader for the mixed-rate and Swedish-rate rules).
   const vatHeader = deriveInvoiceVatHeader(vatRules, [...uniqueRates], {
     vatRegistered: !notVatRegistered,
+    smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items, { documentType }),
   })
 
   // "Härleds automatiskt" by article type (crm#1661), following the
@@ -912,7 +931,7 @@ export async function buildInvoiceWriteData(params: {
     // Automation opt-out for the Stripe payment link; default on. The form
     // always sends the field, so a draft edit that unticked it persists false.
     payment_link_auto: input.payment_link_auto ?? true,
-    // Display-only öresavrundning override; null inherits company_settings.ore_rounding.
+    // Öresavrundning override (Att betala and the issue verifikat); null inherits company_settings.ore_rounding.
     ore_rounding: input.ore_rounding ?? null,
     // Only when sent: every rebuild path (v1 PATCH, the update_invoice
     // executor) feeds the stored header back field by field, and an absent
@@ -1058,5 +1077,5 @@ export async function buildInvoiceWriteData(params: {
           itemRows.filter((row) => row.line_type !== 'text').map((row) => row.vat_rate),
         )
 
-  return { ok: true, invoiceFields, items: itemRows, warnings }
+  return { ok: true, invoiceFields, items: itemRows, warnings, personnummerFromCustomerCard }
 }

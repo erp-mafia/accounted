@@ -13,7 +13,6 @@ import type { BusinessEventKind } from './kinds'
  */
 
 export {
-  isMissingTableError,
   type BusinessEventEntryRole,
   type BusinessEventLink,
   type SqlBusinessEventLink,

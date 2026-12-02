@@ -329,6 +329,27 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
     expect(body).toMatchObject({ success: true, result: { linked: 39 } })
   })
 
+  it('answers a slice stopped by a switch of the active company as the tab guard does, and keeps nothing', async () => {
+    ;(importProviderDocuments as Mock).mockResolvedValue({
+      ...realSlice,
+      scanned: 3,
+      linked: 3,
+      unmatched: 0,
+      nextCursor: 'file-3',
+      companyContextRefused: true,
+    })
+    const { ctx, set } = contextWithSettings()
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await handler(request(false), ctx),
+    )
+
+    // A 409 the page does not retry: it stops instead of passing the files by.
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    expect(set).not.toHaveBeenCalled()
+  })
+
   it('records the connection the slice read and the tab as its driver (crm#1581)', async () => {
     ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
     const { ctx, set } = contextWithSettings()

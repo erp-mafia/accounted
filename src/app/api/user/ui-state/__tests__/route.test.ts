@@ -452,6 +452,28 @@ describe('POST /api/user/ui-state', () => {
     expect(res.status).toBe(400)
   })
 
+  it('stores the hidden area sidebar beside the existing keys, and shows it again', async () => {
+    enqueue({ data: { ui_state: { nav_favorites: ['/accounts'] } } })
+    enqueue({ data: null })
+    const hidden = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ nav_side_hidden: true })),
+    )
+    expect(hidden.status).toBe(200)
+    expect(hidden.body.data.ui_state).toEqual({ nav_favorites: ['/accounts'], nav_side_hidden: true })
+
+    enqueue({ data: { ui_state: { nav_favorites: ['/accounts'], nav_side_hidden: true } } })
+    enqueue({ data: null })
+    const shown = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ nav_side_hidden: false })),
+    )
+    expect(shown.body.data.ui_state).toEqual({ nav_favorites: ['/accounts'], nav_side_hidden: false })
+  })
+
+  it('returns 400 when nav_side_hidden is not a boolean', async () => {
+    const res = await POST(request({ nav_side_hidden: 'yes' }))
+    expect(res.status).toBe(400)
+  })
+
   it('stores the favourite menu rows whole, in the order sent, beside the existing keys', async () => {
     enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] }, nav_favorites: ['/invoices', '/dimensions'] } } })
     enqueue({ data: null })
@@ -524,6 +546,43 @@ describe('POST /api/user/ui-state', () => {
 
   it('returns 400 when a nav_favorites entry is longer than a route path gets', async () => {
     const res = await POST(request({ nav_favorites: [`/${'a'.repeat(200)}`] }))
+    expect(res.status).toBe(400)
+  })
+
+  it('stores the underlag width beside the existing keys, and replaces it on the next drag', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const first = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: 0.55 })),
+    )
+    expect(first.status).toBe(200)
+    expect(first.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.55 })
+
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const second = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: 0.4 })),
+    )
+    expect(second.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: 0.4 })
+  })
+
+  it('goes back to the automatic layout when the underlag width is cleared', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact', document_split: 0.55 } } })
+    enqueue({ data: null })
+    const res = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ document_split: null })),
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.data.ui_state).toEqual({ journal_density: 'compact', document_split: null })
+  })
+
+  it('returns 400 when the underlag width is outside 30 to 70 percent', async () => {
+    expect((await POST(request({ document_split: 0.2 }))).status).toBe(400)
+    expect((await POST(request({ document_split: 0.8 }))).status).toBe(400)
+  })
+
+  it('returns 400 when the underlag width is not a number', async () => {
+    const res = await POST(request({ document_split: '0.5' }))
     expect(res.status).toBe(400)
   })
 })

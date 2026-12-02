@@ -238,7 +238,7 @@ export function BoardAndSignatories() {
 
   return (
     <div className="space-y-8">
-      <BolagetHeader title={tNav('v3_board')} subtitle={t('subtitle')} help={t('help')} asOf={asOf} onAsOfChange={setAsOf} asOfLabel={t('as_of')} action={
+      <BolagetHeader title={tNav('v3_board')} help={t('help')} asOf={asOf} onAsOfChange={setAsOf} asOfLabel={t('as_of')} action={
           canWrite ? (
             <Button onClick={() => setRoleForm({ party: people[0]?.party_id ?? NEW_PARTY, name: '', kind: 'person', org_number: '', role: 'styrelseledamot', valid_from: todayIsoStockholm(), registered_at: '' })}>
               <PlusIcon className="h-4 w-4" />

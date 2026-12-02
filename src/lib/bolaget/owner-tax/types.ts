@@ -57,6 +57,18 @@ export const DEFAULT_LOAN_ACCOUNTS: Record<LoanDirection, { long: string; short:
   borrows: { long: '2393', short: '2893' },
 }
 
+/**
+ * The accounts the ledger is scanned on for money between the company and
+ * its owners and related persons, registered or not: 1360-1368 and 1685
+ * (lent to delägare or närstående), 1680 (andra kortfristiga fordringar,
+ * where loans to owners were booked before), 2393 and 2893 (borrowed from
+ * närstående; in debit, the närstående owes the company). The rest of
+ * 1680-1689 and 2890-2899 holds other debts (utlägg för kunder,
+ * depositioner, outtagen vinstutdelning) and is read only for a
+ * registered loan on it.
+ */
+export const LEDGER_SCAN_ACCOUNTS: readonly string[] = ['1360', '1361', '1362', '1363', '1364', '1365', '1366', '1367', '1368', '1680', '1685', '2393', '2893']
+
 /** Whether the account is on the right side for the direction (an asset when the company lends). */
 export function accountFitsDirection(account: string, direction: LoanDirection): boolean {
   return LOAN_ACCOUNT_PATTERN.test(account) && (direction === 'lends') === account.startsWith('1')

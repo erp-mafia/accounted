@@ -25,6 +25,7 @@ const STORED = {
   account_number: null,
   iban: null,
   bic: null,
+  bank_name: null,
   default_expense_account: null,
   default_payment_terms: 30,
   default_currency: 'SEK',
@@ -101,6 +102,30 @@ describe('updateSupplier', () => {
     expect(findCall('suppliers', 'update')).toBeUndefined()
   })
 
+  it('writes a bank name, and clears it with null', async () => {
+    enqueue({ data: STORED })
+    enqueue({ data: { ...STORED, bank_name: 'Commerzbank AG' } })
+    const outcome = await updateSupplier(ctx, SUPPLIER_ID, { bank_name: 'Commerzbank AG' })
+    expect(outcome).toMatchObject({ ok: true, data: { bank_name: 'Commerzbank AG' } })
+    expect(findCall('suppliers', 'update')).toEqual([{ bank_name: 'Commerzbank AG' }])
+
+    reset()
+    enqueue({ data: { ...STORED, bank_name: 'Commerzbank AG' } })
+    enqueue({ data: STORED })
+    expect((await updateSupplier(ctx, SUPPLIER_ID, { bank_name: null })).ok).toBe(true)
+    expect(findCall('suppliers', 'update')).toEqual([{ bank_name: null }])
+  })
+
+  it('previews a new bank name without flagging payment details: the IBAN and BIC route the payment', async () => {
+    enqueue({ data: STORED })
+    const outcome = await updateSupplier(ctx, SUPPLIER_ID, { bank_name: 'Commerzbank AG' }, { dryRun: true })
+    expect(outcome).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { bank_name: 'Commerzbank AG', changes: { bank_name: { from: null, to: 'Commerzbank AG' } }, payment_details_changed: false },
+    })
+  })
+
   it('does not flag payment details when only contact fields change', async () => {
     enqueue({ data: STORED })
     const outcome = await updateSupplier(ctx, SUPPLIER_ID, { phone: '08-123 45 67' }, { dryRun: true })
@@ -118,6 +143,13 @@ describe('updateSupplier', () => {
         code: 'VALIDATION_ERROR',
         details: { field: 'archived_at', archived_at: archived.archived_at, offending_fields: ['name'] },
       })
+      expect(findCall('suppliers', 'update')).toBeUndefined()
+    })
+
+    it('refuses a new bank name: banking details are identifying', async () => {
+      enqueue({ data: archived })
+      const outcome = await updateSupplier(ctx, SUPPLIER_ID, { bank_name: 'Commerzbank AG' })
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { offending_fields: ['bank_name'] } })
       expect(findCall('suppliers', 'update')).toBeUndefined()
     })
 

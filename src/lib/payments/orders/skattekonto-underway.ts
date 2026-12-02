@@ -81,3 +81,15 @@ export function skattekontoPaymentsCovering(
   )
   return sumOre(covering.map((order) => Number(order.amount)))
 }
+
+/**
+ * The order possible_duplicate payments are named in, the first being the
+ * attention line: those the bank pays first (one signed and not yet out before
+ * one executed, which may be an earlier period's), then those waiting for a
+ * person to approve or sign them. Dependency-free: the server orders its read
+ * by it (skattekonto-day.ts), and the browser the lines of several payments
+ * signed together.
+ */
+export function skattekontoDuplicateRank(payment: { pays: boolean; status?: string }): number {
+  return !payment.pays ? 2 : payment.status === 'executed' ? 1 : 0
+}

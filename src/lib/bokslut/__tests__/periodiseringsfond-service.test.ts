@@ -35,6 +35,8 @@ describe('getSchablonintaktRate', () => {
   it('returns the SLR for known closing years (IL 30 kap 6a §: SLR itself, not SLR + 1 pp)', () => {
     expect(getSchablonintaktRate(2025)).toBe(0.0196)
     expect(getSchablonintaktRate(2026)).toBe(0.0255)
+    // Riksgälden, 2026-11-26: statslåneräntan per 30 November 2026 is 2,88 %.
+    expect(getSchablonintaktRate(2027)).toBe(0.0288)
   })
 
   it('covers every closing year since the 100 %-of-SLR rule (2020-2024), floored at 0.5 %', () => {

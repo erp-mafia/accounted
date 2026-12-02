@@ -208,6 +208,10 @@ export default async function DashboardLayout({
   // sidebar of every shell below so the Favoriter group is there on first
   // paint. Per person, so it is read before any company is.
   const navFavorites = ((userPrefs?.ui_state ?? {}) as import('@/types').UserUiState).nav_favorites
+  // The area sidebar hidden by the person (ui_state.nav_side_hidden), handed
+  // to every shell below for the same reason: a hidden sidebar is never drawn
+  // on first paint.
+  const navSideHidden = ((userPrefs?.ui_state ?? {}) as import('@/types').UserUiState).nav_side_hidden === true
 
   const pathname = headerStore.get('x-pathname') ?? ''
   // Dashboard pages that stay reachable without an active company (Profil
@@ -322,6 +326,7 @@ export default async function DashboardLayout({
               navGate={{ entityType: 'enskild_firma', surface: capabilitySurfaceWithoutCompany('enskild_firma') }}
               extensionNavItems={getExtensionNavItems()}
               navFavorites={navFavorites}
+              navSideHidden={navSideHidden}
             >
             <main
               id="main-content"
@@ -510,6 +515,7 @@ export default async function DashboardLayout({
               navGate={{ entityType: 'enskild_firma', surface: capabilitySurfaceWithoutCompany('enskild_firma') }}
               extensionNavItems={getExtensionNavItems()}
               navFavorites={navFavorites}
+              navSideHidden={navSideHidden}
             >
             <main id="main-content" className={MAIN_PANEL_CLASS} role="main">
               <MainContainer companyId={null}>
@@ -695,7 +701,7 @@ export default async function DashboardLayout({
       isSupportAssistantEnabled(companyId) && getAiStatus().configured && !isInvoicer && !isSandbox,
     // Manual booking on the booking screen (/bokfor) instead of the dialogs.
     bookingScreen: isBookingScreenEnabled(companyId),
-    // The send-order setup block on the invoices page, for the listed users.
+    // The send order on Utskick, for the listed users (a saved order shows it to everyone).
     sendOrderSetup: isSendOrderSetupEnabled(user.id),
   }
 
@@ -785,6 +791,7 @@ export default async function DashboardLayout({
             userEmail={user.email ?? null}
             showDiscordInvite={showDiscordInvite}
             navFavorites={navFavorites}
+            navSideHidden={navSideHidden}
           >
           <main id="main-content" className={MAIN_PANEL_CLASS} role="main">
             <MainContainer companyId={companyId}>

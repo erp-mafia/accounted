@@ -34,15 +34,6 @@ export const INBOX_DOCUMENT_KINDS = [
 
 export type InboxDocumentKind = (typeof INBOX_DOCUMENT_KINDS)[number]
 
-/**
- * 'underlag' is everything booked as a verifikat of its own: receipts,
- * government letters and other documents. A credit note belongs with the
- * supplier invoices: it is handled on the invoice it credits.
- */
-export type InboxKindFilter = 'all' | 'supplier_invoice' | 'underlag'
-
-export const INBOX_KIND_FILTERS: readonly InboxKindFilter[] = ['all', 'supplier_invoice', 'underlag']
-
 export interface InboxKindSource {
   kind_hint?: string | null
   extracted_data?: {
@@ -115,19 +106,4 @@ export function resolveInboxKind(item: InboxKindSource): InboxDocumentKind | nul
   if (kind === 'supplier_invoice' && readsAsCredit(item.extracted_data, { labelled: true })) return 'credit_note'
   if (kind === null && readsAsCredit(item.extracted_data, { labelled: false })) return 'credit_note'
   return kind
-}
-
-/**
- * Whether a resolved kind passes the type filter. An unclassified item
- * (null) only passes 'all': the narrow filters promise a known kind.
- */
-export function matchesInboxKindFilter(
-  kind: InboxDocumentKind | null,
-  filter: InboxKindFilter,
-): boolean {
-  if (filter === 'all') return true
-  if (kind === null) return false
-  const supplierSide = kind === 'supplier_invoice' || kind === 'credit_note'
-  if (filter === 'supplier_invoice') return supplierSide
-  return !supplierSide
 }

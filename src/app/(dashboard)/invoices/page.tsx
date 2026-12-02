@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
+import { ReskontraTieSentence, useReskontraTie } from '@/components/reports/ReskontraTie'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
@@ -39,6 +40,7 @@ import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { formatDate, formatRowAmount } from '@/lib/utils'
 import { cn } from '@/lib/utils'
@@ -123,13 +125,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { StartCard } from '@/components/dashboard/StartCard'
-import { useCompany, useSendOrderSetupEnabled } from '@/contexts/CompanyContext'
-import { SendOrderSetup } from '@/components/invoices/send-order/SendOrderSetup'
-import { hasOrderToChoose, parseSendOrder } from '@/lib/invoices/send-order'
-import { useSendOrderWays } from '@/components/invoices/send-order/use-send-order'
+import { useCompany } from '@/contexts/CompanyContext'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import type { FiscalPeriod } from '@/types'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
 
@@ -291,7 +289,7 @@ export default function InvoicesPage() {
           collectionAttention: collectionAttention.all,
           today,
         })
-  const { company, role } = useCompany()
+  const { company } = useCompany()
   // The invoicing-only role reaches the invoice list, not the reminder
   // overview or the Peppol failures (lib/auth/invoicer-role.ts): those reads
   // are left out for it instead of being refused on every visit (for #206).
@@ -306,24 +304,6 @@ export default function InvoicesPage() {
   // Settings-driven gates from the session-cached settings row
   // (lib/reference-data), derived instead of copied into state.
   const { settings: companySettings } = useCompanySettings()
-  // The send-order setup block: the invoices list only, for the users in the
-  // rollout who may change settings, while the company has no saved order
-  // (and for the rest of the visit once it saved one here).
-  const sendOrderRollout = useSendOrderSetupEnabled()
-  const [sendOrderSavedHere, setSendOrderSavedHere] = useState(false)
-  // The block also needs two or more ways to choose between; the ways are
-  // read only for a user who could see it, and until they are known the
-  // empty list shows nothing instead of the start card, so neither the block
-  // nor the card flashes in and out.
-  const sendOrderCandidate =
-    sendOrderRollout &&
-    !isQuotesList &&
-    (role === 'owner' || role === 'admin') &&
-    companySettings !== null &&
-    (sendOrderSavedHere || parseSendOrder(companySettings.invoice_send_order) === null)
-  const sendOrderWays = useSendOrderWays(sendOrderCandidate)
-  const sendOrderWaysPending = sendOrderCandidate && sendOrderWays === null
-  const showSendOrderSetup = sendOrderCandidate && sendOrderWays !== null && hasOrderToChoose(sendOrderWays)
   const oreRounding: boolean = companySettings?.ore_rounding ?? true
   // Invoice kinds hidden in Inställningar > Försäljning drop out of the
   // Ny faktura menu and the status views; existing rows stay under Alla.
@@ -399,6 +379,13 @@ export default function InvoicesPage() {
   // Reminders (accounted#104): the offer or the status control, read once
   // after the list has loaded and only while REMINDERS_SENDING_ENABLED is on.
   const reminders = useInvoiceListReminders(!isQuotesList && !isLoading && !isInvoicer)
+  // The kundreskontra against 1510, in the top bar: read once the list is on
+  // screen, nothing until it has arrived (lib/reports/reskontra-tie.ts). The
+  // invoicing-only role reaches no reports, and a quote is no receivable.
+  const reskontraTie = useReskontraTie('customer', {
+    enabled: !isQuotesList && !isInvoicer && !isLoading,
+    accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
+  })
 
   // "Ny faktura" (and offert, proforma, självfaktura, copy) is its own page,
   // the one-screen editor at /invoices/new. Old links that opened the list's
@@ -997,6 +984,9 @@ export default function InvoicesPage() {
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch a company switch in another tab stopped part-way: the tab
+      // guard checks which company is active and raises its dialog.
+      noteActiveCompanyChanged(json.data?.stopped)
 
       const summary = json.data?.summary as { booked: number; failed: number } | undefined
       const results = (json.data?.results ?? []) as Array<{ id: string; status: string; error?: string }>
@@ -1055,6 +1045,13 @@ export default function InvoicesPage() {
       setIsBulkBooking(false)
     }
   }
+
+  // No quote at all, in any year: the first-time EmptyState below stands
+  // alone, with no toolbar, as there is nothing to filter (design.md
+  // convention 17). A view or a search without hits keeps the toolbar, so
+  // the filter can be cleared. The same test as that EmptyState's.
+  const noQuotesYet =
+    isQuotesList && !isLoading && !loadFailed && !searchTerm && invoices.length === 0 && !registerFacts?.anyRow
 
   // The toolbar's views: segments first, the rest behind the Status picker.
   const segmentTabs: readonly ListTab[] = isQuotesList
@@ -1165,7 +1162,10 @@ export default function InvoicesPage() {
   return (
     <div className="space-y-8">
       {/* Page header (concept scene 15): title + invoice actions */}
-      <PageHeader title={t(isQuotesList ? 'title_quotes' : 'title')} action={<>
+      <PageHeader
+        title={t(isQuotesList ? 'title_quotes' : 'title')}
+        meta={reskontraTie ? <ReskontraTieSentence tie={reskontraTie} ledger="customer" /> : undefined}
+        action={<>
           {isQuotesList ? (
             // One way to make a quote, so a plain button: no modes to remember.
             <Button size="toolbar"
@@ -1191,7 +1191,7 @@ export default function InvoicesPage() {
           Alla last), the remaining status views in the Status picker, then
           the filters; sök and Mer at the right end. The year is the
           sidebar's. A view has one door: segment or picker, never both. */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn('flex flex-wrap items-center gap-2', noQuotesYet && 'hidden')}>
         {/* The segments scroll sideways on a phone instead of pushing the page wide. */}
         <div className="max-w-full overflow-x-auto rounded-lg">
           <SegmentedControl<ListTab>
@@ -1309,7 +1309,8 @@ export default function InvoicesPage() {
       {/* Coverage boundary (convention 6: one page-domain attn line). Shown
           only when posted AR verifikat predate covers_from, the date from
           which the register is complete: the list is then silently
-          incomplete for that period. */}
+          incomplete for that period. Quotes are never booked, so the
+          Offerter list does not carry it. */}
       {/* A failed refetch takes the place of the softer coverage line:
           one attention line per page. */}
       {loadFailed && invoices.length > 0 ? (
@@ -1317,6 +1318,7 @@ export default function InvoicesPage() {
           {tCommon('refresh_failed')}
         </AttnLine>
       ) : (
+        !isQuotesList &&
         registerCoverage.has_pre_register_invoices &&
         registerCoverage.covers_from && (
           <p className="attn text-xs">
@@ -1338,7 +1340,9 @@ export default function InvoicesPage() {
         </AttnLine>
       )}
 
-      {reminders.offerShown && canWrite && (
+      {/* The reminder offer is this page's attention line; a failed load's
+          line takes its place (convention 6: one per page). */}
+      {reminders.offerShown && canWrite && !loadFailed && olderRows !== 'failed' && (
         <RemindersOfferRow count={reminders.offerCount} onOpen={reminders.openSheet} onDismiss={reminders.dismiss} />
       )}
 
@@ -1379,10 +1383,6 @@ export default function InvoicesPage() {
         </div>
       )}
 
-      {showSendOrderSetup && (
-        <SendOrderSetup saved={sendOrderSavedHere} available={sendOrderWays ?? []} onSaved={() => setSendOrderSavedHere(true)} />
-      )}
-
       {isLoading ? (
         <LateReveal>
           {[1, 2, 3, 4, 5, 6].map((i) => (
@@ -1418,7 +1418,7 @@ export default function InvoicesPage() {
               {tCommon('clear_search')}
             </Button>
           </div>
-        ) : invoices.length === 0 && !isQuotesList && !registerFacts?.anyRow && (showSendOrderSetup || sendOrderWaysPending) ? null : invoices.length === 0 && !isQuotesList && !registerFacts?.anyRow ? (
+        ) : invoices.length === 0 && !isQuotesList && !registerFacts?.anyRow ? (
           <div className="animate-fade-in">
             <StartCard
               card="venice"

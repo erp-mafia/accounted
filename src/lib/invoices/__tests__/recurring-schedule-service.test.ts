@@ -11,6 +11,7 @@ import {
 } from '@/lib/invoices/recurring-schedule-service'
 import { createQueuedMockSupabase, makeCustomer, makeCompanySettings } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
 import {
   DimensionValidationError,
@@ -1730,12 +1731,15 @@ describe('executeRecurringSchedule VAT registration gate (issue #1719)', () => {
     } as unknown as Parameters<typeof executeRecurringSchedule>[1]
   }
 
-  function enqueueCreatePath(vatRegistered: boolean | null) {
+  function enqueueCreatePath(vatRegistered: boolean | null, smallBusinessExemption = false) {
     enqueue({ data: customer, error: null }) // customers select
     enqueue({
       data: vatRegistered === null ? null : { vat_registered: vatRegistered },
       error: null,
     }) // company_settings VAT gate
+    if (vatRegistered === false) {
+      enqueue({ data: { vat_small_business_exemption: smallBusinessExemption }, error: null }) // momsbefriad
+    }
     enqueue({ data: { id: 'inv-1', invoice_number: null, document_type: 'invoice' }, error: null }) // invoices insert
     enqueue({ data: null, error: null }) // invoice_items insert
     enqueue({
@@ -1769,6 +1773,30 @@ describe('executeRecurringSchedule VAT registration gate (issue #1719)', () => {
       expect(row.vat_rate).toBe(0)
       expect(row.vat_amount).toBe(0)
     }
+  })
+
+  it('stamps the 18 kap. 4 § notice when the company applies the small-business exemption', async () => {
+    enqueueCreatePath(false, true)
+
+    await executeRecurringSchedule(client, makeSchedule(), today, { suppressAutoSend: true })
+
+    expect(inserted['invoices'][0]).toMatchObject({
+      vat_amount: 0,
+      vat_treatment: 'exempt',
+      moms_ruta: null,
+      reverse_charge_text: SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
+    })
+  })
+
+  it('spawns nothing when the exemption cannot be read: with auto_send it would go out without its notice', async () => {
+    enqueue({ data: customer, error: null }) // customers select
+    enqueue({ data: { vat_registered: false }, error: null }) // company_settings VAT gate
+    enqueue({ data: null, error: { code: '08006', message: 'connection failure' } }) // momsbefriad
+
+    await expect(executeRecurringSchedule(client, makeSchedule(), today, { suppressAutoSend: true })).rejects.toThrow(
+      'Small-business exemption read failed',
+    )
+    expect(inserted['invoices'] ?? []).toHaveLength(0)
   })
 
   it('keeps VAT for a registered company', async () => {

@@ -8,8 +8,6 @@ import {
   dayKindOf,
   dueStateOf,
   firstRows,
-  groupNameParts,
-  groupNames,
   groupRows,
   mergeLatest,
   queueWindow,
@@ -124,7 +122,7 @@ describe('firstRows: the rows that fall due soonest', () => {
   })
 })
 
-describe('groupRows and groupNames', () => {
+describe('groupRows', () => {
   it('groups in the fixed order and drops empty groups', () => {
     const rows = [row('w', { group: 'watch' }), row('p'), row('a', { group: 'attest' }), row('p2')]
     expect(groupRows(rows).map((g) => [g.group, g.rows.map((r) => r.key)])).toEqual([
@@ -133,14 +131,6 @@ describe('groupRows and groupNames', () => {
       ['watch', ['w']],
     ])
     expect(groupRows([])).toEqual([])
-  })
-
-  it('a group line is the names, cut after three', () => {
-    expect(groupNames([])).toEqual({ shown: [], more: 0 })
-    expect(groupNames(['Beijer'])).toEqual({ shown: ['Beijer'], more: 0 })
-    expect(groupNames(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b', 'c'], more: 0 })
-    expect(groupNames(['a', 'b', 'c', 'd', 'e'])).toEqual({ shown: ['a', 'b', 'c'], more: 2 })
-    expect(groupNames([' a ', '', 'b'], 1)).toEqual({ shown: ['a'], more: 1 })
   })
 })
 
@@ -212,26 +202,6 @@ describe('attestRemainder', () => {
     expect(attestRemainder(5, 2)).toBe(3)
     expect(attestRemainder(2, 2)).toBe(0)
     expect(attestRemainder(1, 4)).toBe(0)
-  })
-})
-
-describe('groupNameParts: a count follows a name where the title does not say it', () => {
-  it('one row whose count is the title\'s count: the name alone', () => {
-    expect(groupNameParts([{ ...row('a'), name: 'Leverantörsfakturor att attestera', count: 6, things: 6 }])).toEqual(['Leverantörsfakturor att attestera'])
-  })
-
-  it('one row the title counts as one thing (a backlog): the name with its number', () => {
-    expect(groupNameParts([{ ...row('a'), name: 'Verifikat utan underlag', count: 587, things: 1 }])).toEqual(['Verifikat utan underlag (587)'])
-  })
-
-  it('several rows: each count row says its own number, a named row and a count of one do not', () => {
-    expect(
-      groupNameParts([
-        { ...row('a'), name: 'Bokföra transaktioner', count: 22, things: 22 },
-        { ...row('b'), name: 'Frister', count: 1, things: 1 },
-        { ...row('c'), name: 'Anna' },
-      ]),
-    ).toEqual(['Bokföra transaktioner (22)', 'Frister', 'Anna'])
   })
 })
 

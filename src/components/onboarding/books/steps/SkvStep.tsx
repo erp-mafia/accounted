@@ -10,6 +10,7 @@ import { isSkvPopupOrigin, type SkvPopupMessage } from '@/lib/skatteverket/popup
 import { InkText } from '@/components/onboarding/journey/ink'
 import { fmtKr } from '../engines/cash-draw'
 import { SkvHandshake } from '../ui/SkvHandshake'
+import { useCountUp } from '../ui/use-count-up'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 import { openOmbudDeepLink, verifyOmbudGrantWithRetries } from '@/components/skatteverket/ombud-appoint'
@@ -58,6 +59,49 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
   // new signing, or leaving the step, drops it.
   const ombudCheck = useRef<AbortController | null>(null)
   useEffect(() => () => ombudCheck.current?.abort(), [])
+  // Once connected, a firm whose legal form may keep the skattekonto outside
+  // the books (an enskild firma: the skattekonto is the owner's own) answers
+  // one question. null until read, or for a form without the choice.
+  const [inBooks, setInBooks] = useState<boolean | null>(null)
+  const [savingInBooks, setSavingInBooks] = useState(false)
+  useEffect(() => {
+    if (phase !== 'done') return
+    let cancelled = false
+    fetch('/api/settings/skattekonto-account')
+      .then(async (res) => {
+        if (!res.ok) return
+        const json = (await res.json()) as { data?: { in_books?: boolean; may_stay_outside_books?: boolean } }
+        if (!cancelled && json.data?.may_stay_outside_books) setInBooks(json.data.in_books !== false)
+      })
+      .catch(() => {
+        // The question is optional: unread, it is not asked and the skattekonto stays in the books.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [phase])
+
+  async function chooseInBooks(next: boolean) {
+    if (next === inBooks) return
+    setSavingInBooks(true)
+    try {
+      const res = await fetch('/api/settings/skattekonto-account', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ in_books: next }),
+      })
+      if (res.ok) {
+        setInBooks(next)
+        void loadFindings()
+      } else {
+        setAttn(t('skv_in_books_failed'))
+      }
+    } catch {
+      setAttn(t('skv_in_books_failed'))
+    } finally {
+      setSavingInBooks(false)
+    }
+  }
 
   const at = useCallback((ms: number, fn: () => void) => {
     timers.current.push(window.setTimeout(fn, ms))
@@ -224,12 +268,9 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
 
   return (
     <div className="jny-qstep">
-      {/* The sources arrangement: the mark stands over the title from the start, and the same chip carries the ring and the badge. */}
-      {sourcesFlow ? <SkvHandshake phase={phase} holdText="" mark="tax" idle compact /> : null}
       <h1 className="jny-qtitle">
         <InkText text={phase === 'done' ? t('skv_title_done') : t('skv_title')} />
       </h1>
-      {sourcesFlow && phase === 'away' ? <p className="jny-qsub">{holdText}</p> : null}
       {open ? (
         <div className={`skv-body${bodyCls}`}>
           {/* The sources arrangement says nothing under the title where Accounted is appointed: the button is the step. */}
@@ -259,10 +300,12 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
           )}
         </div>
       ) : null}
-      {!sourcesFlow && (phase === 'away' || phase === 'back' || phase === 'done') ? (
+      {/* No mark while the step waits for its button: the stamp stands only while the user is away and once they are back. */}
+      {phase === 'away' || phase === 'back' || phase === 'done' ? (
         <SkvHandshake
           phase={phase}
           holdText={holdText}
+          mark={sourcesFlow ? 'tax' : 'authority'}
           leftLabel={appName}
           rightLabel={t('station_skv')}
         />
@@ -270,10 +313,25 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
       {phase === 'done' ? (
         <SkvSaldo
           saldo={saldo}
-          ledger={findings?.skv.ledgerSkattekonto ?? null}
+          // Outside the books there is no ledger figure to set against the saldo.
+          ledger={inBooks === false ? null : (findings?.skv.ledgerSkattekonto ?? null)}
           account={findings?.skv.skattekontoAccount ?? '1630'}
           next={findings?.skv.nextDeadlines[0] ?? null}
         />
+      ) : null}
+      {phase === 'done' && inBooks !== null ? (
+        <div className="skv-result">
+          <p className="skv-next">{t('skv_in_books_q')}</p>
+          {attn ? <p className="jny-attn">{attn}</p> : null}
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant={inBooks ? 'default' : 'outline'} disabled={savingInBooks} onClick={() => void chooseInBooks(true)}>
+              {t('skv_in_books_yes')}
+            </Button>
+            <Button variant={inBooks ? 'outline' : 'default'} disabled={savingInBooks} onClick={() => void chooseInBooks(false)}>
+              {t('skv_in_books_no')}
+            </Button>
+          </div>
+        </div>
       ) : null}
       <div className="jny-qactions">
         {phase === 'done' ? (
@@ -332,26 +390,4 @@ function SkvSaldo({
       {next ? <p className="skv-next">{t('v_deadline', { type: t(`deadline_${next.type}`), date: formatDateLong(next.dueDate) })}</p> : null}
     </div>
   )
-}
-
-/** 0 to target over `ms` with an ease-out; lands at once under reduced motion. */
-function useCountUp(target: number, ms: number): number {
-  const [value, setValue] = useState(0)
-  useEffect(() => {
-    let raf = 0
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      raf = requestAnimationFrame(() => setValue(target))
-      return () => cancelAnimationFrame(raf)
-    }
-    const t0 = performance.now()
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - t0) / ms)
-      const e = 1 - Math.pow(1 - p, 3)
-      setValue(Math.round(target * e))
-      if (p < 1) raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [target, ms])
-  return value
 }

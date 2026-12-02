@@ -35,6 +35,11 @@ export type AgreementStatus = (typeof AGREEMENT_STATUSES)[number]
 /** Kinds whose money arrives rather than leaves: a customer's fee, an investment. */
 export const INCOMING_AGREEMENT_KINDS: readonly ManualAgreementKind[] = ['customer', 'investment']
 
+/** Whether an agreement of this kind brings money in or sends it out. */
+export function agreementKindDirection(kind: string): 'in' | 'out' {
+  return (INCOMING_AGREEMENT_KINDS as readonly string[]).includes(kind) ? 'in' : 'out'
+}
+
 /** Ställda säkerheter by K2 type (punkt 18.13-18.14), then eventualförpliktelser (18.15-18.19). */
 export const SECURITY_KINDS = [
   'foretagsinteckning',
@@ -85,12 +90,19 @@ export interface AgreementView {
   document_id: string | null
   source_document_id: string | null
   notes: string | null
+  /** Whether the agreement's money comes in or goes out: its payments' direction, else its kind's. */
+  direction: 'out' | 'in'
+  /** The amount is the archive's estimate (an instalment worked out from the principal), not a printed figure. */
+  amount_is_estimate: boolean
+  /** The next payment: every expected payment due that day together (a loan's interest and amortisation), or the latest missed day's. */
   next_payment: {
     due_on: string
     amount: number
     currency: string
     status: 'expected' | 'matched' | 'missed' | 'waived'
     direction: 'out' | 'in'
+    /** At least one of the day's payments is an estimate. */
+    amount_is_estimate: boolean
   } | null
   notice_deadline: { due_date: string; title: string } | null
   end_deadline: { due_date: string; title: string } | null

@@ -13,7 +13,7 @@ type Row = Record<string, unknown>
 
 function lookup(
   tables: { supplier_invoices: Row[]; journal_entries?: Row[]; payment_orders?: Row[]; supplier_payment_batch_items?: Row[] },
-  input: { number?: string; reference?: string; invoiceDate?: string; total?: number; currency?: string },
+  input: { number?: string; reference?: string; invoiceDate?: string; total?: number; currency?: string; excludeInvoiceId?: string },
 ) {
   const db = createSupplierInvoiceRowsDb({ journal_entries: [], payment_orders: [], supplier_payment_batch_items: [], ...tables })
   const found = lookupSupplierInvoiceDuplicates(db.supabase as unknown as SupabaseClient, 'company-1', {
@@ -558,6 +558,28 @@ describe('lookupSupplierInvoiceDuplicates: the same document again (a twin)', ()
 
     expect((await found).reference).toMatchObject({ count: 200, needs_acknowledgement: true, twin: { id: older.id, payment: { state: 'paid' } } })
     expect(db.findCalls('supplier_invoices', 'eq')).toContainEqual(['invoice_date', '2025-06-05'])
+  })
+
+  it('never counts the invoice just registered, and leaves it out before the newest candidates are cut', async () => {
+    const newer = Array.from({ length: 199 }, (_, i) =>
+      period(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), { total: 999 }),
+    )
+    const older = period('2025-06-05')
+    const registered = period('2026-12-31', { supplier_invoice_number: 'F-NEW' })
+    const { db, found } = lookup(
+      { supplier_invoices: [...newer, older, registered] },
+      { number: 'F-NEW', reference: '5550001', invoiceDate: '2025-06-05', total: 2185, excludeInvoiceId: registered.id as string },
+    )
+
+    const answer = await found
+    // Its own number is not a duplicate, and with it left out the 200 newest hold the twin.
+    expect(answer.number).toBeNull()
+    expect(answer.reference).toMatchObject({ count: 200, twin: { id: older.id } })
+    expect(db.findCalls('supplier_invoices', 'neq')).toEqual([
+      ['id', registered.id],
+      ['id', registered.id],
+    ])
+    expect(db.findCalls('supplier_invoices', 'eq').filter(([column]) => column === 'invoice_date')).toEqual([])
   })
 
   it('asks no second read while the reference read holds every candidate', async () => {

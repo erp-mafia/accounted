@@ -261,6 +261,23 @@ export function builtInOnwardOrigins(uri: string): readonly string[] {
   }
 }
 
+/**
+ * Built-in callbacks whose onward hops cannot be named, so the consent POST
+ * answers with a page that navigates to the callback instead of a 303.
+ *
+ * Google's relay forwards a Gemini callback to another Google origin before
+ * Gemini reads the code; Google publishes neither the hop nor its origin
+ * (discuss.ai.google.dev topic 177327, and other MCP servers that met it).
+ * Behind a 303 from the consent form, Chromium checks form-action at that hop
+ * and stops there: the code never reaches Gemini and Allow looks dead. A
+ * navigation the page starts itself is not a form submission, so form-action
+ * does not apply to it or to its hops. The code still goes only to the
+ * allowlisted callback.
+ */
+export function builtInCallbackNeedsNavigationPage(uri: string): boolean {
+  return builtInRedirectProvider(uri) === 'gemini'
+}
+
 export type RedirectUriResolution =
   | { allowed: true; kind: 'built_in'; provider: BuiltInProvider }
   | {

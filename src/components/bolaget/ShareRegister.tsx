@@ -1015,7 +1015,6 @@ export function ShareRegister() {
     <div className="space-y-8">
       <BolagetHeader
         title={tNav('v3_share_register')}
-        subtitle={t('subtitle')}
         help={t('help')}
         asOf={asOf}
         onAsOfChange={setAsOf}

@@ -100,6 +100,9 @@ export const POST = withRouteContext(
       fileHash: file_hash,
       settlementAccount: chosen.ledger,
       rawInsertOnly: role === 'viewer',
+      // The session writes: a company switch in another tab stops the import
+      // with ACTIVE_COMPANY_CHANGED instead of failing every row left.
+      stopAtCompanySwitch: true,
       arrival: { fetchedBy: { type: 'user', user_id: user.id }, via: 'app' },
     })
     if (!outcome.ok) return refused(outcome)

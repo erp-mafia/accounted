@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 
@@ -691,5 +692,59 @@ describe('POST /api/import/bank-file/execute (arrival)', () => {
     bucket.download.mockRejectedValueOnce(new Error('storage down'))
     const response = await execute()
     expect(response.status).toBe(200)
+  })
+})
+
+// The active company is one per user, shared by every tab. After a switch in
+// another tab the session can write neither the rows left nor the import
+// record in this company: ingest stops at the first refused row
+// (stopAtCompanySwitch), and the import answers the 409 a write from a tab
+// that shows another company gets.
+describe('POST /api/import/bank-file/execute (the active company switched in another tab)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
+    getCompanyRoleMock.mockResolvedValue({ ok: true, role: 'owner', companyId: 'company-1' })
+  })
+
+  it('asks ingest to stop at a company switch', async () => {
+    ingestMock.mockResolvedValue(emptyIngestResult())
+    enqueue({ data: { id: 'import-1' } }) // upsert
+    enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: null }) // status update
+    enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
+
+    const response = await POST(createMockRequest('/api/import/bank-file/execute', { method: 'POST', body: makeBody() }), emptyParams)
+
+    expect(response.status).toBe(200)
+    expect((ingestMock.mock.calls[0][4] as Record<string, unknown>).stopAtCompanySwitch).toBe(true)
+  })
+
+  it('answers ACTIVE_COMPANY_CHANGED with the rows left, and writes no record, sweep or arrival it cannot make', async () => {
+    ingestMock.mockResolvedValue(emptyIngestResult({ imported: 1, transaction_ids: ['t-1'], rows_left_at_company_switch: 1 }))
+    enqueue({ data: { id: 'import-1' } }) // upsert
+    enqueue({ data: { id: 'sie-1' } }) // sie_imports overlap: found
+    enqueue({ data: [{ id: 't-1' }] }) // the row that went in, read for its event
+
+    const response = await POST(createMockRequest('/api/import/bank-file/execute', { method: 'POST', body: makeBody() }), emptyParams)
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+    }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    expect(body.error.message).toContain('1 av 2 rader importerades inte')
+    expect(body.error.message).toContain('Importera samma fil igen i rätt företag')
+    expect(body.error.message_en).toContain('1 of 2 rows were not imported')
+    expect(body.error.details).toMatchObject({ import_id: 'import-1', imported: 1, rows_left: 1, rows: 2 })
+    // What the import page shows (getErrorMessage over the answer).
+    expect(getErrorMessage(body, { statusCode: status })).toBe(body.error.message)
+    // The record stays `processing`, so the same file can be imported again.
+    expect(findCall('bank_file_imports', 'update')).toBeUndefined()
+    expect(sweepMock).not.toHaveBeenCalled()
+    expect(supabase.from).not.toHaveBeenCalledWith('arrivals')
+    // The row that went in is announced: the next run skips it as stored.
+    expect(findCall('transactions', 'select')).toBeDefined()
   })
 })

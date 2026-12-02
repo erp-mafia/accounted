@@ -3,11 +3,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 const balanceTransactionsList = vi.fn()
 const payoutsList = vi.fn()
+const checkoutSessionsList = vi.fn()
+const paymentIntentsRetrieve = vi.fn()
 
 vi.mock('@/lib/stripe/client', () => ({
   getStripe: () => ({
     balanceTransactions: { list: balanceTransactionsList },
     payouts: { list: payoutsList },
+    checkout: { sessions: { list: checkoutSessionsList } },
+    paymentIntents: { retrieve: paymentIntentsRetrieve },
   }),
 }))
 
@@ -46,7 +50,9 @@ import {
   stripeExternalId,
   STRIPE_HISTORY_TOO_LARGE_MESSAGE,
   stripeFeeExternalId,
+  stripeWithheldTaxExternalId,
   syncStripeBalanceTransactions,
+  withheldTaxOf,
   type BalanceTxnLike,
 } from '../lib/transaction-sync'
 import type { StripeConnection } from '../types'
@@ -258,6 +264,9 @@ beforeEach(() => {
   // Default: an empty 1686 and no payout before the connection.
   vi.mocked(sumAccountBalance).mockResolvedValue(0)
   payoutsList.mockResolvedValue({ data: [] })
+  // Default: an account that does not use Managed Payments.
+  checkoutSessionsList.mockResolvedValue({ data: [] })
+  paymentIntentsRetrieve.mockImplementation(async (id: string) => ({ id, managed_payments: null }))
   vi.mocked(ingestTransactions).mockResolvedValue({
     imported: 0,
     duplicates: 0,
@@ -285,6 +294,10 @@ describe('external id formats', () => {
 
   it('fee row id is stripe_{acct}_{txn}_fee', () => {
     expect(stripeFeeExternalId('acct_1', 'txn_abc')).toBe('stripe_acct_1_txn_abc_fee')
+  })
+
+  it('withheld-tax row id is stripe_{acct}_{txn}_withheld_tax', () => {
+    expect(stripeWithheldTaxExternalId('acct_1', 'txn_abc')).toBe('stripe_acct_1_txn_abc_withheld_tax')
   })
 
   // The booking-time duplicate guard trusts a different id between two Stripe
@@ -1652,5 +1665,280 @@ describe('syncStripeBalanceTransactions', () => {
     expect(summary.fetched).toBe(0)
     expect(queries).toHaveLength(0)
     expect(balanceTransactionsList).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * A Managed Payments sale as Stripe's docs describe it: 110 kr paid, of which
+ * 22 kr is the end customer's VAT that Stripe withholds inside `fee`
+ * (fee_details type withheld_tax), beside Stripe's own 3.85 kr processing fee
+ * and 3.85 kr Managed Payments fee.
+ */
+function makeManagedSale(overrides: Partial<BalanceTxnLike> = {}): BalanceTxnLike {
+  return makeCharge({
+    id: 'txn_mp_1',
+    amount: 11_000,
+    fee: 2_970,
+    fee_details: [
+      { amount: 385, currency: 'sek', type: 'stripe_fee' },
+      { amount: 385, currency: 'sek', type: 'stripe_fee' },
+      { amount: 2_200, currency: 'sek', type: 'withheld_tax' },
+    ],
+    source: {
+      id: 'ch_mp_1',
+      object: 'charge',
+      payment_intent: 'pi_mp_1',
+      billing_details: { name: 'Lab AB', address: { country: 'DE' } },
+    } as unknown as BalanceTxnLike['source'],
+    ...overrides,
+  })
+}
+
+/** The rows handed to every ingest call, in order. */
+function ingestedRows(): Array<Record<string, unknown>> {
+  return vi.mocked(ingestTransactions).mock.calls.flatMap((call) => call[3] as unknown as Array<Record<string, unknown>>)
+}
+
+describe('Stripe Managed Payments', () => {
+  describe('mapBalanceTransaction', () => {
+    it('puts the tax Stripe withheld on a row of its own; the rows still sum to the balance movement', () => {
+      const txn = makeManagedSale()
+      const rows = mapBalanceTransaction('acct_1', txn)
+
+      expect(rows.map((r) => [r.external_id, r.amount, r.description])).toEqual([
+        ['stripe_acct_1_txn_mp_1', 110, 'Stripe-betalning Lab AB'],
+        ['stripe_acct_1_txn_mp_1_fee', -7.7, 'Stripe-avgift (Stripe-betalning Lab AB)'],
+        ['stripe_acct_1_txn_mp_1_withheld_tax', -22, 'Moms som Stripe redovisar (Stripe-betalning Lab AB)'],
+      ])
+      const sumOre = rows.reduce((sum, r) => sum + Math.round(r.amount * 100), 0)
+      expect(sumOre).toBe(txn.amount - txn.fee)
+    })
+
+    it('marks every row of the sale only when the sync says Stripe sold it', () => {
+      const unmarked = mapBalanceTransaction('acct_1', makeManagedSale())
+      expect(unmarked.some((r) => 'stripe_managed_payments' in r)).toBe(false)
+
+      const marked = mapBalanceTransaction('acct_1', makeManagedSale(), { managedPayments: true })
+      expect(marked).toHaveLength(3)
+      expect(marked.every((r) => r.stripe_managed_payments === true)).toBe(true)
+    })
+
+    it('leaves out the fee row when the whole fee is withheld tax', () => {
+      const rows = mapBalanceTransaction(
+        'acct_1',
+        makeManagedSale({ fee: 2_200, fee_details: [{ amount: 2_200, currency: 'sek', type: 'withheld_tax' }] }),
+      )
+      expect(rows.map((r) => r.external_id)).toEqual(['stripe_acct_1_txn_mp_1', 'stripe_acct_1_txn_mp_1_withheld_tax'])
+    })
+
+    it('keeps an ordinary fee whole: only withheld_tax in the transaction currency is split out', () => {
+      expect(withheldTaxOf(makeCharge({ fee_details: [{ amount: 1_450, currency: 'sek', type: 'stripe_fee' }] }))).toBe(0)
+      expect(withheldTaxOf(makeCharge({ fee_details: [{ amount: 500, currency: 'eur', type: 'withheld_tax' }] }))).toBe(0)
+      expect(mapBalanceTransaction('acct_1', makeCharge()).map((r) => r.amount)).toEqual([500, -14.5])
+    })
+  })
+
+  describe('syncStripeBalanceTransactions', () => {
+    const LATER: StripeConnection = {
+      ...CONNECTION,
+      last_balance_txn_synced_at: iso(CREATED - DAY),
+      balance_txn_feed_start: '2026-07-01T00:00:00.000Z',
+    }
+
+    it('reads no PaymentIntent for an account that does not use Managed Payments', async () => {
+      stubList([makeCharge()])
+      const { supabase } = createCaptureSupabase()
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(checkoutSessionsList).toHaveBeenCalledTimes(1)
+      expect(paymentIntentsRetrieve).not.toHaveBeenCalled()
+      expect(ingestedRows().some((r) => 'stripe_managed_payments' in r)).toBe(false)
+    })
+
+    it('asks nothing extra of Stripe on a run without a sale', async () => {
+      stubList([makePayoutTxn()])
+      const { supabase } = createCaptureSupabase()
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(checkoutSessionsList).not.toHaveBeenCalled()
+      expect(paymentIntentsRetrieve).not.toHaveBeenCalled()
+    })
+
+    it('marks the sales whose PaymentIntent has Managed Payments, and only those, on an account whose sessions use it', async () => {
+      checkoutSessionsList.mockResolvedValue({ data: [{ id: 'cs_1', managed_payments: { enabled: true } }] })
+      paymentIntentsRetrieve.mockImplementation(async (id: string) => ({
+        id,
+        managed_payments: id === 'pi_mp_1' ? { enabled: true } : null,
+      }))
+      // A sale to a business with no tax withheld is still a Managed Payments sale.
+      const noTax = makeManagedSale({ fee: 770, fee_details: [{ amount: 770, currency: 'sek', type: 'stripe_fee' }] })
+      stubList([noTax, makeCharge({ id: 'txn_own_1', created: CREATED + 60 })])
+      const { supabase } = createCaptureSupabase()
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      const rows = ingestedRows()
+      expect(rows.filter((r) => r.stripe_managed_payments === true).map((r) => r.external_id)).toEqual([
+        'stripe_acct_1_txn_mp_1',
+        'stripe_acct_1_txn_mp_1_fee',
+      ])
+      expect(rows.filter((r) => String(r.external_id).includes('txn_own_1')).every((r) => !('stripe_managed_payments' in r))).toBe(true)
+      expect(paymentIntentsRetrieve.mock.calls.map((call) => call[0]).sort()).toEqual(['pi_1', 'pi_mp_1'])
+      // Read on the connected account, as every other call of the feed.
+      expect(paymentIntentsRetrieve.mock.calls[0][2]).toEqual(expect.objectContaining({ stripeAccount: 'acct_1' }))
+    })
+
+    it('takes withheld tax as the sign of Managed Payments without the probe', async () => {
+      paymentIntentsRetrieve.mockResolvedValue({ id: 'pi_mp_1', managed_payments: { enabled: true } })
+      stubList([makeManagedSale()])
+      const { supabase } = createCaptureSupabase()
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(checkoutSessionsList).not.toHaveBeenCalled()
+      const rows = ingestedRows()
+      expect(rows).toHaveLength(3)
+      expect(rows.every((r) => r.stripe_managed_payments === true)).toBe(true)
+    })
+
+    it('goes on unmarked when the probe fails, as the feed did before Managed Payments', async () => {
+      checkoutSessionsList.mockRejectedValue(new Error('rate limited'))
+      stubList([makeCharge()])
+      const { supabase } = createCaptureSupabase()
+
+      const summary = await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(summary.errors).toBe(0)
+      expect(paymentIntentsRetrieve).not.toHaveBeenCalled()
+      expect(ingestedRows().map((r) => r.external_id)).toEqual(['stripe_acct_1_txn_charge_1', 'stripe_acct_1_txn_charge_1_fee'])
+    })
+
+    it('fails the run when a PaymentIntent cannot be read, so the sale is marked on the next run instead of never', async () => {
+      paymentIntentsRetrieve.mockRejectedValue(new Error('api down'))
+      stubList([makeManagedSale()])
+      const { supabase, cursorWrites } = createCaptureSupabase()
+
+      await expect(syncStripeBalanceTransactions(supabase, { ...LATER })).rejects.toThrow('api down')
+      expect(ingestTransactions).not.toHaveBeenCalled()
+      expect(cursorWrites()).toEqual([])
+    })
+
+    it('marks the connection revoked when a PaymentIntent read finds access gone', async () => {
+      paymentIntentsRetrieve.mockRejectedValue(
+        Object.assign(new Error('The provided key does not have access to account'), {
+          type: 'StripePermissionError',
+          code: 'account_invalid',
+        }),
+      )
+      stubList([makeManagedSale()])
+      const { supabase, queriesFor, op } = createCaptureSupabase()
+
+      const summary = await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(summary.revoked).toBe(true)
+      expect(queriesFor('stripe_connections').some((q) => (op(q, 'update')?.args[0] as { status?: string })?.status === 'revoked')).toBe(true)
+    })
+
+    it('keeps a sale imported before the split whole: no tax row beside a stored fee row that holds the tax', async () => {
+      paymentIntentsRetrieve.mockResolvedValue({ id: 'pi_mp_1', managed_payments: { enabled: true } })
+      stubList([makeManagedSale()])
+      const { supabase } = createCaptureSupabase({
+        transactions: [{ data: [{ external_id: 'stripe_acct_1_txn_mp_1_fee', amount: -29.7 }], error: null }],
+      })
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(ingestedRows().map((r) => r.external_id)).toEqual(['stripe_acct_1_txn_mp_1', 'stripe_acct_1_txn_mp_1_fee'])
+    })
+
+    it('adds the tax row when the stored fee row is already the split one', async () => {
+      paymentIntentsRetrieve.mockResolvedValue({ id: 'pi_mp_1', managed_payments: { enabled: true } })
+      stubList([makeManagedSale()])
+      const { supabase } = createCaptureSupabase({
+        transactions: [{ data: [{ external_id: 'stripe_acct_1_txn_mp_1_fee', amount: -7.7 }], error: null }],
+      })
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(ingestedRows().map((r) => r.external_id)).toContain('stripe_acct_1_txn_mp_1_withheld_tax')
+    })
+
+    it('reads no PaymentIntent for a sale whose rows are all stored (the 24h overlap)', async () => {
+      checkoutSessionsList.mockResolvedValue({ data: [{ id: 'cs_1', managed_payments: { enabled: true } }] })
+      stubList([makeManagedSale(), makeCharge({ id: 'txn_new', created: CREATED + 60, source: { id: 'ch_2', object: 'charge', payment_intent: 'pi_new' } as unknown as BalanceTxnLike['source'] })])
+      const { supabase, queriesFor, op } = createCaptureSupabase({
+        transactions: [{
+          data: [
+            { external_id: 'stripe_acct_1_txn_mp_1', amount: 110 },
+            { external_id: 'stripe_acct_1_txn_mp_1_fee', amount: -7.7 },
+            { external_id: 'stripe_acct_1_txn_mp_1_withheld_tax', amount: -22 },
+          ],
+          error: null,
+        }],
+      })
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER })
+
+      expect(paymentIntentsRetrieve.mock.calls.map((call) => call[0])).toEqual(['pi_new'])
+      // One read of what is stored, for the chunk's sales and the tax rows.
+      const read = queriesFor('transactions')[0]
+      expect(op(read, 'in')?.args[1]).toEqual(expect.arrayContaining([
+        'stripe_acct_1_txn_mp_1', 'stripe_acct_1_txn_mp_1_fee', 'stripe_acct_1_txn_mp_1_withheld_tax', 'stripe_acct_1_txn_new',
+      ]))
+    })
+
+    it('stops at the deadline before every PaymentIntent of a chunk is read: that chunk is not ingested, the cursor stays below it', async () => {
+      checkoutSessionsList.mockResolvedValue({ data: [{ id: 'cs_1', managed_payments: { enabled: true } }] })
+      // A full first chunk of ordinary sales, then nine Managed Payments
+      // sales whose reads take two minutes each: past the deadline after the
+      // first, so the rest are never read.
+      const own = Array.from({ length: 200 }, (_, i) => makeCharge({ id: `txn_own_${i}`, created: CREATED + i, fee: 0 }))
+      const managed = Array.from({ length: 9 }, (_, i) =>
+        makeManagedSale({
+          id: `txn_mp_${i}`,
+          created: CREATED + 300 + i,
+          source: { id: `ch_mp_${i}`, object: 'charge', payment_intent: `pi_mp_${i}` } as unknown as BalanceTxnLike['source'],
+        }),
+      )
+      paymentIntentsRetrieve.mockImplementation(async (id: string) => {
+        if (id.startsWith('pi_mp_')) vi.setSystemTime(new Date(Date.now() + 120_000))
+        return { id, managed_payments: id.startsWith('pi_mp_') ? { enabled: true } : null }
+      })
+      stubList([...own, ...managed])
+      const { supabase, cursorWrites } = createCaptureSupabase()
+
+      const summary = await syncStripeBalanceTransactions(supabase, { ...LATER }, undefined, Date.now() + 60_000)
+
+      expect(summary.deadlineReached).toBe(true)
+      expect(ingestTransactions).toHaveBeenCalledTimes(1)
+      expect(ingestedRows().some((r) => String(r.external_id).includes('txn_mp_'))).toBe(false)
+      expect(cursorWrites().at(-1)).toBe(iso(CREATED + 199))
+      // No read starts once the deadline has passed.
+      expect(paymentIntentsRetrieve.mock.calls.filter((call) => String(call[0]).startsWith('pi_mp_')).length).toBeLessThan(9)
+    })
+
+    it('bounds the probe and every PaymentIntent read under a deadline', async () => {
+      checkoutSessionsList.mockResolvedValue({ data: [{ id: 'cs_1', managed_payments: { enabled: true } }] })
+      stubList([makeCharge()])
+      const { supabase } = createCaptureSupabase()
+
+      await syncStripeBalanceTransactions(supabase, { ...LATER }, undefined, Date.now() + 200_000)
+
+      expect(checkoutSessionsList.mock.calls[0][1]).toEqual(expect.objectContaining({ stripeAccount: 'acct_1', timeout: 25_000, maxNetworkRetries: 1 }))
+      expect(paymentIntentsRetrieve.mock.calls[0][2]).toEqual(expect.objectContaining({ stripeAccount: 'acct_1', timeout: 25_000, maxNetworkRetries: 1 }))
+    })
+
+    it('fails rather than risk the tax twice when the stored fee rows cannot be read', async () => {
+      paymentIntentsRetrieve.mockResolvedValue({ id: 'pi_mp_1', managed_payments: { enabled: true } })
+      stubList([makeManagedSale()])
+      const { supabase } = createCaptureSupabase({
+        transactions: [{ data: null, error: { message: 'timeout' } }],
+      })
+
+      await expect(syncStripeBalanceTransactions(supabase, { ...LATER })).rejects.toThrow('stored Stripe rows could not be read')
+      expect(ingestTransactions).not.toHaveBeenCalled()
+    })
   })
 })
