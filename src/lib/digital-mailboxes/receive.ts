@@ -270,20 +270,31 @@ export async function syncConnection(
   return read.value
 }
 
+/** How long a webhook waits for a mailbox another run holds (its function lives 60 s). */
+export const ANNOUNCED_WAIT_MS = 40_000
+
 /**
  * File one document a provider's webhook announced, as a run of its own: a
  * webhook beside a run that lists the same document would otherwise file it
  * twice, both reading no arrival before either records one. A mailbox another
- * run holds is left ('left_to_run'): that run files the document when it
- * listed it, else the cron sweep does, as it files every document the
- * arrivals do not record.
+ * run holds is waited for, since a holder gives it back within seconds (a
+ * webhook files one document) and the sweep can rest a mailbox the webhook
+ * carries (sweep.ts, kivraWebhookCarries). Still held after the wait, it is
+ * left ('left_to_run') to the run holding it or to the next sweep.
  */
 export async function deliverAnnouncedDocument(
   service: SupabaseClient,
   args: Parameters<typeof deliverMailboxDocument>[1],
+  wait: { waitMs?: number; retryMs?: number } = {},
 ): Promise<DeliveryOutcome | 'left_to_run'> {
-  const delivered = await holdingMailbox(service, args.connection, args.log, () => deliverMailboxDocument(service, args))
-  return delivered ? delivered.value : 'left_to_run'
+  const retryMs = wait.retryMs ?? 2_000
+  const giveUpAt = Date.now() + (wait.waitMs ?? ANNOUNCED_WAIT_MS)
+  for (;;) {
+    const delivered = await holdingMailbox(service, args.connection, args.log, () => deliverMailboxDocument(service, args))
+    if (delivered) return delivered.value
+    if (Date.now() + retryMs > giveUpAt) return 'left_to_run'
+    await new Promise((resolve) => setTimeout(resolve, retryMs))
+  }
 }
 
 /**

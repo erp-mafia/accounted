@@ -320,22 +320,54 @@ describe('syncConnection', () => {
 describe('deliverAnnouncedDocument', () => {
   const webhook = { type: 'webhook' as const, label: 'Kivra' }
 
+  /** Arrivals that recordDocumentArrival records, as the arrivals table does. */
+  function recording(known: Set<string>) {
+    recordDocumentArrival.mockImplementation(async (_service: unknown, a: { sourceRef: string }) => {
+      known.add(a.sourceRef)
+      return { arrival: { id: `arr-${a.sourceRef}`, company_id: connection.company_id }, created: true }
+    })
+  }
+
   it('files a document once when its webhook arrives while a run of the mailbox files it', async () => {
-    const { client } = serviceStub()
-    const r = receiver({ listDocuments: vi.fn(async () => [{ ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' }]) })
-    const [run, announced] = await Promise.all([
+    const known = new Set<string>()
+    recording(known)
+    const { client } = serviceStub({ knownArrivals: known })
+    const base = receiver()
+    const r = receiver({
+      listDocuments: vi.fn(async () => [{ ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' }]),
+      // Fetching the document takes a moment, so each side has read "no arrival" before either records one.
+      getDocument: vi.fn(async (account: ReceiveAccount, ref: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return base.getDocument(account, ref)
+      }),
+    })
+    const [, announced] = await Promise.all([
       syncConnection(client, { connection, receiver: r, actor: { type: 'cron' }, log }),
-      deliverAnnouncedDocument(client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log }),
+      deliverAnnouncedDocument(client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log }, { retryMs: 10 }),
     ])
     expect(fileInboxDelivery.mock.calls.map((c) => c[1].channelContext.external_ref)).toEqual(['c1'])
-    // Whichever took the mailbox first filed it; the other left it.
-    expect(announced === 'left_to_run' || run.more).toBe(true)
+    expect(['filed', 'already']).toContain(announced)
   })
 
-  it('leaves a mailbox another run holds, and gives the mailbox back after filing', async () => {
+  it('waits for a mailbox another webhook holds, so two documents announced together are both filed', async () => {
+    const known = new Set<string>()
+    recording(known)
+    const { client, lease } = serviceStub({ knownArrivals: known })
+    const r = receiver()
+    const outcomes = await Promise.all(
+      ['c1', 'c2'].map((ref) => deliverAnnouncedDocument(client, { connection, receiver: r, ref, ownerId: 'owner-1', actor: webhook, log }, { retryMs: 10 })),
+    )
+    expect(outcomes).toEqual(['filed', 'filed'])
+    expect(fileInboxDelivery.mock.calls.map((c) => c[1].channelContext.external_ref).sort()).toEqual(['c1', 'c2'])
+    expect(Date.parse(lease.until)).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('leaves a mailbox still held after the wait, and gives the mailbox back after filing', async () => {
     const held = serviceStub({ leaseUntil: new Date(Date.now() + 60_000).toISOString() })
     const r = receiver()
-    await expect(deliverAnnouncedDocument(held.client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log })).resolves.toBe('left_to_run')
+    await expect(
+      deliverAnnouncedDocument(held.client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log }, { waitMs: 30, retryMs: 10 }),
+    ).resolves.toBe('left_to_run')
     expect(r.getDocument).not.toHaveBeenCalled()
     const free = serviceStub()
     await expect(deliverAnnouncedDocument(free.client, { connection, receiver: r, ref: 'c1', ownerId: 'owner-1', actor: webhook, log })).resolves.toBe('filed')
