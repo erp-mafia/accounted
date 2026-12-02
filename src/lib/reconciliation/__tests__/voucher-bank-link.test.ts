@@ -13,7 +13,12 @@ import { createTableMockSupabase, makeTransaction, type TableMockResolver, type 
 import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { eventBus } from '@/lib/events/bus'
 import type { UnlinkedGLLine } from '../bank-reconciliation'
-import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher, linkOtherAccountRows } from '../voucher-bank-link'
+import {
+  linkOpenBankRowsToCorrectedVoucher,
+  linkOpenBankRowsToVoucher,
+  linkOtherAccountRows,
+  type PostedTypedVoucher,
+} from '../voucher-bank-link'
 
 // The koppla-bort history is read with the service client (most of its rows
 // carry no company_id, which RLS hides from a session): each case's own.
@@ -121,7 +126,7 @@ function makeLog() {
   return { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }
 
-async function run(db: SessionDb, voucher = TYPED_VOUCHER) {
+async function run(db: SessionDb, voucher: PostedTypedVoucher = TYPED_VOUCHER) {
   const log = makeLog()
   const result = await linkOpenBankRowsToVoucher(db.supabase as never, 'company-1', 'user-1', voucher, log as never)
   return { result, log }

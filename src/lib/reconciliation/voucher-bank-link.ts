@@ -114,7 +114,8 @@ export async function linkOpenBankRowsToVoucher(
       dateTo: addDaysIso(voucher.entryDate, MATCH_DATE_RANGE_DAYS),
       ledgerAccounts,
       journalEntryIds: [voucher.journalEntryId],
-      // No match reaches 1: every one stays below the floor, a suggestion.
+      // No match reaches 1 (the top tier, auto_exact, is 0.95): every one
+      // stays below the floor, a suggestion.
       ...(voucher.suggestOnly ? { confidenceThreshold: 1 } : {}),
     })
     if (sweep.errors > 0) {
