@@ -52,7 +52,7 @@ describe('accountBalanceThrough', () => {
     expect(findCalls('ledger_account_days', 'lte')).toContainEqual(['entry_date', '2026-11-12'])
   })
 
-  it('answers null, never 0, when the lines cannot be read', async () => {
+  it('answers null, never 0, when the day sums cannot be read', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null })
     enqueue({ data: true })
