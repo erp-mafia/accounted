@@ -52,6 +52,17 @@
  * bill or a payout has a row of its own that would otherwise wait under Att
  * bokföra and invite a second booking of the transfer.
  *
+ * "Markera som betald" names no bank row either: the payment verifikat of a
+ * customer invoice (settleInvoicePayment, the kontantfaktura included) or a
+ * supplier invoice (bookSupplierSettlement) asks the same once the payment
+ * is committed, for the account it debits or credits. The row gets no
+ * invoice tag: the payment row names the verifikat, and the verifikat holds
+ * the row, so a storno or koppla bort leaves nothing behind on it. The
+ * duplicate-payment guard reads a row held by a recorded payment, whose text
+ * names that invoice's counterparty, as that invoice's money
+ * (duplicate-payment-candidates.ts). The refund of a kreditfaktura through
+ * the same button is not asked.
+ *
  * Best-effort: the verifikat is posted whatever happens here. A failure is
  * logged and the row stays open for Matcha mot befintlig verifikation.
  */
@@ -93,14 +104,14 @@ export async function linkOpenBankRowsToVoucher(
       journalEntryIds: [voucher.journalEntryId],
     })
     if (sweep.errors > 0) {
-      log.warn('typed verifikat posted, the bank matcher ran with errors; a bank row may still be open', {
+      log.warn('verifikat posted, the bank matcher ran with errors; a bank row may still be open', {
         companyId,
         journalEntryId: voucher.journalEntryId,
         errors: sweep.errors,
       })
     }
     if (sweep.applied > 0 || sweep.suggested > 0) {
-      log.info('typed verifikat met its open bank rows', {
+      log.info('verifikat met its open bank rows', {
         companyId,
         journalEntryId: voucher.journalEntryId,
         linked: sweep.applied,
@@ -109,7 +120,7 @@ export async function linkOpenBankRowsToVoucher(
     }
     return { linked: sweep.applied, suggested: sweep.suggested }
   } catch (err) {
-    log.error('typed verifikat posted but the bank matcher failed; its bank row stays open', err as Error, {
+    log.error('verifikat posted but the bank matcher failed; its bank row stays open', err as Error, {
       companyId,
       journalEntryId: voucher.journalEntryId,
     })
