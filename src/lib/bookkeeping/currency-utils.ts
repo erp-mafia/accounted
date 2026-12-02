@@ -39,6 +39,23 @@ export function isKronorCurrency(currency: string | null | undefined): boolean {
 }
 
 /**
+ * The currency a bank row is in: the one its source states, else the currency
+ * of the account it lands on, else kronor. A feed or a statement is one bank
+ * account, so a row that names no currency is in that account's: a bank feed
+ * row the bank sent without one, or every row of a file that prints none (the
+ * mapped CSV), which on a EUR account is in euro. A row on no account, or on
+ * one with no currency recorded, is kronor, the default of
+ * transactions.currency. The one definition
+ * (scripts/checks/one-definition/bank-row-currency.mjs).
+ */
+export function bankRowCurrency(
+  stated: string | null | undefined,
+  accountCurrency: string | null | undefined,
+): string {
+  return (stated?.trim() || accountCurrency?.trim() || 'SEK').toUpperCase()
+}
+
+/**
  * Resolve the SEK amount for a journal entry line, or null when the row carries
  * no honest way to express it in kronor.
  *

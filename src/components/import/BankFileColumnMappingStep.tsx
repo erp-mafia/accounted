@@ -437,9 +437,10 @@ export default function BankFileColumnMappingStep({
                             amount !== null && amount >= 0 ? 'text-success' : 'text-destructive'
                           }`}
                         >
-                          {/* SEK is safe here ONLY because generic-csv hardcodes
-                              currency: 'SEK' (formats/generic-csv.ts). If the
-                              mapper ever gains a currency column, pass it. */}
+                          {/* No unit: the file states no currency, and the rows
+                              are in the currency of the account they are
+                              imported to (formats/generic-csv.ts), which the
+                              confirm step names. */}
                           {amount !== null ? formatRowAmount(amount) : amountStr}
                         </TableCell>
                       </TableRow>

@@ -2506,6 +2506,57 @@ describe('generic CSV behind Excel\'s sep= hint line', () => {
   })
 })
 
+// A mapped CSV prints no currency: its rows state none, and land in the
+// currency of the account they are imported to (bankRowCurrency).
+describe('parseGenericCSV: currency', () => {
+  const mapping = {
+    date: 0,
+    description: 1,
+    amount: 2,
+    delimiter: ';',
+    decimal_separator: ',' as const,
+    skip_rows: 1,
+    date_format: 'YYYY-MM-DD',
+  }
+  const content = [
+    'Bokföringsdag;Text;Belopp',
+    '2026-11-03;Kundbetalning;1 250,00',
+    '2026-11-05;Serveravgift;-49,90',
+  ].join('\n')
+
+  it('states no currency on any row', () => {
+    const result = parseGenericCSV(content, mapping)
+
+    expect(result.transactions).toHaveLength(2)
+    expect(result.transactions.map((t) => t.currency)).toEqual([null, null])
+  })
+
+  it('lands each row in the currency of its account, and in kronor on none', () => {
+    const [row] = parseGenericCSV(content, mapping).transactions
+
+    expect(toRawTransaction(row, 'generic_csv', 0, 'EUR').currency).toBe('EUR')
+    expect(toRawTransaction(row, 'generic_csv', 0, 'gbp').currency).toBe('GBP')
+    expect(toRawTransaction(row, 'generic_csv', 0, null).currency).toBe('SEK')
+    expect(toRawTransaction(row, 'generic_csv', 0).currency).toBe('SEK')
+  })
+
+  it('keeps the external id whatever the account: the currency is not part of it', () => {
+    const [row] = parseGenericCSV(content, mapping).transactions
+
+    expect(toRawTransaction(row, 'generic_csv', 0, 'EUR').external_id).toBe(toRawTransaction(row, 'generic_csv', 0).external_id)
+  })
+
+  it('never overrides a currency a file states', () => {
+    const raw = toRawTransaction(
+      { date: '2026-10-20', description: 'X', amount: -1, currency: 'SEK', balance: null, reference: null, counterparty: null, raw_line: '' },
+      'seb',
+      0,
+      'EUR',
+    )
+    expect(raw.currency).toBe('SEK')
+  })
+})
+
 // --- Fix 7: Generic CSV column bounds checking ---
 
 describe('parseGenericCSV: column bounds checking', () => {

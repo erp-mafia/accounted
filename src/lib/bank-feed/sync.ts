@@ -37,6 +37,7 @@ import { buildStableExternalIds, dropRepeatedBankRows, FALLBACK_DESCRIPTION } fr
 import { OPEN_PAYMENTS_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { isNordeaCardHold } from '@/lib/bank-sync/card-hold'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
+import { bankRowCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { BankIngestRoute, IngestOptions, IngestResult, RawTransaction } from '@/types'
 import { ConsentOverError, getBankFeedConnect, type BankFeedConnect } from './connect'
 import { recordBankFeedPageArrival } from './page-arrival'
@@ -164,7 +165,6 @@ export function mapBankFeedRows(input: {
   let minBookingDate: string | undefined
   let maxBookingDate: string | undefined
   let rowsWithoutPage = 0
-  const accountCurrency = input.account.currency.toUpperCase()
   const rows = unique.map((tx, i): RawTransaction => {
     if (!minBookingDate || tx.booking_date < minBookingDate) minBookingDate = tx.booking_date
     if (!maxBookingDate || tx.booking_date > maxBookingDate) maxBookingDate = tx.booking_date
@@ -174,7 +174,7 @@ export function mapBankFeedRows(input: {
     // the response, null when that page failed to archive (the sync logs that).
     const archivedPage: string | null | undefined = tx.raw_page_index == null ? undefined : input.archivedPageIds[tx.raw_page_index]
     if (archivedPage === undefined) rowsWithoutPage++
-    const rowCurrency = (tx.currency || accountCurrency).toUpperCase()
+    const rowCurrency = bankRowCurrency(tx.currency, input.account.currency)
     const instructedCurrency = tx.instructed_currency?.toUpperCase() || null
     const foreignPurchase = tx.instructed_amount != null && instructedCurrency !== null && instructedCurrency !== rowCurrency
     // The Bankgirot split, when the bank sent one: ingest stores it beside
@@ -186,7 +186,7 @@ export function mapBankFeedRows(input: {
       date: tx.booking_date,
       description: tx.description || tx.counterparty_name || FALLBACK_DESCRIPTION,
       amount: tx.amount,
-      currency: (tx.currency || input.account.currency).toUpperCase(),
+      currency: rowCurrency,
       external_id: ids[i]!,
       mcc_code: tx.merchant_category_code ? parseInt(tx.merchant_category_code, 10) : null,
       merchant_name: tx.counterparty_name || null,

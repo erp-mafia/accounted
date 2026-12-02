@@ -11206,6 +11206,7 @@
     "import_psd2_active_warning_body": "{bankName} syncs automatically every night: a file import is only needed for older history, otherwise the same transactions may land twice.",
     "import_file_account_matched": "This file is for bank account {account}, which is already set up on {ledger}. The transactions are imported there, so rows already fetched from the bank are recognized.",
     "import_file_account_change_hint": "To book the bank account on another ledger account, change it under Settings > Connections > Bank > Choose accounts.",
+    "import_amounts_in_account_currency": "The file states no currency, so the amounts are read in {currency}, the currency of account {ledger}. Each row is converted to kronor at the Riksbank rate for its day.",
     "import_duplicate_row_badge": "Already exists",
     "import_target_label": "Import to",
     "import_target_bank": "Bank account (statement)",

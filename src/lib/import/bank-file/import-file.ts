@@ -9,6 +9,10 @@
  *   - The rows bind to the ledger decided for them, or to the cash account the
  *     file names (crm#1204): elsewhere the dedup account guard rightly sees
  *     another account, and every row the bank feed already holds comes in again.
+ *   - A row the file states no currency for (a mapped CSV) is in the currency
+ *     of the account it lands on, as a bank feed row without one is: a
+ *     statement of a EUR account imports in euro, and ingest values each row
+ *     in kronor at the rate of its day.
  *   - A file covering a period a completed SIE import booked is matched
  *     against the imported verifikat, never auto-booked: CSV is the only way a
  *     migrator gets deep history (PSD2 windows stop at about 90 days), so this
@@ -75,6 +79,8 @@ export async function chooseBankFileLedger(
   },
 ): Promise<{ ok: true; ledger: string | undefined } | BankFileRefusal> {
   const { supabase, companyId, log } = ctx
+  // The currency the file states; null when it states none (a mapped CSV),
+  // and its rows are then in the currency of the account they go to.
   const currency = dominantCurrency(input.transactions)
   let ledger = input.settlementAccount
 
@@ -122,7 +128,7 @@ export async function chooseBankFileLedger(
     // A card-shaped ledger that is no card of the company (2890 as a
     // catch-all debt) is never a place to import a statement to.
     if (!card) return { ok: false, code: 'BANK_FILE_INVALID_SETTLEMENT_ACCOUNT', details: { account: ledger } }
-    if (!card.enabled || card.currency.toUpperCase() !== currency.toUpperCase()) {
+    if (!card.enabled || (currency !== null && card.currency.toUpperCase() !== currency)) {
       return {
         ok: false,
         code: 'BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE',
@@ -152,7 +158,9 @@ export async function chooseBankFileLedger(
   // One file is one physical account, so its rows share that account's
   // currency. Wise and camt.053 files can still carry a few rows in another
   // currency; the account is denominated in the one most rows use, exactly as
-  // ingest binds every row of a batch to one account.
+  // ingest binds every row of a batch to one account. A file that states no
+  // currency fits an account in any currency: importBankFile reads its rows
+  // in the account's, and a new account is kronor.
   try {
     // Named after the ledger, not the currency: two manual accounts in the
     // same currency must stay distinguishable in the account pickers.
@@ -220,6 +228,14 @@ export async function importBankFile(
   try {
     const settlementAccount = input.settlementAccount
       ?? (await loadFileAccountMatch(supabase, companyId, input.account, dominantCurrency(transactions)))?.ledger_account
+    // A row the file states no currency for is in the currency of the account
+    // it lands on (bankRowCurrency), as a bank feed row without one is: a
+    // mapped CSV of a EUR account is in euro, and ingest values each row in
+    // kronor at the rate of its day. Read before anything is written, and only
+    // for such a file.
+    const accountCurrency = settlementAccount && transactions.some((tx) => !tx.currency?.trim())
+      ? await cashAccountCurrencyOn(ctx, settlementAccount)
+      : null
 
     const { data: importRecord, error: importError } = await supabase
       .from('bank_file_imports')
@@ -271,7 +287,7 @@ export async function importBankFile(
     if (sieOverlap) ingestOptions.skipAutoCategorization = true
     if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
     const ingest = await ingestTransactions(
-      supabase, companyId, userId, transactions.map((tx, index) => toRawTransaction(tx, format, index)), ingestOptions,
+      supabase, companyId, userId, transactions.map((tx, index) => toRawTransaction(tx, format, index, accountCurrency)), ingestOptions,
     )
 
     if (ingest.errors > 0 && ingest.first_error) {
@@ -391,6 +407,22 @@ export async function importBankFile(
       details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
     }
   }
+}
+
+/**
+ * The currency of the cash account on `ledger`, null when the ledger has none
+ * or it records none (the rows are then kronor). A failed read throws: rows
+ * read in kronor on a EUR account would be booked at the wrong value.
+ */
+async function cashAccountCurrencyOn(ctx: OperationContext, ledger: string): Promise<string | null> {
+  const { data, error } = await ctx.supabase
+    .from('cash_accounts')
+    .select('currency')
+    .eq('company_id', ctx.companyId)
+    .eq('ledger_account', ledger)
+    .maybeSingle()
+  if (error) throw new Error(`cash account currency lookup failed: ${error.message}`)
+  return (data as { currency: string | null } | null)?.currency ?? null
 }
 
 /**

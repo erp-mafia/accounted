@@ -1169,6 +1169,36 @@ describe('ensureManualCashAccount', () => {
       ensureManualCashAccount(makeManualSupabase(stub), 'c1', '1935', 'SEK'),
     ).rejects.toThrow(/boom/)
   })
+
+  // Rows that state no currency (a mapped CSV) are in the account's own, so
+  // there is no other currency to refuse.
+  describe('rows that state no currency', () => {
+    it.each(['EUR', 'GBP', 'SEK'])('binds to the %s account on the ledger', async (currency) => {
+      const stub: ManualStub = { lookup: { data: { id: 'ca-1', currency } }, inserted: [], lookupCount: 0 }
+      const id = await ensureManualCashAccount(makeManualSupabase(stub), 'c1', '1941', null)
+      expect(id).toBe('ca-1')
+      expect(stub.inserted).toHaveLength(0)
+    })
+
+    it('creates a new account in kronor', async () => {
+      const stub: ManualStub = { lookup: { data: null }, insert: { data: { id: 'ca-new' } }, inserted: [], lookupCount: 0 }
+      const id = await ensureManualCashAccount(makeManualSupabase(stub), 'c1', '1941', null, 'Bankkonto 1941')
+      expect(id).toBe('ca-new')
+      expect(stub.inserted[0]).toMatchObject({ ledger_account: '1941', currency: 'SEK', name: 'Bankkonto 1941' })
+    })
+
+    it('takes the winner of a 23505 race whatever its currency', async () => {
+      const stub: ManualStub = {
+        lookup: { data: null },
+        insert: { data: null, error: { message: 'duplicate key', code: '23505' } },
+        reread: { data: { id: 'ca-winner', currency: 'EUR' } },
+        inserted: [],
+        lookupCount: 0,
+      }
+      const id = await ensureManualCashAccount(makeManualSupabase(stub), 'c1', '1941', null)
+      expect(id).toBe('ca-winner')
+    })
+  })
 })
 
 // The read a door makes before it stages a row (gnubok_create_transactions),

@@ -19,6 +19,7 @@ import { uploadDocument } from '@/lib/core/documents/document-service'
 import { resolveBankIngestRoute } from '@/lib/bank-sync/ingest-route'
 import { ingestTransactions as defaultIngest } from '@/lib/transactions/ingest'
 import { buildStableExternalIds, dropRepeatedBankRows, FALLBACK_DESCRIPTION } from '@/lib/transactions/external-id'
+import { bankRowCurrency } from '@/lib/bookkeeping/currency-utils'
 import { aggregatorOf } from '@/lib/bank-sync/aggregator'
 import { isNordeaCardHold } from '@/lib/bank-sync/card-hold'
 import { bankBookingDay } from '@/lib/dates/iso'
@@ -619,7 +620,7 @@ export async function syncAccountTransactions(
   const rawTransactions: RawTransaction[] = bookedEntries.map(({ tx, bookingDate, page }, i) => {
     const cpAccount = tx.counterparty_account ?? null
     const looksLikeIban = cpAccount && /^[A-Z]{2}\d/.test(cpAccount.replace(/\s+/g, ''))
-    const rowCurrency = (tx.currency || account.currency).toUpperCase()
+    const rowCurrency = bankRowCurrency(tx.currency, account.currency)
     const instructedCurrency = tx.instructed_currency?.toUpperCase() || null
     const foreignPurchase = tx.instructed_amount != null && instructedCurrency !== null && instructedCurrency !== rowCurrency
     return {
@@ -631,7 +632,7 @@ export async function syncAccountTransactions(
       // label); the trailing fallbacks are defensive. Ingest re-normalizes.
       description: tx.description || tx.counterparty_name || FALLBACK_DESCRIPTION,
       amount: tx.amount,
-      currency: tx.currency || account.currency,
+      currency: rowCurrency,
       external_id: externalIds[i],
       mcc_code: tx.merchant_category_code ? parseInt(tx.merchant_category_code, 10) : null,
       merchant_name: tx.counterparty_name || null,

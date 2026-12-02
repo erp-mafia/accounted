@@ -11206,6 +11206,7 @@
     "import_psd2_active_warning_body": "{bankName} synkas automatiskt varje natt: filimport behövs bara för äldre historik, annars kan samma transaktioner hamna dubbelt.",
     "import_file_account_matched": "Filen gäller bankkontot {account}, som redan finns på {ledger}. Transaktionerna importeras dit, så att rader som redan har hämtats från banken känns igen.",
     "import_file_account_change_hint": "Ska bankkontot bokföras på ett annat konto? Byt under Inställningar > Kopplingar > Bank > Välj konton.",
+    "import_amounts_in_account_currency": "Filen anger ingen valuta, så beloppen läses i {currency}, valutan för konto {ledger}. Varje rad räknas om till kronor med Riksbankens kurs för sin dag.",
     "import_duplicate_row_badge": "Finns redan",
     "import_target_label": "Importera till",
     "import_target_bank": "Bankkonto (kontoutdrag)",

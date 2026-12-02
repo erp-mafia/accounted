@@ -3,6 +3,11 @@
  *
  * Fallback parser that requires the user to map columns manually.
  * Supports configurable delimiter, decimal separator, and column mapping.
+ *
+ * The mapping has no currency column, so the file states no currency: its
+ * rows carry none and are in the currency of the account they are imported
+ * to (bankRowCurrency), as a bank feed row without one is. Stamping SEK here
+ * refused every statement of a EUR or GBP account.
  */
 
 import type { BankFileFormat, BankFileParseResult, ParsedBankTransaction, BankFileParseIssue, GenericCSVColumnMapping } from '../types'
@@ -193,7 +198,7 @@ export function parseGenericCSV(
       date,
       description: description.trim(),
       amount,
-      currency: 'SEK',
+      currency: null,
       balance,
       reference: referenceStr?.trim() || null,
       counterparty: counterpartyStr?.trim() || null,

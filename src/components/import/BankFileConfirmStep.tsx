@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { makeNotice, noticesFromParseIssues } from '@/lib/import/notices'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -23,6 +23,7 @@ import {
 } from '@/components/icons'
 import { formatCurrency } from '@/lib/utils'
 import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
+import { bankRowCurrency, isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { BankFileParseResult, BankFileDuplicateInfo } from '@/lib/import/bank-file/types'
 import { fileAccountLabel, type FileAccountMatch } from '@/lib/cash-accounts/file-account'
 
@@ -65,9 +66,6 @@ export default function BankFileConfirmStep({
   const { transactions, stats, date_from, date_to, issues } = parseResult
   const refsCount = transactions.filter((tx) => tx.reference).length
   const warnings = issues.filter((i) => i.severity === 'warning')
-  // Same per-currency grouping as the preview step: parser-level totals sum
-  // across currencies, which misleads on Wise/camt.053 multi-currency files.
-  const currencyTotals = summarizeByCurrency(transactions)
   // Advisory: clamp so a stale preview can never produce a negative CTA
   // count. Execute stays authoritative; the copy says rows are skipped
   // automatically rather than promising an exact final number.
@@ -92,6 +90,16 @@ export default function BankFileConfirmStep({
   const matchedAccount = accountMatch
     ? bankAccounts.find((a) => a.account_number === selectedAccount) ?? bankAccounts[0]
     : null
+  // A row the file states no currency for (a mapped CSV) lands in the
+  // currency of the account it goes to, so the totals are read in it too, and
+  // a foreign account says so before the rows land. Same per-currency
+  // grouping as the preview step: parser-level totals sum across currencies,
+  // which misleads on Wise/camt.053 multi-currency files.
+  const { cashAccounts } = useCashAccounts()
+  const targetLedger = card ? card.ledger_account : selectedAccount
+  const accountCurrency = cashAccounts.find((a) => a.ledger_account === targetLedger)?.currency ?? null
+  const currencyTotals = summarizeByCurrency(transactions, accountCurrency)
+  const readInAccountCurrency = transactions.some((tx) => !tx.currency?.trim()) && !isKronorCurrency(accountCurrency)
   // Default to 1930 if available, otherwise the first account (once). A
   // matched file starts on its own account instead.
   const defaultedRef = useRef(Boolean(accountMatch) || Boolean(card))
@@ -231,6 +239,16 @@ export default function BankFileConfirmStep({
               </p>
               <p className="text-xs text-muted-foreground">{t('import_file_account_change_hint')}</p>
             </div>
+          )}
+
+          {/* A file that states no currency is read in its account's */}
+          {readInAccountCurrency && (
+            <p className="text-xs text-muted-foreground">
+              {t('import_amounts_in_account_currency', {
+                currency: bankRowCurrency(null, accountCurrency),
+                ledger: targetLedger,
+              })}
+            </p>
           )}
 
           {/* Additional info */}

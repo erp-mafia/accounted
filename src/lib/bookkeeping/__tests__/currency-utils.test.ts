@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  bankRowCurrency,
   isKronorCurrency,
   resolveSekAmount,
   resolveSekAmountOrNull,
@@ -58,6 +59,27 @@ describe('isKronorCurrency', () => {
     for (const code of ['SEK', null, 'EUR', 'USD']) {
       expect(isKronorCurrency(code)).toBe(resolveSekAmountOrNull(10, null, code, null) === 10)
     }
+  })
+})
+
+describe('bankRowCurrency', () => {
+  it('keeps the currency the source states, whatever the account', () => {
+    expect(bankRowCurrency('EUR', 'SEK')).toBe('EUR')
+    expect(bankRowCurrency('SEK', 'EUR')).toBe('SEK')
+    expect(bankRowCurrency(' usd ', 'EUR')).toBe('USD')
+  })
+
+  it('reads a row that states none in its account\'s currency', () => {
+    expect(bankRowCurrency(null, 'EUR')).toBe('EUR')
+    expect(bankRowCurrency(undefined, 'gbp')).toBe('GBP')
+    expect(bankRowCurrency('', 'EUR')).toBe('EUR')
+    expect(bankRowCurrency('  ', 'EUR')).toBe('EUR')
+  })
+
+  it('is kronor when neither the row nor its account says', () => {
+    expect(bankRowCurrency(null, null)).toBe('SEK')
+    expect(bankRowCurrency(undefined, undefined)).toBe('SEK')
+    expect(bankRowCurrency('', '')).toBe('SEK')
   })
 })
 

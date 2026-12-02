@@ -16,6 +16,7 @@ import { getAuthorizationHeader, hasSigningCredentials } from './jwt'
 import { requireHttpsUrl } from '@/lib/http/require-https'
 import { deriveTransactionLabel } from './transaction-label'
 import { FALLBACK_DESCRIPTION } from '@/lib/transactions/external-id'
+import { bankRowCurrency } from '@/lib/bookkeeping/currency-utils'
 import { bankConnectorMode, CONNECTOR_COMPANY_HEADER } from '@/lib/connect/instance/upstreams'
 import { CONTRACT_VERSION_HEADER } from '@/lib/connect/instance/connector-fetch'
 import { CONTRACT_VERSION } from '@accounted/connect-contract'
@@ -1531,7 +1532,7 @@ export function convertTransaction(tx: Transaction, accountCurrency: string): Ba
     date: valueDate || bookingDate || todayIsoStockholm(),
     booking_date: bookingDate || valueDate || todayIsoStockholm(),
     amount,
-    currency: tx.transaction_amount.currency || accountCurrency,
+    currency: bankRowCurrency(tx.transaction_amount.currency, accountCurrency),
     // Fallback chain: bank's payment message → counterparty name → a Swedish
     // label derived from the ISO 20022 / MCC codes the bank DID send (card
     // purchases, ATM, fees, interest) → 'Okänd transaktion'. The final fallback

@@ -369,6 +369,19 @@ describe('POST /api/v1/companies/:companyId/imports/bank', () => {
     expect(new Set(rows.map((r) => r.external_id)).size).toBe(rows.length)
   })
 
+  // A mapped CSV prints no currency, and an API caller names no account: the
+  // rows bind to none, so they are kronor, as before.
+  it('imports a generic CSV that names no account in kronor, reading no account', async () => {
+    const res = await callRoute({
+      search: '?format=generic_csv',
+      fileContent: ['Datum,Text,Belopp', '2026-11-03,Kundbetalning,1250.00', '2026-11-05,Serveravgift,-49.90'].join('\n'),
+    })
+
+    expect(res.status).toBe(202)
+    expect(ingestedRows().map((row) => [row.currency, row.amount])).toEqual([['SEK', 1250], ['SEK', -49.9]])
+    expect(supabase.calls.some((call) => call.table === 'cash_accounts')).toBe(false)
+  })
+
   it('marks the bank_file_imports row completed using real columns only', async () => {
     await callRoute()
 

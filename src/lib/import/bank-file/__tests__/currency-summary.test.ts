@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { summarizeByCurrency } from '../currency-summary'
+import { dominantCurrency, summarizeByCurrency } from '../currency-summary'
 import type { ParsedBankTransaction } from '../types'
 
 function tx(overrides: Partial<ParsedBankTransaction>): ParsedBankTransaction {
@@ -40,5 +40,34 @@ describe('summarizeByCurrency', () => {
 
   it('returns an empty list for no transactions', () => {
     expect(summarizeByCurrency([])).toEqual([])
+  })
+
+  it('counts a row the file states no currency for in the account\'s currency', () => {
+    const rows = [tx({ amount: 250, currency: null }), tx({ amount: -40.5, currency: null })]
+
+    expect(summarizeByCurrency(rows, 'EUR')).toEqual([{ currency: 'EUR', total_income: 250, total_expenses: -40.5 }])
+    // No account chosen yet, or one in kronor: the rows are kronor.
+    expect(summarizeByCurrency(rows)).toEqual([{ currency: 'SEK', total_income: 250, total_expenses: -40.5 }])
+  })
+
+  it('keeps a stated currency on a foreign account', () => {
+    expect(summarizeByCurrency([tx({ amount: 100, currency: 'SEK' })], 'EUR')).toEqual([
+      { currency: 'SEK', total_income: 100, total_expenses: 0 },
+    ])
+  })
+})
+
+describe('dominantCurrency', () => {
+  it('is the currency most rows state', () => {
+    expect(dominantCurrency([{ currency: 'EUR' }, { currency: 'sek' }, { currency: 'eur' }])).toBe('EUR')
+  })
+
+  it('is null when no row states one, so the account decides', () => {
+    expect(dominantCurrency([{ currency: null }, { currency: '' }])).toBeNull()
+    expect(dominantCurrency([])).toBeNull()
+  })
+
+  it('counts only the rows that state one', () => {
+    expect(dominantCurrency([{ currency: null }, { currency: null }, { currency: 'GBP' }])).toBe('GBP')
   })
 })

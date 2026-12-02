@@ -15,6 +15,7 @@ import type { BankFileFormat, BankFileFormatId, BankFileParseIssue, BankFilePars
 import { detectFileFormat, getAllFormats, getFormat } from './formats'
 export { detectFileFormat, getAllFormats, getFormat } from './formats'
 import { headerLikeCells } from './columns'
+import { bankRowCurrency } from '@/lib/bookkeeping/currency-utils'
 
 /**
  * Parse a bank file with auto-detection or explicit format
@@ -159,18 +160,23 @@ export function generateExternalId(
  * `import_source` is load-bearing, not cosmetic: isImportedTransaction()
  * reads it to keep imported rows ignore-only, and ingest's cross-channel and
  * hand-entered dedup mirrors are gated on the batch being an import feed.
+ *
+ * `accountCurrency` is the currency of the account the rows land on: a row
+ * the file states no currency for is in it (bankRowCurrency), kronor when the
+ * rows land on no account.
  */
 export function toRawTransaction(
   tx: ParsedBankTransaction,
   formatId: BankFileFormatId,
-  rowIndex: number
+  rowIndex: number,
+  accountCurrency?: string | null,
 ): RawTransaction {
   return {
     external_id: generateExternalId(tx, formatId, rowIndex),
     date: tx.date,
     description: tx.description,
     amount: tx.amount,
-    currency: tx.currency || 'SEK',
+    currency: bankRowCurrency(tx.currency, accountCurrency),
     reference: tx.reference || null,
     merchant_name: tx.counterparty || null,
     import_source: formatId === 'camt053' ? 'camt053' : `csv_${formatId}`,

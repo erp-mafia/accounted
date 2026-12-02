@@ -34,6 +34,7 @@
  * so the sum is checked without float drift.
  */
 import { roundOre } from '@/lib/money'
+import { bankRowCurrency } from '@/lib/bookkeeping/currency-utils'
 import { accountIdentity } from '../bank-file/account-identity'
 import type { BankFileAccountIdentity } from '../bank-file/types'
 import { bankgiro, orgNumber, type BgMaxDeposit, type BgMaxPayment } from '../bgmax/parser'
@@ -327,7 +328,7 @@ export function parseCamt054(content: string): Camt054ParseResult {
         issues.push({ entry: entryNo, severity: 'error', message: `Post ${entryNo} har inget giltigt datum eller belopp; den kopplas inte.` })
         continue
       }
-      const currency = (stated?.currency ?? accountCurrency ?? 'SEK').toUpperCase()
+      const currency = bankRowCurrency(stated?.currency, accountCurrency)
 
       const drafts = details.map(parsePayment)
       // A single payment that states no amount of its own is the whole entry.

@@ -12,7 +12,12 @@ export interface ParsedBankTransaction {
   date: string // YYYY-MM-DD
   description: string
   amount: number // Positive = income, negative = expense
-  currency: string
+  /**
+   * The currency the file states for the row. Null when it states none (the
+   * mapped CSV): the row is then in the currency of the account it is
+   * imported to (bankRowCurrency), as a bank feed row without one is.
+   */
+  currency: string | null
   balance?: number | null
   reference?: string | null // OCR number, Bankgiro reference
   counterparty?: string | null

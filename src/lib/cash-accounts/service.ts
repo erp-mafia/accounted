@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CashAccount, CashAccountSource, MappingResult } from '@/types'
 import { createLogger } from '@/lib/logger'
-import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { bankRowCurrency, isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { ledgersWithPostedLines, pickKeeper, type TwinCandidate } from '@/lib/cash-accounts/twins'
@@ -1164,12 +1164,16 @@ export async function findCashAccountCurrencyMismatch(
  * insert surfaces as 23505, which we treat as "someone else won the race" and
  * re-read. The row's currency follows the first transaction that created it; a
  * ledger account holds one currency by that same constraint.
+ *
+ * `currency` null: the rows state none (a mapped CSV prints no currency), so
+ * they are in the account's own (bankRowCurrency) and any account on the
+ * ledger takes them; a new one is kronor, the default of a row on no account.
  */
 export async function ensureManualCashAccount(
   supabase: SupabaseClient,
   companyId: string,
   ledgerAccount: string,
-  currency: string,
+  currency: string | null,
   name?: string | null,
 ): Promise<string> {
   const existing = await supabase
@@ -1188,7 +1192,7 @@ export async function ensureManualCashAccount(
   // the wrong-currency account, so a caller can answer it as a refusal.
   // Applied to the row found up front and to the winner of a 23505 race alike.
   const idIfSameCurrency = (row: { id: string; currency: string | null }): string => {
-    const mismatch = cashAccountCurrencyMismatch(ledgerAccount, row.currency, currency)
+    const mismatch = currency === null ? null : cashAccountCurrencyMismatch(ledgerAccount, row.currency, currency)
     if (mismatch) throw mismatch
     return row.id
   }
@@ -1205,13 +1209,14 @@ export async function ensureManualCashAccount(
     return id
   }
 
+  const newCurrency = bankRowCurrency(currency, null)
   const insert = await supabase
     .from('cash_accounts')
     .insert({
       company_id: companyId,
       ledger_account: ledgerAccount,
-      currency: currency.toUpperCase(),
-      name: name?.trim() || `Bankkonto ${currency.toUpperCase()}`,
+      currency: newCurrency,
+      name: name?.trim() || `Bankkonto ${newCurrency}`,
       enabled: true,
       is_primary: false,
       source: 'manual' as CashAccountSource,
