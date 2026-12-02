@@ -36,6 +36,9 @@ export const POST = withRouteContext(
       action === 'confirm'
         ? await confirmJournalEntrySuggestions(supabase, companyId, user.id, transaction_ids, {
             expectedJournalEntryIds: expected_journal_entry_ids,
+            // The session links: a company switch in another tab stops the
+            // batch instead of failing every row left.
+            stopAtCompanySwitch: true,
           })
         : await rejectJournalEntrySuggestions(supabase, companyId, user.id, transaction_ids)
 
@@ -48,6 +51,7 @@ export const POST = withRouteContext(
           reason: s.reason,
           message: s.message,
         })),
+        ...(result.stopped ? { stopped: result.stopped } : {}),
       },
     })
   },

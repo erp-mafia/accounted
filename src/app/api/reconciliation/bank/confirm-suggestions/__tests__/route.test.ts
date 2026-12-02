@@ -133,7 +133,10 @@ describe('POST /api/reconciliation/bank/confirm-suggestions', () => {
     ])
     expect(confirmMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [TX_1, TX_2], {
       expectedJournalEntryIds: undefined,
+      // The session links: a company switch in another tab stops the batch.
+      stopAtCompanySwitch: true,
     })
+    expect(body.data).not.toHaveProperty('stopped')
     expect(rejectMock).not.toHaveBeenCalled()
   })
 
@@ -147,7 +150,26 @@ describe('POST /api/reconciliation/bank/confirm-suggestions', () => {
     const response = await POST(request, emptyParams)
 
     expect(response.status).toBe(200)
-    expect(confirmMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [TX_1], { expectedJournalEntryIds: reviewed })
+    expect(confirmMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [TX_1], {
+      expectedJournalEntryIds: reviewed,
+      stopAtCompanySwitch: true,
+    })
+  })
+
+  it('says when the batch stopped at a company switch', async () => {
+    confirmMock.mockResolvedValue({ confirmed: [TX_1], rejected: [], skipped: [], stopped: 'ACTIVE_COMPANY_CHANGED' })
+    const request = createMockRequest('/api/reconciliation/bank/confirm-suggestions', {
+      method: 'POST',
+      body: { transaction_ids: [TX_1, TX_2], action: 'confirm' },
+    })
+
+    const { status, body } = await parseJsonResponse<{ data: { confirmed: string[]; stopped?: string } }>(
+      await POST(request, emptyParams),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.confirmed).toEqual([TX_1])
+    expect(body.data.stopped).toBe('ACTIVE_COMPANY_CHANGED')
   })
 
   it('rejects a reviewed verifikat that is not an id with 400', async () => {
