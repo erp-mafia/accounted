@@ -127,6 +127,17 @@ export function nextVatPeriod(
     : { year: period.year, period: period.period + 1 }
 }
 
+/** The period immediately before `period`, rolling back over the year boundary. */
+export function previousVatPeriod(
+  periodType: VatPeriodType,
+  period: VatPeriodDefault,
+): VatPeriodDefault {
+  const periodsPerYear = periodType === 'monthly' ? 12 : periodType === 'quarterly' ? 4 : 1
+  return period.period <= 1
+    ? { year: period.year - 1, period: periodsPerYear }
+    : { year: period.year, period: period.period - 1 }
+}
+
 /** Negative when `a` ends before `b`, zero when equal, positive otherwise. */
 export function compareVatPeriods(a: VatPeriodDefault, b: VatPeriodDefault): number {
   return a.year !== b.year ? a.year - b.year : a.period - b.period

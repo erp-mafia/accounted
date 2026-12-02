@@ -1155,3 +1155,62 @@ describe('getErrorMessage: a bank\'s refusal reads in the reader\'s language (BA
     expect(getErrorMessage(body, { locale: 'sv' })).toBe(getErrorEntry('BANK_PROVIDER_REFUSED')?.message_sv)
   })
 })
+
+// A refused AGI listed every field an AGI could lack (organisationsnummer,
+// kontaktnamn, telefon, e-post) whatever was missing: the refusal now names
+// only what its details say is missing, on the REST envelope, in the
+// dashboard's reading of it and on the MCP door.
+describe('AGI_INCOMPLETE_DATA names only what is missing (details.missing_fields)', () => {
+  const log = { error: () => {}, warn: () => {} }
+  const phoneMissing = {
+    missing_fields: ['telefon'],
+    message: 'Telefonnummer till kontaktpersonen saknas.',
+    reason: 'company_data_missing',
+  }
+  const PHONE_SV =
+    'Telefonnummer till kontaktpersonen saknas. Kontaktpersonen fylls i under Inställningar → Moms och skatt → Kontaktperson för skatteärenden.'
+  const PHONE_EN =
+    "The contact person's phone number is missing. The contact person is filled in under Settings → VAT and tax → Tax matters contact."
+
+  it('the REST envelope (dashboard and v1) names only the phone, in both languages, and keeps the details', async () => {
+    const res = errorResponseFromCode('AGI_INCOMPLETE_DATA', log, { details: phoneMissing })
+    const body = await res.json()
+    expect(res.status).toBe(400)
+    expect(body.error.message).toBe(PHONE_SV)
+    expect(body.error.message_en).toBe(PHONE_EN)
+    expect(body.error.details).toEqual(phoneMissing)
+    expect(body.error.message).not.toMatch(/organisationsnummer|e-post/i)
+  })
+
+  it('the dashboard reads the same sentence from the envelope, in the UI locale', async () => {
+    const body = await errorResponseFromCode('AGI_INCOMPLETE_DATA', log, { details: phoneMissing }).json()
+    expect(getErrorMessage(body, { context: 'salary', statusCode: 400 })).toBe(PHONE_SV)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(PHONE_EN)
+  })
+
+  it("another AGI refusal carries the generator's own sentence instead of the company-data list", async () => {
+    const details = {
+      missing_fields: ['avgifter_amount_override'],
+      message: 'Anställd 1: avgiftsunderlaget är justerat till 0 kr men arbetsgivaravgiften inte.',
+    }
+    const body = await errorResponseFromCode('AGI_INCOMPLETE_DATA', log, { details }).json()
+    expect(body.error.message).toBe(details.message)
+    expect(getErrorMessage(body, { context: 'salary', statusCode: 400 })).toBe(details.message)
+  })
+
+  it('without details the registry sentence stays', async () => {
+    const body = await errorResponseFromCode('AGI_INCOMPLETE_DATA', log).json()
+    expect(body.error.message).toBe(getErrorEntry('AGI_INCOMPLETE_DATA')!.message_sv)
+  })
+
+  it('a refusal thrown with its details (the MCP door) is worded from them', () => {
+    const thrown = Object.assign(new Error('Telefonnummer till kontaktpersonen saknas.'), {
+      code: 'AGI_INCOMPLETE_DATA',
+      details: phoneMissing,
+    })
+    const structured = getStructuredError(thrown)
+    expect(structured.code).toBe('AGI_INCOMPLETE_DATA')
+    expect(structured.message_sv).toBe(PHONE_SV)
+    expect(structured.message_en).toBe(PHONE_EN)
+  })
+})

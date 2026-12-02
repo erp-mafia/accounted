@@ -12,6 +12,8 @@ export interface ArchiveReadmeParams {
   scope: 'all' | 'period'
   periodLabel?: string
   appName?: string
+  /** revision/kontoplan.csv was written: listed only then. */
+  kontoplanCsv?: boolean
 }
 
 export interface DriveFolderReadmeParams {
@@ -124,6 +126,12 @@ export function buildArchiveReadme(params: ArchiveReadmeParams): string {
       'revision/            behandlingshistorik.json (ändringar under året samt',
       '                     ändringar som rör årets verifikat även när de',
       '                     bokförts efter årets slut) och systemdokumentation.json.'
+    )
+  }
+  if (params.kontoplanCsv) {
+    lines.push(
+      '                     kontoplan.csv: kontoplanen för Excel med varje',
+      '                     kontos momskod, momsruta och SRU-kod.'
     )
   }
 

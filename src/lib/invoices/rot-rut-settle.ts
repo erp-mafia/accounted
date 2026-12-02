@@ -38,6 +38,7 @@ import type { DeductionType } from '@/types'
 import {
   createRotRutPayoutEntry,
   createRotRutPayoutSetEntry,
+  type RotRutPayoutLeg,
 } from '@/lib/bookkeeping/rot-rut-entries'
 import type { RotRutPostingContext } from '@/lib/bookkeeping/rot-rut-business-events'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
@@ -47,6 +48,7 @@ import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-
 import { roundOre } from '@/lib/money'
 import { getPayoutOreRounding } from '@/lib/invoices/rot-rut-receivable'
 import { getPayoutRecognition } from '@/lib/invoices/rot-rut-payout-recognition'
+import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
 import { createLogger } from '@/lib/logger'
 import { linkBasisColumns } from '@/lib/links/stamp'
 
@@ -117,7 +119,7 @@ export type SettleRotRutPayoutOutcome =
 const SETTLED_REQUEST_COLUMNS =
   'id, name, deduction_type, status, requested_total, decided_total, decided_at, settlement_journal_entry_id'
 
-interface PayoutRequestRow {
+export interface PayoutRequestRow {
   id: string
   name: string
   deduction_type: DeductionType
@@ -129,7 +131,7 @@ interface PayoutRequestRow {
 }
 
 /** Mirrors the settle guard: no settlement voucher yet and not cancelled/rejected. */
-function isSettleable(request: PayoutRequestRow): boolean {
+export function isSettleable(request: Pick<PayoutRequestRow, 'status' | 'settlement_journal_entry_id'>): boolean {
   return (
     !request.settlement_journal_entry_id && !['cancelled', 'rejected'].includes(request.status)
   )
@@ -522,6 +524,74 @@ export async function settleRotRutPayoutRequest(
   }
 }
 
+/** One begäran's leg of a payout booked at its expected sum (planRotRutPayoutLegs). */
+export interface PlannedRotRutPayoutLeg {
+  request: PayoutRequestRow
+  /** Only a leg covering the requested total completes the begäran; a lower beslut stays partially_paid. */
+  fullyPaid: boolean
+  /** The leg as the payout verifikat books it (buildRotRutPayoutLines). */
+  leg: RotRutPayoutLeg
+}
+
+export type PlanRotRutPayoutLegsOutcome =
+  | { ok: true; legs: PlannedRotRutPayoutLeg[] }
+  | { ok: false; kind: 'code'; code: 'ROT_RUT_SETTLE_DEDUCTION_SPLIT_UNKNOWN'; details?: Record<string, unknown> }
+  | { ok: false; kind: 'error'; error: unknown }
+
+/**
+ * The legs of a payout that pays each begäran its expected sum
+ * (expectedRotRutPayoutAmount), in the given order: the öre a fully paid begäran
+ * clears (getPayoutOreRounding) and kontantmetoden's second step
+ * (getPayoutRecognition), read as of the payment date. The one composition
+ * behind a bundle of begäran (settleRotRutPayoutRequestSet) and a begäran paid
+ * in a deposit with customer payments (lib/invoices/batch-rot-rut-payouts.ts).
+ * Reads only; the caller has checked that every request is settleable.
+ */
+export async function planRotRutPayoutLegs(
+  supabase: SupabaseClient,
+  companyId: string,
+  requests: readonly PayoutRequestRow[],
+  paymentDate: string,
+): Promise<PlanRotRutPayoutLegsOutcome> {
+  const legs = requests.map((request) => {
+    const amount = expectedRotRutPayoutAmount(request)
+    return { request, amount, fullyPaid: amount >= Number(request.requested_total) }
+  })
+  // Same rule as the single path: only a fully paid leg clears its öre.
+  const oreRoundings = await Promise.all(
+    legs.map((leg) =>
+      leg.fullyPaid
+        ? getPayoutOreRounding(supabase, companyId, leg.request, leg.amount)
+        : { rounding: 0, invoiceCount: 0 },
+    ),
+  )
+  // Same rule as the single path: kontantmetoden's second step per begäran.
+  const recognitions = await Promise.all(
+    legs.map((leg) => getPayoutRecognition(supabase, companyId, leg.request, leg.amount, paymentDate)),
+  )
+  for (const recognition of recognitions) {
+    if (recognition.ok) continue
+    if ('code' in recognition) return { ok: false, kind: 'code', code: recognition.code, details: recognition.details }
+    return { ok: false, kind: 'error', error: recognition.error }
+  }
+  return {
+    ok: true,
+    legs: legs.map((leg, i) => ({
+      request: leg.request,
+      fullyPaid: leg.fullyPaid,
+      leg: {
+        requestId: leg.request.id,
+        requestName: leg.request.name,
+        deductionType: leg.request.deduction_type,
+        amount: leg.amount,
+        oreRounding: oreRoundings[i].rounding,
+        invoiceCount: oreRoundings[i].invoiceCount,
+        recognition: (recognitions[i].ok ? recognitions[i].recognition : null) ?? undefined,
+      },
+    })),
+  }
+}
+
 export interface SettleRotRutPayoutSetParams {
   /** The begäran Skatteverket paid together, in booking order. */
   requestIds: string[]
@@ -604,17 +674,7 @@ export async function settleRotRutPayoutRequestSet(
     }
   }
 
-  const legs = requests.map((request) => {
-    const amount = roundOre(Number(request.decided_total ?? request.requested_total))
-    return {
-      request,
-      amount,
-      // Same rule as the single path: only a leg covering the requested total
-      // completes the begäran; a recorded lower beslut stays partially_paid.
-      fullyPaid: amount >= Number(request.requested_total),
-    }
-  })
-  const expectedTotal = roundOre(legs.reduce((sum, leg) => sum + leg.amount, 0))
+  const expectedTotal = roundOre(requests.reduce((sum, request) => sum + expectedRotRutPayoutAmount(request), 0))
   const amount = roundOre(params.amount)
   if (Math.abs(amount - expectedTotal) > 0.005) {
     return {
@@ -625,23 +685,14 @@ export async function settleRotRutPayoutRequestSet(
     }
   }
 
-  // Same rule as the single path: only a fully paid leg clears its öre.
-  const oreRoundings = await Promise.all(
-    legs.map((leg) =>
-      leg.fullyPaid
-        ? getPayoutOreRounding(supabase, companyId, leg.request, leg.amount)
-        : { rounding: 0, invoiceCount: 0 },
-    ),
-  )
-  // Same rule as the single path: kontantmetoden's second step per begäran.
-  const recognitions = await Promise.all(
-    legs.map((leg) => getPayoutRecognition(supabase, companyId, leg.request, leg.amount, params.paymentDate)),
-  )
-  for (const recognition of recognitions) {
-    if (recognition.ok) continue
-    if ('code' in recognition) return { ok: false, kind: 'code', code: recognition.code, details: recognition.details }
-    return { ok: false, kind: 'error', error: recognition.error, stage: 'fetch' }
+  // A recorded lower beslut stays partially_paid; only a leg covering the
+  // requested total completes the begäran (planRotRutPayoutLegs).
+  const planned = await planRotRutPayoutLegs(supabase, companyId, requests, params.paymentDate)
+  if (!planned.ok) {
+    if (planned.kind === 'code') return { ok: false, kind: 'code', code: planned.code, details: planned.details }
+    return { ok: false, kind: 'error', error: planned.error, stage: 'fetch' }
   }
+  const legs = planned.legs.map((p) => ({ request: p.request, amount: p.leg.amount, fullyPaid: p.fullyPaid }))
 
   // The voucher is the accounting record: engine failure must block.
   let journalEntryId: string
@@ -653,15 +704,7 @@ export async function settleRotRutPayoutRequestSet(
       {
         paymentDate: params.paymentDate,
         bankAccount: params.bankAccount,
-        legs: legs.map((leg, i) => ({
-          requestId: leg.request.id,
-          requestName: leg.request.name,
-          deductionType: leg.request.deduction_type,
-          amount: leg.amount,
-          oreRounding: oreRoundings[i].rounding,
-          invoiceCount: oreRoundings[i].invoiceCount,
-          recognition: (recognitions[i].ok ? recognitions[i].recognition : null) ?? undefined,
-        })),
+        legs: planned.legs.map((p) => p.leg),
       },
       () => payoutPostingContext(params.transactionId),
     )

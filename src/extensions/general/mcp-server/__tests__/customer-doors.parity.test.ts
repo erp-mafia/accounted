@@ -79,6 +79,7 @@ const input = {
   invoice_reference: 'KST 4410',
   invoice_marking: '4500012345',
   invoice_send_way: 'peppol',
+  peppol_id: '0088: 7300010000001',
   notes: 'Ring före leverans.',
 }
 
@@ -165,6 +166,7 @@ describe('customer create: every door inserts the same row', () => {
       invoice_reference: 'KST 4410',
       invoice_marking: '4500012345',
       invoice_send_way: 'peppol',
+      peppol_id: '0088:7300010000001',
       notes: 'Ring före leverans.',
       country: 'SE',
       default_payment_terms: 14,
@@ -238,6 +240,52 @@ describe('customer create: every door inserts the same row', () => {
     expect(written(approval.findCall, 'insert')).toEqual(written(dashboard.findCall, 'insert'))
   })
 
+  it('refuses a Peppol id it cannot read at every door, before anything is written', async () => {
+    const unreadable = { ...input, peppol_id: '0088:12345' }
+
+    const dashboard = createQueuedMockSupabase()
+    dashboard.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID, email: 'a@b.se' } }, error: null })
+    doors.dashboard = dashboard.supabase
+    const res = await dashboardPOST(
+      new Request('https://x.test/api/customers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(unreadable),
+      }) as never,
+      { params: Promise.resolve({}) } as never,
+    )
+    expect(res.status).toBe(400)
+    expect(dashboard.findCall('customers', 'insert')).toBeUndefined()
+
+    const v1 = v1Supabase()
+    const v1Res = await v1POST(v1Request('/customers', 'POST', unreadable), {
+      params: Promise.resolve({ companyId: COMPANY_ID }),
+    })
+    expect(v1Res.status).toBe(400)
+    expect(JSON.stringify(await v1Res.json())).toContain('peppol_id')
+    expect(v1.findCall('customers', 'insert')).toBeUndefined()
+
+    const tool = tools.find((candidate) => candidate.name === 'gnubok_create_customer')!
+    const staging = createQueuedMockSupabase()
+    const { address_line1: address, default_payment_terms: paymentTerms, ...rest } = unreadable
+    await expect(
+      tool.execute({ ...rest, address, payment_terms: paymentTerms }, COMPANY_ID, USER_ID, staging.supabase as never),
+    ).rejects.toThrow()
+    expect(staging.findCall('pending_operations', 'insert')).toBeUndefined()
+
+    const approval = createQueuedMockSupabase()
+    approval.enqueue({ data: { id: 'op-1' } }) // CAS claim
+    approval.enqueue({ data: null }) // finalize
+    const committed = await commitPendingOperation(
+      approval.supabase as never,
+      USER_ID,
+      COMPANY_ID,
+      stagedOp('create_customer', unreadable),
+    )
+    expect(committed.status).not.toBe('committed')
+    expect(approval.findCall('customers', 'insert')).toBeUndefined()
+  })
+
   it('answers a duplicate org number without echoing it, from every door', async () => {
     const duplicate = { data: null, error: { code: '23505', message: 'duplicate key value' } }
 
@@ -288,6 +336,7 @@ describe('customer update: every door writes the same change', () => {
     invoice_reference: 'KST 5520',
     invoice_marking: '4500067890',
     invoice_send_way: null,
+    peppol_id: '0007:556677-8899',
   }
 
   it('updates one row from the dashboard, v1 and the agent approval', async () => {
@@ -314,6 +363,7 @@ describe('customer update: every door writes the same change', () => {
       invoice_reference: 'KST 5520',
       invoice_marking: '4500067890',
       invoice_send_way: null,
+      peppol_id: '0007:5566778899',
     })
 
     const v1 = createTableMockSupabase({

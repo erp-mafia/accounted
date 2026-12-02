@@ -1,4 +1,4 @@
-import { equalOre, roundOre } from '@/lib/money'
+import { equalOre, roundOre, sumOre } from '@/lib/money'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { clearedSek } from '@/lib/bookkeeping/ledger-carried-sek'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -7,6 +7,7 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
 import { payoutBankAmount, payoutFeeLines, payoutFeeTotal, type PayoutFee } from '@/lib/bookkeeping/payout-fee-lines'
 import { supplierDebtLines, supplierDebtTotal, type SupplierDebt } from '@/lib/bookkeeping/supplier-debt-lines'
 import { customerReceivableLines, type CustomerReceivable } from '@/lib/bookkeeping/customer-receivable-lines'
+import type { BatchRotRutPayout } from '@/lib/invoices/batch-rot-rut-payouts'
 
 /**
  * The verifikat `match_batch_allocate` will post, computed from the same
@@ -46,6 +47,11 @@ import { customerReceivableLines, type CustomerReceivable } from '@/lib/bookkeep
  * receivable from before, lib/bookkeeping/customer-receivable-lines.ts) follow
  * the fee rows as credits, the bank row carries them too, and a single invoice
  * with a receivable row keeps the "Samlingsinbetalning <date>" header.
+ * Since 20261201233000 a customer batch's ROT/RUT payout rows (the begäran
+ * Skatteverket paid in the same deposit, lib/invoices/batch-rot-rut-payouts.ts)
+ * follow the rows from before with the payout's own lines, the bank row
+ * carries them too, and a single invoice with a payout row keeps the
+ * "Samlingsinbetalning <date>" header.
  * When the RPC changes, this file changes with it; the pg-real suites (tests/pg/match-batch-allocate.pg.test.ts,
  * tests/pg/match-batch-preview-parity.pg.test.ts,
  * tests/pg/match-batch-allocate-series-description.pg.test.ts) are the
@@ -116,6 +122,9 @@ export interface BatchAllocationPreview {
   fx: 'none' | 'included' | 'computed_at_commit'
 }
 
+/** A payout line's text when it has none of its own, as match_batch_allocate writes it. */
+const ROT_RUT_PAYOUT_LINE_DESCRIPTION = 'Utbetalning skattereduktion från Skatteverket'
+
 const AR_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'accounts_receivable')
 const AP_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'accounts_payable')
 const ORE_ROUNDING_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'rounding')
@@ -151,6 +160,12 @@ export function buildBatchAllocationPreview(input: {
   supplierDebts?: readonly SupplierDebt[] | null
   /** A customer batch: the customer receivable from before the row also pays, one credit line each, no VAT. */
   customerReceivables?: readonly CustomerReceivable[] | null
+  /**
+   * A customer batch: the ROT/RUT begäran Skatteverket paid in the same
+   * deposit, each with its payout lines without the bank leg, the RPC's
+   * p_payout_lines exactly.
+   */
+  rotRutPayouts?: readonly BatchRotRutPayout[] | null
 }): BatchAllocationPreview {
   const { transaction, allocations, bankAccount } = input
   if (allocations.length === 0) throw new Error('allocations must not be empty')
@@ -171,7 +186,13 @@ export function buildBatchAllocationPreview(input: {
     throw new Error('customer receivable rows go with customer invoices only')
   }
   const debts = isCustomer ? customerReceivableLines(input.customerReceivables) : supplierDebtLines(input.supplierDebts)
-  const settled = payoutBankAmount(allocations[0].kind, totalAllocated, payoutFeeTotal(fees), supplierDebtTotal(debts))
+  // Skatteverket pays into the bank (BATCH_ROT_RUT_CUSTOMER_ONLY).
+  const payouts = input.rotRutPayouts ?? []
+  if (!isCustomer && payouts.length > 0) throw new Error('ROT/RUT payout rows go with customer invoices only')
+  const settled = roundOre(
+    payoutBankAmount(allocations[0].kind, totalAllocated, payoutFeeTotal(fees), supplierDebtTotal(debts)) +
+      sumOre(payouts.map((payout) => payout.amount)),
+  )
   // The RPC refuses BATCH_AMOUNT_EXCEEDS_TX / BATCH_AMOUNT_BELOW_TX outside
   // this tolerance, so there is no verifikat to preview.
   if (Math.abs(settled - txAbs) > 0.005) {
@@ -280,6 +301,20 @@ export function buildBatchAllocationPreview(input: {
     )
   }
 
+  // The ROT/RUT payout rows, after the rows from before: each begäran's
+  // payout lines (1513, 3740, the second step's försäljning and moms), with
+  // the text the RPC posts: the line's own, else the payout's.
+  for (const payout of payouts) {
+    for (const line of payout.lines) {
+      lines.push({
+        account_number: line.account_number,
+        description: (line.line_description?.trim() || ROT_RUT_PAYOUT_LINE_DESCRIPTION).slice(0, 200),
+        debit: line.debit_amount,
+        credit: line.credit_amount,
+      })
+    }
+  }
+
   lines.push(
     isCustomer
       ? { account_number: bankAccount, description: `Inbetalning ${entryDate}`, debit: txAbs, credit: 0 }
@@ -288,14 +323,14 @@ export function buildBatchAllocationPreview(input: {
 
   // One invoice: the RPC appends "<number>, <counterparty>" to this wording;
   // the preview leaves both out, like the neutral line descriptions. One
-  // invoice with a row from before beside it is a samlingsbetalning or
-  // samlingsinbetalning, as in the RPC.
+  // invoice with a row from before or a payout row beside it is a
+  // samlingsbetalning or samlingsinbetalning, as in the RPC.
   const singleInvoiceDescription = isCustomer ? 'Inbetalning kundfaktura' : 'Utbetalning leverantörsfaktura'
   const batchDescription = `${isCustomer ? 'Samlingsinbetalning' : 'Samlingsbetalning'} ${entryDate}`
 
   return {
     entry_date: entryDate,
-    description: sorted.length === 1 && debts.length === 0 ? singleInvoiceDescription : batchDescription,
+    description: sorted.length === 1 && debts.length === 0 && payouts.length === 0 ? singleInvoiceDescription : batchDescription,
     lines,
     balanced: lineBalance(lines.map((l) => ({ debit_amount: l.debit, credit_amount: l.credit }))).difference === 0,
     fx,

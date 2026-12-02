@@ -1,9 +1,19 @@
 'use client'
 
 import { useCallback } from 'react'
-import useSWR from 'swr'
+import useSWR, { mutate as mutateCache } from 'swr'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
+
+const PAYMENT_ACCOUNT_URL = '/api/salary/payment-account'
+
+/**
+ * Read every payment-file account again (each run's and the primary's), after
+ * a write that can change it: a detail saved in place on the payment panel.
+ */
+export function revalidatePaymentFileAccounts(): Promise<unknown> {
+  return mutateCache((key) => Array.isArray(key) && typeof key[0] === 'string' && key[0].startsWith(PAYMENT_ACCOUNT_URL))
+}
 
 async function fetchPaymentFileAccount([url]: readonly [string, string | null, string | null]): Promise<PaymentFileAccountView> {
   const res = await fetch(url)
@@ -29,8 +39,8 @@ export function usePaymentFileAccount(
 ): { account: PaymentFileAccountView | undefined; refresh: () => void } {
   const companyId = useCompanyOptional()?.company?.id ?? null
   const url = salaryRunId
-    ? `/api/salary/payment-account?run_id=${encodeURIComponent(salaryRunId)}`
-    : '/api/salary/payment-account'
+    ? `${PAYMENT_ACCOUNT_URL}?run_id=${encodeURIComponent(salaryRunId)}`
+    : PAYMENT_ACCOUNT_URL
   const { data, mutate } = useSWR(enabled ? ([url, companyId, runStatus] as const) : null, fetchPaymentFileAccount, {
     shouldRetryOnError: false,
   })

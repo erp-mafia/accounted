@@ -1,11 +1,13 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
+import { useCompanySettings } from '@/components/settings/useSettings'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
@@ -22,6 +24,11 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  * Reuses the existing klarmarkera path (close-external, the same route the
  * Årsbokslut page calls) one year at a time, oldest first, and stops at the
  * first refusal. Renders nothing when no earlier year is still open.
+ *
+ * For a VAT-registered company it also links to marking the earlier moms
+ * periods as filed: the Moms page opens its dialog for that, and the person
+ * picks the last period there. Never done here on its own: an import does not
+ * show that the moms was declared.
  */
 export function CloseImportedYearsOffer({
   showUnderlagLink = false,
@@ -35,6 +42,7 @@ export function CloseImportedYearsOffer({
   const { role } = useCompany()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const { periods, refresh } = useFiscalPeriods()
+  const { settings } = useCompanySettings()
   const [running, setRunning] = useState(false)
 
   const today = todayIsoStockholm()
@@ -94,6 +102,14 @@ export function CloseImportedYearsOffer({
           <a href="/import?mode=underlag" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
             {t('close_years_underlag_link')}
           </a>
+        ) : null}
+        {settings?.vat_registered ? (
+          <Link
+            href="/reports/vat-declaration?mark_earlier_filed=1"
+            className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            {t('close_years_vat_link')}
+          </Link>
         ) : null}
       </div>
       <DestructiveConfirmDialog {...dialogProps} />

@@ -392,11 +392,19 @@ describe('gnubok_generate_agi', () => {
 
     expect(error.code).toBe('AGI_INCOMPLETE_DATA')
     expect(error.retryable).toBe(false)
+    // Only what is missing, not every field an AGI could lack.
     expect(error.message_sv).toBe(
-      'AGI kan inte genereras, följande uppgifter saknas: telefon. Fyll i telefon under Inställningar → Moms och skatt → ' +
-        'Kontaktperson för skatteärenden (eller Telefon under Inställningar → Företagsuppgifter).',
+      'Telefonnummer till kontaktpersonen saknas. ' +
+        'Kontaktpersonen fylls i under Inställningar → Moms och skatt → Kontaktperson för skatteärenden.',
     )
-    expect(error.message_en).toBe(error.message_sv)
+    expect(error.message_en).toBe(
+      "The contact person's phone number is missing. " +
+        'The contact person is filled in under Settings → VAT and tax → Tax matters contact.',
+    )
+    expect((error as { details?: unknown }).details).toMatchObject({
+      missing_fields: ['telefon'],
+      reason: 'company_data_missing',
+    })
     expect(error.remediation).toMatchObject({ tool: 'gnubok_update_company_settings' })
     expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
