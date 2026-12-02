@@ -135,31 +135,6 @@ function looksLikeIban(value: string | null | undefined): boolean {
   return Boolean(value && /^[A-Z]{2}\d/.test(value.replace(/\s+/g, '').toUpperCase()))
 }
 
-/**
- * Whether a text from the service is the bank's own words: not empty, and
- * not FALLBACK_DESCRIPTION, the title the service gives a row whose message
- * and counterparty name it found empty.
- */
-function isBankText(text: string | null | undefined): text is string {
-  const trimmed = text?.trim()
-  return Boolean(trimmed) && trimmed!.toLowerCase() !== FALLBACK_DESCRIPTION.toLowerCase()
-}
-
-/**
- * A row's title: the bank's message, else the counterparty's name, else the
- * structured remittance (`reference`). Swedbank and the savings banks read
- * through it send the only text of a bank fee, an interest posting or a
- * transfer there ("Pris banktjänster enligt faktura", "Utlåningsränta"),
- * which Enable Banking delivered as the message; without this step those rows
- * were titled "Okänd transaktion". FALLBACK_DESCRIPTION only when the bank
- * sent no text at all.
- */
-function rowTitle(tx: NormalizedBankTransaction): string {
-  if (isBankText(tx.description)) return tx.description
-  if (isBankText(tx.counterparty_name)) return tx.counterparty_name
-  return isBankText(tx.reference) ? tx.reference.trim() : FALLBACK_DESCRIPTION
-}
-
 export { accountDedupScope }
 
 /**
@@ -209,7 +184,7 @@ export function mapBankFeedRows(input: {
     const parts = tx.parts && tx.parts.length > 0 ? tx.parts : null
     return {
       date: tx.booking_date,
-      description: rowTitle(tx),
+      description: tx.description || tx.counterparty_name || FALLBACK_DESCRIPTION,
       amount: tx.amount,
       currency: (tx.currency || input.account.currency).toUpperCase(),
       external_id: ids[i]!,
