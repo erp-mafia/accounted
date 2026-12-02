@@ -1937,7 +1937,13 @@ describe('buildArsredovisningData: K2 byte-equivalence', () => {
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.noter.find((n) => n.title === 'Aktiekapital')).toBeUndefined()
-    expect(data.warnings.find((w) => w.startsWith('Aktiekapitalnoten saknas'))).toBeDefined()
+    // K2 is a mindre företag's framework: ÅRL 5 kap. 34 § binds a större
+    // företag only, so the K2 document says what the K3 one says.
+    const shareCapitalWarnings = data.warnings.filter((w) => w.startsWith('Aktiekapitalnoten'))
+    expect(shareCapitalWarnings).toHaveLength(1)
+    expect(shareCapitalWarnings[0]).toContain('För ett mindre företag är noten frivillig')
+    expect(shareCapitalWarnings[0]).toContain('ÅRL 5 kap. 34 §')
+    expect(shareCapitalWarnings[0]).not.toContain('kräver')
   })
 
   it('does NOT call generateKassaflodesanalys for K2', async () => {
