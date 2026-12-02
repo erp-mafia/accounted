@@ -3281,6 +3281,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       "The credit note is already issued, and Accounted does not email it afterwards. Download its PDF from the credit note's page and send it to the customer yourself.",
   },
+  // An agent's send of an issued credit note whose issue did not finish
+  // (lib/invoices/credit-note-email.ts): the send books nothing, so the
+  // person completes it first.
+  INVOICE_SEND_CREDIT_NOTE_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv:
+      'Kreditfakturans bokföring är inte klar, så den skickas inte. Välj Slutför bokföring på kreditfakturans sida i Accounted och skicka den sedan.',
+    message_en:
+      "The credit note's bookkeeping is not complete, so it is not sent. Choose Complete bookkeeping on the credit note's page in Accounted, then send it.",
+  },
   INVOICE_SEND_CANCELLED: {
     httpStatus: 400,
     message_sv: 'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
