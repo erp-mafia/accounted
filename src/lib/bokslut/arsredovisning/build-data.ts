@@ -113,6 +113,15 @@ export const K3_CASH_FLOW_FAILED_WARNING =
   'Kassaflödesanalysen kunde inte genereras automatiskt. Kontrollera att ingående och utgående saldo på 19xx finns och kör om bokslutet.'
 export const K3_CASH_FLOW_TAX_ALLOCATION_WARNING = getErrorMessage(new CashFlowTaxAllocationError())
 
+/**
+ * No aktiekapital and antal aktier in the settings, so the Aktiekapital note
+ * is left out: the same sentence in the K2 and the K3 document. ÅRL 5 kap.
+ * 34 § asks a större företag for the number of shares and the kvotvärde; for
+ * a mindre företag, and so for every K2 company, the note is voluntary.
+ */
+const SHARE_CAPITAL_NOTE_OMITTED_WARNING =
+  'Aktiekapitalnoten utelämnas eftersom uppgifter om aktiekapital saknas i Inställningar → Företaget → Företagsuppgifter. För ett mindre företag är noten frivillig; ett större företag ska ange antal aktier och kvotvärde (ÅRL 5 kap. 34 §).'
+
 /** The K3 notice enumerating what the PDF contains. */
 export function k3ContentsNotice(hasCashFlow: boolean): string {
   return (
@@ -1194,14 +1203,11 @@ async function buildK2Noter(
         ].join(' '),
       })
     } else {
-      // Don't write a "saknas: komplettera" placeholder into the PDF body:       // that text would land in the Bolagsverket-filed document as a user-
-      // facing error string and the filing would be K2-non-compliant
-      // (BFNAR 2016:10 punkt 5.4 / ÅRL 5 kap 14 § require the actual
-      // registered amount). Omit the note entirely and surface a warning so
-      // the UI can flag this pre-download.
-      warnings.push(
-        'Aktiekapitalnoten saknas eftersom uppgifter om aktiekapital inte finns i Inställningar → Företaget → Företagsuppgifter. K2 / ÅRL kräver att noten innehåller registrerat belopp innan inlämning till Bolagsverket.',
-      )
+      // Don't write a "saknas: komplettera" placeholder into the PDF body:
+      // that text would land in the Bolagsverket-filed document as a user-
+      // facing error string. Omit the note and surface a warning so the UI
+      // can flag it pre-download.
+      warnings.push(SHARE_CAPITAL_NOTE_OMITTED_WARNING)
     }
   }
 
@@ -1782,9 +1788,7 @@ async function buildK3Noter(
         ].join(' '),
       })
     } else if (isAb) {
-      warnings.push(
-        'Aktiekapitalnoten utelämnas eftersom uppgifter om aktiekapital saknas i Inställningar → Företaget → Företagsuppgifter. För ett mindre företag är noten frivillig; ett större företag ska ange antal aktier och kvotvärde (ÅRL 5 kap. 34 §).',
-      )
+      warnings.push(SHARE_CAPITAL_NOTE_OMITTED_WARNING)
     }
   }
 
