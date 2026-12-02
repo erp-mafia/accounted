@@ -12,6 +12,7 @@ import {
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import {
   getSkattekontoReconciliationStatus,
@@ -1764,21 +1765,15 @@ export async function bokforSkattekontoTransactionsBatch(
       continue
     }
 
+    let committed: JournalEntry
     try {
       // The draft carries its event link already: the commit is commitEntry's own.
-      const committed = await postingPort.commitJournalEntry({
+      committed = await postingPort.commitJournalEntry({
         supabase,
         companyId,
         userId,
         entryId: entry.id,
         commitMethod,
-      })
-      results.push({
-        id,
-        ok: true,
-        journal_entry_id: committed.id,
-        voucher_number: committed.voucher_number ?? null,
-        voucher_series: committed.voucher_series ?? null,
       })
     } catch (err) {
       results.push({
@@ -1791,7 +1786,29 @@ export async function bokforSkattekontoTransactionsBatch(
             ? err.message
             : 'Utkastet skapades men kunde inte bokföras.',
       })
+      continue
     }
+    results.push({
+      id,
+      ok: true,
+      journal_entry_id: committed.id,
+      voucher_number: committed.voucher_number ?? null,
+      voucher_series: committed.voucher_series ?? null,
+    })
+    // An inbetalning books the bank account (the __PRIMARY_SEK__ rule), and
+    // the bank row of that payment is usually in already, dated a day or two
+    // before Skatteverket's. The verifikat meets the open row as every door
+    // that posts a verifikat does (lib/reconciliation/voucher-bank-link.ts):
+    // left unmet, the row waits under Att bokföra with nothing proposed and
+    // invites booking the payment a second time. Best-effort: the verifikat
+    // stands whatever happens there.
+    await linkOpenBankRowsToVoucher(
+      supabase,
+      companyId,
+      userId,
+      { journalEntryId: committed.id, entryDate: committed.entry_date, lines: committed.lines ?? [] },
+      log,
+    )
   }
 
   const succeeded = results.filter(r => r.ok).length

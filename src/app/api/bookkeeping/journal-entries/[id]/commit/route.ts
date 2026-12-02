@@ -66,8 +66,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
     // A posted typed verifikat meets the open bank row it books
-    // (lib/reconciliation/voucher-bank-link.ts).
-    if (typed) {
+    // (lib/reconciliation/voucher-bank-link.ts). So does a skattekonto
+    // event's draft (its "Öppna som utkast"): an inbetalning books the bank
+    // account, and no flow of its own meets that row.
+    if (draft && (typed || draft.source_type === 'tax_account')) {
       await linkOpenBankRowsToVoucher(
         supabase,
         companyId,

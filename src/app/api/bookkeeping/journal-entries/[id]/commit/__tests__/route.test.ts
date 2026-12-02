@@ -310,6 +310,29 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
       expect(voucher).toEqual({ journalEntryId: ENTRY_1, entryDate: '2026-09-01', lines: bankPayment.lines })
     })
 
+    it('hands a skattekonto inbetalning draft to the bank matcher: no flow of its own meets the row', async () => {
+      const inbetalning = {
+        entry_date: '2026-11-12',
+        description: 'Skattekonto: Inbetalning bokförd 261110',
+        source_type: 'tax_account',
+        lines: [
+          { account_number: '1630', debit_amount: 12500, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 12500 },
+        ],
+      }
+      mockCreateClient.mockResolvedValue(clientWithDraft(inbetalning))
+      mockCommitEntry.mockResolvedValue(makeJournalEntry({ id: ENTRY_1, status: 'posted' }))
+
+      const response = await POST(
+        createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' }),
+        createMockRouteParams({ id: ENTRY_1 }),
+      )
+
+      expect((await parseJsonResponse(response)).status).toBe(200)
+      expect(mockLink).toHaveBeenCalledTimes(1)
+      expect(mockLink.mock.calls[0][3]).toEqual({ journalEntryId: ENTRY_1, entryDate: '2026-11-12', lines: inbetalning.lines })
+    })
+
     it('leaves a draft another flow generated alone: that flow anchors its own bank row', async () => {
       mockCreateClient.mockResolvedValue(clientWithDraft({ ...bankPayment, source_type: 'bank_transaction' }))
       mockCommitEntry.mockResolvedValue(makeJournalEntry({ id: ENTRY_1, status: 'posted' }))
