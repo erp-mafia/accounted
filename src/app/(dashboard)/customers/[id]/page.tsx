@@ -442,6 +442,11 @@ export default function CustomerDetailPage({
                 : DIGITAL_MAILBOX_PROVIDER_NAMES[sendWay]}
           </DefRow>
         )}
+        {customer.peppol_id && (
+          <DefRow label={t('def_peppol_id')}>
+            <span className="tabular-nums">{customer.peppol_id}</span>
+          </DefRow>
+        )}
       </DetailSection>
 
       <CustomerCollectionsExclusion
