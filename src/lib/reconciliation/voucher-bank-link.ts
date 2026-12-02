@@ -55,7 +55,10 @@
  * "Markera som betald" names no bank row either: the payment verifikat of a
  * customer invoice (settleInvoicePayment, the kontantfaktura included) or a
  * supplier invoice (bookSupplierSettlement) asks the same once the payment
- * is committed, for the account it debits or credits.
+ * is committed, for the account it debits or credits
+ * (linkOpenBankRowsToInvoicePayment). A row it links gets the invoice's tag
+ * as well, as a row matched to the invoice from the bank side has. The
+ * refund of a kreditfaktura through the same button is not asked.
  *
  * Best-effort: the verifikat is posted whatever happens here. A failure is
  * logged and the row stays open for Matcha mot befintlig verifikation.
@@ -65,7 +68,7 @@ import type { Logger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
 import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { addDaysIso } from '@/lib/dates/iso'
-import { MATCH_DATE_RANGE_DAYS } from './bank-reconciliation'
+import { autoReconcileTransactionForLinkedVoucher, MATCH_DATE_RANGE_DAYS } from './bank-reconciliation'
 import { runUnattendedReconciliationSweep } from './unattended-sweep'
 
 export interface PostedTypedVoucher {
@@ -120,6 +123,39 @@ export async function linkOpenBankRowsToVoucher(
     })
     return { linked: 0, suggested: 0 }
   }
+}
+
+/**
+ * The payment verifikat "Markera som betald" posted for an invoice meets the
+ * open bank row it books: the matcher's rule, as for a typed verifikat (see
+ * the top). A row it links is then tagged with the invoice, by the door that
+ * tags the row holding a verifikat an invoice was linked to
+ * (autoReconcileTransactionForLinkedVoucher, which only tags a row that holds
+ * the verifikat already). Without the tag the row reads as a booked payment
+ * that belongs to no invoice, and the duplicate-payment guard warns about it
+ * when the counterparty's next invoice of the same amount is paid. A row left
+ * with a suggestion is not tagged: nothing holds the verifikat yet.
+ * Best-effort like the link itself: the payment stands whatever happens here.
+ */
+export async function linkOpenBankRowsToInvoicePayment(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  voucher: PostedTypedVoucher,
+  invoice: { invoiceId: string } | { supplierInvoiceId: string },
+  log: Logger,
+): Promise<VoucherBankLinkResult> {
+  const result = await linkOpenBankRowsToVoucher(supabase, companyId, userId, voucher, log)
+  if (result.linked === 0) return result
+  try {
+    await autoReconcileTransactionForLinkedVoucher(supabase, companyId, userId, voucher.journalEntryId, invoice)
+  } catch (err) {
+    log.error('payment verifikat linked to its bank row but the invoice tag failed', err as Error, {
+      companyId,
+      journalEntryId: voucher.journalEntryId,
+    })
+  }
+  return result
 }
 
 /**

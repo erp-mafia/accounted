@@ -77,7 +77,7 @@ vi.mock('@/lib/invoices/settle-invoice-payment', async () => {
 // by lib/invoices/__tests__/settle-invoice-payment.test.ts.
 vi.mock('@/lib/reconciliation/voucher-bank-link', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/reconciliation/voucher-bank-link')>()),
-  linkOpenBankRowsToVoucher: vi.fn(async () => ({ linked: 0, suggested: 0 })),
+  linkOpenBankRowsToInvoicePayment: vi.fn(async () => ({ linked: 0, suggested: 0 })),
 }))
 
 const mockCancelOrphan = vi.fn()

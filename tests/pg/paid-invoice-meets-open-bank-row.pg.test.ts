@@ -14,7 +14,11 @@
  * The rule is the bank matcher's own (lib/reconciliation/voucher-bank-link.ts):
  * the same amount on the same date on the same account links the row, a date
  * a few days off leaves a suggestion on it, and two rows that fit equally are
- * left for a person to pick.
+ * left for a person to pick. A row it links is tagged with the invoice, so
+ * the duplicate-payment guard does not read it as a booked payment without
+ * an invoice when the same customer's next invoice of that amount is paid.
+ * After an overridden duplicate guard nothing is linked: the caller said the
+ * row that looks like the payment is another one.
  *
  * The judge is the bank row itself, read back from the database. The doors
  * run as the signed-in owner under RLS, as "Markera som betald" does. The
@@ -27,6 +31,7 @@ import { getPool } from './setup'
 import { insertPostedJournalEntry, insertTransaction } from './fixtures'
 import { books, type Books } from './bank-row-shapes'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
 import { settleInvoicePayment, type InvoiceWithCustomerName } from '@/lib/invoices/settle-invoice-payment'
 import {
   bookSupplierSettlement,
@@ -51,22 +56,34 @@ async function company(): Promise<Books> {
 }
 
 /** A row the bank feed brought in, still under Att bokföra. */
-function openRow(b: Books, amount: number, date = PAID_ON): Promise<string> {
-  return insertTransaction({ companyId: b.companyId, userId: b.userId, cashAccountId: b.cash, amount, date, description: 'Bankgiroinsättning' })
+function openRow(b: Books, amount: number, date = PAID_ON, description = 'Bankgiroinsättning'): Promise<string> {
+  return insertTransaction({ companyId: b.companyId, userId: b.userId, cashAccountId: b.cash, amount, date, description })
 }
 
 interface RowState {
   journal_entry_id: string | null
   reconciliation_method: string | null
   potential_journal_entry_id: string | null
+  invoice_id: string | null
+  supplier_invoice_id: string | null
 }
 
 async function rowState(tx: string): Promise<RowState> {
   const { rows } = await pool().query<RowState>(
-    `SELECT journal_entry_id::text, reconciliation_method, potential_journal_entry_id::text FROM public.transactions WHERE id = $1`,
+    `SELECT journal_entry_id::text, reconciliation_method, potential_journal_entry_id::text,
+            invoice_id::text, supplier_invoice_id::text
+       FROM public.transactions WHERE id = $1`,
     [tx],
   )
   return rows[0]!
+}
+
+const OPEN: RowState = {
+  journal_entry_id: null,
+  reconciliation_method: null,
+  potential_journal_entry_id: null,
+  invoice_id: null,
+  supplier_invoice_id: null,
 }
 
 /** A sent customer invoice of 1 250 kr, booked on 1510 when it was issued. */
@@ -106,7 +123,11 @@ async function customerInvoice(b: Books): Promise<InvoiceWithCustomerName> {
 
 type OwnRows = Array<{ account_number: string; debit_amount: number; credit_amount: number }>
 
-function markPaid(b: Books, invoice: InvoiceWithCustomerName, opts: { customLines?: OwnRows; paymentDate?: string } = {}) {
+function markPaid(
+  b: Books,
+  invoice: InvoiceWithCustomerName,
+  opts: { customLines?: OwnRows; paymentDate?: string; overridesDuplicateGuard?: boolean } = {},
+) {
   return runWithActor({ type: 'user' }, () =>
     settleInvoicePayment(b.client, b.companyId, b.userId, {
       invoice,
@@ -117,6 +138,7 @@ function markPaid(b: Books, invoice: InvoiceWithCustomerName, opts: { customLine
       settlementAccountNumber: '1930',
       paymentSource: 'manual',
       ...(opts.customLines ? { customLines: opts.customLines } : {}),
+      ...(opts.overridesDuplicateGuard ? { duplicateGuardBypass: { user_id: b.userId, actor_type: 'user' as const } } : {}),
     }),
   )
 }
@@ -163,10 +185,14 @@ async function supplierInvoice(b: Books): Promise<SettleableSupplierInvoice> {
   return data as unknown as SettleableSupplierInvoice
 }
 
-async function markSupplierPaid(b: Books, invoice: SettleableSupplierInvoice) {
+async function markSupplierPaid(b: Books, invoice: SettleableSupplierInvoice, opts: { force?: boolean } = {}) {
   const ctx = { supabase: b.client, companyId: b.companyId, userId: b.userId, log } as OperationContext
   return runWithActor({ type: 'user' }, async () => {
-    const planned = await planSupplierSettlement(ctx, invoice, { paymentDate: PAID_ON, paymentAccount: '1930' })
+    const planned = await planSupplierSettlement(ctx, invoice, {
+      paymentDate: PAID_ON,
+      paymentAccount: '1930',
+      ...(opts.force ? { force: true } : {}),
+    })
     if (!planned.ok) return planned
     return bookSupplierSettlement(ctx, planned.plan, { user_id: b.userId, actor_type: 'user' })
   })
@@ -186,6 +212,8 @@ describe('a customer invoice marked paid meets its open bank row', () => {
       journal_entry_id: outcome.journalEntryId,
       reconciliation_method: 'auto_exact',
       potential_journal_entry_id: null,
+      invoice_id: invoice.id,
+      supplier_invoice_id: null,
     })
   })
 
@@ -203,7 +231,45 @@ describe('a customer invoice marked paid meets its open bank row', () => {
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
-    expect((await rowState(row)).journal_entry_id).toBe(outcome.journalEntryId)
+    expect(await rowState(row)).toMatchObject({ journal_entry_id: outcome.journalEntryId, invoice_id: invoice.id })
+  })
+
+  it('the linked row is no duplicate warning when the same customer\'s next invoice of that amount is paid', async () => {
+    const b = await company()
+    const march = await customerInvoice(b)
+    const row = await openRow(b, TOTAL, PAID_ON, 'Kund AB')
+    const guard = () =>
+      findDuplicatePaymentCandidatesForInvoice(b.client, {
+        companyId: b.companyId,
+        invoice: {
+          invoice_number: 'F-next',
+          customer_name: 'Kund AB',
+          currency: 'SEK',
+          total: TOTAL,
+          total_sek: null,
+          exchange_rate: null,
+        },
+        paymentAmount: TOTAL,
+        paymentDate: '2026-04-20',
+      })
+
+    const outcome = await markPaid(b, march)
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    // The row is booked, and it is March's: tagged with that invoice.
+    expect(await rowState(row)).toMatchObject({ invoice_id: march.id })
+    expect(await guard()).toEqual([])
+  })
+
+  it('links nothing after an overridden duplicate guard: the caller said the row is another payment', async () => {
+    const b = await company()
+    const invoice = await customerInvoice(b)
+    const row = await openRow(b, TOTAL)
+
+    const outcome = await markPaid(b, invoice, { overridesDuplicateGuard: true })
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    expect(await rowState(row)).toEqual(OPEN)
   })
 
   it('leaves a suggestion, not a link, on a row a few days off the payment date', async () => {
@@ -215,11 +281,7 @@ describe('a customer invoice marked paid meets its open bank row', () => {
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
-    expect(await rowState(row)).toEqual({
-      journal_entry_id: null,
-      reconciliation_method: null,
-      potential_journal_entry_id: outcome.journalEntryId,
-    })
+    expect(await rowState(row)).toEqual({ ...OPEN, potential_journal_entry_id: outcome.journalEntryId })
   })
 
   it('leaves two rows that fit equally for a person to pick, and the payment stands', async () => {
@@ -232,7 +294,7 @@ describe('a customer invoice marked paid meets its open bank row', () => {
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     for (const row of [first, second]) {
-      expect(await rowState(row)).toEqual({ journal_entry_id: null, reconciliation_method: null, potential_journal_entry_id: null })
+      expect(await rowState(row)).toEqual(OPEN)
     }
   })
 
@@ -244,7 +306,7 @@ describe('a customer invoice marked paid meets its open bank row', () => {
     const outcome = await markPaid(b, invoice)
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
-    expect(await rowState(row)).toEqual({ journal_entry_id: null, reconciliation_method: null, potential_journal_entry_id: null })
+    expect(await rowState(row)).toEqual(OPEN)
   })
 })
 
@@ -262,6 +324,19 @@ describe('a supplier invoice marked paid meets its open bank row', () => {
       journal_entry_id: outcome.journalEntryId,
       reconciliation_method: 'auto_exact',
       potential_journal_entry_id: null,
+      invoice_id: null,
+      supplier_invoice_id: invoice.id,
     })
+  })
+
+  it('links nothing after an overridden duplicate guard', async () => {
+    const b = await company()
+    const invoice = await supplierInvoice(b)
+    const row = await openRow(b, -TOTAL)
+
+    const outcome = await markSupplierPaid(b, invoice, { force: true })
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    expect(await rowState(row)).toEqual(OPEN)
   })
 })

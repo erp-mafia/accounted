@@ -45,7 +45,7 @@ vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
 // by tests/pg/paid-invoice-meets-open-bank-row.pg.test.ts; here it takes no
 // slot in the queued Supabase mock.
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
-  linkOpenBankRowsToVoucher: vi.fn(async () => ({ linked: 0, suggested: 0 })),
+  linkOpenBankRowsToInvoicePayment: vi.fn(async () => ({ linked: 0, suggested: 0 })),
 }))
 
 import {
@@ -58,7 +58,7 @@ import { createJournalEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import { recordInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToInvoicePayment } from '@/lib/reconciliation/voucher-bank-link'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { eventBus } from '@/lib/events'
 import { ORE_TOLERANCE } from '@/lib/money'
@@ -942,12 +942,13 @@ describe('settleInvoicePayment', () => {
       })
 
       expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1' })
-      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledWith(
+      expect(vi.mocked(linkOpenBankRowsToInvoicePayment)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(linkOpenBankRowsToInvoicePayment)).toHaveBeenCalledWith(
         supabase,
         'company-1',
         'user-1',
         { journalEntryId: 'je-1', entryDate: '2026-07-12', lines: [{ account_number: '1931' }] },
+        { invoiceId: 'inv-1' },
         expect.anything(),
       )
     })
@@ -971,13 +972,29 @@ describe('settleInvoicePayment', () => {
       })
 
       expect(result).toMatchObject({ ok: true, journalEntryId: 'je-own' })
-      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledWith(
+      expect(vi.mocked(linkOpenBankRowsToInvoicePayment)).toHaveBeenCalledWith(
         supabase,
         'company-1',
         'user-1',
         { journalEntryId: 'je-own', entryDate: '2026-07-12', lines: customLines },
+        { invoiceId: 'inv-1' },
         expect.anything(),
       )
+    })
+
+    it('asks nothing after an overridden duplicate guard: the caller said the look-alike row is another payment', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+      enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+
+      const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice({ journal_entry_id: 'je-orig' } as Partial<Invoice>),
+        duplicateGuardBypass: { user_id: 'user-1', actor_type: 'user' },
+      })
+
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1' })
+      expect(vi.mocked(linkOpenBankRowsToInvoicePayment)).not.toHaveBeenCalled()
     })
 
     it('asks nothing for a verifikat it cancelled: a lost race takes no row', async () => {
@@ -991,7 +1008,7 @@ describe('settleInvoicePayment', () => {
       })
 
       expect(result).toMatchObject({ ok: false, code: 'INVOICE_PAID_RACE' })
-      expect(vi.mocked(linkOpenBankRowsToVoucher)).not.toHaveBeenCalled()
+      expect(vi.mocked(linkOpenBankRowsToInvoicePayment)).not.toHaveBeenCalled()
     })
 
     it('asks nothing when the payment is refused', async () => {
@@ -1004,7 +1021,7 @@ describe('settleInvoicePayment', () => {
       })
 
       expect(result).toMatchObject({ ok: false, code: 'MATCH_AMOUNT_EXCEEDS_REMAINING' })
-      expect(vi.mocked(linkOpenBankRowsToVoucher)).not.toHaveBeenCalled()
+      expect(vi.mocked(linkOpenBankRowsToInvoicePayment)).not.toHaveBeenCalled()
     })
   })
 

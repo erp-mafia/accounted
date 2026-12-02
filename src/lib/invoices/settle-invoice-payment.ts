@@ -30,7 +30,7 @@ import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToInvoicePayment } from '@/lib/reconciliation/voucher-bank-link'
 import type {
   CreateJournalEntryInput,
   CreateJournalEntryLineInput,
@@ -686,22 +686,6 @@ export async function settleInvoicePayment(
     await clearSettledInvoiceSuggestions(supabase, companyId, 'invoice', invoice.id)
   }
 
-  // The payment verifikat meets the open bank row it books
-  // (lib/reconciliation/voucher-bank-link.ts). No door that comes here names
-  // a bank row, so a row the bank feed brought in already would stay under
-  // Att bokföra beside the verifikat that books it, and invite booking the
-  // same money twice. Only an account that carries bank rows is asked (a
-  // clearing account such as 1689 has none). Never throws: the payment stands.
-  if (journalEntryId) {
-    await linkOpenBankRowsToVoucher(
-      supabase,
-      companyId,
-      userId,
-      { journalEntryId, entryDate: paymentDate, lines: customLines ?? [{ account_number: settlementAccountNumber }] },
-      log,
-    )
-  }
-
   // Notify subscribers: invoice.paid fans out to registered webhooks and the
   // Stripe extension's link-deactivation handler, once, when this payment
   // settles the invoice in full (never on a partial). Best-effort: the
@@ -729,6 +713,25 @@ export async function settleInvoicePayment(
     entryDate: paymentDate,
     trigger: 'payment',
   })
+
+  // The payment verifikat meets the open bank row it books
+  // (lib/reconciliation/voucher-bank-link.ts). No door that comes here names
+  // a bank row, so a row the bank feed brought in already would stay under
+  // Att bokföra beside the verifikat that books it, and invite booking the
+  // same money twice. Only an account with an enabled cash account is asked.
+  // Not after an overridden duplicate guard: the caller was shown the row
+  // that looks like this payment and said it is another one. Last, and never
+  // throws: the payment stands.
+  if (journalEntryId && !duplicateGuardBypass) {
+    await linkOpenBankRowsToInvoicePayment(
+      supabase,
+      companyId,
+      userId,
+      { journalEntryId, entryDate: paymentDate, lines: customLines ?? [{ account_number: settlementAccountNumber }] },
+      { invoiceId: invoice.id },
+      log,
+    )
+  }
 
   return {
     ok: true,

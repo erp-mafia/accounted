@@ -42,7 +42,7 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
 import { postingPort } from '@/lib/posting/port'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToInvoicePayment } from '@/lib/reconciliation/voucher-bank-link'
 import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
@@ -478,19 +478,6 @@ export async function bookSupplierSettlement(
     await clearSettledInvoiceSuggestions(supabase, companyId, 'supplier_invoice', invoice.id)
   }
 
-  // The payment verifikat meets the open bank row it books
-  // (lib/reconciliation/voucher-bank-link.ts): this door names no bank row,
-  // so a row the bank feed brought in already would stay under Att bokföra
-  // beside the verifikat that books it, and invite booking the same payment
-  // twice. Never throws: the payment is committed.
-  await linkOpenBankRowsToVoucher(
-    supabase,
-    companyId,
-    userId,
-    { journalEntryId, entryDate: paymentDate, lines: input.lines ?? [{ account_number: plan.paymentAccount }] },
-    log,
-  )
-
   // The kontantmetoden cash entry is the ONLY booking of the affärshändelse, so
   // its underlag hangs on THIS verifikat (BFL 5 kap 6 §); under
   // faktureringsmetoden the document normally sits on the registration already
@@ -510,6 +497,24 @@ export async function bookSupplierSettlement(
     companyId,
     userId,
   })
+
+  // The payment verifikat meets the open bank row it books
+  // (lib/reconciliation/voucher-bank-link.ts): this door names no bank row,
+  // so a row the bank feed brought in already would stay under Att bokföra
+  // beside the verifikat that books it, and invite booking the same payment
+  // twice. Not after an overridden duplicate guard: the caller was shown the
+  // row that looks like this payment and said it is another one. Last, and
+  // never throws: the payment is committed.
+  if (!plan.overridesDuplicateGuard) {
+    await linkOpenBankRowsToInvoicePayment(
+      supabase,
+      companyId,
+      userId,
+      { journalEntryId, entryDate: paymentDate, lines: input.lines ?? [{ account_number: plan.paymentAccount }] },
+      { supplierInvoiceId: invoice.id },
+      log,
+    )
+  }
 
   return {
     ok: true,
