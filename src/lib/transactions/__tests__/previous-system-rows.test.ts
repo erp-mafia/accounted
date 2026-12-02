@@ -281,6 +281,16 @@ describe('while the bank sweep after an import has still to run', () => {
     await expect(findPreviousSystemRows(client, COMPANY)).resolves.toMatchObject({ ids: ['a1'] })
   })
 
+  it('fails when the imports cannot be read: the selection would be a guess', async () => {
+    const { client, setTable, tables } = seed({ rows: [tx('a1', '2026-05-04')], importRow: justImported(null) })
+    setTable('sie_imports', (chain) =>
+      chain.some((c) => c.method === 'gte') ? { data: null, error: { message: 'boom' } } : { data: [{ id: 'import-1' }], error: null },
+    )
+
+    await expect(findPreviousSystemRows(client, COMPANY)).rejects.toThrow(/sie_imports read failed/)
+    expect(tables()).not.toContain('open_bank_rows')
+  })
+
   it('refuses the mark and leaves every row open for the sweep to pair', async () => {
     const rows = [tx('a1', '2026-05-04'), tx('a2', CUTOFF)]
     const { client, findCalls } = seed({ rows, importRow: justImported({ state: 'running', attempt: 1 }) })

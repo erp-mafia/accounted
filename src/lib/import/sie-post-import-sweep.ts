@@ -6,7 +6,7 @@ import {
   toSweepSummary,
   type SieSweepSummary,
 } from '@/lib/reconciliation/unattended-sweep'
-import { PENDING_WINDOW_MS, isBankSweepPending } from './sie-bank-sweep-pending'
+import { PENDING_WINDOW_MS, isBankSweepPending } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 import type { SIEJob } from './sie-job-contract'
 import { runsSIEJobs } from './sie-jobs'
 

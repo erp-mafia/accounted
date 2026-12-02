@@ -2,8 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
  * When the bank sweep after a completed SIE import still has to run
- * (sie-post-import-sweep.ts): the rule the worker cron nominates by and the
- * one a reader waits on, in one place.
+ * (lib/import/sie-post-import-sweep.ts): the rule the worker cron nominates by
+ * and the one a reader waits on, in one place. Beside migration-coverage-end.ts
+ * in the ledger, so a block that asks (the previous-system rows) need not
+ * import the import block.
  */
 
 /** How far back a completed import with no finished receipt counts as pending. */

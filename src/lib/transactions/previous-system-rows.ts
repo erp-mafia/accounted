@@ -25,7 +25,7 @@
  * verifikat (linking it to the imported verifikat is the better answer, and
  * the review list holds those rows). A booked, linked or later row is never
  * touched. While a completed import's bank sweep has still to run
- * (lib/import/sie-bank-sweep-pending.ts), every row it is about to pair
+ * (lib/bookkeeping/sie-bank-sweep-pending.ts), every row it is about to pair
  * reads as open, so there are no rows to mark until it has run.
  *
  * Marking them is the ignore flag the one-row door sets
@@ -39,7 +39,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
-import { hasPendingSIEBankSweep } from '@/lib/import/sie-bank-sweep-pending'
+import { hasPendingSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 
 /** Ids per `.in()` filter: keeps the PostgREST URL short. */
 const ID_CHUNK = 100
