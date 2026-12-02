@@ -13067,6 +13067,7 @@
     "entity_mark_ekonomisk_forening": "Ek. för.",
     "entity_mark_bostadsrattsforening": "BRF",
     "name_ink2_declaration": "INK2",
+    "ink2_k10_link": "K10-underlag",
     "ink2_help_intro": "Inkomstdeklaration 2 (INK2) visar det bokföringsmässiga resultatet baserat på din bokföring.",
     "ink2_help_download": "Ladda ner SRU-filerna (en ZIP med INFO.SRU och BLANKETTER.SRU).",
     "ink2_help_upload": "Ladda upp båda filerna till <link>Skatteverkets filöverföringstjänst</link>.",
