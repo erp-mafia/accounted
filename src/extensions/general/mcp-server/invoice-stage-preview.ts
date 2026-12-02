@@ -28,12 +28,6 @@
  *     verifikationsserie the engine gives its source type
  *     (resolveDefaultSeriesForSource over the company's per-type setting),
  *     so the approver sees it before the verifikat is posted.
-
-/**
- *   - send by email, the customer's address: a domain DNS says takes no mail
- *     (lib/email/recipient-domain.ts) is staged with a note, never refused.
-
-/**
  *   - send by email, the addresses it goes to (the customer's, and the
  *     company's and the customer's fixed copies): a domain DNS says takes no
  *     mail (lib/email/recipient-domain.ts) is staged with a note, never
