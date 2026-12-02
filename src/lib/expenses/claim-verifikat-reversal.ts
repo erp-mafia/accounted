@@ -88,7 +88,8 @@ export async function assertExpenseClaimVerifikatReversible(
  *
  * Read by the rows and the pointer that name the verifikat, so it also finds
  * them on a correction, which they follow (correction-payment-relink.ts). A
- * verifikat no supplier invoice names changes nothing. Never throws: the
+ * verifikat no supplier invoice names changes nothing, and neither does one
+ * whose invoice is no longer paid: a credited invoice keeps its state. Never throws: the
  * storno stands either way, so a failure is logged instead.
  */
 export async function reopenSupplierInvoicesPaidByClaimVerifikat(
@@ -116,10 +117,28 @@ export async function reopenSupplierInvoicesPaidByClaimVerifikat(
     })
     return
   }
-  const invoiceIds = new Set([
+  const namedIds = new Set([
     ...((rows.data ?? []) as Array<{ supplier_invoice_id: string }>).map((row) => row.supplier_invoice_id),
     ...((pointers.data ?? []) as Array<{ id: string }>).map((invoice) => invoice.id),
   ])
+  if (namedIds.size === 0) return
+  // Only an invoice the verifikat left paid goes back to unpaid. A credited
+  // one stays as it is: its credit note stands, and reopened it would read as
+  // owed in full beside it, payable or creditable a second time.
+  const paid = await supabase
+    .from('supplier_invoices')
+    .select('id')
+    .eq('company_id', companyId)
+    .in('id', [...namedIds])
+    .in('status', ['paid', 'partially_paid'])
+  if (paid.error) {
+    log.error('supplier invoices paid by a reversed utlägg verifikat could not be read', paid.error as unknown as Error, {
+      companyId,
+      journalEntryId,
+    })
+    return
+  }
+  const invoiceIds = ((paid.data ?? []) as Array<{ id: string }>).map((invoice) => invoice.id)
   for (const invoiceId of invoiceIds) {
     // The verifikat is the invoice's payment verifikat, read as one.
     await syncInvoiceStatusFromPaymentEntry(supabase, companyId, {

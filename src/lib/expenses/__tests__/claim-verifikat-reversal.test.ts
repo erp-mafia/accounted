@@ -214,6 +214,23 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
     })
   })
 
+  it('leaves a credited invoice as it is: its credit note stands, so it never becomes payable again', async () => {
+    // Paid privately, then credited: the credit keeps paid_amount and sets
+    // 'credited' with nothing remaining. Reopened, it would read as owed in
+    // full beside a standing credit note, and could be paid or credited twice.
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase } = createRowsMockSupabase(
+      {
+        supplier_invoice_payments: [paymentRow],
+        supplier_invoices: [privatelyPaidInvoice({ status: 'credited', remaining_amount: 0 })],
+        transactions: [],
+      },
+      writes,
+    )
+    await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
+    expect(writes).toEqual([])
+  })
+
   it('changes nothing for an utlägg no supplier invoice was paid by', async () => {
     const writes: { table: string; method: string; row: unknown }[] = []
     const { supabase, tables } = createRowsMockSupabase(
