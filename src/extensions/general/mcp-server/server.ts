@@ -719,7 +719,7 @@ import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { generateSIEExport } from '@/lib/reports/sie-export'
 import { generateFullArchive, estimateArchiveSize } from '@/lib/reports/full-archive-export'
 import { ArchiveTooLargeError } from '@/lib/reports/archive-folder'
-import { CorrectionChainTooDeepError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
+import { CannotReverseStornoError, CorrectionChainTooDeepError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
 import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
@@ -28827,6 +28827,10 @@ export const tools: McpTool[] = [
       if (original.status !== 'posted') {
         throw new Error(`Only posted entries can be reversed. Current status: ${original.status}.`)
       }
+      // A storno is never reversed itself (reverseEntry refuses it at
+      // approval, every time): refused here with the engine's own error, whose
+      // text says to book the original again when a makulering was a mistake.
+      if (original.source_type === 'storno') throw new CannotReverseStornoError(original.source_type)
       // Where the storno lands: inside the original's fiscal year (it is
       // numbered and booked there), which must be open and after the company
       // lock date. The engine's own check, run before approval: an outside
