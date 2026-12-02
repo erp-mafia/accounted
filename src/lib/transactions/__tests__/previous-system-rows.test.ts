@@ -61,13 +61,15 @@ function writeTo(rows: Row[]): TableMockResolver {
 interface Seed {
   rows?: Row[]
   imported?: boolean
+  /** The import's own columns beside its id (job state, imported_at, the bank sweep receipt). */
+  importRow?: Row
   entries?: Row[]
   links?: Partial<Record<'transaction_voucher_links' | 'invoice_payments' | 'supplier_invoice_payments', Row[]>>
 }
 
-function seed({ rows = [], imported = true, entries, links = {} }: Seed) {
+function seed({ rows = [], imported = true, importRow = {}, entries, links = {} }: Seed) {
   const mock = createRowsMockSupabase({
-    sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed' }] : [],
+    sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
     journal_entries: entries ?? [
       { id: 'e-1', company_id: COMPANY, entry_date: '2026-05-01', status: 'posted', source_type: 'import', description: 'Hyra' },
       { id: 'e-2', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
@@ -228,5 +230,77 @@ describe('markPreviousSystemRows', () => {
     const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF)
     expect(outcome.ok && outcome.transaction_ids.length).toBe(205)
     expect(findCalls('transactions', 'in').map(([, ids]) => (ids as string[]).length)).toEqual([100, 100, 5])
+  })
+})
+
+describe('while the bank sweep after an import has still to run', () => {
+  /** An import that just completed, as sie_imports holds it, with the receipt its bank sweep has so far. */
+  function justImported(bankSweep: Row | null, importedAt = new Date().toISOString()): Row {
+    return { job_state: 'completed', job_kind: 'import', imported_at: importedAt, bank_sweep: bankSweep }
+  }
+
+  it('offers no rows while the sweep runs: every row it is about to pair still reads as open', async () => {
+    const { client, tables } = seed({
+      rows: [tx('a1', '2026-05-04'), tx('a2', CUTOFF)],
+      importRow: justImported({ state: 'running', attempt: 1 }),
+    })
+
+    await expect(findPreviousSystemRows(client, COMPANY)).resolves.toEqual({
+      cutoff: CUTOFF,
+      ids: [],
+      first_date: null,
+      last_date: null,
+      relink_pending: true,
+    })
+    expect(tables()).not.toContain('open_bank_rows')
+  })
+
+  it('offers no rows before the sweep has claimed the import', async () => {
+    const { client } = seed({ rows: [tx('a1', '2026-05-04')], importRow: justImported(null) })
+
+    const found = await findPreviousSystemRows(client, COMPANY)
+    expect(found.ids).toEqual([])
+    expect(found.relink_pending).toBe(true)
+  })
+
+  it('offers the rows the sweep left once its receipt is done', async () => {
+    const { client } = seed({
+      rows: [tx('a1', '2026-05-04'), tx('a2', CUTOFF)],
+      importRow: justImported({ state: 'done', auto_linked: 3, errors: 0, unmatched: 2 }),
+    })
+
+    const found = await findPreviousSystemRows(client, COMPANY)
+    expect(found.ids).toEqual(['a1', 'a2'])
+    expect(found.relink_pending).toBeUndefined()
+  })
+
+  it('stops waiting on an import older than the cron looks back, receipt or not', async () => {
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
+    const { client } = seed({ rows: [tx('a1', '2026-05-04')], importRow: justImported(null, twoDaysAgo) })
+
+    await expect(findPreviousSystemRows(client, COMPANY)).resolves.toMatchObject({ ids: ['a1'] })
+  })
+
+  it('fails when the imports cannot be read: the selection would be a guess', async () => {
+    const { client, setTable, tables } = seed({ rows: [tx('a1', '2026-05-04')], importRow: justImported(null) })
+    setTable('sie_imports', (chain) =>
+      chain.some((c) => c.method === 'gte') ? { data: null, error: { message: 'boom' } } : { data: [{ id: 'import-1' }], error: null },
+    )
+
+    await expect(findPreviousSystemRows(client, COMPANY)).rejects.toThrow(/sie_imports read failed/)
+    expect(tables()).not.toContain('open_bank_rows')
+  })
+
+  it('refuses the mark and leaves every row open for the sweep to pair', async () => {
+    const rows = [tx('a1', '2026-05-04'), tx('a2', CUTOFF)]
+    const { client, findCalls } = seed({ rows, importRow: justImported({ state: 'running', attempt: 1 }) })
+
+    await expect(markPreviousSystemRows(client, COMPANY, CUTOFF)).resolves.toEqual({
+      ok: false,
+      reason: 'relink_pending',
+      cutoff: CUTOFF,
+    })
+    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(rows.map((r) => r.is_ignored)).toEqual([false, false])
   })
 })

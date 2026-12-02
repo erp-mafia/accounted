@@ -11,7 +11,8 @@
  * GET answers how many there are, for the attention line on Transaktioner.
  * POST marks them with the ignore flag, given the cut-off the person saw: a
  * cut-off that has moved since (an import undone or replaced) writes nothing
- * and answers 409.
+ * and answers 409, as does a mark while the bank sweep after an import is
+ * still pairing rows with the imported verifikat.
  */
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -53,6 +54,11 @@ export const POST = withRouteContext(
           ? {
               messageSv: 'Det finns ingen slutförd SIE-import längre. Ladda om sidan.',
               messageEn: 'There is no completed SIE import any more. Reload the page.',
+            }
+          : outcome.reason === 'relink_pending'
+          ? {
+              messageSv: 'Bankraderna kopplas just nu till verifikaten från importen. Vänta en minut och ladda om sidan.',
+              messageEn: 'The bank rows are being paired with the imported verifikat right now. Wait a minute and reload the page.',
             }
           : {
               messageSv: 'Importen har ändrats sedan sidan laddades. Ladda om sidan och försök igen.',
