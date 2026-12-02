@@ -328,7 +328,7 @@ export const POST = withRouteContext(
     const results: BulkBookOrderResult[] = []
     // The session's own client writes the verifikat, so its active company
     // decides where it may write, and a switch in another tab moves it
-    // mid-batch. An order whose booking failed because the session no longer
+    // mid-batch. An order whose draft failed because the session no longer
     // writes in this company (failedForCompanyContext) stops the batch: every
     // order left would fail the same way. That order and the ones after it are
     // answered ACTIVE_COMPANY_CHANGED, none of them booked, and the answer
@@ -404,9 +404,13 @@ export const POST = withRouteContext(
         log,
       )
 
+      // Only the draft can be refused by a switch: the claim on webshop_orders
+      // and the commit ask for membership, not the active company, so a
+      // failure there keeps its own reason.
       if (
         !outcome.ok &&
-        (outcome.kind === 'engine_error' || outcome.kind === 'claim_error') &&
+        outcome.kind === 'engine_error' &&
+        outcome.stage === 'draft' &&
         (await failedForCompanyContext(supabase, user.id, companyId, outcome.error))
       ) {
         stopped = ACTIVE_COMPANY_CHANGED
