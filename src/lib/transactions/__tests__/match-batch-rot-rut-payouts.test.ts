@@ -53,6 +53,7 @@ vi.mock('@/lib/transactions/inbox-underlag', () => ({ propagateUnderlagForBooked
 vi.mock('@/lib/collections/forward-hook', () => ({ scheduleCollectionForwardDrain: vi.fn() }))
 vi.mock('@/lib/bookkeeping/settlement-account', () => ({ resolveSettlementAccount: vi.fn(async () => '1930') }))
 
+import { transactionsMatchBatch } from '@/lib/operations/transactions'
 import { matchTransactionBatch, type BatchRotRutPayoutDoor, type MatchBatchInput } from '../match-batch'
 
 // The invoicing block's planner and settled tail, as the doors hand them in.
@@ -114,7 +115,7 @@ describe('matchTransactionBatch: a ROT/RUT payout in the deposit', () => {
       payouts: INPUT.rot_rut_payouts,
       paymentDate: '2026-11-24',
       invoiceIds: [INV_A],
-      cashInvoiceIds: [],
+      cashLines: {},
     })
     expect(mockUnresolvable).toHaveBeenCalledWith(ctx.supabase, 'company-1', ['1513'])
     expect(mockBackfill).toHaveBeenCalledWith(ctx.supabase, 'company-1', 'user-1', ['1513'])
@@ -248,4 +249,22 @@ describe('matchTransactionBatch: a ROT/RUT payout in the deposit', () => {
       })
     })
   })
+})
+
+describe('the agent refused a payout beside a deduction sale', () => {
+  it.each(['BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE', 'BATCH_ROT_RUT_TOO_MANY_LINES'])(
+    '%s names the three steps that book the row today, by tool',
+    (code) => {
+      const refusal = transactionsMatchBatch.mcp?.stage?.refusal?.({ code }, {} as never, [])
+      expect(refusal?.message).toContain('Koppla befintligt verifikat')
+      for (const tool of [
+        'gnubok_create_voucher',
+        'gnubok_link_rot_rut_payout_voucher',
+        'gnubok_mark_invoice_as_paid',
+        'gnubok_reconcile_match',
+      ]) {
+        expect(refusal?.message).toContain(tool)
+      }
+    },
+  )
 })

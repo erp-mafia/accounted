@@ -10589,9 +10589,16 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
   BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE: {
     httpStatus: 400,
     message_sv:
-      'Utbetalningen bokförs mot 1513 och kan inte ligga i samma verifikat som kontantbetalningen av en faktura med rot- eller rutavdrag: den fakturans andel skulle då läsas som bokförd på 1513. Matcha utbetalningen för sig och fakturorna för sig.',
+      'Utbetalningen bokförs mot 1513 och kan inte ligga i samma verifikat som kontantbetalningen av en faktura med rot- eller rutavdrag: den fakturans andel skulle då läsas som bokförd på 1513. Bokför bankraden i tre steg i stället: bokför utbetalningen som ett eget verifikat (bankkontot mot 1513) och koppla det till begäran med Koppla befintligt verifikat på sidan Skattereduktion hos Skatteverket, markera fakturorna som betalda och koppla sedan bankraden till de verifikaten.',
     message_en:
-      'The payout is booked against 1513 and cannot share a voucher with the cash payment of an invoice with a ROT or RUT deduction: that invoice\'s share would then read as booked on 1513. Match the payout on its own and the invoices on their own.',
+      'The payout is booked against 1513 and cannot share a voucher with the cash payment of an invoice with a ROT or RUT deduction: that invoice\'s share would then read as booked on 1513. Book the bank row in three steps instead: book the payout as a voucher of its own (the bank account against 1513) and link it to the request with Link existing voucher on the Tax reductions at Skatteverket page, mark the invoices as paid, then link the bank row to those vouchers.',
+  },
+  BATCH_ROT_RUT_TOO_MANY_LINES: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen för en begäran blir fler än 200 rader i verifikatet och ryms inte i samlingsmatchningen. Bokför utbetalningen som ett eget verifikat och koppla det till begäran med Koppla befintligt verifikat på sidan Skattereduktion hos Skatteverket, markera fakturorna som betalda och koppla sedan bankraden till de verifikaten.',
+    message_en:
+      'The payout for one request takes more than 200 lines on the voucher and does not fit the batch match. Book the payout as a voucher of its own and link it to the request with Link existing voucher on the Tax reductions at Skatteverket page, mark the invoices as paid, then link the bank row to those vouchers.',
   },
   BATCH_MIXED_KINDS_UNSUPPORTED: {
     httpStatus: 400,

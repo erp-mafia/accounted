@@ -239,6 +239,8 @@ describe('match_batch_allocate p_payout_lines: Skatteverket’s payout in the sa
     expect(previewShape(preview.lines)).toEqual(shape(lines))
     expect(preview.description).toBe('Samlingsinbetalning 2026-11-24')
     expect(lines[1]).toMatchObject({ line_description: 'Utbetalning RUT-avdrag', dimensions: {} })
+    // The preview shows the payout line's text as the RPC posts it.
+    expect(preview.lines[1]!.description).toBe(lines[1]!.line_description)
 
     const entry = (
       await client.query('SELECT status, description, source_type FROM journal_entries WHERE id = $1', [result.journal_entry_id])
@@ -338,6 +340,36 @@ describe('match_batch_allocate p_payout_lines: Skatteverket’s payout in the sa
     const entry = (await client.query('SELECT source_type FROM journal_entries WHERE id = $1', [result.journal_entry_id])).rows[0]
     expect(entry.source_type).toBe('invoice_cash_payment')
     expect((await requestRow(requestId)).status).toBe('paid')
+  })
+
+  it('kontantmetoden: a sale whose own lines already debit 1513 beside a payout on 1513 is booked', async () => {
+    await accountingMethod('cash')
+    // A RUT invoice whose sale books the deduction on 1513 itself (no two-step split).
+    const invoice = await customerInvoice({ subtotal: 1600, vat: 400, deduction: 1000 })
+    const { requestId } = await payoutRequest({ requested: 500 })
+    const txId = await bankRow(1500)
+    const cashLines = {
+      [invoice]: [
+        { account_number: '1513', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '3001', debit_amount: 0, credit_amount: 1600 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 400 },
+      ],
+    }
+    await asServiceRole()
+    const result = await allocate(
+      txId,
+      [{ kind: 'customer_invoice', invoice_id: invoice, amount: 1000 }],
+      [{ request_id: requestId, amount: 500, lines: [{ account_number: '1513', debit_amount: 0, credit_amount: 500 }] }],
+      cashLines,
+    )
+    expect(result).toMatchObject({ ok: true, cash_method: true, total_rot_rut_payouts: 500 })
+    expect(shape(await postedLines(result.journal_entry_id!))).toEqual([
+      '1513 D1000 K0',
+      '3001 D0 K1600',
+      '2611 D0 K400',
+      '1513 D0 K500',
+      '1930 D1500 K0',
+    ])
   })
 
   it('a reversal of the verifikat hands the begäran back', async () => {
@@ -465,6 +497,18 @@ describe('match_batch_allocate p_payout_lines: Skatteverket’s payout in the sa
       const result = await refused(txId, [{ kind: 'customer_invoice', invoice_id: invoice, amount: 1000 }], oneLine(requestId, 500), cashLines)
       expect(result.code).toBe('BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE')
       expect((await requestRow(requestId)).settlement_journal_entry_id).toBeNull()
+    })
+
+    it('more than 200 lines for one begäran: BATCH_ROT_RUT_TOO_MANY_LINES', async () => {
+      const invoice = await customerInvoice({ subtotal: 800, vat: 200 })
+      const { requestId } = await payoutRequest({ requested: 201 })
+      const txId = await bankRow(1201)
+      await asServiceRole()
+      const lines = Array.from({ length: 201 }, () => ({ account_number: '3001', debit_amount: 0, credit_amount: 1 }))
+      const result = await refused(txId, [{ kind: 'customer_invoice', invoice_id: invoice, amount: 1000 }], [
+        { request_id: requestId, amount: 201, lines },
+      ])
+      expect(result).toMatchObject({ code: 'BATCH_ROT_RUT_TOO_MANY_LINES', details: { lines: 201, max: 200 } })
     })
 
     it('the invoices and the payouts short of the row: BATCH_AMOUNT_BELOW_TX names the payouts', async () => {

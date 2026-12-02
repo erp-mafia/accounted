@@ -1305,7 +1305,7 @@ describe('POST /api/transactions/[id]/match-batch with a ROT/RUT payout row', ()
       payouts: rot_rut_payouts,
       paymentDate: '2026-11-24',
       invoiceIds: [INV_UUID],
-      cashInvoiceIds: [],
+      cashLines: {},
     })
     expect(mockSupabase.rpc).toHaveBeenCalledWith(
       'match_batch_allocate',

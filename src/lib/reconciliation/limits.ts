@@ -45,6 +45,14 @@ export const MAX_CONFIRM_SUGGESTION_IDS = 500
 export const MAX_BATCH_ROT_RUT_PAYOUTS = 10
 
 /**
+ * Most lines one begäran's payout books in a batch match's samlingsverifikat
+ * (its 1513, öre and, under kontantmetoden, one försäljning and moms line per
+ * invoice and rate): match_batch_allocate refuses more per begäran
+ * (BATCH_ROT_RUT_TOO_MANY_LINES), and the planner refuses it on the dry run.
+ */
+export const MAX_BATCH_ROT_RUT_PAYOUT_LINES = 200
+
+/**
  * Most verifikat ids one links request may name across all its pairs: the
  * bound that 200 pairs of at most 50 verifikat gave before the split cap
  * rose, kept so a larger split does not make the whole request, and the

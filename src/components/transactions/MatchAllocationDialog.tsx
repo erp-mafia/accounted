@@ -644,7 +644,9 @@ export default function MatchAllocationDialog({
     return openPayoutRequests
       .filter((request) => !picked.has(request.id))
       .map((request) => ({ request, amount: expectedRotRutPayoutAmount(request) }))
-      .filter((offer) => offer.amount > 0 && offer.amount <= debtGap + ORE_ROUNDING_SETTLEMENT_MAX)
+      // Never more than the rest: Skatteverket's sum is exact, so a begäran
+      // that does not fit would leave the split over the row.
+      .filter((offer) => offer.amount > 0 && roundOre(offer.amount - debtGap) <= 0)
       .slice(0, PAYOUT_OFFERS_MAX)
   }, [incoming, drafts, payouts, openPayoutRequests, debtGap])
   const offerPayout = payoutOffers.length > 0

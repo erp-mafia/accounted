@@ -23,13 +23,16 @@
 -- settlement verifikat, not cancelled or rejected), locked FOR UPDATE in id
 -- order, the amount exactly what Skatteverket decided (decided_total, else
 -- requested_total, as the set path books a bundle), none of its invoices
--- allocated in the same batch, its lines at most 50, each on 1513, a revenue
--- account (3xxx, 3740 among them) or an output VAT account (26xx), active,
--- one side, whole öre, crediting net exactly the amount. A 1513 line is
--- refused in a kontantmetoden verifikat that books the sale of an invoice with
--- a deduction: the two steps read a 1513 line on an invoice's payment
--- verifikat as its share booked on 1513 (rot-rut-payout-recognition.ts,
--- kontantmetod-cutoff.ts).
+-- allocated in the same batch, its lines at most 200
+-- (MAX_BATCH_ROT_RUT_PAYOUT_LINES), each on 1513, a revenue account (3xxx,
+-- 3740 among them) or an output VAT account (26xx), active, one side, whole
+-- öre, crediting net exactly the amount. A 1513 line is refused in a
+-- kontantmetoden verifikat that books the sale of an invoice with a
+-- deduction whose own lines leave the share unbooked (no 1513 line of its
+-- own): the two steps read a 1513 line on an invoice's payment verifikat as
+-- its share booked on 1513 (rot-rut-payout-recognition.ts,
+-- kontantmetod-cutoff.ts). A sale whose own lines already debit 1513 reads
+-- so anyway, and the payout's line changes nothing for it.
 --
 -- The invoices less the fees plus the rows from before plus the payouts equal
 -- the bank row. The payout lines follow the rows from before, before the bank
@@ -46,14 +49,16 @@
 -- New refusals: BATCH_ROT_RUT_CUSTOMER_ONLY, BATCH_ROT_RUT_INVALID,
 -- BATCH_ROT_RUT_REQUEST_NOT_FOUND, BATCH_ROT_RUT_REQUEST_NOT_OPEN,
 -- BATCH_ROT_RUT_AMOUNT, BATCH_ROT_RUT_INVOICE_IN_BATCH,
--- BATCH_ROT_RUT_ACCOUNT_INVALID, BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE. The
+-- BATCH_ROT_RUT_ACCOUNT_INVALID, BATCH_ROT_RUT_TOO_MANY_LINES,
+-- BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE. The
 -- sum refusals name the payouts. The answer gains total_rot_rut_payouts (0
 -- without payout rows) and rot_rut_payouts (request_id, status, amount).
 --
 -- What does not change: every other check, refusal, line, voucher number
 -- (commit_journal_entry), attribution, link basis, fee row, row from before,
--- kontantmetoden line and event link; SECURITY DEFINER, search_path, owner
--- and grants are restated, the comment gains p_payout_lines. The body is
+-- kontantmetoden line and event link; SECURITY DEFINER, search_path and
+-- grants are restated (the owner is the migration role's, as for every
+-- earlier definition), the comment gains p_payout_lines. The body is
 -- copied from 20261127121500_whole_krona_remainder_reads_booked_ore, the
 -- newest definition.
 --
@@ -536,10 +541,10 @@ BEGIN
   -- on a customer batch; at most ten begäran, each once, open (no settlement
   -- verifikat, not cancelled or rejected), locked in id order, paid exactly
   -- what Skatteverket decided (decided_total, else requested_total), none of
-  -- its invoices allocated in the same batch, at most 50 lines on 1513, a
-  -- revenue account (3xxx) or an output VAT account (26xx), each active, one
-  -- side, whole öre, crediting net exactly the amount. SQL NULL or JSON
-  -- null: no payout rows.
+  -- its invoices allocated in the same batch, at most 200 lines
+  -- (MAX_BATCH_ROT_RUT_PAYOUT_LINES) on 1513, a revenue account (3xxx) or an
+  -- output VAT account (26xx), each active, one side, whole öre, crediting
+  -- net exactly the amount. SQL NULL or JSON null: no payout rows.
   IF p_payout_lines IS NOT NULL AND jsonb_typeof(p_payout_lines) <> 'null' THEN
     IF NOT v_has_customer THEN
       RETURN jsonb_build_object('ok', false, 'code', 'BATCH_ROT_RUT_CUSTOMER_ONLY');
@@ -557,10 +562,14 @@ BEGIN
          OR v_payout_id_text !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
          OR jsonb_typeof(v_payout->'amount') IS DISTINCT FROM 'number'
          OR jsonb_typeof(v_payout->'lines') IS DISTINCT FROM 'array'
-         OR jsonb_array_length(v_payout->'lines') = 0
-         OR jsonb_array_length(v_payout->'lines') > 50 THEN
+         OR jsonb_array_length(v_payout->'lines') = 0 THEN
         RETURN jsonb_build_object('ok', false, 'code', 'BATCH_ROT_RUT_INVALID',
           'details', jsonb_build_object('index', v_payout_index, 'reason', 'row'));
+      END IF;
+      IF jsonb_array_length(v_payout->'lines') > 200 THEN
+        RETURN jsonb_build_object('ok', false, 'code', 'BATCH_ROT_RUT_TOO_MANY_LINES',
+          'details', jsonb_build_object('request_id', v_payout_id_text,
+            'lines', jsonb_array_length(v_payout->'lines'), 'max', 200));
       END IF;
       IF lower(v_payout_id_text) = ANY(v_payout_seen) THEN
         RETURN jsonb_build_object('ok', false, 'code', 'BATCH_ROT_RUT_INVALID',
@@ -651,12 +660,18 @@ BEGIN
     -- kontantmetod-cutoff.ts). A payout's 1513 line in the verifikat that
     -- books the sale of an invoice with a deduction would make that invoice
     -- read so, and its own payout would later credit 1513 instead of booking
-    -- the share's försäljning and moms. Refused: match the payout alone.
+    -- the share's försäljning and moms. A sale whose own lines already debit
+    -- 1513 (no two-step split for its rows) reads so anyway: only a sale
+    -- without a 1513 line of its own is in the way.
     IF v_payout_has_1513 AND v_cash_count > 0 AND EXISTS (
       SELECT 1 FROM public.invoices i
       WHERE i.company_id = p_company_id AND i.id IN (SELECT seen::uuid FROM unnest(v_seen_ids) AS seen)
         AND (ROUND(COALESCE(i.deduction_total, 0) * 100) <> 0
              OR EXISTS (SELECT 1 FROM public.invoice_items ii WHERE ii.invoice_id = i.id AND ii.deduction_type IS NOT NULL))
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(COALESCE(p_cash_lines -> i.id::text, '[]'::jsonb)) AS own(line)
+          WHERE own.line ->> 'account_number' = '1513'
+        )
     ) THEN
       RETURN jsonb_build_object('ok', false, 'code', 'BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE');
     END IF;
@@ -1265,6 +1280,6 @@ REVOKE ALL ON FUNCTION public.match_batch_allocate(uuid, jsonb, uuid, uuid, text
 GRANT EXECUTE ON FUNCTION public.match_batch_allocate(uuid, jsonb, uuid, uuid, text, text, jsonb, jsonb, jsonb, jsonb, uuid[], text) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.match_batch_allocate(uuid, jsonb, uuid, uuid, text, text, jsonb, jsonb, jsonb, jsonb, uuid[], text) IS
-  'Books one bank transaction against N invoices/supplier invoices in a single samlingsverifikat. Sub-krona differences between an allocation and the invoice remaining are absorbed to 3740 (öresavrundning) so the invoice settles fully. p_fee_lines (20261028231700): at most five exempt payment-service fees, each a debit on an active class 6 account with no VAT; the invoices less the fees (customer) or plus the fees (supplier) equal the bank row, and the fees are smaller than the invoices. Every line belonging to one allocation (1510/2440, 3740, 3960/7960) carries that document''s default_dimensions (coerce_dimensions_bag); the bank line and the fee lines carry the bag only when every settled document shares it. p_user_id is honored only for service_role callers (the pending-operations commit path); every other caller resolves from its own auth.uid(). Not callable by anon. p_event_ids (the posting port''s sale.payment_received or purchase.paid events, one per allocation) are linked to the samlingsverifikat before its number is drawn; p_event_mode strict makes a refused link fail the booking, anything else logs it (20261018210200). p_cash_lines (20261031100700): kontantmetoden, an object keyed by customer invoice id with the revenue, moms and öresavrundning lines of an unbooked SEK invoice paid in full (the single cash match''s entry without its bank leg); every allocation or none, the lines crediting net exactly the allocation; the verifikat then takes source_type invoice_cash_payment. Without lines an unbooked invoice of a kontantmetoden company is refused (BATCH_CASH_METHOD_UNBOOKED_INVOICE). A row a posted verifikat books (the pointer or a bank_line link) answers BATCH_TX_ALREADY_BOOKED and an ignored row BANK_ROW_IGNORED, as decideBankRowRebooking reads them (20261101023500). A foreign row answers BATCH_FOREIGN_CURRENCY, as bulk_book_transactions and create_expense_payout_batch; a foreign invoice is cleared at what the ledger carries (document_clearing_sek), öresavrundning is ore_settlement_residual and the limit on a kursdifferens fx_deviation_too_large (20261101120200). A SEK customer invoice whose issue verifikat booked the öresavrundning clears what 1510 carries on a settlement in full, and 3740 takes only the rest of the öre, as bookedOreRounding (20261119090000). p_debt_lines (20261120150000, 20261124100000): the rows from before, at most five (and five extra rows with the fee rows), each with no VAT, for an invoice the row also pays that was registered or issued before the company kept its books here: on a supplier batch a debit on an active 244x account (the invoices plus the fees plus the rows equal the bank row; refusals BATCH_DEBT_*), on a customer batch a credit on an active 151x account (the invoices less the fees plus the rows equal the bank row; refusals BATCH_RECEIVABLE_*); not a fee, so a row may be larger than the invoices; such a verifikat keeps the samlings header and does not link the row to its one invoice. p_payout_lines (20261201233000): on a customer batch only, at most ten ROT/RUT begäran Skatteverket paid in the same deposit, each open, paid exactly its decided_total (else requested_total), none of its invoices allocated in the batch, with the settle flow''s lines without the bank leg (at most 50, on 1513, 3xxx or 26xx, active, crediting net the amount); a 1513 line is refused beside the sale of an invoice with a deduction under kontantmetoden (BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE); the invoices less the fees plus the rows from before plus the payouts equal the bank row; each begäran is pointed at the verifikat (paid or partially_paid, its beslut recorded, a fully paid one mirrored onto its items); such a verifikat keeps the samlings header and does not link the row to its one invoice.';
+  'Books one bank transaction against N invoices/supplier invoices in a single samlingsverifikat. Sub-krona differences between an allocation and the invoice remaining are absorbed to 3740 (öresavrundning) so the invoice settles fully. p_fee_lines (20261028231700): at most five exempt payment-service fees, each a debit on an active class 6 account with no VAT; the invoices less the fees (customer) or plus the fees (supplier) equal the bank row, and the fees are smaller than the invoices. Every line belonging to one allocation (1510/2440, 3740, 3960/7960) carries that document''s default_dimensions (coerce_dimensions_bag); the bank line and the fee lines carry the bag only when every settled document shares it. p_user_id is honored only for service_role callers (the pending-operations commit path); every other caller resolves from its own auth.uid(). Not callable by anon. p_event_ids (the posting port''s sale.payment_received or purchase.paid events, one per allocation) are linked to the samlingsverifikat before its number is drawn; p_event_mode strict makes a refused link fail the booking, anything else logs it (20261018210200). p_cash_lines (20261031100700): kontantmetoden, an object keyed by customer invoice id with the revenue, moms and öresavrundning lines of an unbooked SEK invoice paid in full (the single cash match''s entry without its bank leg); every allocation or none, the lines crediting net exactly the allocation; the verifikat then takes source_type invoice_cash_payment. Without lines an unbooked invoice of a kontantmetoden company is refused (BATCH_CASH_METHOD_UNBOOKED_INVOICE). A row a posted verifikat books (the pointer or a bank_line link) answers BATCH_TX_ALREADY_BOOKED and an ignored row BANK_ROW_IGNORED, as decideBankRowRebooking reads them (20261101023500). A foreign row answers BATCH_FOREIGN_CURRENCY, as bulk_book_transactions and create_expense_payout_batch; a foreign invoice is cleared at what the ledger carries (document_clearing_sek), öresavrundning is ore_settlement_residual and the limit on a kursdifferens fx_deviation_too_large (20261101120200). A SEK customer invoice whose issue verifikat booked the öresavrundning clears what 1510 carries on a settlement in full, and 3740 takes only the rest of the öre, as bookedOreRounding (20261119090000). p_debt_lines (20261120150000, 20261124100000): the rows from before, at most five (and five extra rows with the fee rows), each with no VAT, for an invoice the row also pays that was registered or issued before the company kept its books here: on a supplier batch a debit on an active 244x account (the invoices plus the fees plus the rows equal the bank row; refusals BATCH_DEBT_*), on a customer batch a credit on an active 151x account (the invoices less the fees plus the rows equal the bank row; refusals BATCH_RECEIVABLE_*); not a fee, so a row may be larger than the invoices; such a verifikat keeps the samlings header and does not link the row to its one invoice. p_payout_lines (20261201233000): on a customer batch only, at most ten ROT/RUT begäran Skatteverket paid in the same deposit, each open, paid exactly its decided_total (else requested_total), none of its invoices allocated in the batch, with the settle flow''s lines without the bank leg (at most 200, on 1513, 3xxx or 26xx, active, crediting net the amount; more refuse BATCH_ROT_RUT_TOO_MANY_LINES); a 1513 line is refused beside the kontantmetoden sale of an invoice with a deduction whose own lines carry no 1513 line (BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE); the invoices less the fees plus the rows from before plus the payouts equal the bank row; each begäran is pointed at the verifikat (paid or partially_paid, its beslut recorded, a fully paid one mirrored onto its items); such a verifikat keeps the samlings header and does not link the row to its one invoice.';
 
 NOTIFY pgrst, 'reload schema';

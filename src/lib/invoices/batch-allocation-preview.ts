@@ -122,6 +122,9 @@ export interface BatchAllocationPreview {
   fx: 'none' | 'included' | 'computed_at_commit'
 }
 
+/** A payout line's text when it has none of its own, as match_batch_allocate writes it. */
+const ROT_RUT_PAYOUT_LINE_DESCRIPTION = 'Utbetalning skattereduktion från Skatteverket'
+
 const AR_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'accounts_receivable')
 const AP_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'accounts_payable')
 const ORE_ROUNDING_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'rounding')
@@ -299,12 +302,13 @@ export function buildBatchAllocationPreview(input: {
   }
 
   // The ROT/RUT payout rows, after the rows from before: each begäran's
-  // payout lines (1513, 3740, the second step's försäljning and moms).
+  // payout lines (1513, 3740, the second step's försäljning and moms), with
+  // the text the RPC posts: the line's own, else the payout's.
   for (const payout of payouts) {
     for (const line of payout.lines) {
       lines.push({
         account_number: line.account_number,
-        description: 'Utbetalning från Skatteverket',
+        description: (line.line_description?.trim() || ROT_RUT_PAYOUT_LINE_DESCRIPTION).slice(0, 200),
         debit: line.debit_amount,
         credit: line.credit_amount,
       })

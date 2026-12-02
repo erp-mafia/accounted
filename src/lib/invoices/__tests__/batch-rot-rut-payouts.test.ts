@@ -28,6 +28,8 @@ const REQ_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const REQ_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const INV_PAID = '11111111-1111-4111-8111-111111111111'
 const INV_IN_BATCH = '22222222-2222-4222-8222-222222222222'
+/** A kontantmetoden sale in the batch that leaves its deduction share unbooked (two steps). */
+const DEFERRED_SALE = { [INV_IN_BATCH]: [{ account_number: '3001' }, { account_number: '2611' }] }
 
 function request(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -56,7 +58,7 @@ function plan(
     payouts: [{ request_id: REQ_A, amount: 1250 }],
     paymentDate: '2026-11-24',
     invoiceIds: [INV_IN_BATCH],
-    cashInvoiceIds: [],
+    cashLines: {},
     ...params,
   })
   return { outcome, calls }
@@ -221,7 +223,7 @@ describe('planBatchRotRutPayouts: refusals before anything is written', () => {
   it('a 1513 line beside the kontantmetoden sale of an invoice with a deduction', async () => {
     const result = await plan(
       { invoices: [{ id: INV_IN_BATCH, deduction_total: '500.00', items: [] }] },
-      { cashInvoiceIds: [INV_IN_BATCH] },
+      { cashLines: DEFERRED_SALE },
     ).outcome
     expect(result).toEqual({
       ok: false,
@@ -230,16 +232,29 @@ describe('planBatchRotRutPayouts: refusals before anything is written', () => {
     })
   })
 
+  it('a sale whose own lines already debit 1513 reads as the 1513 path anyway: the payout passes, nothing read', async () => {
+    const { outcome, calls } = plan(
+      { invoices: [{ id: INV_IN_BATCH, deduction_total: 500, items: [] }] },
+      {
+        cashLines: {
+          [INV_IN_BATCH]: [{ account_number: '1513' }, { account_number: '3001' }, { account_number: '2611' }],
+        },
+      },
+    )
+    expect((await outcome).ok).toBe(true)
+    expect(calls.some((call) => call.table === 'invoices')).toBe(false)
+  })
+
   it('a row marked with a deduction counts, an ordinary sale does not', async () => {
     const marked = await plan(
       { invoices: [{ id: INV_IN_BATCH, deduction_total: 0, items: [{ deduction_type: 'rut' }] }] },
-      { cashInvoiceIds: [INV_IN_BATCH] },
+      { cashLines: DEFERRED_SALE },
     ).outcome
     expect(marked).toMatchObject({ ok: false, code: 'BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE' })
 
     const ordinary = await plan(
       { invoices: [{ id: INV_IN_BATCH, deduction_total: 0, items: [{ deduction_type: null }] }] },
-      { cashInvoiceIds: [INV_IN_BATCH] },
+      { cashLines: DEFERRED_SALE },
     ).outcome
     expect(ordinary.ok).toBe(true)
   })
@@ -258,7 +273,7 @@ describe('planBatchRotRutPayouts: refusals before anything is written', () => {
     })
     const { outcome, calls } = plan(
       { invoices: [{ id: INV_IN_BATCH, deduction_total: 500, items: [] }] },
-      { cashInvoiceIds: [INV_IN_BATCH] },
+      { cashLines: DEFERRED_SALE },
     )
     expect((await outcome).ok).toBe(true)
     // No 1513 line: the invoices are not read at all.
@@ -272,6 +287,31 @@ describe('planBatchRotRutPayouts: refusals before anything is written', () => {
       code: 'ROT_RUT_SETTLE_DEDUCTION_SPLIT_UNKNOWN',
       details: { request_id: REQ_A },
     })
+  })
+
+  it('more lines for one begäran than a samlingsverifikat takes: BATCH_ROT_RUT_TOO_MANY_LINES on the dry run too', async () => {
+    mockRecognition.mockResolvedValue({
+      ok: true,
+      recognition: {
+        amount: 201,
+        lines: Array.from({ length: 201 }, () => ({ account_number: '3001', debit_amount: 0, credit_amount: 1 })),
+        invoices: [{ invoiceId: INV_PAID, paid: 201 }],
+      },
+    })
+    const result = await plan(
+      { requests: [request(REQ_A, { requested_total: 201 })] },
+      { payouts: [{ request_id: REQ_A, amount: 201 }] },
+    ).outcome
+    expect(result).toEqual({
+      ok: false,
+      code: 'BATCH_ROT_RUT_TOO_MANY_LINES',
+      details: { request_id: REQ_A, lines: 201, max: 200 },
+    })
+  })
+
+  it('a request id in upper case finds its begäran, as the RPC compares ids', async () => {
+    const result = await plan({}, { payouts: [{ request_id: REQ_A.toUpperCase(), amount: 1250 }] }).outcome
+    expect(result).toMatchObject({ ok: true, payouts: [{ request_id: REQ_A }] })
   })
 
   it('a failed read is an error, never a refusal', async () => {

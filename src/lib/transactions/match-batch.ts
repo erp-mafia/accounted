@@ -218,7 +218,7 @@ export interface BatchRotRutPayoutDoor {
       payouts: readonly BatchRotRutPayoutInput[]
       paymentDate: string
       invoiceIds: readonly string[]
-      cashInvoiceIds: readonly string[]
+      cashLines: Readonly<Record<string, readonly { account_number: string }[]>>
     },
   ) => Promise<BatchRotRutPayoutPlan>
   settled: (
@@ -448,7 +448,7 @@ export async function matchTransactionBatch(
       payouts: input.rot_rut_payouts ?? [],
       paymentDate,
       invoiceIds: customerInvoiceIds,
-      cashInvoiceIds: cashLines ? Object.keys(cashLines) : [],
+      cashLines: cashLines ?? {},
     })
     if (!plan.ok && 'error' in plan) {
       txLog.error('match-batch: rot/rut payout plan failed', plan.error as Error)

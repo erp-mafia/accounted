@@ -23,10 +23,14 @@
  *     payment and Skatteverket's payout of one invoice are two events, and
  *     the payout's second step reads the payment's verifikat;
  *   - a 1513 line beside the sale of an invoice with a deduction under
- *     kontantmetoden: the two steps read a 1513 line on an invoice's payment
- *     verifikat as its share booked on 1513 (rot-rut-payout-recognition.ts),
- *     so that invoice's own payout would later credit 1513 instead of booking
- *     its försäljning and moms;
+ *     kontantmetoden whose share the sale leaves unbooked: the two steps
+ *     read a 1513 line on an invoice's payment verifikat as its share booked
+ *     on 1513 (rot-rut-payout-recognition.ts), so that invoice's own payout
+ *     would later credit 1513 instead of booking its försäljning and moms. A
+ *     sale whose own lines already debit 1513 (no two-step split for its
+ *     rows) reads so anyway, and the payout's line changes nothing for it;
+ *   - more lines for one begäran than one samlingsverifikat takes
+ *     (MAX_BATCH_ROT_RUT_PAYOUT_LINES, as the RPC refuses it);
  *   - a beslut over several invoices recorded as one total under
  *     kontantmetoden (ROT_RUT_SETTLE_DEDUCTION_SPLIT_UNKNOWN), as the settle
  *     flow refuses it.
@@ -34,7 +38,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildRotRutPayoutLines } from '@/lib/bookkeeping/rot-rut-entries'
 import { equalOre, roundOre, sumOre } from '@/lib/money'
-import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
+import { ID_READ_CHUNK, MAX_BATCH_ROT_RUT_PAYOUT_LINES } from '@/lib/reconciliation/limits'
 import { chunk } from '@/lib/utils'
 import { isSettleable, planRotRutPayoutLegs, type PayoutRequestRow } from '@/lib/invoices/rot-rut-settle'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
@@ -96,11 +100,15 @@ export async function planBatchRotRutPayouts(
     paymentDate: string
     /** Every customer invoice the batch allocates. */
     invoiceIds: readonly string[]
-    /** The invoices whose sale the batch books (kontantmetoden, p_cash_lines). */
-    cashInvoiceIds: readonly string[]
+    /**
+     * Kontantmetoden: the lines each invoice's sale books in the batch
+     * (p_cash_lines), keyed by invoice id. Empty when the batch books none.
+     */
+    cashLines: Readonly<Record<string, readonly { account_number: string }[]>>
   },
 ): Promise<BatchRotRutPayoutPlan> {
-  const requestIds = params.payouts.map((p) => p.request_id)
+  // Ids compared in lower case, as the RPC compares them.
+  const requestIds = params.payouts.map((p) => p.request_id.toLowerCase())
   const duplicate = requestIds.find((id, i) => requestIds.indexOf(id) !== i)
   if (duplicate) return { ok: false, code: 'BATCH_ROT_RUT_INVALID', details: { request_id: duplicate, reason: 'duplicate_request' } }
   if (requestIds.length === 0) return { ok: true, payouts: [], recognisedVatSek: {} }
@@ -179,6 +187,13 @@ export async function planBatchRotRutPayouts(
       ...(line.line_description ? { line_description: line.line_description } : {}),
       ...(line.dimensions && Object.keys(line.dimensions).length > 0 ? { dimensions: line.dimensions } : {}),
     }))
+    if (lines.length > MAX_BATCH_ROT_RUT_PAYOUT_LINES) {
+      return {
+        ok: false,
+        code: 'BATCH_ROT_RUT_TOO_MANY_LINES',
+        details: { request_id: request.id, lines: lines.length, max: MAX_BATCH_ROT_RUT_PAYOUT_LINES },
+      }
+    }
     const net = sumOre(lines.map((line) => line.credit_amount - line.debit_amount))
     if (!equalOre(net, leg.amount)) {
       return { ok: false, error: new Error(`rot/rut payout lines for begäran ${request.id} credit ${net}, not ${leg.amount}`) }
@@ -187,10 +202,15 @@ export async function planBatchRotRutPayouts(
     recognisedVatSek[request.id] = built.recognisedVatSek
   }
 
-  // A 1513 line beside the sale of an invoice with a deduction share.
+  // A 1513 line beside the sale of an invoice with a deduction share the sale
+  // leaves unbooked. A sale whose own lines debit 1513 already reads as the
+  // 1513 path, so only the sales without a 1513 line are read.
   const books1513 = payouts.some((payout) => payout.lines.some((line) => line.account_number === ROT_RUT_RECEIVABLE_ACCOUNT))
-  if (books1513 && params.cashInvoiceIds.length > 0) {
-    for (const part of chunk([...new Set(params.cashInvoiceIds)], ID_READ_CHUNK)) {
+  const salesWithout1513 = Object.entries(params.cashLines)
+    .filter(([, lines]) => !lines.some((line) => line.account_number === ROT_RUT_RECEIVABLE_ACCOUNT))
+    .map(([invoiceId]) => invoiceId)
+  if (books1513 && salesWithout1513.length > 0) {
+    for (const part of chunk(salesWithout1513, ID_READ_CHUNK)) {
       const { data: invoices, error: invoicesError } = await supabase
         .from('invoices')
         .select('id, deduction_total, items:invoice_items(deduction_type)')

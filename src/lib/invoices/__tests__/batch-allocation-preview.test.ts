@@ -581,12 +581,21 @@ describe("buildBatchAllocationPreview: ROT/RUT payout rows (Skatteverket's payou
       allocations: [{ kind: 'customer_invoice', invoice_id: INV_A, amount: 3000 }],
       invoices,
       rotRutPayouts: [
-        { request_id: REQ, amount: 1250, lines: [{ account_number: '1513', debit_amount: 0, credit_amount: 1250 }] },
+        {
+          request_id: REQ,
+          amount: 1250,
+          lines: [
+            { account_number: '1513', debit_amount: 0, credit_amount: 1000, line_description: ' Utbetalning RUT-avdrag från Skatteverket (RUT 1) ' },
+            { account_number: '1513', debit_amount: 0, credit_amount: 250 },
+          ],
+        },
       ],
     })
+    // The text the RPC posts: the line's own, trimmed, else the payout's.
     expect(preview.lines).toEqual([
       { account_number: '1510', description: 'Kundfaktura 1 av 1', debit: 0, credit: 3000 },
-      { account_number: '1513', description: 'Utbetalning från Skatteverket', debit: 0, credit: 1250 },
+      { account_number: '1513', description: 'Utbetalning RUT-avdrag från Skatteverket (RUT 1)', debit: 0, credit: 1000 },
+      { account_number: '1513', description: 'Utbetalning skattereduktion från Skatteverket', debit: 0, credit: 250 },
       { account_number: '1930', description: 'Inbetalning 2026-11-24', debit: 4250, credit: 0 },
     ])
     expect(preview.description).toBe('Samlingsinbetalning 2026-11-24')
