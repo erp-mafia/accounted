@@ -17,6 +17,10 @@
 -- UPDATE (an UPDATE on company_settings would trip
 -- block_migration_reset_source_mutation on reset-source rows).
 
+-- company_settings is read on every request: fail the migration job instead
+-- of queueing those reads behind its lock.
+SELECT set_config('lock_timeout', '5s', true);
+
 ALTER TABLE public.company_settings
   ADD COLUMN IF NOT EXISTS invoice_layout text NOT NULL DEFAULT 'standard'
     CONSTRAINT company_settings_invoice_layout_check
