@@ -10,7 +10,6 @@ import {
   supportAttachmentFilename,
 } from '@/lib/support/attachments'
 import { validateDocumentMagicBytes } from '@/lib/core/documents/document-service'
-import { requireCompanyId } from '@/lib/company/context'
 import { getBranding } from '@/lib/branding/service'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -82,10 +81,11 @@ async function parseAttachments(
 }
 
 export async function POST(request: Request) {
-  const { user, supabase, error } = await requireAuth()
+  // A signed-in person is enough: the mail names the user, never a company,
+  // and a person with no active company (a sign-up before its company exists,
+  // or one whose companies are all archived or left) needs this way in most.
+  const { user, error } = await requireAuth()
   if (error) return error
-
-  await requireCompanyId(supabase, user.id)
 
   let subjectRaw: string | undefined
   let messageRaw: string | undefined

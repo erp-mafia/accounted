@@ -497,6 +497,32 @@ describe('buildArsredovisningData: säte', () => {
   })
 })
 
+describe('buildArsredovisningData: the årsstämma limit (ABL 7 kap. 10 §)', () => {
+  // The last day of the sixth month after the year's end, as the deadline
+  // calendar and the page's own deadline line count it.
+  async function limitWarnings(period: { name: string; period_start: string; period_end: string }, agmDate: string) {
+    const supabase = makeSupabase({ accountingFramework: 'k2', agmDate, period })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    return data.warnings.filter((warning) => warning.includes('6-månadersgränsen'))
+  }
+
+  it('a calendar year runs to 30 June, so a stämma on 1 July is late', async () => {
+    const warnings = await limitWarnings({ name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }, '2026-07-01')
+    expect(warnings).toEqual([expect.stringContaining('6-månadersgränsen (2026-06-30)')])
+  })
+
+  it('a year ending 31 October runs to 30 April, never into May', async () => {
+    const warnings = await limitWarnings({ name: '2024/2025', period_start: '2024-11-01', period_end: '2025-10-31' }, '2026-05-01')
+    expect(warnings).toEqual([expect.stringContaining('6-månadersgränsen (2026-04-30)')])
+  })
+
+  it('a year ending 30 April runs to 31 October, so a stämma that day is in time', async () => {
+    expect(await limitWarnings({ name: '2025/2026', period_start: '2025-05-01', period_end: '2026-04-30' }, '2026-10-31')).toEqual([])
+    expect(await limitWarnings({ name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }, '2026-06-30')).toEqual([])
+  })
+})
+
 describe('buildArsredovisningData: K3', () => {
   it('records accounting_framework=k3 in the output', async () => {
     const supabase = makeSupabase({ accountingFramework: 'k3' })

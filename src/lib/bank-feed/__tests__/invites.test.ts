@@ -144,12 +144,13 @@ describe('describeInvite', () => {
   it('names the company, the byrå when the sender acts through its team, and the connection being replaced', async () => {
     db.setTable('companies', { data: { name: 'Bolaget AB', team_id: 'team-1' } })
     db.setTable('team_members', { data: { team_id: 'team-1', teams: { name: 'Byrån AB', kind: 'byra' } } })
-    db.setTable('bank_connections', { data: { id: ID, bank_name: 'Swedbank', bic: 'SWEDSESS', aggregator: 'enable_banking', status: 'active' } })
+    db.setTable('bank_connections', { data: { id: ID, bank_name: 'Swedbank', bic: 'SWEDSESS', aggregator: 'enable_banking', status: 'active', psu_type: 'personal' } })
     const described = await describeInvite(service, { company_id: COMPANY, created_by: SENDER, replace_connection_id: ID })
     expect(described).toEqual({
       companyName: 'Bolaget AB',
       requester: 'Byrån AB',
-      replaced: { connection_id: ID, bank_name: 'Swedbank', bic: 'SWEDSESS', kind: 'switch' },
+      // The agreement the old row reads under: the link's switch starts there.
+      replaced: { connection_id: ID, bank_name: 'Swedbank', bic: 'SWEDSESS', psu_type: 'personal', kind: 'switch' },
     })
   })
 

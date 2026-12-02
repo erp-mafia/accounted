@@ -512,6 +512,8 @@ import {
   computeVatCloseCheck,
   computeVatReport,
   getScopedReconciliationStatus,
+  MOMS_PERIOD_SV,
+  readMomsPeriod,
   toCompletenessFindings,
   vatFilingVerdict,
   vatFilingVerdictWithReviews,
@@ -22312,6 +22314,25 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase, actor) {
       assertSkatteverketEnabled()
       const { periodType, year, period } = parseVatPeriodArgs(args)
+      // Only the company's own cadence (moms_period). Skatteverket knows a
+      // declaration by its last month alone, so one of another cadence lands
+      // in the company's period that ends that month: a quarter staged for a
+      // company that declares monthly was signed as its September, with the
+      // whole quarter's moms. A period from before a change of cadence is the
+      // person's to file, on the momsdeklaration page.
+      const momsPeriod = await readMomsPeriod(supabase, companyId)
+      if (momsPeriod !== null && momsPeriod !== periodType) {
+        throw badArgument(
+          'period_type',
+          `period_type: the company declares moms ${momsPeriod} (its moms_period), so a ${periodType} period is none of its declaration periods. ` +
+            "Skatteverket knows a declaration by its last month alone and would take this one as the company's own period ending that month. " +
+            `Stage the company's own period, period_type=${momsPeriod}. If Skatteverket has the company on another cadence, the user corrects ` +
+            'the setting first (gnubok_update_company_tax_profile, or Inställningar → Bokföring → Moms och skatt); a period from before a ' +
+            'change of cadence is filed by the user on the momsdeklaration page.',
+          `Företaget redovisar moms ${MOMS_PERIOD_SV[momsPeriod]}. Skatteverket skulle ta emot deklarationen som företagets egen ` +
+            'period som slutar samma månad. Välj företagets momsperiod, eller rätta momsperioden i inställningarna om Skatteverket har en annan.',
+        )
+      }
       // Mandatory stage-time validation: the preview carries the real
       // kontrollresultat and we never stage a declaration SKV would reject.
       // /kontrollera is read-only on SKV's side. Shares buildMomsuppgift with

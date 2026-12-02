@@ -14,6 +14,8 @@ export interface BankConnectionRow {
   provider: string | null
   status: BankConnectionStatus
   consent_expires: string | null
+  /** The agreement the row reads under ('business' | 'personal'); a switch from it starts there (connection-kind.ts replacedAccountContext). */
+  psu_type: string | null
   kind: ConnectionKind
 }
 
@@ -46,7 +48,7 @@ export function useOpenPaymentsConnections(companyId: string | null): BankConnec
     const supabase = createClient()
     supabase
       .from('bank_connections')
-      .select('id, bank_name, provider, status, consent_expires')
+      .select('id, bank_name, provider, status, consent_expires, psu_type')
       .eq('company_id', companyId)
       .in('status', [...LIVE_CONNECTION_STATUSES])
       .order('created_at', { ascending: false })

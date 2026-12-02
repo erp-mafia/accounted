@@ -5461,7 +5461,10 @@ async function commitReverseEntry(
   // Pre-flight matches commitCorrectEntry: posted + period not closed. Surfaces
   // Swedish messages before reverseEntry() throws less helpful errors. Period
   // lock check is two-layer (per-period + company-wide bookkeeping_locked_through)
-  // via resolvePeriodStatusForDate, matching the staging-time signal.
+  // via resolvePeriodStatusForDate, on the date the storno is booked on
+  // (reversal_date, else the original's): the date the staging checked
+  // (assertStornoTarget). An original dated on or before the company lock
+  // date takes a storno dated after it in its still open year.
   const { data: original, error: origErr } = await supabase
     .from('journal_entries')
     .select('id, status, entry_date, fiscal_period_id, fiscal_periods!journal_entries_fiscal_period_id_fkey!inner(is_closed, locked_at)')
@@ -5487,7 +5490,7 @@ async function commitReverseEntry(
     }
   }
   try {
-    const periodStatus = await resolvePeriodStatusForDate(supabase, companyId, original.entry_date)
+    const periodStatus = await resolvePeriodStatusForDate(supabase, companyId, reversalDate ?? original.entry_date)
     if (periodStatus.status === 'locked' || periodStatus.status === 'closed') {
       return {
         error: 'Räkenskapsperioden är låst. Öppna perioden eller använd omprövning för redan inlämnade momsdeklarationer.',
