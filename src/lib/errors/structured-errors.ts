@@ -10541,6 +10541,58 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
     message_sv: 'En tidigare kundfordran kan bara bokas på en inbetalning från kunder, inte på en utbetalning.',
     message_en: 'An earlier customer receivable can only be booked on a payment from customers, not on an outgoing payment.',
   },
+  BATCH_ROT_RUT_CUSTOMER_ONLY: {
+    httpStatus: 400,
+    message_sv: 'En utbetalning från Skatteverket kan bara bokas på en inbetalning från kunder, inte på en utbetalning.',
+    message_en: 'A payout from Skatteverket can only be booked on a payment from customers, not on an outgoing payment.',
+  },
+  BATCH_ROT_RUT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'En rad för utbetalning från Skatteverket är ogiltig. Högst 10 begäran, var och en en gång, med ett belopp över noll i hela ören.',
+    message_en:
+      'A row for a payout from Skatteverket is invalid. At most 10 requests, each once, with an amount above zero in whole öre.',
+  },
+  BATCH_ROT_RUT_REQUEST_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Begäran om utbetalning hittades inte. Ladda om sidan och välj den igen.',
+    message_en: 'The payout request was not found. Reload the page and choose it again.',
+  },
+  BATCH_ROT_RUT_REQUEST_NOT_OPEN: {
+    httpStatus: 409,
+    message_sv:
+      'Begäran är redan bokförd som utbetald, makulerad eller avslagen. Välj en annan begäran eller ta bort raden för utbetalningen.',
+    message_en:
+      'The request is already booked as paid out, cancelled or rejected. Choose another request or remove the payout row.',
+  },
+  BATCH_ROT_RUT_AMOUNT: {
+    httpStatus: 400,
+    message_sv:
+      'Beloppet för utbetalningen stämmer inte med begäran. Skatteverket betalar det beslutade beloppet: registrera beslutet på begäran om det är lägre än det begärda, och ange det beloppet.',
+    message_en:
+      'The payout amount does not match the request. Skatteverket pays the decided amount: record the decision on the request if it is lower than requested, and enter that amount.',
+  },
+  BATCH_ROT_RUT_INVOICE_IN_BATCH: {
+    httpStatus: 400,
+    message_sv:
+      'En faktura i begäran finns också bland fakturorna i fördelningen. Kundens betalning och Skatteverkets utbetalning för samma faktura bokförs var för sig.',
+    message_en:
+      'An invoice in the request is also among the invoices in the allocation. The customer payment and the Skatteverket payout for the same invoice are booked separately.',
+  },
+  BATCH_ROT_RUT_ACCOUNT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen bokförs på 1513 och på konton för försäljning och utgående moms, och de måste vara aktiva i kontoplanen. Aktivera kontot och försök igen.',
+    message_en:
+      'The payout is booked on 1513 and on sales and output VAT accounts, which must be active in the chart of accounts. Activate the account and try again.',
+  },
+  BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen bokförs mot 1513 och kan inte ligga i samma verifikat som kontantbetalningen av en faktura med rot- eller rutavdrag: den fakturans andel skulle då läsas som bokförd på 1513. Matcha utbetalningen för sig och fakturorna för sig.',
+    message_en:
+      'The payout is booked against 1513 and cannot share a voucher with the cash payment of an invoice with a ROT or RUT deduction: that invoice\'s share would then read as booked on 1513. Match the payout on its own and the invoices on their own.',
+  },
   BATCH_MIXED_KINDS_UNSUPPORTED: {
     httpStatus: 400,
     message_sv:

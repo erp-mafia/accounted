@@ -6757,6 +6757,13 @@
     "receivable_remove_aria": "Ta bort fordringsrad {n}",
     "receivable_account_invalid": "Välj ett aktivt konto för kundfordringar, 1510 till 1519.",
     "receivable_note": "För fakturor som skickades från det tidigare systemet: raden minskar kundfordringarna som följde med därifrån. Ingen moms, den bokfördes med fakturan.",
+    "remainder_as_rot_rut_payout": "Utbetalning från Skatteverket: {name} ({amount})",
+    "payout_source": "Skatteverket",
+    "payout_invoices": "faktura {numbers}",
+    "payout_remove_aria": "Ta bort utbetalningen för {name}",
+    "payout_note": "Bokförs som när utbetalningen matchas för sig: mot 1513, eller med kontantmetoden som försäljning och moms. Begäran markeras som utbetald.",
+    "payouts_label": "Från Skatteverket",
+    "consequence_payouts": "{count, plural, one {Begäran markeras som utbetald.} other {Begärandena markeras som utbetalda.}}",
     "invoices_label": "Fakturor",
     "net_label": "Mot bankraden",
     "preview_title": "Verifikatet"

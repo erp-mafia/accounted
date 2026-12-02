@@ -37,6 +37,14 @@ export const MAX_BANK_ROW_SPLIT = Math.floor((MAX_ROWS_PER_REQUEST - 1) / 2)
 export const MAX_CONFIRM_SUGGESTION_IDS = 500
 
 /**
+ * Most ROT/RUT begäran one bank row can carry beside the invoices of a batch
+ * match: a Bankgirot deposit with the customers' payments and Skatteverket's
+ * payout of the beslut it decided that day (MatchBatchSchema.rot_rut_payouts,
+ * match_batch_allocate's p_payout_lines, which refuses more).
+ */
+export const MAX_BATCH_ROT_RUT_PAYOUTS = 10
+
+/**
  * Most verifikat ids one links request may name across all its pairs: the
  * bound that 200 pairs of at most 50 verifikat gave before the split cap
  * rose, kept so a larger split does not make the whole request, and the
