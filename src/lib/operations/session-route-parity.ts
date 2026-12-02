@@ -106,6 +106,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/user/analytics-consent': uiOnly(CONSENT),
   'POST /api/legal/accept': uiOnly(CONSENT),
   'PATCH /api/settings/data-sharing': uiOnly(CONSENT),
+  'PATCH /api/settings/agent-memory': uiOnly('whether what agents learn waits for a person is decided by an owner or admin in person; an agent never switches off its own review'),
   'POST /api/notices/dismiss': uiOnly(PREFS),
   'PUT /api/kpi/preferences': uiOnly(PREFS),
   'PATCH /api/onboarding/state': uiOnly('onboarding wizard UI state'),

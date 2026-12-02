@@ -646,6 +646,11 @@ const RISK_TIERS = {
   // Saves a year of prior tax losses: no verifikat, re-saved to undo, but
   // its 4.14 a feeds the year's tax provision and INK2, so a person reviews.
   save_tax_loss_carryforward: 'medium',
+  // ── Agent memory ───────────────────────────────────────────────────
+  // A fact an agent learned, waiting because the company asked to see them
+  // first (company_settings.agent_memory_requires_approval): no ledger write,
+  // forgotten again with one click.
+  remember_fact: 'low',
 } as const satisfies Record<string, RiskLevel>
 
 /** A pending_operations.operation_type: a key of the tier table above. */
