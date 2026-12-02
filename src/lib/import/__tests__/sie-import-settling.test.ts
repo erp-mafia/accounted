@@ -54,9 +54,14 @@ describe('sieImportSettling', () => {
     await expect(sieImportSettling(clientWith([running]), COMPANY)).resolves.toBe(true)
   })
 
+  it('settles while a job stopped long ago waits to be resumed: resuming it runs the relink', async () => {
+    const stopped = importRow(null, { job_state: 'paused', imported_at: null, updated_at: ago(60 * 24 * 60 * 60 * 1000) })
+    await expect(sieImportSettling(clientWith([stopped]), COMPANY)).resolves.toBe(true)
+  })
+
   it.each([
     ['an unfinished receipt older than the window', importRow({ state: 'running', attempt: 5 }, { imported_at: ago(DAY_AND_AN_HOUR), updated_at: ago(DAY_AND_AN_HOUR) })],
-    ['a job paused long ago', importRow(null, { job_state: 'paused', imported_at: null, updated_at: ago(60 * 24 * 60 * 60 * 1000) })],
+    ['an old import touched lately, from before receipts existed', importRow(null, { imported_at: ago(90 * 24 * 60 * 60 * 1000), updated_at: ago(60_000) })],
     ['a duplicate repair', importRow(null, { job_kind: 'duplicate_repair' })],
     ['an undone import', importRow(null, { job_state: 'undone' })],
     ['a failed import', importRow(null, { job_state: 'failed', imported_at: null })],

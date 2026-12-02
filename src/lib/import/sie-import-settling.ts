@@ -19,24 +19,27 @@ import { isSIEJobUnresolved, type SIEJobState } from './sie-job-contract'
 export const SIE_BANK_SWEEP_PENDING_WINDOW_MS = 24 * 60 * 60 * 1000
 
 /** A receipt the post-import sweep has still to finish: none yet, or claimed. */
-export function bankSweepUnfinished(receipt: { state?: string } | null | undefined): boolean {
+export function bankSweepUnfinished(receipt: Readonly<Record<string, unknown>> | null | undefined): boolean {
   return !receipt || receipt.state === 'running'
 }
 
 /**
- * True while an import job of the company is still unresolved, or a completed
- * import has an unfinished relink, within the window. A job or receipt that
- * never finishes counts for a day at most. Throws on a failed read: an answer
- * would be a guess.
+ * True while an import job of the company is still unresolved (writing, or
+ * stopped with its batch posted until the person resumes or undoes it), or a
+ * completed import within the window has an unfinished relink. A receipt that
+ * never finishes counts for a day at most; an unresolved job counts until it
+ * is resolved, since resuming it runs the relink then. Throws on a failed
+ * read: an answer would be a guess.
  */
 export async function sieImportSettling(supabase: SupabaseClient, companyId: string): Promise<boolean> {
   const since = new Date(Date.now() - SIE_BANK_SWEEP_PENDING_WINDOW_MS).toISOString()
+  // A company's imports are a handful of rows: filtered here, so the
+  // resolved-state list stays isSIEJobUnresolved's alone.
   const { data, error } = await supabase
     .from('sie_imports')
     .select('job_state, imported_at, bank_sweep')
     .eq('company_id', companyId)
     .eq('job_kind', 'import')
-    .gte('updated_at', since)
   if (error) throw dbError(error, null)
   const rows = (data ?? []) as Array<{
     job_state: SIEJobState | null
