@@ -5994,8 +5994,10 @@ async function approveOneOperation(params: {
     )
   }
   if (operation.risk_level === 'high' && !confirmed) {
-    throw new Error(
-      `Operation "${operation.operation_type}" is risk_level=high: pass confirmed=true to approve. The web UI requires the same positive acknowledgment per BFL 5 kap 5§ (irreversible postings).`
+    throw badArgument(
+      'confirmed',
+      `Operation "${operation.operation_type}" is risk_level=high: pass confirmed=true to approve. The web UI requires the same positive acknowledgment per BFL 5 kap 5§ (irreversible postings).`,
+      'Åtgärden har hög risk: godkänn den med confirmed=true.',
     )
   }
 
@@ -11551,7 +11553,7 @@ export const tools: McpTool[] = [
         .single()
 
       if (custError || !customer) {
-        throw new Error('Customer not found. Use gnubok_list_customers to find valid IDs.')
+        throw codedRefusal('CUSTOMER_NOT_FOUND', 'Customer not found. Use gnubok_list_customers to find valid IDs.')
       }
 
       // The DEFAULT set governs article-rate adoption (web parity: the picker
@@ -11942,7 +11944,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .maybeSingle<Customer>()
       if (custError) throw dbError(custError)
-      if (!customer) throw new Error('Customer not found. Use gnubok_list_customers to find valid IDs.')
+      if (!customer) throw codedRefusal('CUSTOMER_NOT_FOUND', 'Customer not found. Use gnubok_list_customers to find valid IDs.')
 
       const currency = ((args.currency as string) || 'SEK') as Currency
       const today = todayIsoStockholm()
@@ -13009,7 +13011,7 @@ export const tools: McpTool[] = [
       // The customer was deleted while the draft pointed at it (crm#263).
       if (invoiceLacksCustomer(invoice)) throw registryError('INVOICE_CUSTOMER_MISSING')
       const customer = invoice.customer as Customer
-      if (!customer.email) throw new Error('Customer has no email address. Update customer details first.')
+      if (!customer.email) throw codedRefusal('INVOICE_SEND_NO_CUSTOMER_EMAIL', 'Customer has no email address. Update customer details first.')
 
       // A missing seller or buyer name or address (crm#2080): refused now by
       // the verdict the approval's issuable gives.
@@ -13436,7 +13438,7 @@ export const tools: McpTool[] = [
       }
 
       const invoice = await fetchInvoiceWithCustomer(supabase, companyId, invoiceId)
-      if (invoice.status !== 'draft') throw new Error('Only draft invoices can be marked as sent')
+      if (invoice.status !== 'draft') throw codedRefusal('INVOICE_MARK_SENT_INVALID_STATUS', 'Only draft invoices can be marked as sent')
 
       // Refused at staging by the rule the approval applies
       // (issueAndBookInvoice), so nobody approves what cannot be booked.
@@ -16869,7 +16871,7 @@ export const tools: McpTool[] = [
         throw registryError('MATCH_INVOICE_NOT_INVOICE_TYPE')
       }
       if (!isMatchableInvoiceStatus(invoice.status)) {
-        throw new Error('Invoice is not in a matchable state (must be sent, overdue, or partially_paid)')
+        throw codedRefusal('MATCH_INVOICE_NOT_OPEN', 'Invoice is not in a matchable state (must be sent, overdue, or partially_paid)')
       }
 
       // A deferring company's unbooked invoice (defer_invoice_booking) gets
@@ -17183,7 +17185,7 @@ export const tools: McpTool[] = [
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
         .single()
-      if (error || !invoice) throw new Error('Supplier invoice not found')
+      if (error || !invoice) throw codedRefusal('NOT_FOUND', 'Supplier invoice not found')
 
       if (!isMatchableSupplierInvoiceStatus(invoice.status)) {
         return {
@@ -17251,9 +17253,9 @@ export const tools: McpTool[] = [
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
         .single()
-      if (invErr || !invoice) throw new Error('Supplier invoice not found')
+      if (invErr || !invoice) throw codedRefusal('NOT_FOUND', 'Supplier invoice not found')
       if (!isMatchableSupplierInvoiceStatus(invoice.status)) {
-        throw new Error('Supplier invoice is not in a matchable state (must be registered, approved, overdue, or partially_paid)')
+        throw codedRefusal('MATCH_SI_NOT_OPEN', 'Supplier invoice is not in a matchable state (must be registered, approved, overdue, or partially_paid)')
       }
 
       const validation = await validateVoucherForSupplierInvoiceLink(
@@ -27077,7 +27079,8 @@ export const tools: McpTool[] = [
       // on. The commit executor re-checks it at approval time (staging is not
       // a lock: the invoice can be sent between staging and approval).
       if (!isEditableInvoiceDraft(invoice)) {
-        throw new Error(
+        throw codedRefusal(
+          'INVOICE_UPDATE_NOT_DRAFT',
           `Invoice ${invoice.invoice_number ?? invoice.id} is not an editable draft ` +
           `(status: ${invoice.status}${invoice.journal_entry_id ? ', has a posted verifikat' : ''}` +
           `${invoice.is_self_billed ? ', self-billed' : ''}${invoice.credited_invoice_id ? ', credit note' : ''}). ` +

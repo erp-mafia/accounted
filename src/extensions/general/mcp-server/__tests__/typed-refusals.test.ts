@@ -337,3 +337,50 @@ describe('registry codes the refusal already had', () => {
     expect(error.message_en).toContain('Details: {"ar_credit":313,"remaining":312}')
   })
 })
+
+// Refusals production answered as UNKNOWN_ERROR (mcp.tool_called, 30 days to
+// 2026-12-02): plain Errors whose sentence was right but whose code told the
+// agent nothing, so one agent sent the same link eleven times. Each now
+// carries the registry code its sibling door already used.
+describe('state refusals carry their registry code, not UNKNOWN_ERROR', () => {
+  const SI_ID = '5f1a0000-0000-4000-8000-000000000004'
+
+  it('link_invoice_to_voucher: a paid invoice is MATCH_INVOICE_NOT_OPEN', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inv-1', invoice_number: '1042', status: 'paid', document_type: 'invoice', currency: 'SEK', remaining_amount: 0 } })
+    const error = await refusal('gnubok_link_invoice_to_voucher', { invoice_id: 'inv-1', journal_entry_id: JE_ID }, supabase)
+
+    expect(error).toMatchObject({ code: 'MATCH_INVOICE_NOT_OPEN', retryable: false })
+    expect(error.message_en).toContain('must be sent, overdue, or partially_paid')
+    expect(mockValidateInvoiceLink).not.toHaveBeenCalled()
+  })
+
+  it('link_supplier_invoice_to_voucher: a paid supplier invoice is MATCH_SI_NOT_OPEN, a missing one NOT_FOUND', async () => {
+    const paid = createQueuedMockSupabase()
+    paid.enqueue({ data: { id: SI_ID, status: 'paid', currency: 'SEK', remaining_amount: 0, is_credit_note: false } })
+    expect(await refusal('gnubok_link_supplier_invoice_to_voucher', { supplier_invoice_id: SI_ID, journal_entry_id: JE_ID }, paid.supabase))
+      .toMatchObject({ code: 'MATCH_SI_NOT_OPEN', retryable: false })
+
+    const missing = createQueuedMockSupabase()
+    missing.enqueue({ data: null, error: NO_ROW })
+    expect(await refusal('gnubok_link_supplier_invoice_to_voucher', { supplier_invoice_id: SI_ID, journal_entry_id: JE_ID }, missing.supabase))
+      .toMatchObject({ code: 'NOT_FOUND', retryable: false, message_en: 'Supplier invoice not found' })
+  })
+
+  it('find_voucher_candidates_for_supplier_invoice: an unknown id is NOT_FOUND, as the customer-invoice twin answers', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: NO_ROW })
+    expect(await refusal('gnubok_find_voucher_candidates_for_supplier_invoice', { supplier_invoice_id: SI_ID }, supabase))
+      .toMatchObject({ code: 'NOT_FOUND', retryable: false })
+  })
+
+  it('approve_pending_operation: a high-risk operation without confirmed names the argument', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: OP_ID, company_id: 'company-1', status: 'pending', operation_type: 'create_voucher', risk_level: 'high', params: {} } })
+    const error = await refusal('gnubok_approve_pending_operation', { operation_id: OP_ID }, supabase)
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false })
+    expect(error.message_en).toContain('pass confirmed=true')
+    expect(error.message_sv).toContain('confirmed')
+  })
+})
