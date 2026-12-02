@@ -478,6 +478,16 @@ export const FOREIGN_CURRENCIES: readonly Currency[] = CURRENCIES.filter((c) => 
 export const INVOICE_QR_MODES = ['auto', 'bank_app', 'swish', 'payment_link', 'none'] as const
 export type InvoiceQrMode = (typeof INVOICE_QR_MODES)[number]
 
+/**
+ * The invoice PDF's layout (company_settings.invoice_layout, migration
+ * 20261201224712): standard, or one of two variants that arrange the
+ * identity band and rule the line table differently
+ * (lib/invoices/pdf/styles.ts: INVOICE_LAYOUT_SPECS). Every layout prints
+ * the same fields. Must match the CHECK constraint.
+ */
+export const INVOICE_LAYOUTS = ['standard', 'letter', 'centered'] as const
+export type InvoiceLayout = (typeof INVOICE_LAYOUTS)[number]
+
 export interface InvoicePaymentAccount {
   bank_name: string | null
   clearing_number: string | null
@@ -772,6 +782,9 @@ export interface CompanySettings {
   invoice_custom_font_name: string | null
   invoice_header_text: string | null
   invoice_footer_text: string | null
+  // The PDF layout (INVOICE_LAYOUTS). Optional in TS: a row read before the
+  // column's migration has it absent, and renders as standard.
+  invoice_layout?: InvoiceLayout
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null

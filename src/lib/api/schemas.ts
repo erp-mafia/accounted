@@ -124,6 +124,7 @@ import {
 } from '@/lib/invariants/personal-number-shape'
 import {
   CURRENCIES,
+  INVOICE_LAYOUTS,
   INVOICE_QR_MODES,
   SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS,
   type AuditAction,
@@ -4373,6 +4374,11 @@ export const UpdateSettingsSchema = z.object({
     .optional(),
   invoice_header_text: z.string().max(INVOICE_HEADER_TEXT_MAX_LENGTH).nullable().optional(),
   invoice_footer_text: z.string().max(INVOICE_FOOTER_TEXT_MAX_LENGTH).nullable().optional(),
+  // The PDF layout (migration 20261201224712, lib/invoices/pdf/styles.ts).
+  invoice_layout: z
+    .enum(INVOICE_LAYOUTS)
+    .optional()
+    .describe('Invoice PDF layout: standard (logo left, title right), letter (the customer top right as in a letter, ruled table) or centered (centred logo, striped table). Every layout prints the same fields.'),
   // Automation
   send_invoice_reminders: z.boolean().optional(),
   reminder_days_level_1: z.number().int().min(1).max(365).optional(),
