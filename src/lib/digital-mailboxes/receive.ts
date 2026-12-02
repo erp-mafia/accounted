@@ -35,7 +35,14 @@ import {
   type InvoiceInboxServices,
 } from '@/lib/intake/partner-delivery'
 import type { Logger } from '@/lib/logger'
-import { claimReceiveSync, connectionError, releaseReceiveSync, updateConnection, type DigitalMailboxConnection } from './connections'
+import {
+  claimReceiveSync,
+  connectionError,
+  RECEIVE_SYNC_LEASE_MS,
+  releaseReceiveSync,
+  updateConnection,
+  type DigitalMailboxConnection,
+} from './connections'
 import { isDigitalMailboxApiError } from './http'
 import type { MailboxDocument, MailboxReceiver, ReceiveAccount } from './types'
 
@@ -257,7 +264,7 @@ export async function syncConnection(
     return { ...result, more: true }
   }
   try {
-    return await readMailbox(service, { ...args, account, ownerId, result })
+    return await readMailbox(service, { ...args, account, ownerId, result, leaseUntil: lease })
   } finally {
     try {
       await releaseReceiveSync(service, connection, lease)
@@ -283,9 +290,14 @@ async function readMailbox(
     account: ReceiveAccount
     ownerId: string
     result: SyncResult
+    leaseUntil: string
   },
 ): Promise<SyncResult> {
   const { connection, receiver, actor, log, account, ownerId, result } = args
+  // Documents are started in the first half of the lease only; the second
+  // half covers the one being filed, so no run files past its lease, also
+  // where nothing stops the function at its maxDuration (self-hosted).
+  const startBefore = Date.parse(args.leaseUntil) - RECEIVE_SYNC_LEASE_MS / 2
   let listed
   try {
     listed = await receiver.listDocuments(account, connection.receive_since ? new Date(connection.receive_since) : null)
@@ -306,7 +318,7 @@ async function readMailbox(
       result.already++
       continue
     }
-    if (attempted >= max) {
+    if (attempted >= max || Date.now() > startBefore) {
       result.more = true
       break
     }

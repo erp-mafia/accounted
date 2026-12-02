@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DigitalMailboxConnection } from '../connections'
-import type { MailboxReceiver } from '../types'
+import { RECEIVE_SYNC_LEASE_MS, type DigitalMailboxConnection } from '../connections'
+import type { MailboxReceiver, ReceiveAccount } from '../types'
 
 const fileInboxDelivery = vi.hoisted(() => vi.fn())
 const registryGet = vi.hoisted(() => vi.fn())
@@ -272,6 +272,30 @@ describe('syncConnection', () => {
     // The next run is not kept out.
     const next = receiver({ listDocuments: vi.fn(async () => [{ ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' }]) })
     await expect(syncConnection(client, { connection, receiver: next, actor: { type: 'cron' }, log })).resolves.toMatchObject({ filed: 1 })
+  })
+
+  it('starts no document past half its lease and leaves the rest to the next run', async () => {
+    const { client } = serviceStub()
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const base = receiver()
+    const r = receiver({
+      listDocuments: vi.fn(async () => [
+        { ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' },
+        { ref: 'c2', receivedAt: '2026-10-11T00:00:00Z' },
+      ]),
+      // Filing c1 takes the run past half its lease.
+      getDocument: vi.fn(async (account: ReceiveAccount, ref: string) => {
+        clock.mockReturnValue(start + RECEIVE_SYNC_LEASE_MS / 2 + 1)
+        return base.getDocument(account, ref)
+      }),
+    })
+    try {
+      await expect(syncConnection(client, { connection, receiver: r, actor: { type: 'cron' }, log })).resolves.toMatchObject({ filed: 1, more: true })
+    } finally {
+      clock.mockRestore()
+    }
+    expect(fileInboxDelivery.mock.calls.map((c) => c[1].channelContext.external_ref)).toEqual(['c1'])
   })
 
   it('leaves a mailbox to the run that holds it, and takes one whose holder died', async () => {

@@ -105,7 +105,9 @@ export async function updateConnection(
  * function it runs in (the sync route's maxDuration of 120 s, the cron
  * route's 300 s), however long its scan of the mailbox takes, so the lease
  * outlasts the longest of them by a minute and a run ends before its lease
- * does. A run that dies keeps the mailbox no longer than this.
+ * does. Where nothing stops the function (self-hosted), the run itself starts
+ * no document past half its lease (receive.ts, readMailbox). A run that dies
+ * keeps the mailbox no longer than this.
  */
 export const RECEIVE_SYNC_LEASE_MS = 6 * 60 * 1000
 
