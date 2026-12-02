@@ -2125,6 +2125,93 @@ describe('calculation policy: partial_month = annual_calendar_days', () => {
   })
 })
 
+describe('skatteavdrag only from cash pay (SFL 10 kap. 3 §)', () => {
+  // A table 32 excerpt: a benefit alone lands in a taxed bracket.
+  const rates: TaxTableRate[] = [
+    { tableYear: 2026, tableNumber: 32, columnNumber: 1, incomeFrom: 0, incomeTo: 2000, kind: 'amount', taxAmount: 0 },
+    { tableYear: 2026, tableNumber: 32, columnNumber: 1, incomeFrom: 2001, incomeTo: 6700, kind: 'amount', taxAmount: 558 },
+    { tableYear: 2026, tableNumber: 32, columnNumber: 1, incomeFrom: 6701, incomeTo: 9999999, kind: 'amount', taxAmount: 700 },
+  ]
+  const carBenefit = (amount: number) =>
+    lineItem({ itemType: 'benefit_car', amount, isVacationBasis: false })
+  const capStep = (steps: Array<{ label: string }>) =>
+    steps.find((s) => s.label === 'Skatteavdrag begränsat till kontant lön')
+
+  it('withholds nothing from a car benefit paid without cash salary', () => {
+    const r = calculateSalary(
+      makeBasicInput({
+        taxTableNumber: 32,
+        salaryType: 'hourly',
+        monthlySalary: 0,
+        hourlyRate: 300,
+        hoursWorked: 0,
+        lineItems: [carBenefit(6615)],
+      }),
+      config2026,
+      rates,
+    )
+    expect(r.grossSalary).toBe(0)
+    expect(r.benefitValues).toBe(6615)
+    expect(r.taxableIncome).toBe(6615)
+    expect(r.taxWithheld).toBe(0)
+    expect(r.netSalary).toBe(0)
+    // The table row still shows what the table gives; the cap is its own row.
+    expect(r.steps.find((s) => s.label.startsWith('Skatteavdrag (tabell'))).toMatchObject({ output: 558 })
+    expect(capStep(r.steps)).toMatchObject({ input: { tax: 558, cash_pay: 0 }, output: 0 })
+    // Avgifter are still due on the benefit.
+    expect(r.avgifterBasis).toBe(6615)
+  })
+
+  it('withholds at most the whole-krona cash pay when the cash is less than the tax', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 300.75, lineItems: [baseLineItem(300.75), carBenefit(6615)] }),
+      config2026,
+      rates,
+    )
+    expect(r.grossSalary).toBe(300.75)
+    expect(r.taxWithheld).toBe(300)
+    expect(r.netSalary).toBe(0.75)
+    expect(capStep(r.steps)).toMatchObject({ input: { tax: 700, cash_pay: 300 }, output: 300 })
+  })
+
+  it.each([
+    ['sidoinkomst', { isSidoinkomst: true }],
+    ['an unverified status', { fSkattStatus: 'not_verified' }],
+    ['no tax table', { taxTableNumber: null }],
+    ['jämkning', { jamkningPercentage: 20, jamkningValidFrom: '2026-01-01', jamkningValidTo: '2026-12-31' }],
+  ])('withholds nothing from a benefit alone with %s', (_name, overrides) => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 0, lineItems: [carBenefit(6615)], ...overrides }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(0)
+    expect(r.netSalary).toBe(0)
+  })
+
+  it('leaves the tax and the breakdown untouched when the cash covers it', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 1000, lineItems: [baseLineItem(1000), carBenefit(5000)] }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(558)
+    expect(r.netSalary).toBe(442)
+    expect(capStep(r.steps)).toBeUndefined()
+  })
+
+  it('takes no förhöjt skatteavdrag once the statutory tax has used the cash', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 300, extraTaxAmount: 500, lineItems: [baseLineItem(300), carBenefit(6615)] }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(300)
+    expect(r.extraTaxWithheld).toBe(0)
+    expect(r.netSalary).toBe(0)
+  })
+})
+
 describe('förhöjt skatteavdrag (SFL 11 kap. 22 §)', () => {
   // Table 33 column 1 around the reported payslip's gross; the bottom bracket is
   // zero tax so a benefit-only payslip has no statutory tax.
