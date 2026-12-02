@@ -6,6 +6,7 @@ vi.mock('@/lib/documents/jobs/queue', () => ({ enqueueDocumentJob: (...args: unk
 
 import { requeueStaleVerdicts } from '../stale'
 import { CLASSIFY_RULES, isStaleVerdict } from '../rules'
+import { NO_PAGES_RESULT } from '../classify'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
@@ -70,6 +71,31 @@ describe('requeueStaleVerdicts', () => {
     // One query per rule change, each for its own types with its own cut-off.
     expect(findCalls('document_classifications', 'in').map((c) => c[1])).toEqual([['customer_invoice'], ['decision.skatteverket'], ['other']])
     expect(String(findCalls('document_classifications', 'or')[0][0])).toContain('created_at.lt.2026-09-27T09:03:00Z')
+  })
+
+  it('leaves alone a document whose last classify found no page text, until it is read again', async () => {
+    // An image the reader found no words in is stamped read with no pages: its stale verdict was queued every five
+    // minutes, and every job ended "skipped: no_pages" again.
+    enqueue({ data: [verdict('doc-no-text'), verdict('doc-read-again'), verdict('doc-typed-before')] })
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+    enqueue({
+      data: [
+        { document_id: 'doc-no-text', status: 'done', result: NO_PAGES_RESULT, updated_at: '2026-12-01T10:05:00Z' },
+        { document_id: 'doc-read-again', status: 'done', result: NO_PAGES_RESULT, updated_at: '2026-12-01T10:05:00Z' },
+        { document_id: 'doc-typed-before', status: 'done', result: 'classified other (admitted)', updated_at: '2026-12-01T10:05:00Z' },
+      ],
+    })
+    enqueue({
+      data: [
+        { id: 'doc-no-text', pages_read_at: '2026-09-25T08:00:00Z', admission_state: 'admitted' },
+        { id: 'doc-read-again', pages_read_at: '2026-12-01T11:00:00Z', admission_state: 'admitted' },
+        { id: 'doc-typed-before', pages_read_at: '2026-09-25T08:00:00Z', admission_state: 'admitted' },
+      ],
+    })
+    const out = await requeueStaleVerdicts(supabase as never, 10)
+    expect(out).toEqual({ candidates: 3, queued: 2, skipped: 1 })
+    expect(enqueueDocumentJob.mock.calls.map((c) => c[2])).toEqual(['doc-read-again', 'doc-typed-before'])
   })
 
   it('does nothing when no verdict is stale', async () => {
