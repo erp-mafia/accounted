@@ -28,6 +28,10 @@
  *     verifikationsserie the engine gives its source type
  *     (resolveDefaultSeriesForSource over the company's per-type setting),
  *     so the approver sees it before the verifikat is posted.
+
+/**
+ *   - send by email, the customer's address: a domain DNS says takes no mail
+ *     (lib/email/recipient-domain.ts) is staged with a note, never refused.
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -38,6 +42,7 @@ import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payme
 import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { dbError } from '@/lib/errors/db-error'
+import { checkRecipientDomain, recipientDomainOf } from '@/lib/email/recipient-domain'
 import { resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
 import {
   invoicePartiesVerdict,
@@ -476,6 +481,20 @@ export function simplifiedInvoiceNote(verdict: InvoicePartiesVerdict): string | 
     ? 'Before approval, gnubok_update_customer adds it.'
     : 'The user fills them in under Inställningar > Företagsuppgifter; you cannot.'
   return `${warning.code}: ${warning.message_en} ${fix}`
+}
+
+/**
+ * The staged note when the domain of the address an invoice is emailed to
+ * receives no mail by DNS (no MX and no address, NXDOMAIN or the null MX),
+ * or null: it does, or DNS did not answer clearly. A warning for the
+ * approver, never a refusal.
+ */
+export async function recipientDomainNote(email: string): Promise<string | null> {
+  const domain = recipientDomainOf(email)
+  if (!domain) return null
+  const check = await checkRecipientDomain(domain)
+  if (check.status !== 'no_mail') return null
+  return `RECIPIENT_DOMAIN_NO_MAIL: the domain ${domain} of the customer's email receives no email (DNS has no mail server for it), so the invoice would not arrive. Check the address with the user; gnubok_update_customer corrects it before approval.`
 }
 
 /** " (förväntat nr F-103)" for a title, or "" when the number is unknown or already set. */

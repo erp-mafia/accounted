@@ -178,6 +178,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import {
   buildIssuePreview,
+  recipientDomainNote,
   simplifiedInvoiceNote,
   stagedInvoiceParties,
   buildMarkPaidPreview,
@@ -13003,7 +13004,11 @@ export const tools: McpTool[] = [
       const parties = await stagedInvoiceParties(supabase, companyId, invoice)
       if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
       if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
-      const partiesNote = simplifiedInvoiceNote(parties)
+      // With a note: a förenklad faktura without a party's address, and a
+      // customer address whose domain takes no mail (a warning, not a refusal).
+      const complianceNote = [simplifiedInvoiceNote(parties), await recipientDomainNote(customer.email)]
+        .filter((note): note is string => note !== null)
+        .join(' ')
 
       // A draft has no number until approval: name it by customer and amount
       // instead of printing "null", and say what approval will number and post.
@@ -13050,7 +13055,7 @@ export const tools: McpTool[] = [
           ...issue,
         },
         actor,
-        ...(partiesNote ? { complianceNote: partiesNote } : {}),
+        ...(complianceNote ? { complianceNote } : {}),
         // crm#1202: a quote is an offer, not a claim. Its next step is the
         // customer's answer, never a payment.
         next: invoice.document_type === 'quote'

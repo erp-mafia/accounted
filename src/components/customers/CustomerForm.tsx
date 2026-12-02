@@ -43,6 +43,7 @@ import { addressHasState } from '@/lib/invoices/postal-address'
 import type { CreateCustomerInput } from '@/types'
 import { CONSUMER_INVOICE_MAX_DAYS } from '@/lib/invoices/consumer-credit'
 import { useSendOrderWays } from '@/components/invoices/send-order/use-send-order'
+import { useNoMailDomains } from '@/components/invoices/use-no-mail-domains'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES } from '@/lib/digital-mailboxes/sending-status'
 import { hasOrderToChoose, parseSendWay, type SendOrderWay } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
@@ -242,6 +243,11 @@ export default function CustomerForm({
       notes: initialData?.notes || '',
     },
   })
+
+  // The email as last left (and as stored): a domain that takes no mail is
+  // said under the field, a warning only (useNoMailDomains).
+  const [leftEmail, setLeftEmail] = useState(initialData?.email ?? '')
+  const noMailDomains = useNoMailDomains([leftEmail])
 
   const customerType = watch('customer_type')
   const vatNumber = watch('vat_number')
@@ -559,11 +565,16 @@ export default function CustomerForm({
               id="email"
               type="email"
               placeholder={t('email_placeholder')}
-              {...register('email')}
+              {...register('email', { onBlur: (event) => setLeftEmail(event.target.value) })}
             />
-            {errors.email && (
+            {errors.email ? (
               <p className="text-sm text-destructive">{errors.email.message}</p>
-            )}
+            ) : noMailDomains.length > 0 ? (
+              // data-ph-mask: the domain is the customer's.
+              <p className="text-xs text-attn" data-ph-mask="">
+                {t('email_domain_no_mail', { domain: noMailDomains[0] })}
+              </p>
+            ) : null}
           </div>
           <div className="space-y-2">
             <Label htmlFor="phone" optional>{t('phone_label')}</Label>

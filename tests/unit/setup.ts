@@ -32,3 +32,16 @@ vi.mock('@/lib/modules/package-gate', async (importOriginal) => {
 vi.mock('@/lib/permissions/shadow-writer', () => ({
   insertShadowRow: vi.fn(async () => {}),
 }))
+
+// The recipient-domain check (lib/email/recipient-domain.ts) asks DNS whether
+// an address's domain takes mail, from the invoice send staging and its
+// route. No unit test reaches the network: the check answers "unknown" (no
+// warning) unless a test sets vi.mocked(checkRecipientDomain); a test of the
+// check itself uses vi.importActual.
+vi.mock('@/lib/email/recipient-domain', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/email/recipient-domain')>()
+  return {
+    ...actual,
+    checkRecipientDomain: vi.fn(async (domain: string) => ({ domain, status: 'unknown' as const })),
+  }
+})

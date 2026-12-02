@@ -4873,6 +4873,13 @@ export const ValidateVatNumberSchema = z.object({
   customer_id: uuid.optional(),
 })
 
+// GET /api/invoices/email-domain: whether an invoice recipient's domain takes
+// mail (lib/email/recipient-domain.ts). The domain alone, never the whole
+// address: a query string is copied into request logs.
+export const RecipientDomainQuerySchema = z.object({
+  domain: z.string().trim().min(1, 'Ange en domän').max(253, 'Domänen är för lång'),
+})
+
 // ============================================================
 // Event log schemas
 // ============================================================
