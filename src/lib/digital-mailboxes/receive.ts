@@ -35,7 +35,7 @@ import {
   type InvoiceInboxServices,
 } from '@/lib/intake/partner-delivery'
 import type { Logger } from '@/lib/logger'
-import { connectionError, updateConnection, type DigitalMailboxConnection } from './connections'
+import { claimReceiveSync, connectionError, releaseReceiveSync, updateConnection, type DigitalMailboxConnection } from './connections'
 import { isDigitalMailboxApiError } from './http'
 import type { MailboxDocument, MailboxReceiver, ReceiveAccount } from './types'
 
@@ -249,6 +249,43 @@ export async function syncConnection(
     return result
   }
 
+  // One run at a time: a run that finds the mailbox taken leaves it to the
+  // run that holds it, which files what it lists (connections.ts, claimReceiveSync).
+  const lease = await claimReceiveSync(service, connection)
+  if (!lease) {
+    log.info('mailbox is being read by another run, left to it', { companyId: connection.company_id, provider: connection.provider })
+    return { ...result, more: true }
+  }
+  try {
+    return await readMailbox(service, { ...args, account, ownerId, result })
+  } finally {
+    try {
+      await releaseReceiveSync(service, connection, lease)
+    } catch (err) {
+      log.warn('mailbox run lease not given back; it runs out by itself', {
+        companyId: connection.company_id,
+        provider: connection.provider,
+        reason: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+}
+
+/** One run's reading of the mailbox, while syncConnection holds it. */
+async function readMailbox(
+  service: SupabaseClient,
+  args: {
+    connection: DigitalMailboxConnection
+    receiver: MailboxReceiver
+    actor: ArrivalActor
+    log: Logger
+    maxDocuments?: number
+    account: ReceiveAccount
+    ownerId: string
+    result: SyncResult
+  },
+): Promise<SyncResult> {
+  const { connection, receiver, actor, log, account, ownerId, result } = args
   let listed
   try {
     listed = await receiver.listDocuments(account, connection.receive_since ? new Date(connection.receive_since) : null)

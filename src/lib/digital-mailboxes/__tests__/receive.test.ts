@@ -26,14 +26,20 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), chil
 /**
  * A chainable stub of the few service-role reads and writes receive.ts makes:
  * arrivals lookups answer from `knownArrivals`, company_members from
- * `members`, connection updates are recorded.
+ * `members`, connection updates are recorded. The connection's run lease
+ * (receive_sync_lease_until) is one value: a claim or a release lands only
+ * when its condition holds at the moment it resolves, as one conditional
+ * UPDATE does under Postgres row locking.
  */
-function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user_id: string; role: string }> } = {}) {
+function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user_id: string; role: string }>; leaseUntil?: string } = {}) {
   const known = opts.knownArrivals ?? new Set<string>()
   const members = opts.members ?? [{ user_id: 'owner-1', role: 'owner' }]
   const updates: Array<Record<string, unknown>> = []
+  const lease = { until: opts.leaseUntil ?? '1970-01-01T00:00:00.000Z' }
   const from = (table: string) => {
     const filters: Record<string, unknown> = {}
+    const atMost: Record<string, string> = {}
+    let leasePatch: string | null = null
     const chain: Record<string, unknown> = {}
     const self = () => chain
     chain.select = self
@@ -43,8 +49,13 @@ function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user
       filters[col] = val
       return chain
     }
+    chain.lte = (col: string, val: string) => {
+      atMost[col] = val
+      return chain
+    }
     chain.update = (patch: Record<string, unknown>) => {
-      updates.push(patch)
+      if (table === 'digital_mailbox_connections' && 'receive_sync_lease_until' in patch) leasePatch = String(patch.receive_sync_lease_until)
+      else updates.push(patch)
       return chain
     }
     chain.maybeSingle = async () => {
@@ -56,10 +67,20 @@ function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user
       return { data: null, error: null }
     }
     // Awaiting an update chain.
-    chain.then = (resolve: (v: unknown) => unknown) => resolve({ data: null, error: null })
+    chain.then = (resolve: (v: unknown) => unknown) => {
+      if (leasePatch !== null) {
+        const holds =
+          'receive_sync_lease_until' in atMost
+            ? Date.parse(lease.until) <= Date.parse(atMost.receive_sync_lease_until)
+            : filters.receive_sync_lease_until === lease.until
+        if (holds) lease.until = leasePatch
+        return resolve({ data: holds ? [{ id: filters.id }] : [], error: null })
+      }
+      return resolve({ data: null, error: null })
+    }
     return chain
   }
-  return { client: { from } as unknown as SupabaseClient, updates }
+  return { client: { from } as unknown as SupabaseClient, updates, lease }
 }
 
 const connection: DigitalMailboxConnection = {
@@ -216,6 +237,50 @@ describe('syncConnection', () => {
     const result = await syncConnection(client, { connection, receiver: r, actor: { type: 'cron' }, log })
     expect(result).toMatchObject({ filed: 1, failed: 1 })
     expect(updates.at(-1)).toMatchObject({ last_error: 'provider down' })
+  })
+
+  it('files a document once when two runs of the mailbox start together', async () => {
+    // Production, 2026-11-30 and 2026-12-01: right after Kivra confirmed a connection the page
+    // asked for a run two or three times within seconds, and every run filed the same Kivra
+    // documents, so the Inkorg showed each one two or three times.
+    const { client, updates } = serviceStub()
+    const r = receiver({
+      listDocuments: vi.fn(async () => [
+        { ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' },
+        { ref: 'c2', receivedAt: '2026-10-11T00:00:00Z' },
+      ]),
+    })
+    const [first, second] = await Promise.all([
+      syncConnection(client, { connection, receiver: r, actor: { type: 'user', user_id: 'user-1' }, log }),
+      syncConnection(client, { connection, receiver: r, actor: { type: 'user', user_id: 'user-1' }, log }),
+    ])
+    expect(fileInboxDelivery.mock.calls.map((c) => c[1].channelContext.external_ref)).toEqual(['c1', 'c2'])
+    expect(first).toEqual({ filed: 2, already: 0, noFile: 0, failed: 0, more: false })
+    // The run that found the mailbox taken files nothing and says the rest follows.
+    expect(second).toEqual({ filed: 0, already: 0, noFile: 0, failed: 0, more: true })
+    expect(r.listDocuments).toHaveBeenCalledTimes(1)
+    expect(updates.filter((u) => 'last_synced_at' in u)).toHaveLength(1)
+  })
+
+  it('gives the mailbox back when the run ends, also when the listing fails', async () => {
+    const { client, lease } = serviceStub()
+    await syncConnection(client, { connection, receiver: receiver(), actor: { type: 'cron' }, log })
+    expect(Date.parse(lease.until)).toBeLessThanOrEqual(Date.now())
+    const failing = receiver({ listDocuments: vi.fn(async () => Promise.reject(new Error('kivra down'))) })
+    await expect(syncConnection(client, { connection, receiver: failing, actor: { type: 'cron' }, log })).rejects.toThrow('kivra down')
+    expect(Date.parse(lease.until)).toBeLessThanOrEqual(Date.now())
+    // The next run is not kept out.
+    const next = receiver({ listDocuments: vi.fn(async () => [{ ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' }]) })
+    await expect(syncConnection(client, { connection, receiver: next, actor: { type: 'cron' }, log })).resolves.toMatchObject({ filed: 1 })
+  })
+
+  it('leaves a mailbox to the run that holds it, and takes one whose holder died', async () => {
+    const held = serviceStub({ leaseUntil: new Date(Date.now() + 60_000).toISOString() })
+    const r = receiver({ listDocuments: vi.fn(async () => [{ ref: 'c1', receivedAt: '2026-10-10T00:00:00Z' }]) })
+    await expect(syncConnection(held.client, { connection, receiver: r, actor: { type: 'cron' }, log })).resolves.toMatchObject({ filed: 0, more: true })
+    expect(r.listDocuments).not.toHaveBeenCalled()
+    const expired = serviceStub({ leaseUntil: new Date(Date.now() - 1_000).toISOString() })
+    await expect(syncConnection(expired.client, { connection, receiver: r, actor: { type: 'cron' }, log })).resolves.toMatchObject({ filed: 1 })
   })
 
   it('does nothing for a connection that is not active', async () => {
