@@ -5256,6 +5256,18 @@ const VAT_FILING: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden är inte markerad som inlämnad.',
     message_en: 'The period is not recorded as filed.',
   },
+  VAT_FILING_NOTHING_TO_MARK: {
+    httpStatus: 404,
+    message_sv: 'Det finns inga tidigare perioder att markera som inlämnade.',
+    message_en: 'There are no earlier periods to mark as filed.',
+  },
+  VAT_FILING_CADENCE_MISMATCH: {
+    httpStatus: 400,
+    message_sv:
+      'Tidigare perioder kan bara markeras i företagets sparade redovisningsperiod för moms. Byt tillbaka till den, eller markera perioderna en i taget.',
+    message_en:
+      "Earlier periods can only be marked in the company's saved VAT reporting period. Switch back to it, or mark the periods one at a time.",
+  },
   VAT_FILING_CONFIRMED_BY_SKATTEVERKET: {
     httpStatus: 409,
     message_sv:

@@ -4557,6 +4557,39 @@ function refineVatFilingPeriod(
 
 export const VatFilingPeriodSchema = z.object(vatFilingPeriodShape).superRefine(refineVatFilingPeriod)
 
+/** The cadence whose earlier periods the "mark earlier periods as filed" dialog lists. */
+export const EarlierVatPeriodsQuerySchema = z.object({ period_type: vatFilingPeriodShape.period_type })
+
+/**
+ * "Mark earlier periods as filed": the last period to mark (period_type, year,
+ * period, as on a single mark) and optionally the first, in the same cadence
+ * and not after the last.
+ */
+export const MarkEarlierVatFilingsSchema = z
+  .object({
+    ...vatFilingPeriodShape,
+    from: z
+      .object({ year: vatFilingPeriodShape.year, period: vatFilingPeriodShape.period })
+      .optional()
+      .describe('The first period to mark, included; omitted, from the first period of the books.'),
+  })
+  .superRefine((data, ctx) => {
+    refineVatFilingPeriod(data, ctx)
+    const from = data.from
+    if (!from) return
+    const perYear = data.period_type === 'monthly' ? 12 : data.period_type === 'quarterly' ? 4 : 1
+    if (from.period > perYear) {
+      ctx.addIssue({ code: 'custom', path: ['from', 'period'], message: `For ${data.period_type} period_type, period must be 1-${perYear}.` })
+    }
+    if (from.year > data.year || (from.year === data.year && from.period > data.period)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['from'],
+        message: 'from must not come after the last period (year, period).',
+      })
+    }
+  })
+
 /** The period of a reviewed momsredovisning on the dashboard voucher door (CreateDashboardJournalEntrySchema). */
 export const VatSettlementPeriodSchema = z
   .object({
