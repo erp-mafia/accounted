@@ -77,6 +77,9 @@ import { performSync } from '@/extensions/general/cloud-backup/lib/sync'
 import { sendBackupFailureAlert } from '@/extensions/general/cloud-backup/lib/backup-alert'
 import { patchScheduleRow, writeScheduleAtVersion } from '@/extensions/general/cloud-backup/lib/run-claim'
 import { verifyCronSecret } from '@/lib/auth/cron'
+import { currentExecutionBudget, queryInExecutionBudget } from '@/lib/http/execution-budget'
+import { TimeoutError } from '@/lib/http/fetch-with-timeout'
+import { isScheduleDue } from '@/extensions/general/cloud-backup/lib/schedule'
 
 const mockCreateClient = vi.mocked(createClient)
 const mockPerformSync = vi.mocked(performSync)
@@ -170,6 +173,27 @@ function scheduleRow(overrides: Record<string, unknown> = {}) {
       last_auto_sync_error: null,
       ...overrides,
     },
+  }
+}
+
+/** A database read nobody answers: it ends only when the signal its caller attaches aborts it, as PostgREST's builder does. */
+function neverAnswers() {
+  let signal: AbortSignal | undefined
+  const query = {
+    abortSignal(given: AbortSignal) {
+      signal = given
+      return query
+    },
+    then(resolve: (value: unknown) => void) {
+      signal?.addEventListener(
+        'abort',
+        () => resolve({ data: null, error: { message: 'AbortError: This operation was aborted', code: '' } }),
+        { once: true }
+      )
+    },
+  }
+  return query as unknown as PromiseLike<{ data: null; error: { message: string } }> & {
+    abortSignal(given: AbortSignal): unknown
   }
 }
 
@@ -730,6 +754,129 @@ describe('cloud-backup auto-sync cron', () => {
       )
       expect(stored().last_alert_at).toBe(NOW.toISOString())
       expect(body.errors).toBe(1)
+    })
+  })
+
+  describe('a request that never answers', () => {
+    /** Where the run gives up a request: inside the function's 300 s, with time to record it. */
+    const DEADLINE = NOW.getTime() + 280_000
+
+    it('is bounded by a deadline inside the function limit; a run whose requests answer is unchanged', async () => {
+      mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow()]))
+      let deadline: number | undefined
+      mockPerformSync.mockImplementationOnce(async () => {
+        deadline = currentExecutionBudget()?.deadline
+        return okSyncResult()
+      })
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(deadline).toBe(DEADLINE)
+      expect(body).toMatchObject({ successes: 1, errors: 0, timedOut: 0 })
+      expect(stored()).toMatchObject({
+        sync_started_at: null,
+        last_auto_sync_status: 'success',
+        consecutive_failures: 0,
+      })
+      expect(stored()).not.toHaveProperty('interrupted_at')
+    })
+
+    it('is given up at the deadline: the claim is released and the next hourly run tries again', async () => {
+      mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow({ consecutive_failures: 0 })]))
+      // performSync's first read, the connection row, never answers.
+      mockPerformSync.mockImplementationOnce(() => queryInExecutionBudget(neverAnswers()) as never)
+
+      const run = GET(makeRequest())
+      await vi.advanceTimersByTimeAsync(280_000)
+      const body = await (await run).json()
+
+      expect(body).toMatchObject({ timedOut: 1, errors: 0 })
+      expect(body.results).toEqual([{ companyId: 'c-1', provider: 'google_drive', status: 'timed_out' }])
+      // Counted as a run the platform ended, but released by this run: no
+      // attempt recorded, so the schedule stays due.
+      expect(stored()).toMatchObject({
+        sync_started_at: null,
+        sync_started_by: null,
+        interrupted_at: new Date(DEADLINE).toISOString(),
+        consecutive_failures: 1,
+        last_auto_sync_at: null,
+      })
+      expect(mockSendBackupFailureAlert).not.toHaveBeenCalled()
+      expect(logWarn).toHaveBeenCalledWith(
+        'cloud backup ran out of time on a request; the next run tries again',
+        expect.objectContaining({ companyId: 'c-1', consecutiveFailures: 1, retried: true })
+      )
+
+      // The next hourly run finds it due and unclaimed, and backs it up.
+      vi.setSystemTime(NOW.getTime() + 3_600_000)
+      expect(isScheduleDue(stored(), new Date())).toBe(true)
+      mockCreateClient.mockReturnValueOnce(makeSupabaseStub([{ ...scheduleRow(), value: stored() }]))
+      mockPerformSync.mockResolvedValueOnce(okSyncResult())
+
+      await GET(makeRequest())
+
+      expect(mockPerformSync).toHaveBeenCalledTimes(2)
+      expect(stored()).toMatchObject({
+        sync_started_at: null,
+        last_auto_sync_status: 'success',
+        consecutive_failures: 0,
+      })
+    })
+
+    it('records the night as failed, with the mail at three, when the retry runs out of time too', async () => {
+      mockCreateClient.mockReturnValueOnce(
+        makeSupabaseStub([
+          // Ran out of time at 12:05, after today's 12:00 slot, and was counted then.
+          scheduleRow({ consecutive_failures: 3, interrupted_at: '2026-07-12T12:05:00.000Z' }),
+        ])
+      )
+      mockPerformSync.mockImplementationOnce(() => queryInExecutionBudget(neverAnswers()) as never)
+
+      const run = GET(makeRequest())
+      await vi.advanceTimersByTimeAsync(280_000)
+      const body = await (await run).json()
+
+      expect(body).toMatchObject({ timedOut: 0, errors: 1 })
+      expect(stored()).toMatchObject({
+        sync_started_at: null,
+        last_auto_sync_at: new Date(DEADLINE).toISOString(),
+        last_auto_sync_status: 'error',
+        consecutive_failures: 3,
+      })
+      expect(isScheduleDue(stored(), new Date(NOW.getTime() + 3_600_000))).toBe(false)
+      expect(mockSendBackupFailureAlert).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ kind: 'repeated_failures', consecutiveFailures: 3 })
+      )
+      expect(stored().last_alert_at).toBe(new Date(DEADLINE).toISOString())
+    })
+
+    it('counts a provider call that hit its own time limit the same way', async () => {
+      mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow()]))
+      mockPerformSync.mockRejectedValueOnce(new TimeoutError('Google token refresh timed out after 10000ms'))
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results).toEqual([{ companyId: 'c-1', provider: 'google_drive', status: 'timed_out' }])
+      expect(stored()).toMatchObject({ sync_started_at: null, consecutive_failures: 1, last_auto_sync_at: null })
+    })
+
+    it('has no deadline self-hosted, where nothing ends a long upload', async () => {
+      process.env.NEXT_PUBLIC_SELF_HOSTED = 'true'
+      try {
+        mockCreateClient.mockReturnValueOnce(makeSupabaseStub([scheduleRow()]))
+        let budget: unknown = 'not read'
+        mockPerformSync.mockImplementationOnce(async () => {
+          budget = currentExecutionBudget()
+          return okSyncResult()
+        })
+
+        await GET(makeRequest())
+
+        expect(budget).toBeUndefined()
+      } finally {
+        delete process.env.NEXT_PUBLIC_SELF_HOSTED
+      }
     })
   })
 
