@@ -526,6 +526,59 @@ describe('submitProviderToken', () => {
     expect(tablesTouched()).not.toContain('provider_consent_tokens')
   })
 
+  it('logs BL\'s status, status word and message for a refused key, never the key, the token or the headers', async () => {
+    mock.enqueue({ data: [{ id: 'consent-1' }] })
+    mockBlGet.mockRejectedValueOnce(
+      new BjornLundenApiError(
+        'Björn Lunden API error: 403 Forbidden',
+        403,
+        '{"headers":{"X-Trace":["trace-header-value"]},"body":{"status":"FORBIDDEN","message":"Calls to details:READ is out of allowed scope for service provider Arcim "},"statusCode":"FORBIDDEN","statusCodeValue":403}',
+      ),
+    )
+
+    await submitProviderToken('consent-1', 'bjornlunden', 'client_credentials', 'lundify-public-key-1234', 'company-A')
+      .catch(() => undefined)
+
+    expect(mockLogWarn).toHaveBeenCalledWith('Björn Lundén refused the company key probe', {
+      consentId: 'consent-1',
+      status: 403,
+      blStatus: 'FORBIDDEN',
+      blMessage: 'Calls to details:READ is out of allowed scope for service provider Arcim',
+    })
+    const logged = JSON.stringify(mockLogWarn.mock.calls)
+    expect(logged).not.toContain('lundify-public-key-1234')
+    expect(logged).not.toContain('bl-app-token')
+    expect(logged).not.toContain('trace-header-value')
+  })
+
+  it('logs a 500 the same way and masks the key when BL echoes it in its message', async () => {
+    mock.enqueue({ data: [{ id: 'consent-1' }] })
+    mockBlGet.mockRejectedValueOnce(
+      new BjornLundenApiError(
+        'Björn Lunden API error: 500',
+        500,
+        JSON.stringify({ body: { status: 'INTERNAL_SERVER_ERROR', message: 'No company for User-Key lundify-public-key-1234' } }),
+      ),
+    )
+
+    const err: unknown = await submitProviderToken(
+      'consent-1',
+      'bjornlunden',
+      'client_credentials',
+      'lundify-public-key-1234',
+      'company-A',
+    ).catch((e: unknown) => e)
+
+    expect(err).toMatchObject({ kind: 'company-key-not-found' })
+    expect(mockLogWarn).toHaveBeenCalledWith('Björn Lundén refused the company key probe', {
+      consentId: 'consent-1',
+      status: 500,
+      blStatus: 'INTERNAL_SERVER_ERROR',
+      blMessage: 'No company for User-Key [key]',
+    })
+    expect(JSON.stringify(mockLogWarn.mock.calls)).not.toContain('lundify-public-key-1234')
+  })
+
   it('keeps a 403 WITHOUT the scope wording as plain rejected credentials', async () => {
     mock.enqueue({ data: [{ id: 'consent-1' }] })
     mockBlGet.mockRejectedValueOnce(new BjornLundenApiError('Björn Lunden API error: 403', 403, ''))
