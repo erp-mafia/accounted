@@ -14,7 +14,7 @@
  * the writer cannot drift apart.
  */
 
-import { extensionForType } from './upload-types'
+import { INBOX_UPLOAD_TYPES, declaredDocumentType, extensionForType } from './upload-types'
 
 /** Stored on the row when a mail had no attachment and no text to keep. */
 export const NO_ATTACHMENTS_ERROR = 'Email had no attachments'
@@ -42,6 +42,12 @@ export function inboxErrorText(stored: string | null | undefined): InboxErrorTex
   const refused = REJECTED_TYPE.exec(text)
   if (!refused) return null
   // A type can carry parameters (text/calendar; method=REQUEST).
-  const ext = extensionForType(refused[1].split(';')[0].trim().toLowerCase())
+  const type = declaredDocumentType({ type: refused[1].split(';')[0].trim().toLowerCase() })
+  // The handler compares the declared type as written, so a PDF declared as
+  // "application/PDF" or with parameters, or a JPEG as image/jpg on older
+  // rows, was refused too. Telling that person to save it as a PDF or JPG
+  // would be wrong: such a row keeps its stored text.
+  if (INBOX_UPLOAD_TYPES.includes(type)) return null
+  const ext = extensionForType(type)
   return ext ? { key: 'error_file_type', values: { type: ext } } : { key: 'error_file_type_unnamed' }
 }

@@ -29,7 +29,9 @@ describe('the Inkorg says a stored error plainly', () => {
     expect(inboxErrorText(stored)).toEqual({ key: 'error_file_type', values: { type: '.xlsx' } })
     const sentence = shown(stored, 'sv')
     expect(sentence).toContain('.xlsx')
-    expect(sentence).toContain('spara den som PDF eller bild')
+    // The Inkorg refuses it; Arkiv and verifikat attachments take office files.
+    expect(sentence).toContain('Inkorgen tar inte emot')
+    expect(sentence).toContain('spara den som PDF, JPG eller PNG')
     expect(sentence).not.toContain('application/')
     expect(shown(stored, 'en')).toContain('.xlsx')
   })
@@ -50,6 +52,16 @@ describe('the Inkorg says a stored error plainly', () => {
   it('reads a type that carries parameters', () => {
     expect(inboxErrorText('Avvisad: filtypen application/vnd.ms-excel; name=x stöds inte'))
       .toEqual({ key: 'error_file_type', values: { type: '.xls' } })
+  })
+
+  it('keeps the stored text for a type the inbox takes, declared in another spelling', () => {
+    // The handler compares the declared type as written, so these were
+    // refused; "save it as a PDF" would be wrong for a PDF.
+    for (const type of ['application/PDF', 'application/pdf; name=kvitto.pdf', 'image/JPEG', 'image/jpg']) {
+      const stored = `Avvisad: filtypen ${type} stöds inte`
+      expect(inboxErrorText(stored)).toBeNull()
+      expect(shown(stored, 'sv')).toBe(stored)
+    }
   })
 
   it('shows every other stored sentence as written', () => {
