@@ -290,12 +290,13 @@ describe('gnubok_get_agent_briefing tool', () => {
       }
       return result.arkiv
     }
+    // Stubbed, so the value the run started with comes back after each test.
     afterEach(() => {
-      delete process.env.ARKIV_BRAIN_COMPANY_IDS
+      vi.unstubAllEnvs()
     })
 
     it('hands a company without the brain no ref that gnubok_get_record refuses there', async () => {
-      delete process.env.ARKIV_BRAIN_COMPANY_IDS
+      vi.stubEnv('ARKIV_BRAIN_COMPANY_IDS', '')
       const arkiv = await anchorsOf()
       expect(arkiv?.agreements).toBe(1)
       expect(arkiv?.anchors).toEqual([])
@@ -306,7 +307,7 @@ describe('gnubok_get_agent_briefing tool', () => {
     })
 
     it('hands a company with the brain its subject and its active agreements', async () => {
-      process.env.ARKIV_BRAIN_COMPANY_IDS = 'company-1'
+      vi.stubEnv('ARKIV_BRAIN_COMPANY_IDS', 'company-1')
       const arkiv = await anchorsOf()
       expect(arkiv?.anchors.map((a) => a.record_ref)).toEqual(['company:company-1', `agreement:${AGREEMENT.id}`])
     })
