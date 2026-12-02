@@ -169,7 +169,10 @@ export function computeExtraTax(input: ExtraTaxInput): ExtraTaxResult {
         : `${percentage} % av skattegrundande inkomst (${kr(target)}) är inte mer än skatteavdraget (${kr(input.statutoryTax)})`
   }
 
-  const cashLeft = truncateToWholeKronor(roundOre(input.grossSalary - input.netDeductions)) - input.statutoryTax
+  // Only the pay for work is cash to withhold from (SFL 10 kap. 3 §): a net
+  // row that repays the employee (netDeductions below 0) adds nothing.
+  const cashLeft =
+    truncateToWholeKronor(roundOre(input.grossSalary - Math.max(0, input.netDeductions))) - input.statutoryTax
   const cap = Math.max(0, cashLeft)
   const extra = Math.min(requested, cap)
   if (extra < requested) {
