@@ -230,6 +230,10 @@ const ALLOWED_MUTATION_TABLES = new Set(['pending_operations', 'idempotency_keys
  */
 const READ_ONLY_RPCS = new Set([
   'account_ib_floor',
+  // Whether the company's ledger summaries are built: STABLE SQL, asked by
+  // every account balance read (sumAccountBalance), so the skattekonto
+  // booking and sign-off previews reach it.
+  'ledger_account_days_ready',
   'standing_correction',
   // The trial balance (generateTrialBalance, both STABLE): the dividend
   // previews (gnubok_create_dividend, gnubok_book_dividend) read fritt eget
