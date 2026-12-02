@@ -840,7 +840,7 @@ export function decideIngestRow(
     batchIsImportFeed &&
     (bookedHandEnteredByBucket.get(bucketKey) ?? 0) > 0 &&
     unmatchedIncomingByBucket.get(bucketKey) === bookedHandEnteredByBucket.get(bucketKey)
-  const consumeBridgingTwin = (bucket: DescBucket): BucketEntry | null => {
+  const consumeBridgingTwin = (bucket: DescBucket, ownTextOnly = false): BucketEntry | null => {
     const entries = bucket.get(bucketKey)
     if (!entries || entries.length === 0) return null
     let bestIdx = -1
@@ -874,6 +874,7 @@ export function decideIngestRow(
         bestIdx = i
         bestLen = entry.desc.length
       }
+      if (ownTextOnly) continue
       // A row titled from its structured remittance still bridges a copy
       // stored under its former placeholder title, when no stored row
       // carries its own text (bridgesFormerPlaceholder).
@@ -900,8 +901,19 @@ export function decideIngestRow(
     const [consumed] = entries.splice(idx, 1)
     return consumed
   }
-  const bookedTwin = consumeBridgingTwin(existingMaps.booked)
-  const twin = bookedTwin ?? consumeBridgingTwin(existingMaps.unbookedImported)
+  // A row titled from its structured remittance first looks for a stored row
+  // carrying its own text in both maps, so a copy stored under its former
+  // placeholder title is taken only when neither holds one.
+  let bookedTwin: BucketEntry | null = null
+  let twin: BucketEntry | null = null
+  if (raw.was_placeholder_titled === true) {
+    bookedTwin = consumeBridgingTwin(existingMaps.booked, true)
+    twin = bookedTwin ?? consumeBridgingTwin(existingMaps.unbookedImported, true)
+  }
+  if (!twin) {
+    bookedTwin = consumeBridgingTwin(existingMaps.booked)
+    twin = bookedTwin ?? consumeBridgingTwin(existingMaps.unbookedImported)
+  }
   if (!twin) return { skip: false }
   return {
     skip: true,

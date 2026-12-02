@@ -122,6 +122,26 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(db.stored().map((row) => row.description).sort()).toEqual([FALLBACK_DESCRIPTION, 'Pris banktjänster enligt faktura'])
   })
 
+  it('takes a stored copy with its own text in either map before a stored placeholder copy', async () => {
+    const db = createIngestFakeDb()
+    // Outside the id family, so only the content bridge can pair them: a
+    // booked copy of a row with no text, and an unbooked copy of the fee.
+    const [textlessCopy] = read([bankFee({ reference: null })])
+    const [feeCopy] = read([bankFee()])
+    await ingest(db, [{ ...textlessCopy, external_id: 'eb_legacy_textless' }, { ...feeCopy, external_id: 'eb_legacy_fee' }])
+    db.book('eb_legacy_textless')
+
+    const result = await ingest(db, read([bankFee(), bankFee({ reference: null })]))
+
+    expect(result.imported).toBe(0)
+    expect(db.stored()).toHaveLength(2)
+  })
+
+  it('reads a placeholder the service names in English as no message', () => {
+    const [unknown] = read([bankRow({ description: 'Unknown', reference: 'Utlåningsränta' })])
+    expect(unknown).toMatchObject({ description: 'Utlåningsränta', was_placeholder_titled: true })
+  })
+
   it('the preview says what the commit does', async () => {
     const db = createIngestFakeDb()
     await ingest(db, readBeforeRemittanceTitle([bankFee(), bankRow({ description: 'Kortköp ICA' })]))

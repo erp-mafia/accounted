@@ -136,13 +136,12 @@ function looksLikeIban(value: string | null | undefined): boolean {
 }
 
 /**
- * Whether a text from the service is the bank's own words: not empty, and
- * not FALLBACK_DESCRIPTION, the title the service gives a row whose message
- * and counterparty name it found empty.
+ * Whether a text from the service is the bank's own words: not one ingest
+ * stores as FALLBACK_DESCRIPTION (empty, or a placeholder such as the one the
+ * service gives a row whose message and counterparty name it found empty).
  */
 function isBankText(text: string | null | undefined): text is string {
-  const trimmed = text?.trim()
-  return Boolean(trimmed) && trimmed!.toLowerCase() !== FALLBACK_DESCRIPTION.toLowerCase()
+  return normalizeImportedDescription(text).toLowerCase() !== FALLBACK_DESCRIPTION.toLowerCase()
 }
 
 /**
