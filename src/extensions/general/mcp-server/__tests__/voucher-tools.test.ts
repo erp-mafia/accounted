@@ -1807,6 +1807,42 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
     ).rejects.toMatchObject({ code: 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD' })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
+
+  // The engine never reverses a storno (CannotReverseStornoError in
+  // reverseEntry). The staging used to accept one in an open year, so the
+  // person approved a proposal that then failed at commit.
+  it('refuses the reversal of a storno entry with CANNOT_REVERSE_STORNO, staging nothing', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({
+      data: {
+        id: '33333333-3333-4333-8333-333333333333',
+        status: 'posted',
+        entry_date: '2026-05-12',
+        description: 'Storno av A12',
+        voucher_number: 13,
+        voucher_series: 'A',
+        fiscal_period_id: 'fp-1',
+        fiscal_periods: { name: '2026', is_closed: false, locked_at: null },
+        correction_of_id: null,
+        reverses_id: '44444444-4444-4444-8444-444444444444',
+        source_type: 'storno',
+        source_id: null,
+        lines: [
+          { account_number: '1930', debit_amount: 250, credit_amount: 0, line_description: null },
+          { account_number: '1010', debit_amount: 0, credit_amount: 250, line_description: null },
+        ],
+      },
+      error: null,
+    })
+    for (const answer of OPEN_STORNO_TARGET) enqueue(answer)
+
+    const refusal = await reverseEntry
+      .execute({ entry_id: '33333333-3333-4333-8333-333333333333' }, 'company-1', 'user-1', supabase as never)
+      .catch((err: unknown) => err)
+
+    expect(toToolError(refusal).error.code).toBe('CANNOT_REVERSE_STORNO')
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
 })
 
 // crm#1290: a correction of a verifikat in a year closed with a year-end
