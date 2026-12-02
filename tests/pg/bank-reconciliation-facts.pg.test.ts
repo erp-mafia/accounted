@@ -910,6 +910,14 @@ describe('getReconciliationStatus over get_bank_reconciliation_facts', () => {
       p_own_transaction_ids: [],
     })
     expect(legs.data).toEqual([])
+    const legsJson = await outsider.client.rpc('get_unexplained_bank_legs_json', {
+      p_company_id: b.companyId,
+      p_account_number: '1930',
+      p_low: '2026-01-01',
+      p_high: '2026-12-31',
+      p_own_transaction_ids: [],
+    })
+    expect(legsJson.data).toEqual([])
     const balance = (client: SupabaseClient) =>
       client.rpc('account_currency_balance', {
         p_company_id: b.companyId,
@@ -1335,5 +1343,34 @@ describe('get_unexplained_bank_legs', () => {
     expect(await legs(b, '1930', [ownRow])).toEqual([`${open} 1930`, `${own} 1930`, `${transfer} 1930`].sort())
     // Without an account the bank range 1910-1949 is read, on the journal.
     expect(await legs(b, null)).toEqual([`${open} 1930`, `${transfer} 1930`, `${transfer} 1940`].sort())
+  })
+
+  it('answers the same legs in the same order as one jsonb row through get_unexplained_bank_legs_json', async () => {
+    const b = await books()
+    await onBank(b, '2026-07-10', 62500)
+    await onBank(b, '2026-07-11', -25750)
+    await bankRow(b, '2026-07-12', 100, { entry: await onBank(b, '2026-07-12', 100) })
+    await verifikat(b, '2026-07-15', [
+      { account: '1930', credit: 40 },
+      { account: '1940', debit: 40 },
+    ])
+    for (const account of ['1930', null]) {
+      const args = {
+        p_company_id: b.companyId,
+        p_account_number: account,
+        p_low: '2026-07-01',
+        p_high: '2026-07-31',
+        p_own_transaction_ids: [],
+      }
+      const answer = await bothPaths(b, async () => {
+        const set = await b.client.rpc('get_unexplained_bank_legs', args)
+        const json = await b.client.rpc('get_unexplained_bank_legs_json', args)
+        if (set.error) throw new Error(set.error.message)
+        if (json.error) throw new Error(json.error.message)
+        expect(json.data, `account ${account}`).toEqual(set.data)
+        return json.data as unknown[]
+      })
+      expect(answer.length, `account ${account}`).toBe(account ? 3 : 4)
+    }
   })
 })

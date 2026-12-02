@@ -56,7 +56,7 @@ function leg(opts: {
 }
 
 /**
- * The answer of get_unexplained_bank_legs: the legs of the window's posted
+ * The answer of get_unexplained_bank_legs_json: the legs of the window's posted
  * verifikat on the account that nothing explains yet. The read's own rules
  * (scaffolding, the payment and bank-row anchors, the rows being explained)
  * are tested against Postgres in tests/pg/bank-reconciliation-facts.pg.test.ts;
@@ -118,7 +118,7 @@ describe('detectExplainingVoucherSets', () => {
     // ±7-day windows on the account, the rows themselves named.
     expect(supabase.from).not.toHaveBeenCalled()
     expect(supabase.rpc).toHaveBeenCalledTimes(1)
-    expect(supabase.rpc).toHaveBeenCalledWith('get_unexplained_bank_legs', {
+    expect(supabase.rpc).toHaveBeenCalledWith('get_unexplained_bank_legs_json', {
       p_company_id: COMPANY,
       p_account_number: '1930',
       p_low: '2026-07-23',
@@ -253,7 +253,7 @@ describe('detectExplainingVoucherSets', () => {
     expect(sets.size).toBe(0)
   })
 
-  it('searches every unexplained leg, past the 1000 rows one PostgREST answer holds', async () => {
+  it('searches every unexplained leg in one run, past the 1000 rows a set answer holds', async () => {
     // In the read's line order: a thousand legs of an earlier row's window
     // that explain nothing here, then the two that explain the aggregate.
     const legs = [
@@ -272,26 +272,17 @@ describe('detectExplainingVoucherSets', () => {
       debit_amount: l.debit_amount,
       credit_amount: l.credit_amount,
     }))
-    // PostgREST's max-rows: at most 1000 rows per answer, without an error;
-    // .range() picks the page.
-    const ranges: Array<[number, number]> = []
+    // PostgREST's max-rows: a set-returning function is cut at 1000 rows
+    // without an error; the jsonb wrapper answers every leg in one row.
     const capped = {
       from: vi.fn(),
-      rpc: vi.fn(() => {
-        let range: [number, number] = [0, legs.length - 1]
-        const builder = {
-          range(from: number, to: number) {
-            range = [from, to]
-            ranges.push(range)
-            return builder
-          },
-          then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) {
-            const [from, to] = range
-            return Promise.resolve({ data: legs.slice(from, Math.min(to + 1, from + 1000)), error: null }).then(resolve, reject)
-          },
-        }
-        return builder
-      }),
+      rpc: vi.fn((fn: string) =>
+        Promise.resolve(
+          fn === 'get_unexplained_bank_legs_json'
+            ? { data: legs, error: null }
+            : { data: legs.slice(0, 1000), error: null },
+        ),
+      ),
     }
 
     const sets = await detectExplainingVoucherSets(capped as never, {
@@ -301,9 +292,19 @@ describe('detectExplainingVoucherSets', () => {
     })
 
     expect(sets.get('tx-bg')?.vouchers.map((v) => v.journal_entry_id).sort()).toEqual(['A57', 'A58'])
-    expect(ranges).toEqual([
-      [0, 999],
-      [1000, 1999],
+    expect(capped.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the set-returning function while the wrapper is not in the database yet', async () => {
+    enqueue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.get_unexplained_bank_legs_json' } })
+    enqueueScan([
+      leg({ id: 'A57', date: '2026-07-31', debit: 62500 }),
+      leg({ id: 'A58', date: '2026-07-31', debit: 25750 }),
     ])
+
+    const sets = await run([row('tx-bg', '2026-07-31', 88250)])
+
+    expect(sets.get('tx-bg')?.vouchers.map((v) => v.journal_entry_id).sort()).toEqual(['A57', 'A58'])
+    expect(supabase.rpc.mock.calls.map(([fn]) => fn)).toEqual(['get_unexplained_bank_legs_json', 'get_unexplained_bank_legs'])
   })
 })

@@ -31,7 +31,6 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /** BAS "kassa och bank" range. 1910-1919 = kassa, 1920-1949 = bank/giro. */
 const BANK_ACCOUNT_LOW = 1910
@@ -692,12 +691,12 @@ export async function detectExplainingVoucherSets(
   // would report as explained, and keeps the legs' line order. The single
   // detector keeps its own reads.
   //
-  // Paged: the union of the rows' windows can hold thousands of legs (a
-  // migrated year scanned over the whole bank range), and PostgREST answers
-  // one read with at most 1000 rows and no error, so the legs past the
-  // thousandth were never searched. The function orders its rows by line id,
-  // a total order, so consecutive pages neither repeat nor skip a leg. A
-  // failed page throws and fails open like the single read did.
+  // Read through its jsonb wrapper (20261202131700): one row however many
+  // legs the window holds. The set-returning read was cut at 1000 rows by
+  // PostgREST without an error, so over a wide window (a migrated period
+  // across the whole bank range) an arbitrary part of the legs was never
+  // searched; paging it would run the whole plpgsql scan again for every
+  // page (see readCandidateLines in lib/reconciliation/bank-reconciliation.ts).
   const legArgs = {
     p_company_id: args.companyId,
     p_account_number: args.bankAccountNumber?.trim() || null,
@@ -707,9 +706,18 @@ export async function detectExplainingVoucherSets(
   }
   let legRows: UnexplainedLegRow[]
   try {
-    legRows = await fetchAllRows<UnexplainedLegRow>(({ from, to }) =>
-      supabase.rpc('get_unexplained_bank_legs', legArgs).range(from, to),
-    )
+    const { data, error } = await supabase.rpc('get_unexplained_bank_legs_json', legArgs)
+    if (!error) {
+      legRows = (Array.isArray(data) ? data : []) as UnexplainedLegRow[]
+    } else if (error.code === 'PGRST202' || error.code === '42883') {
+      // The code can be live a few minutes before its migration: until the
+      // wrapper exists, the set-returning read as before (at most 1000 legs).
+      const fallback = await supabase.rpc('get_unexplained_bank_legs', legArgs)
+      if (fallback.error) return result
+      legRows = (fallback.data ?? []) as UnexplainedLegRow[]
+    } else {
+      return result
+    }
   } catch {
     return result
   }
