@@ -307,6 +307,7 @@ import {
 import { skippedVouchersSentence } from '@/lib/import/skipped-vouchers'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { AccountMapping, ImportResult } from '@/lib/import/types'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import type { AccountVatTreatment } from '@/lib/vat/account-vat-treatment'
 import type { BASAccount } from '@/types'
 
@@ -4566,6 +4567,10 @@ export default function ArcimMigrationWorkspace({
             // voucher that failed validation, the accounts without a target)
             // and the reference for support: never the fallback text alone.
             const data = await res.json().catch(() => ({}))
+            // A company switch in another tab stopped this year before it
+            // started: the tab guard checks which company is active and
+            // raises its dialog.
+            noteActiveCompanyChanged(data?.error?.code)
             const failure = describeImportResponseFailure({ status: res.status, body: data })
             throw new UserFacingError(`${yearLabel}${formatImportFailure(failure)}`)
           }
