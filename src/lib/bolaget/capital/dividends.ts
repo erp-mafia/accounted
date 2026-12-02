@@ -21,8 +21,10 @@
  *   recordLedgerDividend
  *                    the one-time "who received" step for a dividend booked
  *                    before the aktiebok existed: recipients and amounts
- *                    entered by hand against the 2898 payout already in the
- *                    ledger, so KU31 can be filed for it.
+ *                    against the 2898 payout already in the ledger, so KU31
+ *                    can be filed for it. listPayoutsAwaitingRecipients
+ *                    lists those payouts with the aktiebok's split as the
+ *                    start; the person confirms or changes it.
  *
  * The functions take plain inputs, so a stämma decision (W2) or an owner
  * tax view (W4) can call them. Every write is dry-runnable; the dry run
@@ -1111,6 +1113,87 @@ export interface LedgerPayout {
  */
 export async function listLedgerDividendPayouts(supabase: SupabaseClient, companyId: string, year: number): Promise<LedgerPayout[]> {
   return unlinkedPayouts(supabase, companyId, `${year}-01-01`, `${year}-12-31`)
+}
+
+/**
+ * Of these posted verifikat, the ones whose credits are all on eget kapital
+ * (20xx): a decision undone by hand (D 2898 / K 2098), not money paid out.
+ */
+async function equityOnlyEntries(supabase: SupabaseClient, companyId: string, entryIds: readonly string[]): Promise<Set<string>> {
+  if (entryIds.length === 0) return new Set()
+  const lines = await fetchEntryLines<{ journal_entry_id: string; account_number: string }>({
+    supabase,
+    lineColumns: 'journal_entry_id, account_number, credit_amount',
+    filterEntries: (q) => q.eq('company_id', companyId).in('id', [...entryIds]),
+    filterLines: (q) => q.gt('credit_amount', 0),
+  })
+  const credited = new Map<string, string[]>()
+  for (const line of lines) credited.set(line.journal_entry_id, [...(credited.get(line.journal_entry_id) ?? []), line.account_number])
+  return new Set([...credited].filter(([, accounts]) => accounts.length > 0 && accounts.every((a) => a.startsWith('20'))).map(([id]) => id))
+}
+
+/**
+ * The payouts of a year in the ledger that KU31 still lacks the recipients
+ * of: listLedgerDividendPayouts less a decision undone by hand (only eget
+ * kapital credited) and less, for each dividend in the register that is not
+ * yet paid, the payout its pay step links (its amount, on or after its
+ * decision day): recording recipients for that one would report the same
+ * money twice.
+ */
+export async function payoutsAwaitingRecipients(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: number,
+  dividends: ReadonlyArray<Pick<DividendRow, 'status' | 'decided_on' | 'total_amount'>>,
+): Promise<LedgerPayout[]> {
+  const payouts = await listLedgerDividendPayouts(supabase, companyId, year)
+  if (payouts.length === 0) return []
+  const undone = await equityOnlyEntries(supabase, companyId, payouts.map((p) => p.journal_entry_id))
+  const left = payouts.filter((p) => !undone.has(p.journal_entry_id))
+  for (const d of dividends) {
+    if (d.status !== 'decided' && d.status !== 'booked') continue
+    const match = left.findIndex((p) => p.amount === roundOre(Number(d.total_amount)) && p.entry_date >= d.decided_on)
+    if (match >= 0) left.splice(match, 1)
+  }
+  return left
+}
+
+/** Who received a payout, as the aktiebok splits it: where "who received" starts. */
+export interface LedgerRecipientSuggestion {
+  /** The aktiebok day the split rests on: the payout's day, or today when the aktiebok has no holders on it. */
+  as_of: string
+  rows: Array<{ party_id: string; name: string; share_count: number; amount: number }>
+}
+
+export interface LedgerPayoutAwaiting extends LedgerPayout {
+  suggestion: LedgerRecipientSuggestion
+}
+
+async function suggestLedgerRecipients(ctx: OperationContext, payout: LedgerPayout): Promise<LedgerRecipientSuggestion> {
+  const on = (day: string) =>
+    splitFromRegister(ctx, { recordDate: day, decidedOn: day, paymentDate: day, shareClassIds: null, amountPerShare: null, total: payout.amount })
+  let split = await on(payout.entry_date)
+  // An aktiebok set up after the payout has no holders on its day: today's holders are the better start.
+  if (split.rows.length === 0) split = await on(todayIsoStockholm())
+  return {
+    as_of: split.asOf,
+    rows: split.rows.map((r) => ({ party_id: r.party_id, name: split.parties.get(r.party_id)?.name ?? '', share_count: r.share_count, amount: r.amount })),
+  }
+}
+
+/**
+ * The payouts of a year awaiting recipients (payoutsAwaitingRecipients),
+ * each with the split the aktiebok gives it: the payout as a total over the
+ * holders' shares, in whole öre summing to the payout (splitDividend). A
+ * suggestion the person checks and changes before it is saved; no holders
+ * gives no rows.
+ */
+export async function listPayoutsAwaitingRecipients(ctx: OperationContext, year: number): Promise<LedgerPayoutAwaiting[]> {
+  const dividends = await loadDividends(ctx.supabase, ctx.companyId)
+  const payouts = await payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, dividends)
+  const out: LedgerPayoutAwaiting[] = []
+  for (const payout of payouts) out.push({ ...payout, suggestion: await suggestLedgerRecipients(ctx, payout) })
+  return out
 }
 
 export interface LedgerDividendInput {

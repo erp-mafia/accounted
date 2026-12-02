@@ -9,7 +9,10 @@
  *                                        the kontrolluppgifter deadline the
  *                                        generator already raises
  *                                        (lib/tax/deadline-config.ts), so
- *                                        the two never duplicate.
+ *                                        the two never duplicate. Raised by
+ *                                        a dividend in the register, and
+ *                                        daily for a payout only in the
+ *                                        ledger (raiseLedgerKu31Deadlines).
  *   bolaget:capital:<id>:registration    nyemission 6 months (ABL 13:27),
  *                                        fondemission genast (12:10),
  *                                        minskning 4 months (20:19).
@@ -21,10 +24,15 @@
  * A reminder is a help, never the record: a failed write is logged and the
  * capital event stands.
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { keepsShareRegister, parseEntityType } from '@/lib/company/entity-type'
+import { isBolagetEnabled } from '@/lib/env/bolaget-switch'
 import type { OperationContext } from '@/lib/operations/types'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { writeSystemDeadline, type SystemDeadlineDraft, type SystemDeadlineRow } from '../system-deadlines'
+import { incomeYearToFile } from './filing-year'
 
 export type CapitalDeadlineDraft = SystemDeadlineDraft
 
@@ -71,19 +79,9 @@ export function ku31DeadlineKey(year: number): string {
   return `bolaget:ku31:${year}`
 }
 
-/**
- * The KU31 reminder for an inkomstår in which a dividend is paid: 31
- * January the year after (SFL 24:1). Left to the existing kontrolluppgifter
- * deadline when the company has turned it on.
- */
-export async function syncKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
-  const { data } = await ctx.supabase
-    .from('company_settings')
-    .select('kontrolluppgifter_enabled')
-    .eq('company_id', ctx.companyId)
-    .maybeSingle()
-  if ((data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return
-  await upsertCapitalDeadline(ctx, {
+/** The KU31 reminder for an inkomstår in which a dividend is paid: 31 January the year after (SFL 24:1). */
+export function ku31DeadlineDraft(year: number): CapitalDeadlineDraft {
+  return {
     sourceKey: ku31DeadlineKey(year),
     title: `Kontrolluppgift KU31 (utdelning) för inkomstår ${year}`,
     dueOn: `${year + 1}-01-31`,
@@ -92,5 +90,81 @@ export async function syncKu31Deadline(ctx: OperationContext, year: number): Pro
       `Utdelning har betalats ut under ${year}. Kontrolluppgift KU31 för varje fysisk person och dödsbo som fått utdelning ` +
       `ska lämnas till Skatteverket senast den 31 januari ${year + 1} (24 kap. 1 § skatteförfarandelagen). ` +
       'Filen skapas under Bolaget, Kapital, och lämnas i Skatteverkets e-tjänst Lämna kontrolluppgifter.',
+  }
+}
+
+/**
+ * The KU31 reminder for a dividend in the register. Left to the existing
+ * kontrolluppgifter deadline when the company has turned it on.
+ */
+export async function syncKu31Deadline(ctx: OperationContext, year: number): Promise<void> {
+  const { data } = await ctx.supabase
+    .from('company_settings')
+    .select('kontrolluppgifter_enabled')
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if ((data as { kontrolluppgifter_enabled: boolean | null } | null)?.kontrolluppgifter_enabled) return
+  await upsertCapitalDeadline(ctx, ku31DeadlineDraft(year))
+}
+
+/** The rows whose `column` is one of the ids (and `eq` holds), read slice by slice. */
+async function readIn<T>(
+  service: SupabaseClient,
+  table: string,
+  columns: string,
+  column: string,
+  ids: readonly string[],
+  eq?: { column: string; value: string },
+): Promise<T[]> {
+  const { data, error } = await readInSlices<T>(ids, (slice) => {
+    const base = service.from(table).select(columns).in(column, slice)
+    return eq ? base.eq(eq.column, eq.value) : base
   })
+  if (error) throw new Error(`${table} read failed: ${error.message}`)
+  return data
+}
+
+/**
+ * The KU31 reminder for every company whose ledger pays a dividend in the
+ * inkomstår to file (incomeYearToFile): a posted verifikat debiting 2898
+ * that is not a storno (companies_with_dividend_payouts), in the register or
+ * not yet. The daily deadline run calls it, so a dividend paid before the
+ * aktiebok existed gets the reminder too. Inserted where the company has
+ * none for the year; one that exists, open, completed or dismissed, is left
+ * as it is. Left out: a company with the kontrolluppgifter deadline turned
+ * on (as in syncKu31Deadline), an archived one, and one outside the Bolaget
+ * rollout or of a legal form without an aktiebok. A failed insert is
+ * counted and the run goes on.
+ */
+export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: string): Promise<{ year: number; raised: number; failed: number }> {
+  const year = incomeYearToFile(today)
+  const { data, error } = await service.rpc('companies_with_dividend_payouts', { p_from: `${year}-01-01`, p_to: `${year}-12-31` })
+  if (error) throw new Error(`companies_with_dividend_payouts failed: ${error.message}`)
+  const paying = [...new Set(((data ?? []) as Array<{ company_id: string }>).map((r) => r.company_id))].filter((id) => isBolagetEnabled(id))
+  if (paying.length === 0) return { year, raised: 0, failed: 0 }
+
+  const key = ku31DeadlineKey(year)
+  const [companies, settings, existing] = await Promise.all([
+    readIn<{ id: string; entity_type: string | null; archived_at: string | null }>(service, 'companies', 'id, entity_type, archived_at', 'id', paying),
+    readIn<{ company_id: string; kontrolluppgifter_enabled: boolean | null }>(service, 'company_settings', 'company_id, kontrolluppgifter_enabled', 'company_id', paying),
+    readIn<{ company_id: string }>(service, 'deadlines', 'company_id', 'company_id', paying, { column: 'source_key', value: key }),
+  ])
+  const keepsRegister = new Set(companies.filter((c) => !c.archived_at && keepsShareRegister(parseEntityType(c.entity_type))).map((c) => c.id))
+  const ownKuDeadline = new Set(settings.filter((s) => s.kontrolluppgifter_enabled).map((s) => s.company_id))
+  const reminded = new Set(existing.map((d) => d.company_id))
+
+  const draft = ku31DeadlineDraft(year)
+  const now = new Date().toISOString()
+  let raised = 0
+  let failed = 0
+  for (const companyId of paying) {
+    if (!keepsRegister.has(companyId) || ownKuDeadline.has(companyId) || reminded.has(companyId)) continue
+    try {
+      await writeSystemDeadline(service, companyId, draft, null, today, now)
+      raised += 1
+    } catch {
+      failed += 1
+    }
+  }
+  return { year, raised, failed }
 }

@@ -21616,6 +21616,13 @@
     "field_recipient": "Mottagare",
     "ledger_add_recipient": "Lägg till mottagare",
     "ledger_personnummer_hint": "Personnummer anges för varje person under Aktiebok.",
+    "col_voucher": "Verifikat",
+    "ku31_ledger_heading": "Utbetalningar utan mottagare",
+    "ku31_ledger_action": "Ange mottagare",
+    "blocker_ledger_payout": "{count, plural, one {en utbetalning på 2898 saknar mottagare} other {# utbetalningar på 2898 saknar mottagare}}",
+    "dividends_empty_ledger_body": "{count, plural, one {En utbetalning av utdelning under {year} finns i bokföringen men inte här} other {# utbetalningar av utdelning under {year} finns i bokföringen men inte här}}. Ange mottagare under Kontrolluppgift KU31.",
+    "ledger_split_note": "Fördelat enligt aktieboken den {date}. Ändra om utdelningen gick till någon annan.",
+    "ledger_remove_recipient": "Ta bort",
     "ledger_confirm": "Spara mottagarna",
     "ledger_saved": "Mottagarna är sparade",
     "ledger_failed": "Kunde inte spara mottagarna"
