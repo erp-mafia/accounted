@@ -3,7 +3,8 @@
  *
  * The approval (commitSendInvoice) refuses to email an invoice that is no
  * longer a draft: sent, overdue, partly or fully paid, credited, written off
- * or cancelled, and a credit note. The staging answered none of these, so an
+ * or cancelled, and a credit note that is not issued, linked and finished.
+ * The staging answered none of these, so an
  * agent staged the send, the person approved it, and only then was it
  * refused. Staging now gives the approval's own answer and stages nothing.
  */
@@ -96,18 +97,19 @@ describe('gnubok_send_invoice: an invoice that already went out is refused at st
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 
-  it('an issued credit note: INVOICE_SEND_CREDIT_NOTE_ISSUED and nothing staged', async () => {
+  it('an issued credit note whose original cannot be read: INVOICE_CREDIT_ORIGINAL_NOT_FOUND and nothing staged', async () => {
+    // An issued, linked and finished credit note is emailed (lib/invoices/credit-note-email.ts);
+    // one whose original the read does not find is refused before anything is staged.
     const { result, findCall } = await stage(invoice({ credited_invoice_id: 'orig-1', total: -1250 }))
 
-    const thrown = await result.catch((err: unknown) => err)
-    expect(thrown).toMatchObject({
-      code: 'INVOICE_SEND_CREDIT_NOTE_ISSUED',
-      remediation: { tool: 'gnubok_get_invoice_pdf', args: { invoice_id: 'inv-1' } },
-    })
-    // Both languages say the same thing: download the PDF and send it yourself.
-    const envelope = getStructuredError(thrown)
-    expect(envelope.message_sv).toContain('Ladda ner PDF:en')
-    expect(envelope.message_en).toContain('Download its PDF')
+    await expect(result).rejects.toMatchObject({ code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('a cancelled credit note: INVOICE_SEND_CANCELLED and nothing staged', async () => {
+    const { result, findCall } = await stage(invoice({ status: 'cancelled', credited_invoice_id: 'orig-1', total: -1250 }))
+
+    await expect(result).rejects.toMatchObject({ code: 'INVOICE_SEND_CANCELLED' })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 

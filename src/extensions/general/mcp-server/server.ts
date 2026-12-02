@@ -12978,7 +12978,8 @@ export const tools: McpTool[] = [
       // A kreditfaktura is emailed issued, linked and finished; the approval
       // checks the same (lib/invoices/credit-note-email.ts). Every other
       // document is refused by the rule the approval applies (emailSendRefusal).
-      if (isCreditNoteDocument(invoice)) {
+      const isCreditNote = isCreditNoteDocument(invoice)
+      if (isCreditNote) {
         const original = await readCreditNoteEmailOriginal(supabase, companyId, invoice)
         const method = original
           ? (await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle()).data
