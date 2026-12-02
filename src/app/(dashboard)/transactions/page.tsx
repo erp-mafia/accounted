@@ -118,6 +118,7 @@ import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { getCountryName } from '@/lib/vat/country-codes'
 import { resolveDetachErrorMessage } from '@/components/transactions/detach-underlag'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -2946,6 +2947,19 @@ export default function TransactionsPage() {
           }
           confirmed += (payload.data?.confirmed ?? []).length
           skipped += (payload.data?.skipped ?? []).length
+          // The server stopped part-way at a company switch in another tab:
+          // the rows it did not reach were not linked and the next chunk is
+          // not sent. The tab guard checks which company is active and
+          // raises its dialog.
+          if (payload.data?.stopped === ACTIVE_COMPANY_CHANGED) {
+            noteActiveCompanyChanged(payload.data.stopped)
+            toast({
+              title: t('review_confirm_failed'),
+              description: getErrorMessage({ error: { code: ACTIVE_COMPANY_CHANGED } }, { context: 'transaction' }),
+              variant: 'destructive',
+            })
+            return
+          }
         }
         toast({
           title: t('review_confirm_done_title', { count: confirmed }),
