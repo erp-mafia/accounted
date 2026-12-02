@@ -1745,6 +1745,50 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
     ).rejects.toThrow(/posted entries can be reversed/i)
   })
 
+  // An agent undoing a makulering it regretted staged a storno of the storno;
+  // the engine refuses that at approval every time (CannotReverseStornoError),
+  // so the person approved a card that could only fail.
+  it('refuses a storno verifikat before anything is staged, with the engine\'s own answer', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({
+      data: {
+        id: '33333333-3333-3333-3333-333333333333',
+        status: 'posted',
+        entry_date: '2026-05-12',
+        description: 'Makulering: Kontorsmaterial',
+        voucher_number: 146,
+        voucher_series: 'A',
+        fiscal_period_id: 'fp-1',
+        correction_of_id: null,
+        reverses_id: '44444444-4444-4444-8444-444444444444',
+        source_type: 'storno',
+        source_id: null,
+        fiscal_periods: { name: '2026', is_closed: false, locked_at: null },
+        lines: [],
+      },
+      error: null,
+    })
+    const { getStructuredError } = await import('@/lib/errors/get-structured-error')
+
+    let thrown: unknown
+    try {
+      await reverseEntry.execute(
+        { entry_id: '33333333-3333-3333-3333-333333333333' },
+        'company-1',
+        'user-1',
+        supabase as never,
+      )
+    } catch (err) {
+      thrown = err
+    }
+
+    expect(thrown).toMatchObject({ code: 'CANNOT_REVERSE_STORNO' })
+    const envelope = getStructuredError(thrown)
+    expect(envelope.code).toBe('CANNOT_REVERSE_STORNO')
+    expect(envelope.message_sv).toMatch(/bokför den på nytt/)
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('rejects when the original entry is in a closed period', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({
