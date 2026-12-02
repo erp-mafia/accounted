@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { BO_CONTROL_KINDS, confirmBeneficialOwners, loadBeneficialOwnerView } from '@/lib/bolaget/beneficial-owners'
-import { addCompanyRole, endCompanyRole, loadRoles, setSignatoryRule } from '@/lib/bolaget/roles'
+import { addCompanyRole, correctCompanyRole, endCompanyRole, loadRoles, removeCompanyRole, setSignatoryRule } from '@/lib/bolaget/roles'
 import { createShareClass, loadShareRegisterData, registerShareEvent, updateShareClass } from '@/lib/bolaget/share-register'
 import { rolesView, shareEventsView, shareRegisterView } from '@/lib/bolaget/view'
 import { COMPANY_ROLE_KINDS, SHARE_EVENT_KINDS, TRANSFER_REASONS, type ShareClass } from '@/lib/bolaget/types'
@@ -638,10 +638,10 @@ export const companyRolesCreate = defineOperation({
   docs: {
     summary: 'Add a role from a date: board member, chair, suppleant, VD, vice VD, firmatecknare, revisor or contact person.',
     description:
-      'A role is end-dated, never deleted (POST /company-roles/{id}/end). The same person can hold several roles. A board change takes effect when Bolagsverket has the notice (ABL 8:13): registered_at records when. Dry-runnable.',
+      'A role that ends is end-dated and kept (POST /company-roles/{id}/end); one entered wrong is corrected (POST /company-roles/{id}/correct) or removed (DELETE /company-roles/{id}). The same person can hold several roles. A board change takes effect when Bolagsverket has the notice (ABL 8:13): registered_at records when. Dry-runnable.',
     useWhen: 'The stämma elected a board member, the board appointed a VD, or a firmatecknare was added.',
     doNotUseFor: 'Verkliga huvudmän (POST /beneficial-owners/assessments records them with the LRVH 2:1 record).',
-    pitfalls: ['COMPANY_ROLE_DUPLICATE: the person already holds that role.', 'Filing the change with Bolagsverket is done at verksamt.se.'],
+    pitfalls: ['COMPANY_ROLE_DUPLICATE: the person already holds that role for part of that time.', 'valid_from is the day the person took the role (the stämma or board decision), not today: for a board that already sits, the day it was elected.', 'Filing the change with Bolagsverket is done at verksamt.se.'],
     example: { request: { name: 'Bo Ek', role: 'styrelseledamot', valid_from: '2026-06-15' }, response: { data: { company_role_id: '1f3c…', party_id: '9c1e…', role: 'styrelseledamot', valid_from: '2026-06-15' }, meta: META } },
   },
   input: z
@@ -704,7 +704,7 @@ export const companyRolesEnd = defineOperation({
     summary: 'End a role on a date (the last day in it). The row is kept.',
     description: 'An ended role cannot be ended again; the history stays for the records. Dry-runnable.',
     useWhen: 'A board member left, a VD resigned, a revisor was replaced.',
-    doNotUseFor: 'Removing a wrongly entered role: end it on its start date and add the right one.',
+    doNotUseFor: 'A role entered wrong (POST /company-roles/{id}/correct) or by mistake (DELETE /company-roles/{id}).',
     pitfalls: ['COMPANY_ROLE_ALREADY_ENDED.'],
     example: { request: { valid_to: '2026-06-14' }, response: { data: { company_role_id: '1f3c…', valid_to: '2026-06-14' }, meta: META } },
   },
@@ -725,6 +725,105 @@ export const companyRolesEnd = defineOperation({
       const { end_reason, ...end } = input
       return endCompanyRole(ctx, { ...end, reason: end_reason }, { dryRun })
     }),
+})
+
+const ROLE_ID = z.string().uuid().describe('The role (company_role_id).')
+const NOT_CORRECTABLE = 'COMPANY_ROLE_NOT_CORRECTABLE: a role a signed protocol made or ended, or a verklig huvudman, only ends.'
+
+export const companyRolesCorrect = defineOperation({
+  id: 'company-roles.correct',
+  kind: 'write',
+  scope: 'companies:write',
+  risk: 'low',
+  reversible: false,
+  docs: {
+    summary: 'Correct a role entered wrong: the person, the role, the first or last day, or when Bolagsverket registered it.',
+    description:
+      'Changes the role in place; the audit log keeps what it said. Fields left out stay; valid_to null means the role has not ended. A role seeded from the registry becomes the person\'s entry. Dry-runnable: the preview shows before and after.',
+    useWhen: 'A role was typed in with the wrong date, role or person, or the registry gave a wrong start date.',
+    doNotUseFor: 'A role that really ended (POST /company-roles/{id}/end): ending keeps the history. A role that never held (DELETE /company-roles/{id}).',
+    pitfalls: [NOT_CORRECTABLE, 'COMPANY_ROLE_DUPLICATE: the person holds that role in another row for part of that time.'],
+    example: { request: { valid_from: '2013-10-27' }, response: { data: { company_role_id: '1f3c…', party_id: '9c1e…', role: 'styrelsesuppleant', valid_from: '2013-10-27', valid_to: null }, meta: META } },
+  },
+  input: z
+    .object({
+      company_role_id: ROLE_ID,
+      party_id: PARTY_ID.nullish().describe('Another person already in the register.'),
+      name: NAME.nullish().describe('Or another person by name.'),
+      kind: KIND.nullish().describe('person (default) or company (a revisionsbolag).'),
+      org_number: ORG.nullish().describe('A company\'s org number. Never a personnummer.'),
+      role: z.enum(COMPANY_ROLE_KINDS.filter((r) => r !== 'verklig_huvudman') as [string, ...string[]]).optional(),
+      valid_from: saneIsoDateSchema.optional().describe('First day in the role.'),
+      valid_to: saneIsoDateSchema.nullish().describe('Last day in the role; null when it has not ended.'),
+      registered_at: saneIsoDateSchema.nullish().describe('When Bolagsverket registered it; null when it has not.'),
+    })
+    .strict(),
+  output: z.object({ company_role_id: z.string(), party_id: z.string(), role: z.string(), valid_from: z.string().nullable(), valid_to: z.string().nullable() }),
+  errorCodes: [
+    ...ADMIN_WRITE_CODES,
+    'COMPANY_ROLE_NOT_FOUND',
+    'COMPANY_ROLE_NOT_CORRECTABLE',
+    'COMPANY_ROLE_DUPLICATE',
+    'BOLAGET_DATES_INVALID',
+    'BOLAGET_PARTY_NOT_FOUND',
+    'BOLAGET_PARTY_INVALID',
+    'BOLAGET_PERSONNUMMER_IN_APP_ONLY',
+  ],
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/company-roles/:id/correct', pathParams: { id: 'company_role_id' } },
+  mcp: {
+    name: 'gnubok_correct_company_role',
+    title: 'Correct Company Role',
+    description: 'Stage correcting a role entered wrong (board, VD, firmatecknare, revisor): its person, role, dates or registration date.',
+    visibility: 'search',
+    keywords: ['rätta roll', 'ändra roll', 'fel datum styrelse', 'ändra styrelse', 'fel tillträdesdatum'],
+    stage: { pendingType: 'correct_company_role', title: () => 'Rätta roll' },
+  },
+  run: (ctx, input, { dryRun }) =>
+    adminGated(ctx, () => {
+      const named = input.party_id || input.name
+      return correctCompanyRole(
+        ctx,
+        {
+          company_role_id: input.company_role_id,
+          party: named ? { party_id: input.party_id ?? null, name: input.name ?? null, kind: input.kind ?? null, org_number: input.org_number ?? null } : null,
+          role: input.role as never,
+          valid_from: input.valid_from,
+          valid_to: input.valid_to,
+          registered_at: input.registered_at,
+        },
+        { dryRun },
+      )
+    }),
+})
+
+export const companyRolesRemove = defineOperation({
+  id: 'company-roles.remove',
+  kind: 'write',
+  scope: 'companies:write',
+  risk: 'low',
+  reversible: false,
+  docs: {
+    summary: 'Remove a role entered by mistake, one that never held.',
+    description: 'The row goes; the audit log keeps it. A role that held and ended is ended instead (POST /company-roles/{id}/end), so the history stays. Dry-runnable.',
+    useWhen: 'A role was added twice, or for someone who never held it.',
+    doNotUseFor: 'A role that really ended (POST /company-roles/{id}/end). A wrong date or person (POST /company-roles/{id}/correct).',
+    pitfalls: [NOT_CORRECTABLE],
+    example: { response: { data: { company_role_id: '1f3c…', removed: true }, meta: META } },
+  },
+  input: z.object({ company_role_id: ROLE_ID }).strict(),
+  output: z.object({ company_role_id: z.string(), removed: z.literal(true) }),
+  errorCodes: [...ADMIN_WRITE_CODES, 'COMPANY_ROLE_NOT_FOUND', 'COMPANY_ROLE_NOT_CORRECTABLE'],
+  http: { method: 'DELETE', path: '/api/v1/companies/:companyId/company-roles/:id', pathParams: { id: 'company_role_id' } },
+  mcp: {
+    name: 'gnubok_remove_company_role',
+    title: 'Remove Company Role',
+    description: 'Stage removing a role entered by mistake. A role that really ended is ended with gnubok_end_company_role instead.',
+    visibility: 'search',
+    keywords: ['ta bort roll', 'felregistrerad roll', 'radera styrelseledamot'],
+    hints: { destructive: true },
+    stage: { pendingType: 'remove_company_role', title: () => 'Ta bort roll' },
+  },
+  run: (ctx, input, { dryRun }) => adminGated(ctx, () => removeCompanyRole(ctx, input, { dryRun })),
 })
 
 export const signatoryRulesSet = defineOperation({
@@ -834,6 +933,8 @@ export const BOLAGET_OPERATIONS = [
   companyRolesList,
   companyRolesCreate,
   companyRolesEnd,
+  companyRolesCorrect,
+  companyRolesRemove,
   signatoryRulesSet,
   beneficialOwnersGet,
   beneficialOwnersConfirm,

@@ -340,6 +340,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/bolaget/share-classes/:id': covered([`PATCH ${V}/share-classes/:id`, 'gnubok_update_share_class']),
   'POST /api/bolaget/roles': covered([`POST ${V}/company-roles`, 'gnubok_add_company_role']),
   'POST /api/bolaget/roles/:id/end': covered([`POST ${V}/company-roles/:id/end`, 'gnubok_end_company_role']),
+  'POST /api/bolaget/roles/:id/correct': covered([`POST ${V}/company-roles/:id/correct`, 'gnubok_correct_company_role']),
+  'DELETE /api/bolaget/roles/:id': covered([`DELETE ${V}/company-roles/:id`, 'gnubok_remove_company_role']),
   'POST /api/bolaget/signatory-rules': covered([`POST ${V}/signatory-rules`, 'gnubok_set_signatory_rule']),
   'POST /api/bolaget/beneficial-owners/assessments': covered([`POST ${V}/beneficial-owners/assessments`, 'gnubok_confirm_beneficial_owners']),
   'PATCH /api/bolaget/people/:partyId': uiOnly(

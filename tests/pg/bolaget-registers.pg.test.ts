@@ -5,8 +5,8 @@
  * register has moved on since it was checked, a share class change adds a
  * dated note, the aktiebok is append-only and numbered in sequence,
  * the replay refuses a share held twice or a transfer of shares the
- * transferor does not hold, a rattelse voids an entry, roles are end-dated
- * never deleted, the personnummer table is out of members' reach and out of
+ * transferor does not hold, a rattelse voids an entry, a role typed in is
+ * corrected or removed while one a protocol made only ends, the personnummer table is out of members' reach and out of
  * audit_log, and RLS keeps every register to its company.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -413,26 +413,76 @@ describe('aktiebok: a share class change is a dated note (ABL 5:5 p. 5, 5:9)', (
   })
 })
 
-describe('roles over time', () => {
-  it('end-dates a role once and never changes who or what, nor deletes it', async () => {
-    const person = await party(a, 'Styrelse Person')
+describe('roles over time (20261029210000, corrections 20261202150000)', () => {
+  async function role(company: Company, partyId: string, extra: { role?: string; source?: string; decisionId?: string | null; details?: string } = {}): Promise<string> {
     const res = await getPool().query<{ id: string }>(
-      `INSERT INTO public.company_roles (company_id, party_id, role, valid_from, source) VALUES ($1, $2, 'styrelseledamot', '2020-01-01', 'person') RETURNING id`,
-      [a.companyId, person],
+      `INSERT INTO public.company_roles (company_id, party_id, role, valid_from, source, decision_id, details)
+       VALUES ($1, $2, $3, '2026-12-02', $4, $5, $6::jsonb) RETURNING id`,
+      [company.companyId, partyId, extra.role ?? 'styrelsesuppleant', extra.source ?? 'person', extra.decisionId ?? null, extra.details ?? '{}'],
     )
-    const roleId = res.rows[0]!.id
-    await expect(getPool().query(`UPDATE public.company_roles SET role = 'vd' WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    return res.rows[0]!.id
+  }
+
+  it('corrects a role typed in: person, role and dates, but never into an LRVH record or a protocol', async () => {
+    const person = await party(a, 'Rättad Suppleant')
+    const other = await party(a, 'Annan Person')
+    const roleId = await role(a, person)
+    await getPool().query(`UPDATE public.company_roles SET valid_from = '2013-10-27' WHERE id = $1`, [roleId])
     await getPool().query(`UPDATE public.company_roles SET valid_to = '2024-06-30' WHERE id = $1`, [roleId])
-    await expect(getPool().query(`UPDATE public.company_roles SET valid_to = '2024-07-31' WHERE id = $1`, [roleId])).rejects.toThrow(
+    // An end set wrong is set again, or taken back.
+    await getPool().query(`UPDATE public.company_roles SET valid_to = NULL, role = 'styrelseledamot', party_id = $2 WHERE id = $1`, [roleId, other])
+    const row = (await getPool().query(`SELECT party_id, role, valid_from, valid_to FROM public.company_roles WHERE id = $1`, [roleId])).rows[0]
+    expect(row).toMatchObject({ party_id: other, role: 'styrelseledamot', valid_to: null })
+    await expect(getPool().query(`UPDATE public.company_roles SET role = 'verklig_huvudman' WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    await expect(getPool().query(`UPDATE public.company_roles SET source = 'decision' WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    await expect(getPool().query(`UPDATE public.company_roles SET decision_id = $2 WHERE id = $1`, [roleId, randomUUID()])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    await expect(getPool().query(`UPDATE public.company_roles SET company_id = $2 WHERE id = $1`, [roleId, b.companyId])).rejects.toThrow()
+    await expect(getPool().query(`UPDATE public.company_roles SET valid_to = '2000-01-01' WHERE id = $1`, [roleId])).rejects.toMatchObject({ code: '23514' })
+  })
+
+  it('turns a role seeded from the registry into the person\'s entry when corrected', async () => {
+    const person = await party(a, 'Registrets Ledamot')
+    const roleId = await role(a, person, { role: 'styrelseledamot', source: 'registry_tic' })
+    await getPool().query(`UPDATE public.company_roles SET valid_from = '2019-05-01', source = 'person' WHERE id = $1`, [roleId])
+    expect((await getPool().query(`SELECT source FROM public.company_roles WHERE id = $1`, [roleId])).rows[0]).toEqual({ source: 'person' })
+  })
+
+  it('removes a role entered by mistake, only for the company\'s writers', async () => {
+    const person = await party(a, 'Felinlagd Person')
+    const roleId = await role(a, person)
+    const removedByB = await withUserContext(b.userId, async (client) =>
+      (await client.query('DELETE FROM public.company_roles WHERE id = $1', [roleId])).rowCount)
+    expect(removedByB).toBe(0)
+    const removedByOwner = await withUserContext(a.userId, async (client) =>
+      (await client.query('DELETE FROM public.company_roles WHERE id = $1', [roleId])).rowCount)
+    expect(removedByOwner).toBe(1)
+    const audit = await getPool().query(
+      `SELECT action FROM public.audit_log WHERE table_name = 'company_roles' AND record_id = $1 ORDER BY created_at`,
+      [roleId],
+    )
+    expect(audit.rows.map((r) => r.action)).toContain('DELETE')
+  })
+
+  it('end-dates a role a protocol made or ended, or a verklig huvudman, once, and never changes who or what, nor deletes it', async () => {
+    const person = await party(a, 'Styrelse Person')
+    const elected = await role(a, person, { role: 'styrelseledamot', source: 'decision', decisionId: randomUUID() })
+    const endedByMeeting = await role(a, person, { role: 'vd', details: JSON.stringify({ ended_by_decision_id: randomUUID() }) })
+    const owner = await role(a, person, { role: 'verklig_huvudman' })
+    for (const roleId of [elected, endedByMeeting, owner]) {
+      await expect(getPool().query(`UPDATE public.company_roles SET valid_from = '2020-01-01' WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+      await expect(getPool().query(`DELETE FROM public.company_roles WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    }
+    await expect(getPool().query(`UPDATE public.company_roles SET role = 'vd' WHERE id = $1`, [elected])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    await getPool().query(`UPDATE public.company_roles SET valid_to = '2026-12-31' WHERE id = $1`, [elected])
+    await expect(getPool().query(`UPDATE public.company_roles SET valid_to = '2027-01-31' WHERE id = $1`, [elected])).rejects.toThrow(
       /COMPANY_ROLE_ALREADY_ENDED/,
     )
-    await expect(getPool().query(`DELETE FROM public.company_roles WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
     await expect(getPool().query(
       `INSERT INTO public.company_roles (company_id, party_id, role, valid_from, valid_to, source) VALUES ($1, $2, 'vd', '2020-01-01', '2019-01-01', 'person')`,
       [a.companyId, person],
     )).rejects.toMatchObject({ code: '23514' })
     const seenByB = await withUserContext(b.userId, async (client) =>
-      (await client.query('SELECT id FROM public.company_roles WHERE id = $1', [roleId])).rowCount)
+      (await client.query('SELECT id FROM public.company_roles WHERE id = $1', [elected])).rowCount)
     expect(seenByB).toBe(0)
   })
 
@@ -516,7 +566,7 @@ describe('parties.origin: the list written out (20261118150000, validated in 202
 describe('checks expanded by the migration', () => {
   it('accepts parties of origin bolaget and the Bolaget pending operation types', async () => {
     expect(await party(a, 'Origin Test')).toBeTruthy()
-    for (const type of ['register_share_event', 'create_share_class', 'update_share_class', 'add_company_role', 'end_company_role', 'set_signatory_rule', 'confirm_beneficial_owners']) {
+    for (const type of ['register_share_event', 'create_share_class', 'update_share_class', 'add_company_role', 'end_company_role', 'correct_company_role', 'remove_company_role', 'set_signatory_rule', 'confirm_beneficial_owners']) {
       const client = await getPool().connect()
       try {
         await client.query('BEGIN')
