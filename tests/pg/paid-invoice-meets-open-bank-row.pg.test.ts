@@ -167,7 +167,7 @@ function nextSupplierInvoiceGuard(b: Books) {
 }
 
 /** A sent customer invoice of 1 250 kr, booked on 1510 when it was issued. */
-async function customerInvoice(b: Books): Promise<InvoiceWithCustomerName> {
+async function customerInvoice(b: Books, customerName = 'Kund AB'): Promise<InvoiceWithCustomerName> {
   const issueId = await insertPostedJournalEntry({
     userId: b.userId,
     companyId: b.companyId,
@@ -184,8 +184,8 @@ async function customerInvoice(b: Books): Promise<InvoiceWithCustomerName> {
   const customerId = randomUUID()
   await pool().query(
     `INSERT INTO public.customers (id, user_id, company_id, name, customer_type)
-     VALUES ($1, $2, $3, 'Kund AB', 'swedish_business')`,
-    [customerId, b.userId, b.companyId],
+     VALUES ($1, $2, $3, $4, 'swedish_business')`,
+    [customerId, b.userId, b.companyId, customerName],
   )
   const invoiceId = randomUUID()
   await pool().query(
@@ -422,6 +422,22 @@ describe('the linked row and the same customer\'s next invoice of that amount', 
     const candidates = await nextCustomerInvoiceGuard(b, 'Beta Måleri AB')
     expect(candidates.map((c) => [c.id, c.match_reason, c.journal_entry_id])).toEqual([
       [betaRow, 'already_booked', outcome.journalEntryId],
+    ])
+  })
+
+  // Two housing associations share the first word the probe looks for. The
+  // row names the one now paying more fully than the one whose payment took it.
+  it('and so is one whose first word the two customers share', async () => {
+    const b = await company()
+    const solenInvoice = await customerInvoice(b, 'Brf Solen')
+    const manenRow = await openRow(b, TOTAL, PAID_ON, 'BRF MÅNEN')
+
+    const outcome = await markPaid(b, solenInvoice)
+
+    if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
+    expect(await rowState(manenRow)).toEqual(linkedTo(outcome.journalEntryId))
+    expect((await nextCustomerInvoiceGuard(b, 'Brf Månen')).map((c) => [c.id, c.match_reason])).toEqual([
+      [manenRow, 'already_booked'],
     ])
   })
 })

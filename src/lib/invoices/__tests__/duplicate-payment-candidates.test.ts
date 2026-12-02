@@ -252,6 +252,42 @@ describe('findDuplicatePaymentCandidatesForInvoice', () => {
       expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(WITHOUT_MARCH)
     })
 
+    // The probe is a substring of the first word, and first words are shared:
+    // the row must name its holder at least as fully as the one now paying.
+    describe('when the first word is shared or sits inside other text', () => {
+      const guard = (supabase: SupabaseClient, customerName: string) =>
+        findDuplicatePaymentCandidatesForInvoice(supabase, {
+          companyId: 'company-1',
+          invoice: { ...sekInvoice, customer_name: customerName },
+          paymentAmount: 12500,
+          paymentDate: '2026-05-10',
+        })
+      const held = (description: string) => [
+        bankRow({ id: 'tx-held', description, merchant_name: null, journal_entry_id: 'je-payment' }),
+      ]
+
+      it.each([
+        // [what, the row's text, the holder's customer, the customer now paying]
+        ['a generic first word: the row names the paying housing association, not the one that holds it', 'BRF MÅNEN', 'Brf Solen', 'Brf Månen'],
+        ['a short first word inside another word of the text', 'Hyra januari Beta Måleri', 'Jan Ek', 'Beta Måleri AB'],
+        ['a two-letter first word inside a name', 'AXEL BETA', 'El & Bygg AB', 'Beta Måleri AB'],
+      ])('stays a candidate: %s', async (_label, text, holder, paying) => {
+        const { supabase } = createRecordingSupabase([held(text), [customerPayment('je-payment', holder)], []])
+
+        expect((await guard(supabase, paying)).map((c) => [c.id, c.match_reason])).toEqual([['tx-held', 'already_booked']])
+      })
+
+      it.each([
+        ['the row names its holder more fully than the one now paying', 'Swish från ANNA BERG', 'Anna Berg', 'Anna Andersson'],
+        ['the same housing association\'s next invoice', 'BRF MÅNEN', 'Brf Månen', 'Brf Månen'],
+        ['the text carries no more of one name than of the other', 'BRF AVGIFT', 'Brf Solen', 'Brf Månen'],
+      ])('is no candidate: %s', async (_label, text, holder, paying) => {
+        const { supabase } = createRecordingSupabase([held(text), [customerPayment('je-payment', holder)], []])
+
+        expect(await guard(supabase, paying)).toEqual([])
+      })
+    })
+
     it.each([
       ['has no name', null],
       ['has a name with nothing to probe for', 'AB'],

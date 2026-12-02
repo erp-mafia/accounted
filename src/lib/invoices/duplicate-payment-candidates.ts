@@ -7,6 +7,7 @@ import {
   counterpartySearchTerms,
   counterpartySweepLogic,
   normalizeOcrReference,
+  textWords,
 } from './duplicate-payment-guard'
 import { MIN_REFERENCE_KEY_DIGITS, distinctiveReferenceKeys } from './ocr-keys'
 import {
@@ -199,6 +200,7 @@ export async function findDuplicatePaymentCandidatesForInvoice(
     companyId,
     direction: 'inbound',
     needle,
+    counterpartyName: invoice.customer_name,
     reference: {
       amount: paymentAmount,
       currency: paymentCurrency,
@@ -270,6 +272,7 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
     companyId,
     direction: 'outbound',
     needle,
+    counterpartyName: invoice.supplier_name,
     reference: {
       amount: paymentAmount,
       currency: paymentCurrency,
@@ -320,12 +323,14 @@ async function sweepByCounterparty(
     /** inbound = customer payment (amount > 0); outbound = supplier payment (amount < 0). */
     direction: 'inbound' | 'outbound'
     needle: string
+    /** The name the needle was taken from: the counterparty of the invoice being paid. */
+    counterpartyName: string | null | undefined
     reference: ComparableAmount
     paymentDate: string
     logContext: Record<string, unknown>
   },
 ): Promise<Row[]> {
-  const { companyId, direction, needle, reference, paymentDate, logContext } = args
+  const { companyId, direction, needle, counterpartyName, reference, paymentDate, logContext } = args
   if (!COUNTERPARTY_NEEDLE_SHAPE.test(needle)) {
     log.warn('duplicate-payment guard skipped', { reason: 'unsafe_needle', ...logContext })
     return []
@@ -388,7 +393,7 @@ async function sweepByCounterparty(
   )
   const paidCounterparties = await recordedPaymentCounterparties(supabase, companyId, inBand, logContext)
   return inBand
-    .filter((row) => !isAnotherInvoicesMoney(row, paidCounterparties))
+    .filter((row) => !isAnotherInvoicesMoney(row, paidCounterparties, counterpartyName))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .slice(0, MAX_CANDIDATES)
 }
@@ -411,19 +416,47 @@ async function sweepByCounterparty(
  * invoice's counterparty but is held by another counterparty's payment (the
  * matcher linked it on amount and date alone, or a person did) is the case
  * the guard exists for: marking this invoice paid would book the bank account
- * twice for one row. Such a row stays a candidate. A row whose text names
- * both (two customers who share a first name) is left with the invoice that
- * holds it.
+ * twice for one row. Such a row stays a candidate.
+ *
+ * WHY THE WEIGHT. The probe is a substring of the first word, and first words
+ * are shared: "BRF MÅNEN" carries the needle of Brf Solen, "Hyra januari"
+ * that of Jan Ek. So the row must also name the counterparty that holds it at
+ * least as fully as the one now paying, counted in whole words (nameWeight).
+ * "BRF MÅNEN" held by Brf Solen's payment names Brf Månen more fully and
+ * stays a candidate when Brf Månen's invoice is paid. A tie is left with the
+ * invoice that holds the row: the same counterparty's next invoice, or a
+ * text that carries no more of one name than of the other.
  */
-function isAnotherInvoicesMoney(row: Row, paidCounterparties: Map<string, string[]>): boolean {
+function isAnotherInvoicesMoney(
+  row: Row,
+  paidCounterparties: Map<string, string[]>,
+  payingCounterpartyName: string | null | undefined,
+): boolean {
   if (!row.journal_entry_id) return false
   const names = paidCounterparties.get(row.journal_entry_id)
   if (!names) return false
   const text = `${row.description ?? ''} ${row.merchant_name ?? ''}`.toLowerCase()
+  const words = textWords(text)
+  const payingWeight = nameWeight(payingCounterpartyName, words)
   return names.some((name) => {
     const needle = counterpartyNeedle(name)
-    return needle !== null && text.includes(needle)
+    return needle !== null && text.includes(needle) && nameWeight(name, words) >= payingWeight
   })
+}
+
+/**
+ * How many words of a counterparty's name the row's text carries as whole
+ * words: the sweep's needle and every ranking term (counterpartySearchTerms),
+ * each once.
+ */
+function nameWeight(name: string | null | undefined, words: Set<string>): number {
+  const needle = counterpartyNeedle(name)
+  const nameWords = new Set([...(needle ? [needle] : []), ...counterpartySearchTerms(name)])
+  let weight = 0
+  for (const word of nameWords) {
+    if (words.has(word)) weight += 1
+  }
+  return weight
 }
 
 type EmbeddedOne<T> = T | T[] | null | undefined
