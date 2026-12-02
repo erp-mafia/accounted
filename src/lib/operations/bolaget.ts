@@ -730,6 +730,20 @@ export const companyRolesEnd = defineOperation({
 const ROLE_ID = z.string().uuid().describe('The role (company_role_id).')
 const NOT_CORRECTABLE = 'COMPANY_ROLE_NOT_CORRECTABLE: a role a signed protocol made or ended, or a verklig huvudman, only ends.'
 
+export const CompanyRoleCorrectIn = z
+  .object({
+    company_role_id: ROLE_ID,
+    party_id: PARTY_ID.nullish().describe('Another person already in the register.'),
+    name: NAME.nullish().describe('Or another person by name.'),
+    kind: KIND.nullish().describe('person (default) or company (a revisionsbolag).'),
+    org_number: ORG.nullish().describe('A company\'s org number. Never a personnummer.'),
+    role: z.enum(COMPANY_ROLE_KINDS).exclude(['verklig_huvudman']).optional(),
+    valid_from: saneIsoDateSchema.optional().describe('First day in the role.'),
+    valid_to: saneIsoDateSchema.nullish().describe('Last day in the role; null when it has not ended.'),
+    registered_at: saneIsoDateSchema.nullish().describe('When Bolagsverket registered it; null when it has not.'),
+  })
+  .strict()
+
 export const companyRolesCorrect = defineOperation({
   id: 'company-roles.correct',
   kind: 'write',
@@ -745,19 +759,7 @@ export const companyRolesCorrect = defineOperation({
     pitfalls: [NOT_CORRECTABLE, 'COMPANY_ROLE_DUPLICATE: the person holds that role in another row for part of that time.'],
     example: { request: { valid_from: '2013-10-27' }, response: { data: { company_role_id: '1f3c…', party_id: '9c1e…', role: 'styrelsesuppleant', valid_from: '2013-10-27', valid_to: null }, meta: META } },
   },
-  input: z
-    .object({
-      company_role_id: ROLE_ID,
-      party_id: PARTY_ID.nullish().describe('Another person already in the register.'),
-      name: NAME.nullish().describe('Or another person by name.'),
-      kind: KIND.nullish().describe('person (default) or company (a revisionsbolag).'),
-      org_number: ORG.nullish().describe('A company\'s org number. Never a personnummer.'),
-      role: z.enum(COMPANY_ROLE_KINDS.filter((r) => r !== 'verklig_huvudman') as [string, ...string[]]).optional(),
-      valid_from: saneIsoDateSchema.optional().describe('First day in the role.'),
-      valid_to: saneIsoDateSchema.nullish().describe('Last day in the role; null when it has not ended.'),
-      registered_at: saneIsoDateSchema.nullish().describe('When Bolagsverket registered it; null when it has not.'),
-    })
-    .strict(),
+  input: CompanyRoleCorrectIn,
   output: z.object({ company_role_id: z.string(), party_id: z.string(), role: z.string(), valid_from: z.string().nullable(), valid_to: z.string().nullable() }),
   errorCodes: [
     ...ADMIN_WRITE_CODES,
@@ -786,7 +788,7 @@ export const companyRolesCorrect = defineOperation({
         {
           company_role_id: input.company_role_id,
           party: named ? { party_id: input.party_id ?? null, name: input.name ?? null, kind: input.kind ?? null, org_number: input.org_number ?? null } : null,
-          role: input.role as never,
+          role: input.role,
           valid_from: input.valid_from,
           valid_to: input.valid_to,
           registered_at: input.registered_at,

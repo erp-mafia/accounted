@@ -453,14 +453,18 @@ describe('roles over time (20261029210000, corrections 20261202150000)', () => {
     const removedByB = await withUserContext(b.userId, async (client) =>
       (await client.query('DELETE FROM public.company_roles WHERE id = $1', [roleId])).rowCount)
     expect(removedByB).toBe(0)
-    const removedByOwner = await withUserContext(a.userId, async (client) =>
-      (await client.query('DELETE FROM public.company_roles WHERE id = $1', [roleId])).rowCount)
-    expect(removedByOwner).toBe(1)
-    const audit = await getPool().query(
-      `SELECT action FROM public.audit_log WHERE table_name = 'company_roles' AND record_id = $1 ORDER BY created_at`,
-      [roleId],
-    )
-    expect(audit.rows.map((r) => r.action)).toContain('DELETE')
+    // withUserContext rolls back, so the audit row is read inside the same transaction.
+    const removedByOwner = await withUserContext(a.userId, async (client) => {
+      const removed = (await client.query('DELETE FROM public.company_roles WHERE id = $1', [roleId])).rowCount
+      await client.query('RESET ROLE')
+      const audit = await client.query<{ action: string }>(
+        `SELECT action FROM public.audit_log WHERE table_name = 'company_roles' AND record_id = $1 ORDER BY created_at`,
+        [roleId],
+      )
+      return { removed, actions: audit.rows.map((r) => r.action) }
+    })
+    expect(removedByOwner.removed).toBe(1)
+    expect(removedByOwner.actions).toContain('DELETE')
   })
 
   it('end-dates a role a protocol made or ended, or a verklig huvudman, once, and never changes who or what, nor deletes it', async () => {
@@ -473,6 +477,12 @@ describe('roles over time (20261029210000, corrections 20261202150000)', () => {
       await expect(getPool().query(`DELETE FROM public.company_roles WHERE id = $1`, [roleId])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
     }
     await expect(getPool().query(`UPDATE public.company_roles SET role = 'vd' WHERE id = $1`, [elected])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    // The decision that ended a role stays on it: clearing it would make the row correctable, then deletable.
+    for (const details of [`details - 'ended_by_decision_id'`, `'{}'::jsonb`, `jsonb_build_object('ended_by_decision_id', gen_random_uuid())`]) {
+      await expect(getPool().query(`UPDATE public.company_roles SET details = ${details} WHERE id = $1`, [endedByMeeting])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
+    }
+    await getPool().query(`UPDATE public.company_roles SET details = details || '{"end_reason": "Avgick"}' WHERE id = $1`, [endedByMeeting])
+    await expect(getPool().query(`DELETE FROM public.company_roles WHERE id = $1`, [endedByMeeting])).rejects.toThrow(/COMPANY_ROLE_APPEND_ONLY/)
     await getPool().query(`UPDATE public.company_roles SET valid_to = '2026-12-31' WHERE id = $1`, [elected])
     await expect(getPool().query(`UPDATE public.company_roles SET valid_to = '2027-01-31' WHERE id = $1`, [elected])).rejects.toThrow(
       /COMPANY_ROLE_ALREADY_ENDED/,

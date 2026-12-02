@@ -11,8 +11,9 @@
 -- corrected and it may be removed. audit_log (audit_company_roles) keeps what
 -- the row said. A role a signed protocol made (decision_id) or ended
 -- (details.ended_by_decision_id), and a verklig huvudman (the LRVH record of
--- its assessment), keep the old rule. isCorrectableRole in
--- src/lib/bolaget/roles.ts draws the same line.
+-- its assessment), keep the old rule, and the decision that ended a role
+-- stays in its details: clearing it would make the row correctable again.
+-- isCorrectableRole in src/lib/bolaget/role-rules.ts draws the same line.
 --
 -- pending_operations.operation_type gains correct_company_role and
 -- remove_company_role (gnubok_correct_company_role, gnubok_remove_company_role),
@@ -66,6 +67,11 @@ BEGIN
      OR NEW.valid_from IS DISTINCT FROM OLD.valid_from
      OR NEW.source IS DISTINCT FROM OLD.source THEN
     RAISE EXCEPTION 'COMPANY_ROLE_APPEND_ONLY: only the end date, registration date and details of a role change'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.details ? 'ended_by_decision_id'
+     AND (NEW.details -> 'ended_by_decision_id') IS DISTINCT FROM (OLD.details -> 'ended_by_decision_id') THEN
+    RAISE EXCEPTION 'COMPANY_ROLE_APPEND_ONLY: the decision that ended a role stays on it'
       USING ERRCODE = 'check_violation';
   END IF;
   IF OLD.valid_to IS NOT NULL AND NEW.valid_to IS DISTINCT FROM OLD.valid_to THEN
