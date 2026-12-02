@@ -32,6 +32,12 @@
 /**
  *   - send by email, the customer's address: a domain DNS says takes no mail
  *     (lib/email/recipient-domain.ts) is staged with a note, never refused.
+
+/**
+ *   - send by email, the addresses it goes to (the customer's, and the
+ *     company's and the customer's fixed copies): a domain DNS says takes no
+ *     mail (lib/email/recipient-domain.ts) is staged with a note, never
+ *     refused.
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -42,7 +48,8 @@ import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payme
 import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { dbError } from '@/lib/errors/db-error'
-import { checkRecipientDomain, recipientDomainOf } from '@/lib/email/recipient-domain'
+import { RECIPIENT_DOMAIN_TIMEOUT_MS, checkRecipientDomain, recipientDomainOf } from '@/lib/email/recipient-domain'
+import { resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
 import {
   invoicePartiesVerdict,
@@ -483,18 +490,73 @@ export function simplifiedInvoiceNote(verdict: InvoicePartiesVerdict): string | 
   return `${warning.code}: ${warning.message_en} ${fix}`
 }
 
+/** The addresses an invoice email is sent to, as the send's own fields name them. */
+export interface StagedEmailCustomer {
+  email: string | null
+  invoice_email_cc_addresses?: string[] | null
+  invoice_email_bcc_addresses?: string[] | null
+}
+
 /**
- * The staged note when the domain of the address an invoice is emailed to
- * receives no mail by DNS (no MX and no address, NXDOMAIN or the null MX),
- * or null: it does, or DNS did not answer clearly. A warning for the
+ * The staged note when an address the invoice email goes to is on a domain
+ * that receives no mail by DNS (no MX and no address, NXDOMAIN or the null
+ * MX), or null: every domain does, or DNS did not answer clearly. The
+ * addresses are the ones the approval sends to: the customer's, then the
+ * company's and the customer's CC and BCC, resolved as the approval resolves
+ * them (resolveInvoiceEmailRecipients). Each domain is asked once, all at
+ * the same time, within RECIPIENT_DOMAIN_TIMEOUT_MS in all. A warning for the
  * approver, never a refusal.
  */
-export async function recipientDomainNote(email: string): Promise<string | null> {
-  const domain = recipientDomainOf(email)
-  if (!domain) return null
-  const check = await checkRecipientDomain(domain)
-  if (check.status !== 'no_mail') return null
-  return `RECIPIENT_DOMAIN_NO_MAIL: the domain ${domain} of the customer's email receives no email (DNS has no mail server for it), so the invoice would not arrive. Check the address with the user; gnubok_update_customer corrects it before approval.`
+export async function recipientDomainNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  customer: StagedEmailCustomer,
+): Promise<string | null> {
+  // The company's fixed copies; a failed read leaves them out of the check.
+  const { data: settings } = await supabase
+    .from('company_settings')
+    .select('invoice_email_cc_addresses, invoice_email_bcc_addresses')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  const copies = (settings ?? null) as { invoice_email_cc_addresses?: string[] | null; invoice_email_bcc_addresses?: string[] | null } | null
+  const recipients = resolveInvoiceEmailRecipients({
+    to: customer.email ?? '',
+    configuredCc: copies?.invoice_email_cc_addresses ?? null,
+    configuredBcc: copies?.invoice_email_bcc_addresses ?? null,
+    customerCc: customer.invoice_email_cc_addresses ?? null,
+    customerBcc: customer.invoice_email_bcc_addresses ?? null,
+  })
+  const domains = [
+    ...new Set(
+      [...recipients.to, ...recipients.cc, ...recipients.bcc]
+        .map(recipientDomainOf)
+        .filter((domain): domain is string => domain !== null),
+    ),
+  ]
+  if (domains.length === 0) return null
+
+  // One budget for all of them: what has answered when it runs out counts.
+  const noMail = new Set<string>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.all(
+      domains.map(async (domain) => {
+        const check = await checkRecipientDomain(domain)
+        if (check.status === 'no_mail') noMail.add(domain)
+      }),
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, RECIPIENT_DOMAIN_TIMEOUT_MS)
+    }),
+  ])
+  clearTimeout(timer)
+
+  const found = domains.filter((domain) => noMail.has(domain))
+  if (found.length === 0) return null
+  const fix = "Check with the user before approval: gnubok_update_customer corrects the customer's address and copies; the company's fixed copies are set under Inställningar > Fakturering."
+  return found.length === 1
+    ? `RECIPIENT_DOMAIN_NO_MAIL: the domain ${found[0]} of an address this invoice is emailed to receives no email (DNS has no mail server for it), so the invoice would not arrive there. ${fix}`
+    : `RECIPIENT_DOMAIN_NO_MAIL: the domains ${found.join(', ')} of addresses this invoice is emailed to receive no email (DNS has no mail server for them), so the invoice would not arrive there. ${fix}`
 }
 
 /** " (förväntat nr F-103)" for a title, or "" when the number is unknown or already set. */

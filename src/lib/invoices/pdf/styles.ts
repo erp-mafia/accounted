@@ -198,12 +198,23 @@ const SURFACE = '#f5f5f2'
 const PAPER = '#ffffff'
 
 /**
- * Where the identity band's own space ends and the stamp may sit, per band
- * (INVOICE_LAYOUT_SPECS). The standard band holds the stamp in its free
- * space under the title; the others hold it at the right end of their title
- * row, clear of the customer block above it and of the centred title.
+ * The gap above the title row in the bands that do not put the title beside
+ * the logo (INVOICE_LAYOUT_SPECS). Where the stamp sits, per band: the
+ * standard band holds it in its free space under the title; the letter band
+ * at the right end of its title row, clear of the customer block above it;
+ * the centred band in the logo row's right-hand strip (below), clear of the
+ * centred title whatever the length of its number.
  */
 const TITLE_ROW_GAP_PT = { customer_top_right: 14, centred_logo: 10 } as const
+/**
+ * The centred band's logo slot leaves this strip free on each side, wider
+ * than the widest stamp with its tilt (about 150pt), so the stamp in the
+ * right-hand strip never meets the logo.
+ */
+const CENTRED_STAMP_STRIP_PT = 160
+export const CENTRED_LOGO_SLOT_WIDTH_PT = Math.floor(CONTENT_WIDTH_PT - 2 * CENTRED_STAMP_STRIP_PT)
+/** Band-relative top of the stamp in the centred band: the middle of the logo row. */
+const CENTRED_STAMP_TOP_PT = 18
 
 export function createStyles(branding?: InvoiceBranding) {
   const b = resolveBranding(branding)
@@ -232,7 +243,7 @@ export function createStyles(branding?: InvoiceBranding) {
     },
     logoSlot: {
       height: LOGO_SLOT_HEIGHT_PT,
-      width: LOGO_SLOT_WIDTH_PT,
+      width: centred ? CENTRED_LOGO_SLOT_WIDTH_PT : LOGO_SLOT_WIDTH_PT,
       ...(centred ? { alignSelf: 'center' as const } : {}),
     },
     logo: {
@@ -241,7 +252,7 @@ export function createStyles(branding?: InvoiceBranding) {
       // near-square logo would be indented by half the leftover width, while
       // a wide banner logo fills the slot; anchoring makes every aspect ratio
       // start at the margin.
-      width: LOGO_SLOT_WIDTH_PT,
+      width: centred ? CENTRED_LOGO_SLOT_WIDTH_PT : LOGO_SLOT_WIDTH_PT,
       height: LOGO_SLOT_HEIGHT_PT,
       objectFit: 'contain',
       // Centred in the centred band, so a narrow logo sits on the axis.
@@ -734,7 +745,7 @@ export function createStyles(branding?: InvoiceBranding) {
     // buyer column, clear of any logo.
     stampFrame: {
       position: 'absolute',
-      top: spec.band === 'logo_and_title' ? STAMP_TOP_PT : 2,
+      top: spec.band === 'logo_and_title' ? STAMP_TOP_PT : centred ? CENTRED_STAMP_TOP_PT : 2,
       right: 2,
     },
     stampPaid: {

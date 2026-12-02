@@ -801,7 +801,8 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     </View>
   )
   // Status stamp: out of the flow, page 1, under the title (beside it in
-  // the bands with a title row). Painted after the band's own content.
+  // the letter band, in the logo row in the centred one). Painted after the
+  // band's own content.
   const stampMark = stamp ? (
     <View style={styles.stampFrame}>
       <View style={stamp.tone === 'paid' ? styles.stampPaid : styles.stampVoid}>
@@ -864,11 +865,12 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
               </View>
             </>
           ) : layoutSpec.band === 'centred_logo' ? (
+            // The stamp in the logo row's right-hand strip, out of the flow:
+            // a centred title with a long number cannot reach it.
             <>
               {logoSlot}
               <View style={styles.titleRow}>
                 {titleBlock}
-                {stampMark}
               </View>
               {headerLine}
               <View style={styles.meta}>
@@ -876,6 +878,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                 {sellerColumn(styles.metaColumn)}
                 {buyerColumn(styles.metaColumnLast)}
               </View>
+              {stampMark}
             </>
           ) : (
             <>

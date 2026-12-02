@@ -10,7 +10,8 @@
  *   left out by a layout) and the same rows and payment area.
  * - No layout changes a row's height or the table header's height, so the
  *   row fitting (text-fit.ts) and the page breaks hold for all three.
- * - The status stamp never strikes through another text in any layout.
+ * - The status stamp (paid, credited, cancelled) never strikes through
+ *   another text in any layout, however long the document number.
  */
 import { describe, expect, it } from 'vitest'
 import type { ReactElement } from 'react'
@@ -20,11 +21,14 @@ import { UpdateSettingsSchema } from '@/lib/api/schemas'
 import { GENERAL_SETTINGS_FIELDS, toSettingsResource } from '@/lib/operations/company-settings'
 import { InvoicePDF, brandingFromCompanySettings, type InvoicePdfInvoice } from '@/lib/invoices/pdf-template'
 import {
+  CENTRED_LOGO_SLOT_WIDTH_PT,
+  CONTENT_WIDTH_PT,
   INVOICE_LAYOUT_SPECS,
   createStyles,
   resolveBranding,
   type InvoiceBranding,
 } from '@/lib/invoices/pdf/styles'
+import { PAGE_MARGIN_PT } from '@/lib/invoices/pdf/geometry'
 import { TABLE_ROW_CHROME_PT } from '@/lib/invoices/pdf/text-fit'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { pdfTextStrings } from '@/tests/pdf-text'
@@ -234,7 +238,8 @@ function textOf(node: LaidOutNode): string {
   return out
 }
 
-interface PlacedText {
+interface PlacedBox {
+  type: string
   text: string
   top: number
   bottom: number
@@ -242,13 +247,14 @@ interface PlacedText {
   right: number
 }
 
-function placedTexts(page: LaidOutNode): PlacedText[] {
-  const out: PlacedText[] = []
+/** Every TEXT and VIEW node of the page with its page-relative box, in document order. */
+function placedBoxes(page: LaidOutNode): PlacedBox[] {
+  const out: PlacedBox[] = []
   const visit = (node: LaidOutNode, offsetTop: number, offsetLeft: number) => {
     const top = offsetTop + (node.box?.top ?? 0)
     const left = offsetLeft + (node.box?.left ?? 0)
-    if (node.type === 'TEXT') {
-      out.push({ text: textOf(node), top, bottom: top + (node.box?.height ?? 0), left, right: left + (node.box?.width ?? 0) })
+    if ((node.type === 'TEXT' || node.type === 'VIEW') && node.box) {
+      out.push({ type: node.type, text: textOf(node), top, bottom: top + node.box.height, left, right: left + node.box.width })
     }
     for (const child of node.children ?? []) visit(child, top, left)
   }
@@ -256,18 +262,46 @@ function placedTexts(page: LaidOutNode): PlacedText[] {
   return out
 }
 
-const overlaps = (a: PlacedText, b: PlacedText) =>
+const overlaps = (a: PlacedBox, b: PlacedBox) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 
 describe('the status stamp', () => {
-  it('strikes through no other text in any layout', { timeout: 60_000 }, async () => {
-    const paid = { status: 'paid' as const, paid_at: '2026-10-20T10:00:00Z', paid_amount: 3750, remaining_amount: 0 }
+  const paid = { status: 'paid' as const, paid_at: '2026-10-20T10:00:00Z', paid_amount: 3750, remaining_amount: 0 }
+  const stamps: Array<{ name: string; stamp: string; overrides: Partial<InvoicePdfInvoice> }> = [
+    { name: 'paid', stamp: 'BETALD 2026-10-20', overrides: paid },
+    { name: 'credited', stamp: 'KREDITERAD', overrides: { status: 'credited' } },
+    { name: 'cancelled', stamp: 'MAKULERAD', overrides: { status: 'cancelled' } },
+    {
+      name: 'cancelled proforma',
+      stamp: 'MAKULERAD',
+      overrides: { status: 'cancelled', document_type: 'proforma' } as Partial<InvoicePdfInvoice>,
+    },
+  ]
+  const numbers = ['1042', 'F2026-000001042', 'PROFORMA-10042']
+
+  it('strikes through no other text, whatever the stamp and the number, in any layout', { timeout: 120_000 }, async () => {
     for (const layout of INVOICE_LAYOUTS) {
-      const placed = placedTexts(await firstPage(render(layout, paid)))
-      const stamp = placed.find((t) => t.text.startsWith('BETALD'))
-      expect(stamp, layout).toBeDefined()
-      const struck = placed.filter((t) => t !== stamp && t.text.trim() !== '' && overlaps(stamp!, t))
-      expect(struck.map((t) => t.text), layout).toEqual([])
+      for (const { name, stamp: stampText, overrides } of stamps) {
+        for (const invoice_number of numbers) {
+          const where = `${layout}, ${name}, ${invoice_number}`
+          const placed = placedBoxes(await firstPage(render(layout, { ...overrides, invoice_number })))
+          // The stamp's own box: the innermost VIEW holding only its word,
+          // its border and padding included.
+          const stamp = placed.filter((box) => box.type === 'VIEW' && box.text === stampText).at(-1)
+          expect(stamp, where).toBeDefined()
+          expect(placed.some((box) => box.type === 'TEXT' && box.text.includes(invoice_number)), where).toBe(true)
+          const struck = placed.filter(
+            (box) => box.type === 'TEXT' && box.text !== stampText && box.text.trim() !== '' && overlaps(stamp!, box),
+          )
+          expect(struck.map((box) => box.text), where).toEqual([])
+          if (layout === 'centered') {
+            // In the logo row, right of the logo slot, with room for its tilt.
+            const slotRight = PAGE_MARGIN_PT + (CONTENT_WIDTH_PT + CENTRED_LOGO_SLOT_WIDTH_PT) / 2
+            expect(stamp!.left, where).toBeGreaterThanOrEqual(slotRight + 2)
+            expect(stamp!.bottom, where).toBeLessThanOrEqual(placed.find((box) => box.text === 'FAKTURA' || box.text === 'PROFORMAFAKTURA')!.top)
+          }
+        }
+      }
     }
   })
 })

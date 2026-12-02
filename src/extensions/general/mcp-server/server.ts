@@ -13004,9 +13004,10 @@ export const tools: McpTool[] = [
       const parties = await stagedInvoiceParties(supabase, companyId, invoice)
       if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
       if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
-      // With a note: a förenklad faktura without a party's address, and a
-      // customer address whose domain takes no mail (a warning, not a refusal).
-      const complianceNote = [simplifiedInvoiceNote(parties), await recipientDomainNote(customer.email)]
+      // With a note: a förenklad faktura without a party's address, and an
+      // address the email goes to whose domain takes no mail (a warning, not
+      // a refusal).
+      const complianceNote = [simplifiedInvoiceNote(parties), await recipientDomainNote(supabase, companyId, customer)]
         .filter((note): note is string => note !== null)
         .join(' ')
 

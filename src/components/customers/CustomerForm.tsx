@@ -245,9 +245,12 @@ export default function CustomerForm({
   })
 
   // The email as last left (and as stored): a domain that takes no mail is
-  // said under the field, a warning only (useNoMailDomains).
-  const [leftEmail, setLeftEmail] = useState(initialData?.email ?? '')
-  const noMailDomains = useNoMailDomains([leftEmail])
+  // said under the field, a warning only (useNoMailDomains). Another
+  // customer handed to the same form starts again from its stored address.
+  const storedEmail = initialData?.email ?? ''
+  const [leftEmail, setLeftEmail] = useState({ stored: storedEmail, value: storedEmail })
+  if (leftEmail.stored !== storedEmail) setLeftEmail({ stored: storedEmail, value: storedEmail })
+  const noMailDomains = useNoMailDomains([leftEmail.stored === storedEmail ? leftEmail.value : storedEmail])
 
   const customerType = watch('customer_type')
   const vatNumber = watch('vat_number')
@@ -565,7 +568,7 @@ export default function CustomerForm({
               id="email"
               type="email"
               placeholder={t('email_placeholder')}
-              {...register('email', { onBlur: (event) => setLeftEmail(event.target.value) })}
+              {...register('email', { onBlur: (event) => setLeftEmail({ stored: storedEmail, value: event.target.value }) })}
             />
             {errors.email ? (
               <p className="text-sm text-destructive">{errors.email.message}</p>
