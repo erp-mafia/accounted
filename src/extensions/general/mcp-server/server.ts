@@ -46,7 +46,7 @@ import {
   type ApiKeyMode,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys'
-import { checkRateLimit } from '@/lib/auth/rate-limit-http'
+import { checkRateLimit, type RateLimitResult } from '@/lib/auth/rate-limit-http'
 import { getCanonicalBaseUrl, resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { createCompanyCore } from '@/lib/company/create-company'
 import { defaultTeamForNewCompany } from '@/lib/company/default-team'
@@ -88,6 +88,8 @@ import {
   ANONYMOUS_RATE_LIMIT,
   anonymousRateLimitIdentifier,
   isPublicTool,
+  isUncountedMcpMethod,
+  UNCOUNTED_RATE_LIMIT,
 } from './public-tools'
 import { isEagerAuthRequested } from './auth-mode'
 import { mirrorToolCallToPostHog } from './posthog-tool-call'
@@ -32244,8 +32246,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // (validated against membership and the allowlist below, per request).
   let pinnedCompanyId: string | null = null
   let pinnedCompanyName: string | null = null
+  // The handshake and the catalog are authenticated like every call but not
+  // counted against the key's per-minute limit (isUncountedMcpMethod).
+  const countedCall = !isUncountedMcpMethod(body.method)
   if (token) {
-    const authResult = await validateApiKey(token)
+    const authResult = await validateApiKey(token, { count: countedCall })
     if ('error' in authResult) {
       const status = authResult.status
       if (status === 429) {
@@ -32345,6 +32350,20 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     credential = credentialActor(authResult)
     // The provider also labels telemetry for a connector URL without ?client=.
     if (credential.type === 'mcp_oauth') oauthProvider = authResult.client ?? null
+    // An uncounted request still meets a ceiling per key, so a client that
+    // reconnects in a loop is stopped. It fails open: an unreachable Redis
+    // never refuses a handshake.
+    if (!countedCall && apiKeyId) {
+      const rl = await checkRateLimit({
+        prefix: 'mcp:uncounted',
+        identifier: apiKeyId,
+        ...UNCOUNTED_RATE_LIMIT,
+      }).catch((err: unknown): RateLimitResult => {
+        log.warn('uncounted MCP request ceiling unavailable', { error: err instanceof Error ? err.message : String(err) })
+        return { ok: true }
+      })
+      if (!rl.ok && rl.response) return rl.response
+    }
   } else {
     // Anonymous traffic has no key to rate-limit on: per truncated IP instead.
     // No-op without Upstash (self-hosted), like the OAuth register endpoint.
