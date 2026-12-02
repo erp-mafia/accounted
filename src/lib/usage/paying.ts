@@ -30,6 +30,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { coveredByAgreement, type CoverageGrantRow } from '@/lib/entitlements/grant-coverage'
 import { PAID_CAPABILITIES } from '@/lib/entitlements/keys'
 import { getTeamAgreement } from '@/lib/entitlements/team-agreement'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 export interface SubscriptionFacts {
   isSandbox: boolean
@@ -112,13 +113,27 @@ async function readAgreementCover(db: SupabaseClient, companyId: string): Promis
 export async function readAgreementCovered(service: SupabaseClient, companyIds: string[]): Promise<Set<string>> {
   const rows: Array<CoverageGrantRow & { company_id: string }> = []
   for (let i = 0; i < companyIds.length; i += 100) {
-    const { data, error } = await service
-      .from('capability_grants')
-      .select(COVERAGE_COLUMNS)
-      .in('company_id', companyIds.slice(i, i + 100))
-      .in('capability_key', [...PAID_CAPABILITIES])
-    if (error) throw new Error(`capability_grants read failed: ${error.message}`)
-    rows.push(...((data ?? []) as typeof rows))
+    const ids = companyIds.slice(i, i + 100)
+    // Paged: every company holds a dozen or so paid grants (the trial's seed
+    // alone is one per paid capability), so a hundred companies pass the 1000
+    // rows PostgREST answers one read with, silently. The grants past the cap
+    // were never seen, and a company whose agreement grant was among them
+    // read as not covered. Ordered on the primary key for stable pages.
+    try {
+      rows.push(
+        ...(await fetchAllRows<CoverageGrantRow & { company_id: string }>(({ from, to }) =>
+          service
+            .from('capability_grants')
+            .select(COVERAGE_COLUMNS)
+            .in('company_id', ids)
+            .in('capability_key', [...PAID_CAPABILITIES])
+            .order('id', { ascending: true })
+            .range(from, to),
+        )),
+      )
+    } catch (error) {
+      throw new Error(`capability_grants read failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
   const byCompany = new Map<string, CoverageGrantRow[]>()
   for (const row of rows) byCompany.set(row.company_id, [...(byCompany.get(row.company_id) ?? []), row])
