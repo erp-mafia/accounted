@@ -42,7 +42,7 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
 import { postingPort } from '@/lib/posting/port'
-import { linkOpenBankRowsToInvoicePayment } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
@@ -502,19 +502,16 @@ export async function bookSupplierSettlement(
   // (lib/reconciliation/voucher-bank-link.ts): this door names no bank row,
   // so a row the bank feed brought in already would stay under Att bokföra
   // beside the verifikat that books it, and invite booking the same payment
-  // twice. Not after an overridden duplicate guard: the caller was shown the
-  // row that looks like this payment and said it is another one. Last, and
+  // twice. After an overridden duplicate guard too: the override answers a
+  // warning about booking the money twice, and this books nothing. Last, and
   // never throws: the payment is committed.
-  if (!plan.overridesDuplicateGuard) {
-    await linkOpenBankRowsToInvoicePayment(
-      supabase,
-      companyId,
-      userId,
-      { journalEntryId, entryDate: paymentDate, lines: input.lines ?? [{ account_number: plan.paymentAccount }] },
-      { supplierInvoiceId: invoice.id },
-      log,
-    )
-  }
+  await linkOpenBankRowsToVoucher(
+    supabase,
+    companyId,
+    userId,
+    { journalEntryId, entryDate: paymentDate, lines: input.lines ?? [{ account_number: plan.paymentAccount }] },
+    log,
+  )
 
   return {
     ok: true,

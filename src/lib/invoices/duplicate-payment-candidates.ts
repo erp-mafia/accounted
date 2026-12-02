@@ -144,6 +144,16 @@ type Row = {
 const ROW_COLUMNS =
   'id, date, amount, description, merchant_name, reference, journal_entry_id, currency, amount_sek, exchange_rate'
 
+/** Candidates one detector returns. */
+const MAX_CANDIDATES = 5
+/**
+ * Rows one currency sweep reads, newest first. More than it returns: a row
+ * that is another invoice's recorded payment is dropped after the read
+ * (recordedPaymentVouchers), and five of those must not hide the one row that
+ * is the duplicate.
+ */
+const SWEEP_ROW_LIMIT = 25
+
 /**
  * Scan unlinked positive (inbound) business bank transactions that could be
  * the payment for this customer invoice. Used by the mark-paid duplicate
@@ -360,7 +370,7 @@ async function sweepByCounterparty(
         .lte('date', dateHigh)
         .or(counterpartySweepLogic(sweep.currencyFilter, needle))
         .order('date', { ascending: false })
-        .limit(5)
+        .limit(SWEEP_ROW_LIMIT)
     }),
   )
 
@@ -371,12 +381,62 @@ async function sweepByCounterparty(
     }
   }
 
-  return Array.from(merged.values())
-    .filter((row) =>
-      magnitudesWithinTolerance(reference, rowAmount(row), DUPLICATE_AMOUNT_TOLERANCE_PCT),
-    )
+  const inBand = Array.from(merged.values()).filter((row) =>
+    magnitudesWithinTolerance(reference, rowAmount(row), DUPLICATE_AMOUNT_TOLERANCE_PCT),
+  )
+  const recorded = await recordedPaymentVouchers(supabase, companyId, inBand, logContext)
+  return inBand
+    .filter((row) => !row.journal_entry_id || !recorded.has(row.journal_entry_id))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .slice(0, 5)
+    .slice(0, MAX_CANDIDATES)
+}
+
+/**
+ * Of the verifikat these rows are booked on, the ones a payment row names
+ * (invoice_payments, supplier_invoice_payments). Such a verifikat is the
+ * recorded payment of an invoice, so the bank row that holds it is that
+ * invoice's money and no duplicate of another payment.
+ *
+ * WHY. A row matched to its invoice from the bank side carries the invoice's
+ * tag and never reaches the sweep. A row linked to the verifikat "Markera som
+ * betald" posted (lib/reconciliation/voucher-bank-link.ts, a confirmed
+ * suggestion, Matcha mot befintlig verifikation, a sync sweep) carries none.
+ * Read as "booked, belongs to no invoice", it came back as already_booked for
+ * the same counterparty's next invoice of that amount: a monthly rent, a
+ * subscription. The remedy that reason names is a storno of a correct payment.
+ *
+ * A read that fails drops nothing: a warning too many is the safe side of an
+ * advisory guard, a duplicate hidden is not.
+ */
+async function recordedPaymentVouchers(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: Row[],
+  logContext: Record<string, unknown>,
+): Promise<Set<string>> {
+  const voucherIds = Array.from(
+    new Set(rows.map((row) => row.journal_entry_id).filter((id): id is string => !!id)),
+  )
+  const recorded = new Set<string>()
+  if (voucherIds.length === 0) return recorded
+  const answers = await Promise.all([
+    supabase.from('invoice_payments').select('journal_entry_id').eq('company_id', companyId).in('journal_entry_id', voucherIds),
+    supabase.from('supplier_invoice_payments').select('journal_entry_id').eq('company_id', companyId).in('journal_entry_id', voucherIds),
+  ])
+  for (const { data, error } of answers) {
+    if (error) {
+      log.warn('duplicate-payment guard: recorded payments not read, booked rows kept as candidates', {
+        code: error.code,
+        message: error.message,
+        ...logContext,
+      })
+      continue
+    }
+    for (const payment of (Array.isArray(data) ? data : []) as Array<{ journal_entry_id: string | null }>) {
+      if (payment.journal_entry_id) recorded.add(payment.journal_entry_id)
+    }
+  }
+  return recorded
 }
 
 /** Normalised OCR keys worth comparing: digits only, at least MIN_OCR_DIGITS, deduplicated. */

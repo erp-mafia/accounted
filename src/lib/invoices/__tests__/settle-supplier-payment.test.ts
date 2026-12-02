@@ -61,7 +61,7 @@ vi.mock('@/lib/invoices/paid-events', () => ({
 // lib/reconciliation/__tests__/voucher-bank-link.test.ts and, on real Postgres,
 // by tests/pg/paid-invoice-meets-open-bank-row.pg.test.ts.
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
-  linkOpenBankRowsToInvoicePayment: (...args: unknown[]) => mocks.link(...args),
+  linkOpenBankRowsToVoucher: (...args: unknown[]) => mocks.link(...args),
 }))
 vi.mock('@/lib/supplier-invoices/registration-first', () => ({
   planRegistrationBeforeSettlement: (...args: unknown[]) => mocks.planRegistration(...args),
@@ -368,19 +368,18 @@ describe('bookSupplierSettlement: one write path', () => {
       'company-1',
       'user-1',
       { journalEntryId: 'je-pay', entryDate: '2026-05-12', lines: [{ account_number: '1931' }] },
-      { supplierInvoiceId: 'si-1' },
       log,
     )
   })
 
-  it('an overridden duplicate guard asks for no bank row: the caller said the look-alike row is another payment', async () => {
+  it('an overridden duplicate guard still asks for the bank row: the override answers a warning, and the link books nothing', async () => {
     const forced = await book({ paymentDate: '2026-05-12', force: true, paymentAccount: '1931' })
 
     const result = await forced.book([{ data: { id: 'pay-1' } }, { data: [{ id: 'si-1' }] }])
 
     expect(result).toMatchObject({ ok: true, journalEntryId: 'je-pay' })
     expect(mocks.bypass).toHaveBeenCalledTimes(1)
-    expect(mocks.link).not.toHaveBeenCalled()
+    expect(mocks.link).toHaveBeenCalledTimes(1)
   })
 
   it('a verifikat that was cancelled meets no bank row', async () => {

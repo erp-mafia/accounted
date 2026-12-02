@@ -14,11 +14,17 @@
  * The rule is the bank matcher's own (lib/reconciliation/voucher-bank-link.ts):
  * the same amount on the same date on the same account links the row, a date
  * a few days off leaves a suggestion on it, and two rows that fit equally are
- * left for a person to pick. A row it links is tagged with the invoice, so
- * the duplicate-payment guard does not read it as a booked payment without
- * an invoice when the same customer's next invoice of that amount is paid.
- * After an overridden duplicate guard nothing is linked: the caller said the
- * row that looks like the payment is another one.
+ * left for a person to pick. An overridden duplicate guard changes none of
+ * it: the override answers a warning about booking the money twice, and the
+ * link books nothing.
+ *
+ * The row gets no invoice tag, so a storno or koppla bort leaves nothing
+ * behind on it. The duplicate-payment guard instead reads a row whose
+ * verifikat a payment row names as that invoice's money
+ * (lib/invoices/duplicate-payment-candidates.ts): it is no warning when the
+ * same counterparty's next invoice of that amount is paid, however the row
+ * came to hold the verifikat, while a row booked straight from the bank side
+ * still is.
  *
  * The judge is the bank row itself, read back from the database. The doors
  * run as the signed-in owner under RLS, as "Markera som betald" does. The
@@ -31,7 +37,10 @@ import { getPool } from './setup'
 import { insertPostedJournalEntry, insertTransaction } from './fixtures'
 import { books, type Books } from './bank-row-shapes'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
+import {
+  findDuplicatePaymentCandidatesForInvoice,
+  findDuplicatePaymentCandidatesForSupplierInvoice,
+} from '@/lib/invoices/duplicate-payment-candidates'
 import { settleInvoicePayment, type InvoiceWithCustomerName } from '@/lib/invoices/settle-invoice-payment'
 import {
   bookSupplierSettlement,
@@ -39,6 +48,7 @@ import {
   type SettleableSupplierInvoice,
 } from '@/lib/invoices/settle-supplier-payment'
 import type { OperationContext } from '@/lib/operations/types'
+import { manualLink } from '@/lib/reconciliation/bank-reconciliation'
 
 const pool = () => getPool()
 const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => log } as never
@@ -84,6 +94,74 @@ const OPEN: RowState = {
   potential_journal_entry_id: null,
   invoice_id: null,
   supplier_invoice_id: null,
+}
+
+/** Linked by the matcher on the exact amount and date, with no invoice tag. */
+const linkedTo = (journalEntryId: string): RowState => ({
+  ...OPEN,
+  journal_entry_id: journalEntryId,
+  reconciliation_method: 'auto_exact',
+})
+
+/**
+ * A row booked straight from the bank side on a verifikat that is no invoice
+ * payment: what the guard's already_booked reason exists for.
+ */
+async function rowBookedFromBankSide(b: Books, amount: number, date: string, description: string): Promise<string> {
+  const entry = await insertPostedJournalEntry({
+    userId: b.userId,
+    companyId: b.companyId,
+    fiscalPeriodId: b.period,
+    entryDate: date,
+    description: 'Bokförd från banken',
+    lines:
+      amount > 0
+        ? [
+            { accountNumber: '1930', debitAmount: amount, creditAmount: 0 },
+            { accountNumber: '3001', debitAmount: 0, creditAmount: amount },
+          ]
+        : [
+            { accountNumber: '6110', debitAmount: -amount, creditAmount: 0 },
+            { accountNumber: '1930', debitAmount: 0, creditAmount: -amount },
+          ],
+  })
+  const row = await insertTransaction({
+    companyId: b.companyId,
+    userId: b.userId,
+    cashAccountId: b.cash,
+    amount,
+    date,
+    description,
+    journalEntryId: entry,
+  })
+  await pool().query(`UPDATE public.transactions SET is_business = true WHERE id = $1`, [row])
+  return row
+}
+
+/** The guard as the mark-paid doors ask it for the same customer's next invoice of that amount. */
+function nextCustomerInvoiceGuard(b: Books) {
+  return findDuplicatePaymentCandidatesForInvoice(b.client, {
+    companyId: b.companyId,
+    invoice: { invoice_number: 'F-next', customer_name: 'Kund AB', currency: 'SEK', total: TOTAL, total_sek: null, exchange_rate: null },
+    paymentAmount: TOTAL,
+    paymentDate: '2026-04-20',
+  })
+}
+
+function nextSupplierInvoiceGuard(b: Books) {
+  return findDuplicatePaymentCandidatesForSupplierInvoice(b.client, {
+    companyId: b.companyId,
+    invoice: {
+      supplier_invoice_number: 'LF-next',
+      supplier_name: 'Leverantör AB',
+      currency: 'SEK',
+      total: TOTAL,
+      total_sek: null,
+      exchange_rate: null,
+    },
+    paymentAmount: TOTAL,
+    paymentDate: '2026-04-20',
+  })
 }
 
 /** A sent customer invoice of 1 250 kr, booked on 1510 when it was issued. */
@@ -199,7 +277,7 @@ async function markSupplierPaid(b: Books, invoice: SettleableSupplierInvoice, op
 }
 
 describe('a customer invoice marked paid meets its open bank row', () => {
-  it('links the row of the same amount on the payment date to the payment verifikat', async () => {
+  it('links the row of the same amount on the payment date to the payment verifikat, with no invoice tag', async () => {
     const b = await company()
     const invoice = await customerInvoice(b)
     const row = await openRow(b, TOTAL)
@@ -208,13 +286,7 @@ describe('a customer invoice marked paid meets its open bank row', () => {
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
-    expect(await rowState(row)).toEqual({
-      journal_entry_id: outcome.journalEntryId,
-      reconciliation_method: 'auto_exact',
-      potential_journal_entry_id: null,
-      invoice_id: invoice.id,
-      supplier_invoice_id: null,
-    })
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
   })
 
   it('links it for the person\'s own rows too', async () => {
@@ -231,37 +303,10 @@ describe('a customer invoice marked paid meets its open bank row', () => {
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
-    expect(await rowState(row)).toMatchObject({ journal_entry_id: outcome.journalEntryId, invoice_id: invoice.id })
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
   })
 
-  it('the linked row is no duplicate warning when the same customer\'s next invoice of that amount is paid', async () => {
-    const b = await company()
-    const march = await customerInvoice(b)
-    const row = await openRow(b, TOTAL, PAID_ON, 'Kund AB')
-    const guard = () =>
-      findDuplicatePaymentCandidatesForInvoice(b.client, {
-        companyId: b.companyId,
-        invoice: {
-          invoice_number: 'F-next',
-          customer_name: 'Kund AB',
-          currency: 'SEK',
-          total: TOTAL,
-          total_sek: null,
-          exchange_rate: null,
-        },
-        paymentAmount: TOTAL,
-        paymentDate: '2026-04-20',
-      })
-
-    const outcome = await markPaid(b, march)
-
-    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
-    // The row is booked, and it is March's: tagged with that invoice.
-    expect(await rowState(row)).toMatchObject({ invoice_id: march.id })
-    expect(await guard()).toEqual([])
-  })
-
-  it('links nothing after an overridden duplicate guard: the caller said the row is another payment', async () => {
+  it('links it after an overridden duplicate guard too', async () => {
     const b = await company()
     const invoice = await customerInvoice(b)
     const row = await openRow(b, TOTAL)
@@ -269,7 +314,8 @@ describe('a customer invoice marked paid meets its open bank row', () => {
     const outcome = await markPaid(b, invoice, { overridesDuplicateGuard: true })
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
-    expect(await rowState(row)).toEqual(OPEN)
+    if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
   })
 
   it('leaves a suggestion, not a link, on a row a few days off the payment date', async () => {
@@ -310,8 +356,53 @@ describe('a customer invoice marked paid meets its open bank row', () => {
   })
 })
 
+describe('the linked row and the same customer\'s next invoice of that amount', () => {
+  it('is no duplicate warning: the row is the paid invoice\'s money', async () => {
+    const b = await company()
+    const march = await customerInvoice(b)
+    const row = await openRow(b, TOTAL, PAID_ON, 'Kund AB')
+
+    const outcome = await markPaid(b, march)
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
+    expect(await nextCustomerInvoiceGuard(b)).toEqual([])
+  })
+
+  it('is none either when a person linked the row to the payment verifikat afterwards', async () => {
+    const b = await company()
+    const march = await customerInvoice(b)
+    // Two days off: the matcher only suggests, and a person confirms.
+    const row = await openRow(b, TOTAL, '2026-03-22', 'Kund AB')
+    const outcome = await markPaid(b, march)
+    if (!outcome.ok || !outcome.journalEntryId) throw new Error('no payment verifikat')
+    const paymentVerifikat = outcome.journalEntryId
+
+    const linked = await runWithActor({ type: 'user' }, () =>
+      manualLink(b.client, b.companyId, row, paymentVerifikat, b.userId, '1930', { linkBasis: { basis: 'user_confirmed' } }),
+    )
+
+    expect(linked).toMatchObject({ success: true })
+    expect(await rowState(row)).toMatchObject({ journal_entry_id: paymentVerifikat, invoice_id: null })
+    expect(await nextCustomerInvoiceGuard(b)).toEqual([])
+  })
+
+  it('a row booked straight from the bank side is still the warning it was', async () => {
+    const b = await company()
+    const march = await customerInvoice(b)
+    await openRow(b, TOTAL, PAID_ON, 'Kund AB')
+    await markPaid(b, march)
+    const booked = await rowBookedFromBankSide(b, TOTAL, '2026-04-18', 'Kund AB')
+
+    const candidates = await nextCustomerInvoiceGuard(b)
+
+    expect(candidates.map((c) => [c.id, c.match_reason])).toEqual([[booked, 'already_booked']])
+  })
+})
+
 describe('a supplier invoice marked paid meets its open bank row', () => {
-  it('links the outgoing row of the same amount on the payment date to the payment verifikat', async () => {
+  it('links the outgoing row of the same amount on the payment date to the payment verifikat, with no invoice tag', async () => {
     const b = await company()
     const invoice = await supplierInvoice(b)
     const row = await openRow(b, -TOTAL)
@@ -320,16 +411,10 @@ describe('a supplier invoice marked paid meets its open bank row', () => {
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
     if (!outcome.ok) throw new Error('supplier payment refused')
-    expect(await rowState(row)).toEqual({
-      journal_entry_id: outcome.journalEntryId,
-      reconciliation_method: 'auto_exact',
-      potential_journal_entry_id: null,
-      invoice_id: null,
-      supplier_invoice_id: invoice.id,
-    })
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
   })
 
-  it('links nothing after an overridden duplicate guard', async () => {
+  it('links it after an overridden duplicate guard too', async () => {
     const b = await company()
     const invoice = await supplierInvoice(b)
     const row = await openRow(b, -TOTAL)
@@ -337,6 +422,23 @@ describe('a supplier invoice marked paid meets its open bank row', () => {
     const outcome = await markSupplierPaid(b, invoice, { force: true })
 
     expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
-    expect(await rowState(row)).toEqual(OPEN)
+    if (!outcome.ok) throw new Error('supplier payment refused')
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
+  })
+
+  it('the linked row is no duplicate warning for the same supplier\'s next invoice, and a row booked from the bank side still is', async () => {
+    const b = await company()
+    const march = await supplierInvoice(b)
+    const row = await openRow(b, -TOTAL, PAID_ON, 'Leverantör AB')
+
+    const outcome = await markSupplierPaid(b, march)
+
+    expect(outcome).toMatchObject({ ok: true, newStatus: 'paid' })
+    if (!outcome.ok) throw new Error('supplier payment refused')
+    expect(await rowState(row)).toEqual(linkedTo(outcome.journalEntryId))
+    expect(await nextSupplierInvoiceGuard(b)).toEqual([])
+
+    const booked = await rowBookedFromBankSide(b, -TOTAL, '2026-04-18', 'Leverantör AB')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[booked, 'already_booked']])
   })
 })
