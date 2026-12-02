@@ -21616,6 +21616,13 @@
     "field_recipient": "Recipient",
     "ledger_add_recipient": "Add recipient",
     "ledger_personnummer_hint": "Each person's personnummer is entered under Share register.",
+    "col_voucher": "Voucher",
+    "ku31_ledger_heading": "Payouts without recipients",
+    "ku31_ledger_action": "Add recipients",
+    "blocker_ledger_payout": "{count, plural, one {one payout on 2898 has no recipients} other {# payouts on 2898 have no recipients}}",
+    "dividends_empty_ledger_body": "{count, plural, one {One dividend payout in {year} is in the books but not here} other {# dividend payouts in {year} are in the books but not here}}. Add the recipients under KU31 statement.",
+    "ledger_split_note": "Split as the share register stood on {date}. Change it if the dividend went to someone else.",
+    "ledger_remove_recipient": "Remove",
     "ledger_confirm": "Save the recipients",
     "ledger_saved": "The recipients are saved",
     "ledger_failed": "Could not save the recipients"
