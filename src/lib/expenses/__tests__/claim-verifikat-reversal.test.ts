@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { PaidExpenseClaimStornoError, RegisteredExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { assertExpenseClaimVerifikatReversible } from '../claim-verifikat-reversal'
+import { assertExpenseClaimVerifikatReversible, reopenSupplierInvoicesPaidByClaimVerifikat } from '../claim-verifikat-reversal'
 
 const COMPANY = 'company-1'
 
@@ -109,5 +109,145 @@ describe('assertExpenseClaimVerifikatReversible', () => {
     expect(getErrorMessage(paid)).toMatch(/rätta verifikationen \(Rätta\)/)
     expect(getErrorMessage(paid)).not.toMatch(/Ta bort/)
     expect(getErrorMessage(paid, { locale: 'en' })).toMatch(/correct the voucher/)
+  })
+})
+
+/**
+ * A supplier invoice registered as paid with private funds is paid by its
+ * utlägg's verifikat (supplier-invoices/create.ts). Ta bort on the claim
+ * reverses that verifikat; the invoice must not stay paid by it. Built from a
+ * production case: the invoice read "Betald" against a makulerad verifikat,
+ * with its payment row still naming it. Runs the real payment revert
+ * (lib/bookkeeping/payment-sync.ts) against the rows.
+ */
+describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
+  function privatelyPaidInvoice(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'si-1',
+      company_id: COMPANY,
+      status: 'paid',
+      total: 1453.77,
+      paid_amount: 1453.77,
+      remaining_amount: 0,
+      due_date: '2026-11-24',
+      approved_at: null,
+      paid_at: '2026-11-24T12:00:00.000Z',
+      payment_journal_entry_id: 'je-claim',
+      paid_with_private_funds: true,
+      ...overrides,
+    }
+  }
+  const paymentRow = {
+    id: 'pay-1',
+    company_id: COMPANY,
+    supplier_invoice_id: 'si-1',
+    journal_entry_id: 'je-claim',
+    amount: 1453.77,
+    transaction_id: null,
+  }
+
+  it('puts the invoice back to unpaid: no payment row, nothing paid, resting by its due date, not paid privately', async () => {
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase, findCalls } = createRowsMockSupabase(
+      { supplier_invoice_payments: [paymentRow], supplier_invoices: [privatelyPaidInvoice()], transactions: [] },
+      writes,
+    )
+
+    await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
+
+    expect(writes).toEqual([
+      {
+        table: 'supplier_invoices',
+        method: 'update',
+        row: {
+          status: 'overdue',
+          paid_amount: 0,
+          remaining_amount: 1453.77,
+          paid_at: null,
+          payment_journal_entry_id: null,
+        },
+      },
+      { table: 'supplier_invoice_payments', method: 'delete', row: undefined },
+      { table: 'supplier_invoices', method: 'update', row: { paid_with_private_funds: false } },
+    ])
+    expect(findCalls('supplier_invoice_payments', 'in')).toEqual([['id', ['pay-1']]])
+    // The flag is dropped only on the invoice that now has nothing paid.
+    expect(findCalls('supplier_invoices', 'eq')).toEqual(
+      expect.arrayContaining([
+        ['id', 'si-1'],
+        ['paid_with_private_funds', true],
+        ['paid_amount', 0],
+      ]),
+    )
+  })
+
+  it('rests an invoice that is not yet due as registered, or approved when it was attested', async () => {
+    for (const [approvedAt, status] of [
+      [null, 'registered'],
+      ['2026-11-20T09:00:00.000Z', 'approved'],
+    ] as const) {
+      const writes: { table: string; method: string; row: unknown }[] = []
+      const { supabase } = createRowsMockSupabase(
+        {
+          supplier_invoice_payments: [paymentRow],
+          supplier_invoices: [privatelyPaidInvoice({ due_date: '2099-12-31', approved_at: approvedAt })],
+          transactions: [],
+        },
+        writes,
+      )
+      await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
+      expect(writes[0]).toMatchObject({ table: 'supplier_invoices', method: 'update', row: { status } })
+    }
+  })
+
+  it('finds the invoice by its payment pointer when no payment row names the verifikat', async () => {
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase } = createRowsMockSupabase(
+      { supplier_invoice_payments: [], supplier_invoices: [privatelyPaidInvoice()], transactions: [] },
+      writes,
+    )
+    await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
+    expect(writes[0]).toMatchObject({
+      table: 'supplier_invoices',
+      method: 'update',
+      row: { status: 'overdue', paid_amount: 0, remaining_amount: 1453.77, payment_journal_entry_id: null },
+    })
+  })
+
+  it('changes nothing for an utlägg no supplier invoice was paid by', async () => {
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase, tables } = createRowsMockSupabase(
+      {
+        supplier_invoice_payments: [{ ...paymentRow, journal_entry_id: 'je-other' }],
+        supplier_invoices: [privatelyPaidInvoice({ payment_journal_entry_id: 'je-other' })],
+        transactions: [],
+      },
+      writes,
+    )
+    await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
+    expect(writes).toEqual([])
+    expect(tables().sort()).toEqual(['supplier_invoice_payments', 'supplier_invoices'])
+  })
+
+  it('reads company-scoped, by the verifikat', async () => {
+    const { supabase, findCalls } = createRowsMockSupabase({ supplier_invoice_payments: [], supplier_invoices: [] })
+    await reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')
+    expect(findCalls('supplier_invoice_payments', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['journal_entry_id', 'je-claim'],
+    ])
+    expect(findCalls('supplier_invoices', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['payment_journal_entry_id', 'je-claim'],
+    ])
+  })
+
+  it('never throws: an unread link writes nothing, since the storno stands either way', async () => {
+    const { supabase, calls } = createTableMockSupabase({
+      supplier_invoice_payments: { data: null, error: { message: 'boom' } },
+      supplier_invoices: { data: [privatelyPaidInvoice()] },
+    })
+    await expect(reopenSupplierInvoicesPaidByClaimVerifikat(supabase as never, COMPANY, 'je-claim')).resolves.toBeUndefined()
+    expect(calls.filter((c) => ['update', 'delete', 'insert'].includes(c.method))).toEqual([])
   })
 })

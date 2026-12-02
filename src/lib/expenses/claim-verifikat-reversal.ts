@@ -24,12 +24,19 @@
  * The claim is the one whose journal_entry_id names the verifikat. A
  * verifikat no claim points at passes (a removed claim's is reversed already).
  *
+ * After the storno, a supplier invoice the verifikat paid goes back to unpaid
+ * (reopenSupplierInvoicesPaidByClaimVerifikat).
+ *
  * Kept free of engine imports so the engine can reach it through the
  * composition seam without a cycle.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PaidExpenseClaimStornoError, RegisteredExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
+import { syncInvoiceStatusFromPaymentEntry } from '@/lib/bookkeeping/payment-sync'
+import { createLogger } from '@/lib/logger'
 import { readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-state'
+
+const log = createLogger('expenses/claim-verifikat-reversal')
 
 /**
  * Throws RegisteredExpenseClaimStornoError when the claim the verifikat books
@@ -57,4 +64,82 @@ export async function assertExpenseClaimVerifikatReversible(
   const run = line?.salary_run
   if (run && run.status !== 'draft') throw new PaidExpenseClaimStornoError(claim.id)
   throw new RegisteredExpenseClaimStornoError(claim.id)
+}
+
+/**
+ * After the storno: every supplier invoice the verifikat paid goes back to
+ * unpaid.
+ *
+ * A supplier invoice registered as paid with private funds is booked as an
+ * utlägg (supplier-invoices/create.ts): the claim's verifikat is its whole
+ * booking and its payment, named by its supplier_invoice_payments row and its
+ * payment_journal_entry_id. Ta bort on the claim reverses that verifikat and
+ * removes the claim, and the invoice stayed paid by a reversed verifikat: it
+ * read as paid with nothing in the books behind it, and could not be removed
+ * either, since only an unpaid invoice can.
+ *
+ * It now takes the revert a reversed payment verifikat runs
+ * (syncInvoiceStatusFromPaymentEntry): the payment row goes, nothing is
+ * paid, and it rests where its due date and attest put it. That is what
+ * delete_last_voucher already does when this verifikat is deleted instead,
+ * which also drops "paid with private funds" once nothing is paid, as here.
+ * The invoice is then an ordinary unbooked one: Bokför books it again, or it
+ * is removed.
+ *
+ * Read by the rows and the pointer that name the verifikat, so it also finds
+ * them on a correction, which they follow (correction-payment-relink.ts). A
+ * verifikat no supplier invoice names changes nothing. Never throws: the
+ * storno stands either way, so a failure is logged instead.
+ */
+export async function reopenSupplierInvoicesPaidByClaimVerifikat(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+): Promise<void> {
+  const [rows, pointers] = await Promise.all([
+    supabase
+      .from('supplier_invoice_payments')
+      .select('supplier_invoice_id')
+      .eq('company_id', companyId)
+      .eq('journal_entry_id', journalEntryId),
+    supabase
+      .from('supplier_invoices')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('payment_journal_entry_id', journalEntryId),
+  ])
+  const readError = rows.error ?? pointers.error
+  if (readError) {
+    log.error('supplier invoices paid by a reversed utlägg verifikat could not be read', readError as unknown as Error, {
+      companyId,
+      journalEntryId,
+    })
+    return
+  }
+  const invoiceIds = new Set([
+    ...((rows.data ?? []) as Array<{ supplier_invoice_id: string }>).map((row) => row.supplier_invoice_id),
+    ...((pointers.data ?? []) as Array<{ id: string }>).map((invoice) => invoice.id),
+  ])
+  for (const invoiceId of invoiceIds) {
+    // The verifikat is the invoice's payment verifikat, read as one.
+    await syncInvoiceStatusFromPaymentEntry(supabase, companyId, {
+      id: journalEntryId,
+      source_type: 'supplier_invoice_paid',
+      source_id: invoiceId,
+    })
+    const { error } = await supabase
+      .from('supplier_invoices')
+      .update({ paid_with_private_funds: false })
+      .eq('company_id', companyId)
+      .eq('id', invoiceId)
+      .eq('paid_with_private_funds', true)
+      .eq('paid_amount', 0)
+    if (error) {
+      log.error('reopened supplier invoice still reads paid with private funds', error as unknown as Error, {
+        companyId,
+        journalEntryId,
+        supplierInvoiceId: invoiceId,
+      })
+    }
+  }
 }
