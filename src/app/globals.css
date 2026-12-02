@@ -884,14 +884,19 @@ summary,
    1220ms, and it only defined delays for children 1-10, so on any list longer
    than ten rows children 11+ inherited delay 0 and arrived BEFORE the middle
    of the list.
-   The cap is on the delay, never on the animation: `both` holds a child at
-   opacity 0 until its delay elapses, so excluding rows 11+ from the animation
-   (nth-child(-n+10)) would paint them at full opacity while rows 1-10 were
-   still invisible. Rows carrying data-no-stagger opt out entirely, for the
-   case of a foldout <tr> that runs its own transition inside a staggered
-   tbody and would otherwise animate twice. */
+   The cap is on the delay, never on the animation: `backwards` holds a child
+   at opacity 0 until its delay elapses, so excluding rows 11+ from the
+   animation (nth-child(-n+10)) would paint them at full opacity while rows
+   1-10 were still invisible. Rows carrying data-no-stagger opt out entirely,
+   for the case of a foldout <tr> that runs its own transition inside a
+   staggered tbody and would otherwise animate twice.
+   The fill is `backwards`, never `both`: once the entrance ends nothing of it
+   applies. A `both` fill keeps the finished filter and transform applied for
+   good, and Safari on an iPad left a staggered child (a table row, a section
+   on Hem) faded and blurred mid-entrance after the ones around it had
+   settled. It also overrode a child's own opacity with the filled 100%. */
 .stagger-enter > *:not([data-no-stagger]) {
-  animation: rise var(--duration-base) var(--ease-emphasized) both;
+  animation: rise var(--duration-base) var(--ease-emphasized) backwards;
 }
 .stagger-enter > *:nth-child(1) { animation-delay: 0ms; }
 .stagger-enter > *:nth-child(2) { animation-delay: 30ms; }
@@ -904,19 +909,13 @@ summary,
 .stagger-enter > *:nth-child(9) { animation-delay: 240ms; }
 .stagger-enter > *:nth-child(n+10) { animation-delay: 270ms; }
 
-/* Table rows enter with opacity alone and let go of the animation when it
-   ends. Safari gives an animated <tr> a layer of its own while the table
-   paints the collapsed hairlines between rows, and with filter and transform
-   on the row and a `both` fill that keeps the finished animation applied for
-   good, an iPad showed one row left faded and blurred mid-entrance, with a
-   stray line on the hairline above it, after the rows below it had settled.
-   `backwards` still holds the row at opacity 0 through its delay; once the
-   animation ends nothing of it applies, so a row that dims itself with an
-   opacity class shows that instead of the filled 100%. Longhands only, so the
-   duration and the nth-child delays above still apply. */
+/* Table rows enter with opacity alone. Safari gives an animated <tr> a layer
+   of its own while the table paints the collapsed hairlines between rows, and
+   with filter and transform on the row an iPad showed a stray line on the
+   hairline above a row stuck mid-entrance. Longhands only, so the duration,
+   the `backwards` fill and the nth-child delays above still apply. */
 .stagger-enter > tr:not([data-no-stagger]) {
   animation-name: rise-row;
-  animation-fill-mode: backwards;
 }
 @keyframes rise-row {
   from {
@@ -954,8 +953,10 @@ summary,
   stroke-dashoffset: 1;
   animation: check-draw var(--duration-base) var(--ease-emphasized) 150ms forwards;
 }
+/* `backwards` for the reason given at .stagger-enter: the finished entrance
+   must not stay applied. */
 .animate-rise {
-  animation: rise var(--duration-base) var(--ease-emphasized) both;
+  animation: rise var(--duration-base) var(--ease-emphasized) backwards;
 }
 
 /* Skeletons (Stil v3): a slow shimmer of the warm wash. LateReveal holds a

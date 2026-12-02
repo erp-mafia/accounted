@@ -1,10 +1,10 @@
 /**
- * Table rows in a staggered list (`<tbody className="stagger-enter">`) enter
- * with opacity alone and let go of the animation when it ends (globals.css).
- * The shared `rise` entrance animates filter and transform with a `both`
- * fill, which keeps the finished animation applied to the row for good; on
- * a <tr> in a collapsed-border table, Safari on an iPad left a row faded and
- * blurred mid-entrance after the rows below it had settled.
+ * The shared entrances (`.stagger-enter` children and `.animate-rise`) let go
+ * of the animation when it ends, and table rows in a staggered list
+ * (`<tbody className="stagger-enter">`) enter with opacity alone
+ * (globals.css). A `both` fill keeps the finished filter and transform applied
+ * for good: Safari on an iPad left a table row, and later a section on Hem,
+ * faded and blurred mid-entrance after the ones around it had settled.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -36,14 +36,24 @@ describe('stagger-enter table rows', () => {
     expect(new Set(properties)).toEqual(new Set(['opacity']))
   })
 
-  it('hold the from-state through the delay but not after the end', () => {
-    expect(rowRule).toMatch(/animation-fill-mode:\s*backwards;/)
-  })
-
   it('set longhands only, so the nth-child delays and the duration still apply', () => {
     // The row selector outranks `.stagger-enter > *:nth-child(n)`, so an
     // `animation:` shorthand here would reset every row's delay to 0.
     expect(rowRule).not.toMatch(/animation\s*:/)
     expect(rowRule).not.toMatch(/animation-delay/)
   })
+})
+
+describe('shared entrance animations', () => {
+  it.each(['.stagger-enter > *:not([data-no-stagger])', '.animate-rise'])(
+    '%s holds the from-state through the delay but not after the end',
+    (selector) => {
+      const shorthand = block(selector).match(/animation:\s*([^;]+);/)?.[1]
+      expect(shorthand).toBeDefined()
+      const words = shorthand!.split(/\s+/)
+      expect(words).toContain('backwards')
+      expect(words).not.toContain('both')
+      expect(words).not.toContain('forwards')
+    },
+  )
 })
