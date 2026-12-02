@@ -44,8 +44,12 @@ import { runsSIEJobs } from './sie-jobs'
 
 const log = createLogger('sie-post-import-sweep')
 
-/** How far back the cron looks for a completed import with no finished receipt. */
-const PENDING_WINDOW_MS = 24 * 60 * 60 * 1000
+/**
+ * How far back the cron looks for a completed import with no finished receipt.
+ * The previous-system offer (lib/transactions/previous-system-rows.ts) waits
+ * for the same receipts within the same window.
+ */
+export const SIE_BANK_SWEEP_PENDING_WINDOW_MS = 24 * 60 * 60 * 1000
 
 /** Claims claim_sie_import_bank_sweep grants one import (20260921230500). */
 export const SIE_BANK_SWEEP_MAX_ATTEMPTS = 5
@@ -233,7 +237,7 @@ export async function runPendingSIEBankSweeps(
   let swept = 0
   try {
     const supabase = options.supabase ?? createServiceClientNoCookies()
-    const since = new Date(Date.now() - PENDING_WINDOW_MS).toISOString()
+    const since = new Date(Date.now() - SIE_BANK_SWEEP_PENDING_WINDOW_MS).toISOString()
     // The receipt filter runs here, not in the query: a day of completed
     // imports is a handful of rows, and a JSON path inside a PostgREST or()
     // is one more thing that can only fail in production. The listing runs
