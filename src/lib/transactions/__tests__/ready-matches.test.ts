@@ -459,6 +459,27 @@ describe('confirmReadyMatches: the single-row doors', () => {
     expect(verifyActiveCompany).toHaveBeenCalledTimes(1)
   })
 
+  it('stops when the confirm route stopped part-way at a switch: the rows it did not reach are not sent', async () => {
+    const post = vi.fn(async () =>
+      ok({ data: { confirmed: ['tx-v1'], skipped: [], stopped: 'ACTIVE_COMPANY_CHANGED' } }),
+    )
+    const matches = [match('tx-v1', 'voucher'), match('tx-v2', 'voucher'), match('tx-i', 'invoice')]
+
+    const run = await confirmReadyMatches(matches, post, describeAnswer)
+
+    // The invoice row is never sent: it would be refused the same way.
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(run).toEqual({
+      stopped: true,
+      outcomes: [
+        { transactionId: 'tx-v1', status: 'matched' },
+        { transactionId: 'tx-v2', status: 'not_sent' },
+        { transactionId: 'tx-i', status: 'not_sent' },
+      ],
+    })
+    expect(verifyActiveCompany).toHaveBeenCalledTimes(1)
+  })
+
   it('stops before any invoice when the confirm route itself answers the switch', async () => {
     const post = vi.fn(async () => refusedWith(409, 'ACTIVE_COMPANY_CHANGED'))
     const run = await confirmReadyMatches([match('tx-v', 'voucher'), match('tx-i', 'invoice')], post, describeAnswer)

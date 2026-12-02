@@ -4,6 +4,8 @@ import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
 import { suggestionAmountProblem, suggestionVoucherConsumed } from './suggestion-checks'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
+import { ACTIVE_COMPANY_CHANGED } from '@/lib/company/active-company-changed'
 
 /**
  * Confirm / reject persisted journal-entry match suggestions
@@ -44,6 +46,12 @@ export interface SuggestionActionResult {
   confirmed: string[]
   rejected: string[]
   skipped: Array<{ transactionId: string; reason: SuggestionSkipReason; message?: string }>
+  /**
+   * Set when the batch stopped at a company switch (stopAtCompanySwitch):
+   * the row it stopped at and the rows after it are named neither confirmed
+   * nor skipped; none of them was linked.
+   */
+  stopped?: typeof ACTIVE_COMPANY_CHANGED
 }
 
 interface SuggestionRow {
@@ -122,13 +130,20 @@ async function verifySuggestedAmount(
  * one now, because the matcher ran again after the review, is skipped
  * (suggestion_changed) instead of linked to a verifikat nobody saw. A row
  * not named in it is confirmed against its suggestion as it stands.
+ *
+ * `stopAtCompanySwitch`: the session's own client links (the dashboard
+ * door), so its active company decides where it may write, and a switch in
+ * another tab moves it mid-batch. A link that fails because the session no
+ * longer writes in this company (failedForCompanyContext) stops the batch:
+ * every row left would fail the same way. Unset for a caller with no active
+ * company to switch.
  */
 export async function confirmJournalEntrySuggestions(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
   transactionIds: string[],
-  options: { expectedJournalEntryIds?: Readonly<Record<string, string>> } = {},
+  options: { expectedJournalEntryIds?: Readonly<Record<string, string>>; stopAtCompanySwitch?: boolean } = {},
 ): Promise<SuggestionActionResult> {
   const result: SuggestionActionResult = { confirmed: [], rejected: [], skipped: [] }
 
@@ -209,6 +224,14 @@ export async function confirmJournalEntrySuggestions(
         },
       },
     )
+    if (
+      !linkResult.success &&
+      options.stopAtCompanySwitch === true &&
+      (await failedForCompanyContext(supabase, userId, companyId, linkResult))
+    ) {
+      result.stopped = ACTIVE_COMPANY_CHANGED
+      break
+    }
     if (!linkResult.success) {
       result.skipped.push({
         transactionId,
