@@ -4251,7 +4251,12 @@
     "tax_downloaded": "Tax payment file downloaded",
     "tax_mark_paid_failed_title": "Could not mark as paid",
     "tax_mark_paid_timeout": "The server did not respond in time. Reload the page and check whether the change was saved.",
-    "tax_mark_paid_network": "No connection to the server. Check your internet connection and try again."
+    "tax_mark_paid_network": "No connection to the server. Check your internet connection and try again.",
+    "fix_iban_label": "IBAN",
+    "fix_iban_help": "The account's IBAN. A Swedish IBAN is SE followed by 22 digits. Saved on the account, as under Settings → Invoices.",
+    "fix_bic_label": "BIC/SWIFT",
+    "fix_bic_help": "The account's bank as a BIC/SWIFT code, 8 or 11 characters. Needed when the bank cannot be read from the account's IBAN. Saved on the account, as under Settings → Invoices.",
+    "fix_save": "Save"
   },
   "settings_banking": {
     "connect_failed_title": "Connection failed",
@@ -13682,7 +13687,12 @@
     "success_card_signed_by_at_estimated": "Signed by {name}, approx. {date} (the kvittens carries no exact signing time)",
     "success_card_signed_at_estimated": "Signed approx. {date} (the kvittens carries no exact signing time)",
     "toast_signed_title": "AGI filed",
-    "toast_signed_description": "The employer declaration for {period} has been signed and filed with Skatteverket."
+    "toast_signed_description": "The employer declaration for {period} has been signed and filed with Skatteverket.",
+    "fix_org_number_label": "Organisation number",
+    "fix_contact_name_label": "Contact person",
+    "fix_contact_phone_label": "Phone",
+    "fix_contact_email_label": "Email",
+    "fix_save_retry": "Save and try again"
   },
   "salary_calendar": {
     "type_sick": "Sick leave",

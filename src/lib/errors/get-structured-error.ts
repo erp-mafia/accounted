@@ -30,6 +30,7 @@ import {
   type StructuredErrorRemediation,
 } from './structured-errors'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
+import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
 import {
   AccountsNotInChartError,
   AccruedCostPeriodInvalidError,
@@ -478,10 +479,17 @@ export function getStructuredError(
     }
   }
 
+  // A refused AGI thrown with its details (the MCP staging door) is worded
+  // from them, as buildResponse words the REST envelope.
+  const agiIncomplete =
+    code === 'AGI_INCOMPLETE_DATA' && !classified.authored
+      ? agiIncompleteDataMessages((error as { details?: unknown } | null)?.details)
+      : null
+
   return {
     code,
-    message_sv,
-    message_en,
+    message_sv: agiIncomplete?.message_sv ?? message_sv,
+    message_en: agiIncomplete?.message_en ?? message_en,
     ...(remediation ? { remediation } : {}),
     // Registry declaration wins; otherwise the transient inference decides.
     // Always explicit: agents must never have to distinguish absent from false.
@@ -873,6 +881,13 @@ function buildResponse(
   if (alreadyBooked) {
     body.error.message = alreadyBooked.message_sv
     body.error.message_en = alreadyBooked.message_en
+  }
+  // A refused AGI names only what it lacks (details.missing_fields, or the
+  // generator's own sentence), not every field an AGI could lack.
+  const agiIncomplete = !authoredMessage && code === 'AGI_INCOMPLETE_DATA' ? agiIncompleteDataMessages(details) : null
+  if (agiIncomplete) {
+    body.error.message = agiIncomplete.message_sv
+    body.error.message_en = agiIncomplete.message_en
   }
   const res = NextResponse.json(body, { status: entry.httpStatus })
   if (requestId) res.headers.set('X-Request-Id', requestId)
