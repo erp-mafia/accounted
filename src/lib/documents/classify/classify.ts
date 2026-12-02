@@ -65,6 +65,14 @@ export const SCHEMA_MISMATCH = 'classification did not match schema'
 export const SCHEMA_MISS_RESULT = 'skipped: schema_mismatch'
 
 /**
+ * The classify job's result for a document with no stored page text: the
+ * queue's skip note for 'no_pages' (jobs/queue.ts). A read that finds no words
+ * (an image without text) is stamped read with no pages, so asking again finds
+ * none again until the document is read again.
+ */
+export const NO_PAGES_RESULT = 'skipped: no_pages'
+
+/**
  * The model's answer with an off-list type or relevance mapped to the safe
  * value before validation, so one stray label never drops the whole document.
  * A type outside the taxonomy is `other`, the catch-all a person types, with

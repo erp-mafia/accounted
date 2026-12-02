@@ -137,6 +137,8 @@ export interface OpenFlowOptions {
   bank?: FlowBank | null
   /** The connection the new one takes over from (switch, renewal). */
   replaceConnectionId?: string | null
+  /** The account type the replaced connection read under (connection-kind.ts replacedAccountContext); the person may still change it. */
+  context?: AccountContext | null
   /** The connection to resume at its BankID (second signatory, or a return from the bank's page). */
   connectionId?: string | null
   /** A return from the bank's own page: ok polls at once, error shows the bank's code with Försök igen. */
@@ -154,7 +156,7 @@ export function openFlow(mode: FlowMode, options: OpenFlowOptions = {}): FlowSta
     bankDetails: null,
     bankDetailsFailedBic: null,
     affiliate: null,
-    context: null,
+    context: options.context ?? null,
     method: returned ? 'redirect' : 'qr',
     personalNumber: '',
     psuAuthoriserId: '',
@@ -230,6 +232,11 @@ export type FlowAction =
   | { type: 'verification_opened'; url: string; expiresAt: string; state: VerificationState }
   | { type: 'verification_polled'; verification: VerificationView }
   | { type: 'payments_done' }
+
+/** The account type the consent is asked under, as the bank step shows it and the start sends it: the person's choice or the replaced connection's, else Företagskonto. */
+export function flowAccountContext(state: Pick<FlowState, 'context'>): AccountContext {
+  return state.context ?? 'corporate'
+}
 
 /** Whether the bank is still working on the consent: the poll keeps asking. */
 export function pollingActive(state: FlowState): boolean {
