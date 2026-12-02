@@ -3632,6 +3632,40 @@ async function documentIdsForInboxItems(
   return held
 }
 
+/**
+ * The other way: the inbox item holding `documentId` as its document, for a
+ * document id sent where an inbox item id belongs (gnubok_get_inbox_item).
+ * The same split of ids misleads in this direction: an agent that read a
+ * document_id off gnubok_list_inbox_items or gnubok_get_transaction asked
+ * gnubok_get_inbox_item for it and met a bare not-found, again and again.
+ * Null when no item of the company holds it. A document more than one item
+ * holds is refused naming them: either could be the one meant.
+ */
+async function inboxItemHoldingDocument(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('invoice_inbox_items')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('document_id', documentId)
+    .limit(10)
+  if (error) {
+    if (isLookupMiss(error)) return null
+    throw dbError(error)
+  }
+  const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
+  if (ids.length > 1) {
+    throw codedRefusal(
+      'VALIDATION_ERROR',
+      `${documentId} is the document of more than one inbox item (${ids.join(', ')}): send one of them as inbox_item_id.`,
+    )
+  }
+  return ids[0] ?? null
+}
+
 /** NOT_FOUND for the operation id sent to approve or reject. */
 function pendingOperationNotFound(operationId: string): Error {
   return codedRefusal(
@@ -19099,17 +19133,30 @@ export const tools: McpTool[] = [
     outputSchema: { type: 'object' },
     annotations: ANNOTATIONS_READ_ONLY,
     async execute(args, companyId, userId, supabase) {
-      const id = args.inbox_item_id as string
+      const requested = typeof args.inbox_item_id === 'string' ? args.inbox_item_id.trim() : ''
+      const readItem = (itemId: string) =>
+        supabase
+          .from('invoice_inbox_items')
+          .select('*, document_attachments(id, file_name, mime_type, file_size_bytes, created_at, upload_source)')
+          .eq('id', itemId)
+          .eq('company_id', companyId)
+          .single()
 
-      const { data, error } = await supabase
-        .from('invoice_inbox_items')
-        .select('*, document_attachments(id, file_name, mime_type, file_size_bytes, created_at, upload_source)')
-        .eq('id', id)
-        .eq('company_id', companyId)
-        .single()
-
-      if (error) throw dbError(error)
-      if (!data) throw new Error('Inbox item not found')
+      let { data, error } = await readItem(requested)
+      if (!isLookupMiss(error)) throw dbError(error)
+      // The item's document id where the item's own id belongs: an upload's
+      // document shares its inbox item's id, a mail or WhatsApp arrival's
+      // does not (inboxItemHoldingDocument). Answered with the item, whose
+      // own id is in the answer.
+      if (!data && isUuid(requested)) {
+        const holder = await inboxItemHoldingDocument(supabase, companyId, requested)
+        if (holder) {
+          ;({ data, error } = await readItem(holder))
+          if (!isLookupMiss(error)) throw dbError(error)
+        }
+      }
+      if (!data) throw inboxItemNotFound(requested)
+      const id = data.id as string
 
       // How it came in: each delivery's sender, text and the original as it came.
       const arrivals = await readInboxItemArrivals(supabase, companyId, data, { toRequest: toSameOriginStorageRequest })
