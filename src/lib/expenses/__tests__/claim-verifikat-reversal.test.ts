@@ -129,7 +129,7 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
       total: 1453.77,
       paid_amount: 1453.77,
       remaining_amount: 0,
-      due_date: '2026-11-24',
+      due_date: '2020-01-31',
       approved_at: null,
       paid_at: '2026-11-24T12:00:00.000Z',
       payment_journal_entry_id: 'je-claim',
