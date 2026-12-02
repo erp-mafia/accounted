@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { agentMemoryRequiresApproval } from '@/lib/agent-context/save-fact'
-import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { writeCompanySettings } from '@/lib/company/settings-writer'
+import { sessionFailureResponse } from '@/lib/operations/session'
 
 const PatchSchema = z.object({ requires_approval: z.boolean() }).strict()
 
@@ -23,20 +24,18 @@ export const GET = withRouteContext('settings.agent_memory.read', async (_reques
 
 export const PATCH = withRouteContext(
   'settings.agent_memory.update',
-  async (request, { supabase, companyId }) => {
+  async (request, { supabase, companyId, user, log, requestId }) => {
     const validation = await validateBody(request, PatchSchema)
     if (!validation.success) return validation.response
-    const { requires_approval } = validation.data
 
-    const { data, error } = await supabase
-      .from('company_settings')
-      .update({ agent_memory_requires_approval: requires_approval })
-      .eq('company_id', companyId)
-      .select('agent_memory_requires_approval')
-      .maybeSingle()
-    if (error) return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
-    if (!data) return NextResponse.json({ error: 'Företagets inställningar hittades inte.' }, { status: 404 })
-    return NextResponse.json({ data: { requires_approval: (data as { agent_memory_requires_approval: boolean }).agent_memory_requires_approval } })
+    // The one write of company_settings a door makes (owner or admin at every
+    // door, a write that matched no row answered as one).
+    const saved = await writeCompanySettings(
+      { supabase, companyId, userId: user.id, log },
+      { agent_memory_requires_approval: validation.data.requires_approval },
+    )
+    if (!saved.ok) return sessionFailureResponse(saved, log, requestId)
+    return NextResponse.json({ data: { requires_approval: saved.data.agent_memory_requires_approval === true } })
   },
   { requireAdmin: true },
 )

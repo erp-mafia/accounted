@@ -21,6 +21,8 @@ vi.mock('@/lib/auth/require-write', async (importOriginal) => {
   return {
     requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
     isCompanyAdmin: (...a: unknown[]) => isAdminMock(...a),
+    // The settings writer asks the role again (lib/operations/access.ts).
+    getCompanyRole: vi.fn().mockResolvedValue({ ok: true, role: 'owner' }),
     companyAdminRequiredResponse: actual.companyAdminRequiredResponse,
   }
 })
@@ -81,8 +83,8 @@ describe('PATCH /api/settings/agent-memory', () => {
     expect((await patch({ requires_approval: true })).status).toBe(404)
   })
 
-  it("saves the choice on the company's settings and answers it", async () => {
-    user.enqueue({ data: { agent_memory_requires_approval: true } })
+  it("saves the choice through the settings writer and answers it", async () => {
+    user.enqueue({ data: { company_id: COMPANY, agent_memory_requires_approval: true } })
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await patch({ requires_approval: true }))
     expect(status).toBe(200)
     expect(body.data).toEqual({ requires_approval: true })
