@@ -126,8 +126,8 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
       id: 'si-1',
       company_id: COMPANY,
       status: 'paid',
-      total: 1453.77,
-      paid_amount: 1453.77,
+      total: 1250.5,
+      paid_amount: 1250.5,
       remaining_amount: 0,
       due_date: '2020-01-31',
       approved_at: null,
@@ -142,7 +142,7 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
     company_id: COMPANY,
     supplier_invoice_id: 'si-1',
     journal_entry_id: 'je-claim',
-    amount: 1453.77,
+    amount: 1250.5,
     transaction_id: null,
   }
 
@@ -162,7 +162,7 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
         row: {
           status: 'overdue',
           paid_amount: 0,
-          remaining_amount: 1453.77,
+          remaining_amount: 1250.5,
           paid_at: null,
           payment_journal_entry_id: null,
         },
@@ -210,7 +210,7 @@ describe('reopenSupplierInvoicesPaidByClaimVerifikat', () => {
     expect(writes[0]).toMatchObject({
       table: 'supplier_invoices',
       method: 'update',
-      row: { status: 'overdue', paid_amount: 0, remaining_amount: 1453.77, payment_journal_entry_id: null },
+      row: { status: 'overdue', paid_amount: 0, remaining_amount: 1250.5, payment_journal_entry_id: null },
     })
   })
 
