@@ -646,6 +646,7 @@ import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
 import {
   loadInvoiceMatchPool,
   matchInvoiceCandidates,
+  strongestMatches,
   type InvoiceMatchPool,
   type MatchableInvoice,
 } from '@/lib/invoices/invoice-matching'
@@ -1276,6 +1277,11 @@ export interface McpToolAnnotations {
 const OwnSkillIdSchema = z.string().trim().transform((id) => id.replace(/^own\//, '')).pipe(z.string().uuid())
 // delete: true takes only the id; anything else would be ignored, so it is refused.
 const DeleteSkillArgsSchema = z.object({ company_skill_id: OwnSkillIdSchema, delete: z.literal(true) }).strict()
+// A saved flow's limits, enforced below and stated in gnubok_create_skill's
+// description, so the two cannot drift apart.
+const OWN_SKILL_MAX_STEPS = 12
+const OWN_SKILL_MAX_RULES = 10
+const OWN_SKILL_LINE_MAX = 200
 const CreateSkillArgsSchema = z.object({
   // Set: replace that own item's content (same id) instead of saving a new one.
   company_skill_id: OwnSkillIdSchema.optional(),
@@ -1284,9 +1290,9 @@ const CreateSkillArgsSchema = z.object({
   kind: z.enum(['workflow', 'rules', 'analysis']).default('workflow'),
   name: z.string().min(1).max(120),
   description: z.string().min(1).max(500),
-  steps: z.array(z.string().min(1).max(200)).max(12).default([]),
+  steps: z.array(z.string().min(1).max(OWN_SKILL_LINE_MAX)).max(OWN_SKILL_MAX_STEPS).default([]),
   text: z.string().max(20000).default(''),
-  rules: z.array(z.string().min(1).max(200)).max(10).default([]),
+  rules: z.array(z.string().min(1).max(OWN_SKILL_LINE_MAX)).max(OWN_SKILL_MAX_RULES).default([]),
   told: z.string().max(4000).default(''),
   language: z.enum(['sv', 'en']).default('sv'),
 }).strict().refine((input) => input.kind === 'workflow' ? input.steps.length > 0 : input.text.trim().length > 0, {
@@ -8291,7 +8297,10 @@ export const tools: McpTool[] = [
   withRetryKey({
     name: 'gnubok_create_skill',
     title: 'Save Own Item',
-    description: 'Save a confirmed item as a draft; company_skill_id replaces that item, delete: true removes it.',
+    // What a save needs and may hold (CreateSkillArgsSchema). Said here, not
+    // as `required`: a delete takes only the id. The limits as prose cost
+    // tools/list less than maxItems and maxLength on both arrays.
+    description: `Save a confirmed item as a draft: steps for a workflow (default kind), else text; max ${OWN_SKILL_MAX_STEPS} steps, ${OWN_SKILL_MAX_RULES} rules, ${OWN_SKILL_LINE_MAX} chars each. company_skill_id replaces it; delete: true removes it.`,
     // Agents look for an update or delete tool by name (crm#1506); never serialized.
     keywords: ['update', 'edit', 'replace', 'delete', 'remove', 'uppdatera', 'ändra', 'ta bort', 'radera'],
     inputSchema: {
@@ -17476,7 +17485,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_auto_match_period',
     keywords: ['automatchning', 'matcha period', 'stäm av månaden'],
     title: 'Auto-Match Period Income',
-    description: "Bulk reconciliation: scan unmatched income in a date range and propose invoice matches with confidence + reasoning. dry_run=true (default) previews; dry_run=false stages matches above confidence_threshold.",
+    description: "Bulk reconciliation: propose invoice matches (confidence + reasoning; never a tie) for unmatched income in a date range. dry_run=true (default) previews; false stages those above confidence_threshold.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -17555,8 +17564,19 @@ export const tools: McpTool[] = [
         match_reason: string
         decision: 'propose' | 'below_threshold' | 'no_match'
       }
+      type ProposedInvoice = Pick<Proposal, 'invoice_id' | 'invoice_number' | 'invoice_total' | 'customer_name'>
+      // A row that fits two or more open invoices equally well is never
+      // proposed, at any threshold: which one it paid is the person's call,
+      // as the bank feed reads it (offeredInvoiceMatch). Listed with the
+      // invoices it fits, up to TIED_INVOICES_LISTED of them.
+      type Tie = Omit<Proposal, keyof ProposedInvoice | 'decision'> & {
+        decision: 'tie'
+        tied_invoices: ProposedInvoice[]
+        tied_invoice_count: number
+      }
+      const TIED_INVOICES_LISTED = 5
 
-      const proposals: Proposal[] = []
+      const proposals: Array<Proposal | Tie> = []
       // The rows behind each proposal, for the stage-time payment plan below.
       const proposalSources = new Map<
         string,
@@ -17573,24 +17593,40 @@ export const tools: McpTool[] = [
       for (const tx of txList) {
         invoicePool ??= await loadInvoiceMatchPool(supabase, companyId)
         const { matches } = matchInvoiceCandidates(tx as never, invoicePool)
-        if (matches.length === 0) {
+        const strongest = strongestMatches(tx as never, matches)
+        if (strongest.length === 0) {
           noMatchFound++
           continue
         }
-        const best = matches[0]
-        const baseProposal: Omit<Proposal, 'decision'> = {
+        const best = strongest[0]
+        const proposedInvoice = (match: (typeof strongest)[number]): ProposedInvoice => ({
+          invoice_id: match.invoice.id,
+          invoice_number: match.invoice.invoice_number,
+          invoice_total: match.invoice.total,
+          customer_name: (match.invoice.customer as { name?: string } | undefined)?.name ?? null,
+        })
+        const row = {
           transaction_id: tx.id as string,
           transaction_date: tx.date as string,
           transaction_amount: Number(tx.amount) || 0,
           transaction_currency: tx.currency as string,
           transaction_description: (tx.merchant_name as string) || (tx.description as string) || '',
-          invoice_id: best.invoice.id,
-          invoice_number: best.invoice.invoice_number,
-          invoice_total: best.invoice.total,
-          customer_name: (best.invoice.customer as { name?: string } | undefined)?.name ?? null,
+        }
+        const reading = {
           confidence: Math.round(best.confidence * 1000) / 1000,
           match_reason: best.matchReason,
         }
+        if (strongest.length > 1) {
+          proposals.push({
+            ...row,
+            ...reading,
+            decision: 'tie' as const,
+            tied_invoices: strongest.slice(0, TIED_INVOICES_LISTED).map(proposedInvoice),
+            tied_invoice_count: strongest.length,
+          })
+          continue
+        }
+        const baseProposal: Omit<Proposal, 'decision'> = { ...row, ...proposedInvoice(best), ...reading }
         if (best.confidence < confidenceThreshold) {
           proposals.push({ ...baseProposal, decision: 'below_threshold' as const })
           belowThreshold++
@@ -17600,7 +17636,7 @@ export const tools: McpTool[] = [
         }
       }
 
-      const proposed = proposals.filter((p) => p.decision === 'propose')
+      const proposed = proposals.filter((p): p is Proposal => p.decision === 'propose')
 
       // Dry-run path: return proposals with reasoning, no side-effects
       if (dryRun) {
@@ -21641,7 +21677,7 @@ export const tools: McpTool[] = [
       properties: {
         trip_date: { type: 'string', description: 'Trip date (YYYY-MM-DD)' },
         vehicle_type: { type: 'string', enum: ['own_car', 'company_car_fossil', 'company_car_electric'], description: 'Vehicle type; drives the tax-free rate (default own_car, 25 kr/mil)' },
-        vehicle_registration: { type: 'string', description: 'Registration number (regnr)' },
+        vehicle_registration: { type: 'string', description: 'Registration number (regnr). Required unless vehicle_type is own_car (the default)' },
         odometer_start: { type: 'number', description: 'Odometer at start (km)' },
         odometer_end: { type: 'number', description: 'Odometer at arrival (km)' },
         distance_km: { type: 'number', description: 'Distance in km' },
@@ -33449,9 +33485,12 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         if (props && 'dry_run' in props) {
           ;(toolArgs as Record<string, unknown>).dry_run = true
         } else {
+          // The code v1 answers for the same block; a bare Error answered
+          // UNKNOWN_ERROR, which names no cause, and no retry runs it.
           const blocked = toToolError(
-            new Error(
-              'Test-nyckel kan inte utföra riktiga skrivningar mot det här verktyget. Använd en live-nyckel för skarpa operationer.'
+            codedRefusal(
+              'TEST_KEY_WRITE_BLOCKED',
+              'This tool cannot be simulated (it takes no dry_run), so it is not available with a test key. Use a live key.'
             ),
             { toolName }
           )

@@ -119,3 +119,42 @@ describe('upload doors record an arrival', () => {
     expect(body.data).toEqual(RESULT)
   })
 })
+
+// The multipart door answered every failure 500 INBOX_UPLOAD_FAILED with the
+// thrown message: a file whose bytes are not the type it claims (the
+// document service's DOC_UPLOAD_INVALID_CONTENT) read as a fault of ours,
+// and an internal failure's own words reached the response. It answers
+// through the same mapping as the signed-upload steps.
+describe('POST /upload: a refused file is a 400, a fault of ours a 500', () => {
+  it("answers a file that is not the type it claims 400 DOC_UPLOAD_INVALID_CONTENT in the registry's Swedish, not logged as an error", async () => {
+    vi.mocked(uploadAndExtract).mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'Filinnehållet kunde inte verifieras som application/pdf. Filen verkar vara skadad eller inte en riktig binärfil: ' +
+            'vid uppladdning via API, kontrollera att file_content_base64 är base64-kodade råbytes, inte en textrepresentation.',
+        ),
+        { code: 'DOC_UPLOAD_INVALID_CONTENT' },
+      ),
+    )
+    const context = ctx(db().supabase)
+    const res = await route('/upload').handler(multipart(), context)
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('DOC_UPLOAD_INVALID_CONTENT')
+    expect(body.error.message).toBe('Filen kunde inte läsas som en giltig PDF eller bild. Kontrollera att filen inte är skadad.')
+    expect(context.log.error).not.toHaveBeenCalled()
+  })
+
+  it('answers an internal failure 500 INBOX_UPLOAD_FAILED with the registry copy and logs it as an error', async () => {
+    const failure = new Error('Failed to create inbox item: connection reset')
+    vi.mocked(uploadAndExtract).mockRejectedValueOnce(failure)
+    const context = ctx(db().supabase)
+    const res = await route('/upload').handler(multipart(), context)
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(res)
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('INBOX_UPLOAD_FAILED')
+    expect(body.error.message).toBe('Uppladdningen misslyckades. Försök igen.')
+    expect(body.error.message_en).not.toContain('connection reset')
+    expect(context.log.error).toHaveBeenCalledWith('[invoice-inbox/upload] Failed', failure)
+  })
+})

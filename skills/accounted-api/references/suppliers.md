@@ -437,7 +437,7 @@ Example response `200`:
 **List bank payment orders (betalningar via banken), newest first.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Returns the company's bank payment orders, newest first, cursor-paginated: status, amount, execution date, the payee as the order carries it (with its check), the reference, the bank's own status, and the supplier invoice each order pays. Filter by one status, by open (everything not yet closed) or by supplier_invoice_id. Pass next_cursor from the answer as cursor to get the next page; it is null on the last page.
+Returns the company's bank payment orders, newest first, cursor-paginated: status, amount, execution date, the payee as the order carries it (with its check), the reference, the bank's own status, and the supplier invoice each order pays. Filter by status (one status, open for everything not yet closed, or all) or by supplier_invoice_id. Pass next_cursor from the answer as cursor to get the next page; it is null on the last page.
 
 **Use when:** Following up bank payments: what is waiting for approval or signing, what the bank holds, what is paid.
 **Do not use for:** Payment files (betalfiler): GET /supplier-payment-batches. Preparing a payment: POST /payment-orders.

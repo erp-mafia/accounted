@@ -32,13 +32,33 @@ describe('computeSarskildLoneskattUnderlag (INK2 1.4 / 1.5)', () => {
     const result = computeSarskildLoneskattUnderlag([row('7410', 100_000)])
     expect(result.underlag).toBe(100_000)
     expect(result.warnings).toHaveLength(1)
-    expect(result.warnings[0]).toContain('konto 7533 är 0 kr')
+    expect(result.warnings[0]).toContain('konto 7530, 7532 och 7533 är 0 kr')
     expect(result.warnings[0]).toContain('(100000 kr, punkt 1.4) är 24260 kr')
   })
 
   it('says so when the tax is booked on a base the declaration does not see', () => {
     const result = computeSarskildLoneskattUnderlag([row('7410', 10_000), row('7533', 5_000)])
-    expect(result.warnings[0]).toContain('konto 7533 är 5000 kr')
+    expect(result.warnings[0]).toContain('konto 7530, 7532 och 7533 är 5000 kr')
+  })
+
+  it.each(['7530', '7532', '7533'])('counts the tax booked on %s as booked', (account) => {
+    // 24,26 % of 24 000 kr, booked month by month on the account.
+    const result = computeSarskildLoneskattUnderlag([row('7412', 24_000), row(account, 5_822.4)])
+    expect(result.bookedSlp).toBe(5_822.4)
+    expect(result.warnings).toEqual([])
+  })
+
+  it('stays quiet on the rounding of a tax booked monthly in whole kronor, not beyond it', () => {
+    // 12 x 485 kr against 5 822,40 kr: 2,40 kr of rounding.
+    expect(computeSarskildLoneskattUnderlag([row('7412', 24_000), row('7530', 5_820)]).warnings).toEqual([])
+    // 22,40 kr short is more than rounding.
+    expect(computeSarskildLoneskattUnderlag([row('7412', 24_000), row('7530', 5_800)]).warnings).toHaveLength(1)
+  })
+
+  it('does not count 7531, the tax on vissa förvärvsinkomster (lag 1990:659)', () => {
+    const result = computeSarskildLoneskattUnderlag([row('7412', 24_000), row('7531', 5_822.4)])
+    expect(result.bookedSlp).toBe(0)
+    expect(result.warnings).toHaveLength(1)
   })
 
   it('points at other pension cost accounts that may belong in the underlag', () => {

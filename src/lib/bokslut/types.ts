@@ -108,6 +108,8 @@ export interface BolagsskattBasis {
 export interface CompletedDisposition {
   kind: DispositionKind
   label: string
+  /** What the booked amount was read from, when the card should say (the SLP booked during the year). */
+  description?: string
   amount: number
   status: 'booked' | 'needs_correction'
   warnings: string[]

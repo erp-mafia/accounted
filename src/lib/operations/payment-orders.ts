@@ -322,7 +322,7 @@ export const paymentOrdersList = defineOperation({
     description:
       'Returns the company\'s bank payment orders, newest first, cursor-paginated: status, amount, execution date, the payee as ' +
       'the order carries it (with its check), the reference, the bank\'s own status, and the supplier invoice each order pays. ' +
-      'Filter by one status, by open (everything not yet closed) or by supplier_invoice_id. Pass next_cursor from the answer ' +
+      'Filter by status (one status, open for everything not yet closed, or all) or by supplier_invoice_id. Pass next_cursor from the answer ' +
       'as cursor to get the next page; it is null on the last page.',
     useWhen: 'Following up bank payments: what is waiting for approval or signing, what the bank holds, what is paid.',
     doNotUseFor: 'Payment files (betalfiler): GET /supplier-payment-batches. Preparing a payment: POST /payment-orders.',
@@ -358,7 +358,8 @@ export const paymentOrdersList = defineOperation({
     title: 'List Payment Orders',
     description:
       'List bank payments (betalningar via banken), newest first: status, amount, payee, reference, the bank\'s status and the ' +
-      'supplier invoice paid. Filter by status, open, or supplier_invoice_id. Paginate with cursor = next_cursor.',
+      'supplier invoice paid. Filter by status (one status, "open" for orders not yet closed, or "all") or by ' +
+      'supplier_invoice_id. Paginate with cursor = next_cursor.',
     keywords: [
       'bankbetalningar',
       'betalningar via banken',
