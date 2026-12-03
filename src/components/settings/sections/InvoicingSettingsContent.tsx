@@ -19,6 +19,7 @@ import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSk
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsSectionHeader, SettingsViewerScope } from '@/components/settings/SettingsRows'
 import { SwedbankFileIdsSettings, swedbankFileIdUpdates } from '@/components/settings/SwedbankFileIdsSettings'
 import { NordeaSignerIdSettings, nordeaSignerIdUpdates } from '@/components/settings/NordeaSignerIdSettings'
+import { useCompany } from '@/contexts/CompanyContext'
 import { useSettings } from '@/components/settings/useSettings'
 import type { CompanySettings } from '@/types'
 
@@ -31,6 +32,10 @@ export function InvoicingSettingsContent() {
   const collections = useCollectionsAvailability()
   const [accountsRead, setAccountsRead] = useState(false)
   const onAccountsRead = useCallback(() => setAccountsRead(true), [])
+  // Only an owner or admin sees the accounts: for anyone else nothing above
+  // the form has a length to wait for.
+  const { role } = useCompany()
+  const awaitingAccounts = (role === 'owner' || role === 'admin') && !accountsRead
 
   if (isLoading) return <SettingsLoadingSkeleton />
   if (!settings) return <SettingsLoadError onRetry={refetch} />
@@ -68,7 +73,7 @@ export function InvoicingSettingsContent() {
 
       {/* Shown once the accounts above have their length: they came later and
           pushed every field of the form down while it was being used. */}
-      <div className={accountsRead ? undefined : 'invisible'}>
+      <div className={awaitingAccounts ? 'invisible' : undefined}>
         <SettingsFormWrapper onSave={handleSave}>
           {/* Swedbank's ids and Nordea's Signer ID for payment files, next to
               the bank details above: owner/admin of a company at that bank

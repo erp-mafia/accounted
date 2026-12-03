@@ -31,6 +31,7 @@ export function TableSkeleton({
   lineClassName = 'h-5',
   band = false,
   className,
+  label,
 }: {
   rows?: number
   columns?: readonly SkeletonColumn[]
@@ -39,9 +40,14 @@ export function TableSkeleton({
   /** The list opens on a group's band row (a chart of accounts' "Klass 1"). */
   band?: boolean
   className?: string
+  /** Names the wait for a screen reader ("Hämtar begäranden"). */
+  label?: string
 }) {
   return (
-    <LateReveal className={cn(LIST_BLEED_CLASS, 'overflow-x-auto', className)}>
+    <LateReveal
+      className={cn(LIST_BLEED_CLASS, 'overflow-x-auto', className)}
+      {...(label ? { role: 'status', 'aria-label': label } : {})}
+    >
       <table className="w-full border-collapse text-[13px]" aria-hidden="true">
         <thead>
           <tr>

@@ -550,6 +550,7 @@ export default function RotRutOverviewPage() {
 
       {isLoading ? (
         <TableSkeleton
+          label={t('loading')}
           rows={4}
           columns={[
             { bar: 'w-40', cell: 'w-full' },

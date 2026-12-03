@@ -230,7 +230,8 @@ export default function JournalEntryAttachments({
       if (latest()) setLoadFailed(true)
     } finally {
       setLoading(false)
-      onReadRef.current?.()
+      // A read a newer one replaced says nothing about the list on screen.
+      if (latest()) onReadRef.current?.()
     }
   }, [journalEntryId])
 
