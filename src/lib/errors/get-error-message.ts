@@ -32,6 +32,8 @@ import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
 import { ACCOUNT_NUMBER_MESSAGE } from '@/lib/invariants/account-number'
 import { syncHoldMessage } from '@/lib/bank-sync/sync-hold-message'
 import { bankRefusalMessage } from '@/lib/bank-feed/failure-text'
+// Pure module (no imports): the wording of an AGI refusal's details.
+import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
 
 export type ErrorContext =
   | 'invoice'
@@ -758,6 +760,14 @@ export function getErrorMessage(
       if (structured.code === 'SI_CREATE_INVALID_INPUT') {
         const reason = siCreateInvalidInputMessages(structured.details)
         if (reason) return locale === 'en' ? reason.message_en : reason.message_sv
+      }
+
+      // Name only what the AGI lacks (details.missing_fields, or the
+      // generator's own sentence): the registry's one sentence listed every
+      // field an AGI could lack. Both locales, before the English shortcut.
+      if (structured.code === 'AGI_INCOMPLETE_DATA') {
+        const agi = agiIncompleteDataMessages(structured.details)
+        if (agi) return locale === 'en' ? agi.message_en : agi.message_sv
       }
 
       // A match on a booked bank row: name the verifikat that books it, in

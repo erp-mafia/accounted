@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import Question from '@/components/onboarding/journey/Question'
 import { yearsOfBooks } from '@/lib/onboarding/books-years'
 import { InsightPanel } from '../ui/InsightPanel'
+import { VerdictList } from '../ui/Verdicts'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 
@@ -29,6 +30,23 @@ export function InsightStep({ ctx }: { ctx: BooksCtx }) {
       </Button>
     </div>
   )
+  // The books are still being read: the headline's and the sub line's places
+  // are kept, unread. It said "nothing imported" until they were, then became
+  // the real one and moved the button. The way on is there all the same: a
+  // slow read does not hold the journey.
+  if (!findings && !failed) {
+    return (
+      <div className="jny-qstep">
+        <div className="invisible" aria-hidden="true">
+          <p className="jny-qtitle">{t('insight_title', { count: 100, years: 1 })}</p>
+          <p className="jny-qsub">{t('insight_sub')}</p>
+        </div>
+        {nextFirst ? nextButton : null}
+        <VerdictList verdicts={[]} loading />
+        {nextFirst ? null : nextButton}
+      </div>
+    )
+  }
   return (
     <Question
       title={

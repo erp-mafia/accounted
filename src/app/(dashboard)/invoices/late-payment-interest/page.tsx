@@ -10,6 +10,7 @@ import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { PageHeader } from '@/components/ui/page-header'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { isLateInterestChargeable } from '@/lib/invoices/late-interest-chargeable'
@@ -67,21 +68,24 @@ export default function LatePaymentInterestPage() {
       {loadFailed && <LoadError title={t('load_failed')} onRetry={() => void load()} />}
 
       {!report && !loadFailed && (
-        <LateReveal>
-          <Skeleton className="mb-6 h-3 w-72" />
-          <Skeleton className="mb-3 h-3 w-40" />
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-12" />
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="ml-auto h-3.5 w-10" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <div>
+          <LateReveal>
+            <Skeleton className="mb-6 h-3 w-72" />
+            <Skeleton className="mb-3 h-3 w-40" />
+          </LateReveal>
+          <TableSkeleton
+            rows={4}
+            columns={[
+              { bar: 'w-12' },
+              { bar: 'w-40', cell: 'w-full' },
+              { bar: 'w-20' },
+              { bar: 'w-20' },
+              { bar: 'w-10', right: true },
+              { bar: 'w-20', right: true },
+              { bar: 'w-16', right: true },
+            ]}
+          />
+        </div>
       )}
 
       {report && (

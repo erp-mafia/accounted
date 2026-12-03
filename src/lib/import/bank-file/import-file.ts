@@ -3,8 +3,8 @@
  * Behind the dashboard's /api/import/bank-file/execute route, which sends the
  * rows it parsed and previewed, and the v1 POST /imports/bank, which receives
  * the file itself. What differs is the door's own: parsing, the answer, and
- * that a person chooses a ledger where an API caller has no choice to make
- * (chooseBankFileLedger).
+ * that a person chooses a ledger where an API caller names at most each
+ * currency's account (chooseBankFileLedgers checks either).
  *
  *   - The rows bind to the ledger decided for them, or to the cash account the
  *     file names (crm#1204): elsewhere the dedup account guard rightly sees
@@ -24,9 +24,10 @@
  */
 import type { IngestOptions, IngestResult } from '@/types'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
-import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
+import { cashAccountCurrencyMismatch, ensureManualCashAccount } from '@/lib/cash-accounts/service'
 import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { currencyKey } from '@/lib/cash-accounts/ledger-slots'
 import { loadFileAccountMatch, type FileAccountMatch } from '@/lib/cash-accounts/file-account'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import type { ArrivalActor, ArrivalOriginalRef } from '@/lib/intake/arrivals'
@@ -39,6 +40,109 @@ import { dominantCurrency } from './currency-summary'
 import { toRawTransaction } from './parser'
 import type { BankFileAccountIdentity, BankFileFormatId, BankFileParseIssue, ParsedBankTransaction } from './types'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { BankFileCurrencyAccounts } from './currency-accounts'
+
+/**
+ * The currency of the cash account on `ledger`, or null when the ledger has
+ * none yet. Throws on a failed read.
+ */
+export async function loadLedgerCurrency(supabase: SupabaseClient, companyId: string, ledger: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .select('currency')
+    .eq('company_id', companyId)
+    .eq('ledger_account', ledger)
+    .maybeSingle()
+  if (error) throw new Error(`cash account currency lookup failed: ${error.message}`)
+  return (data as { currency: string | null } | null)?.currency ?? null
+}
+
+/**
+ * The currency a row enters in: the one its file states, else the currency of
+ * the account it is imported to (SEK when that account has none yet, as a new
+ * cash account is created). The one place that decides it; parsers only say
+ * what the file says (ParsedBankTransaction.currency). A row that states a
+ * currency keeps it, and the account check refuses one the account is not in.
+ */
+export function importCurrency(stated: string | null | undefined, accountCurrency: string | null | undefined): string {
+  return stated ? stated.toUpperCase() : currencyKey(accountCurrency)
+}
+
+/** The rows of a file that go to one ledger, with their places in the file. */
+export interface BankFileLedgerGroup {
+  /** Undefined: the rows the file's own account decides, unbound when it names none. */
+  ledger: string | undefined
+  rows: ParsedBankTransaction[]
+  /** Each row's index in the file: its external id is made of it. */
+  indexes: number[]
+}
+
+/**
+ * The file's rows grouped by the ledger each goes to: its currency's own
+ * ledger when `currencyAccounts` names one, else `settlementAccount`. Rows of
+ * two currencies sent to one ledger are one group, checked as one account
+ * as a file of one account always was. In the order the ledgers first appear.
+ */
+export function groupRowsByLedger(
+  transactions: ParsedBankTransaction[],
+  settlementAccount: string | undefined,
+  currencyAccounts: BankFileCurrencyAccounts | undefined,
+): BankFileLedgerGroup[] {
+  const groups = new Map<string | undefined, BankFileLedgerGroup>()
+  transactions.forEach((tx, index) => {
+    const ledger = (tx.currency ? currencyAccounts?.[tx.currency.toUpperCase()] : undefined) ?? settlementAccount
+    let group = groups.get(ledger)
+    if (!group) {
+      group = { ledger, rows: [], indexes: [] }
+      groups.set(ledger, group)
+    }
+    group.rows.push(tx)
+    group.indexes.push(index)
+  })
+  return [...groups.values()]
+}
+
+/** Several ingests of one file, one per ledger its rows go to, as one result. */
+function mergeIngestResults(parts: IngestResult[], rowIndexOf: Map<string, number>): IngestResult {
+  if (parts.length === 1) return parts[0]
+  const sum = (pick: (part: IngestResult) => number | undefined) =>
+    parts.reduce((total, part) => total + (pick(part) ?? 0), 0)
+  const merged: IngestResult = {
+    imported: sum((part) => part.imported),
+    duplicates: sum((part) => part.duplicates),
+    reconciled: sum((part) => part.reconciled),
+    auto_categorized: sum((part) => part.auto_categorized),
+    auto_matched_invoices: sum((part) => part.auto_matched_invoices),
+    errors: sum((part) => part.errors),
+    transaction_ids: parts.flatMap((part) => part.transaction_ids),
+  }
+  if (parts.some((part) => part.duplicates_by_reason)) {
+    merged.duplicates_by_reason = {
+      external_id_match: sum((part) => part.duplicates_by_reason?.external_id_match),
+      content_match_booked: sum((part) => part.duplicates_by_reason?.content_match_booked),
+      content_match_unbooked: sum((part) => part.duplicates_by_reason?.content_match_unbooked),
+    }
+  }
+  if (parts.some((part) => part.skipped)) {
+    // In the file's order, as one ingest of the whole file lists them.
+    merged.skipped = parts
+      .flatMap((part) => part.skipped ?? [])
+      .sort((a, b) => (rowIndexOf.get(a.external_id) ?? 0) - (rowIndexOf.get(b.external_id) ?? 0))
+  }
+  if (parts.some((part) => part.enriched_updated !== undefined)) merged.enriched_updated = sum((part) => part.enriched_updated)
+  if (parts.some((part) => part.auto_booked_payments !== undefined)) {
+    merged.auto_booked_payments = sum((part) => part.auto_booked_payments)
+  }
+  for (const part of parts) {
+    for (const [currency, count] of Object.entries(part.other_currency ?? {})) {
+      merged.other_currency = { ...merged.other_currency, [currency]: (merged.other_currency?.[currency] ?? 0) + count }
+    }
+  }
+  const firstError = parts.find((part) => part.first_error)?.first_error
+  if (firstError) merged.first_error = firstError
+  return merged
+}
 
 export interface BankFileRefusal {
   ok: false
@@ -46,6 +150,14 @@ export interface BankFileRefusal {
   details?: Record<string, unknown>
   messageSv?: string
   messageEn?: string
+}
+
+/** A ledger checked for an import, and the cash account to find or create on it. */
+interface BankFileLedgerPlan {
+  ok: true
+  ledger: string | undefined
+  /** The manual cash account the ledger needs, in this currency; null for a card or no ledger. */
+  cashAccount: { ledger: string; currency: string } | null
 }
 
 /**
@@ -58,13 +170,19 @@ export interface BankFileRefusal {
  * cash_accounts row (ingestTransactions looks the ledger up and tolerates a
  * miss), so a picked ledger with no cash account was silently dropped: every
  * row stayed unbound and the booking dialog fell back to 1930. The manual
- * cash account is found or created here. A company card is imported to its
- * own liability ledger: the card already exists (the import never creates
- * one), so it is checked and skips the bank path. Its rows arrive with the
- * stored sign: the wizard flips a statement that prints purchases as plus
- * before the preview, so what was shown is what lands.
+ * cash account is found or created after every ledger of the file is checked
+ * (chooseBankFileLedgers). A company card is imported to its own liability
+ * ledger: the card already exists (the import never creates one), so it is
+ * checked and skips the bank path. Its rows arrive with the stored sign: the
+ * wizard flips a statement that prints purchases as plus before the preview,
+ * so what was shown is what lands.
+ *
+ * `checkCurrency`: read the ledger's cash account now and refuse one in
+ * another currency than the rows state, for a file whose later ledgers must
+ * not see an earlier one's account created first. Otherwise creating it
+ * refuses that (ensureManualCashAccount).
  */
-export async function chooseBankFileLedger(
+async function planBankFileLedger(
   ctx: OperationContext,
   input: {
     transactions: ParsedBankTransaction[]
@@ -73,15 +191,17 @@ export async function chooseBankFileLedger(
     /** The ledger the person picked. */
     settlementAccount?: string
   },
-): Promise<{ ok: true; ledger: string | undefined } | BankFileRefusal> {
+  options: { checkCurrency: boolean },
+): Promise<BankFileLedgerPlan | BankFileRefusal> {
   const { supabase, companyId, log } = ctx
-  const currency = dominantCurrency(input.transactions)
+  // Null: the file states no currency, so its rows take the account's.
+  const stated = dominantCurrency(input.transactions)
   let ledger = input.settlementAccount
 
   if (input.account) {
     let match: FileAccountMatch | null
     try {
-      match = await loadFileAccountMatch(supabase, companyId, input.account, currency)
+      match = await loadFileAccountMatch(supabase, companyId, input.account, stated)
     } catch (err) {
       log.error('bank file account match failed', err as Error)
       return {
@@ -109,7 +229,7 @@ export async function chooseBankFileLedger(
     }
   }
 
-  if (ledger === undefined) return { ok: true, ledger }
+  if (ledger === undefined) return { ok: true, ledger, cashAccount: null }
 
   if (typeof ledger === 'string' && isCardLedgerAccount(ledger)) {
     let card: Awaited<ReturnType<typeof findCardCashAccount>>
@@ -122,14 +242,14 @@ export async function chooseBankFileLedger(
     // A card-shaped ledger that is no card of the company (2890 as a
     // catch-all debt) is never a place to import a statement to.
     if (!card) return { ok: false, code: 'BANK_FILE_INVALID_SETTLEMENT_ACCOUNT', details: { account: ledger } }
-    if (!card.enabled || card.currency.toUpperCase() !== currency.toUpperCase()) {
+    if (!card.enabled || (stated !== null && card.currency.toUpperCase() !== stated)) {
       return {
         ok: false,
         code: 'BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE',
         details: { account: ledger, reason: card.enabled ? 'currency_mismatch' : 'disabled' },
       }
     }
-    return { ok: true, ledger }
+    return { ok: true, ledger, cashAccount: null }
   }
 
   if (!isCashLedger(ledger)) return { ok: false, code: 'BANK_FILE_INVALID_SETTLEMENT_ACCOUNT' }
@@ -152,20 +272,76 @@ export async function chooseBankFileLedger(
   // One file is one physical account, so its rows share that account's
   // currency. Wise and camt.053 files can still carry a few rows in another
   // currency; the account is denominated in the one most rows use, exactly as
-  // ingest binds every row of a batch to one account.
+  // ingest binds every row of a batch to one account. A file that states no
+  // currency is in the account's own (importCurrency), so only a ledger with
+  // no cash account yet gets one, in SEK.
   try {
-    // Named after the ledger, not the currency: two manual accounts in the
-    // same currency must stay distinguishable in the account pickers.
-    await ensureManualCashAccount(supabase, companyId, ledger, currency, `Bankkonto ${ledger}`)
+    let currency = stated
+    if (currency === null) {
+      currency = importCurrency(null, await loadLedgerCurrency(supabase, companyId, ledger))
+    } else if (options.checkCurrency) {
+      const mismatch = cashAccountCurrencyMismatch(ledger, await loadLedgerCurrency(supabase, companyId, ledger), currency)
+      if (mismatch) throw mismatch
+    }
+    return { ok: true, ledger, cashAccount: { ledger, currency } }
   } catch (err) {
-    log.error('settlement cash account unavailable', err as Error, { settlementAccount: ledger, currency })
-    return {
-      ok: false,
-      code: 'BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE',
-      details: { account: ledger, reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
+    log.error('settlement cash account unavailable', err as Error, { settlementAccount: ledger })
+    return settlementAccountUnavailable(ledger, err)
+  }
+}
+
+function settlementAccountUnavailable(ledger: string, err: unknown): BankFileRefusal {
+  return {
+    ok: false,
+    code: 'BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE',
+    details: { account: ledger, reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
+  }
+}
+
+/**
+ * The ledgers a file's rows go to, each checked as planBankFileLedger does:
+ * the settlement account for its rows, and each currency's own account for a
+ * file holding several. Every ledger is checked before any cash account is
+ * created, so a refusal of one leaves nothing behind for another. Each group
+ * is checked as its own account, so a USD group is never denominated by the
+ * file's SEK rows. Answers the settlement account as decided (the file's own
+ * account when none was picked), for importBankFile.
+ */
+export async function chooseBankFileLedgers(
+  ctx: OperationContext,
+  input: {
+    transactions: ParsedBankTransaction[]
+    account?: BankFileAccountIdentity | null
+    settlementAccount?: string
+    currencyAccounts?: BankFileCurrencyAccounts
+  },
+): Promise<{ ok: true; settlementAccount: string | undefined } | BankFileRefusal> {
+  const { supabase, companyId, log } = ctx
+  const groups = groupRowsByLedger(input.transactions, input.settlementAccount, input.currencyAccounts)
+  const plans: Array<{ group: BankFileLedgerGroup; plan: BankFileLedgerPlan }> = []
+  for (const group of groups) {
+    const plan = await planBankFileLedger(
+      ctx,
+      { transactions: group.rows, account: input.account, settlementAccount: group.ledger },
+      { checkCurrency: groups.length > 1 },
+    )
+    if (!plan.ok) return plan
+    plans.push({ group, plan })
+  }
+  for (const { plan } of plans) {
+    if (!plan.cashAccount) continue
+    const { ledger, currency } = plan.cashAccount
+    try {
+      // Named after the ledger, not the currency: two manual accounts in the
+      // same currency must stay distinguishable in the account pickers.
+      await ensureManualCashAccount(supabase, companyId, ledger, currency, `Bankkonto ${ledger}`)
+    } catch (err) {
+      log.error('settlement cash account unavailable', err as Error, { settlementAccount: ledger, currency })
+      return settlementAccountUnavailable(ledger, err)
     }
   }
-  return { ok: true, ledger }
+  const settled = plans.find(({ group }) => group.ledger === input.settlementAccount)
+  return { ok: true, settlementAccount: settled ? settled.plan.ledger : input.settlementAccount }
 }
 
 export interface ImportBankFileInput {
@@ -179,6 +355,11 @@ export interface ImportBankFileInput {
    * just binds: an API caller chose nothing that could be refused.
    */
   settlementAccount?: string
+  /**
+   * Each currency's own ledger, for a file holding several (a PayPal or Wise
+   * download), already decided by the door. Its rows are ingested per ledger.
+   */
+  currencyAccounts?: BankFileCurrencyAccounts
   /** The statement's own account, as the file states it. */
   account?: BankFileAccountIdentity | null
   /** A viewer's rows land raw: no matching, no categorizing, no sweep. */
@@ -218,8 +399,21 @@ export async function importBankFile(
   const dateTo = dates[dates.length - 1] || undefined
 
   try {
-    const settlementAccount = input.settlementAccount
-      ?? (await loadFileAccountMatch(supabase, companyId, input.account, dominantCurrency(transactions)))?.ledger_account
+    // The rows no currency account takes go to the settlement account, else
+    // to the cash account the file names.
+    const toSettlement = groupRowsByLedger(transactions, undefined, input.currencyAccounts)
+      .find((group) => group.ledger === undefined)?.rows ?? []
+    const settlementAccount = input.settlementAccount ?? (toSettlement.length > 0
+      ? (await loadFileAccountMatch(supabase, companyId, input.account, dominantCurrency(toSettlement)))?.ledger_account
+      : undefined)
+    const groups = groupRowsByLedger(transactions, settlementAccount, input.currencyAccounts)
+    // A row whose file states no currency enters in its account's.
+    const accountCurrencies = new Map<string, string | null>()
+    for (const group of groups) {
+      if (group.ledger && group.rows.some((tx) => !tx.currency)) {
+        accountCurrencies.set(group.ledger, await loadLedgerCurrency(supabase, companyId, group.ledger))
+      }
+    }
 
     const { data: importRecord, error: importError } = await supabase
       .from('bank_file_imports')
@@ -261,18 +455,38 @@ export async function importBankFile(
       sieOverlap = data ?? null
     }
 
-    const ingestOptions: IngestOptions = {
-      // Stamp every inserted row with this batch so the owner/admin
-      // "undo this import" action can scope its bulk delete exactly.
-      bankFileImportId: importId,
+    // One ingest per ledger: ingest binds a batch to one account. Each row
+    // keeps its index in the file, which its external id is made of.
+    const parts: IngestResult[] = []
+    const rowIndexOf = new Map<string, number>()
+    let rowsLeftAtSwitch: number | undefined
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g]
+      const ingestOptions: IngestOptions = {
+        // Stamp every inserted row with this batch so the owner/admin
+        // "undo this import" action can scope its bulk delete exactly.
+        bankFileImportId: importId,
+      }
+      if (group.ledger) ingestOptions.settlementAccount = group.ledger
+      if (input.rawInsertOnly) ingestOptions.rawInsertOnly = true
+      if (sieOverlap) ingestOptions.skipAutoCategorization = true
+      if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
+      const accountCurrency = group.ledger ? accountCurrencies.get(group.ledger) : null
+      const raws = group.rows.map((tx, k) => toRawTransaction(
+        { ...tx, currency: importCurrency(tx.currency, accountCurrency) }, format, group.indexes[k],
+      ))
+      raws.forEach((raw, k) => rowIndexOf.set(raw.external_id, group.indexes[k]))
+      const part = await ingestTransactions(supabase, companyId, userId, raws, ingestOptions)
+      parts.push(part)
+      if (part.rows_left_at_company_switch !== undefined) {
+        // Stopped: the groups not tried are rows left too.
+        rowsLeftAtSwitch = part.rows_left_at_company_switch
+          + groups.slice(g + 1).reduce((total, rest) => total + rest.rows.length, 0)
+        break
+      }
     }
-    if (settlementAccount) ingestOptions.settlementAccount = settlementAccount
-    if (input.rawInsertOnly) ingestOptions.rawInsertOnly = true
-    if (sieOverlap) ingestOptions.skipAutoCategorization = true
-    if (input.stopAtCompanySwitch) ingestOptions.stopAtCompanySwitch = true
-    const ingest = await ingestTransactions(
-      supabase, companyId, userId, transactions.map((tx, index) => toRawTransaction(tx, format, index)), ingestOptions,
-    )
+    const ingest = mergeIngestResults(parts, rowIndexOf)
+    if (rowsLeftAtSwitch !== undefined) ingest.rows_left_at_company_switch = rowsLeftAtSwitch
 
     if (ingest.errors > 0 && ingest.first_error) {
       log.error('bank file ingest reported insert errors', new Error(ingest.first_error.message), {

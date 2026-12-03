@@ -4,7 +4,7 @@
  * it, and what its description says memory is for.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { isDefaultCatalogTool, tools } from '../server'
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -23,6 +23,7 @@ beforeEach(() => reset())
 describe('gnubok_remember_fact', () => {
   it('records origin conversation and the MCP client when the agent passes no origin', async () => {
     enqueue({ data: [] }) // dedup read: nothing similar
+    enqueue({ data: { agent_memory_requires_approval: false } }) // the company saves at once
     enqueue({ data: saved('fact-1', 'Bolaget har två anställda sedan september.') })
     const result = await tool.execute({ content: 'Bolaget har två anställda sedan september.' }, 'company-a', 'user-1', supabase as never, actor)
 
@@ -39,6 +40,7 @@ describe('gnubok_remember_fact', () => {
 
   it('records the origin the agent names', async () => {
     enqueue({ data: [] })
+    enqueue({ data: { agent_memory_requires_approval: false } }) // the company saves at once
     enqueue({ data: saved('fact-2', 'Ägaren tar lön, ingen utdelning.') })
     await tool.execute({ content: 'Ägaren tar lön, ingen utdelning.', origin: 'onboarding_import' }, 'company-a', 'user-1', supabase as never, actor)
     expect(findCalls('agent_memory', 'insert')[0][0]).toMatchObject({ origin: 'onboarding_import' })
@@ -52,7 +54,8 @@ describe('gnubok_remember_fact', () => {
   })
 
   it('saves the update and retires the fact it replaces, without the duplicate check', async () => {
-    enqueue({ data: { id: 'fact-old' } }) // the fact to replace: active, this company
+    enqueue({ data: { id: 'fact-old', content: 'Hyran är 12 000 kr.' } }) // the fact to replace: active, this company
+    enqueue({ data: { agent_memory_requires_approval: false } }) // the company saves at once
     enqueue({ data: saved('fact-new', 'Hyran höjs till 14 000 kr från januari 2027.') })
     enqueue({ data: null }) // retire
     const result = await tool.execute(
@@ -81,6 +84,7 @@ describe('gnubok_remember_fact', () => {
 
   it('saves without origin and client while the migration that adds them has not run', async () => {
     enqueue({ data: [] })
+    enqueue({ data: { agent_memory_requires_approval: false } }) // the company saves at once
     enqueue({ data: null, error: { code: 'PGRST204', message: "Could not find the 'client' column" } })
     enqueue({ data: saved('fact-3', 'Kunder i Tyskland sedan i våras.') })
     const result = await tool.execute({ content: 'Kunder i Tyskland sedan i våras.' }, 'company-a', 'user-1', supabase as never, actor)
@@ -95,9 +99,59 @@ describe('gnubok_remember_fact', () => {
 
   it('stores no client outside MCP', async () => {
     enqueue({ data: [] })
+    enqueue({ data: { agent_memory_requires_approval: false } }) // the company saves at once
     enqueue({ data: saved('fact-4', 'Bokslut görs av byrån.') })
     await tool.execute({ content: 'Bokslut görs av byrån.' }, 'company-a', 'user-1', supabase as never, { type: 'user' })
     expect(findCalls('agent_memory', 'insert')[0][0]).toMatchObject({ client: null })
+  })
+})
+
+describe('gnubok_remember_fact where the company reviews what agents learn', () => {
+  /** Table-keyed answers: the staging reads and writes several tables in its own order. */
+  function reviewing(memory: unknown[]) {
+    const db = createTableMockSupabase({
+      company_settings: { data: { agent_memory_requires_approval: true } },
+      agent_memory: memory as never,
+      pending_operations: [{ data: { id: 'op-1', operation_number: 7, status: 'pending' } }, { data: [] }] as never,
+    })
+    return db
+  }
+
+  it('writes the fact inactive, stages its approval and still answers every key the tool always has', async () => {
+    const db = reviewing([{ data: [] }, { data: saved('fact-5', 'Bolaget hyr lager av AB Foo.') }])
+    const result = (await tool.execute({ content: 'Bolaget hyr lager av AB Foo.' }, 'company-a', 'user-1', db.supabase as never, actor)) as Record<string, unknown>
+
+    expect(db.findCalls('agent_memory', 'insert')[0]![0]).toMatchObject({ content: 'Bolaget hyr lager av AB Foo.', is_active: false, client: 'claude' })
+    // The required keys stay: a connection's copy of the outputSchema demands them.
+    expect(result).toMatchObject({ id: 'fact-5', fact_id: 'fact-5', kind: 'fact', content: 'Bolaget hyr lager av AB Foo.', staged: true, operation_id: 'op-1' })
+    expect(String(result.message)).toContain('Att godkänna')
+    const pending = db.findCalls('pending_operations', 'insert')[0]![0] as Record<string, unknown>
+    expect(pending).toMatchObject({ operation_type: 'remember_fact', params: { fact_id: 'fact-5', replaces: null, answers_question_id: null, client: 'claude' } })
+    expect(pending.preview_data).toMatchObject({ memory: 'Bolaget hyr lager av AB Foo.' })
+  })
+
+  it('retires nothing before the approval, and shows the approver the fact it would replace', async () => {
+    const db = reviewing([
+      { data: { id: 'fact-old', content: 'Hyran är 12 000 kr.' } },
+      { data: saved('fact-6', 'Hyran är 14 000 kr från januari 2027.') },
+    ])
+    await tool.execute({ content: 'Hyran är 14 000 kr från januari 2027.', replaces: 'fact-old' }, 'company-a', 'user-1', db.supabase as never, actor)
+
+    expect(db.findCalls('agent_memory', 'update')).toEqual([])
+    const pending = db.findCalls('pending_operations', 'insert')[0]![0] as Record<string, unknown>
+    expect(pending).toMatchObject({ params: { fact_id: 'fact-6', replaces: 'fact-old' } })
+    expect(pending.preview_data).toMatchObject({ memory: 'Hyran är 14 000 kr från januari 2027.', replaces_memory: 'Hyran är 12 000 kr.' })
+  })
+
+  it('stages nothing for a fact the company already knows in other words', async () => {
+    const db = reviewing([
+      { data: [{ id: 'fact-known', kind: 'fact', content: 'Bolaget hyr lager av AB Foo.', created_at: '2026-10-01T08:00:00Z', relevance_score: 0.5 }] },
+      { data: null },
+    ])
+    const result = await tool.execute({ content: 'Bolaget hyr lager av AB Foo' }, 'company-a', 'user-1', db.supabase as never, actor)
+    expect(result).toMatchObject({ fact_id: 'fact-known' })
+    expect(db.findCalls('agent_memory', 'insert')).toEqual([])
+    expect(db.findCalls('pending_operations', 'insert')).toEqual([])
   })
 })
 

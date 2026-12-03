@@ -121,6 +121,16 @@ export function ModeChip({ mode }: { mode: RuleMode }) {
 }
 
 /**
+ * What stands under the list: shown once the list has its length, since a list
+ * of no rules, one or forty cannot be reserved for. Both read at the same time,
+ * so nothing waits longer than the list itself.
+ */
+export function BelowRules({ children }: { children: React.ReactNode }) {
+  const { isLoading } = useSWR<RulesPayload>('/api/rules', fetchRules)
+  return <div className={cn('space-y-8', isLoading && 'invisible')}>{children}</div>
+}
+
+/**
  * Regler (UI v2 PR 5): every counterparty rule as one line, filtered by its
  * step on the trust ladder: a rule starts as a suggestion, proposes once
  * confirmed, and (with the autopilot tier) books on its own after five clean

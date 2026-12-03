@@ -34,6 +34,12 @@ export interface SumAccountBalanceOptions {
   beforeDate?: string
 }
 
+/** Debit and credit of one line, or of one account's lines on one day. */
+interface DebitCredit {
+  debit: number | string | null
+  credit: number | string | null
+}
+
 /**
  * Sum debit - credit on one BAS account over posted + reversed entries.
  *
@@ -42,9 +48,10 @@ export interface SumAccountBalanceOptions {
  * turns a transient DB blip into a full-balance difference. Callers decide
  * whether to skip or to surface the failure.
  *
- * Driven from the journal_entries side via fetchEntryLines so the tenant
- * scope never compiles into a cross-tenant LATERAL scan, and both steps
- * paginate (PostgREST caps at 1000 rows).
+ * Read from the ledger summaries once the company's are built (see
+ * summaryAmounts): a few rows per day the account moved. A company whose
+ * summaries are not built yet, and a window with more day rows than one read
+ * returns, keep the line read (lineAmounts).
  */
 export async function sumAccountBalance(
   supabase: SupabaseClient,
@@ -52,23 +59,12 @@ export async function sumAccountBalance(
   accountNumber: string,
   options: SumAccountBalanceOptions = {},
 ): Promise<number | null> {
-  let rows: Array<{ debit_amount: number | string | null; credit_amount: number | string | null }>
+  let rows: DebitCredit[]
   try {
-    rows = await fetchEntryLines({
-      supabase,
-      lineColumns: 'debit_amount, credit_amount',
-      filterEntries: (q: EntryLinesQuery) => {
-        let query = q
-          .eq('company_id', companyId)
-          .in('status', [...LEDGER_BALANCE_STATUSES])
-        if (options.cutoffDate) query = query.lte('entry_date', options.cutoffDate)
-        if (options.fromDate) query = query.gte('entry_date', options.fromDate)
-        if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
-        return query
-      },
-      filterLines: (q: EntryLinesQuery) => q.eq('account_number', accountNumber),
-      attachEntriesAs: null,
-    })
+    const days = (await ledgerSummariesReady(supabase, companyId))
+      ? await summaryAmounts(supabase, companyId, accountNumber, options)
+      : null
+    rows = days ?? (await lineAmounts(supabase, companyId, accountNumber, options))
   } catch (err) {
     log.warn('sumAccountBalance failed', {
       companyId,
@@ -81,9 +77,88 @@ export async function sumAccountBalance(
 
   let sum = 0
   for (const row of rows) {
-    sum += Number(row.debit_amount || 0) - Number(row.credit_amount || 0)
+    sum += Number(row.debit || 0) - Number(row.credit || 0)
   }
   return roundOre(sum)
+}
+
+/**
+ * Whether the company's ledger summaries are complete
+ * (public.ledger_account_days_ready, migration 20261023093900): built from
+ * the journal, or the company was created after they existed. Before that
+ * they hold only what was posted since, so a balance must not be read there.
+ */
+async function ledgerSummariesReady(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('ledger_account_days_ready', { p_company_id: companyId })
+  if (error) throw new Error(`ledger_account_days_ready failed: ${error.message}`)
+  return data === true
+}
+
+/** The most rows one PostgREST read returns (its max-rows). */
+const DAY_ROWS_PER_READ = 1000
+
+/**
+ * The account's sums per day from ledger_account_days: the same lines of
+ * posted and reversed verifikat, summed per fiscal period, account and day
+ * and kept in step with the journal by triggers. One row per day the account
+ * moved (plus a row per writer between compactions; readers sum them), read
+ * through the primary key, instead of every verifikat of the company in the
+ * window and then its lines a hundred verifikat at a time.
+ *
+ * One statement, so the rows are one snapshot. Read in pages, a compaction
+ * between two pages (compact_ledger_account_days folds a day's writer rows
+ * into one) would shift the rows under the offset and the next page would
+ * skip some: a balance short by what they hold. A window with more rows than
+ * one read returns answers null, and the caller reads the lines instead. A
+ * window from the latest ingående balans is about a year of days.
+ */
+async function summaryAmounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountNumber: string,
+  options: SumAccountBalanceOptions,
+): Promise<DebitCredit[] | null> {
+  let query = supabase
+    .from('ledger_account_days')
+    .select('debit, credit')
+    .eq('company_id', companyId)
+    .eq('account_number', accountNumber)
+  if (options.cutoffDate) query = query.lte('entry_date', options.cutoffDate)
+  if (options.fromDate) query = query.gte('entry_date', options.fromDate)
+  if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
+  const { data, error } = await query.range(0, DAY_ROWS_PER_READ - 1)
+  if (error) throw new Error(`ledger_account_days read failed: ${error.message}`)
+  const rows = (data ?? []) as DebitCredit[]
+  return rows.length < DAY_ROWS_PER_READ ? rows : null
+}
+
+/**
+ * The account's journal lines, driven from the journal_entries side via
+ * fetchEntryLines so the tenant scope never compiles into a cross-tenant
+ * LATERAL scan, and both steps paginate (PostgREST caps at 1000 rows).
+ */
+async function lineAmounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountNumber: string,
+  options: SumAccountBalanceOptions,
+): Promise<DebitCredit[]> {
+  const lines = await fetchEntryLines<{ debit_amount: number | string | null; credit_amount: number | string | null }>({
+    supabase,
+    lineColumns: 'debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) => {
+      let query = q
+        .eq('company_id', companyId)
+        .in('status', [...LEDGER_BALANCE_STATUSES])
+      if (options.cutoffDate) query = query.lte('entry_date', options.cutoffDate)
+      if (options.fromDate) query = query.gte('entry_date', options.fromDate)
+      if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
+      return query
+    },
+    filterLines: (q: EntryLinesQuery) => q.eq('account_number', accountNumber),
+    attachEntriesAs: null,
+  })
+  return lines.map((line) => ({ debit: line.debit_amount, credit: line.credit_amount }))
 }
 
 export interface OpeningBalanceFloor {

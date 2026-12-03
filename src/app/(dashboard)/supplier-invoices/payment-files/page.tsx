@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -298,16 +299,15 @@ export default function PaymentFilesPage() {
       )}
 
       {isLoading ? (
-        <LateReveal>
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-8" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-32" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={4}
+          columns={[
+            { bar: 'w-20' },
+            { bar: 'w-8' },
+            { bar: 'w-20' },
+            { bar: 'w-32', cell: 'w-full' },
+          ]}
+        />
       ) : loadFailed && batches.length === 0 ? (
         <LoadError onRetry={() => void fetchBatches()} />
       ) : batches.length === 0 ? (

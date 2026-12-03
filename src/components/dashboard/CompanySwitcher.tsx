@@ -12,7 +12,9 @@ import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import { performCompanySwitch } from '@/lib/company/switch-client'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompanyRowDetails } from './use-company-row-details'
+import NewClientCompanyDialog from './NewClientCompanyDialog'
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronUpDownIcon,
   LockClosedIcon,
@@ -50,8 +52,14 @@ interface CompanySwitcherProps {
 const SEARCH_FROM = 5
 
 export default function CompanySwitcher({ variant = 'field', trailing }: CompanySwitcherProps = {}) {
-  const { company, companies, isSandbox, foreignCompanies = [], lockedCompanyIds = [], addCompanyHref = ADD_COMPANY_HREF } = useCompany()
+  const { company, companies, isSandbox, byraTeam, foreignCompanies = [], lockedCompanyIds = [], addCompanyHref = ADD_COMPANY_HREF } = useCompany()
   const t = useTranslations('company_switcher')
+  const tClients = useTranslations('clients')
+  // Byrå owner/admin get the client path beside "Lägg till företag", which
+  // attaches to the person's own team (WL-08): this is the switcher's door
+  // for a client company to land in the byrå, as in the user menu.
+  const canCreateClient = byraTeam?.role === 'owner' || byraTeam?.role === 'admin'
+  const [clientDialogOpen, setClientDialogOpen] = useState(false)
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
   const [isPending, setIsPending] = useState(false)
@@ -325,30 +333,47 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
             </>
           )}
 
-          {/* Companies homed on another domain (home-domain rule, WL-01):
-              non-clickable signposts; the company is worked in over there. */}
+          {/* Companies homed on another domain (home-domain rule, WL-01): the
+              company is worked in over there, so each entry leads to its
+              domain (a new login there, as the signpost says). */}
           {foreignCompanies.length > 0 && (
             <div className="border-t-hairline mt-1 pt-1 px-1">
               <p className="px-2.5 pt-1 pb-0.5 text-xs font-semibold text-muted-foreground">
                 {t('managed_elsewhere')}
               </p>
               {foreignCompanies.map((entry) => (
-                <div
+                <a
                   key={entry.id}
-                  className="px-2.5 py-1.5 text-xs leading-snug text-muted-foreground"
-                  aria-disabled="true"
+                  href={`https://${entry.domain}`}
+                  className="group flex items-center gap-2 rounded-sm px-2.5 py-1.5 text-xs leading-snug text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
                 >
-                  <span className="block truncate">{entry.name}</span>
-                  <span className="block truncate text-xs">
-                    {t('managed_via', { domain: entry.domain })}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{entry.name}</span>
+                    <span className="block truncate text-xs">
+                      {t('managed_via', { domain: entry.domain })}
+                    </span>
                   </span>
-                </div>
+                  <ArrowUpRightIcon className="h-3.5 w-3.5 flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                </a>
               ))}
             </div>
           )}
 
           {!isSandbox && (
             <div className={cn((companies.length > 0 || foreignCompanies.length > 0) && 'border-t-hairline mt-1 pt-1', 'px-1')}>
+              {canCreateClient && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false)
+                    setClientDialogOpen(true)
+                  }}
+                  className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-[13px] text-muted-foreground hover:text-foreground hover:bg-secondary/60 rounded-sm transition-colors md:whitespace-nowrap"
+                >
+                  <PlusIcon className="h-3.5 w-3.5" />
+                  {tClients('new_client_company')}
+                </button>
+              )}
               <Link
                 href={addCompanyHref}
                 onClick={() => setOpen(false)}
@@ -362,6 +387,7 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
         </div>,
         document.body
       )}
+      {canCreateClient && <NewClientCompanyDialog open={clientDialogOpen} onOpenChange={setClientDialogOpen} />}
     </div>
   )
 }

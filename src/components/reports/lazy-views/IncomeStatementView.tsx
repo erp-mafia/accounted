@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
+import { ChartCardSkeleton } from '@/components/reports/ChartCardSkeleton'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { KPIFreshness } from '@/components/kpi/KPIFreshness'
 import {
@@ -27,7 +27,7 @@ import type { AccountDrilldown } from '@/components/reports/drilldown-click'
 // content) render without waiting for the charting bundle.
 const IncomeExpenseChart = dynamic(
   () => import('@/components/reports/IncomeExpenseChart').then((m) => m.IncomeExpenseChart),
-  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> },
+  { ssr: false, loading: () => <ChartCardSkeleton titleKey="chart_income_expenses" /> },
 )
 
 export default function IncomeStatementView({ periodId, dateRange, dimensionFilter = null, drilldown }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; drilldown: AccountDrilldown }) {
@@ -83,8 +83,12 @@ export default function IncomeStatementView({ periodId, dateRange, dimensionFilt
           Nyckeltal. */}
       {dataStatus && <KPIFreshness status={dataStatus} />}
 
-      {!monthlyLoading && monthlyData.length > 0 && (
-        <IncomeExpenseChart months={monthlyData} />
+      {/* The months are their own read, later than the figures: the chart's
+          card holds its place above the tables until they are here. */}
+      {monthlyLoading ? (
+        <ChartCardSkeleton titleKey="chart_income_expenses" />
+      ) : (
+        monthlyData.length > 0 && <IncomeExpenseChart months={monthlyData} />
       )}
 
       {/* Revenue */}

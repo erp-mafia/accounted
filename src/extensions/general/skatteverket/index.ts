@@ -14,7 +14,7 @@ import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { isUuid } from '@/lib/invariants/uuid'
 import { buildAuthorizeUrl, exchangeCodeForTokens, generatePkcePair } from './lib/oauth'
-import { skatteverketConnectorMode, startConnectorAuthorization } from './lib/connector-mode'
+import { ConnectorAuthorizationRefusedError, skatteverketConnectorMode, startConnectorAuthorization } from './lib/connector-mode'
 import { isConnectorState, verifyConnectorState } from '@/lib/connect/hosted/state'
 import {
   requireFlowInitiator,
@@ -417,6 +417,66 @@ function withQueryParam(path: string, key: string, value: string): string {
   return `${path}${path.includes('?') ? '&' : '?'}${key}=${encodeURIComponent(value)}`
 }
 
+// The pages the OAuth tab shows. Injection-safety invariants: the opener
+// origin a page posts to is either deployment configuration
+// (NEXT_PUBLIC_APP_URL) or a server-validated origin, never request input,
+// and jsLiteral JSON-encodes and escapes `<` so embedded values cannot break
+// out of the script context. The per-response CSP nonce below is defense in
+// depth on top of that: even injected markup could never execute.
+function jsLiteral(value: unknown): string {
+  return JSON.stringify(value ?? '').replace(/</g, '\\u003c')
+}
+
+// CSP allows only the nonce-carrying inline script; everything else is
+// blocked. The nonce is the proxy's for this request, so the script also runs
+// under the proxy's CSP header (the only one a self-hosted `next start`
+// delivers). Cache-Control: no-store because the callback URL carries a
+// one-shot authorization code and must never be cached.
+function responseHeaders(nonce: string): Record<string, string> {
+  return {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy':
+      `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+  }
+}
+
+/**
+ * A failed step in the OAuth tab: the opener (the connect panel that opened
+ * the tab) is told the reason and shows it, and the tab keeps it on screen
+ * unless `closeTab`. A tab without an opener (a full-page flow) goes to
+ * `fallbackUrl`, whose page shows the reason; location.replace drops this URL
+ * from history.
+ */
+function oauthErrorPage(
+  request: Request,
+  reason: string,
+  openerOrigin: string,
+  fallbackUrl: string,
+  options: { closeTab?: boolean } = {},
+): Response {
+  const nonce = requestCspNonce(request.headers)
+  const html = renderPopupOutcomePage({
+    title: 'Anslutningen misslyckades',
+    message: reason,
+    note: 'Du kan stänga det här fönstret.',
+    cspNonce: nonce,
+    script: `
+    if (window.opener) {
+      window.opener.postMessage({ type: 'skatteverket-oauth-error', reason: ${jsLiteral(reason)} }, ${jsLiteral(openerOrigin)});
+      ${options.closeTab ? 'window.close();' : ''}
+    } else {
+      window.location.replace(${jsLiteral(fallbackUrl)});
+    }
+  `,
+  })
+  return new Response(html, {
+    status: 200,
+    headers: responseHeaders(nonce),
+  })
+}
+
 /**
  * Whether this company may verify a grant or mint a deep link on its org
  * number (ombudClaimStanding in connection-store.ts). Returns the 409 to
@@ -652,6 +712,19 @@ export const skatteverketExtension: Extension = {
             connectorState = started.connectorState
             authorizeUrl = started.authorizeUrl
           } catch (err) {
+            // The connector key covers no more companies: a reason the person
+            // can act on, not a fault here, so it is said where they came from.
+            // The connect panels open this route in a new tab and wait for the
+            // tab's message, which the callback's error page also sends; a
+            // page that navigated here itself gets the reason as skv_error.
+            if (err instanceof ConnectorAuthorizationRefusedError && err.code === 'CONNECTOR_COMPANY_LIMIT') {
+              const message = getErrorEntry('CONNECTOR_COMPANY_LIMIT')?.message_sv
+              if (returnTo && message) {
+                log.warn('connector key covers no more companies', { companyId })
+                return oauthErrorPage(request, message, origin, `${origin}${withQueryParam(returnTo, 'skv_error', message)}`)
+              }
+              return errorResponseFromCode('CONNECTOR_COMPANY_LIMIT', log)
+            }
             log.error('connector authorize-url failed', err as Error, { companyId })
             return NextResponse.json(
               {
@@ -738,28 +811,9 @@ export const skatteverketExtension: Extension = {
           return NextResponse.redirect(ret.toString())
         }
 
-        // Injection-safety invariants: responseOrigin is either deployment
-        // configuration (NEXT_PUBLIC_APP_URL) or a server-validated origin
-        // written by /authorize, never callback input, and jsLiteral
-        // JSON-encodes and escapes `<` so embedded values cannot break out of
-        // the script context. The per-response CSP nonce below is defense in
-        // depth on top of that: even injected markup could never execute.
-        const jsLiteral = (value: unknown) =>
-          JSON.stringify(value ?? '').replace(/</g, '\\u003c')
-
-        // CSP allows only the nonce-carrying inline script; everything else
-        // is blocked. The nonce is the proxy's for this request, so the
-        // script also runs under the proxy's CSP header (the only one a
-        // self-hosted `next start` delivers). Cache-Control: no-store because
-        // the callback URL carries a one-shot authorization code and must
-        // never be cached.
-        const responseHeaders = (nonce: string) => ({
-          'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy':
-            `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
-          'Cache-Control': 'no-store',
-          'Referrer-Policy': 'no-referrer',
-        })
+        // responseOrigin is the opener origin of the pages below (jsLiteral,
+        // responseHeaders): deployment configuration or the server-validated
+        // origin written by /authorize, never callback input.
 
         // Build an HTML response that detects whether we're running inside an
         // OAuth popup. If `window.opener` exists, post a message back to the
@@ -801,27 +855,7 @@ export const skatteverketExtension: Extension = {
           reason: string,
           fallbackPath: string,
           options: { closeTab?: boolean } = {},
-        ) => {
-          const nonce = requestCspNonce(request.headers)
-          const html = renderPopupOutcomePage({
-            title: 'Anslutningen misslyckades',
-            message: reason,
-            note: 'Du kan stänga det här fönstret.',
-            cspNonce: nonce,
-            script: `
-            if (window.opener) {
-              window.opener.postMessage({ type: 'skatteverket-oauth-error', reason: ${jsLiteral(reason)} }, ${jsLiteral(responseOrigin)});
-              ${options.closeTab ? 'window.close();' : ''}
-            } else {
-              window.location.replace(${jsLiteral(`${responseOrigin}${fallbackPath}`)});
-            }
-          `,
-          })
-          return new Response(html, {
-            status: 200,
-            headers: responseHeaders(nonce),
-          })
-        }
+        ) => oauthErrorPage(request, reason, responseOrigin, `${responseOrigin}${fallbackPath}`, options)
 
         const defaultErrorPath = (msg: string) =>
           `/reports?tab=vat-declaration&skv_error=${encodeURIComponent(msg)}`

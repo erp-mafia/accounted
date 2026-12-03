@@ -7,9 +7,10 @@
  * Client-only (relative URLs). No React here.
  */
 
-import type { LedgerChangeMove } from '@/lib/cash-accounts/ledger-change'
+import type { CashAccountLedgerChangeView, LedgerChangeMove } from '@/lib/cash-accounts/ledger-change'
 
 export type { LedgerChangeMove }
+export type CashAccountLedgerMove = CashAccountLedgerChangeView['moves'][number]
 
 export interface LedgerChangeAccount {
   uid: string
@@ -31,25 +32,37 @@ function ledgersUrl(connectionId: string, dryRun: boolean): string {
   return `/api/bank/connections/${encodeURIComponent(connectionId)}/ledgers${dryRun ? '?dry_run=true' : ''}`
 }
 
-async function send(connectionId: string, accounts: readonly LedgerChangeAccount[], dryRun: boolean): Promise<LedgerChangeMove[]> {
+async function patchMoves<Move>(url: string, payload: unknown): Promise<Move[]> {
   let response: Response
   try {
-    response = await fetch(ledgersUrl(connectionId, dryRun), {
+    response = await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accounts }),
+      body: JSON.stringify(payload),
     })
   } catch {
     throw new LedgerChangeError(null, 0)
   }
   const body = (await response.json().catch(() => null)) as
-    | { data?: { moves?: LedgerChangeMove[] }; error?: string | { message?: string } }
+    | { data?: { moves?: Move[] }; error?: string | { message?: string } }
     | null
   if (!response.ok) {
     const message = typeof body?.error === 'string' ? body.error : body?.error?.message
     throw new LedgerChangeError(typeof message === 'string' && message ? message : null, response.status)
   }
   return body?.data?.moves ?? []
+}
+
+function send(connectionId: string, accounts: readonly LedgerChangeAccount[], dryRun: boolean): Promise<LedgerChangeMove[]> {
+  return patchMoves<LedgerChangeMove>(ledgersUrl(connectionId, dryRun), { accounts })
+}
+
+/** The same change for one account no bank connection holds. A dry run answers the move and writes nothing. */
+export function changeAccountLedger(cashAccountId: string, ledgerAccount: string, options: { dryRun: boolean }): Promise<CashAccountLedgerMove[]> {
+  return patchMoves<CashAccountLedgerMove>(
+    `/api/cash-accounts/${encodeURIComponent(cashAccountId)}/ledger${options.dryRun ? '?dry_run=true' : ''}`,
+    { ledger_account: ledgerAccount },
+  )
 }
 
 /** What the change would do: every account that moves, with its booked and unbooked rows. Writes nothing. */

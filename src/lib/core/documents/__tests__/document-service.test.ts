@@ -190,9 +190,12 @@ describe('receipt image upload metadata', () => {
     { buffer: new TextEncoder().encode('GIF89a').buffer, type: 'image/webp' },
   ])('rejects incompatible or unrecognized content declared $type', async ({ buffer, type }) => {
     const upload = vi.fn()
-    await expect(uploadDocument(makeClient({ upload }) as never, 'user-1', 'company-1', {
+    const attempt = uploadDocument(makeClient({ upload }) as never, 'user-1', 'company-1', {
       name: 'receipt', buffer, type,
-    })).rejects.toThrow(/matchar inte|kunde inte verifieras/)
+    })
+    await expect(attempt).rejects.toThrow(/matchar inte|kunde inte verifieras/)
+    // Coded, as the staged-upload path is: an MCP upload of the wrong bytes read UNKNOWN_ERROR.
+    await expect(attempt).rejects.toMatchObject({ code: 'DOC_UPLOAD_INVALID_CONTENT' })
     expect(upload).not.toHaveBeenCalled()
   })
 

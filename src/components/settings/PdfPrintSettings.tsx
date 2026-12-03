@@ -28,7 +28,14 @@ import {
 import { getContrastRatio } from '@/lib/invoices/contrast-check'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn } from '@/lib/utils'
-import { INVOICE_QR_MODES, type CompanySettings, type InvoiceFontFamily, type InvoiceQrMode } from '@/types'
+import {
+  INVOICE_LAYOUTS,
+  INVOICE_QR_MODES,
+  type CompanySettings,
+  type InvoiceFontFamily,
+  type InvoiceLayout,
+  type InvoiceQrMode,
+} from '@/types'
 
 interface PdfPrintSettingsProps {
   settings: CompanySettings
@@ -199,7 +206,8 @@ function InvoiceColorRow({
  * The one QR code invoices print (lib/invoices/payment-qr.ts): a radio list
  * with a short hint under each choice. It fills the control column like the
  * other settings controls. Also the invoice editor's "Betalning och
- * utseende" panel, where the per-invoice list adds "as all invoices".
+ * utseende" panel, where the per-invoice list adds "as all invoices", and
+ * the layout choice below.
  */
 export function QrModeRadioGroup<T extends string = InvoiceQrMode>({
   value,
@@ -276,6 +284,10 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
 
   const saveQrMode = useCallback(async (mode: InvoiceQrMode) => {
     if (await saveSettings({ invoice_qr_mode: mode }, { failedTitle })) onUpdate({ invoice_qr_mode: mode })
+  }, [onUpdate, saveSettings, failedTitle])
+
+  const saveLayout = useCallback(async (layout: InvoiceLayout) => {
+    if (await saveSettings({ invoice_layout: layout }, { failedTitle })) onUpdate({ invoice_layout: layout })
   }, [onUpdate, saveSettings, failedTitle])
 
   const saveText = useCallback(async (field: string, value: string) => {
@@ -399,8 +411,25 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
     hint: t(`qr_mode_${mode}_hint`),
   }))
 
+  // The PDF's layout (lib/invoices/pdf/styles.ts, INVOICE_LAYOUT_SPECS): the
+  // page's Förhandsgranska shows the saved choice.
+  const layoutOptions = INVOICE_LAYOUTS.map((layout) => ({
+    value: layout,
+    label: t(`layout_${layout}`),
+    hint: t(`layout_${layout}_hint`),
+  }))
+
   return (
     <SettingsGroup label={t('heading')}>
+      <SettingsRow label={t('layout_label')} help={t('layout_help')} align="baseline">
+        <QrModeRadioGroup<InvoiceLayout>
+          value={settings.invoice_layout ?? 'standard'}
+          onChange={(layout) => void saveLayout(layout)}
+          options={layoutOptions}
+          label={t('layout_label')}
+        />
+      </SettingsRow>
+
       <SettingsRow
         label={t('font_label')}
         htmlFor="invoice_font_family"

@@ -87,8 +87,9 @@ export default function BookkeepingPage() {
   const [nextVoucher, setNextVoucher] = useState<NextVoucher | null>(null)
   // The year the list shows (it reports it, a deep link's own year
   // included); the series line beside the title is about that year.
-  const [listPeriodId, setListPeriodId] = useState<string | null>(null)
-  const seriesLine = useVoucherSeriesLine(listPeriodId)
+  // Undefined until the list has said which year, null for all years.
+  const [listPeriodId, setListPeriodId] = useState<string | null | undefined>(undefined)
+  const seriesLine = useVoucherSeriesLine(listPeriodId ?? null)
   const t = useTranslations('bookkeeping')
   const tStart = useTranslations('start_cards')
   // The top bar says what the menu row says (design.md convention 2).
@@ -293,6 +294,8 @@ export default function BookkeepingPage() {
         // numbers it runs through, whether it is unbroken, and the share no
         // person booked. Voucher numbers are the company's data.
         meta={seriesLine ? <span data-ph-mask="">{seriesLine}</span> : undefined}
+        // All years have no series line, so nothing is kept for one.
+        reserveMeta={listPeriodId !== null}
         action={
           <SplitButton
             // Remount once ui_state loads so the primary face re-resolves
@@ -303,9 +306,8 @@ export default function BookkeepingPage() {
             options={[
               {
                 key: 'tomt',
-                label: nextVoucher
-                  ? `${t('create_tomt')} (${nextVoucher.series}${nextVoucher.next})`
-                  : t('create_tomt'),
+                label: t('create_tomt'),
+                suffix: nextVoucher ? `(${nextVoucher.series}${nextVoucher.next})` : null,
                 icon: PlusIcon,
                 description: t('create_tomt_desc'),
                 disabled: !canWrite,

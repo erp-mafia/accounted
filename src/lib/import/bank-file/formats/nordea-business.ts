@@ -198,13 +198,16 @@ export const nordeaBusinessFormat: BankFileFormat = {
       }
 
       const balance = balanceIdx >= 0 && fields[balanceIdx] ? (parseSwedishAmount(fields[balanceIdx]) ?? NaN) : null
-      const currency = currencyIdx >= 0 && fields[currencyIdx] ? fields[currencyIdx].trim() : 'SEK'
+      // Only a currency code is one: the column match also takes Valutadatum.
+      // None stated: the import gives the row the account's currency.
+      const currencyCell = currencyIdx >= 0 ? (fields[currencyIdx] ?? '').trim().toUpperCase() : ''
+      const currency = /^[A-Z]{3}$/.test(currencyCell) ? currencyCell : null
 
       transactions.push({
         date: normalizedDate,
         description,
         amount,
-        currency: currency || 'SEK',
+        currency,
         balance: isNaN(balance as number) ? null : balance,
         reference: null,
         counterparty: counterparty || null,

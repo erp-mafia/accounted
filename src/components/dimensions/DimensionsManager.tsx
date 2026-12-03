@@ -14,6 +14,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { CreateDrawer } from '@/components/ui/create-drawer'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { Switch } from '@/components/ui/switch'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { TD_CLASS, QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
@@ -393,13 +394,15 @@ export default function DimensionsManager() {
     <div className="page-header flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <h1 className="page-header-title">{tNav('dimensions')}</h1>
       <PageHeaderActions className="flex items-center gap-4">
-        <Link href="/dimensions/tagging" className={QUIET_LINK_CLASS}>
+        {/* Short enough to stand beside the button on a phone: never folded. */}
+        <Link href="/dimensions/tagging" className={QUIET_LINK_CLASS} data-topbar-keep="">
           {t('tag_history')}
         </Link>
-        {activeDim && (
+        {/* There while the register loads too, so what stands beside it stays put. */}
+        {(activeDim || isLoading) && (
           <Button
             size="toolbar"
-            disabled={!canWrite}
+            disabled={!canWrite || !activeDim}
             title={!canWrite ? t('viewer_disabled_tooltip') : undefined}
             onClick={() => setDialog({ mode: 'create' })}
           >
@@ -417,15 +420,14 @@ export default function DimensionsManager() {
       {header}
       <LateReveal className="space-y-8">
         <Skeleton className="h-9 w-64" />
-        <div>
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-6 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-64" />
-              <Skeleton className="ml-auto h-3.5 w-16" />
-            </div>
-          ))}
-        </div>
+        <TableSkeleton
+          rows={5}
+          columns={[
+            { bar: 'w-20' },
+            { bar: 'w-64', cell: 'w-full' },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       </LateReveal>
       </div>
     )

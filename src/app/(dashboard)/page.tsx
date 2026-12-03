@@ -166,13 +166,11 @@ export default async function DashboardPage({
   }
   const setupOpen = !settings.initial_setup_completed_at && !settings.initial_setup_dismissed_at
 
-  // The streamed sections: the notice line and the
-  // setup checklist fill in behind their own Suspense boundaries.
-  const notices = (
-    <Suspense fallback={null}>
-      <HemNoticesSection companyId={companyId} userId={user.id} now={now} />
-    </Suspense>
-  )
+  // The streamed sections. The notice line stands above the pane, so on Hem
+  // it waits inside the pane's own boundary: streamed on its own with nothing
+  // kept for it, it pushed a pane someone was already reading down the page.
+  const noticesSection = <HemNoticesSection companyId={companyId} userId={user.id} now={now} />
+  const notices = <Suspense fallback={null}>{noticesSection}</Suspense>
   // A completed or dismissed setup renders no checklist (NewUserChecklist
   // returns null from its initial state), so the section is skipped outright:
   // otherwise every onboarded user saw a bordered skeleton box flash in and
@@ -198,12 +196,12 @@ export default async function DashboardPage({
   const tHem = await getTranslations('hem')
   const hem = (
     <DashboardContent
-      notices={vy === 'hem' ? notices : null}
       panes={
         vy === 'gjort' ? (
           <HemDone />
         ) : (
           <Suspense fallback={<PanesSkeleton view={vy} />}>
+            {vy === 'hem' ? noticesSection : null}
             <HemPanesSection
               view={vy}
               initialStep={initialStep}
@@ -226,7 +224,8 @@ export default async function DashboardPage({
   const title = vy === 'borja' ? tHem('borja_title') : vy === 'gjort' ? tHem('done_title') : tHem('title')
   // Hem's facts line, what is left after the known payments: its own
   // boundary with no fallback, so the bar never waits for it and shows no
-  // placeholder; the line appears when its read lands, or not at all.
+  // placeholder; the line appears when its read lands, or not at all. Its
+  // line on a phone is kept either way (reserveMeta).
   const header = (
     <PageHeader
       title={title}
@@ -239,6 +238,7 @@ export default async function DashboardPage({
           </Suspense>
         ) : undefined
       }
+      reserveMeta={vy === 'hem'}
       action={vy === 'gjort' ? undefined : <div id={HEM_ACTION_SLOT_ID} className="flex items-center justify-end" />}
     />
   )

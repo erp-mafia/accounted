@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { compareVatPeriods, currentVatPeriod, nextVatPeriod } from '../period-defaults'
+import { compareVatPeriods, currentVatPeriod, nextVatPeriod, previousVatPeriod } from '../period-defaults'
 
 // Local-time Date(y, m, d) on purpose: see period-defaults.test.ts.
 
@@ -28,6 +28,19 @@ describe('nextVatPeriod', () => {
     expect(nextVatPeriod('quarterly', { year: 2025, period: 4 })).toEqual({ year: 2026, period: 1 })
     expect(nextVatPeriod('monthly', { year: 2025, period: 12 })).toEqual({ year: 2026, period: 1 })
     expect(nextVatPeriod('yearly', { year: 2025, period: 1 })).toEqual({ year: 2026, period: 1 })
+  })
+})
+
+describe('previousVatPeriod', () => {
+  it('steps back within the year', () => {
+    expect(previousVatPeriod('quarterly', { year: 2026, period: 3 })).toEqual({ year: 2026, period: 2 })
+    expect(previousVatPeriod('monthly', { year: 2026, period: 7 })).toEqual({ year: 2026, period: 6 })
+  })
+
+  it('rolls back over the year boundary', () => {
+    expect(previousVatPeriod('quarterly', { year: 2026, period: 1 })).toEqual({ year: 2025, period: 4 })
+    expect(previousVatPeriod('monthly', { year: 2026, period: 1 })).toEqual({ year: 2025, period: 12 })
+    expect(previousVatPeriod('yearly', { year: 2026, period: 1 })).toEqual({ year: 2025, period: 1 })
   })
 })
 

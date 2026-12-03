@@ -40,7 +40,7 @@
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { roundOre } from '@/lib/money'
+import { equalOre, roundOre, sumOre } from '@/lib/money'
 import { isKronorCurrency, resolveSekAmountOrNull, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { getPrimaryJournalEntryId } from '@/lib/transactions/is-booked'
@@ -54,6 +54,8 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { createLogger } from '@/lib/logger'
 import { readSecondLegs } from '@/lib/reconciliation/second-leg'
+import { feedBookingOnAccount, type BookedFromRow } from '@/lib/bookkeeping/feed-booking-on-account'
+import type { TransactionMethod } from '@/types'
 
 const log = createLogger('transactions/booking-duplicate-detection')
 
@@ -1097,14 +1099,17 @@ export interface CoveringVoucherLine {
 /**
  * Pure: the verifikat among `lines` (all on the row's account, inside the
  * window) whose part in the row's direction that no transaction holds is at
- * least the row's amount. The earliest such verifikat wins (the period the
- * row most likely belongs to), then the lowest id, so a force re-detect
+ * least the row's amount. A verifikat in `otherEnds` is a transfer booked
+ * from rows on other accounts: it holds only a row whose amount is one of
+ * its ends here, never a period. The earliest such verifikat wins (the period
+ * the row most likely belongs to), then the lowest id, so a force re-detect
  * returns the candidate the user reviewed.
  */
 export function pickCoveringVoucher(
   row: { amountSek: number },
   lines: readonly CoveringVoucherLine[],
   heldByEntry: ReadonlyMap<string, number>,
+  otherEnds: ReadonlyMap<string, readonly number[]> = new Map(),
 ): { entry: CoveringVoucherLine['journal_entry']; facts: CoveringVoucherFacts } | null {
   const inbound = row.amountSek > 0
   const magnitude = roundOre(Math.abs(row.amountSek))
@@ -1119,6 +1124,8 @@ export function pickCoveringVoucher(
   }
   const fitting: { entry: CoveringVoucherLine['journal_entry']; facts: CoveringVoucherFacts }[] = []
   for (const { entry, booked } of bookedByEntry.values()) {
+    const ends = otherEnds.get(entry.id)
+    if (ends && !ends.some((end) => equalOre(end, row.amountSek))) continue
     const held = roundOre(heldByEntry.get(entry.id) ?? 0)
     const unlinked = roundOre(booked - held)
     if (magnitude <= unlinked + BANK_LEG_ROOM_TOLERANCE) {
@@ -1131,6 +1138,69 @@ export function pickCoveringVoucher(
       : a.entry.id.localeCompare(b.entry.id),
   )
   return fitting[0] ?? null
+}
+
+/**
+ * The ends on `account` of each verifikat among `entryIds` that is a transfer
+ * booked from rows on other accounts (feedBookingOnAccount 'mirror'): each
+ * row's mirror, and when it names several, their total's too (one payout
+ * that reached the bank as several rows). Read in slices of ID_READ_CHUNK;
+ * throws when a slice cannot be read.
+ */
+async function transferOtherEnds(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: readonly string[],
+  linesByEntry: ReadonlyMap<string, readonly CoveringVoucherLine[]>,
+  account: string,
+): Promise<Map<string, number[]>> {
+  const ends = new Map<string, number[]>()
+  for (const ids of chunk(entryIds, ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('id, bank_booking_context')
+      .eq('company_id', companyId)
+      .in('id', ids)
+    if (error) throw new Error(`booked-from rows unreadable: ${error.message}`)
+    for (const entry of (data ?? []) as Array<{ id: string; bank_booking_context: BookedFromRow[] | null }>) {
+      const context = entry.bank_booking_context
+      if (feedBookingOnAccount(context, linesByEntry.get(entry.id) ?? [], account) !== 'mirror') continue
+      const mirrors = (context ?? []).map((row) => -Number(row.amount))
+      ends.set(entry.id, mirrors.length > 1 ? [...mirrors, sumOre(mirrors)] : mirrors)
+    }
+  }
+  return ends
+}
+
+/**
+ * What a provider feed marks its rows with besides its payouts
+ * (TransactionMethod, set by the Stripe sync's methodForBalanceTxn and the
+ * 20260808090100 backfill): a fee, a sale or refund on the card rail, an
+ * adjustment such as a dispute. Off a bank account none of them is ever
+ * part of a payout. On a bank account 'card' can be an acquirer's payout,
+ * so the rule is never read there.
+ */
+const NEVER_PART_OF_A_PAYOUT: ReadonlySet<TransactionMethod> = new Set<TransactionMethod>(['fee', 'card', 'adjustment'])
+
+/**
+ * Whether the row on a provider's account is marked as a movement that is
+ * never part of a payout (NEVER_PART_OF_A_PAYOUT). Such a row is held by a
+ * transfer booked from rows on other accounts only when it is the
+ * transfer's whole other end. Any other row may be one of several payouts
+ * that one bank row carried, so it is held by room as any verifikat holds
+ * it. Unmarked, missing or unreadable is false: the guard holds the row as
+ * it did before rather than miss a double booking.
+ */
+async function neverPartOfAPayout(supabase: SupabaseClient, companyId: string, transactionId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('transaction_method')
+    .eq('company_id', companyId)
+    .eq('id', transactionId)
+    .limit(1)
+  if (error) return false
+  const method = (data as Array<{ transaction_method: TransactionMethod | null }> | null)?.[0]?.transaction_method
+  return method != null && NEVER_PART_OF_A_PAYOUT.has(method)
 }
 
 /**
@@ -1153,9 +1223,17 @@ export function pickCoveringVoucher(
  * A verifikat whose part is fully held by linked rows does not hold this row
  * (seen: an agent bulk-booked each day's Stripe rows into one verifikat and
  * booked the other rows of the same days separately; none of those was a
- * double booking). The candidate is a warning like the other halves: the
- * user links the row to it, ignores the row, or books anyway with force
- * bound to it.
+ * double booking). Nor does a transfer booked from its row on another
+ * account, such as a Stripe payout booked from its 1930 row while its 1686
+ * row is not linked yet (feedBookingOnAccount 'mirror'): its part here is
+ * that one movement, so a row the provider's feed marks as a fee, a sale or
+ * an adjustment (neverPartOfAPayout) is held only when it is the transfer's
+ * other end (transferOtherEnds), never as part of a period. Any other row,
+ * and every row on a bank account, may be a part of the transfer, such as
+ * one of several payouts the one bank row carried, and is held by room as
+ * before. The
+ * candidate is a warning like the other halves: the user links the row to
+ * it, ignores the row, or books anyway with force bound to it.
  *
  * Silent (null) for a row without a settlement account, a non-SEK row (the
  * held amounts are compared in kronor), a zero row, and on any read error: a
@@ -1176,7 +1254,6 @@ export async function detectCoveringVoucher(
     if (!account || !isAccountNumber(account)) return null
     const windowEnd = coveringVoucherWindowEnd(target.date, account)
     if (!windowEnd) return null
-    const amountColumn = amountSek > 0 ? 'debit_amount' : 'credit_amount'
     const sourceTypes = [...coveringVoucherSourceTypes(account)]
     const excluded = new Set(opts?.excludeJournalEntryIds ?? [])
 
@@ -1192,13 +1269,16 @@ export async function detectCoveringVoucher(
             .in('source_type', sourceTypes)
             .gte('entry_date', target.date)
             .lte('entry_date', windowEnd),
-        filterLines: (q: EntryLinesQuery) => q.eq('account_number', account).gt(amountColumn, 0),
+        // Both directions: whether a verifikat is only a transfer here
+        // (feedBookingOnAccount) reads all its lines on the account.
+        filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
         attachEntriesAs: 'journal_entry',
       })
     ).filter((l) => l.journal_entry && !excluded.has(l.journal_entry.id))
-    if (lines.length === 0) return null
+    const inRowDirection = (l: CoveringVoucherLine) => Number(amountSek > 0 ? l.debit_amount : l.credit_amount) > 0
+    if (!lines.some(inRowDirection)) return null
 
-    const entryIds = [...new Set(lines.map((l) => l.journal_entry.id))]
+    const entryIds = [...new Set(lines.filter(inRowDirection).map((l) => l.journal_entry.id))]
     const read = await readBankLegHolders(supabase, companyId, entryIds, [target.id])
     if (!read.ok) return null
     const heldByEntry = new Map<string, number>()
@@ -1214,7 +1294,29 @@ export async function detectCoveringVoucher(
       heldByEntry.set(id, held)
     }
 
-    const pick = pickCoveringVoucher({ amountSek }, lines, heldByEntry)
+    // What a verifikat was booked from is read only for those with room for
+    // the row: a bulk book's own verifikat is fully held and never read.
+    const linesByEntry = new Map<string, CoveringVoucherLine[]>()
+    for (const l of lines) {
+      const list = linesByEntry.get(l.journal_entry.id) ?? []
+      list.push(l)
+      linesByEntry.set(l.journal_entry.id, list)
+    }
+    const roomy = entryIds.filter((id) => pickCoveringVoucher({ amountSek }, linesByEntry.get(id) ?? [], heldByEntry) !== null)
+    if (roomy.length === 0) return null
+    // Only a row on a provider's account that is never part of a payout is
+    // held by a transfer as its other end alone; any other row by room.
+    let ends: Map<string, number[]> | undefined
+    if (!isBankRangeAccount(account) && (await neverPartOfAPayout(supabase, companyId, target.id))) {
+      try {
+        ends = await transferOtherEnds(supabase, companyId, roomy, linesByEntry, account)
+      } catch (err) {
+        // Unreadable: every verifikat holds the row by room, as before.
+        log.warn('booked-from rows unreadable: covering check holds by room', err)
+      }
+    }
+
+    const pick = pickCoveringVoucher({ amountSek }, lines, heldByEntry, ends)
     if (!pick) return null
     const { entry, facts } = pick
     return {

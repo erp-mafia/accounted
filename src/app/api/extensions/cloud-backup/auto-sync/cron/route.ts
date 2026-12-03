@@ -9,7 +9,10 @@ import {
   lastTurnMs,
   leftOverRunsToReport,
   planScheduledRun,
+  timedOutAttempt,
 } from '@/extensions/general/cloud-backup/lib/schedule'
+import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { isTimeoutError } from '@/lib/http/fetch-with-timeout'
 import {
   patchScheduleRow,
   readScheduleRow,
@@ -68,6 +71,11 @@ export const maxDuration = 300
  * (threshold in `backup-alert.ts`), throttled per company and provider.
  * A grant that lacks the storage scope is a dead token too: performSync flags
  * it needs_reauth, so it is alerted once and skipped, never retried nightly.
+ *
+ * Every request a company's backup makes carries the run's request deadline,
+ * a little inside the function's limit: a database read or a provider call
+ * that never answers is given up there, and the run records the company as
+ * one that ran out of time (timedOutAttempt) instead of being killed with it.
  *
  * Uses the service role client: no user session, no RLS. Each row in
  * `extension_data` carries its own `user_id` (the user who configured the
@@ -202,7 +210,7 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
   const results: {
     companyId: string
     provider: string
-    status: 'success' | 'error' | 'skipped' | 'deferred'
+    status: 'success' | 'error' | 'skipped' | 'deferred' | 'timed_out'
     error?: string
   }[] = []
 
@@ -245,6 +253,14 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
   }
 
   const selfHosted = isSelfHosted()
+  // Any request a company's backup is still waiting on here is given up: one
+  // that never answered held the run until the platform killed it at
+  // maxDuration, and the company's retry waited for the next run to find its
+  // claim. Late enough that a file started at the cutoff keeps the ~140 s an
+  // archive has taken (START_CUTOFF_MS), early enough to record the outcome
+  // and close the run's ledger row before the kill. Self-hosted has no such
+  // limit, and a large upload there runs as long as it takes.
+  const requestDeadline = selfHosted ? null : now.getTime() + (maxDuration - 10) * 1000
   const skip = (candidate: Candidate, reason: string) =>
     results.push({
       companyId: candidate.companyId,
@@ -513,16 +529,21 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
         )
 
       try {
-        const syncResult = await performSync({
-          supabase,
-          companyId,
-          userId,
-          origin,
-          includeDocuments: true,
-          allowDocumentFallback: true,
-          provider,
-          startDeadline,
-        })
+        const sync = () =>
+          performSync({
+            supabase,
+            companyId,
+            userId,
+            origin,
+            includeDocuments: true,
+            allowDocumentFallback: true,
+            provider,
+            startDeadline,
+          })
+        const syncResult =
+          requestDeadline === null
+            ? await sync()
+            : await withExecutionDeadline(requestDeadline, 'cloud backup', sync)
 
         if (!syncResult.ok && syncResult.reason === 'deferred') {
           // Out of time between two files, not a failure: the finished files are
@@ -567,6 +588,50 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
           error: safeSyncError ?? undefined,
         })
       } catch (err) {
+        // A request did not answer in time: the run's deadline ended it, or a
+        // provider's own time limit did. Whatever a request cut off by the
+        // deadline ends with counts too: a client that reads the cut-off
+        // answer as an empty one fails on that instead.
+        const ranOutOfTime =
+          err instanceof ExecutionBudgetExceeded ||
+          isTimeoutError(err) ||
+          (requestDeadline !== null && Date.now() >= requestDeadline)
+        if (ranOutOfTime) {
+          // Counted as a run the platform ended, but recorded now, with the
+          // claim released: the next hourly run tries again, and a retry that
+          // runs out of time too is a failed night.
+          const outcome = timedOutAttempt(claimed.value, new Date())
+          const retried = outcome.last_auto_sync_at === undefined
+          const failures = outcome.consecutive_failures ?? claimed.value.consecutive_failures ?? 0
+          const fields = { companyId, provider: provider.id, consecutiveFailures: failures, retried }
+          let lastAlertAt = claimed.value.last_alert_at ?? null
+          if (retried) {
+            ctx.log.warn('cloud backup ran out of time on a request; the next run tries again', {
+              ...fields,
+              error: (err as Error).message,
+            })
+          } else {
+            ctx.log.error('cloud backup ran out of time on a request again; the night is failed', err as Error, fields)
+            lastAlertAt = await maybeAlert({
+              companyId,
+              userId,
+              providerLabel: provider.label,
+              kind: 'repeated_failures',
+              consecutiveFailures: failures,
+              errorMessage: outcome.last_auto_sync_error ?? null,
+              lastAlertAt,
+            })
+          }
+          await finish('time-out', { ...outcome, last_alert_at: lastAlertAt })
+          results.push({
+            companyId,
+            provider: provider.id,
+            status: retried ? 'timed_out' : 'error',
+            error: outcome.last_auto_sync_error ?? undefined,
+          })
+          continue
+        }
+
         const safeMessage = getErrorMessage(err)
         ctx.log.error('cloud backup sync failed for company', err as Error, {
           companyId,
@@ -610,6 +675,7 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
   const errorCount = results.filter((r) => r.status === 'error').length
   const skippedCount = results.filter((r) => r.status === 'skipped').length
   const deferredCount = results.filter((r) => r.status === 'deferred').length
+  const timedOutCount = results.filter((r) => r.status === 'timed_out').length
 
   ctx.log.info('cloud backup cron summary', {
     processed: results.length,
@@ -617,6 +683,7 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
     failed: errorCount,
     skipped: skippedCount,
     deferred: deferredCount,
+    timedOut: timedOutCount,
   })
 
   return NextResponse.json({
@@ -627,6 +694,7 @@ export const GET = withServiceCronContext('cron.cloud_backup_auto_sync', async (
     errors: errorCount,
     skipped: skippedCount,
     deferred: deferredCount,
+    timedOut: timedOutCount,
     results,
   })
 })

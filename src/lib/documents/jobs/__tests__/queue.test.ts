@@ -189,6 +189,15 @@ describe('runDocumentJobs', () => {
     expect(log.warn).not.toHaveBeenCalled()
   })
 
+  it('settles a classify job for a document with no page text with the result the stale-verdict requeue reads', async () => {
+    const { NO_PAGES_RESULT } = await vi.importActual<typeof import('@/lib/documents/classify/classify')>('@/lib/documents/classify/classify')
+    claim(job({ kind: 'classify' }))
+    mocked(classifyDocument).mockResolvedValue({ status: 'skipped', reason: 'no_pages' })
+    enqueue({})
+    await expect(run()).resolves.toEqual({ claimed: 1, done: 1, failed: 0 })
+    expect(lastJobUpdate()).toMatchObject({ status: 'done', result: NO_PAGES_RESULT })
+  })
+
   it('keeps retrying any other classify failure with backoff', async () => {
     claim(job({ kind: 'classify', attempts: 1 }))
     mocked(classifyDocument).mockResolvedValue({ status: 'error', reason: 'insert failed: deadlock detected' })

@@ -74,6 +74,7 @@ import {
   streamBaseDataArchive,
 } from '@/lib/reports/full-archive-export'
 import type { CloudConnection, CloudLastSync } from '../../types'
+import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 
 const mockRefreshAccessToken = vi.mocked(refreshAccessToken)
 const mockEnsureFolder = vi.mocked(ensureFolder)
@@ -485,6 +486,67 @@ describe('performSync startDeadline', () => {
     )
 
     expect(result).toMatchObject({ ok: true, uploadedCount: 0 })
+  })
+})
+
+/** A database read nobody answers: it ends only when the signal its caller attaches aborts it, as PostgREST's builder does. */
+function neverAnswers() {
+  let signal: AbortSignal | undefined
+  const query = {
+    abortSignal(given: AbortSignal) {
+      signal = given
+      return query
+    },
+    then(resolve: (value: unknown) => void) {
+      signal?.addEventListener(
+        'abort',
+        () => resolve({ data: null, error: { message: 'AbortError: This operation was aborted', code: '' } }),
+        { once: true }
+      )
+    },
+  }
+  return query as unknown as PromiseLike<{ data: null; error: { message: string } }> & {
+    abortSignal(given: AbortSignal): unknown
+  }
+}
+
+describe('performSync under an execution deadline', () => {
+  it('gives up its first read, the connection, when it never answers', async () => {
+    const { supabase, from } = makeSupabase({ connection: makeConnection() })
+    from.mockImplementationOnce(() => {
+      const chain: any = { select: () => chain, eq: () => chain, maybeSingle: () => neverAnswers() }
+      return chain
+    })
+
+    await expect(
+      withExecutionDeadline(Date.now() + 50, 'test', () => performSync(syncParams(supabase)))
+    ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
+    // Not taken for a missing connection: nothing is flagged or written.
+    expect(mockRefreshAccessToken).not.toHaveBeenCalled()
+  })
+
+  it('gives up an archive whose own read never answers, while the provider waits for its bytes', async () => {
+    const { supabase, upsert } = makeSupabase({ connection: makeConnection() })
+    mockStreamFullArchive.mockImplementationOnce(async function* () {
+      await new Promise(() => undefined)
+      yield new Uint8Array(8)
+    })
+
+    await expect(
+      withExecutionDeadline(Date.now() + 50, 'test', () => performSync(syncParams(supabase)))
+    ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
+    expect(mockUploadFile).toHaveBeenCalledTimes(1)
+    expect(upsert.mock.calls.filter(([p]) => p.key === LAST_SYNC_KEY)).toHaveLength(0)
+  })
+
+  it('uploads as before when every request answers in time', async () => {
+    const { supabase } = makeSupabase({ connection: makeConnection() })
+
+    const result = await withExecutionDeadline(Date.now() + 60_000, 'test', () =>
+      performSync(syncParams(supabase))
+    )
+
+    expect(result).toMatchObject({ ok: true, uploadedCount: 3 })
   })
 })
 

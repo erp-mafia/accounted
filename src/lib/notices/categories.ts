@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
-import { shouldShowOtherAccountHint } from '@/lib/company/other-account-hint'
+import { shouldShowOtherAccountHint } from './other-account-hint'
 import { formatCurrency } from '@/lib/utils'
 import {
   DEFAULT_SKATTEKONTO_TOLERANCE_SEK,
@@ -580,7 +580,7 @@ export async function detectBackupFailing(
 
 /**
  * other_account_hint: the wrong-login nudge (#1231). Delegates the detection
- * to lib/company/other-account-hint (which already fails soft to false); this
+ * to lib/notices/other-account-hint (which already fails soft to false); this
  * wrapper only shapes it as the lowest-priority notice. The id carries no
  * state discriminator: the condition is "this account is empty while another
  * holds the bookkeeping", which either holds or stops holding.

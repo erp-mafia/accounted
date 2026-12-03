@@ -27,6 +27,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { BankFileAccountIdentity } from '@/lib/import/bank-file/types'
 
 /** The cash_accounts columns the rule reads. */
@@ -129,7 +130,10 @@ function preference(row: FileAccountCandidate): number {
 /**
  * The cash account(s) a file belongs to, or null when none is its bank
  * account. `currency` (the file's) keeps a multi-currency account's other
- * pockets out: they share the IBAN but are other cash accounts.
+ * pockets out: they share the IBAN but are other cash accounts. A file that
+ * states no currency (a Swedish export without a currency column) is the
+ * kronor pocket when one is the file's account, and any pocket only when
+ * none in kronor is.
  */
 export function matchFileAccount(
   identity: BankFileAccountIdentity | null | undefined,
@@ -138,15 +142,20 @@ export function matchFileAccount(
 ): FileAccountMatch | null {
   if (!identity) return null
   const wantedCurrency = currency?.toUpperCase() || null
-  const matches = rows
-    .filter((row) => !wantedCurrency || !row.currency || row.currency.toUpperCase() === wantedCurrency)
-    .filter((row) => isFileAccount(identity, row))
-    .sort((a, b) => preference(a) - preference(b) || a.ledger_account.localeCompare(b.ledger_account))
+  const accounts = rows.filter((row) => isFileAccount(identity, row))
+  const matches = wantedCurrency
+    ? accounts.filter((row) => !row.currency || row.currency.toUpperCase() === wantedCurrency)
+    : orIfNone(accounts.filter((row) => isLedgerCurrency(row.currency?.toUpperCase())), accounts)
   if (matches.length === 0) return null
+  matches.sort((a, b) => preference(a) - preference(b) || a.ledger_account.localeCompare(b.ledger_account))
   return {
     ledger_account: matches[0].ledger_account,
     ledger_accounts: [...new Set(matches.map((row) => row.ledger_account))],
   }
+}
+
+function orIfNone<T>(first: T[], rest: T[]): T[] {
+  return first.length > 0 ? first : rest
 }
 
 /** The file's account as the bank prints it, for the wizard. */

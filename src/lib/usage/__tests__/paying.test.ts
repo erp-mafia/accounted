@@ -164,6 +164,47 @@ describe('readAgreementCovered', () => {
     const db = createTableMockSupabase({ capability_grants: { data: null, error: { message: 'boom' } } })
     await expect(readAgreementCovered(db.supabase as unknown as SupabaseClient, ['c1'])).rejects.toThrow(/capability_grants read failed/)
   })
+
+  it('reads every grant of a hundred companies, past the 1000 rows one PostgREST answer holds', async () => {
+    const companies = Array.from({ length: 100 }, (_, i) => `c${String(i).padStart(3, '0')}`)
+    // In id order: eleven trial grants for each company first, then the one
+    // agreement grant that covers the last company.
+    const trial = companies.flatMap((company, c) =>
+      Array.from({ length: 11 }, (_, k) => ({ id: `g${String(c * 11 + k).padStart(5, '0')}`, company_id: company, capability_key: 'ai', source: 'trial', team_id: null, expires_at: null })),
+    )
+    const rows = [...trial, { id: 'g99999', company_id: 'c099', capability_key: 'ai', source: 'manual', team_id: null, expires_at: null }]
+    const ranges: Array<[number, number]> = []
+    const orders: unknown[][] = []
+    // PostgREST's max-rows: at most 1000 rows per answer, without an error;
+    // .range() picks the page.
+    const service = {
+      from: () => {
+        let range: [number, number] = [0, rows.length - 1]
+        const builder = {
+          select: () => builder,
+          in: () => builder,
+          order: (...args: unknown[]) => {
+            orders.push(args)
+            return builder
+          },
+          range: (from: number, to: number) => {
+            range = [from, to]
+            ranges.push(range)
+            return builder
+          },
+          then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+            Promise.resolve({ data: rows.slice(range[0], Math.min(range[1] + 1, range[0] + 1000)), error: null }).then(resolve, reject),
+        }
+        return builder
+      },
+    }
+    expect(await readAgreementCovered(service as unknown as SupabaseClient, companies)).toEqual(new Set(['c099']))
+    expect(ranges).toEqual([
+      [0, 999],
+      [1000, 1999],
+    ])
+    expect(orders).toContainEqual(['id', { ascending: true }])
+  })
 })
 
 describe('readByraAgreements', () => {

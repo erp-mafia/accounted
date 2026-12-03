@@ -263,9 +263,11 @@ export function AccountSettingsContent() {
         </SettingsRow>
 
         <SettingsRow label={tSettings('section_appearance')}>
-          {mounted && (
+          {/* Drawn unseen until the browser's own choice is known: the rows keep
+              their height, and no wrong choice is shown as picked. */}
+          <div className={mounted ? 'contents' : 'invisible contents'}>
             <SettingsSeg
-              value={theme ?? 'system'}
+              value={mounted ? (theme ?? 'system') : 'system'}
               onChange={setTheme}
               aria-label={tSettings('section_appearance')}
               options={[
@@ -298,7 +300,7 @@ export function AccountSettingsContent() {
                 },
               ]}
             />
-          )}
+          </div>
         </SettingsRow>
 
         <SettingsRow
@@ -306,14 +308,14 @@ export function AccountSettingsContent() {
           help={tSettings('palette_description')}
           align="baseline"
         >
-          {mounted && (
+          <div className={mounted ? 'contents' : 'invisible contents'}>
             <PalettePicker
               value={palette}
               onChange={setPalette}
               labels={paletteLabels}
               aria-label={tSettings('palette_label')}
             />
-          )}
+          </div>
         </SettingsRow>
 
         <SettingsRow
