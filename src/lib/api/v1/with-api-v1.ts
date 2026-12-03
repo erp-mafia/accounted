@@ -227,6 +227,14 @@ export interface ApiV1Context {
    * `checkCompanyAccess` passes for a company resolved from a resource row.
    */
   companyWritable: boolean
+  /**
+   * The caller's membership role in the URL company, as the gate above the
+   * handler read it, for a rule of the role that no scope expresses (v1
+   * mark-sent refuses the invoicing role paid_at_issue,
+   * lib/auth/invoicer-role.ts roleMayIssueInvoicePaid). Like
+   * `companyWritable`, the URL `:companyId` gate only: null without one.
+   */
+  companyRole: string | null
   /** Resolved dry-run flag. Routes that mutate state must honor this. */
   dryRun: boolean
   /**
@@ -841,6 +849,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
           mode: 'live',
           supabase: createAnonClient(),
           companyWritable: false,
+          companyRole: null,
           dryRun: false,
           stage: false,
           previewToken: null,
@@ -1010,7 +1019,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         forensic,
       }
 
-      let shadowRole: string | undefined
+      let companyRole: string | null = null
       if (companyId !== undefined) {
         const gate = await checkCompanyAccessGate(companyGate, companyId, { companyId })
         if (gate.denied) {
@@ -1023,7 +1032,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
           return gate.denied
         }
         companyWritable = gate.writable
-        shadowRole = gate.role
+        companyRole = gate.role ?? null
       }
       if (malformedIds.length > 0) return await refuseMalformedIds()
 
@@ -1235,6 +1244,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         supabase,
         companyId,
         companyWritable,
+        companyRole,
         dryRun,
         stage,
         previewToken,
@@ -1275,7 +1285,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
               : { outcome: stage ? 'stage' : 'allow', dryRun }
           recordShadow(today, {
             companyId: shadowCompanyId,
-            role: shadowRole ?? null,
+            role: companyRole,
             companyAccess: shadowAccess(shadowCompanyId),
           })
         }

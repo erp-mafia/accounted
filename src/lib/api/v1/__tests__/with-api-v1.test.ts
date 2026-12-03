@@ -1762,6 +1762,75 @@ describe('withApiV1: ctx.companyWritable (the URL company gate verdict)', () => 
   })
 })
 
+describe('withApiV1: ctx.companyRole (the role the URL company gate read)', () => {
+  // v1 mark-sent refuses the invoicing role paid_at_issue on this role
+  // (lib/auth/invoicer-role.ts roleMayIssueInvoicePaid): the handler gets
+  // the role the gate admitted, and none on a route without a URL company.
+  const COMPANY = 'c0ffee01-0000-4000-8000-000000000001'
+
+  function key() {
+    mockValidate.mockResolvedValue({
+      userId: 'user-1',
+      companyId: COMPANY,
+      scopes: ['invoices:read', 'operations:read'],
+      mode: 'live',
+      allowedCompanyIds: null,
+      readOnlyCompanyIds: null,
+    })
+  }
+
+  it.each(['owner', 'admin', 'member', 'viewer', 'invoicer'])('is the membership role on the URL company: %s', async (role) => {
+    key()
+    mockServiceClient.mockReturnValue(makeSupabaseStub({ company_id: COMPANY, role }))
+    const seen: { role?: string | null } = {}
+    const handler = withApiV1<{ params: Promise<{ companyId: string }> }>(
+      'invoices.list',
+      async (_req, ctx) => {
+        seen.role = ctx.companyRole
+        return ok({ ok: true }, { requestId: ctx.requestId })
+      },
+      { requireScope: 'invoices:read' },
+    )
+
+    const res = await handler(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY}/invoices`, {
+        headers: { Authorization: 'Bearer gnubok_sk_x' },
+      }),
+      companyParams(COMPANY),
+    )
+
+    expect(res.status).toBe(200)
+    expect(seen.role).toBe(role)
+  })
+
+  it('is null on a company-less route, even after ctx.checkCompanyAccess passes, and on a public endpoint', async () => {
+    key()
+    mockServiceClient.mockReturnValue(makeSupabaseStub({ company_id: COMPANY, role: 'owner' }))
+    const seen: (string | null)[] = []
+    const operationHandler = withApiV1<{ params: Promise<{ id: string }> }>(
+      'operations.get',
+      async (_req, ctx) => {
+        expect(await ctx.checkCompanyAccess(COMPANY)).toBeNull()
+        seen.push(ctx.companyRole)
+        return ok({ ok: true }, { requestId: ctx.requestId })
+      },
+      { requireScope: 'operations:read' },
+    )
+    const publicHandler = withApiV1('health.check', async (_req, ctx) => {
+      seen.push(ctx.companyRole)
+      return ok({ status: 'ok' }, { requestId: ctx.requestId })
+    })
+
+    await operationHandler(
+      makeRequest('https://x.test/api/v1/operations/op-1', { headers: { Authorization: 'Bearer gnubok_sk_x' } }),
+      { params: Promise.resolve({ id: 'op-1' }) },
+    )
+    await publicHandler(makeRequest('https://x.test/api/v1/health'), emptyParams())
+
+    expect(seen).toEqual([null, null])
+  })
+})
+
 describe('companyWriteRefusal: the read-only rule the gate and GET /api-key share', () => {
   const COMPANY = '8fd5b1f4-0000-4000-8000-00000000000a'
 
