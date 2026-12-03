@@ -22,6 +22,7 @@ import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { fixableRefusalFor } from '@/lib/pending-operations/fixable-refusals'
 import { prepareSalaryBankPayment } from '@/lib/salary/payment/pay-via-bank'
 import type { PendingOperation } from '@/types'
+import sv from '@/messages/sv.json'
 import { ALL_OPERATIONS } from '../registry'
 import { SALARY_UNPAID_CONFIRMATION, salaryRunsPrepareBankPayment } from '../salary-run-bank-payment'
 
@@ -112,6 +113,8 @@ describe('salary-runs.prepare-bank-payment', () => {
     expect(stage.extras!(INPUT, { confirmation_required: { status: 'booked' } }).complianceNote).toMatch(
       /den som godkänner förslaget i Accounted bekräftar.*Ingen API-nyckel kan godkänna det/,
     )
+    // The app shows the note in the viewer's language (pending.warning_salary_unpaid); the Swedish is this note.
+    expect(stage.extras!(INPUT, { confirmation_required: { status: 'booked' } }).complianceNote).toBe(sv.pending.warning_salary_unpaid)
     expect(stage.extras!(INPUT, { confirmation_required: null }).complianceNote).toBeUndefined()
   })
 

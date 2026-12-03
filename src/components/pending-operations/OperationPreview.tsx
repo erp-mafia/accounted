@@ -26,6 +26,7 @@ import { LinkDocumentsPreview } from './LinkDocumentsPreview'
 import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
+import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
@@ -1198,7 +1199,11 @@ function LinkDocumentToVoucherPreview({
 /** The warning as the approver reads it: the UI's own words where the UI owns them. */
 export function useComplianceWarningText(): (warning: ComplianceWarning) => string {
   const t = useTranslations('pending')
-  return (warning) => (warning.kind === 'missing_underlag' ? t('warning_missing_underlag') : warning.text)
+  return (warning) => {
+    if (warning.kind === 'missing_underlag') return t('warning_missing_underlag')
+    if (warning.kind === 'salary_unpaid') return t('warning_salary_unpaid')
+    return warning.text
+  }
 }
 
 /**
@@ -1276,6 +1281,12 @@ export function OperationPreview({
           : <GenericPreview data={op.preview_data} detail={detail} />
       case 'set_inbox_purchase_category':
         return <PurchaseCategoryPreview data={op.preview_data} />
+      case 'prepare_salary_payment_orders': {
+        // Each payment as the run page's Betala via banken lists it: the
+        // staged preview is that dialog's dry run.
+        const salary = stagedSalaryPayees(op.preview_data)
+        return salary ? <SalaryPayeeList payees={salary.payees} total={salary.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
       default:
         return <GenericPreview data={op.preview_data} detail={detail} />
     }
