@@ -39,7 +39,9 @@ export function ApiSettingsContent() {
         onKeysChanged={refetch}
       />
 
-      <SettingsGroup label={t('developer_title')}>
+      {/* After the connections: how long they are is not known until they are
+          read, so what stands under them is shown then. */}
+      <SettingsGroup label={t('developer_title')} className={isLoading ? 'invisible' : undefined}>
         <ApiKeysPanel keyCount={keys.length} companies={companies} onCreated={refetch} />
         <button
           type="button"

@@ -76,6 +76,14 @@ export interface FlowState {
   context: AccountContext | null
   method: ConnectMethod
   personalNumber: string
+  /**
+   * The person signing is not the one signed in (a consultant beside the
+   * company's VD): their personnummer is typed even when one is on file. A
+   * consent is created with one PSU-ID and the bank wants that same number on
+   * every later call to it, so choosing this after a start begins again with
+   * a new consent.
+   */
+  otherSigner: boolean
   /** Nordea Corporate Netbank's logon id, typed under the personnummer at Nordea only; '' for Nordea Business. Never stored. */
   psuAuthoriserId: string
   replaceConnectionId: string | null
@@ -159,6 +167,7 @@ export function openFlow(mode: FlowMode, options: OpenFlowOptions = {}): FlowSta
     context: options.context ?? null,
     method: returned ? 'redirect' : 'qr',
     personalNumber: '',
+    otherSigner: false,
     psuAuthoriserId: '',
     replaceConnectionId: options.replaceConnectionId ?? null,
     connectionId: options.connectionId ?? null,
@@ -208,6 +217,8 @@ export type FlowAction =
   | { type: 'to_bankid' }
   | { type: 'method_set'; method: ConnectMethod }
   | { type: 'personal_number_set'; value: string }
+  /** Someone else signs: the personnummer field opens, and after a start the flow goes back to a new BankID start. */
+  | { type: 'other_signer' }
   | { type: 'psu_authoriser_id_set'; value: string }
   | { type: 'start' }
   | { type: 'started'; result: CreateConnectionResult }
@@ -281,6 +292,18 @@ export function officeChoiceMissing(state: Pick<FlowState, 'bank' | 'bankDetails
  */
 export function removesConnectionOnClose(state: Pick<FlowState, 'connectionId' | 'connection' | 'mode' | 'returned' | 'confirmed'>): boolean {
   return Boolean(state.connectionId) && !state.connection && !state.confirmed && (state.mode !== 'resume' || state.returned !== null)
+}
+
+/**
+ * Whether the BankID step asks if someone other than the person on file
+ * signs. Never on a resumed connection: a second signatory is signing the
+ * first one's consent, which starting over would leave behind (and the next
+ * start would sweep), and a return from the bank's page no longer knows which
+ * connection a switch or a renewal replaces. There the person closes and
+ * starts again, and is asked before that start.
+ */
+export function offersOtherSigner(state: Pick<FlowState, 'mode' | 'otherSigner'>, signerKnown: boolean): boolean {
+  return signerKnown && !state.otherSigner && state.mode !== 'resume'
 }
 
 /**
@@ -373,6 +396,7 @@ function mergeChallenge(state: FlowState, poll: ConnectionPoll): ConnectionAttem
 function startOver(state: FlowState): FlowState {
   const kept = {
     personalNumber: state.personalNumber,
+    otherSigner: state.otherSigner,
     psuAuthoriserId: state.psuAuthoriserId,
     paymentsOffered: state.paymentsOffered,
     verification: state.verification,
@@ -464,6 +488,11 @@ export function flowReducer(state: FlowState, action: FlowAction): FlowState {
 
     case 'personal_number_set':
       return { ...state, personalNumber: action.value }
+
+    case 'other_signer': {
+      const next = { ...state, otherSigner: true }
+      return state.attempt === null && state.connectionId === null ? next : startOver(next)
+    }
 
     case 'psu_authoriser_id_set':
       return { ...state, psuAuthoriserId: action.value }

@@ -163,7 +163,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
   const { toast } = useToast()
 
   const { customers, isLoading: customersLoading } = useCustomers({ keepId: initial?.customer_id })
-  const { articles: articleRows } = useArticles()
+  const { articles: articleRows, isLoading: articlesLoading } = useArticles()
   const articles = useMemo(
     () => sortArticles(articleRows.filter((a) => a.active !== false)),
     [articleRows],
@@ -557,8 +557,10 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
                             className={cn(CELL_INPUT_CLASS, 'w-full')}
                             maxLength={2000}
                           />
-                          {articles.length > 0 && (
-                            <div className="max-w-xs">
+                          {/* The picker's place while the register is read: it
+                              came late and pushed "Lägg till rad" down. */}
+                          {(articlesLoading || articles.length > 0) && (
+                            <div className={cn('max-w-xs', articles.length === 0 && 'invisible')}>
                               <ArticleCombobox
                                 value={line.article_id}
                                 articles={articles}

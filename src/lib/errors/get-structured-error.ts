@@ -31,6 +31,7 @@ import {
 } from './structured-errors'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
+import { peppolRefusalMessages } from '@/lib/invoices/peppol-refusal-code'
 import {
   AccountsNotInChartError,
   AccruedCostPeriodInvalidError,
@@ -888,6 +889,15 @@ function buildResponse(
   if (agiIncomplete) {
     body.error.message = agiIncomplete.message_sv
     body.error.message_en = agiIncomplete.message_en
+  }
+  // A refused Peppol registration says what the access point refused
+  // (details.code, e.g. the id is published with another operator) and what
+  // to do, the same sentence the settings page shows under the switch, not
+  // the verdict's "contact support".
+  const peppolRefusal = !authoredMessage ? peppolRefusalMessages(code, details) : null
+  if (peppolRefusal) {
+    body.error.message = peppolRefusal.message_sv
+    body.error.message_en = peppolRefusal.message_en
   }
   const res = NextResponse.json(body, { status: entry.httpStatus })
   if (requestId) res.headers.set('X-Request-Id', requestId)

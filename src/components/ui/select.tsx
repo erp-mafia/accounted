@@ -7,11 +7,53 @@ import { cn } from "@/lib/utils"
 import { FIELD_CLASS, FIELD_LINE_CLASS, MENU_ITEM_CLASS, MENU_LABEL_CLASS, MENU_SEPARATOR_CLASS } from "./field-classes"
 import { POPOVER_SURFACE_CLASS, RADIX_POPOVER_MOTION_CLASS } from "@/components/ui/popover-surface"
 
-const Select = SelectPrimitive.Root
+/**
+ * The label of the selected item, read from the items as written. Radix only
+ * learns it once the items have mounted in the browser, so the server's markup
+ * had an empty trigger: every select was blank until the page hydrated, and one
+ * as wide as its label grew then and pushed what stood beside it.
+ */
+const SelectedLabelContext = React.createContext<React.ReactNode>(undefined)
+
+function selectedLabel(children: React.ReactNode, value: string): React.ReactNode {
+  for (const child of React.Children.toArray(children)) {
+    if (!React.isValidElement<{ value?: string; children?: React.ReactNode }>(child)) continue
+    if (child.type === SelectItem) {
+      if (child.props.value === value) return child.props.children
+      continue
+    }
+    const inside = selectedLabel(child.props.children, value)
+    if (inside !== undefined) return inside
+  }
+  return undefined
+}
+
+/**
+ * Only a controlled select can be read this way; items a component renders
+ * itself are not found, and Radix then fills the label in as before.
+ */
+function Select({ children, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  return (
+    <SelectedLabelContext.Provider value={props.value ? selectedLabel(children, props.value) : undefined}>
+      <SelectPrimitive.Root {...props}>{children}</SelectPrimitive.Root>
+    </SelectedLabelContext.Provider>
+  )
+}
 
 const SelectGroup = SelectPrimitive.Group
 
-const SelectValue = SelectPrimitive.Value
+const SelectValue = React.forwardRef<
+  React.ElementRef<typeof SelectPrimitive.Value>,
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Value>
+>(({ children, ...props }, ref) => {
+  const label = React.useContext(SelectedLabelContext)
+  return (
+    <SelectPrimitive.Value ref={ref} {...props}>
+      {children ?? label}
+    </SelectPrimitive.Value>
+  )
+})
+SelectValue.displayName = SelectPrimitive.Value.displayName
 
 const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,

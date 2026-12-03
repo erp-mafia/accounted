@@ -12,9 +12,14 @@
  * never the file, with per-chunk retries on transient failures, and every
  * upload is verified against the md5Checksum Drive reports. A silently
  * corrupted backup is worse than a failed one.
+ *
+ * Every request carries the caller's execution deadline when there is one
+ * (lib/http/execution-budget.ts): the cron's, so a call Drive never answers
+ * ends with the run's time instead of holding it until the platform kills it.
  */
 
 import { createHash } from 'node:crypto'
+import { fetchInExecutionBudget } from '@/lib/http/execution-budget'
 import { CloudScopeMissingError, type FileBytes } from './cloud-provider'
 import { uploadChunks } from './upload-chunks'
 
@@ -70,7 +75,7 @@ async function driveFetch(
   path: string,
   init?: RequestInit
 ): Promise<Response> {
-  const res = await fetch(`${DRIVE_API}${path}`, {
+  const res = await fetchInExecutionBudget(`${DRIVE_API}${path}`, {
     ...init,
     headers: {
       ...(init?.headers || {}),
@@ -150,7 +155,7 @@ export async function getFileMeta(
   accessToken: string,
   fileId: string
 ): Promise<FileMeta | null> {
-  const res = await fetch(
+  const res = await fetchInExecutionBudget(
     `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,trashed`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   )
@@ -252,7 +257,7 @@ async function resumableUpload(
   // 1) Initiate the session. Metadata (name/parents) rides on the initiation
   //    request; the byte chunks follow against the returned session URL. The
   //    length is left out: it is known once the file has been read.
-  const initRes = await fetch(target.url, {
+  const initRes = await fetchInExecutionBudget(target.url, {
     method: target.method,
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -349,7 +354,7 @@ async function sendChunk(
   let lastErr: unknown = null
   for (let attempt = 0; attempt < CHUNK_MAX_ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(sessionUrl, {
+      const res = await fetchInExecutionBudget(sessionUrl, {
         method: 'PUT',
         headers: {
           'Content-Length': String(body.length),

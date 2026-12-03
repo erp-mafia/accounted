@@ -163,3 +163,59 @@ describe('BankIdStep: the way in this device can use leads', () => {
     expect(outline).toEqual([en.bank_connect.method_qr_other_device])
   })
 })
+
+/** The text before the link of an other-signer line, and the link's own text. */
+function otherSignerParts(sentence: string): [string, string] {
+  const match = /^(.*?)\s*<link>(.*)<\/link>$/.exec(sentence)
+  if (!match) throw new Error(`unexpected sentence: ${sentence}`)
+  return [match[1], match[2]]
+}
+
+const NORDEA: FlowBank = { bic: 'NDEASESS', name: 'Nordea' }
+
+describe('BankIdStep: someone other than the person on file signs (a consultant beside the VD)', () => {
+  const [askSv, linkSv] = otherSignerParts(sv.bank_connect.other_signer)
+  const [failedSv, failedLinkSv] = otherSignerParts(sv.bank_connect.other_signer_failed)
+
+  it('asks before the start, when a number is on file, without the personnummer field', () => {
+    const html = render(beforeStart(NORDEA), { onOtherSigner: noop })
+    expect(html).toContain(askSv)
+    expect(html).toContain(linkSv)
+    expect(html).not.toContain(sv.bank_connect.personal_number_label)
+  })
+
+  it('does not ask where nothing is on file or the field is already open: the field is there instead', () => {
+    const html = render(beforeStart(NORDEA), { signerKnown: false })
+    expect(html).not.toContain(askSv)
+    expect(html).toContain(sv.bank_connect.personal_number_label)
+  })
+
+  it('asks again under a refused BankID, beside Försök igen', () => {
+    const html = render(refused(NORDEA, 'AUTHENTICATION_FAILED'), { onOtherSigner: noop })
+    expect(html).toContain(sv.bankFeed.failure.AUTHENTICATION_FAILED)
+    expect(html).toContain(sv.bank_connect.try_again)
+    expect(html).toContain(failedSv)
+    expect(html).toContain(failedLinkSv)
+  })
+
+  it('asks under a refusal trying again cannot pass too: the person on file may lack the bank\'s rights', () => {
+    const html = render(refused(NORDEA, 'PSU_OPEN_BANKING_RIGHTS_MISSING'), { onOtherSigner: noop })
+    expect(html).not.toContain(sv.bank_connect.try_again)
+    expect(html).toContain(failedSv)
+  })
+
+  it('shows nothing of it while the BankID is running', () => {
+    const html = render(started(NORDEA), { onOtherSigner: noop })
+    expect(html).not.toContain(askSv)
+    expect(html).not.toContain(failedSv)
+  })
+
+  it('says it in English to an English reader', () => {
+    const [askEn, linkEn] = otherSignerParts(en.bank_connect.other_signer)
+    const html = render(beforeStart(NORDEA), { onOtherSigner: noop }, en)
+    expect(html).toContain(askEn)
+    expect(html).toContain(linkEn)
+    const [failedEn] = otherSignerParts(en.bank_connect.other_signer_failed)
+    expect(render(refused(NORDEA, 'AUTHENTICATION_FAILED'), { onOtherSigner: noop }, en)).toContain(failedEn)
+  })
+})

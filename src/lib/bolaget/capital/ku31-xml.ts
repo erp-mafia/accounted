@@ -34,6 +34,10 @@
  *
  * Pure: no I/O. validateKu31File lists every rule the input breaks before
  * anything is written; buildKu31Xml refuses an input with errors.
+ *
+ * `npm run validate:ku-xsd` validates this file and the KU20 file against
+ * Skatteverket's schema itself; run it after changing either builder or the
+ * schema version.
  */
 
 import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'

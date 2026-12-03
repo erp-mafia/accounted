@@ -16,7 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DataListEmpty, DataListLoading } from '@/components/ui/data-list'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
-import { LateReveal } from '@/components/ui/skeleton'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -1112,6 +1112,15 @@ export default function PendingOperationsPage() {
       (op) => committedIds.has(op.id) && bulkActionKey(op) === 'create_invoice',
     )
 
+    // What the bulk approval leaves out on purpose (isBulkSelectable: high
+    // risk outside an acknowledged group, a missing field, a closed period)
+    // still waits after it. The note beside the selection is easy to miss,
+    // and a person who approved "all" then reads the rows that stay as an
+    // approval that did not take: the answer says they wait, and leads to
+    // the walk through them one at a time.
+    const waitingApart = operations.filter((op) => op.status === 'pending' && !committedIds.has(op.id) && !isBulkSelectable(op))
+    const waitingApartLine = waitingApart.length > 0 ? t('bulk_waiting_apart', { count: waitingApart.length }) : null
+
     // Why a proposal was left undone. The route's own reason (already mapped
     // to the user's words there) wins; the outcomes a lookup found after a
     // lost answer carry none of their own.
@@ -1146,7 +1155,7 @@ export default function PendingOperationsPage() {
       // Look-alike titles are told apart by the proposal's number.
       const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), op.title].filter(Boolean).join(' · ')]))
       setBulkOutcome({
-        summary: parts.join(', '),
+        summary: waitingApartLine ? `${parts.join(', ')}. ${waitingApartLine}` : parts.join(', '),
         items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: reasonOf(r) })),
         draftsHint: committedInvoiceDrafts && invoiceDraftsCtaUseful,
       })
@@ -1162,10 +1171,19 @@ export default function PendingOperationsPage() {
               </ToastAction>
             ),
           }
-        : {}
+        : waitingApart.length > 0
+          ? {
+              action: (
+                <ToastAction altText={t('review_one_by_one')} onClick={() => router.push(`/pending/${waitingApart[0]!.id}`)}>
+                  {t('review_one_by_one')}
+                </ToastAction>
+              ),
+            }
+          : {}
+      const done = committedInvoiceDrafts ? `${parts.join(', ')}. ${t('bulk_invoice_drafts_hint')}` : parts.join(', ')
       toast({
         title: 'Godkänt',
-        description: committedInvoiceDrafts ? `${parts.join(', ')}. ${t('bulk_invoice_drafts_hint')}` : parts.join(', '),
+        description: waitingApartLine ? `${done}. ${waitingApartLine}` : done,
         ...draftsCta,
       })
     }
@@ -1749,7 +1767,16 @@ export default function PendingOperationsPage() {
         </section>
       )}
 
-      {!spotCheckOpen && activeTab === 'pending' && !isLoading && loadError !== 'initial' && waitingCount > 0 && (
+      {/* The headline's line while the queue is read, so the toolbar and the
+          list stand where they will stay. */}
+      {!spotCheckOpen && activeTab === 'pending' && isLoading && (pendingCount === null || waitingCount > 0) && (
+        <div className="flex h-7 items-center" aria-hidden="true">
+          <Skeleton className="animate-late h-5 w-64 max-w-full" />
+        </div>
+      )}
+
+      {/* On Historik too: it is still true there, and the tabs stay where they were pressed. */}
+      {!spotCheckOpen && (activeTab !== 'pending' || (!isLoading && loadError !== 'initial')) && waitingCount > 0 && (
         <div>
           <h2 className="text-xl text-strong">{t('rutin_headline', { count: waitingCount })}</h2>
           {/* Why the top bar's number is lower than the headline's. */}
@@ -1795,7 +1822,7 @@ export default function PendingOperationsPage() {
           options={[
             // The headline states the number while Väntar is open; the tab
             // carries it only from Historik, where the headline is not shown.
-            { value: 'pending', label: t('tab_pending'), ...(activeTab === 'pending' ? {} : { count: waitingCount }) },
+            { value: 'pending', label: t('tab_pending'), count: activeTab === 'pending' ? undefined : waitingCount },
             { value: 'history', label: t('tab_history') },
           ]}
         />

@@ -291,7 +291,7 @@
     "calls": [],
     "outcome": {
       "ok": false,
-      "code": "INVOICE_PAID_BOOK_FAILED"
+      "code": "INVOICE_PAID_NO_FISCAL_PERIOD"
     }
   }
 ]

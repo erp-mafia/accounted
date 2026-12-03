@@ -26,7 +26,7 @@ vi.mock('next-intl/server', () => ({
   getLocale: async () => state.locale,
   getTranslations: async () => (state.locale === 'en' ? rulesEn : rulesSv),
 }))
-vi.mock('@/components/rules/RulesList', () => ({ default: () => null }))
+vi.mock('@/components/rules/RulesList', () => ({ default: () => null, BelowRules: () => null }))
 vi.mock('@/components/rules/BookingBlocks', () => ({ default: () => null }))
 vi.mock('@/components/rules/HandWrittenRules', () => ({ default: () => null }))
 vi.mock('../../request-context', () => ({
@@ -36,7 +36,7 @@ vi.mock('../../request-context', () => ({
 }))
 
 const { default: RulesPage } = await import('../page')
-const { default: RulesList } = await import('@/components/rules/RulesList')
+const { default: RulesList, BelowRules } = await import('@/components/rules/RulesList')
 const { default: BookingBlocks } = await import('@/components/rules/BookingBlocks')
 const { default: HandWrittenRules } = await import('@/components/rules/HandWrittenRules')
 
@@ -282,9 +282,11 @@ describe.each([
     expect(shown.ownRules).toBeUndefined()
   })
 
-  it('keeps the list and the blocks as the two children of the page root', async () => {
-    const root = elements(await RulesPage()).find((el) => el.type === 'div' && el.props.className === 'space-y-8')
-    const children = (root?.props.children as ReactElement[]).map((child) => child.type)
-    expect(children).toEqual([RulesList, BookingBlocks])
+  it('keeps the list in the page root, and the blocks under it in what waits for the list', async () => {
+    const all = elements(await RulesPage())
+    const root = all.find((el) => el.type === 'div' && el.props.className === 'space-y-8')
+    expect((root?.props.children as ReactElement[]).map((child) => child.type)).toEqual([RulesList, BelowRules])
+    const below = all.find((el) => el.type === BelowRules)
+    expect(elements(below?.props.children).map((el) => el.type)).toEqual([BookingBlocks])
   })
 })

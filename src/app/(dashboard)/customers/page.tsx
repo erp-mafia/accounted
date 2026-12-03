@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { CreateDrawer } from '@/components/ui/create-drawer'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TD_CLASS, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
@@ -298,16 +299,15 @@ function CustomersPageInner() {
       )}
 
       {isLoading ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="ml-auto hidden h-3.5 w-28 lg:block" />
-              <Skeleton className="hidden h-3.5 w-40 md:block" />
-              <Skeleton className="hidden h-3.5 w-20 sm:block" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-28', cell: 'hidden lg:table-cell', right: true },
+            { bar: 'w-40', cell: 'hidden md:table-cell', right: true },
+            { bar: 'w-20', cell: 'hidden sm:table-cell', right: true },
+          ]}
+        />
       ) : loadFailed ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void refreshCustomers()} />
       ) : sortedCustomers.length === 0 ? (

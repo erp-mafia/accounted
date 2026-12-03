@@ -31,6 +31,11 @@ describe('filingGaps', () => {
     expect(gap.values).toEqual({ year: 2026, count: 3 })
   })
 
+  it('counts the payouts in the ledger without recipients the same way', () => {
+    const [gap] = filingGaps([issue('KU31_LEDGER_PAYOUT')], KU31_GAP_KEYS, 2026, { KU31_LEDGER_PAYOUT: 2 })
+    expect(gap).toMatchObject({ key: 'blocker_ledger_payout', values: { year: 2026, count: 2 } })
+  })
+
   it("keeps the server's sentence, without its full stop, for a code without a key", () => {
     expect(filingGaps([issue('KU31_NEW_CHECK', 'Något nytt saknas.'), issue('KU31_NEW_CHECK', 'Något nytt saknas.')], KU31_GAP_KEYS, 2026)).toEqual([
       { key: null, values: { year: 2026, count: 1 }, text: 'Något nytt saknas' },

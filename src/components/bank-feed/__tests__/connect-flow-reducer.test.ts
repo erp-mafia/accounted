@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
+import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, offersOtherSigner, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
 import { replacedAccountContext } from '../connection-kind'
 import type { BankIdChallenge, ConnectionAttempt, ConnectionPoll, ConnectionView, OpenPaymentsBankDetails, PolledAccount } from '../open-payments-client'
 import { selectionBlocker } from '../account-selection'
@@ -492,6 +492,53 @@ describe('a consent poll that gave up', () => {
   it('a new start clears the give-up', () => {
     const restarted = run(gone, { type: 'start' })
     expect(restarted.pollError).toBeNull()
+  })
+})
+
+describe('someone other than the person on file signs', () => {
+  const atBankId = run(openFlow('new'), { type: 'bank_picked', bank: SWEDBANK }, { type: 'context_set', context: 'corporate' }, { type: 'to_bankid' })
+
+  it('is off when the flow opens', () => {
+    expect(openFlow('new').otherSigner).toBe(false)
+  })
+
+  it('before the start only opens the personnummer field: nothing else changes', () => {
+    const other = flowReducer(atBankId, { type: 'other_signer' })
+    expect(other).toEqual({ ...atBankId, otherSigner: true })
+  })
+
+  it('after a refused BankID starts over for a new consent, keeping the bank, and stays through a later Börja om', () => {
+    const refused = run(atBankId, { type: 'start' }, { type: 'started', result: { connection_id: 'c-1', attempt: attempt({ state: 'failed', failure_code: 'AUTHENTICATION_FAILED' }) } })
+    expect(consentRefused(refused)).toBe(true)
+    const other = flowReducer(refused, { type: 'other_signer' })
+    expect(other.otherSigner).toBe(true)
+    expect(other.step).toBe('bankid')
+    expect(other.bank).toEqual(SWEDBANK)
+    expect(other.context).toBe('corporate')
+    expect(other.connectionId).toBeNull()
+    expect(other.attempt).toBeNull()
+    expect(other.pollState).toBeNull()
+    expect(other.failure).toBeNull()
+    expect(consentRefused(other)).toBe(false)
+    const again = run(other, { type: 'personal_number_set', value: '199001011234' }, { type: 'start' }, { type: 'started', result: { connection_id: 'c-2', attempt: attempt() } })
+    const over = run(again, { type: 'poll_gave_up', reason: 'refused', text: 'x' }, { type: 'start_over' })
+    expect(over.otherSigner).toBe(true)
+    expect(over.personalNumber).toBe('199001011234')
+  })
+
+  it('is offered to a person with a number on file, until the field is open', () => {
+    expect(offersOtherSigner(atBankId, true)).toBe(true)
+    expect(offersOtherSigner(atBankId, false)).toBe(false)
+    expect(offersOtherSigner(flowReducer(atBankId, { type: 'other_signer' }), true)).toBe(false)
+    expect(offersOtherSigner(openFlow('switch', { bank: SWEDBANK, replaceConnectionId: 'old' }), true)).toBe(true)
+    expect(offersOtherSigner(openFlow('renew', { bank: SWEDBANK, replaceConnectionId: 'old' }), true)).toBe(true)
+  })
+
+  it('is never offered on a resumed connection: starting over would leave the first signatory\'s consent behind', () => {
+    const second = flowReducer(openFlow('resume', { connectionId: 'c-1' }), { type: 'polled', poll: poll({ state: 'failed' }) })
+    expect(consentRefused(second)).toBe(true)
+    expect(offersOtherSigner(second, true)).toBe(false)
+    expect(offersOtherSigner(openFlow('resume', { connectionId: 'c-1', returned: { result: 'error', code: 'SCA_FAILED' } }), true)).toBe(false)
   })
 })
 

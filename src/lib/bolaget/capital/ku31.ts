@@ -15,7 +15,10 @@
  * day unless a later betalningsdag was decided, and is taxed when it is at
  * their disposal (Skatteverket, KU31 guidance). Only booked and paid
  * dividends count; one still only decided blocks the file until it is
- * booked or cancelled, since the file would leave its recipients out.
+ * booked or cancelled, since the file would leave its recipients out. So
+ * does a payout in the ledger (D 2898) with a date in the year that no
+ * dividend in the register names (payoutsAwaitingRecipients): a dividend
+ * paid before the aktiebok existed, until who received it is recorded.
  *
  * Amounts: field 574 is whole kronor with the öre dropped
  * (truncateToWholeKronor, SFF 2011:1261 22:1, as every Skatteverket-bound
@@ -34,7 +37,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
-import { loadDistributions, loadDividends, type DividendRow } from './dividends'
+import { loadDistributions, loadDividends, payoutsAwaitingRecipients, type DividendRow, type LedgerPayout } from './dividends'
 import { deriveFamansforetag, type FamansDerivation } from './famans'
 import { isForeignHolder } from './foreign-holders'
 import { buildKu31Xml, KU31_INCOME_YEAR, KU31_SCHEMA_VERSION, validateKu31File, type Ku31FileInput, type Ku31Recipient } from './ku31-xml'
@@ -80,6 +83,8 @@ export interface Ku31Status {
   dividends: Array<{ dividend_id: string; decided_on: string; payment_date: string; status: string; total_amount: number; origin: string }>
   /** Dividends with a betalningsdag in the year that are still only decided (not booked): they block the file (KU31_UNBOOKED_DIVIDEND). */
   unbooked_dividends: number
+  /** Payouts in the ledger in the year without recipients in the register: they block the file (KU31_LEDGER_PAYOUT) until who received them is recorded. */
+  ledger_payouts: LedgerPayout[]
   recipients: Ku31RecipientView[]
   famansforetag: boolean | null
   famansforetag_derivation: FamansDerivation
@@ -138,7 +143,10 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
   const ofYear = all.filter((d) => yearOf(d) === year)
   const reportable = ofYear.filter((d) => d.status === 'booked' || d.status === 'paid')
   const unbooked = ofYear.filter((d) => d.status === 'decided').length
-  const { totals, parties } = await yearRecipients(ctx, reportable)
+  const [{ totals, parties }, ledgerPayouts] = await Promise.all([
+    yearRecipients(ctx, reportable),
+    payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, all),
+  ])
 
   const recipients: Ku31RecipientView[] = [...totals.entries()]
     .map(([partyId, amount]) => {
@@ -174,7 +182,13 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
       message_sv: `${unbooked === 1 ? 'En utdelning' : `${unbooked} utdelningar`} med betalningsdag ${year} är ${unbooked === 1 ? 'beslutad men inte bokförd' : 'beslutade men inte bokförda'}. Bokför eller avbryt ${unbooked === 1 ? 'den' : 'dem'} innan filen skapas.`,
     })
   }
-  if (!recipients.some((r) => r.reported)) {
+  if (ledgerPayouts.length > 0) {
+    const one = ledgerPayouts.length === 1
+    blockers.push({
+      code: 'KU31_LEDGER_PAYOUT',
+      message_sv: `${one ? 'En utbetalning' : `${ledgerPayouts.length} utbetalningar`} på 2898 under ${year} saknar mottagare. Ange vem som fick ${one ? 'den' : 'dem'} under Bolaget, Kapital, innan filen skapas.`,
+    })
+  } else if (!recipients.some((r) => r.reported)) {
     blockers.push({ code: 'KU31_NO_RECIPIENTS', message_sv: `Ingen utdelning till fysiska personer är bokförd med betalningsdag ${year}.` })
   }
   for (const r of recipients.filter((x) => x.reason === 'personnummer_missing')) {
@@ -209,6 +223,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
       origin: d.origin,
     })),
     unbooked_dividends: unbooked,
+    ledger_payouts: ledgerPayouts,
     recipients,
     famansforetag: settings?.famansforetag ?? null,
     famansforetag_derivation: derivation,

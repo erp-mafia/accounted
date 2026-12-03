@@ -975,7 +975,7 @@ export async function uploadDocument(
   // Reject corrupt uploads at the boundary: see validateDocumentMagicBytes.
   if (file.type) {
     const magicError = validateDocumentMagicBytes(file.buffer, file.type, { allowImageTypeMismatch: true })
-    if (magicError) throw new Error(magicError)
+    if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
   }
   // Stored and stamped type is the validated one, never the raw client type.
   const storedMimeType = resolveStoredMimeType(file.buffer, file.type)
@@ -1150,7 +1150,7 @@ export async function createNewVersion(
 
   if (file.type) {
     const magicError = validateDocumentMagicBytes(file.buffer, file.type, { allowImageTypeMismatch: true })
-    if (magicError) throw new Error(magicError)
+    if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
   }
   const storedMimeType = resolveStoredMimeType(file.buffer, file.type)
 
