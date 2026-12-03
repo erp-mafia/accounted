@@ -215,43 +215,43 @@ async function findInboxItemForDocument(
 }
 
 /**
- * Map a failure in the signed-upload steps to the error envelope. Coded
- * failures get their own status and copy: a viewer-role member's 42501 on
- * the document insert (the storage policy admits the bytes on membership
- * alone), an expired or never-written reservation, and the document
- * service's content verdicts (empty object, over the cap, bytes that are
- * not the declared type; that last one carries its authored Swedish
- * sentence as `messageSv`). Everything else lands on INBOX_UPLOAD_FAILED
- * with the registry copy: the raw message goes to the log only.
+ * Map a failed upload to the error envelope: the multipart upload and both
+ * signed-upload steps. Coded failures get their own status and copy: a
+ * viewer-role member's 42501 on the document insert (the storage policy
+ * admits the bytes on membership alone), an expired or never-written
+ * reservation, and the document service's content verdicts (empty object,
+ * over the cap, bytes that are not the declared type; from a signed upload
+ * that last one carries its authored Swedish sentence as `messageSv`).
+ * Everything else lands on INBOX_UPLOAD_FAILED with the registry copy: the
+ * raw message goes to the log only. Only a fault of ours (a 5xx) is logged
+ * as an error; a refusal of the person's own file or role is a 4xx, which
+ * errorResponseFromCode logs as a warning.
  */
-function signedUploadFailureResponse(
+function uploadFailureResponse(
   error: unknown,
   ctx: ExtensionContext,
-  step: 'upload/create' | 'upload/complete',
+  step: 'upload' | 'upload/create' | 'upload/complete',
 ): NextResponse {
   const reason = error instanceof Error ? error.message : String(error)
-  ctx.log.error(`[invoice-inbox/${step}] Failed`, error)
   const coded = (typeof error === 'object' && error !== null ? error : {}) as {
     code?: unknown
     messageSv?: unknown
   }
   const code = typeof coded.code === 'string' ? coded.code : null
-  if (code === '42501') {
-    return errorResponseFromCode('INBOX_UPLOAD_NOT_PERMITTED', ctx.log, {
-      requestId: ctx.requestId,
-      reason,
-    })
-  }
-  if (code && hasErrorEntry(code)) {
-    return errorResponseFromCode(code, ctx.log, {
-      requestId: ctx.requestId,
-      reason,
-      ...(typeof coded.messageSv === 'string' && coded.messageSv.trim()
-        ? { messageSv: coded.messageSv }
-        : {}),
-    })
-  }
-  return errorResponseFromCode('INBOX_UPLOAD_FAILED', ctx.log, { requestId: ctx.requestId, reason })
+  const response =
+    code === '42501'
+      ? errorResponseFromCode('INBOX_UPLOAD_NOT_PERMITTED', ctx.log, { requestId: ctx.requestId, reason })
+      : code && hasErrorEntry(code)
+        ? errorResponseFromCode(code, ctx.log, {
+            requestId: ctx.requestId,
+            reason,
+            ...(typeof coded.messageSv === 'string' && coded.messageSv.trim()
+              ? { messageSv: coded.messageSv }
+              : {}),
+          })
+        : errorResponseFromCode('INBOX_UPLOAD_FAILED', ctx.log, { requestId: ctx.requestId, reason })
+  if (response.status >= 500) ctx.log.error(`[invoice-inbox/${step}] Failed`, error)
+  return response
 }
 
 // ── Admin/owner check helper ──────────────────────────────────
@@ -380,22 +380,9 @@ export const invoiceInboxExtension: Extension = {
           })
           return NextResponse.json({ data: result })
         } catch (error) {
-          console.error('[invoice-inbox/upload] Failed:', error)
-          // Pass the thrown message through: the document service raises its
-          // user-facing failures (magic-byte mismatch, corrupt content) in
-          // Swedish, and getErrorMessage substitutes the registry copy for
-          // this code when the message is internal English.
-          const message = error instanceof Error && error.message.trim() ? error.message : null
-          return NextResponse.json(
-            {
-              error: {
-                code: 'INBOX_UPLOAD_FAILED',
-                message: message ?? 'Uppladdningen misslyckades. Försök igen.',
-                message_en: message ?? 'Upload failed.',
-              },
-            },
-            { status: 500 }
-          )
+          // A file whose bytes are not the type it claims is the person's,
+          // a 400 (DOC_UPLOAD_INVALID_CONTENT), not a failure of ours.
+          return uploadFailureResponse(error, ctx, 'upload')
         }
       },
     },
@@ -476,7 +463,7 @@ export const invoiceInboxExtension: Extension = {
             },
           })
         } catch (error) {
-          return signedUploadFailureResponse(error, ctx, 'upload/create')
+          return uploadFailureResponse(error, ctx, 'upload/create')
         }
       },
     },
@@ -545,7 +532,7 @@ export const invoiceInboxExtension: Extension = {
           })
           return NextResponse.json({ data: result })
         } catch (error) {
-          return signedUploadFailureResponse(error, ctx, 'upload/complete')
+          return uploadFailureResponse(error, ctx, 'upload/complete')
         }
       },
     },
