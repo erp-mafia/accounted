@@ -57,6 +57,7 @@ import { useMissingContext } from './use-missing-context'
 import { useExpectations } from './use-expectations'
 import { ViewHeading } from './row-parts'
 import { BOOK_URL, type OneClickBooking } from './use-booking-plan'
+import { oneClickDoneWords } from './one-click-words'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import type { InkorgBooked } from '@/lib/operations/inkorg-book'
 import { ToastAction } from '@/components/ui/toast'
@@ -551,8 +552,9 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
         if (booked.settled === false) {
           toast({ title: t('booking_registered_not_settled'), description: getErrorMessage({ error: booked.settlement_error }, { locale: errorLocale }), variant: 'destructive' })
         } else {
-          const key = booked.voucher ? (booked.supplier_created ? 'booking_done_new_supplier' : 'booking_done') : booked.supplier_created ? 'booking_done_no_voucher_new_supplier' : 'booking_done_no_voucher'
-          toast({ title: t(key, { voucher: booked.voucher ?? '' }) })
+          // What was written: a registration the company books in its own Bokför step has no verifikat.
+          const words = oneClickDoneWords(booked)
+          toast({ title: t(words.title, { voucher: words.voucher }), ...(words.description ? { description: t(words.description) } : {}) })
         }
         await refresh()
         release(id)
@@ -601,15 +603,16 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     sendBookingRef.current = sendBooking
   }, [sendBooking])
 
+  // registersOnly: the click registers a supplier invoice the company books in its own Bokför step.
   const bookInOneClick = useCallback(
-    (item: InkorgItem, body: OneClickBooking) => {
+    (item: InkorgItem, body: OneClickBooking, registersOnly: boolean) => {
       const id = item.id
       if (heldBookings.current.has(id)) return
       const timer = window.setTimeout(() => void sendBookingRef.current(id), BOOK_UNDO_MS)
       heldBookings.current.set(id, { body, timer })
       setBooking((current) => new Set(current).add(id))
       toast({
-        title: t('booking_pending'),
+        title: registersOnly ? t('registration_pending') : t('booking_pending'),
         duration: BOOK_UNDO_MS,
         action: (
           <ToastAction
@@ -882,7 +885,7 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
                     startable={startable}
                     ownerAccount={ownerAccount}
                     onBack={back}
-                    onBook={(body) => bookInOneClick(item, body)}
+                    onBook={(body, registersOnly) => bookInOneClick(item, body, registersOnly)}
                     canWrite={canWrite}
                     openEditor={editorRequest?.itemId === item.id ? editorRequest.nonce : null}
                   />
