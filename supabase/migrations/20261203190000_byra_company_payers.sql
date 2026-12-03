@@ -20,7 +20,13 @@
 -- Service role only: the byrå routes authorize the caller (the byrå's owner or
 -- admin), and every read goes through them.
 --
+-- capability_grants is read on every request: the two CHECKs are added NOT
+-- VALID here and validated in 20261203190100 under the weaker lock, and the
+-- lock is waited for at most 5 s, so the job fails rather than queue reads.
+--
 -- pg-test: tests/pg/byra-company-payers.pg.test.ts
+
+SELECT set_config('lock_timeout', '5s', true);
 
 -- =============================================================================
 -- 1. team_subscriptions
@@ -30,6 +36,9 @@ CREATE TABLE public.team_subscriptions (
   team_id                 uuid PRIMARY KEY REFERENCES public.teams(id) ON DELETE CASCADE,
   stripe_customer_id      text,
   stripe_subscription_id  text,
+  -- The price the byrå's subscription is on: it keeps it when the byrå price
+  -- changes, as a company's subscription keeps its own.
+  stripe_price_id         text,
   status                  text,
   current_period_end      timestamptz,
   quantity                integer CHECK (quantity IS NULL OR quantity >= 0),
@@ -99,13 +108,13 @@ ALTER TABLE public.capability_grants DROP CONSTRAINT capability_grants_source_ch
 
 ALTER TABLE public.capability_grants
   ADD CONSTRAINT capability_grants_source_check
-  CHECK (source IN ('trial', 'stripe', 'manual', 'comp', 'connector', 'byra'));
+  CHECK (source IN ('trial', 'stripe', 'manual', 'comp', 'connector', 'byra')) NOT VALID;
 
 -- A byrå pays for one company at a time: its grants sit on the company, never on
 -- the team (a team grant would cover every client).
 ALTER TABLE public.capability_grants
   ADD CONSTRAINT capability_grants_byra_on_company
-  CHECK (source <> 'byra' OR company_id IS NOT NULL);
+  CHECK (source <> 'byra' OR company_id IS NOT NULL) NOT VALID;
 
 COMMENT ON COLUMN public.capability_grants.source IS
   'trial | stripe | manual | comp | connector | byra. connector = written by a self-hosted instance''s connector sync from its hosted connector key; expiry doubles as the offline grace. byra = a client company its byrå pays for (byra_company_payers), written from the byrå''s subscription (team_subscriptions).';

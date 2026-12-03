@@ -57,9 +57,11 @@ vi.mock('@/lib/stripe/client', () => ({
 // The byrå's ask to pay (lib/byra-billing) has its own tests; here only how
 // it moves the first charge. None by default.
 const readByraPayRequestMock = vi.hoisted(() => vi.fn())
+const byraBillingOnMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/byra-billing/actions', () => ({
   readByraPayRequest: (...args: unknown[]) => readByraPayRequestMock(...args),
 }))
+vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => byraBillingOnMock() }))
 
 import { POST } from '../checkout/route'
 
@@ -89,6 +91,7 @@ beforeEach(() => {
   }))
   guardSandboxMock.mockResolvedValue(null)
   readByraPayRequestMock.mockResolvedValue(null)
+  byraBillingOnMock.mockReturnValue(true)
   requireAuthMock.mockResolvedValue({
     user: { id: 'user-1', email: 'u@example.com', is_anonymous: false },
     supabase: userSupabase,
@@ -350,6 +353,19 @@ describe('POST /api/billing/checkout', () => {
     expect(status).toBe(200)
     expect(readByraPayRequestMock).toHaveBeenCalledWith(serviceSupabase, 'company-1')
     expect(sessionsCreate.mock.calls[0][0].subscription_data.trial_end).toBe(Math.floor(new Date(testEnd).getTime() / 1000))
+  })
+
+  it('asks nothing of byrå billing where it is off', async () => {
+    byraBillingOnMock.mockReturnValue(false)
+    readByraPayRequestMock.mockRejectedValue(new Error('relation does not exist'))
+    enqueue({ data: { stripe_customer_id: 'cus_existing' } })
+    enqueue({ data: null })
+    sessionsCreate.mockResolvedValue({ url: 'https://stripe.test/session' })
+
+    const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: {} })
+    const res = await POST(req, routeParams)
+    expect(res.status).toBe(200)
+    expect(readByraPayRequestMock).not.toHaveBeenCalled()
   })
 
   it('fails closed (500, no Stripe session) when the byrå ask cannot be read', async () => {

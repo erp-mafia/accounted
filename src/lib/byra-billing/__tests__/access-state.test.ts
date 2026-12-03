@@ -90,9 +90,10 @@ describe('clientAccessState', () => {
     expect(clientAccessState(NONE, null, asked)).toEqual({ kind: 'requested', requestedAt: '2026-12-02T10:00:00.000Z' })
   })
 
-  it('has nothing to choose under an open-ended byrå agreement or an agreement of the company', () => {
+  it('has nothing to choose under an open-ended byrå agreement or an agreement of the company, during the test too', () => {
     expect(clientAccessState({ kind: 'agreement' }, null, NOTHING)).toEqual({ kind: 'agreement' })
     expect(clientAccessState(NONE, null, { ...NOTHING, ownAgreement: true })).toEqual({ kind: 'agreement' })
+    expect(clientAccessState(TEST, null, { ...NOTHING, ownAgreement: true })).toEqual({ kind: 'agreement' })
   })
 })
 

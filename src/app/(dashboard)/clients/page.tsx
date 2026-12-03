@@ -6,8 +6,8 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
 import { hasFullAccess } from '@/lib/byra-billing/access-state'
-import { byraBillingConfigured, byraCompanyPriceId } from '@/lib/byra-billing/config'
-import { loadByraAccess } from '@/lib/byra-billing/load-access'
+import { byraBillingConfigured } from '@/lib/byra-billing/config'
+import { byraPriceIdFor, loadByraAccess } from '@/lib/byra-billing/load-access'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
@@ -70,7 +70,8 @@ export default async function ClientsPage({
         overview.clients.map((c) => c.companyId),
       )
       // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
-      const price = overviewAccess.licence.kind === 'agreement' ? null : await loadByraPrice(getStripe(), byraCompanyPriceId()!)
+      const priceId = byraPriceIdFor(overviewAccess.subscriptionRow)
+      const price = overviewAccess.licence.kind === 'agreement' || !priceId ? null : await loadByraPrice(getStripe(), priceId)
       access = {
         licence: overviewAccess.licence,
         companies: Object.fromEntries(overviewAccess.companies),
@@ -84,6 +85,8 @@ export default async function ClientsPage({
     }
   }
   const showAccess = access !== null && access.licence.kind !== 'agreement'
+  // Under an agreement too, while the byrå still has a subscription of its own to see and stop.
+  const showBillingLink = canCreate && access !== null && (showAccess || access.subscriptionLive)
   const fullCount = access ? Object.values(access.companies).filter((c) => hasFullAccess(c.state, access.licence)).length : 0
   const paidAmount =
     access?.price && access.paidCount > 0
@@ -100,7 +103,7 @@ export default async function ClientsPage({
             <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
               <Link href="/clients/access">{t('access_link')}</Link>
             </Button>
-            {showAccess && canCreate && (
+            {showBillingLink && (
               <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
                 <Link href="/clients/billing">{t('billing_link')}</Link>
               </Button>

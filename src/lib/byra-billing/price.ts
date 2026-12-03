@@ -48,6 +48,9 @@ export function byraPriceFromStripe(price: Stripe.Price): ByraPrice | null {
     if ((mode !== 'volume' && mode !== 'graduated') || !price.tiers?.length) return null
     const tiers: ByraPriceTier[] = []
     for (const tier of price.tiers) {
+      // An amount given only in fractions of an öre (unit_amount_decimal) is
+      // not one the pages can show exactly: no price rather than a low one.
+      if ((tier.unit_amount === null && tier.unit_amount_decimal) || (tier.flat_amount === null && tier.flat_amount_decimal)) return null
       const unitOre = tier.unit_amount === null ? 0 : wholeOre(tier.unit_amount)
       const flatOre = tier.flat_amount === null ? 0 : wholeOre(tier.flat_amount)
       if (unitOre === null || flatOre === null) return null
@@ -99,20 +102,23 @@ export function byraPriceIsFlat(price: ByraPrice): boolean {
 }
 
 const CACHE_MS = 10 * 60 * 1000
-let cached: { priceId: string; at: number; value: ByraPrice | null } | null = null
+const cached = new Map<string, { at: number; value: ByraPrice | null }>()
 
 /**
- * The byrå price, kept for ten minutes per server instance: the client list
- * shows it on every load. Null when Stripe cannot be asked or the price is
- * not one the pages can show (byraPriceFromStripe); a failure is not kept.
+ * A byrå price, kept for ten minutes per server instance and price: the
+ * client list shows it on every load, and a byrå that subscribed before the
+ * byrå price changed keeps its own. Null when Stripe cannot be asked or the
+ * price is not one the pages can show (byraPriceFromStripe); a failure is
+ * not kept.
  */
 export async function loadByraPrice(stripe: Stripe, priceId: string, now = Date.now()): Promise<ByraPrice | null> {
-  if (cached && cached.priceId === priceId && now - cached.at < CACHE_MS) return cached.value
+  const hit = cached.get(priceId)
+  if (hit && now - hit.at < CACHE_MS) return hit.value
   try {
     const price = await stripe.prices.retrieve(priceId, { expand: ['tiers'] })
     const value = byraPriceFromStripe(price)
     if (!value) log.warn('byrå price is not one the pages can show', { priceId, billingScheme: price.billing_scheme })
-    cached = { priceId, at: now, value }
+    cached.set(priceId, { at: now, value })
     return value
   } catch (err) {
     log.warn('byrå price read failed', { priceId, error: err instanceof Error ? err.message : String(err) })
@@ -120,7 +126,7 @@ export async function loadByraPrice(stripe: Stripe, priceId: string, now = Date.
   }
 }
 
-/** Test seam: forget the kept price. */
+/** Test seam: forget the kept prices. */
 export function resetByraPriceCache(): void {
-  cached = null
+  cached.clear()
 }

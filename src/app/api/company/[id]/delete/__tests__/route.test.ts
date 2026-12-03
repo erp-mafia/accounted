@@ -42,9 +42,11 @@ vi.mock('@/lib/stripe/company-subscription', () => ({
 // A company its byrå pays for leaves the byrå's subscription (lib/byra-billing,
 // its own tests in actions.test.ts). By default nobody pays for it.
 const releaseByraMock = vi.hoisted(() => vi.fn())
+const byraBillingOnMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/byra-billing/actions', () => ({
   releaseByraPaidCompany: (...args: unknown[]) => releaseByraMock(...args),
 }))
+vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => byraBillingOnMock() }))
 
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireAuth } from '@/lib/auth/require-auth'
@@ -136,6 +138,7 @@ beforeEach(() => {
   subscriptionMocks.readRef.mockResolvedValue(null)
   subscriptionMocks.end.mockResolvedValue([])
   releaseByraMock.mockResolvedValue(undefined)
+  byraBillingOnMock.mockReturnValue(true)
 })
 
 describe('POST /api/company/[id]/delete', () => {
@@ -488,8 +491,20 @@ describe('POST /api/company/[id]/delete: the company subscription', () => {
     const { status } = await parseJsonResponse(await POST(archiveRequest(), createMockRouteParams({ id: 'c1' })))
 
     expect(status).toBe(200)
-    expect(releaseByraMock).toHaveBeenCalledWith(expect.anything(), stripeClient, 'c1')
+    // Stripe is handed over unasked: only a company the byrå pays for needs it.
+    expect(releaseByraMock).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 'c1')
     expect(releaseByraMock.mock.invocationCallOrder[0]).toBeLessThan(updateSpies.companies.mock.invocationCallOrder[0])
+  })
+
+  it('reads nothing of byrå billing where it is off', async () => {
+    byraBillingOnMock.mockReturnValue(false)
+    const { updateSpies } = ownerOfAcme()
+
+    const { status } = await parseJsonResponse(await POST(archiveRequest(), createMockRouteParams({ id: 'c1' })))
+
+    expect(status).toBe(200)
+    expect(releaseByraMock).not.toHaveBeenCalled()
+    expect(updateSpies.companies).toHaveBeenCalled()
   })
 
   it("does not archive (502) when the company cannot leave its byrå's subscription", async () => {

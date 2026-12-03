@@ -63,6 +63,7 @@ export async function POST(request: Request, context: RouteContext) {
       }
       if (result.reason === 'not_client') return notClient(requestId)
       if (result.reason === 'agreement') return coveredByAgreement(requestId)
+      if (result.reason === 'company_pays') return companyPaysItself(requestId)
       if (result.reason === 'payment_due') {
         return errorResponseFromCode('CONFLICT', log, {
           requestId,
@@ -90,6 +91,8 @@ export async function POST(request: Request, context: RouteContext) {
         return notClient(requestId)
       case 'agreement':
         return coveredByAgreement(requestId)
+      case 'company_pays':
+        return companyPaysItself(requestId)
       case 'already_byra':
         return errorResponseFromCode('CONFLICT', log, {
           requestId,
@@ -141,6 +144,14 @@ export async function DELETE(_request: Request, context: RouteContext) {
   } catch (error) {
     return errorResponse(error, log, { requestId })
   }
+}
+
+function companyPaysItself(requestId: string): Response {
+  return errorResponseFromCode('CONFLICT', log, {
+    requestId,
+    messageSv: 'Bolaget betalar redan sitt eget abonnemang.',
+    messageEn: 'The company already pays its own subscription.',
+  })
 }
 
 function coveredByAgreement(requestId: string): Response {

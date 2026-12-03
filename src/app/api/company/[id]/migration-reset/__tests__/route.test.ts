@@ -3,9 +3,17 @@ import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '
 
 const { supabase, enqueue, reset } = createQueuedMockSupabase()
 
+const serviceClient = { tag: 'service' }
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(supabase),
+  createServiceClient: () => serviceClient,
 }))
+
+// The byrå's choice of who pays follows the company (lib/byra-billing, its
+// own tests in actions.test.ts). Off by default, as where no byrå price is set.
+const byraMocks = vi.hoisted(() => ({ on: vi.fn(), move: vi.fn() }))
+vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => byraMocks.on() }))
+vi.mock('@/lib/byra-billing/actions', () => ({ moveByraChoice: (...args: unknown[]) => byraMocks.move(...args) }))
 
 vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
@@ -29,6 +37,8 @@ describe('/api/company/[id]/migration-reset', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     reset()
+    byraMocks.on.mockReturnValue(false)
+    byraMocks.move.mockResolvedValue(undefined)
     supabase.auth.getUser.mockResolvedValue({
       data: { user: { id: 'user-1', email: 'owner@example.com' } },
       error: null,
@@ -205,6 +215,29 @@ describe('/api/company/[id]/migration-reset', () => {
       p_confirm_no_filed_declarations: true,
       p_confirm_retained_archive: true,
     })
+  })
+
+  it("moves the byrå's choice of who pays to the replacement, and resets even when that fails", async () => {
+    byraMocks.on.mockReturnValue(true)
+    const done = {
+      data: {
+        ok: true,
+        reset_id: 'reset-1',
+        source_company_id: 'company-1',
+        replacement_company_id: 'company-new',
+        archived_at: '2026-08-18T09:00:00.000Z',
+        counts: {},
+      },
+      error: null,
+    }
+    enqueue(done)
+    const request = () => createMockRequest('/api/company/company-1/migration-reset', { method: 'POST', body: validBody })
+    expect((await POST(request(), params)).status).toBe(200)
+    expect(byraMocks.move).toHaveBeenCalledWith(serviceClient, 'company-1', 'company-new')
+
+    byraMocks.move.mockRejectedValue(new Error('db down'))
+    enqueue(done)
+    expect((await POST(request(), params)).status).toBe(200)
   })
 
   it('returns 500 when the atomic RPC fails', async () => {

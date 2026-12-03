@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
 import { byraCompanyPriceId } from '@/lib/byra-billing/config'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { endPaidGrants, paidGrantExpiry, statusGrantsAccess, throwOnWriteError, writePaidGrants } from './paid-grants'
@@ -14,8 +14,8 @@ const log = createLogger('stripe/team-subscription')
 /**
  * A byrå's own subscription for its client companies: one per byrå team, on
  * the team's own Stripe customer, one item on the byrå price
- * (STRIPE_PRICE_BYRA_COMPANY) whose quantity is the number of client
- * companies the byrå pays for (byra_company_payers, payer 'byra').
+ * (STRIPE_PRICE_BYRA_COMPANY when it was made) whose quantity is the number
+ * of client companies the byrå pays for (byra_company_payers, payer 'byra').
  *
  * The subscription is told from a company's by its metadata team_id; no
  * company id is ever put on it, so the company sync (subscription-sync.ts)
@@ -32,16 +32,27 @@ const log = createLogger('stripe/team-subscription')
 /** Statuses after which the subscription never charges again: the byrå's choice of companies goes with it. */
 const ENDED_STATUSES = new Set(['canceled', 'incomplete_expired'])
 
+/**
+ * Statuses in which a subscription is still the byrå's, whether or not it
+ * grants access now: a second subscription beside one of these is a
+ * duplicate. An incomplete one (a first payment that never went through) is
+ * not: a new checkout replaces it.
+ */
+function holdsTheByra(status: string): boolean {
+  return statusGrantsAccess(status) || status === 'unpaid' || status === 'paused'
+}
+
 export interface TeamSubscriptionRow {
   team_id: string
   stripe_customer_id: string | null
   stripe_subscription_id: string | null
+  stripe_price_id: string | null
   status: string | null
   current_period_end: string | null
   quantity: number | null
 }
 
-const MIRROR_COLUMNS = 'team_id, stripe_customer_id, stripe_subscription_id, status, current_period_end, quantity'
+const MIRROR_COLUMNS = 'team_id, stripe_customer_id, stripe_subscription_id, stripe_price_id, status, current_period_end, quantity'
 
 /** The team's mirror row, or null when it never had a customer. Throws on a failed read. */
 export async function readTeamSubscription(db: SupabaseClient, teamId: string): Promise<TeamSubscriptionRow | null> {
@@ -58,12 +69,17 @@ export function isTeamCheckout(session: Stripe.Checkout.Session): boolean {
   return Boolean(session.metadata?.team_id)
 }
 
-/** The item on the byrå price, by its price id; the only item when the env price is not set. */
+/**
+ * The byrå item of the subscription. The checkout makes the subscription
+ * with that one item, so a single item is it, whatever its price: a byrå
+ * keeps the price it subscribed on when the byrå price changes. With several
+ * items (one added in the Stripe Dashboard) the one on the byrå price.
+ */
 export function byraItemOf(sub: Stripe.Subscription): Stripe.SubscriptionItem | null {
   const items = sub.items?.data ?? []
+  if (items.length === 1) return items[0]!
   const priceId = byraCompanyPriceId()
-  if (priceId) return items.find((item) => idOf(item.price as Stripe.Price | string | undefined) === priceId) ?? null
-  return items.length === 1 ? items[0]! : null
+  return (priceId && items.find((item) => idOf(item.price as Stripe.Price | string | undefined) === priceId)) || null
 }
 
 /** When the subscription's current period ends (trialing: the first charge), as ISO. */
@@ -78,11 +94,16 @@ export function teamPeriodEnd(sub: Stripe.Subscription): string | null {
  * failed read.
  */
 export async function byraPaidCompanyIds(db: SupabaseClient, teamId: string): Promise<string[]> {
-  const { data, error } = await db.from('byra_company_payers').select('company_id').eq('team_id', teamId).eq('payer', 'byra')
-  if (error) throw new Error(`byra_company_payers read failed: ${error.message}`)
-  const chosen = ((data ?? []) as Array<{ company_id: string }>).map((row) => row.company_id)
+  let chosen: Array<{ company_id: string }>
+  try {
+    chosen = await fetchAllRows<{ company_id: string }>(({ from, to }) =>
+      db.from('byra_company_payers').select('company_id').eq('team_id', teamId).eq('payer', 'byra').order('company_id').range(from, to),
+    )
+  } catch (err) {
+    throw new Error(`byra_company_payers read failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
   const paid: string[] = []
-  for (const ids of chunk(chosen, ID_READ_CHUNK)) {
+  for (const ids of chunk(chosen.map((row) => row.company_id), ID_READ_CHUNK)) {
     const { data: companies, error: companiesError } = await db
       .from('companies')
       .select('id')
@@ -101,33 +122,52 @@ function endCredited(stripe: Stripe, subscriptionId: string): Promise<Stripe.Sub
 }
 
 /**
+ * A checkout completion comes seconds after the subscription it made; an
+ * hour on, no first company can still be on its way.
+ */
+const FIRST_COMPANY_WINDOW_S = 3600
+
+/**
  * Sets the subscription's quantity to the number of companies the byrå pays
  * for, prorated: a company added mid-period is charged for the rest of it on
  * the next invoice, one stopped is credited. Returns the subscription as
  * Stripe holds it afterwards. Throws on a Stripe error.
  *
- * With no company left, Stripe documents no quantity of 0, so none is set.
- * `endWhenEmpty` (the byrå stopped its last company) ends the subscription,
- * credited (endCredited), and the next company opens a new checkout. Without
- * it the quantity is left as it is: a webhook event can come before the
- * checkout completion that adds the first company, and must not end the
- * subscription the byrå has just paid for.
+ * With no company left, Stripe documents no quantity of 0, so none is set:
+ * the subscription ends, credited (endCredited), and the next company opens
+ * a new checkout. It ends when the byrå stopped its last company
+ * (`endWhenEmpty`), and on any event once the subscription is older than the
+ * first company's window, so one left without companies (its last company
+ * deleted outside the app, moved out of the byrå by hand) charges no further
+ * period. Inside the window it is left as it is: a webhook event can come
+ * before the checkout completion that adds the first company, and must not
+ * end the subscription the byrå has just paid for.
+ *
+ * `strict` (the byrå's own change): a subscription without a byrå item
+ * refuses, so no company is given access the subscription would not charge
+ * for. A webhook event only logs it.
  */
 export async function syncTeamQuantity(
   db: SupabaseClient,
   stripe: Stripe,
   teamId: string,
   sub: Stripe.Subscription,
-  options: { endWhenEmpty?: boolean } = {},
+  options: { endWhenEmpty?: boolean; strict?: boolean } = {},
 ): Promise<Stripe.Subscription> {
   if (ENDED_STATUSES.has(sub.status)) return sub
   const item = byraItemOf(sub)
   if (!item) {
-    log.warn('byrå subscription has no item on the byrå price: quantity left as it is', { teamId, subscriptionId: sub.id })
+    if (options.strict) throw new Error(`byrå subscription ${sub.id} has no byrå item: no company is added to it`)
+    log.warn('byrå subscription has no byrå item: quantity left as it is', { teamId, subscriptionId: sub.id })
     return sub
   }
   const count = (await byraPaidCompanyIds(db, teamId)).length
-  if (count === 0) return options.endWhenEmpty ? endCredited(stripe, sub.id) : sub
+  if (count === 0) {
+    const settled = Date.now() / 1000 - sub.created > FIRST_COMPANY_WINDOW_S
+    if (!options.endWhenEmpty && !settled) return sub
+    log.info('byrå subscription without companies: ended, credited', { teamId, subscriptionId: sub.id })
+    return endCredited(stripe, sub.id)
+  }
   if (item.quantity === count) return sub
   return stripe.subscriptions.update(sub.id, {
     items: [{ id: item.id, quantity: count }],
@@ -137,34 +177,38 @@ export async function syncTeamQuantity(
 
 /** The companies that may hold this byrå's grants: its clients now, and any company it chose for before. */
 async function grantCandidates(db: SupabaseClient, teamId: string): Promise<string[]> {
-  const [clients, chosen] = await Promise.all([
-    db.from('companies').select('id').eq('team_id', teamId),
-    db.from('byra_company_payers').select('company_id').eq('team_id', teamId),
-  ])
-  if (clients.error) throw new Error(`companies read failed: ${clients.error.message}`)
-  if (chosen.error) throw new Error(`byra_company_payers read failed: ${chosen.error.message}`)
-  return [
-    ...new Set([
-      ...((clients.data ?? []) as Array<{ id: string }>).map((row) => row.id),
-      ...((chosen.data ?? []) as Array<{ company_id: string }>).map((row) => row.company_id),
-    ]),
-  ]
+  try {
+    const [clients, chosen] = await Promise.all([
+      fetchAllRows<{ id: string }>(({ from, to }) =>
+        db.from('companies').select('id').eq('team_id', teamId).order('id').range(from, to),
+      ),
+      fetchAllRows<{ company_id: string }>(({ from, to }) =>
+        db.from('byra_company_payers').select('company_id').eq('team_id', teamId).order('company_id').range(from, to),
+      ),
+    ])
+    return [...new Set([...clients.map((row) => row.id), ...chosen.map((row) => row.company_id)])]
+  } catch (err) {
+    throw new Error(`grant candidates read failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 /**
- * Of `companyIds`, those holding live grants of source 'byra'. The ended
- * multi_user row a company keeps (endPaidGrants) is left out. Fifty companies
- * a read keeps the rows under the 1000 PostgREST answers with.
+ * Of `companyIds`, those holding live grants of source 'byra', the seat
+ * (multi_user) included: one left live by an end that failed halfway is
+ * found again. The seat endPaidGrants expired is not live, so it is not.
+ * Fifty companies a read keeps the rows under the 1000 PostgREST answers
+ * with.
  */
 async function holdingByraGrants(db: SupabaseClient, companyIds: readonly string[]): Promise<string[]> {
   const holding = new Set<string>()
+  const now = new Date().toISOString()
   for (const ids of chunk([...companyIds], 50)) {
     const { data, error } = await db
       .from('capability_grants')
       .select('company_id')
       .in('company_id', ids)
       .eq('source', 'byra')
-      .neq('capability_key', CAPABILITY.multi_user)
+      .or(`expires_at.is.null,expires_at.gt.${now}`)
     if (error) throw new Error(`capability_grants read failed: ${error.message}`)
     for (const row of (data ?? []) as Array<{ company_id: string }>) holding.add(row.company_id)
   }
@@ -189,6 +233,7 @@ export async function applyTeamSubscription(db: SupabaseClient, teamId: string, 
         team_id: teamId,
         stripe_customer_id: idOf(sub.customer as Stripe.Customer | string) ?? null,
         stripe_subscription_id: sub.id,
+        stripe_price_id: idOf(item?.price as Stripe.Price | string | undefined) ?? null,
         status: sub.status,
         current_period_end: currentPeriodEnd,
         quantity: typeof item?.quantity === 'number' ? item.quantity : null,
@@ -197,6 +242,10 @@ export async function applyTeamSubscription(db: SupabaseClient, teamId: string, 
       { onConflict: 'team_id' },
     ),
   )
+
+  // Read before an ended subscription takes the choice away: a former client
+  // is found through its row, and its grants end with the rest.
+  const candidates = await grantCandidates(db, teamId)
 
   if (ENDED_STATUSES.has(sub.status)) {
     throwOnWriteError(
@@ -209,7 +258,7 @@ export async function applyTeamSubscription(db: SupabaseClient, teamId: string, 
   await writePaidGrants(db, granted, 'byra', paidGrantExpiry(currentPeriodEnd))
 
   const keep = new Set(granted)
-  const stale = (await holdingByraGrants(db, await grantCandidates(db, teamId))).filter((id) => !keep.has(id))
+  const stale = (await holdingByraGrants(db, candidates)).filter((id) => !keep.has(id))
   for (const companyId of stale) await endPaidGrants(db, companyId, 'byra')
 }
 
@@ -231,13 +280,12 @@ async function teamIdForSubscription(db: SupabaseClient, sub: Stripe.Subscriptio
 }
 
 /**
- * The subscription the team already has when it is another one than `sub`
- * and it grants access: a second checkout completed beside it (two tabs, two
- * admins), or `sub` is an old one whose event comes late. Asked of Stripe,
- * not the mirror, so a mirror that missed a cancellation never keeps a new
- * subscription out. Null when `sub` is, or may become, the team's own.
+ * The subscription the mirror holds for the team when it is another one than
+ * `sub` and still the byrå's (holdsTheByra), as Stripe holds it: a mirror
+ * that missed a cancellation never keeps a new subscription out. Null when
+ * `sub` is, or may become, the team's own.
  */
-async function otherLiveSubscription(
+async function mirroredOther(
   db: SupabaseClient,
   stripe: Stripe,
   teamId: string,
@@ -247,7 +295,7 @@ async function otherLiveSubscription(
   if (!otherId || otherId === sub.id) return null
   try {
     const other = await stripe.subscriptions.retrieve(otherId)
-    return statusGrantsAccess(other.status) ? other : null
+    return holdsTheByra(other.status) ? other : null
   } catch (err) {
     if ((err as { code?: string } | null)?.code === 'resource_missing') return null
     throw err
@@ -256,8 +304,12 @@ async function otherLiveSubscription(
 
 /**
  * customer.subscription.created/updated/deleted of a byrå's subscription, as
- * Stripe holds it now. A byrå has one subscription: one beside the one it has
- * ends at once, credited, and the event of an old one changes nothing.
+ * Stripe holds it now. A byrå has one subscription:
+ *  - the end of a subscription the mirror does not hold (an old one, a
+ *    duplicate) changes nothing;
+ *  - a live one beside the one the byrå has ends at once, credited;
+ *  - otherwise this one is the byrå's: its quantity follows the companies,
+ *    its card the customer's, and its state the grants.
  */
 export async function handleTeamSubscriptionEvent(db: SupabaseClient, stripe: Stripe, sub: Stripe.Subscription): Promise<void> {
   const teamId = await teamIdForSubscription(db, sub)
@@ -265,15 +317,43 @@ export async function handleTeamSubscriptionEvent(db: SupabaseClient, stripe: St
     log.warn('byrå subscription event for no known team', { subscriptionId: sub.id })
     return
   }
-  if (await otherLiveSubscription(db, stripe, teamId, sub)) {
+  const mirroredId = (await readTeamSubscription(db, teamId))?.stripe_subscription_id
+  if (mirroredId && mirroredId !== sub.id && ENDED_STATUSES.has(sub.status)) return
+  if (await mirroredOther(db, stripe, teamId, sub)) {
     if (statusGrantsAccess(sub.status)) {
       log.warn('a second byrå subscription beside the one it has: ended, credited', { teamId, subscriptionId: sub.id })
       await endCredited(stripe, sub.id)
     }
     return
   }
+  // Every event tries again a card move that failed before.
+  if (!ENDED_STATUSES.has(sub.status)) await moveCardToCustomer(stripe, sub)
   const settled = statusGrantsAccess(sub.status) ? await syncTeamQuantity(db, stripe, teamId, sub) : sub
   await applyTeamSubscription(db, teamId, settled)
+}
+
+/**
+ * Ends every live subscription of the byrå's customer but the oldest: two
+ * checkouts completed at the same moment both pass the mirror check before
+ * either writes it, and each completion sweeps the same way, so the byrå
+ * keeps one whichever finishes first. Returns the one kept, or null when the
+ * customer has none live.
+ */
+async function sweepDuplicates(stripe: Stripe, teamId: string, customerId: string): Promise<Stripe.Subscription | null> {
+  const { data } = await stripe.subscriptions.list({ customer: customerId, limit: 20 })
+  const live = data
+    .filter((s) => s.metadata?.team_id === teamId && holdsTheByra(s.status))
+    .sort((a, b) => a.created - b.created || a.id.localeCompare(b.id))
+  for (const duplicate of live.slice(1)) {
+    log.warn('a second byrå subscription beside the oldest: ended, credited', { teamId, subscriptionId: duplicate.id })
+    try {
+      await endCredited(stripe, duplicate.id)
+    } catch (err) {
+      // Already ended by the other completion's sweep: nothing left to end.
+      if ((err as { code?: string } | null)?.code !== 'resource_missing') throw err
+    }
+  }
+  return live[0] ?? null
 }
 
 /**
@@ -281,8 +361,8 @@ export async function handleTeamSubscriptionEvent(db: SupabaseClient, stripe: St
  * checkout was opened for (metadata activate_company_id) joins the companies
  * the byrå pays for, when it is still the byrå's client, and the state
  * follows the subscription. When the byrå already had a subscription (a
- * second checkout, from another tab or admin) the company joins that one and
- * the new subscription ends, credited, so the byrå never pays twice.
+ * second checkout, from another tab or admin) the company joins the oldest
+ * and the others end, credited, so the byrå never pays twice.
  */
 export async function handleTeamCheckoutCompleted(
   db: SupabaseClient,
@@ -323,42 +403,44 @@ export async function handleTeamCheckoutCompleted(
     }
   }
 
-  const other = await otherLiveSubscription(db, stripe, teamId, sub)
-  if (other) {
-    if (statusGrantsAccess(sub.status)) {
-      log.warn('a second byrå checkout beside the subscription it has: the company joins that one', { teamId, subscriptionId: sub.id })
-      await endCredited(stripe, sub.id)
-    }
-    await applyTeamSubscription(db, teamId, await syncTeamQuantity(db, stripe, teamId, other))
-    return
-  }
-
-  await moveCardToCustomer(stripe, sub)
-  const settled = statusGrantsAccess(sub.status) ? await syncTeamQuantity(db, stripe, teamId, sub) : sub
+  const customerId = idOf(sub.customer as Stripe.Customer | string)
+  const kept = (customerId && (await sweepDuplicates(stripe, teamId, customerId))) || sub
+  await moveCardToCustomer(stripe, kept)
+  // The completion is when the first company joins: a subscription still
+  // without one (the company left the byrå while its card was entered) has
+  // nothing to pay for and ends, credited.
+  const settled = statusGrantsAccess(kept.status) ? await syncTeamQuantity(db, stripe, teamId, kept, { endWhenEmpty: true }) : kept
   await applyTeamSubscription(db, teamId, settled)
 }
 
 /**
  * Checkout keeps the card on the subscription, and a card the byrå changes in
  * the portal (Byt kort) becomes the customer's default only: the
- * subscription's own card would go on being charged. So the card moves to
- * the customer and leaves the subscription, which then charges the
- * customer's default, whatever card the byrå changes to later. Safe to run
- * again: an event delivered twice finds it moved.
+ * subscription's own card would go on being charged. So the subscription's
+ * card leaves it, and becomes the customer's default when the customer has
+ * none: a default the customer has is the newer card, set in the portal. The
+ * subscription then charges the customer's default, whatever card the byrå
+ * changes to later. Run on the completion and on every event after, so a
+ * move that failed is made again; one already made finds nothing to move.
  */
 export async function moveCardToCustomer(stripe: Stripe, sub: Stripe.Subscription): Promise<void> {
   const card = idOf(sub.default_payment_method as Stripe.PaymentMethod | string | null)
   const customerId = idOf(sub.customer as Stripe.Customer | string)
   if (!card || !customerId) return
   try {
-    await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: card } })
+    const customer = await stripe.customers.retrieve(customerId)
+    const customerCard =
+      'deleted' in customer && customer.deleted
+        ? null
+        : idOf((customer as Stripe.Customer).invoice_settings?.default_payment_method as Stripe.PaymentMethod | string | null)
+    if (!customerCard) await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: card } })
     // An empty value clears the subscription's own card; with none, Stripe
     // charges the customer's default.
     await stripe.subscriptions.update(sub.id, { default_payment_method: '' })
   } catch (err) {
     // The subscription keeps charging the card it has, which the Betalning
-    // page then shows; only a later card change would not reach it. Never a
-    // reason to refuse the byrå's first company, so the event goes on.
+    // page then shows; the next event tries again. Never a reason to refuse
+    // the byrå's company, so the event goes on.
     log.error('moving the byrå card to its customer failed', err as Error, { subscriptionId: sub.id })
   }
 }

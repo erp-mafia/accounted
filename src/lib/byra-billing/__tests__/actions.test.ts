@@ -7,7 +7,7 @@ import type { Logger } from '@/lib/logger'
 const mailMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/email/send-byra-pay-request', () => ({ sendByraPayRequestMail: (...a: unknown[]) => mailMock(...a) }))
 
-import { activateByraPays, readByraPayRequest, releaseByraPaidCompany, requestCompanyPays, stopByraPays } from '../actions'
+import { activateByraPays, moveByraChoice, readByraPayRequest, releaseByraPaidCompany, requestCompanyPays, stopByraPays } from '../actions'
 
 const TEAM = '7e000000-0000-4000-8000-000000000001'
 const OTHER_TEAM = '7e000000-0000-4000-8000-000000000002'
@@ -25,6 +25,8 @@ function world(opts: {
   payers?: Array<Record<string, unknown>>
   teamSubscription?: Record<string, unknown> | null
   licence?: Array<Record<string, unknown>>
+  /** Companies' own subscriptions. */
+  companySubscriptions?: Array<Record<string, unknown>>
   /** A payer row a delete removes, as the real table would (the rows mock applies no delete). */
   deletes?: string
 } = {}) {
@@ -48,6 +50,7 @@ function world(opts: {
       profiles: [{ id: CLIENT_OWNER, email: 'Agare@Bageriet.se', deleted_at: null }],
       byra_company_payers: payers,
       team_subscriptions: opts.teamSubscription ? [{ ...opts.teamSubscription }] : [],
+      company_subscriptions: (opts.companySubscriptions ?? []).map((row) => ({ ...row })),
       capability_grants: (opts.licence ?? [{ team_id: TEAM, source: 'manual', capability_key: 'ai', expires_at: '2026-12-31T22:59:59.000Z' }]).map((r) => ({ ...r })),
     },
     writes,
@@ -61,7 +64,7 @@ function world(opts: {
       },
     },
   )
-  return { db: db.supabase as unknown as SupabaseClient, writes }
+  return { db: db.supabase as unknown as SupabaseClient, writes, mock: db }
 }
 
 function subscription(status: string, quantity = 1): Stripe.Subscription {
@@ -132,21 +135,23 @@ describe('activateByraPays', () => {
     expect(new Set(granted.map((g) => g.company_id))).toEqual(new Set([A, B]))
   })
 
-  it('takes the choice back when Stripe refuses the new count', async () => {
-    const { db, writes } = world({
+  it('takes the choice back when Stripe refuses the new count, only while it is still the one written', async () => {
+    const { db, writes, mock } = world({
       teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
     })
     const { stripe, update } = stripeMock(subscription('active', 0))
     update.mockRejectedValue(new Error('card_declined'))
     await expect(activateByraPays(db, stripe, ACTIVATE)).rejects.toThrow('card_declined')
     expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['upsert', 'delete'])
+    // A newer choice made in between is not the row written, and stays.
+    expect(mock.findCalls('byra_company_payers', 'eq').map((args) => args[0])).toContain('updated_at')
   })
 
   it('opens Stripe Checkout for the first company, its first charge at the test end', async () => {
     const { db, writes } = world()
     const { stripe, customersCreate, sessionsCreate } = stripeMock(null)
     expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: true, kind: 'checkout', url: 'https://checkout.stripe.test/s' })
-    expect(customersCreate).toHaveBeenCalledWith({ name: 'Byrån AB', email: 'agare@byran.se', metadata: { team_id: TEAM } })
+    expect(customersCreate).toHaveBeenCalledWith({ name: 'Byrån AB', email: 'agare@byran.se', metadata: { team_id: TEAM } }, expect.anything())
     expect(writes).toContainEqual(expect.objectContaining({ table: 'team_subscriptions', row: { team_id: TEAM, stripe_customer_id: 'cus_new' } }))
     const params = (sessionsCreate.mock.calls[0] as unknown[])[0] as Record<string, unknown> & { metadata: Record<string, string>; subscription_data: Record<string, unknown> }
     expect(params).toMatchObject({
@@ -177,6 +182,27 @@ describe('activateByraPays', () => {
     const { stripe, update } = stripeMock(subscription('past_due'))
     expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'payment_due' })
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it('pays for no company that pays its own subscription, nor asks it to', async () => {
+    const { db, writes } = world({
+      companySubscriptions: [{ company_id: B, status: 'trialing' }, { company_id: A, status: 'active' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+    })
+    const { stripe, update, sessionsCreate } = stripeMock(subscription('active', 1))
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'company_pays' })
+    expect(await requestCompanyPays(db, { teamId: TEAM, teamName: 'Byrån AB', userId: BYRA_OWNER, log, companyId: A })).toEqual({ ok: false, reason: 'company_pays' })
+    expect(update).not.toHaveBeenCalled()
+    expect(sessionsCreate).not.toHaveBeenCalled()
+    expect(mailMock).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  it('makes the one Stripe customer of a first activation sent twice', async () => {
+    const { db } = world()
+    const { stripe, customersCreate } = stripeMock(null)
+    await activateByraPays(db, stripe, ACTIVATE)
+    expect(customersCreate).toHaveBeenCalledWith(expect.anything(), { idempotencyKey: `byra-customer-${TEAM}-${BYRA_OWNER}` })
   })
 
   it('pays for nothing an open-ended agreement already covers', async () => {
@@ -222,6 +248,18 @@ describe('stopByraPays', () => {
     expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: true })
     expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it('puts the choice back when Stripe cannot be asked, so the byrå can stop it again', async () => {
+    const { db, writes } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_by: BYRA_OWNER, chosen_at: '2026-12-01T00:00:00Z', requested_at: null }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+    })
+    const { stripe, retrieve } = stripeMock(subscription('active', 1))
+    retrieve.mockRejectedValue(new Error('stripe down'))
+    await expect(stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).rejects.toThrow('stripe down')
+    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['delete', 'upsert'])
+    expect(writes[1]!.row).toMatchObject({ company_id: B, payer: 'byra', chosen_by: BYRA_OWNER })
   })
 
   it('answers for a company the byrå does not pay for', async () => {
@@ -277,6 +315,13 @@ describe('requestCompanyPays', () => {
     expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: false, reason: 'already_byra' })
   })
 
+  it('takes the ask back when the mail could not even be tried', async () => {
+    mailMock.mockRejectedValue(new Error('profiles read failed'))
+    const { db, writes } = world()
+    expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: false, reason: 'mail_failed' })
+    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['upsert', 'delete'])
+  })
+
   it('takes the ask back when the mail did not go', async () => {
     mailMock.mockResolvedValue({ emailSent: false })
     const { db, writes } = world()
@@ -291,6 +336,14 @@ describe('readByraPayRequest', () => {
     expect(await readByraPayRequest(db, A)).toEqual({ teamName: 'Byrån AB', chargeFrom: '2026-12-31T22:59:59.000Z' })
   })
 
+  it('answers null once an open-ended agreement covers the company', async () => {
+    const { db } = world({
+      payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-12-01T00:00:00Z' }],
+      licence: [{ team_id: TEAM, source: 'manual', capability_key: 'ai', expires_at: null }],
+    })
+    expect(await readByraPayRequest(db, A)).toBeNull()
+  })
+
   it('answers null without an ask, for a byrå that pays, and after the company left the byrå', async () => {
     expect(await readByraPayRequest(world().db, A)).toBeNull()
     expect(await readByraPayRequest(world({ payers: [{ company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '' }] }).db, A)).toBeNull()
@@ -299,17 +352,40 @@ describe('readByraPayRequest', () => {
 })
 
 describe('releaseByraPaidCompany', () => {
-  it('drops an ask and leaves Stripe alone', async () => {
+  it('drops an ask without asking for Stripe at all', async () => {
     const { db, writes } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '' }] })
-    const { stripe, retrieve } = stripeMock(null)
-    await releaseByraPaidCompany(db, stripe, A)
+    const stripeFactory = vi.fn(() => stripeMock(null).stripe)
+    await releaseByraPaidCompany(db, stripeFactory, A)
     expect(writes).toEqual([expect.objectContaining({ table: 'byra_company_payers', method: 'delete' })])
-    expect(retrieve).not.toHaveBeenCalled()
+    // An installation without a Stripe key deletes such a company as before.
+    expect(stripeFactory).not.toHaveBeenCalled()
   })
 
-  it('does nothing for a company nobody chose for', async () => {
+  it('does nothing, and asks for no Stripe, for a company nobody chose for', async () => {
     const { db, writes } = world()
-    await releaseByraPaidCompany(db, stripeMock(null).stripe, A)
+    const stripeFactory = vi.fn(() => stripeMock(null).stripe)
+    await releaseByraPaidCompany(db, stripeFactory, A)
     expect(writes).toEqual([])
+    expect(stripeFactory).not.toHaveBeenCalled()
+  })
+
+  it('takes a company the byrå pays for off its subscription', async () => {
+    const { db, writes } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_at: '' }, { company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+      deletes: B,
+    })
+    const mock = stripeMock(subscription('active', 2))
+    await releaseByraPaidCompany(db, () => mock.stripe, B)
+    expect(writes).toContainEqual(expect.objectContaining({ table: 'byra_company_payers', method: 'delete' }))
+    expect(mock.update).toHaveBeenCalledWith('sub_team', { items: [{ id: 'si_byra', quantity: 1 }], proration_behavior: 'create_prorations' })
+  })
+})
+
+describe('moveByraChoice', () => {
+  it("moves the byrå's choice to the replacement company", async () => {
+    const { db, writes } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '' }] })
+    await moveByraChoice(db, A, B)
+    expect(writes).toEqual([expect.objectContaining({ table: 'byra_company_payers', method: 'update', row: expect.objectContaining({ company_id: B }) })])
   })
 })

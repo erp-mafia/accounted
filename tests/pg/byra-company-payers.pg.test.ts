@@ -56,6 +56,19 @@ describe('capability_grants source byra', () => {
     ).toBe('23514')
   })
 
+  it('holds both checks validated', async () => {
+    const { rows } = await getPool().query(
+      `SELECT conname, convalidated FROM pg_constraint
+        WHERE conrelid = 'public.capability_grants'::regclass
+          AND conname IN ('capability_grants_source_check', 'capability_grants_byra_on_company')
+        ORDER BY conname`,
+    )
+    expect(rows).toEqual([
+      { conname: 'capability_grants_byra_on_company', convalidated: true },
+      { conname: 'capability_grants_source_check', convalidated: true },
+    ])
+  })
+
   it('still refuses a source nobody writes', async () => {
     const { companyId } = await seed()
     expect(

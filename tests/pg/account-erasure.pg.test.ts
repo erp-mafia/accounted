@@ -281,6 +281,9 @@ const RETAINED = new Set([
   // company's record of how it joined the byrå's client list.
   'company_team_transfer_requests.decided_by',
   'company_team_transfer_requests.requested_by',
+  // Who at a byrå chose that it pays for a client company, or asked the
+  // company to pay itself: the byrå's record behind what it is charged.
+  'byra_company_payers.chosen_by',
   'company_settings.user_id',
   'counterparty_aliases.user_id',
   'deadlines.user_id',

@@ -66,13 +66,22 @@ function stripeMock(overrides: Record<string, unknown> = {}) {
   )
   const cancel = vi.fn(async (id: string) => subscription({ id, status: 'canceled' }))
   const retrieve = vi.fn(async (_id?: string) => subscription())
+  // The byrå customer's subscriptions, for the duplicate sweep: none by default.
+  const list = vi.fn(async (): Promise<{ data: Stripe.Subscription[] }> => ({ data: [] }))
   const customersUpdate = vi.fn(async () => ({}))
+  const customersRetrieve = vi.fn(async (): Promise<unknown> => ({ invoice_settings: { default_payment_method: null } }))
   return {
-    stripe: { subscriptions: { update, cancel, retrieve }, customers: { update: customersUpdate }, ...overrides } as unknown as Stripe,
+    stripe: {
+      subscriptions: { update, cancel, retrieve, list },
+      customers: { update: customersUpdate, retrieve: customersRetrieve },
+      ...overrides,
+    } as unknown as Stripe,
     update,
     cancel,
     retrieve,
+    list,
     customersUpdate,
+    customersRetrieve,
   }
 }
 
@@ -129,13 +138,48 @@ describe('syncTeamQuantity', () => {
     expect(synced.status).toBe('canceled')
   })
 
+  it('ends a subscription left without companies once its first company can no longer be on its way', async () => {
+    const { db } = world([])
+    const { stripe, cancel } = stripeMock()
+    const twoDaysOld = Math.floor(Date.now() / 1000) - 2 * 86400
+    await syncTeamQuantity(db, stripe, TEAM, subscription({ created: twoDaysOld }, 1))
+    expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
+  })
+
   it('leaves a subscription with no company yet alone otherwise: its first company may still be on its way', async () => {
     const { db } = world([])
     const { stripe, update, cancel } = stripeMock()
-    const sub = subscription({}, 1)
+    const sub = subscription({ created: Math.floor(Date.now() / 1000) - 5 }, 1)
     expect(await syncTeamQuantity(db, stripe, TEAM, sub)).toBe(sub)
     expect(update).not.toHaveBeenCalled()
     expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it("keeps counting on a byrå's own item after the byrå price changes: it stays on the price it subscribed on", async () => {
+    const { db } = world([
+      { company_id: A, team_id: TEAM, payer: 'byra' },
+      { company_id: B, team_id: TEAM, payer: 'byra' },
+    ])
+    const { stripe, update } = stripeMock()
+    const onOldPrice = subscription({ items: { data: [{ id: 'si_old', quantity: 1, price: { id: 'price_before' }, current_period_end: PERIOD_END }] } })
+    await syncTeamQuantity(db, stripe, TEAM, onOldPrice)
+    expect(update).toHaveBeenCalledWith('sub_team', { items: [{ id: 'si_old', quantity: 2 }], proration_behavior: 'create_prorations' })
+  })
+
+  it('refuses a change the subscription would not charge for when it has no byrå item', async () => {
+    const { db } = world([{ company_id: A, team_id: TEAM, payer: 'byra' }])
+    const { stripe } = stripeMock()
+    const twoItems = subscription({
+      items: {
+        data: [
+          { id: 'si_x', quantity: 1, price: { id: 'price_x' }, current_period_end: PERIOD_END },
+          { id: 'si_y', quantity: 1, price: { id: 'price_y' }, current_period_end: PERIOD_END },
+        ],
+      },
+    })
+    await expect(syncTeamQuantity(db, stripe, TEAM, twoItems, { strict: true })).rejects.toThrow(/no byrå item/)
+    // A webhook event only logs it.
+    await expect(syncTeamQuantity(db, stripe, TEAM, twoItems)).resolves.toBe(twoItems)
   })
 
   it('never touches an ended subscription', async () => {
@@ -184,6 +228,22 @@ describe('applyTeamSubscription', () => {
     expect(writes.some((w) => w.table === 'byra_company_payers')).toBe(false)
   })
 
+  it('ends the grants of a former client too when the subscription ends', async () => {
+    // The company left the byrå; only its row still says the byrå paid for it.
+    const { db, calls } = world(
+      [{ company_id: LEFT, team_id: TEAM, payer: 'byra' }],
+      [{ id: 'g1', company_id: LEFT, capability_key: 'ai', source: 'byra', expires_at: null }],
+    )
+    await applyTeamSubscription(db, TEAM, subscription({ status: 'canceled' }))
+    expect(calls.findCalls('capability_grants', 'eq')).toContainEqual(['company_id', LEFT])
+  })
+
+  it('finds a company whose end failed halfway, with only the seat still live', async () => {
+    const { db, calls } = world([], [{ id: 'g1', company_id: C, capability_key: 'multi_user', source: 'byra', expires_at: null }])
+    await applyTeamSubscription(db, TEAM, subscription({}, 1))
+    expect(calls.findCalls('capability_grants', 'eq')).toContainEqual(['company_id', C])
+  })
+
   it('takes the choice of companies with an ended subscription, and grants nothing', async () => {
     const { db, writes, calls } = world(
       [{ company_id: A, team_id: TEAM, payer: 'byra' }],
@@ -226,26 +286,47 @@ describe('handleTeamCheckoutCompleted', () => {
     expect(grantWrites(writes).map((g) => g.company_id)).toContain(A)
   })
 
-  it('adds the company to the subscription the byrå already has when a second checkout completes', async () => {
+  it('adds the company to the oldest subscription when a second checkout completes, and ends the other, credited', async () => {
     const { db, writes } = world(
       [{ company_id: A, team_id: TEAM, payer: 'byra' }],
       [],
       [{ team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_first', status: 'active' }],
     )
-    const { stripe, retrieve, cancel, update } = stripeMock()
-    retrieve.mockImplementation(async (id?: string) => (id === 'sub_first' ? subscription({ id: 'sub_first' }, 1) : subscription({ id: 'sub_second' }, 1)))
+    const { stripe, retrieve, list, cancel, update } = stripeMock()
+    const first = subscription({ id: 'sub_first', created: 1000 }, 1)
+    const second = subscription({ id: 'sub_second', created: 2000 }, 1)
+    retrieve.mockResolvedValue(second)
+    // Listed newest first, as Stripe lists them: the oldest is kept all the same.
+    list.mockResolvedValue({ data: [second, first] })
     await handleTeamCheckoutCompleted(db, stripe, { mode: 'subscription', subscription: 'sub_second', metadata: { team_id: TEAM, activate_company_id: B } } as unknown as Stripe.Checkout.Session)
 
+    expect(list).toHaveBeenCalledWith({ customer: 'cus_team', limit: 20 })
     expect(cancel).toHaveBeenCalledWith('sub_second', { prorate: true, invoice_now: true })
+    expect(cancel).not.toHaveBeenCalledWith('sub_first', expect.anything())
     expect(update).toHaveBeenCalledWith('sub_first', { items: [{ id: 'si_byra', quantity: 2 }], proration_behavior: 'create_prorations' })
     expect(writes.find((w) => w.table === 'team_subscriptions')?.row).toMatchObject({ stripe_subscription_id: 'sub_first' })
   })
 
-  it('adds no company that is not the byrå client', async () => {
+  it('lets two completions at once end the same duplicate without failing', async () => {
+    const { db } = world([{ company_id: A, team_id: TEAM, payer: 'byra' }])
+    const { stripe, retrieve, list, cancel } = stripeMock()
+    const first = subscription({ id: 'sub_first', created: 1000 }, 1)
+    const second = subscription({ id: 'sub_second', created: 2000 }, 1)
+    retrieve.mockResolvedValue(first)
+    list.mockResolvedValue({ data: [second, first] })
+    cancel.mockRejectedValueOnce(Object.assign(new Error('No such subscription'), { code: 'resource_missing' }))
+    await expect(
+      handleTeamCheckoutCompleted(db, stripe, { mode: 'subscription', subscription: 'sub_first', metadata: { team_id: TEAM, activate_company_id: A } } as unknown as Stripe.Checkout.Session),
+    ).resolves.toBeUndefined()
+  })
+
+  it('adds no company that is not the byrå client, and ends the subscription that has nothing to pay for', async () => {
     const { db, writes } = world([])
-    const { stripe } = stripeMock()
+    const { stripe, retrieve, cancel } = stripeMock()
+    retrieve.mockResolvedValue(subscription({ created: Math.floor(Date.now() / 1000) - 5 }, 1))
     await handleTeamCheckoutCompleted(db, stripe, session({ team_id: TEAM, activate_company_id: LEFT }))
     expect(writes.some((w) => w.table === 'byra_company_payers' && w.method === 'upsert')).toBe(false)
+    expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
   })
 
   it('ignores a session without a team', async () => {
@@ -289,6 +370,18 @@ describe('handleTeamSubscriptionEvent', () => {
     expect(writes).toEqual([])
   })
 
+  it('changes nothing for the late end of an old subscription, even while the current one is unpaid', async () => {
+    const { db, writes } = world(
+      [{ company_id: A, team_id: TEAM, payer: 'byra' }],
+      [],
+      [{ team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_current', status: 'unpaid' }],
+    )
+    const { stripe, cancel } = stripeMock()
+    await handleTeamSubscriptionEvent(db, stripe, subscription({ id: 'sub_old', status: 'canceled' }))
+    expect(cancel).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
   it('changes nothing for the late event of an old subscription that ended', async () => {
     const { db, writes } = world(
       [{ company_id: A, team_id: TEAM, payer: 'byra' }],
@@ -325,6 +418,21 @@ describe('handleTeamSubscriptionEvent', () => {
 })
 
 describe('moveCardToCustomer', () => {
+  it("never puts an older card over the customer's default, and clears the subscription's own", async () => {
+    const { stripe, customersUpdate, customersRetrieve, update } = stripeMock()
+    customersRetrieve.mockResolvedValue({ invoice_settings: { default_payment_method: 'pm_new_from_portal' } })
+    await moveCardToCustomer(stripe, subscription({ default_payment_method: 'pm_old' }))
+    expect(customersUpdate).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledWith('sub_team', { default_payment_method: '' })
+  })
+
+  it('is made again on a later event when it failed before', async () => {
+    const { db } = world([{ company_id: A, team_id: TEAM, payer: 'byra' }])
+    const { stripe, update } = stripeMock()
+    await handleTeamSubscriptionEvent(db, stripe, subscription({ default_payment_method: 'pm_card' }, 1))
+    expect(update).toHaveBeenCalledWith('sub_team', { default_payment_method: '' })
+  })
+
   it('never fails the event over the card', async () => {
     const { stripe, customersUpdate } = stripeMock()
     customersUpdate.mockRejectedValue(new Error('stripe down'))

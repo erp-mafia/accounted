@@ -14,6 +14,7 @@ import {
 import { payingCompanySubscription, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
 import { guardSandbox, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 import { readByraPayRequest } from '@/lib/byra-billing/actions'
+import { byraBillingConfigured } from '@/lib/byra-billing/config'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { localeFromCookieHeader } from '@/i18n/config'
 import { toError } from '@/lib/errors/to-error'
@@ -111,8 +112,9 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
   const trialExpiryMs = trialExpiry ? new Date(trialExpiry).getTime() : null
   // A byrå client its byrå asked to pay itself (lib/byra-billing) holds the
   // capabilities free until the byrå's test ends: the first charge waits for
-  // that end the same way. A failed read throws (500), like the trial read.
-  const byraRequest = await readByraPayRequest(service, companyId)
+  // that end the same way. Only where byrå billing is on; a failed read
+  // throws (500), like the trial read.
+  const byraRequest = byraBillingConfigured() ? await readByraPayRequest(service, companyId) : null
   const byraTestEndMs = byraRequest?.chargeFrom ? new Date(byraRequest.chargeFrom).getTime() : null
   const deferUntilMs = Math.max(trialExpiryMs ?? 0, byraTestEndMs ?? 0) || null
   const STRIPE_MIN_TRIAL_END_MS = 49 * 3600 * 1000 // Stripe's 48h floor + 1h clock margin

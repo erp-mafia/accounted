@@ -11148,7 +11148,8 @@
     "billing_no_receipts": "No receipts yet.",
     "billing_empty": "The byrå does not pay for any company yet. Choose companies under Clients.",
     "billing_stripe_failed": "The card and the receipts could not be read from Stripe just now.",
-    "billing_per_company": "{amount} per company"
+    "billing_per_company": "{amount} per company",
+    "billing_also_pays_itself": "Also pays itself"
   },
   "byra": {
     "home_title": "Home",

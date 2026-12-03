@@ -7,6 +7,7 @@ import { isCancelling, planItemOf, sekAmountOf } from '@/lib/stripe/subscription
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { getTeamAgreement, type TeamAgreement } from '@/lib/entitlements/team-agreement'
 import { readByraPayRequest } from '@/lib/byra-billing/actions'
+import { byraBillingConfigured } from '@/lib/byra-billing/config'
 import {
   getCompanyEntitlements,
   type EntitlementCoverage,
@@ -135,7 +136,14 @@ export async function GET() {
       // The byrå asked the company to start its own subscription
       // (lib/byra-billing): the plan is offered even while the byrå's test
       // still covers the company, its first charge waiting for the test's end.
-      byraRequest = await readByraPayRequest(service, companyId)
+      // Only where byrå billing is on, and never at the cost of the page: a
+      // failed read shows the company as before.
+      if (byraBillingConfigured()) {
+        byraRequest = await readByraPayRequest(service, companyId).catch((err) => {
+          log.warn('pay request read failed', err as Error, { companyId })
+          return null
+        })
+      }
       teamAgreement = byraRequest ? null : await getTeamAgreement(service, companyId)
     } else {
       // The user's own client: company members read their company's

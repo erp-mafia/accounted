@@ -113,6 +113,15 @@ describe('POST /api/clients/:companyId/access', () => {
     expect(body.data).toEqual({ kind: 'checkout', url: 'https://checkout.stripe.test/s' })
   })
 
+  it('answers 409 for a company that pays its own subscription', async () => {
+    mocks.activate.mockResolvedValue({ ok: false, reason: 'company_pays' })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post({ payer: 'byra' }), context()))
+    expect(status).toBe(409)
+    expect(body.error.message).toMatch(/eget abonnemang/)
+    mocks.request.mockResolvedValue({ ok: false, reason: 'company_pays' })
+    expect((await POST(post({ payer: 'company' }), context())).status).toBe(409)
+  })
+
   it('answers 409 for a byrå whose agreement already covers every client', async () => {
     mocks.activate.mockResolvedValue({ ok: false, reason: 'agreement' })
     expect((await POST(post({ payer: 'byra' }), context())).status).toBe(409)

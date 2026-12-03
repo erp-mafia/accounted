@@ -45,6 +45,11 @@ describe('byraPriceFromStripe', () => {
     })
   })
 
+  it('refuses tiers priced only in fractions of an öre rather than read them as free', () => {
+    const fractional = { up_to: null, unit_amount: null, unit_amount_decimal: '19900.5', flat_amount: null, flat_amount_decimal: null } as unknown as Stripe.Price.Tier
+    expect(byraPriceFromStripe(stripePrice({ billing_scheme: 'tiered', tiers_mode: 'volume', unit_amount: null, tiers: [fractional] }))).toBeNull()
+  })
+
   it('refuses what it cannot show exactly: another currency, metered, no interval, fractional öre', () => {
     expect(byraPriceFromStripe(stripePrice({ currency: 'eur' }))).toBeNull()
     expect(byraPriceFromStripe(stripePrice({ recurring: { interval: 'month', usage_type: 'metered' } as Stripe.Price.Recurring }))).toBeNull()

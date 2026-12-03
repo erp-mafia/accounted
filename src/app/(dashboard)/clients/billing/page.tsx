@@ -5,8 +5,8 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { loadByraStripeView } from '@/lib/byra-billing/billing-page'
-import { byraBillingConfigured, byraCompanyPriceId } from '@/lib/byra-billing/config'
-import { loadByraAccess } from '@/lib/byra-billing/load-access'
+import { byraBillingConfigured } from '@/lib/byra-billing/config'
+import { byraPriceIdFor, loadByraAccess } from '@/lib/byra-billing/load-access'
 import { byraPriceIsFlat, byraTotalOre, byraUnitOreAt, loadByraPrice } from '@/lib/byra-billing/price'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { getStripe } from '@/lib/stripe/client'
@@ -54,18 +54,30 @@ export default async function ByraBillingPage() {
   const byName = (a: string, b: string) => (displayName.get(a) ?? '').localeCompare(displayName.get(b) ?? '', 'sv')
 
   const access = await loadByraAccess(service, membership.teamId, ids)
-  // An open-ended agreement is paid outside the app: nothing here to show it.
-  if (access.licence.kind === 'agreement') redirect('/clients')
+  // An open-ended agreement is paid outside the app: nothing here to show,
+  // unless the byrå still has a subscription of its own to see and stop.
+  if (access.licence.kind === 'agreement' && !access.subscription?.grantsAccess) redirect('/clients')
+  const priceId = byraPriceIdFor(access.subscriptionRow)
   const [price, stripeView] = await Promise.all([
-    loadByraPrice(getStripe(), byraCompanyPriceId()!),
+    priceId ? loadByraPrice(getStripe(), priceId) : Promise.resolve(null),
     loadByraStripeView(getStripe(), access.subscriptionRow),
   ])
 
   const idsIn = (kind: string) => ids.filter((id) => access.companies.get(id)?.state.kind === kind).sort(byName)
-  const paid = idsIn('byra')
-  const paying = idsIn('company')
+  // What the subscription charges for: every company the byrå chose to pay
+  // for, also one that has started to pay itself (marked in its row, so the
+  // byrå can stop paying twice).
+  // Listed while the subscription has not ended, a failed payment included:
+  // the byrå sees what it is charged for and can stop it.
+  const subscriptionStatus = access.subscriptionRow?.stripe_subscription_id ? access.subscriptionRow.status : null
+  const paid =
+    subscriptionStatus && !['canceled', 'incomplete_expired'].includes(subscriptionStatus)
+      ? ids.filter((id) => access.companies.get(id)?.payer === 'byra').sort(byName)
+      : []
+  const paidSet = new Set(paid)
+  const paying = idsIn('company').filter((id) => !paidSet.has(id))
   const requested = idsIn('requested')
-  const free = idsIn('free')
+  const free = idsIn('free').filter((id) => !paidSet.has(id))
   const names = (list: string[]) => list.map((id) => displayName.get(id) ?? '').join(', ')
 
   const row = access.subscriptionRow
@@ -94,7 +106,11 @@ export default async function ByraBillingPage() {
       ) : (
         <section className="space-y-1">
           <p className="text-[13px] text-muted-foreground">{t('billing_pays')}</p>
-          {total && <p className="font-display text-2xl text-strong">{total}</p>}
+          {total ? (
+            <p className="font-display text-2xl text-strong">{total}</p>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">{t('access_price_unknown')}</p>
+          )}
           {summary && <p className="text-[13px] text-muted-foreground">{summary}</p>}
           {price && byraPriceIsFlat(price) && (
             <p className="text-[13px] text-muted-foreground">{t('billing_per_company', { amount: per(byraUnitOreAt(price, paid.length)) })}</p>
@@ -140,9 +156,13 @@ export default async function ByraBillingPage() {
               <tbody>
                 {paid.map((id) => {
                   const chosenAt = access.companies.get(id)?.chosenAt ?? null
+                  const alsoPaysItself = access.companies.get(id)?.state.kind === 'company'
                   return (
                     <tr key={id}>
-                      <td className={cn(TD_CLASS, 'font-medium text-foreground')}>{displayName.get(id)}</td>
+                      <td className={TD_CLASS}>
+                        <span className="font-medium text-foreground">{displayName.get(id)}</span>
+                        {alsoPaysItself && <span className="ml-2 text-attn">{t('billing_also_pays_itself')}</span>}
+                      </td>
                       <td className={cn(TD_CLASS, 'date-figures text-muted-foreground')}>{chosenAt ? formatDate(chosenAt) : '-'}</td>
                       <td className={cn(TD_CLASS, 'text-right')}>
                         <StopPayingButton companyId={id} clientName={displayName.get(id) ?? ''} />

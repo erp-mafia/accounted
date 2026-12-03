@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 
@@ -13,23 +14,37 @@ import { chunk } from '@/lib/utils'
 
 type MemberRow = { company_id: string; user_id: string }
 
+/** Every row, past the 1000 PostgREST answers one read with: a person left out could be mailed as the client. */
+async function allRows<T>(table: string, read: (range: { from: number; to: number }) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+  try {
+    return await fetchAllRows<T>(read)
+  } catch (err) {
+    throw new Error(`${table} read failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 async function teamMemberIds(service: SupabaseClient, teamId: string): Promise<Set<string>> {
-  const { data, error } = await service.from('team_members').select('user_id').eq('team_id', teamId)
-  if (error) throw new Error(`team_members read failed: ${error.message}`)
-  return new Set(((data ?? []) as Array<{ user_id: string }>).map((row) => row.user_id))
+  const rows = await allRows<{ user_id: string }>('team_members', ({ from, to }) =>
+    service.from('team_members').select('user_id').eq('team_id', teamId).order('user_id').range(from, to),
+  )
+  return new Set(rows.map((row) => row.user_id))
 }
 
 async function clientManagers(service: SupabaseClient, teamId: string, companyIds: readonly string[]): Promise<MemberRow[]> {
   const staff = await teamMemberIds(service, teamId)
   const rows: MemberRow[] = []
   for (const ids of chunk([...companyIds], ID_READ_CHUNK)) {
-    const { data, error } = await service
-      .from('company_members')
-      .select('company_id, user_id')
-      .in('company_id', ids)
-      .in('role', ['owner', 'admin'])
-    if (error) throw new Error(`company_members read failed: ${error.message}`)
-    rows.push(...((data ?? []) as MemberRow[]).filter((row) => !staff.has(row.user_id)))
+    const members = await allRows<MemberRow>('company_members', ({ from, to }) =>
+      service
+        .from('company_members')
+        .select('company_id, user_id')
+        .in('company_id', ids)
+        .in('role', ['owner', 'admin'])
+        .order('company_id')
+        .order('user_id')
+        .range(from, to),
+    )
+    rows.push(...members.filter((row) => !staff.has(row.user_id)))
   }
   return rows
 }

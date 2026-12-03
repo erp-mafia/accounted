@@ -1,5 +1,4 @@
 import { isSelfHosted } from '@/lib/env/public-flags'
-import { isStripeConfigured } from '@/lib/stripe/client'
 
 /**
  * A byrå's own billing for client companies: the byrå pays for the companies
@@ -19,5 +18,5 @@ export function byraCompanyPriceId(): string | undefined {
 
 /** Whether byråer can choose and pay for client companies on this installation. */
 export function byraBillingConfigured(): boolean {
-  return !isSelfHosted() && isStripeConfigured() && Boolean(byraCompanyPriceId())
+  return !isSelfHosted() && Boolean(process.env.STRIPE_SECRET_KEY) && Boolean(byraCompanyPriceId())
 }

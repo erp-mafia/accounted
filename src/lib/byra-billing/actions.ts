@@ -47,17 +47,48 @@ async function isTeamClient(service: SupabaseClient, teamId: string, companyId: 
   return data !== null
 }
 
+/**
+ * The company's own subscription grants access (active, trialing, past_due):
+ * it pays for itself, so the byrå neither pays for it nor asks it to pay.
+ * The mirror can lag a checkout by the webhook's seconds; the byrå's page is
+ * read again before it can act twice. Throws on a failed read.
+ */
+async function companyPaysItself(service: SupabaseClient, companyId: string): Promise<boolean> {
+  const { data, error } = await service.from('company_subscriptions').select('status').eq('company_id', companyId).maybeSingle()
+  if (error) throw new Error(`company_subscriptions read failed: ${error.message}`)
+  return statusGrantsAccess((data as { status: string | null } | null)?.status)
+}
+
 async function readPayer(service: SupabaseClient, companyId: string): Promise<PayerRow | null> {
   const { data, error } = await service.from('byra_company_payers').select(PAYER_COLUMNS).eq('company_id', companyId).maybeSingle()
   if (error) throw new Error(`byra_company_payers read failed: ${error.message}`)
   return (data as PayerRow | null) ?? null
 }
 
-/** Puts the row back as it was before a change that did not go through: removed when there was none. */
-async function restorePayer(service: SupabaseClient, companyId: string, previous: PayerRow | null): Promise<void> {
+/** Writes the byrå's choice for a company; answers the row's updated_at as stored, for restorePayer. Throws on a failed write. */
+async function writePayer(service: SupabaseClient, row: Omit<PayerRow, 'chosen_by'> & { chosen_by: string | null }): Promise<string> {
+  const { data, error } = await service
+    .from('byra_company_payers')
+    .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: 'company_id' })
+    .select('updated_at')
+    .single()
+  if (error) throw new Error(`byra_company_payers write failed: ${error.message}`)
+  return (data as { updated_at: string }).updated_at
+}
+
+/**
+ * Puts the row back as it was before a change that did not go through
+ * (removed when there was none), only while it is still the row that change
+ * wrote: a newer choice made in between stays. Throws on a failed write.
+ */
+async function restorePayer(service: SupabaseClient, companyId: string, previous: PayerRow | null, writtenAt: string): Promise<void> {
   const result = previous
-    ? await service.from('byra_company_payers').upsert({ ...previous, updated_at: new Date().toISOString() }, { onConflict: 'company_id' })
-    : await service.from('byra_company_payers').delete().eq('company_id', companyId)
+    ? await service
+        .from('byra_company_payers')
+        .update({ team_id: previous.team_id, payer: previous.payer, chosen_by: previous.chosen_by, chosen_at: previous.chosen_at, requested_at: previous.requested_at })
+        .eq('company_id', companyId)
+        .eq('updated_at', writtenAt)
+    : await service.from('byra_company_payers').delete().eq('company_id', companyId).eq('updated_at', writtenAt)
   throwOnWriteError('byra_company_payers', result)
 }
 
@@ -87,7 +118,7 @@ async function liveTeamSubscription(
 export type ActivateResult =
   | { ok: true; kind: 'activated' }
   | { ok: true; kind: 'checkout'; url: string }
-  | { ok: false; reason: 'not_client' | 'payment_due' | 'not_configured' | 'agreement' }
+  | { ok: false; reason: 'not_client' | 'payment_due' | 'not_configured' | 'agreement' | 'company_pays' }
 
 export interface ActivateInput {
   teamId: string
@@ -116,27 +147,29 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
   // An open-ended agreement covers every client already: nothing to pay for twice.
   const licence = await readTeamLicence(service, teamId)
   if (licence.kind === 'agreement') return { ok: false, reason: 'agreement' }
+  // Paid twice otherwise, and the company's own payment wins every view of it.
+  if (await companyPaysItself(service, companyId)) return { ok: false, reason: 'company_pays' }
 
   const row = await readTeamSubscription(service, teamId)
   const live = await liveTeamSubscription(stripe, teamId, row)
 
   if (live && (live.status === 'active' || live.status === 'trialing')) {
     const previous = await readPayer(service, companyId)
-    const now = new Date().toISOString()
-    throwOnWriteError(
-      'byra_company_payers',
-      await service.from('byra_company_payers').upsert(
-        { company_id: companyId, team_id: teamId, payer: 'byra', chosen_by: userId, chosen_at: now, requested_at: null, updated_at: now },
-        { onConflict: 'company_id' },
-      ),
-    )
+    const writtenAt = await writePayer(service, {
+      company_id: companyId,
+      team_id: teamId,
+      payer: 'byra',
+      chosen_by: userId,
+      chosen_at: new Date().toISOString(),
+      requested_at: null,
+    })
     let settled: Stripe.Subscription
     try {
-      settled = await syncTeamQuantity(service, stripe, teamId, live)
+      settled = await syncTeamQuantity(service, stripe, teamId, live, { strict: true })
     } catch (err) {
       // Stripe did not take the new count: the company is not paid for, so
       // the choice goes back to what it was and the byrå can try again.
-      await restorePayer(service, companyId, previous)
+      await restorePayer(service, companyId, previous, writtenAt)
       throw err
     }
     await applyTeamSubscription(service, teamId, settled)
@@ -148,11 +181,14 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
 
   let customerId = row?.stripe_customer_id ?? null
   if (!customerId) {
-    const customer = await stripe.customers.create({
-      name: teamName,
-      email: input.userEmail ?? undefined,
-      metadata: { team_id: teamId },
-    })
+    // Keyed on the team and the person: the same first activation sent twice
+    // (two tabs, a double press) gets the one customer, not one each. Stripe
+    // answers a key with the parameters it was first used with, so the
+    // person is in it: another admin's email would be refused.
+    const customer = await stripe.customers.create(
+      { name: teamName, email: input.userEmail ?? undefined, metadata: { team_id: teamId } },
+      { idempotencyKey: `byra-customer-${teamId}-${userId}` },
+    )
     customerId = customer.id
     throwOnWriteError(
       'team_subscriptions',
@@ -206,26 +242,27 @@ export async function stopByraPays(
   if (!previous || previous.payer !== 'byra' || previous.team_id !== teamId) return { ok: false, reason: 'not_paid_by_byra' }
   throwOnWriteError('byra_company_payers', await service.from('byra_company_payers').delete().eq('company_id', companyId))
 
-  const row = await readTeamSubscription(service, teamId)
-  const live = await liveTeamSubscription(stripe, teamId, row)
-  if (!live) {
-    await endPaidGrants(service, companyId, 'byra')
-    return { ok: true }
-  }
-  let settled: Stripe.Subscription
+  let settled: Stripe.Subscription | null
   try {
-    settled = statusGrantsAccess(live.status) ? await syncTeamQuantity(service, stripe, teamId, live, { endWhenEmpty: true }) : live
+    const live = await liveTeamSubscription(stripe, teamId, await readTeamSubscription(service, teamId))
+    settled = live && statusGrantsAccess(live.status) ? await syncTeamQuantity(service, stripe, teamId, live, { endWhenEmpty: true, strict: true }) : live
   } catch (err) {
-    await restorePayer(service, companyId, previous)
+    // Stripe still charges for the company: the choice comes back, so the
+    // byrå sees it and can stop it again.
+    throwOnWriteError(
+      'byra_company_payers',
+      await service.from('byra_company_payers').upsert({ ...previous, updated_at: new Date().toISOString() }, { onConflict: 'company_id' }),
+    )
     throw err
   }
-  await applyTeamSubscription(service, teamId, settled)
+  if (settled) await applyTeamSubscription(service, teamId, settled)
+  else await endPaidGrants(service, companyId, 'byra')
   return { ok: true }
 }
 
 export type RequestResult =
   | { ok: true; recipients: number }
-  | { ok: false; reason: 'not_client' | 'already_byra' | 'no_recipient' | 'mail_failed' | 'agreement' }
+  | { ok: false; reason: 'not_client' | 'already_byra' | 'no_recipient' | 'mail_failed' | 'agreement' | 'company_pays' }
   | { ok: false; reason: 'recently_requested'; nextAt: string }
 
 /**
@@ -243,6 +280,7 @@ export async function requestCompanyPays(
   if (!(await isTeamClient(service, teamId, companyId))) return { ok: false, reason: 'not_client' }
   const licence = await readTeamLicence(service, teamId)
   if (licence.kind === 'agreement') return { ok: false, reason: 'agreement' }
+  if (await companyPaysItself(service, companyId)) return { ok: false, reason: 'company_pays' }
   const previous = await readPayer(service, companyId)
   if (previous?.payer === 'byra' && previous.team_id === teamId) return { ok: false, reason: 'already_byra' }
   if (previous?.payer === 'company' && previous.team_id === teamId && previous.requested_at) {
@@ -255,21 +293,14 @@ export async function requestCompanyPays(
 
   const now = new Date().toISOString()
   const keepChoice = previous?.payer === 'company' && previous.team_id === teamId
-  throwOnWriteError(
-    'byra_company_payers',
-    await service.from('byra_company_payers').upsert(
-      {
-        company_id: companyId,
-        team_id: teamId,
-        payer: 'company',
-        chosen_by: keepChoice ? previous.chosen_by : userId,
-        chosen_at: keepChoice ? previous.chosen_at : now,
-        requested_at: now,
-        updated_at: now,
-      },
-      { onConflict: 'company_id' },
-    ),
-  )
+  const writtenAt = await writePayer(service, {
+    company_id: companyId,
+    team_id: teamId,
+    payer: 'company',
+    chosen_by: keepChoice ? previous.chosen_by : userId,
+    chosen_at: keepChoice ? previous.chosen_at : now,
+    requested_at: now,
+  })
 
   const sent = await sendByraPayRequestMail(service, {
     companyId,
@@ -279,10 +310,13 @@ export async function requestCompanyPays(
     chargeFrom: licence.kind === 'test' ? licence.endsAt : null,
     reminder: keepChoice,
     log,
+  }).catch((err) => {
+    log.error('byrå pay request mail failed', err as Error, { companyId })
+    return { emailSent: false }
   })
   if (!sent.emailSent) {
     // Nothing went out: the ask stands as it was, so the byrå can send it again at once.
-    await restorePayer(service, companyId, previous)
+    await restorePayer(service, companyId, previous, writtenAt)
     return { ok: false, reason: 'mail_failed' }
   }
   return { ok: true, recipients: recipients.length }
@@ -292,7 +326,8 @@ export async function requestCompanyPays(
  * The byrå's ask for the company to pay itself, as the company's own
  * Abonnemang reads it: the byrå's name, and while the byrå's test runs the
  * date the company's first charge waits for. Null when the company was not
- * asked, or has since left the byrå that asked. Throws on a failed read.
+ * asked, has since left the byrå that asked, or the byrå's open-ended
+ * agreement covers it now. Throws on a failed read.
  */
 export async function readByraPayRequest(
   service: SupabaseClient,
@@ -308,6 +343,8 @@ export async function readByraPayRequest(
   const teamRow = team as { name: string; kind: string } | null
   if (!teamRow || teamRow.kind !== 'byra') return null
   const licence = await readTeamLicence(service, payer.team_id)
+  // An open-ended agreement covers the company: the ask no longer holds.
+  if (licence.kind === 'agreement') return null
   return { teamName: teamRow.name, chargeFrom: licence.kind === 'test' ? licence.endsAt : null }
 }
 
@@ -318,12 +355,32 @@ export async function readByraPayRequest(
  * Throws on a failed write or Stripe error; the delete then stops, as it
  * does when the company's own subscription cannot be ended.
  */
-export async function releaseByraPaidCompany(service: SupabaseClient, stripe: Stripe, companyId: string): Promise<void> {
+export async function releaseByraPaidCompany(service: SupabaseClient, stripe: () => Stripe, companyId: string): Promise<void> {
   const payer = await readPayer(service, companyId)
   if (!payer) return
+  // Stripe only for a company the byrå pays for: an installation without a
+  // Stripe key deletes every other company as before.
   if (payer.payer === 'byra') {
-    await stopByraPays(service, stripe, { teamId: payer.team_id, companyId })
-    return
+    const stopped = await stopByraPays(service, stripe(), { teamId: payer.team_id, companyId })
+    if (stopped.ok) return
+    // The choice changed in between: whatever it is now goes with the company.
   }
   throwOnWriteError('byra_company_payers', await service.from('byra_company_payers').delete().eq('company_id', companyId))
+}
+
+/**
+ * A migration reset (reset_company_for_migration) archives the company and
+ * makes a replacement in its place, and moves its grants there, the byrå's
+ * among them: the byrå's choice for the company moves with them, or the
+ * replacement would lose that access at the byrå's next subscription event.
+ * Throws on a failed write.
+ */
+export async function moveByraChoice(service: SupabaseClient, fromCompanyId: string, toCompanyId: string): Promise<void> {
+  throwOnWriteError(
+    'byra_company_payers',
+    await service
+      .from('byra_company_payers')
+      .update({ company_id: toCompanyId, updated_at: new Date().toISOString() })
+      .eq('company_id', fromCompanyId),
+  )
 }

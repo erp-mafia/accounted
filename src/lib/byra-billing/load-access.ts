@@ -15,6 +15,7 @@ import {
   type TeamSubscriptionFacts,
 } from './access-state'
 import { clientContactCounts } from './client-contacts'
+import { byraCompanyPriceId } from './config'
 
 /**
  * Where a byrå and each of its client companies stand on full access: the
@@ -31,6 +32,12 @@ export interface ClientAccess {
   clientContacts: number
   /** When the byrå made its choice for the company; null when it made none. */
   chosenAt: string | null
+  /**
+   * The byrå's choice, whatever the state shows: a company the byrå pays for
+   * that also pays itself reads 'company' in the state, yet the byrå's
+   * subscription still charges for it, and the Betalning page lists it.
+   */
+  payer: ByraPayerChoice | null
 }
 
 export interface ByraAccessOverview {
@@ -39,7 +46,7 @@ export interface ByraAccessOverview {
   /** The byrå's mirror row, also before it has a subscription (a customer made for a checkout). */
   subscriptionRow: TeamSubscriptionRow | null
   companies: Map<string, ClientAccess>
-  /** Companies the byrå pays for now (state byra). */
+  /** Companies the byrå's subscription charges for now: its choice 'byra', while the subscription grants access. */
   paidCount: number
 }
 
@@ -52,6 +59,16 @@ export async function readTeamLicence(service: SupabaseClient, teamId: string, n
     .eq('source', 'manual')
   if (error) throw new Error(`capability_grants read failed: ${error.message}`)
   return teamLicenceFrom((data ?? []) as Array<{ capability_key: string; expires_at: string | null }>, now)
+}
+
+/**
+ * The price the byrå pays per company: its own subscription's while that has
+ * not ended (a byrå keeps the price it subscribed on), else the byrå price a
+ * new checkout sells. Undefined where byrå billing is off.
+ */
+export function byraPriceIdFor(row: TeamSubscriptionRow | null): string | undefined {
+  const current = row?.stripe_subscription_id && row.status && !['canceled', 'incomplete_expired'].includes(row.status)
+  return (current && row?.stripe_price_id) || byraCompanyPriceId()
 }
 
 /** The facts the states read off the byrå's subscription mirror. */
@@ -70,19 +87,23 @@ export async function loadByraAccess(
   companyIds: readonly string[],
   now = Date.now(),
 ): Promise<ByraAccessOverview> {
+  type PayerRead = { company_id: string; payer: ByraPayerChoice; chosen_at: string; requested_at: string | null }
   const [licence, subscriptionRow, payerRows, contacts] = await Promise.all([
     readTeamLicence(service, teamId, now),
     readTeamSubscription(service, teamId),
-    service.from('byra_company_payers').select('company_id, payer, chosen_at, requested_at').eq('team_id', teamId),
+    fetchAllRows<PayerRead>(({ from, to }) =>
+      service
+        .from('byra_company_payers')
+        .select('company_id, payer, chosen_at, requested_at')
+        .eq('team_id', teamId)
+        .order('company_id')
+        .range(from, to),
+    ).catch((err: unknown) => {
+      throw new Error(`byra_company_payers read failed: ${err instanceof Error ? err.message : String(err)}`)
+    }),
     clientContactCounts(service, teamId, companyIds),
   ])
-  if (payerRows.error) throw new Error(`byra_company_payers read failed: ${payerRows.error.message}`)
-  const payers = new Map(
-    ((payerRows.data ?? []) as Array<{ company_id: string; payer: ByraPayerChoice; chosen_at: string; requested_at: string | null }>).map((row) => [
-      row.company_id,
-      row,
-    ]),
-  )
+  const payers = new Map(payerRows.map((row) => [row.company_id, row]))
 
   const ownPaying = new Set<string>()
   const grantRows: Array<CoverageGrantRow & { company_id: string }> = []
@@ -123,8 +144,13 @@ export async function loadByraAccess(
       ownSubscriptionPays: ownPaying.has(companyId),
       ownAgreement: coveredByAgreement(grantsByCompany.get(companyId) ?? [], now),
     })
-    if (state.kind === 'byra') paidCount++
-    companies.set(companyId, { state, clientContacts: contacts.get(companyId) ?? 0, chosenAt: payer?.chosen_at ?? null })
+    if (payer?.payer === 'byra' && subscription?.grantsAccess) paidCount++
+    companies.set(companyId, {
+      state,
+      clientContacts: contacts.get(companyId) ?? 0,
+      chosenAt: payer?.chosen_at ?? null,
+      payer: payer?.payer ?? null,
+    })
   }
   return { licence, subscription, subscriptionRow, companies, paidCount }
 }
