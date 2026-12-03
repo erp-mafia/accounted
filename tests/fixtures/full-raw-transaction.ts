@@ -56,6 +56,10 @@ export function fullRawTransaction(overrides: Partial<RawTransaction> = {}): Req
     // Payments row carries one. Both full-row tests leave it out of the
     // column comparison.
     parts: null,
+    // Not a transactions column either: only the dedup bridge reads it
+    // (bridgesFormerPlaceholder), and ingest never stores it. Both full-row
+    // tests leave it out.
+    was_placeholder_titled: false,
   }
   return { ...full, ...overrides }
 }

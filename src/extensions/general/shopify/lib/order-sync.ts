@@ -10,6 +10,7 @@ import type { WebshopOrderLineItem, WebshopVatBreakdownLine } from '@/types'
 import {
   createShopifySession,
   isRevokedCredentialsError,
+  listOrderTransactions,
   listOrdersPage,
 } from './api-client'
 import { credentialsOf } from './credentials'
@@ -17,6 +18,7 @@ import { syncShopifyPayouts, type ShopifyPayoutSyncSummary } from './payout-sync
 import type {
   ShopifyConnection,
   ShopifyOrder,
+  ShopifyOrderTransaction,
   ShopifyRefund,
   ShopifyTaxLine,
 } from '../types'
@@ -35,8 +37,10 @@ const defaultLog = createLogger('shopify/order-sync')
  * unpaid orders for the invoice flow). AUTHORIZED/PENDING orders re-surface
  * via updatedAt once payment captures. Each refund of a paid order is a
  * separate negative row parented to its order. Rows carry the booking
- * underlag the Admin API exposes: per-rate VAT, a line-item snapshot,
- * gateway names, and the order's country (orderCountryOf). Customer fields
+ * underlag the Admin API exposes: per-rate VAT, a line-item snapshot, the
+ * gateway that took the money (orderTender; an order paid through several,
+ * or whose gateway cannot be told, is held for booking by hand), and the
+ * order's country (orderCountryOf). Customer fields
  * stay null (deliberate v1 decision): booking works, and "Skapa faktura"
  * starts without a prefilled customer. Nothing here books anything
  * (feed-only doctrine, same as the WooCommerce and Stripe feeds).
@@ -435,6 +439,101 @@ export function orderStatus(order: Pick<ShopifyOrder, 'cancelledAt' | 'displayFi
   return (order.displayFinancialStatus ?? 'paid').toLowerCase()
 }
 
+/**
+ * Why a row is held for booking by hand rather than booked on one payment
+ * account:
+ * - split_tender: more than one gateway moved the money (a gift card plus a
+ *   card); the whole amount on one gateway's account would be wrong for both.
+ * - unknown_tender: the order lists several gateways and which one moved the
+ *   money cannot be read (transactions unread, none successful, or a gateway
+ *   the order does not list).
+ * The Zettle feed and the Kustom import hold what they cannot book the same
+ * way.
+ */
+export type ShopifyTenderHold = 'split_tender' | 'unknown_tender'
+
+/** Stored as payment_method_title, which the Orders page shows as Betalsätt. */
+const TENDER_HOLD_TITLES: Record<ShopifyTenderHold, string> = {
+  split_tender: 'Delad betalning: bokför manuellt',
+  unknown_tender: 'Oklart betalsätt: bokför manuellt',
+}
+
+/** The row status of a held order, as the Zettle feed and the Kustom import write it. */
+const HELD_ORDER_STATUS = 'needs_review'
+
+/** Transaction kinds that take the money (an authorization takes it only once captured). */
+const MONEY_TAKING_KINDS = new Set(['SALE', 'CAPTURE'])
+/** The transaction kind that pays money back. */
+const REFUND_KINDS = new Set(['REFUND'])
+
+export interface ShopifyTender {
+  /** The gateway that moved the money, which keys the store's account map. */
+  method: string | null
+  hold: ShopifyTenderHold | null
+}
+
+function listedGateways(order: Pick<ShopifyOrder, 'paymentGatewayNames'>): string[] {
+  return Array.from(new Set(order.paymentGatewayNames.filter((name) => name.length > 0)))
+}
+
+/**
+ * Whether the sync reads the order's transactions: a paid order listing more
+ * than one gateway. paymentGatewayNames lists every gateway used, failed
+ * attempts included; with one listed, that one took the money and pays it
+ * back.
+ */
+export function needsTenderTransactions(
+  order: Pick<ShopifyOrder, 'test' | 'displayFinancialStatus' | 'paymentGatewayNames'>,
+): boolean {
+  return orderQualifies(order) && listedGateways(order).length > 1
+}
+
+/** The gateways of the order's successful transactions of these kinds. */
+function successfulGateways(
+  transactions: ShopifyOrderTransaction[],
+  kinds: ReadonlySet<string>,
+): Set<string | null> {
+  return new Set(
+    transactions.filter((t) => kinds.has(t.kind) && t.status === 'SUCCESS').map((t) => t.gateway),
+  )
+}
+
+/** The one gateway that moved the money, or why there is none. */
+function tenderOf(listed: string[], moved: Set<string | null>): ShopifyTender {
+  if (moved.size > 1) return { method: null, hold: 'split_tender' }
+  const [gateway] = Array.from(moved)
+  // Never a name the order does not list: that would be a new map key.
+  if (!gateway || !listed.includes(gateway)) return { method: null, hold: 'unknown_tender' }
+  return { method: gateway, hold: null }
+}
+
+/**
+ * The order's payment method: the gateway that took its money. One gateway
+ * listed: that one. Several: the one gateway whose SALE or CAPTURE
+ * succeeded, else held.
+ */
+export function orderTender(order: Pick<ShopifyOrder, 'paymentGatewayNames' | 'transactions'>): ShopifyTender {
+  const listed = listedGateways(order)
+  if (listed.length <= 1) return { method: listed[0] ?? null, hold: null }
+  if (!order.transactions) return { method: null, hold: 'unknown_tender' }
+  return tenderOf(listed, successfulGateways(order.transactions, MONEY_TAKING_KINDS))
+}
+
+/**
+ * A refund's payment method: the gateway the order's money went back
+ * through. Where the order lists several gateways, its successful REFUND
+ * transactions say which (a refund of a gift card plus card order may go back
+ * to the card only, or to store credit); none read yet, the money goes back
+ * the way it came (orderTender). The order's refunds going back through
+ * different gateways holds them all: a transaction names no refund.
+ */
+export function refundTender(order: Pick<ShopifyOrder, 'paymentGatewayNames' | 'transactions'>): ShopifyTender {
+  const listed = listedGateways(order)
+  if (listed.length <= 1 || !order.transactions) return orderTender(order)
+  const back = successfulGateways(order.transactions, REFUND_KINDS)
+  return back.size === 0 ? orderTender(order) : tenderOf(listed, back)
+}
+
 /** Map one paid order to its webshop_orders upsert row. */
 export function mapOrderToWebshopRow(
   connection: Pick<ShopifyConnection, 'id' | 'shop_name'>,
@@ -447,6 +546,7 @@ export function mapOrderToWebshopRow(
   // importing them would strand an unbookable "Att bokföra" row (the engine
   // refuses zero-sum entries).
   if (total === null || total === 0) return []
+  const tender = orderTender(order)
   return [
     {
       platform: 'shopify',
@@ -458,8 +558,10 @@ export function mapOrderToWebshopRow(
       external_id: shopifyOrderExternalId(shopScope, order.legacyResourceId),
       platform_order_id: order.legacyResourceId,
       order_number: order.name,
-      status: orderStatus(order),
-      is_paid: true,
+      // is_paid false is what every booking door refuses for an order row;
+      // the title says why.
+      status: tender.hold ? HELD_ORDER_STATUS : orderStatus(order),
+      is_paid: tender.hold === null,
       order_date: isoDateOf(order.createdAt),
       paid_date: isoDateOf(order.processedAt),
       currency: order.totalPriceSet.shopMoney.currencyCode.toUpperCase(),
@@ -481,15 +583,22 @@ export function mapOrderToWebshopRow(
       // when the store withholds addresses from the app.
       customer_country: orderCountryOf(order),
       ships_nothing: shipsNothing(order),
-      payment_method: order.paymentGatewayNames[0] ?? null,
-      payment_method_title: order.paymentGatewayNames.join(', ') || null,
+      payment_method: tender.method,
+      payment_method_title: tender.hold ? TENDER_HOLD_TITLES[tender.hold] : tender.method,
       gateway_reference: null,
       refunded_total: refundedTotal(order),
     },
   ]
 }
 
-/** Map one refund of a paid order to its negative upsert row. */
+/**
+ * Map one refund of a paid order to its negative upsert row, on the gateway
+ * the money went back through (refundTender). A held refund keeps its VAT
+ * split (the OSS underlag reads it) and carries no payment method: the day
+ * booking reads one method's rows and cannot pick it, and the Betalsätt
+ * column says it is booked by hand. A refund row books whatever is_paid says,
+ * so is_paid cannot hold it.
+ */
 export function mapRefundToWebshopRow(
   connection: Pick<ShopifyConnection, 'id' | 'shop_name'>,
   shopScope: string,
@@ -499,6 +608,7 @@ export function mapRefundToWebshopRow(
   const amount = parseAmount(refund.totalRefundedSet.shopMoney.amount)
   if (amount === null || amount === 0) return []
   const { breakdown, totalTax } = buildRefundVatBreakdown(order, refund)
+  const tender = refundTender(order)
   return [
     {
       platform: 'shopify',
@@ -528,8 +638,8 @@ export function mapRefundToWebshopRow(
       // address of its own).
       customer_country: orderCountryOf(order),
       ships_nothing: shipsNothing(order),
-      payment_method: order.paymentGatewayNames[0] ?? null,
-      payment_method_title: order.paymentGatewayNames.join(', ') || null,
+      payment_method: tender.method,
+      payment_method_title: tender.hold ? TENDER_HOLD_TITLES[tender.hold] : tender.method,
       gateway_reference: null,
       refunded_total: 0,
     },
@@ -682,7 +792,27 @@ export async function syncShopifyOrders(
       }
       summary.fetched += page.orders.length
 
-      const rows = buildPageRows(connection, shopScope, page.orders, summary, log)
+      // Which gateway took the money is read only where the order lists
+      // several (orderTender). An order whose transactions were not read is
+      // held; a failed request fails the page like any other.
+      const tenderIds = page.orders.filter(needsTenderTransactions).map((o) => o.legacyResourceId)
+      const transactions =
+        tenderIds.length > 0 ? await listOrderTransactions(session, tenderIds) : null
+      const unread = tenderIds.filter((id) => !transactions?.has(id))
+      if (unread.length > 0) {
+        log.warn('order transactions not read; orders held for booking by hand', {
+          connectionId: connection.id,
+          orderIds: unread,
+        })
+      }
+      const orders = transactions
+        ? page.orders.map((order) => {
+            const read = transactions.get(order.legacyResourceId)
+            return read ? { ...order, transactions: read } : order
+          })
+        : page.orders
+
+      const rows = buildPageRows(connection, shopScope, orders, summary, log)
 
       const firstMs = Date.parse(page.orders[0].updatedAt)
       const lastMs = Date.parse(page.orders[page.orders.length - 1].updatedAt)

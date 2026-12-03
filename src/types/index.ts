@@ -4684,6 +4684,15 @@ export interface RawTransaction {
   end_to_end_id?: string | null
   /** The bank's or aggregator's own id for the row. Traceability only, never a dedupe key. */
   provider_transaction_id?: string | null
+  /**
+   * The feed titled this row "Okänd transaktion" (FALLBACK_DESCRIPTION) before
+   * it took the title from the bank's structured remittance, so a copy stored
+   * earlier keeps the placeholder as its original description. Dedup reads
+   * such a copy by the remittance stored beside it (storedDedupText), and lets
+   * the row pair with a copy stored before the bank sent the remittance when
+   * no stored row carries its own text (bridgesFormerPlaceholder). Never stored.
+   */
+  was_placeholder_titled?: boolean
   /** The archived raw bank response (document_attachments) this row arrived in. */
   raw_document_id?: string | null
   /** The counterparty's organisationsnummer, digits only, when the bank's enrichment names it. */

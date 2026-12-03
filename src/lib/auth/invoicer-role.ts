@@ -92,6 +92,27 @@ export function roleAllowsScope(
   return scope !== undefined && scope !== 'authenticated' && INVOICER_API_SCOPES.includes(scope)
 }
 
+/**
+ * May a membership with this role issue an invoice already paid, mark-sent's
+ * paid_at_issue (the kontantfaktura, crm#1281)? Issuing it paid also
+ * registers the payment, which the invoicing role may not do, so the
+ * dashboard and v1 mark-sent both ask this, and a refusal answers 403 with
+ * INVOICER_PAID_AT_ISSUE_REFUSAL. Every other role may (the door's own checks
+ * still apply). One staged over MCP is issued by whoever approves it, and
+ * approving is outside the role: INVOICER_ROUTES holds no approval route and
+ * INVOICER_API_SCOPES no pending_operations scope.
+ */
+export function roleMayIssueInvoicePaid(role: string | null | undefined): boolean {
+  return !isInvoicerRole(role)
+}
+
+/** What a door answers when roleMayIssueInvoicePaid says no. */
+export const INVOICER_PAID_AT_ISSUE_REFUSAL = {
+  code: 'INVOICER_PAID_AT_ISSUE_NOT_ALLOWED',
+  messageSv: 'Rollen Fakturering kan inte registrera en faktura som betald.',
+  messageEn: 'The Invoicing role cannot register an invoice as paid.',
+} as const
+
 /** How an invoicer reaches an allowed web route. */
 export type InvoicerRouteAccess = 'scoped' | 'session'
 

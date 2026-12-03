@@ -2722,9 +2722,11 @@ describe('ingestTransactions', () => {
       // `parts` is no column: the split goes to bank_transaction_parts
       // (the "Bankgirot split" tests below). stripe_managed_payments is false
       // here, the column default: only a Managed Payments row names it (its
-      // own test above).
-      const { description, parts: _split, stripe_managed_payments: _default, ...columns } = raw
+      // own test above). was_placeholder_titled only steers the dedup bridge
+      // and is never stored.
+      const { description, parts: _split, stripe_managed_payments: _default, was_placeholder_titled: _dedupOnly, ...columns } = raw
       expect(payload).toMatchObject({ ...columns, original_description: description })
+      expect(payload).not.toHaveProperty('was_placeholder_titled')
     },
   )
 
