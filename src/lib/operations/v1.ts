@@ -55,7 +55,7 @@ import { withApiV1, type ApiV1Context } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { addHandles, STAGED_PENDING_OPERATION_HANDLES } from '@/lib/api/v1/handles'
 import { moduleForOperationId } from '@/lib/modules/resolve'
-import { requiresWebApproval } from '@/lib/pending-operations/risk-tiers'
+import { requiresWebApproval, WEB_ONLY_APPROVAL_TYPES } from '@/lib/pending-operations/risk-tiers'
 import { exceedsUnattendedLimit, unattendedCeiling } from '@/lib/pending-operations/unattended-limit'
 import { toPendingOperationView } from '@/lib/pending-operations/view'
 import { operationBookingReview } from '@/lib/booking-review/operation-gate'
@@ -112,6 +112,9 @@ export function v1OperationHandler(op: AnyOperation) {
     reversible: op.reversible,
     dryRunSupported: isWrite,
     stageSupported: isWrite && op.mcp?.stage !== undefined,
+    // A type only a person approves, whatever the input: its stage parameter
+    // says staging is the only way (needsPersonApproval below refuses the rest).
+    stageRequired: isWrite && op.mcp?.stage !== undefined && WEB_ONLY_APPROVAL_TYPES.has(op.mcp.stage.pendingType),
     previewTokenSupported: isWrite,
     request:
       http.method === 'GET'

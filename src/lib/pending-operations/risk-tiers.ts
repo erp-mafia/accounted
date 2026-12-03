@@ -111,6 +111,9 @@ const RISK_TIERS = {
   delete_document: 'medium',
   delete_inbox_item: 'medium',
   detach_document_from_transaction: 'low',
+  // A wrongly linked underlag struck on its verifikat (a rättelse of the
+  // verifikation, BFL 5 kap 9 §): permanent, so a typed confirmation.
+  strike_document_link: 'high',
   // Underlag behind a customer invoice (accounted#42): a reference to an
   // archived document, no verifikat, nothing sent; undone by the other one.
   attach_invoice_underlag: 'low',
@@ -715,6 +718,11 @@ export const WEB_ONLY_APPROVAL_TYPES: ReadonlySet<string> = new Set([
   // authority to agents: only the person decides, in the app, so an agent
   // never accepts its own grant whatever key it holds.
   'create_grant',
+  // Striking an underlag's link on a posted verifikat is a rättelse of the
+  // verifikation (BFL 5 kap 9 §) and is permanent: whoever holds a key, an
+  // agent only proposes it (gnubok_strike_document_link, the v1 strike with
+  // ?stage=true), and the person who approves it in the app makes it.
+  'strike_document_link',
 ])
 
 /**
