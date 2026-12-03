@@ -269,16 +269,16 @@ describe('GET /api/reports/ledger-account-days/build/cron', () => {
     serve([], {}, [], {}, { pending: [['c1']], answers: { c1: ['more', 'more', 'more'] } })
     const served = rpc.getMockImplementation()!
     rpc.mockImplementation(async (fn: string, args: { p_company_id?: string }) => {
-      // Each call takes 9 s and is followed by a 9 s pause: the second call
-      // starts at 18 s, the third would at 36 s.
-      if (fn === 'fill_ledger_entry_sums') vi.setSystemTime(new Date(Date.now() + 9_000))
+      // Each call takes 8 s and is followed by an 8 s pause: the second call
+      // ends at 24 s, and a third would start at 32 s.
+      if (fn === 'fill_ledger_entry_sums') vi.setSystemTime(new Date(Date.now() + 8_000))
       return served(fn, args)
     })
     const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
     expect(response.status).toBe(200)
     expect(rpc.mock.calls.filter(([fn]) => fn === 'fill_ledger_entry_sums')).toHaveLength(2)
     // The pause that would end past the budget is not taken.
-    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([9_000])
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([8_000])
   })
 
   it('logs a company whose locator holds a row the journal does not explain, and goes on', async () => {
