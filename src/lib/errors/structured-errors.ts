@@ -5961,17 +5961,20 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
   // lib/import/sie-jobs.ts). As CONFLICT it read "En
   // konflikt uppstod" on the import page and "Ett oväntat serverfel uppstod"
   // on an approval: SIE imports approved one after another while the first
-  // still ran, six refusals in two days (2026-11-16 and 17).
+  // still ran, six refusals in two days (2026-11-16 and 17). Every report and
+  // export of the company's books waits for the same import
+  // (acquire_sie_period_read, mapped in lib/import/sie-period-read.ts), so
+  // the sentences name no particular action.
   SIE_IMPORT_UNFINISHED: {
     httpStatus: 409,
     message_sv:
-      'En annan SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Starta sedan den här importen igen.',
+      'En SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Försök sedan igen.',
     message_en:
-      'Another SIE import of the company is not finished yet. Wait until it completes, or open it under Bokföring > Importera/Exportera > Importhistorik and resume or undo it. Then start this import again.',
+      'An SIE import of the company is not finished yet. Wait until it completes, or open it under Bokföring > Importera/Exportera > Importhistorik and resume or undo it. Then try again.',
     retryable: false,
     remediation: {
       description:
-        "Another SIE import of the company is queued, running or stopped mid-way, or another run holds the fiscal year. Read it with gnubok_sie_import_status: a running import finishes on its own, and resuming or undoing a stopped one is the user's decision. Start this import again once that one is completed or undone.",
+        "An SIE import of the company is queued, running or stopped mid-way, or another run holds the fiscal year; imports, reports and exports wait for it. Read it with gnubok_sie_import_status: a running import finishes on its own, and resuming or undoing a stopped one is the user's decision. Retry once it is completed or undone.",
       tool: 'gnubok_sie_import_status',
     },
   },

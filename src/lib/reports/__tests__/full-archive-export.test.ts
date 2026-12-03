@@ -185,7 +185,7 @@ describe('generateFullArchive', () => {
 
   it('refuses an archive before reading anything while an import hold exists', async () => {
     supabase.rpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'SIE_IMPORT_HOLD' } })
-    await expect(generateFullArchive(supabase as any, 'company-1', { scope: 'all' })).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(generateFullArchive(supabase as any, 'company-1', { scope: 'all' })).rejects.toMatchObject({ code: 'SIE_IMPORT_UNFINISHED' })
     expect(supabase.from).not.toHaveBeenCalled()
     expect(generateTrialBalance).not.toHaveBeenCalled()
   })
