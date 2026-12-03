@@ -10612,6 +10612,8 @@
     "ext_arcim_documents_error_reference": "Reference: {requestId}",
     "ext_arcim_documents_provider_message": "{provider} answered: {message}",
     "ext_arcim_documents_fetch_action": "Fetch documents",
+    "ext_arcim_documents_fetch_again": "Fetch again",
+    "ext_arcim_documents_fetch_again_hint": "If new documents have arrived in {provider} since then, you can fetch again. Only documents not already on their voucher are added.",
     "ext_arcim_documents_fetch_after_ledger": "Import the bookkeeping first, then you can fetch the documents.",
     "ext_arcim_documents_fetch_after_sie": "Upload the bookkeeping as a SIE file first, then you can fetch the documents.",
     "ext_arcim_documents_on_replaced_copies": "{count, plural, one {# voucher lacks documents that are} other {# vouchers lack documents that are}} still on reversed copies from an earlier import.",
