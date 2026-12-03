@@ -605,8 +605,9 @@ export function getErrorMessage(
 ): string {
   // Inside a route the wrapper keeps the last error made into a message: a
   // handler that answers 500 with it and logs nothing still leaves its cause
-  // (lib/observability/request-errors.ts). Elsewhere this does nothing.
-  noteErrorCause(error, getErrorMessage)
+  // (lib/observability/request-errors.ts). Elsewhere this does nothing; a
+  // client bundle drops the call (typeof window is a build-time constant).
+  if (typeof window === 'undefined') noteErrorCause(error, getErrorMessage)
   return mapErrorMessage(error, options)
 }
 

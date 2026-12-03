@@ -239,8 +239,9 @@ function write(
   args: unknown[],
 ): void {
   // The request now has an error line: the route wrapper adds none of its own
-  // to a 500 (./observability/request-errors).
-  if (level === 'error') noteErrorLogged()
+  // to a 500 (./observability/request-errors). Server only: a client bundle
+  // drops the call (typeof window is a build-time constant).
+  if (level === 'error' && typeof window === 'undefined') noteErrorLogged()
   // Errors always report. `alert: true` also reports at info/warn, and does so
   // even when console output is suppressed (test env), so an explicit alert
   // can never be swallowed by the console log-level policy.
