@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils'
 import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_HREF, INKORG_VIEW_QUERY } from '@/lib/inkorg/flag'
 import { TO_BOOK_PATH, TO_BOOK_RETURN_PARAM, toBookReturnPath } from '@/lib/bookkeeping/to-book'
 import { useClaimNavRow } from '@/components/dashboard/nav-row-claim'
+import { useNavClickTo } from '@/components/dashboard/nav-click'
 import { ALL_STARTABLE, offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import { companionOf, doorsInUse, mailProviderOf, needCount, parseViewKey, queueFor, recentlyRoutedAway, viewKey, type InkorgItem, type InkorgView } from '@/lib/inkorg/items'
@@ -355,7 +356,7 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   // Opened from Att bokföra (a document row): the way back leads there, with
   // its filter, and the list stays lit in the menu.
   const router = useRouter()
-  const [returnTo] = useState(() => (wantedFocus.current ? toBookReturnPath(searchParams.get(TO_BOOK_RETURN_PARAM)) : null))
+  const [returnTo, setReturnTo] = useState(() => (wantedFocus.current ? toBookReturnPath(searchParams.get(TO_BOOK_RETURN_PARAM)) : null))
   useClaimNavRow(INKORG_HREF, returnTo ? TO_BOOK_PATH : null)
   useEffect(() => {
     const wanted = wantedFocus.current
@@ -430,6 +431,17 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     else url.searchParams.set(INKORG_VIEW_QUERY, viewKey(next))
     window.history.replaceState(null, '', url)
   }, [])
+
+  // The menu's Inkommande row while the page is showing: the list, in the view the row's
+  // address names, as arriving from another page shows it. NavLink refreshes the page, or
+  // navigates when only the query differs, and Next keeps it mounted: a document opened
+  // here stayed open under the row, and the click did nothing visible.
+  useNavClickTo(INKORG_HREF, (href) => {
+    wantedFocus.current = null
+    setReturnTo(null)
+    chooseView(parseViewKey(new URL(href, window.location.origin).searchParams.get(INKORG_VIEW_QUERY)))
+    scrollContentTop()
+  })
 
   // Ångra on a removal's toast: the item is back in the queue, and back in focus, from the
   // left, when the focus view is open (as a one-click booking's Ångra brings its item back).
