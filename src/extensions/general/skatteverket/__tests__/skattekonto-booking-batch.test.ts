@@ -754,7 +754,8 @@ describe('bokforSkattekontoTransactionsBatch', () => {
     vi.mocked(createDraftEntry).mockRejectedValueOnce(
       new BookkeepingDatabaseError(
         'create_draft_entry',
-        'Bokföringen är låst t.o.m. 2026-03-31: använd rättelseverifikat (storno).',
+        // enforce_company_lock_date's own words (migration 20260401200000).
+        'Bokföringen är låst t.o.m. 2026-03-31. Kan inte skapa verifikation med datum 2026-01-15.',
         'P0001',
       ),
     )
@@ -967,7 +968,8 @@ describe('bokforSkattekontoTransaction (single row)', () => {
     vi.mocked(createDraftEntry).mockRejectedValueOnce(
       new BookkeepingDatabaseError(
         'create_draft_entry',
-        'Bokföringen är låst t.o.m. 2026-03-31: använd rättelseverifikat (storno).',
+        // enforce_company_lock_date's own words (migration 20260401200000).
+        'Bokföringen är låst t.o.m. 2026-03-31. Kan inte skapa verifikation med datum 2026-01-15.',
         'P0001',
       ),
     )
