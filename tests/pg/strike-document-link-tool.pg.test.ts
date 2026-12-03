@@ -7,8 +7,11 @@
  * role in the approver's name: struck once, with who, when and why, the copy
  * named, nothing moved and nothing new stored.
  *
- * Staging writes nothing to the document; an approval after the period was
- * locked is refused and strikes nothing; a second strike is refused when it is
+ * Staging writes nothing to the document; no key approves it, whatever it
+ * holds: the strike stays staged until a person approves it in the app, and
+ * the struck document stays on its verifikat, never deletable; an approval
+ * after the period was locked is refused and strikes nothing; a second
+ * strike is refused when it is
  * staged; and an approval after a correction carried the document on to the
  * correction strikes nothing there, also when the correction lands between
  * the copy and the strike: the strike holds to the verifikat the card named.
@@ -225,6 +228,39 @@ describe('gnubok_strike_document_link', () => {
       (err: unknown) => err,
     )
     expect(JSON.stringify(refusal) + String(refusal)).toMatch(/DOC_STRIKE_ALREADY_STRUCK|redan struken/)
+  })
+
+  it('no key approves it: the strike stays staged for a person, and the struck document is never deleted', { timeout: 90_000 }, async () => {
+    const s = await seed()
+    const documentsBefore = await documentCount(s.companyId)
+    const op = await stage(s, s.receipt)
+
+    // A key holding every scope, approving as the agent: refused before the
+    // claim, the operation still pending and nothing struck.
+    const byKey = await runWithActor({ type: 'api_key', label: 'Agent' }, () =>
+      commitPendingOperation(s.supabase, s.userId, s.companyId, op, {
+        commitMethod: 'api_key',
+        actor: { type: 'api_key', label: 'Agent' },
+      }),
+    )
+    expect(byKey).toMatchObject({ status: 'failed', code: 'COLLECTION_ATTESTATION_WEB_ONLY', operation_status: 'pending' })
+    const { rows: still } = await getPool().query(`SELECT status FROM public.pending_operations WHERE id = $1`, [op.id])
+    expect(still[0].status).toBe('pending')
+    expect((await documentRow(s.receipt)).link_struck_at).toBeNull()
+
+    // The person approves it in the app.
+    const approved = await approve(s, op)
+    expect(approved.status, JSON.stringify(approved)).toBe('committed')
+    const struck = await documentRow(s.receipt)
+    expect(struck.journal_entry_id).toBe(s.wrongEntry)
+    expect(struck.link_struck_at).not.toBeNull()
+    expect(await documentCount(s.companyId)).toBe(documentsBefore)
+
+    // Struck, it is still the posted verifikat's document: 7-year retention holds.
+    await expect(getPool().query(`DELETE FROM public.document_attachments WHERE id = $1`, [s.receipt])).rejects.toThrow(
+      /Cannot delete document linked to a posted journal entry/,
+    )
+    expect(await documentCount(s.companyId)).toBe(documentsBefore)
   })
 
   it('refuses an approval once the period is locked, and strikes nothing', { timeout: 90_000 }, async () => {

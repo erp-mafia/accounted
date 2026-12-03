@@ -714,6 +714,11 @@ export const WEB_ONLY_APPROVAL_TYPES: ReadonlySet<string> = new Set([
   // authority to agents: only the person decides, in the app, so an agent
   // never accepts its own grant whatever key it holds.
   'create_grant',
+  // Striking an underlag's link on a posted verifikat is a rättelse of the
+  // verifikation (BFL 5 kap 9 §) and is permanent: whoever holds a key, an
+  // agent only proposes it (gnubok_strike_document_link, the v1 strike with
+  // ?stage=true), and the person who approves it in the app makes it.
+  'strike_document_link',
 ])
 
 /**

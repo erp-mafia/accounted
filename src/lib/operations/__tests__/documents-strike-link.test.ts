@@ -12,6 +12,8 @@ vi.mock('@/lib/documents/strike-link', () => ({
 
 import { documentsStrikeLink } from '../documents'
 import { planStagedOperation } from '../stage'
+import { needsPersonApproval } from '../v1'
+import { requiresWebApproval } from '@/lib/pending-operations/risk-tiers'
 
 /**
  * The agent's and the API's door to striking a wrongly linked underlag: the
@@ -116,6 +118,14 @@ describe('documents.strike-link', () => {
       copy_to: 'A37',
       reason: 'Kvittot hör till A37',
     })
+  })
+
+  it('is only ever staged: a person approves it in the app, never a key, over v1 or MCP', () => {
+    // v1 answers STAGE_REQUIRED to a strike sent without ?stage=true, and the
+    // MCP and v1 approve doors and commitPendingOperation refuse every
+    // approval that is not a person's own in the app.
+    expect(requiresWebApproval('strike_document_link', { ...input, holder_journal_entry_id: WRONG })).toBe(true)
+    expect(needsPersonApproval(documentsStrikeLink, input)).toBe(true)
   })
 
   it('names a verifikat without a number by its id', () => {
