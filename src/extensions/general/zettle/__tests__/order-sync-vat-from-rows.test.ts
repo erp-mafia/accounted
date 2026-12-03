@@ -163,6 +163,32 @@ describe('zettle VAT per rate from the product rows', () => {
     ])
   })
 
+  it('signs a refund\'s VAT like its total also when the purchase has no vatAmount', () => {
+    const refundRow = (vatAmount: number | undefined) =>
+      mapPurchaseToWebshopRows(
+        { id: 'conn-1', organization_name: 'Butiken' },
+        'org-1',
+        mixedSale({
+          purchaseUUID1: '44444444-4444-4444-4444-444444444444',
+          refund: true,
+          amount: -425130,
+          vatAmount,
+          refundsPurchaseUUID1: '33333333-3333-3333-3333-333333333333',
+          products: mixedSale().products!.map((p) => ({
+            ...p,
+            quantity: '-1',
+            rowTaxableAmount: -(p.rowTaxableAmount as number),
+          })),
+        }),
+      )[0]
+    const withoutVatAmount = refundRow(undefined)
+    expect(withoutVatAmount.vat_breakdown).toEqual(SPLIT)
+    expect(withoutVatAmount.total).toBe(-4251.3)
+    expect(withoutVatAmount.total_tax).toBe(-670.83)
+    // The same refund read from Zettle's own vatAmount stores the same VAT.
+    expect(refundRow(-67083).total_tax).toBe(withoutVatAmount.total_tax)
+  })
+
   it('gives no split when a row names no rate', () => {
     // The rows make up the gross only if the unnamed row is VAT-free: a guess.
     const purchase = mixedSale({
