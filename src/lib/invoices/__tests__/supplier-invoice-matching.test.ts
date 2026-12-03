@@ -262,7 +262,6 @@ describe('findSupplierInvoiceMatch', () => {
     expect(result).not.toBeNull()
     expect(result!.confidence).toBe(0.85)
     expect(result!.matchMethod).toBe('amount_date')
-    expect(result!.ambiguous).toBeFalsy()
   })
 
   it('still matches a few days AFTER the due date', () => {
@@ -276,22 +275,103 @@ describe('findSupplierInvoiceMatch', () => {
     expect(findSupplierInvoiceMatch(tx, [inv])!.matchMethod).toBe('amount_date')
   })
 
-  it('flags amount_date as AMBIGUOUS when two invoices share the amount in-window', () => {
-    const tx = makeTransaction({ amount: -29890, date: '2026-06-08', description: 'bankgiro-betalning' })
-    const a = makeSupplierInvoice({
-      id: 'inv-a', status: 'registered', remaining_amount: 29890,
-      invoice_date: '2026-06-05', due_date: '2026-07-05',
-    })
-    const b = makeSupplierInvoice({
-      id: 'inv-b', status: 'registered', remaining_amount: 29890,
-      invoice_date: '2026-06-04', due_date: '2026-07-04',
+  // A payment that fits two open invoices equally well names neither: which
+  // one it paid is the person's call, as for a customer payment
+  // (offeredInvoiceMatch). The first invoice by id was offered instead, and
+  // the bank feed hinted it.
+  describe('a tie offers no invoice', () => {
+    const cleaner = makeSupplier({ name: 'Fönsterputsarna AB', bankgiro: '555-1239', plusgiro: null })
+
+    it('two suppliers\' invoices of the amount in their windows, nothing naming either', () => {
+      const tx = makeTransaction({ amount: -29890, date: '2026-06-08', description: 'bankgiro-betalning' })
+      const a = makeSupplierInvoice({
+        id: 'inv-a', status: 'registered', remaining_amount: 29890,
+        invoice_date: '2026-06-05', due_date: '2026-07-05', supplier,
+      })
+      const b = makeSupplierInvoice({
+        id: 'inv-b', status: 'registered', remaining_amount: 29890,
+        invoice_date: '2026-06-04', due_date: '2026-07-04', supplier: cleaner,
+      })
+
+      expect(findSupplierInvoiceMatch(tx, [a, b])).toBeNull()
+      expect(findSupplierInvoiceMatch(tx, [b, a])).toBeNull()
     })
 
-    const result = findSupplierInvoiceMatch(tx, [a, b])
+    it('one supplier\'s two invoices of the amount, paid to its bankgiro', () => {
+      const tx = makeTransaction({ amount: -10000, date: '2026-06-08', description: 'Betalning BG 1234567' })
+      const may = makeSupplierInvoice({
+        id: 'inv-may', status: 'registered', remaining_amount: 10000,
+        invoice_date: '2026-05-05', due_date: '2026-06-04', supplier,
+      })
+      const june = makeSupplierInvoice({
+        id: 'inv-june', status: 'registered', remaining_amount: 10000,
+        invoice_date: '2026-06-05', due_date: '2026-07-05', supplier,
+      })
 
-    expect(result).not.toBeNull()
-    expect(result!.confidence).toBe(0.85)
-    expect(result!.ambiguous).toBe(true) // caller must demote to a suggestion
+      expect(findSupplierInvoiceMatch(tx, [may, june])).toBeNull()
+    })
+
+    it('one supplier\'s two invoices within the fuzzy amount, the text naming that supplier', () => {
+      const tx = makeTransaction({ amount: -998, date: '2026-09-01', description: 'Betalning Kontorsbolaget' })
+      const a = makeSupplierInvoice({ id: 'inv-a', status: 'registered', remaining_amount: 1000, due_date: '2026-01-01', supplier })
+      const b = makeSupplierInvoice({ id: 'inv-b', status: 'registered', remaining_amount: 1001, due_date: '2026-01-01', supplier })
+
+      expect(findSupplierInvoiceMatch(tx, [a, b])).toBeNull()
+    })
+
+    it('a reference that names two invoices, nothing else telling them apart', () => {
+      // OCR numbers are unique per payee, so two suppliers can print the same one.
+      const tx = makeTransaction({ amount: -5000, reference: '4455667788', description: 'Bg-betalning' })
+      const a = makeSupplierInvoice({ id: 'inv-a', status: 'registered', remaining_amount: 5000, payment_reference: '4455667788', supplier })
+      const b = makeSupplierInvoice({ id: 'inv-b', status: 'registered', remaining_amount: 5000, payment_reference: '4455667788', supplier: cleaner })
+
+      expect(findSupplierInvoiceMatch(tx, [a, b])).toBeNull()
+    })
+  })
+
+  describe('what singles one invoice out', () => {
+    const cleaner = makeSupplier({ name: 'Fönsterputsarna AB', bankgiro: '555-1239', plusgiro: null })
+
+    it('the supplier the bank text names, between two invoices of the amount in their windows', () => {
+      const tx = makeTransaction({ amount: -29890, date: '2026-06-08', description: 'FONSTERPUTSARNA', original_description: 'FONSTERPUTSARNA' })
+      const named = makeSupplier({ ...cleaner, name: 'Fonsterputsarna AB' })
+      const a = makeSupplierInvoice({
+        id: 'inv-a', status: 'registered', remaining_amount: 29890,
+        invoice_date: '2026-06-05', due_date: '2026-07-05', supplier,
+      })
+      const b = makeSupplierInvoice({
+        id: 'inv-b', status: 'registered', remaining_amount: 29890,
+        invoice_date: '2026-06-04', due_date: '2026-07-04', supplier: named,
+      })
+
+      expect(findSupplierInvoiceMatch(tx, [a, b])).toMatchObject({
+        supplierInvoice: { id: 'inv-b' },
+        confidence: 0.85,
+        matchMethod: 'amount_date',
+      })
+    })
+
+    it('the payee giro, between two invoices the reference names', () => {
+      const tx = makeTransaction({ amount: -5000, reference: '4455667788', counterparty_account: '555-1239', description: 'Bg-betalning' })
+      const a = makeSupplierInvoice({ id: 'inv-a', status: 'registered', remaining_amount: 5000, payment_reference: '4455667788', supplier })
+      const b = makeSupplierInvoice({ id: 'inv-b', status: 'registered', remaining_amount: 5000, payment_reference: '4455667788', supplier: cleaner })
+
+      expect(findSupplierInvoiceMatch(tx, [a, b])).toMatchObject({ supplierInvoice: { id: 'inv-b' }, matchMethod: 'payment_reference' })
+    })
+
+    it('the strongest reading, whichever invoice is read first', () => {
+      // The amount and giro pass answered the first invoice it read, before a
+      // later invoice's OCR was looked at.
+      const tx = makeTransaction({ amount: -10000, reference: '73100123', description: 'Betalning BG 1234567' })
+      const byGiro = makeSupplierInvoice({ id: 'inv-giro', status: 'registered', remaining_amount: 10000, supplier })
+      const byOcr = makeSupplierInvoice({ id: 'inv-ocr', status: 'registered', remaining_amount: 10000, payment_reference: '73100123', supplier })
+
+      expect(findSupplierInvoiceMatch(tx, [byGiro, byOcr])).toMatchObject({
+        supplierInvoice: { id: 'inv-ocr' },
+        confidence: 0.98,
+        matchMethod: 'payment_reference',
+      })
+    })
   })
 
   it('uses an invoice_date-only window when there is no due_date', () => {

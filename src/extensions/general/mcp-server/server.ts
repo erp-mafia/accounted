@@ -646,6 +646,7 @@ import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
 import {
   loadInvoiceMatchPool,
   matchInvoiceCandidates,
+  strongestMatches,
   type InvoiceMatchPool,
   type MatchableInvoice,
 } from '@/lib/invoices/invoice-matching'
@@ -17329,6 +17330,7 @@ export const tools: McpTool[] = [
         proposed_matches: { type: 'number' },
         below_threshold: { type: 'number' },
         no_match_found: { type: 'number' },
+        tied: { type: 'number' },
         truncated: { type: 'boolean' },
         proposals: { type: 'array', items: { type: 'object' } },
         staged_count: { type: 'number' },
@@ -17385,8 +17387,19 @@ export const tools: McpTool[] = [
         match_reason: string
         decision: 'propose' | 'below_threshold' | 'no_match'
       }
+      type ProposedInvoice = Pick<Proposal, 'invoice_id' | 'invoice_number' | 'invoice_total' | 'customer_name'>
+      // A row that fits two or more open invoices equally well is never
+      // proposed, at any threshold: which one it paid is the person's call,
+      // as the bank feed reads it (offeredInvoiceMatch). Listed with the
+      // invoices it fits, up to TIED_INVOICES_LISTED of them.
+      type Tie = Omit<Proposal, keyof ProposedInvoice | 'decision'> & {
+        decision: 'tie'
+        tied_invoices: ProposedInvoice[]
+        tied_invoice_count: number
+      }
+      const TIED_INVOICES_LISTED = 5
 
-      const proposals: Proposal[] = []
+      const proposals: Array<Proposal | Tie> = []
       // The rows behind each proposal, for the stage-time payment plan below.
       const proposalSources = new Map<
         string,
@@ -17394,6 +17407,7 @@ export const tools: McpTool[] = [
       >()
       let belowThreshold = 0
       let noMatchFound = 0
+      let tied = 0
 
       // The open invoices are read once for the whole period (on the first
       // transaction), then every transaction is scored against them: nothing
@@ -17403,24 +17417,41 @@ export const tools: McpTool[] = [
       for (const tx of txList) {
         invoicePool ??= await loadInvoiceMatchPool(supabase, companyId)
         const { matches } = matchInvoiceCandidates(tx as never, invoicePool)
-        if (matches.length === 0) {
+        const strongest = strongestMatches(tx as never, matches)
+        if (strongest.length === 0) {
           noMatchFound++
           continue
         }
-        const best = matches[0]
-        const baseProposal: Omit<Proposal, 'decision'> = {
+        const best = strongest[0]
+        const proposedInvoice = (match: (typeof strongest)[number]): ProposedInvoice => ({
+          invoice_id: match.invoice.id,
+          invoice_number: match.invoice.invoice_number,
+          invoice_total: match.invoice.total,
+          customer_name: (match.invoice.customer as { name?: string } | undefined)?.name ?? null,
+        })
+        const row = {
           transaction_id: tx.id as string,
           transaction_date: tx.date as string,
           transaction_amount: Number(tx.amount) || 0,
           transaction_currency: tx.currency as string,
           transaction_description: (tx.merchant_name as string) || (tx.description as string) || '',
-          invoice_id: best.invoice.id,
-          invoice_number: best.invoice.invoice_number,
-          invoice_total: best.invoice.total,
-          customer_name: (best.invoice.customer as { name?: string } | undefined)?.name ?? null,
+        }
+        const reading = {
           confidence: Math.round(best.confidence * 1000) / 1000,
           match_reason: best.matchReason,
         }
+        if (strongest.length > 1) {
+          proposals.push({
+            ...row,
+            ...reading,
+            decision: 'tie' as const,
+            tied_invoices: strongest.slice(0, TIED_INVOICES_LISTED).map(proposedInvoice),
+            tied_invoice_count: strongest.length,
+          })
+          tied++
+          continue
+        }
+        const baseProposal: Omit<Proposal, 'decision'> = { ...row, ...proposedInvoice(best), ...reading }
         if (best.confidence < confidenceThreshold) {
           proposals.push({ ...baseProposal, decision: 'below_threshold' as const })
           belowThreshold++
@@ -17430,7 +17461,7 @@ export const tools: McpTool[] = [
         }
       }
 
-      const proposed = proposals.filter((p) => p.decision === 'propose')
+      const proposed = proposals.filter((p): p is Proposal => p.decision === 'propose')
 
       // Dry-run path: return proposals with reasoning, no side-effects
       if (dryRun) {
@@ -17441,6 +17472,7 @@ export const tools: McpTool[] = [
           proposed_matches: proposed.length,
           below_threshold: belowThreshold,
           no_match_found: noMatchFound,
+          tied,
           truncated,
           proposals,
           staged_count: 0,
@@ -17542,6 +17574,7 @@ export const tools: McpTool[] = [
         proposed_matches: proposed.length,
         below_threshold: belowThreshold,
         no_match_found: noMatchFound,
+        tied,
         truncated,
         proposals,
         staged_count: stagedCount,
