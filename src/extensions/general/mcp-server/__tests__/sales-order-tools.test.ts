@@ -273,6 +273,23 @@ describe('gnubok_create_sales_order', () => {
     expect((result.preview.items as Record<string, unknown>[])[0]).toMatchObject({ description: 'Consulting hour', line_total: 2000 })
   })
 
+  it('says on its items when description, unit and unit_price are required, as the refusal applies them', async () => {
+    // Same line rule as gnubok_create_invoice (resolveInvoiceLineFromArticle):
+    // the line schema requires only quantity, so the items say the rest.
+    const items = (byName('gnubok_create_sales_order').inputSchema.properties as Record<string, unknown>).items as { description?: string }
+    expect(items.description).toMatch(/Product lines need description, unit, unit_price unless article_id fills them/)
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeCustomer({ id: CUSTOMER_ID, customer_type: 'swedish_business', vat_number_validated: false }) })
+
+    await expect(
+      byName('gnubok_create_sales_order').execute(
+        { customer_id: CUSTOMER_ID, items: [{ description: 'Konsulttimmar', quantity: 1, unit_price: 100 }], dry_run: true },
+        'company-1', 'user-1', supabase as never,
+      ),
+    ).rejects.toThrow(/unit is required/)
+  })
+
   it('refuses a VAT rate outside the customer permitted set (same gate as the service)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: makeCustomer({ id: CUSTOMER_ID, customer_type: 'swedish_business', vat_number_validated: false }) })

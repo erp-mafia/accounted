@@ -152,6 +152,20 @@ describe('POST /api/agent/categorize', () => {
     expect(selectAccount).not.toHaveBeenCalled()
   })
 
+  it('500 with the failure logged when the read fails', async () => {
+    selectAccount.mockRejectedValue(new Error('model call timed out'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await POST(createMockRequest('/x', { method: 'POST', body: body({ underlag: 'Biltema AB 499 kr' }) }), createMockRouteParams({}))
+      expect(res.status).toBe(500)
+      const logged = errors.mock.calls.map((args) => args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '))
+      expect(logged.some((line) => line.includes('categorize read failed'))).toBe(true)
+      expect(logged.some((line) => line.includes('model call timed out'))).toBe(true)
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
   it('gathers underlag server-side when the caller did not supply it', async () => {
     await POST(createMockRequest('/x', { method: 'POST', body: body() }), createMockRouteParams({}))
     expect(gatherUnderlag).toHaveBeenCalled()

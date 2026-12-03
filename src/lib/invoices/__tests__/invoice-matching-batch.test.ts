@@ -204,7 +204,8 @@ const expected: Record<string, ReturnType<typeof summarize>> = {
   't-09': { matches: [['inv-09', 0.8, 'Exakt belopp (11500 EUR)']], unconvertedFx: unconvertedEur },
   't-10': { matches: [['inv-09', 0.8, 'Exakt belopp (1000 EUR)']], unconvertedFx: [] },
   't-11': { matches: [['inv-11', 0.8, 'Exakt belopp (4000 null)']], unconvertedFx: unconvertedEur },
-  // Two fuzzy candidates of the same customer at the same score: id order.
+  // Two fuzzy candidates of the same customer at the same score: id order,
+  // and a tie bestInvoiceMatch offers to nobody (TIED_AT_TOP).
   't-12': {
     matches: [
       ['inv-07', 0.7, 'Belopp nära (±1%) och kundnamn matchar'],
@@ -217,6 +218,14 @@ const expected: Record<string, ReturnType<typeof summarize>> = {
   't-15': { matches: [['inv-07', 0.95, 'Exakt belopp (5000 SEK) och kundnamn matchar']], unconvertedFx: unconvertedEur },
   't-16': { matches: [], unconvertedFx: unconvertedEur },
 }
+
+/**
+ * Rows whose two strongest candidates share a score and the landing-account
+ * tie-breaker: bestInvoiceMatch offers neither, since which one was paid is
+ * the person's call (it used to offer the first by id). t-03 is a tie the
+ * landing account breaks, so it keeps its answer.
+ */
+const TIED_AT_TOP = new Set(['t-12'])
 
 describe('batch invoice matching', () => {
   it('gives every row of the batch the answer the per-transaction path gave', async () => {
@@ -231,7 +240,7 @@ describe('batch invoice matching', () => {
 
       for (const threshold of [undefined, 0.5, 0.9]) {
         const [top] = expected[tx.id].matches
-        const wanted = top && (top[1] as number) >= (threshold ?? 0.8) ? top[0] : null
+        const wanted = top && (top[1] as number) >= (threshold ?? 0.8) && !TIED_AT_TOP.has(tx.id) ? top[0] : null
         expect(bestInvoiceMatch(tx, pool, threshold)?.invoice.id ?? null, `${tx.id} @ ${threshold}`).toBe(wanted)
       }
     }

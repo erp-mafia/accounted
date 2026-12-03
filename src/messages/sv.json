@@ -1086,7 +1086,7 @@
     "backfill_done_title": "Äldre ordrar hämtade"
   },
   "feed_connector": {
-    "backfill_booked_note": "Dagar som redan finns i bokföringen hämtas inte: allt till och med den sista verifikationen du importerade från ditt förra program, och till och med den sista manuella verifikationen på konto 1686.",
+    "backfill_booked_note": "Dagar som redan finns i bokföringen hämtas inte: allt till och med den sista verifikationen du importerade från ditt förra program (utom verifikationer som det daterade efter importen), och till och med den sista manuella verifikationen på konto 1686.",
     "backfill_booked_through": "Bokföringen har redan allt till och med {date}, så de dagarna hämtades inte.",
     "backfill_failed_title": "Hämtningen misslyckades",
     "backfill_from_label": "Från och med datum",
@@ -18946,6 +18946,10 @@
     "picker_trades_places": "Förvalt {to}: byter plats med {other}, som enligt bokföringen hör till {from}."
   },
   "bank_ledger_change": {
+    "change_title": "Byt bokföringskonto",
+    "change_lead": "{account} bokförs på {from}.",
+    "change_label": "Nytt bokföringskonto",
+    "ledger_range": "Ange ett konto i 1920-1999.",
     "row_help": "Bokföringskontot är kontot i kontoplanen som bankkontots transaktioner bokförs på. Byt det här om kontot hamnade fel när banken kopplades.",
     "select_label": "Bokföringskonto för {account}",
     "account_generic": "Bankkonto",
@@ -18965,7 +18969,7 @@
     "line": "{count, plural, one {# bankrad är} other {# bankrader är}} från tiden före {date}, som redan finns i bokföringen från ditt tidigare system.",
     "action": "{count, plural, one {Markera den som bokförd där} other {Markera dem som bokförda där}}",
     "confirm_title": "{count, plural, one {Markera # bankrad som bokförd i ditt tidigare system?} other {Markera # bankrader som bokförda i ditt tidigare system?}}",
-    "confirm_body": "Den sista verifikationen från din SIE-import är daterad {cutoff}. {count, plural, one {Raden är daterad} other {Raderna är daterade}} {same, select, yes {{first}} other {{first} till {last}}} och har inget kopplat i Accounted.",
+    "confirm_body": "Den sista verifikationen från din SIE-import är daterad {cutoff} (verifikationer som ditt tidigare system daterade efter importen räknas inte). {count, plural, one {Raden är daterad} other {Raderna är daterade}} {same, select, yes {{first}} other {{first} till {last}}} och har inget kopplat i Accounted.",
     "confirm_restore": "{count, plural, one {Den hamnar} other {De hamnar}} under Alla → Ignorerade, där du kan återställa varje rad för sig.",
     "consequence": "Inga verifikat skapas",
     "confirm_cta": "{count, plural, one {Markera som bokförd} other {Markera som bokförda}}",
@@ -20507,6 +20511,10 @@
     "booking_done_new_supplier": "Bokförd · {voucher} · ny leverantör",
     "booking_done_no_voucher": "Bokförd",
     "booking_done_no_voucher_new_supplier": "Bokförd · ny leverantör",
+    "registration_pending": "Registreras",
+    "registered_done": "Registrerad",
+    "registered_done_new_supplier": "Registrerad · ny leverantör",
+    "registered_books_on_book_step": "Den bokförs när du väljer Bokför på fakturan.",
     "booking_registered_not_settled": "Fakturan är registrerad, men betalningen bokfördes inte",
     "booking_failed": "Det gick inte att bokföra",
     "seller_country_question": "Var finns säljaren?",
@@ -21035,7 +21043,10 @@
     "description": "Ett konto i en valuta, till exempel PayPal i USD. Inga bankuppgifter behövs: transaktionerna kommer med tjänstens fil.",
     "name_label": "Namn",
     "currency_label": "Valuta",
-    "ledger_hint": "Kontot bokförs på valutans eget 19xx-konto, till exempel 1933 för USD, eller nästa lediga.",
+    "ledger_label": "Bokföringskonto",
+    "ledger_placeholder": "Väljs automatiskt",
+    "ledger_hint": "Lämna tomt eller ange ett konto i 1920-1999.",
+    "ledger_invalid": "Ange ett konto i 1920-1999.",
     "submit": "Lägg till konto",
     "created_toast": "{name} har lagts till på {ledger}"
   },

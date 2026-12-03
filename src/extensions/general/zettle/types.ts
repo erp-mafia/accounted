@@ -106,7 +106,11 @@ export interface ZettlePurchase {
   refundsPurchaseUUID1?: string | null
   products?: ZettleProduct[]
   payments?: ZettlePayment[]
-  /** Map of VAT rate percent string → tax amount in minor units. */
+  /**
+   * Map of VAT rate percent string → amount in minor units. Read as the VAT
+   * per rate only when it adds up to vatAmount: Zettle's documented example
+   * carries the gross per rate here.
+   */
   groupedVatAmounts?: Record<string, number> | null
   serviceCharge?: ZettleServiceCharge | null
   customAmountSale?: boolean

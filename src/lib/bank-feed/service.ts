@@ -276,6 +276,9 @@ type Failure = Extract<OperationOutcome<never>, { ok: false }>
 /** Connect's refusal when the company already holds its one bank connection (or an attempt in progress). */
 const CONNECTOR_QUOTA_EXCEEDED = 'CONNECTOR_QUOTA_EXCEEDED'
 
+/** Connect's refusal when the connector key already serves all the companies it covers. */
+const CONNECTOR_COMPANY_LIMIT = 'CONNECTOR_COMPANY_LIMIT'
+
 function isQuotaRefusal(error: unknown): boolean {
   return error instanceof BankFeedError && error.code === CONNECTOR_QUOTA_EXCEEDED
 }
@@ -287,6 +290,9 @@ function providerFailure(error: unknown, log?: Pick<OperationContext['log'], 'wa
     // One bank connection per company: another connection, or an attempt
     // still in progress, holds the place. Not the bank's refusal.
     if (error.code === CONNECTOR_QUOTA_EXCEEDED) return { ok: false, code: 'BANK_CONNECTION_IN_PROGRESS' }
+    // The connector key covers no more companies: Accounted adds the company
+    // to the key. Not the bank's refusal either.
+    if (error.code === CONNECTOR_COMPANY_LIMIT) return { ok: false, code: CONNECTOR_COMPANY_LIMIT }
     // The bank's own code reaches the log: the response names it only in
     // details, and the route logs the generic refusal.
     log?.warn('bank provider refused', { code: error.code, provider_code: error.providerCode, status: error.status, retryable: error.retryable })
@@ -1477,7 +1483,13 @@ async function saveSelection(
   // The first import starts now, with the person present, so it gets the
   // extended history window the bank serves right after the consent; past the
   // wait it keeps going (keepAlive), and the cron retries whatever did not land.
-  const sync = runOpenPaymentsSync(ctx.supabase, {
+  // It writes through the service role, as the cron's syncs do, every query
+  // scoped to this company: the person's session writes only to their active
+  // company, so switching to another company while the import ran on refused
+  // every row left, and the cron's retry, with nobody present, gets only the
+  // ordinary window, so the older history was never imported. The selection
+  // saved above, as the person, is the write check.
+  const sync = runOpenPaymentsSync(createServiceClient(), {
     companyId: ctx.companyId, userId: ctx.userId, connectionId: connection.id, log: ctx.log,
     trigger: 'initial', signer: options.signer, now: options.now,
   })
