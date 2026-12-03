@@ -871,11 +871,11 @@ export const journalEntriesFilterNoDocumentRequired = defineOperation({
   reversible: true,
   docs: {
     summary: 'Mark every verifikat missing underlag in a period, series or date range as "Inget underlag krävs", in one call.',
-    description: `${NO_DOC_BASIS} The set is the one the verifikat list shows under Visa saknade underlag, narrowed by period, series and dates and taken across every page: the list's Markera alla utan underlag for an agent, where the id batch takes at most ${NO_DOC_BATCH_MAX} ids. Imported verifikat keep their underlag in the earlier system, so they are not in the set unless include_imported. At least one of period_id, series, date_from or date_to. Idempotent. Dry-runnable: the dry run counts what would be marked.`,
+    description: `${NO_DOC_BASIS} The set is the one the verifikat list shows under Visa saknade underlag, narrowed by period, series and dates and taken across every page: the list's Markera alla utan underlag for an agent, where the id batch takes at most ${NO_DOC_BATCH_MAX} ids. Imported verifikat, whose underlag is expected where the earlier books were kept, are not in the set unless include_imported. At least one of period_id, series, date_from or date_to. Idempotent. Dry-runnable: the dry run counts what would be marked.`,
     useWhen:
       'The user has confirmed that every verifikat missing underlag in a range has none by nature (bokslutsposter, periodiseringar, transfers between own accounts) and wants them out of the worklist without approving page after page of ids.',
     doNotUseFor:
-      'Waiving receipts that are missing (find and attach them), or imported verifikat: their underlag is in the earlier system, so they are not missing and need no mark.',
+      'Waiving receipts that are missing (find and attach them), or imported verifikat: their underlag is expected where the earlier books were kept, so they need no mark.',
     pitfalls: [
       'Dry-run first and tell the user the count (data.would_exempt) before staging it.',
       'The write reads the set again when it runs: a verifikat booked into the range after the dry run is marked too.',
@@ -899,7 +899,7 @@ export const journalEntriesFilterNoDocumentRequired = defineOperation({
       include_imported: z
         .boolean()
         .optional()
-        .describe('Also imported verifikat whose underlag is in the earlier system. Default false: they are not missing.'),
+        .describe('Also imported verifikat, whose underlag is expected where the earlier books were kept. Default false: they need no mark.'),
       reason: NO_DOC_REASON,
     })
     .refine((v) => !!(v.period_id || v.series || v.date_from || v.date_to), {
@@ -912,7 +912,7 @@ export const journalEntriesFilterNoDocumentRequired = defineOperation({
     name: 'gnubok_mark_no_document_required_by_filter',
     title: 'Mark Missing Underlag by Filter',
     description:
-      'Stage "Inget underlag krävs" on every verifikat missing underlag in a period, series or date range, across all pages (dry-run counts them). Only what has no underlag by nature. Imported verifikat are not missing.',
+      'Stage "Inget underlag krävs" on every verifikat missing underlag in a period, series or date range, across all pages (dry-run counts them). Only what has no underlag by nature; imported verifikat need no mark.',
     // The id batch keeps the waiver words (guessed waiver names find it
     // first); this one is found by range: all of them, a series, a year.
     keywords: ['markera alla utan underlag', 'alla saknade underlag', 'saknade underlag per serie', 'saknade underlag per räkenskapsår', 'by filter', 'bulk no document required'],

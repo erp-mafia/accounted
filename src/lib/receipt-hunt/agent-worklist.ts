@@ -274,10 +274,11 @@ export const UNDERLAG_ARCHIVED_ELSEWHERE_REASON = 'Underlag arkiverat utanför A
 function nextStep(kind: NextStepKind, portal: AgentWorklistItem['portal']): string {
   switch (kind) {
     case 'imported':
-      // Its underlag is kept where the earlier books were kept, so it is not
-      // missing (underlagInEarlierSystem): no mark is needed. Only a list
-      // asked to include imported verifikat shows one.
-      return 'Importerat verifikat: underlaget finns där bokföringen fördes tidigare, så det saknas inte och behöver ingen markering.'
+      // Its underlag is expected where the earlier books were kept
+      // (underlagInEarlierSystem): no mark is needed. The sentence states
+      // where it should be and that it is kept there, never that it is
+      // there. Only a list asked to include imported verifikat shows one.
+      return 'Importerat verifikat: underlaget ska finnas kvar där bokföringen fördes tidigare och sparas där under arkiveringstiden, så det behöver ingen markering här.'
     case 'own_transfer':
       return 'Överföring mellan egna konton: kontoutdraget är underlaget, så det finns inget att hämta.'
     case 'not_mail':

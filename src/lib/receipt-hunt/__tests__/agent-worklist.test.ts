@@ -645,7 +645,7 @@ describe('resolveAgentWorklist: what a verifikat booked', () => {
 
     for (const n of [41, 42, 43]) {
       expect(item(n)).toMatchObject({ mail_searchable: false, portal: null, underlag_on: null })
-      expect(item(n).next_step).toContain('underlaget finns där bokföringen fördes tidigare')
+      expect(item(n).next_step).toContain('underlaget ska finnas kvar där bokföringen fördes tidigare')
       expect(item(n).next_step).toContain('behöver ingen markering')
     }
     // The same purchase booked in Accounted is still worth a mail search.
