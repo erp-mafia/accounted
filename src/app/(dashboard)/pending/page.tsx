@@ -43,6 +43,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { createClient } from '@/lib/supabase/client'
@@ -187,8 +188,8 @@ const REGISTER_BOOKED_BULK_KEYS = {
 // The toast says the refusal's own sentence (it names the numbers) unless
 // noteInToast: Skatteverket's "Sessionen har gått ut. Logga in med BankID
 // igen." names neither Skatteverket nor where to log in, and the unfinished
-// SIE import's registry sentence ends "Starta sedan den här importen igen.",
-// where here the way on is approving the same proposal again.
+// SIE import's registry sentence ends "Försök sedan igen.", where here the
+// way on is approving the same proposal again.
 const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInToast?: boolean }> = {
   SKATTEVERKET_NOT_CONNECTED: { note: 'refusal_fix_skatteverket', link: 'refusal_fix_skatteverket_link', noteInToast: true },
   INVOICE_NUMBER_SERIES_BEHIND: { note: 'refusal_fix_invoice_series', link: 'refusal_fix_invoicing_link' },
@@ -961,6 +962,10 @@ export default function PendingOperationsPage() {
       })
       const json = await res.json().catch(() => ({}))
       const code = json?.error?.code
+      // A batch a company switch in another tab stopped (bulk_send_invoices),
+      // part-way or before anything went out: the tab guard checks which
+      // company is active and raises its dialog, as for the bulk approval.
+      noteActiveCompanyChanged(json?.data?.stopped ?? code)
       // Already approved (another tab, or a second click), rejected, or being
       // approved right now: nothing ran and nothing failed. Say that, not
       // "Misslyckades", and let the row go.
@@ -987,6 +992,31 @@ export default function PendingOperationsPage() {
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch send answers per draft (commitBulkSendInvoices): the row
+      // leaving the list says the batch ran, so the drafts that did not go
+      // out are said here, or nobody would know.
+      const sendSummary = op.operation_type === 'bulk_send_invoices' ? json.data?.summary : undefined
+      if (typeof sendSummary?.failed === 'number' && sendSummary.failed > 0) {
+        toast({
+          title: t('bulk_send_partial_title'),
+          description: [
+            t('bulk_send_partial_description', {
+              sent: typeof sendSummary.sent === 'number' ? sendSummary.sent : 0,
+              failed: sendSummary.failed,
+            }),
+            ...bulkSendFailureLines(op.preview_data, json.data?.results, {
+              amount: (total, currency) => formatCurrency(total, currency),
+              reason: (error) => getErrorMessage(error, { context: 'invoice' }),
+            }),
+            sendSummary.failed > BULK_SEND_FAILURES_NAMED
+              ? t('bulk_send_failed_more', { count: sendSummary.failed - BULK_SEND_FAILURES_NAMED })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          variant: 'destructive',
+        })
+      }
       // The row leaving the list is the confirmation: no "Godkänd" toast. One
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row

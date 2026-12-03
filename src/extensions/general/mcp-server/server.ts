@@ -805,6 +805,9 @@ import {
 import { isLedgerCurrency, resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
 import { storedLineValues } from '@/lib/bookkeeping/line-balance'
 import { getEmailService } from '@/lib/email/service'
+import { BULK_SEND_MAX_INVOICES, bulkSendIds } from '@/lib/invoices/bulk-send'
+import { bulkSendAmountSek } from '@/lib/invoices/bulk-send-price'
+import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { hasCapability, capabilityBlockedError, capabilityBlockedRefusal } from '@/lib/entitlements/has-capability'
 import { CAPABILITY, MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
 import { triggerConnectionSync } from '@/extensions/general/enable-banking/lib/trigger-sync'
@@ -2455,6 +2458,18 @@ function sinceUntilArgs(args: Record<string, unknown>): { since: string | null; 
   })
   if (since && until && since > until) throw badArgument('since', 'since must not be after until.')
   return { since, until }
+}
+
+/**
+ * include_imported of the two missing-underlag lists: a boolean or omitted.
+ * Anything else (the string "true") is refused, never read as false.
+ */
+function includeImportedArg(args: Record<string, unknown>): boolean {
+  const value = args.include_imported
+  if (value !== undefined && typeof value !== 'boolean') {
+    throw badArgument('include_imported', 'include_imported must be true or false.')
+  }
+  return value === true
 }
 
 /**
@@ -6295,9 +6310,11 @@ export const tools: McpTool[] = [
     },
     // Worst case over everything it can carry, never the common case: one
     // bridgeable target (gnubok_post_kontantmetod_cutoff) is annotated
-    // destructive, so the carrier is too. A hint that errs toward prompting is
-    // the safe direction; connector-catalog-reach.test.ts pins the rule.
-    annotations: ANNOTATIONS_DESTRUCTIVE_WRITE,
+    // destructive, and one (gnubok_bulk_send_invoices) emails customers, so
+    // the carrier is destructive and open-world too. A hint that errs toward
+    // prompting is the safe direction; connector-catalog-reach.test.ts pins
+    // the rule.
+    annotations: annotationsForEffect('destructive', { idempotentHint: false, openWorldHint: true }),
     // No _meta.requires_approval here: deriveToolMeta keys on the staged
     // schema, which this open pass-through is not. The contract still reaches
     // the agent twice: the description names the approve step, and every
@@ -9796,7 +9813,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_list_transactions_without_documents',
     keywords: ['underlag', 'kvitto', 'saknar underlag'],
     title: 'List Transactions Missing Receipts',
-    description: 'List booked bank transactions whose verifikat lacks an underlag. Strict subset of gnubok_list_verifikat_without_documents (same document truth, waivers respected): use that tool for full coverage incl. imported/manual verifikat.',
+    description: 'List booked bank transactions whose verifikat lacks an underlag. Strict subset of gnubok_list_verifikat_without_documents (same document truth, waivers respected). Imported verifikat, whose underlag is expected in the earlier system, are left out unless include_imported.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -9804,6 +9821,7 @@ export const tools: McpTool[] = [
         limit: { type: 'number', description: 'Max results to return, 1-100 (default 20)' },
         offset: { type: 'number', description: 'Number of results to skip for pagination (default 0)' },
         since: { type: 'string', description: 'Optional ISO date (YYYY-MM-DD). Only return transactions on or after this date.' },
+        include_imported: { type: 'boolean', description: 'Also imported verifikat (SIE, a migration) without an underlag here. Default false: their underlag is expected where the earlier books were kept (BFL 5 kap 7 §: the verifikation says where it is available), and the company must keep it there. Being left out does not confirm it is still there.' },
       },
     },
     outputSchema: paginatedSchema('transactions', {
@@ -9833,6 +9851,7 @@ export const tools: McpTool[] = [
       const limit = Math.min(Math.max(1, Number(args.limit) || 20), 100)
       const offset = Math.max(0, Number(args.offset) || 0)
       const since = typeof args.since === 'string' ? args.since : null
+      const includeImported = includeImportedArg(args)
 
       // Same document truth as the verifikat surface: the RPC keys "has
       // underlag" on document_attachments (current version) + waivers, never
@@ -9844,6 +9863,11 @@ export const tools: McpTool[] = [
         p_since: since,
         p_limit: limit,
         p_offset: offset,
+        // An imported verifikat's underlag is kept in the earlier system:
+        // left out unless asked for (underlagInEarlierSystem). Sent only when
+        // asked for, so a call without it reads the RPC as before
+        // 20261127194500 added the parameter.
+        ...(includeImported ? { p_include_imported: true } : {}),
       })
       if (error) throw dbError(error)
 
@@ -9920,7 +9944,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_list_verifikat_without_documents',
     keywords: ['verifikat', 'verifikation', 'saknar underlag'],
     title: 'List Verifikat Missing Documents',
-    description: 'List posted verifikat that genuinely lack an underlag: needs-doc source types only, current document versions, user waivers respected. Superset of gnubok_list_transactions_without_documents (covers imported/manual too). Newest first, paginated.',
+    description: 'List posted verifikat that genuinely lack an underlag: needs-doc source types, current document versions, waivers respected. Imported verifikat, whose underlag is expected in the earlier system, are left out unless include_imported. Newest first, paginated.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -9930,6 +9954,7 @@ export const tools: McpTool[] = [
         since: { type: 'string', description: 'Optional ISO date (YYYY-MM-DD). Only return entries on or after this date.' },
         until: { type: 'string', description: 'Optional ISO date (YYYY-MM-DD). Only return entries on or before this date.' },
         min_amount: { type: 'number', description: 'Optional minimum gross_amount to filter low-value entries. Default 0.' },
+        include_imported: { type: 'boolean', description: 'Also imported verifikat (SIE, a migration) without an underlag here. Default false: their underlag is expected where the earlier books were kept (BFL 5 kap 7 §: the verifikation says where it is available), and the company must keep it there. Being left out does not confirm it is still there.' },
       },
     },
     outputSchema: paginatedSchema('verifikat', {
@@ -9944,7 +9969,7 @@ export const tools: McpTool[] = [
         gross_amount: { type: 'number', description: 'Amount in SEK: the debit total less self-assessed reverse-charge/import moms (2614/2624/2634, 2615/2625/2635), which is on neither the underlag nor the bank row. 0 when the verifikat only books that moms.' },
       },
     }, {
-      waiver_tool: { type: 'string', description: 'Stages "Inget underlag krävs": none by nature, or imported and kept elsewhere. Never for a missing receipt.' },
+      waiver_tool: { type: 'string', description: 'Stages "Inget underlag krävs" for a verifikat that needs none by nature. Never for a missing receipt, nor for an imported verifikat: its underlag is expected in the earlier system and needs no mark.' },
     }),
     annotations: ANNOTATIONS_READ_ONLY,
     // Search-only (issue #2748, paying for the draft-invoice writes): the
@@ -9959,6 +9984,7 @@ export const tools: McpTool[] = [
       const minAmount = typeof args.min_amount === 'number' && Number.isFinite(args.min_amount)
         ? Math.max(0, args.min_amount)
         : 0
+      const includeImported = includeImportedArg(args)
 
       // gross_amount is an aggregate over journal_entry_lines, which PostgREST
       // cannot filter on: filtering it in memory after .range() made
@@ -9974,6 +10000,10 @@ export const tools: McpTool[] = [
         p_limit: limit,
         p_offset: offset,
         ...(until ? { p_until: until } : {}),
+        // An imported verifikat's underlag is kept in the earlier system:
+        // left out unless asked for (underlagInEarlierSystem), and sent only
+        // then, as p_until is.
+        ...(includeImported ? { p_include_imported: true } : {}),
       })
       if (error) throw dbError(error)
 
@@ -13057,6 +13087,146 @@ export const tools: McpTool[] = [
               tool: 'gnubok_mark_invoice_as_paid',
               args: { invoice_id: invoiceId },
             },
+      })
+    },
+  },
+
+  {
+    name: 'gnubok_bulk_send_invoices',
+    keywords: ['skicka fakturor', 'bokför och skicka', 'skicka alla', 'mejla fakturor', 'massutskick', 'fakturaomgång'],
+    title: 'Bulk Send Invoices',
+    // Search-only, as gnubok_bulk_book_invoices: the listed catalog is frozen.
+    catalogVisibility: 'search',
+    description: `Stage emailing up to ${BULK_SEND_MAX_INVOICES} invoice drafts in one approval: each is numbered, issued, booked if the company books at issue, and emailed, in the order given, with its own result. Quotes and credit notes: gnubok_send_invoice. Tell the user a sent invoice is final.`,
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        invoice_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: BULK_SEND_MAX_INVOICES,
+          description: 'Draft invoice ids, sent in this order. Duplicates are sent once.',
+        },
+      },
+      required: ['invoice_ids'],
+    },
+    outputSchema: STAGED_OPERATION_SCHEMA,
+    annotations: ANNOTATIONS_WRITE_OPEN_WORLD,
+    async execute(args, companyId, userId, supabase, actor) {
+      const invoiceIds = bulkSendIds(args.invoice_ids)
+      if (invoiceIds.length === 0) throw badArgument('invoice_ids', 'invoice_ids is required')
+      if (!invoiceIds.every((id) => isUuid(id))) {
+        throw badArgument('invoice_ids', 'invoice_ids must be invoice ids (UUIDs) from gnubok_list_invoices.')
+      }
+      if (invoiceIds.length > BULK_SEND_MAX_INVOICES) {
+        throw badArgument(
+          'invoice_ids',
+          `At most ${BULK_SEND_MAX_INVOICES} invoices per batch: stage the rest as a second batch.`,
+          `Högst ${BULK_SEND_MAX_INVOICES} fakturor per omgång.`,
+        )
+      }
+
+      const emailService = await getEmailService()
+      if (!emailService.isConfigured()) throw registryError('INVOICE_SEND_EMAIL_NOT_CONFIGURED')
+
+      const { data: rows, error: readError } = await supabase
+        .from('invoices')
+        .select('*, customer:customers(*)')
+        .in('id', invoiceIds)
+        .eq('company_id', companyId)
+      if (readError) throw codedRefusal('INTERNAL_ERROR', `Failed to read invoices: ${readError.message}`)
+      const byId = new Map(((rows ?? []) as Invoice[]).map((row) => [row.id, row]))
+
+      // Refused at staging by the rules the approval applies, every draft at
+      // once, so the batch a person approves is the batch that is sent.
+      const issues: FieldIssue[] = []
+      const notes = new Set<string>()
+      for (const [index, invoiceId] of invoiceIds.entries()) {
+        const field = `invoice_ids[${index}]`
+        const invoice = byId.get(invoiceId)
+        if (!invoice) {
+          issues.push({ field, en: 'invoice not found in this company', sv: 'Fakturan finns inte.' })
+          continue
+        }
+        if (invoice.status !== 'draft') {
+          issues.push({ field, en: `status is ${invoice.status}: only drafts are sent here`, sv: 'Fakturan är inget utkast.' })
+          continue
+        }
+        if ((invoice.document_type ?? 'invoice') !== 'invoice' || isCreditNoteDocument(invoice)) {
+          issues.push({
+            field,
+            en: 'not an invoice: send quotes, proformas and credit notes one by one with gnubok_send_invoice',
+            sv: 'Bara fakturor skickas i en omgång.',
+          })
+          continue
+        }
+        if (invoiceLacksCustomer(invoice)) {
+          issues.push({ field, en: 'the draft has no customer', sv: getErrorEntry('INVOICE_CUSTOMER_MISSING')?.message_sv ?? 'Fakturan saknar kund.' })
+          continue
+        }
+        if (!(invoice.customer as Customer).email?.trim()) {
+          issues.push({ field, en: 'the customer has no email address: update the customer first', sv: 'Kunden saknar e-postadress.' })
+          continue
+        }
+        // A missing seller or buyer name or address (crm#2080), as the single send refuses it.
+        const parties = await stagedInvoiceParties(supabase, companyId, invoice)
+        if (parties === 'seller_missing' || parties === 'buyer_missing') {
+          const code = parties === 'seller_missing' ? 'INVOICE_SEND_SELLER_ADDRESS_MISSING' : 'INVOICE_SEND_BUYER_ADDRESS_MISSING'
+          const entry = getErrorEntry(code)
+          issues.push({ field, en: entry?.message_en ?? code, sv: entry?.message_sv ?? code })
+          continue
+        }
+        const note = simplifiedInvoiceNote(parties)
+        if (note) notes.add(note)
+      }
+      if (issues.length > 0) throw fieldValidationError('gnubok_bulk_send_invoices', issues)
+
+      const { data: settings } = await supabase
+        .from('company_settings')
+        .select('accounting_method, defer_invoice_booking')
+        .eq('company_id', companyId)
+        .maybeSingle()
+      const willPost = booksInvoicesOnIssue(settings as Parameters<typeof booksInvoicesOnIssue>[0])
+      const count = invoiceIds.length
+      const what = count === 1 ? '1 kundfaktura' : `${count} kundfakturor`
+
+      return stage({
+        supabase,
+        companyId,
+        userId,
+        type: 'bulk_send_invoices',
+        title: `${willPost ? 'Bokför och skicka' : 'Skicka'} ${what} med e-post`,
+        params: { invoice_ids: invoiceIds },
+        preview: {
+          invoice_count: count,
+          will_post_journal_entry: willPost,
+          // What the batch issues in SEK: the unattended-commit ceiling of an
+          // API key prices the staged operation by it (unattended-limit.ts).
+          // Null when a draft's amount in kronor is unknown (a foreign draft
+          // without a rate): then only a person approves the batch.
+          total_sek: bulkSendAmountSek(invoiceIds.map((invoiceId) => byId.get(invoiceId) as Invoice)),
+          invoices: invoiceIds.map((invoiceId) => {
+            const invoice = byId.get(invoiceId) as Invoice
+            const customer = invoice.customer as Customer
+            return {
+              invoice_id: invoiceId,
+              customer_name: customer.name,
+              customer_email: customer.email,
+              invoice_date: invoice.invoice_date,
+              total: invoice.total,
+              currency: invoice.currency,
+            }
+          }),
+        },
+        actor,
+        ...(notes.size > 0 ? { complianceNote: [...notes].join(' ') } : {}),
+        next: {
+          description:
+            'After approval each result row says sent or failed with its reason. A failed draft is still a draft: fix it and send it with gnubok_send_invoice. One with a journal_entry_id was issued and booked but not emailed: deliver its PDF another way. When the customers pay, mark each invoice paid via gnubok_mark_invoice_as_paid.',
+          tool: 'gnubok_mark_invoice_as_paid',
+        },
       })
     },
   },
