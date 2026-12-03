@@ -12,37 +12,19 @@
 -- type; SECURITY DEFINER and every SET clause are kept. Same signature, six
 -- arguments: CREATE OR REPLACE keeps the grants; they are restated.
 --
--- The partial index the needs-doc set is read from
--- (idx_journal_entries_posted_needs_doc, 20261023093920) holds exactly the
--- needs-doc source types, so it is rebuilt with the new one: a list that
--- differs from the index's still answers the same, only without the index.
--- Plain CREATE INDEX, as there: CONCURRENTLY cannot run inside the migration
--- transaction, and writes to journal_entries wait for the seconds the build
--- takes.
+-- The partial index the needs-doc set is read from holds exactly the
+-- needs-doc source types: a list that differs from the index's still answers
+-- the same, only without the index. Its copy with spend_item was built
+-- CONCURRENTLY in 20261127161250 (idx_journal_entries_posted_needs_doc_next),
+-- so these bodies read it from the moment they commit; 20261127161310 drops
+-- the old index and gives the new one its name. No table lock here: the
+-- functions are replaced, journal_entries is not touched.
 --
 -- Keep the needs-doc list in lockstep with NEEDS_DOC_SOURCE_TYPES
 -- (lib/worklist/types.ts), here, in the index and in
 -- list_verifikat_missing_underlag below.
 --
 -- pg-test: tests/pg/document-surfaces-unification.pg.test.ts, tests/pg/list-verifikat-missing-underlag.pg.test.ts and tests/pg/document-link-strike.pg.test.ts
-
-DROP INDEX IF EXISTS public.idx_journal_entries_posted_needs_doc;
-
-CREATE INDEX idx_journal_entries_posted_needs_doc
-  ON public.journal_entries (company_id, entry_date, voucher_number, id)
-  WHERE status = 'posted'
-    AND source_type IN (
-      'manual',
-      'bank_transaction',
-      'supplier_invoice_registered',
-      'supplier_invoice_paid',
-      'supplier_invoice_cash_payment',
-      'import',
-      'webshop_order',
-      'inbox_item',
-      'pos_daily_sales',
-      'spend_item'
-    );
 
 CREATE OR REPLACE FUNCTION public.verifikat_without_documents(
   p_company_id uuid,

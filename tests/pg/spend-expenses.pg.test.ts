@@ -16,7 +16,13 @@ import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
  *     from members; one live connection per provider; one row per provider
  *     expense; a booked expense is frozen and its voucher link holds;
  *   - 20261127161100_journal_source_type_spend_item.sql: the source type and
- *     the one-live-voucher-per-expense index the booking race relies on.
+ *     the one-live-voucher-per-expense index the booking race relies on
+ *     (20261127161102);
+ *   - the low-lock split of the journal_entries changes: the CHECK added
+ *     NOT VALID and validated apart (161100, 161101), both indexes built
+ *     CONCURRENTLY (161102, 161250) and the needs-doc index swapped in under
+ *     its old name (161310), so the replay ends with the same objects a
+ *     one-transaction build would leave.
  * The needs-doc list (20261127161300) is probed per source type by
  * document-surfaces-unification.pg.test.ts against NEEDS_DOC_SOURCE_TYPES,
  * the voucher-series default (20261127161200) by
@@ -340,5 +346,40 @@ describe('journal_entries: the spend_item source type', () => {
     await expect(insertDraftJournalEntry({ ...other, sourceType: 'spend_item', sourceId: itemId })).resolves.toEqual(
       expect.any(String),
     )
+  })
+
+  it('ends with the CHECK validated, the live index valid and one needs-doc index under its old name', async () => {
+    const check = await getPool().query<{ convalidated: boolean; def: string }>(
+      `SELECT convalidated, pg_get_constraintdef(oid) AS def
+         FROM pg_constraint
+        WHERE conrelid = 'public.journal_entries'::regclass
+          AND conname = 'journal_entries_source_type_check'`,
+    )
+    expect(check.rows).toHaveLength(1)
+    expect(check.rows[0].convalidated).toBe(true)
+    expect(check.rows[0].def).toContain("'spend_item'")
+
+    const indexes = await getPool().query<{ name: string; valid: boolean; is_unique: boolean; def: string }>(
+      `SELECT c.relname AS name, i.indisvalid AS valid, i.indisunique AS is_unique, pg_get_indexdef(i.indexrelid) AS def
+         FROM pg_index i
+         JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = 'public.journal_entries'::regclass
+          AND c.relname IN (
+            'journal_entries_spend_item_live_unique',
+            'idx_journal_entries_posted_needs_doc',
+            'idx_journal_entries_posted_needs_doc_next'
+          )
+        ORDER BY c.relname`,
+    )
+    expect(indexes.rows.map((r) => r.name)).toEqual([
+      'idx_journal_entries_posted_needs_doc',
+      'journal_entries_spend_item_live_unique',
+    ])
+    for (const row of indexes.rows) expect(row.valid).toBe(true)
+    const [needsDoc, live] = indexes.rows
+    expect(needsDoc.is_unique).toBe(false)
+    expect(needsDoc.def).toContain("'spend_item'")
+    expect(needsDoc.def).toContain("'pos_daily_sales'")
+    expect(live.is_unique).toBe(true)
   })
 })

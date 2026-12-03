@@ -8,7 +8,18 @@
 -- (JournalEntrySourceType) and the Zod schema (JournalEntrySourceTypeSchema)
 -- gain the value in the same change.
 --
+-- Added NOT VALID here and validated in 20261127161101: journal_entries is
+-- millions of rows, and a validation inside this transaction would scan them
+-- all under the ACCESS EXCLUSIVE lock the ALTER takes, so every verifikat
+-- read and write would wait for the scan. Here the lock covers only the
+-- catalog change, and the lock timeout fails the migration instead of
+-- queueing every reader behind a long transaction. New rows are checked from
+-- this commit on. The live-verifikat index follows in 20261127161102, built
+-- CONCURRENTLY.
+--
 -- pg-test: covered-by src/lib/bookkeeping/__tests__/source-type-constraint.pg.test.ts and tests/pg/spend-expenses.pg.test.ts
+
+SELECT set_config('lock_timeout', '5s', true);
 
 ALTER TABLE public.journal_entries
   DROP CONSTRAINT IF EXISTS journal_entries_source_type_check;
@@ -43,18 +54,5 @@ ALTER TABLE public.journal_entries
     'tax_account',
     'spend_item'
   )) NOT VALID;
-
-ALTER TABLE public.journal_entries
-  VALIDATE CONSTRAINT journal_entries_source_type_check;
-
--- One live verifikat per expense. Same race guard as
--- journal_entries_pos_daily_sales_live_unique: two concurrent bookings of
--- the same expense must not both post; draft included so the loser fails at
--- the draft insert, before it can spend a voucher number.
-CREATE UNIQUE INDEX IF NOT EXISTS journal_entries_spend_item_live_unique
-  ON public.journal_entries (company_id, source_id)
-  WHERE source_type = 'spend_item'
-    AND source_id IS NOT NULL
-    AND status IN ('draft', 'posted');
 
 NOTIFY pgrst, 'reload schema';
