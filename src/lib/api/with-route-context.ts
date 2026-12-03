@@ -445,6 +445,7 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       // message, code and stack, never a database error's row values.
       if (response?.status === 500 && !errorNotes.errorLogged) {
         const cause = errorNotes.cause === undefined ? undefined : toError(errorNotes.cause)
+        if (cause && errorNotes.causeFrames) cause.stack = `${cause.name}: ${cause.message}\n${errorNotes.causeFrames}`
         ctx.log.error('op answered 500', cause, { status: 500 })
       }
 
@@ -468,10 +469,13 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
         )
       }
       const meta = { durationMs: Date.now() - start, status: response.status }
-      // As an Error: a thrown database error object (`if (error) throw error`)
-      // would otherwise land in the line as fields, its row values included.
+      // errorResponse logged the cause just above, as an Error (toError), at
+      // error level for a 5xx. The 5xx line repeats the outcome only: with the
+      // error again the error tracker got every failure twice. Never the raw
+      // value: a thrown database error object (`if (error) throw error`)
+      // landed in the line as fields, its row values (details) included.
       if (response.status < 500) errLog.warn('op failed', toError(err), meta)
-      else errLog.error('op failed', toError(err), meta)
+      else errLog.error('op failed', meta)
       return response
     }
   }

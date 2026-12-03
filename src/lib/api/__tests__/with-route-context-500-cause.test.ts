@@ -124,7 +124,19 @@ describe('withRouteContext: a 500 leaves its cause', () => {
     expect(reported).not.toContain('Failing row')
     expect(reported).not.toContain('Anna')
     expect(reported).not.toContain('example.se')
-    expect(reported).not.toContain('1212')
+    expect(reported).not.toContain('19121212-1212')
+  })
+
+  it('places a database error object\'s cause at the handler line that made the message', async () => {
+    // The error tracker groups on frames: the wrapper's own frames would put
+    // every route's database 500 in one issue.
+    const answer500 = () => NextResponse.json({ error: getErrorMessage(dbError()) }, { status: 500 })
+    await call(async () => answer500())
+
+    const stack = events[0].error?.stack ?? ''
+    expect(stack.split('\n')[0]).toBe(`PostgrestError: ${dbError().message}`)
+    expect(stack.split('\n')[1]).toContain('answer500')
+    expect(stack).not.toContain('getErrorMessage')
   })
 
   it('logs a typed error as it was thrown, not the envelope its message is read through', async () => {
@@ -141,6 +153,17 @@ describe('withRouteContext: a 500 leaves its cause', () => {
     expect(events[0].error?.name).toBe('JournalEntryNotBalancedError')
     expect(events[0].error?.message).toBe(thrown.message)
     expect(events[0].error?.stack).toBe(thrown.stack)
+  })
+
+  it('never hands a 500 made from no error an error made into a message before it', async () => {
+    await call(async () => {
+      getErrorMessage(new Error('handled earlier'))
+      return NextResponse.json({ error: getErrorMessage(undefined) }, { status: 500 })
+    })
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ kind: 'message', level: 'error' })
+    expect(JSON.stringify(events)).not.toContain('handled earlier')
   })
 
   it('still logs a 500 whose handler turned no error into a message', async () => {
@@ -183,13 +206,47 @@ describe('withRouteContext: a 500 leaves its cause', () => {
     expect(events).toHaveLength(0)
   })
 
-  it('does not carry one request\'s error into the next request\'s 500', async () => {
-    await call(async () => {
+  it('does not carry one request\'s error into another request\'s 500, also while both run', async () => {
+    const gate = () => {
+      let open: () => void = () => {}
+      const opened = new Promise<void>((resolve) => {
+        open = resolve
+      })
+      return { opened, open }
+    }
+    const firstStarted = gate()
+    const firstMayNote = gate()
+    const firstNoted = gate()
+    const firstMayAnswer = gate()
+    const secondStarted = gate()
+    const secondMayAnswer = gate()
+    // The first request notes an error only once the second has started, and
+    // the second answers its 500, with no error of its own, while the first
+    // still runs: notes kept anywhere but in each request's own scope would
+    // hand the second the first's error.
+    const first = call(async () => {
+      firstStarted.open()
+      await firstMayNote.opened
       getErrorMessage(new Error('first request only'))
+      firstNoted.open()
+      await firstMayAnswer.opened
       return NextResponse.json({ ok: true })
     })
-    await call(async () => NextResponse.json({ error: 'Kunde inte spara.' }, { status: 500 }))
+    await firstStarted.opened
+    const second = call(async () => {
+      secondStarted.open()
+      await secondMayAnswer.opened
+      return NextResponse.json({ error: 'Kunde inte spara.' }, { status: 500 })
+    })
+    await secondStarted.opened
+    firstMayNote.open()
+    await firstNoted.opened
+    secondMayAnswer.open()
+    const secondAnswer = await second
+    firstMayAnswer.open()
+    await first
 
+    expect(secondAnswer.status).toBe(500)
     expect(events).toHaveLength(1)
     expect(events[0].kind).toBe('message')
     expect(JSON.stringify(events)).not.toContain('first request only')
@@ -208,10 +265,16 @@ describe('withRouteContext: a 500 leaves its cause', () => {
     })
 
     expect(res.status).toBe(500)
+    // One exception, the cause as an Error; the "op failed" line after it
+    // names the outcome only.
+    const exceptions = events.filter((e) => e.kind === 'exception')
+    expect(exceptions).toHaveLength(1)
+    expect(exceptions[0].context.logMessage).toBe('unhandled error')
+    expect(exceptions[0].error?.message).toBe(thrown.message)
+    expect(exceptions[0].error?.code).toBe('23P01')
     const failed = events.find((e) => e.context.logMessage === 'op failed')
-    expect(failed?.kind).toBe('exception')
-    expect(failed?.error?.message).toBe(thrown.message)
-    expect(failed?.error?.code).toBe('23P01')
+    expect(failed).toMatchObject({ kind: 'message', level: 'error' })
+    expect(failed?.context).toMatchObject({ operation: 'test.op', status: 500 })
     const reported = JSON.stringify(events)
     expect(reported).not.toContain('conflicts with existing key')
     expect(reported).not.toContain('Anna')

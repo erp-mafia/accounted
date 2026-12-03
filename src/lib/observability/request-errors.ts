@@ -25,6 +25,13 @@ import { globalSingleton } from '../global-singleton'
 export interface RequestErrorNotes {
   /** The last error getErrorMessage() turned into a message, as it was given. */
   cause?: unknown
+  /**
+   * The frames of the call that made that message, when the cause is no Error
+   * (a database error object has no stack of its own). Without them the
+   * logged cause would carry the wrapper's frames, and the error tracker,
+   * which groups on frames, would put every route's database 500 in one issue.
+   */
+  causeFrames?: string
   /** True once an error-level line was logged in the scope. */
   errorLogged: boolean
 }
@@ -42,11 +49,34 @@ export function bindRequestErrorStore(store: RequestErrorStore): void {
   binding.store = store
 }
 
-/** Note the error a message is being made from. */
-export function noteErrorCause(err: unknown): void {
-  if (err === null || err === undefined) return
+/**
+ * Note the error a message is being made from. `caller` is the function the
+ * caller's frames start above (getErrorMessage), so a cause without a stack
+ * of its own is placed at the line that made the message.
+ */
+export function noteErrorCause(err: unknown, caller?: (...args: never[]) => unknown): void {
   const notes = binding.store?.getStore()
-  if (notes) notes.cause = err
+  if (!notes) return
+  // A message made from no error: a 500 answered with it has no known cause,
+  // and an error made into a message before it is not that cause.
+  if (err === null || err === undefined) {
+    notes.cause = undefined
+    notes.causeFrames = undefined
+    return
+  }
+  notes.cause = err
+  notes.causeFrames = err instanceof Error ? undefined : framesAbove(caller ?? noteErrorCause)
+}
+
+/** The stack frames above `fn`, without the header line. */
+function framesAbove(fn: (...args: never[]) => unknown): string | undefined {
+  if (typeof Error.captureStackTrace !== 'function') return undefined
+  const holder: { stack?: string } = {}
+  Error.captureStackTrace(holder, fn)
+  const stack = holder.stack
+  if (typeof stack !== 'string') return undefined
+  const newline = stack.indexOf('\n')
+  return newline === -1 ? undefined : stack.slice(newline + 1)
 }
 
 /** Note that an error-level line was logged. */
