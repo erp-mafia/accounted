@@ -49,7 +49,8 @@ import { equalOre, inferDecimalMark, parseSwedishAmount, roundOre, sumOre } from
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants'
 import { splitCsvRecords } from '@/lib/csv-records'
-import type { WebshopPayoutLine, WebshopVatBreakdownLine } from '@/types'
+import type { WebshopVatBreakdownLine } from '@/types'
+import type { WebshopPayoutRecord } from './payout-store'
 import { payoutLines } from './payouts'
 import type { WebshopOrderUpsert } from './types'
 
@@ -112,10 +113,8 @@ export type KustomSettlementRefusal =
   | 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
   /** The file stops inside a quoted field or mid-record: a download that was cut. */
   | 'KUSTOM_SETTLEMENT_CUT_SHORT'
-  /** More sales and returns than KUSTOM_SETTLEMENT_MAX_ROWS. */
+  /** More sales and returns than KUSTOM_SETTLEMENT_MAX_ROWS, or more payouts than KUSTOM_SETTLEMENT_MAX_PAYOUTS. */
   | 'KUSTOM_SETTLEMENT_TOO_MANY_ROWS'
-  /** More payouts than KUSTOM_SETTLEMENT_MAX_PAYOUTS. */
-  | 'KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS'
 
 /** The payout as the summary states it, for booking the bank row by hand. */
 export interface KustomPayout {
@@ -359,7 +358,7 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
   // A payout's block starts at its summary's header and runs to the next one.
   const starts = normalized.flatMap((r, i) => (r.includes('total_settlement_amount') ? [i] : []))
   if (starts.length === 0) return { ok: false, code: 'KUSTOM_SETTLEMENT_NOT_RECOGNIZED' }
-  if (starts.length > KUSTOM_SETTLEMENT_MAX_PAYOUTS) return { ok: false, code: 'KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS' }
+  if (starts.length > KUSTOM_SETTLEMENT_MAX_PAYOUTS) return { ok: false, code: 'KUSTOM_SETTLEMENT_TOO_MANY_ROWS' }
   const state: ReadState = { seen: new Set(), rows: 0 }
   const files: KustomSettlementFile[] = []
   for (const [i, start] of starts.entries()) {
@@ -395,24 +394,39 @@ const RANGE_TERMS: ReadonlyArray<
 ]
 
 /**
- * A report for a date range opens with its sums per currency. A file cut
- * between two payouts, or with a payout taken out, reads clean block by
- * block, so the payouts must add up to those sums, currency by currency.
- * Null when they do, or when the records before the first payout hold no
- * range summary (one payout's report).
+ * A report for a date range opens with its sums, one row per currency. A file
+ * cut between two payouts, or with a payout taken out, reads clean block by
+ * block, so the payouts must add up to those sums, currency by currency. Null
+ * when they do, or when the records before the first payout hold no range
+ * summary (one payout's report).
  */
 function rangeSummaryRefusal(preamble: string[][], files: KustomSettlementFile[]): KustomSettlementRefusal | null {
   const headerAt = preamble.findIndex((r) => r.includes('summary_total_settlement_amount'))
   if (headerAt < 0) return null
   const index = columnIndex(preamble[headerAt])
   const rows: CsvRecord[] = preamble.slice(headerAt + 1).map((fields) => ({ index, fields }))
-  const decimalMark = inferDecimalMark(rows.flatMap((row) => RANGE_TERMS.map(([name]) => cell(row, name))))
-  if (decimalMark === null) return 'KUSTOM_SETTLEMENT_AMOUNT_FORMAT'
+  const currencyOf = (row: CsvRecord) => (cell(row, 'summary_settlement_currency') || 'SEK').toUpperCase()
+  // The summary names each currency once: a second row for one is refused
+  // before any amount is read.
   const stated = new Set<string>()
   for (const row of rows) {
-    const currency = (cell(row, 'summary_settlement_currency') || 'SEK').toUpperCase()
-    stated.add(currency)
-    const payouts = files.filter((f) => f.payout.currency === currency).map((f) => f.payout)
+    if (stated.has(currencyOf(row))) return 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
+    stated.add(currencyOf(row))
+  }
+  const byCurrency = new Map<string, KustomPayout[]>()
+  for (const { payout } of files) {
+    const payouts = byCurrency.get(payout.currency)
+    if (payouts) payouts.push(payout)
+    else byCurrency.set(payout.currency, [payout])
+  }
+  if (![...byCurrency.keys()].every((currency) => stated.has(currency))) return 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
+  const cells = rows.flatMap((row) => RANGE_TERMS.map(([name]) => cell(row, name)))
+  // Whole amounts carry no decimal mark and read the same under either.
+  const decimalMark = inferDecimalMark(cells) ?? (cells.every((c) => /^-?\d*$/.test(c)) ? '.' : null)
+  if (decimalMark === null) return 'KUSTOM_SETTLEMENT_AMOUNT_FORMAT'
+  for (const row of rows) {
+    // A currency no payout has must sum to nothing.
+    const payouts = byCurrency.get(currencyOf(row)) ?? []
     for (const [name, term] of RANGE_TERMS) {
       const value = cell(row, name) === '' ? 0 : parseSwedishAmount(cell(row, name), decimalMark)
       if (value === null) return 'KUSTOM_SETTLEMENT_AMOUNT_FORMAT'
@@ -421,7 +435,7 @@ function rangeSummaryRefusal(preamble: string[][], files: KustomSettlementFile[]
       if (!equalOre(sumOre(payouts.map((p) => p[term])), expected)) return 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
     }
   }
-  return files.every((f) => stated.has(f.payout.currency)) ? null : 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
+  return null
 }
 
 /** One payout's block: its summary header and record, its transaction header and rows. */
@@ -608,16 +622,7 @@ function readPayout(block: string[][], state: ReadState): KustomPayoutOutcome {
 }
 
 /** What the upload stores of a report's payout (webshop_payouts), for its bank row's proposal. */
-export interface KustomPayoutRecord {
-  platform: 'kustom'
-  store_scope: string
-  external_id: string
-  reference: string | null
-  payout_date: string
-  currency: string
-  amount: number
-  lines: WebshopPayoutLine[]
-}
+export type KustomPayoutRecord = WebshopPayoutRecord & { platform: 'kustom' }
 
 /**
  * ⚠️ STORED-KEY FORMAT, as kustomCaptureExternalId: the payout's identity,

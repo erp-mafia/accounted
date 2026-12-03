@@ -10,13 +10,7 @@
         "00000000-0000-4000-8000-0000000e0001"
       ]
     ],
-    "resets": [
-      {
-        "is_business": null,
-        "category": null,
-        "journal_entry_id": null
-      }
-    ],
+    "resets": [],
     "outcome": {
       "status": 200,
       "error": null
@@ -59,13 +53,7 @@
         "00000000-0000-4000-8000-0000000e0004"
       ]
     ],
-    "resets": [
-      {
-        "is_business": null,
-        "category": null,
-        "journal_entry_id": null
-      }
-    ],
+    "resets": [],
     "outcome": {
       "status": 200,
       "error": null

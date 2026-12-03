@@ -238,6 +238,7 @@ import { everyRetagRefused, partialRetagWarning, retagLines } from '@/lib/dimens
 import { IgnoreTransactionParamsSchema } from '@/lib/pending-operations/schemas/ignore-transaction'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import { applyBulkIgnore } from '@/lib/transactions/bulk-ignore'
+import { BANK_ROW_NOT_RELEASED, bankRowReleasedAfterStorno } from '@/lib/transactions/bank-row-after-storno'
 import {
   CreateInvoiceFromSalesOrderParamsSchema,
   CreateSalesOrderParamsSchema,
@@ -4132,11 +4133,12 @@ async function commitUncategorizeTransaction(
   const journalEntryId = params.journal_entry_id as string
   if (!txId || !journalEntryId) return { error: 'transaction_id and journal_entry_id are required', status: 400 }
 
+  let storno: { id?: string } | null
   try {
     // Posting port: the storno records ledger.storno of the bank line, as both
     // uncategorize routes do; inside the approval the link basis resolves to
     // agent_proposed_user_approved.
-    await postingPort.reverseJournalEntry({
+    storno = await postingPort.reverseJournalEntry({
       supabase,
       companyId,
       userId,
@@ -4148,13 +4150,19 @@ async function commitUncategorizeTransaction(
     return failUnlessBookkeepingError(err, 'Reversal failed', 500)
   }
 
-  const { error: updateError } = await supabase
-    .from('transactions')
-    .update({ is_business: null, category: null, journal_entry_id: null })
-    .eq('id', txId)
-    .eq('company_id', companyId)
-
-  if (updateError) return { error: 'Failed to reset transaction', status: 500 }
+  // The storno returned the row to Att bokföra itself (reverseEntry releases
+  // every bank row the verifikat anchored): the approval says what the row
+  // then says. A row that did not come back is a failure after an
+  // irreversible step: failed_partial, never refused. reverseEntry answers
+  // the storno from a last read that can come back empty: the storno is
+  // posted either way, and the verifikat it reversed names it.
+  if (!(await bankRowReleasedAfterStorno(supabase, companyId, txId, journalEntryId))) {
+    return {
+      error: BANK_ROW_NOT_RELEASED.sv,
+      status: 500,
+      partialPostedIds: storno?.id ? { journal_entry_id: storno.id } : { reversed_journal_entry_id: journalEntryId },
+    }
+  }
 
   return { data: { transaction_id: txId, reversed_journal_entry_id: journalEntryId } }
 }

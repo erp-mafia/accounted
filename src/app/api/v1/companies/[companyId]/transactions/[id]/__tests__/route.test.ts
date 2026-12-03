@@ -503,7 +503,11 @@ describe('POST :id/uncategorize', () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        transactions: { data: { id: TX_ID, journal_entry_id: JE_ID }, error: null },
+        // The row as the door reads it, then as the storno's release left it.
+        transactions: [
+          { data: { id: TX_ID, journal_entry_id: JE_ID }, error: null },
+          { data: { journal_entry_id: null }, error: null },
+        ],
         journal_entries: { data: { id: JE_ID, status: 'posted' }, error: null },
       }).supabase,
     )

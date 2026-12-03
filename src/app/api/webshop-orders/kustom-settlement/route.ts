@@ -6,6 +6,7 @@ import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { createServiceClient } from '@/lib/supabase/server'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
+import { storeWebshopPayouts } from '@/lib/webshop-orders/payout-store'
 import {
   kustomImport,
   kustomOrderNumbers,
@@ -136,9 +137,9 @@ export const POST = withRouteContext(
 )
 
 /**
- * A report's payout, once: a second upload finds it by its key. A payout no
- * bank row has claimed takes the report's figures again (a corrected report);
- * a claimed or booked one keeps what it was booked by.
+ * A report's payout, once: a second upload finds it by its key, and a payout
+ * no bank row has claimed takes a corrected report's figures
+ * (storeWebshopPayouts).
  */
 async function storePayout(
   service: ReturnType<typeof createServiceClient>,
@@ -149,20 +150,10 @@ async function storePayout(
 ): Promise<'recorded' | 'none' | 'failed'> {
   const record = kustomPayoutRecord(payout)
   if (record) {
-    const { error: payoutError } = await service
-      .from('webshop_payouts')
-      .upsert({ ...record, company_id: companyId, user_id: userId }, { onConflict: 'company_id,external_id', ignoreDuplicates: true })
-    const { error: refreshError } = payoutError
-      ? { error: null }
-      : await service
-          .from('webshop_payouts')
-          .update({ reference: record.reference, payout_date: record.payout_date, currency: record.currency, amount: record.amount, lines: record.lines })
-          .eq('company_id', companyId)
-          .eq('external_id', record.external_id)
-          .is('transaction_id', null)
-          .is('journal_entry_id', null)
-    if (payoutError || refreshError) {
-      log.error('kustom payout not saved', { reference: payout.reference, error: (payoutError ?? refreshError)?.message })
+    try {
+      await storeWebshopPayouts(service, companyId, userId, [record])
+    } catch (err) {
+      log.error('kustom payout not saved', { reference: payout.reference, error: err instanceof Error ? err.message : String(err) })
       return 'failed'
     }
     return 'recorded'

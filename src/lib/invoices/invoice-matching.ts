@@ -587,14 +587,20 @@ function compareMatches(transaction: Transaction, a: InvoiceMatch, b: InvoiceMat
 }
 
 /**
- * True when the strongest of a row's scored matches shares its place with
- * the next one: nothing in the evidence says which of the two invoices was
- * paid. A bankgiro deposit that carries only an amount, and three tenants
- * sent rent of that amount, is the common case.
+ * The strongest of a row's scored matches (sorted, as matchInvoiceCandidates
+ * answers them) and every match that shares its place: one when it stands
+ * alone, two or more when nothing in the evidence says which of them was
+ * paid, none when nothing matched. A bankgiro deposit that carries only an
+ * amount, and three tenants sent rent of that amount, is the common tie.
  */
+export function strongestMatches(transaction: Transaction, matches: readonly InvoiceMatch[]): InvoiceMatch[] {
+  const [best] = matches
+  return best ? matches.filter((match) => compareMatches(transaction, best, match) === 0) : []
+}
+
+/** True when the strongest of a row's scored matches shares its place with another (strongestMatches). */
 function topMatchIsTied(transaction: Transaction, matches: readonly InvoiceMatch[]): boolean {
-  const [best, runnerUp] = matches
-  return Boolean(best && runnerUp && compareMatches(transaction, best, runnerUp) === 0)
+  return strongestMatches(transaction, matches).length > 1
 }
 
 /**

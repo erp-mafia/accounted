@@ -515,6 +515,21 @@ describe('parseKustomSettlementReport, a report for a date range', () => {
     )
   })
 
+  it('refuses a summary that names a currency twice, and reads one a payout lacks only when it sums to nothing', () => {
+    expect(refusal(rangeReport([SEK_ROW, EUR_ROW, SEK_ROW]))).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+    expect(readAll(rangeReport([SEK_ROW, EUR_ROW, rangeRow('DKK', '0.00', '0.00', '0.00', '0.00', '0.00')]))).toHaveLength(2)
+  })
+
+  it('reads a range summary written in whole amounts', () => {
+    const payout = report({
+      rows: [sale({ captureId: 'cap-77', amount: '125.00', vat: [['2500', '25.00']] })],
+      summary: summaryOf('125.00', '0.00', '125.00').replace('PAY9', 'PAY77'),
+    })
+    const whole = '125;0;0;0;0;0;0;0;0;125;0;SEK;2026-10-31T23:00:00.000Z;2026-11-30T22:59:59.999Z'
+    expect(readAll(rangeReport([whole], [payout])).map((f) => f.payout.reference)).toEqual(['PAY77'])
+    expect(refusal(rangeReport([whole.replace('125;0;0', '124;0;0')], [payout]))).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+  })
+
   it('refuses the whole file when one of its payouts cannot be read', () => {
     const noVat = EURO_PAYOUT.replace(TX_HEADER, TX_HEADER.replace('tax_rate_1;tax_amount_1;tax_rate_2;tax_amount_2;', ''))
     expect(refusal(rangeReport(undefined, [report(), noVat]))).toBe('KUSTOM_SETTLEMENT_NO_CONSUMER_VAT')
@@ -546,7 +561,7 @@ describe('parseKustomSettlementReport, a report for a date range', () => {
         report({ rows: [], summary: summaryOf('0.00', '0.00', '0.00').replace('PAY9', `PAY-E${i}`) }),
       ).join('\n')
     expect(readAll(empty(KUSTOM_SETTLEMENT_MAX_PAYOUTS))).toHaveLength(KUSTOM_SETTLEMENT_MAX_PAYOUTS)
-    expect(refusal(empty(KUSTOM_SETTLEMENT_MAX_PAYOUTS + 1))).toBe('KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS')
+    expect(refusal(empty(KUSTOM_SETTLEMENT_MAX_PAYOUTS + 1))).toBe('KUSTOM_SETTLEMENT_TOO_MANY_ROWS')
   })
 
   it('reads payouts one after another without a range summary', () => {
