@@ -13,7 +13,8 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
-import { amountToOre, BANK_REDATE_MAX_DAYS, bridgesFormerPlaceholder, contentBucketKey, descriptionsBridge, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
+import { amountToOre, BANK_REDATE_MAX_DAYS, bankFeedRowTitle, bridgesFormerPlaceholder, contentBucketKey, descriptionsBridge, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
+import { OPEN_PAYMENTS_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { addDaysIso } from '@/lib/dates/iso'
 import { classifyTransactionMethod } from '@/lib/transactions/transaction-method'
 import { isImportedTransaction } from '@/lib/transactions/origin'
@@ -203,6 +204,30 @@ type StoredDedupRow = {
   currency: string | null
   external_id: string | null
   provider_transaction_id?: string | null
+  /** The counterparty's name and the structured remittance, as the feed stored them (storedDedupText). */
+  merchant_name?: string | null
+  reference?: string | null
+}
+
+/**
+ * The text a stored row is compared by: its immutable bank original, not the
+ * user-editable description, so a title edit never makes the dedup bridge
+ * miss a genuine re-import (description only for rows predating the
+ * original_description column).
+ *
+ * A row the Open Payments feed stored under FALLBACK_DESCRIPTION before the
+ * feed titled a row from the counterparty's name or the structured remittance
+ * is compared by the title the feed gives it now (bankFeedRowTitle), read
+ * from the name and the remittance stored beside it. Its re-read carries
+ * that title, and a row the bank sent no text for is not its copy: compared
+ * by the placeholder, such a row could take a fee's copy in the fee's place,
+ * and the fee then a bank file's copy of itself, so the new row was never
+ * imported.
+ */
+function storedDedupText(tx: StoredDedupRow): string {
+  const text = normalizeImportedDescription(tx.original_description ?? tx.description)
+  if (tx.import_source !== OPEN_PAYMENTS_AGGREGATOR) return text
+  return normalizeImportedDescription(bankFeedRowTitle({ message: text, counterpartyName: tx.merchant_name, reference: tx.reference }))
 }
 
 /**
@@ -256,7 +281,7 @@ export async function buildExistingTransactionMaps(
     const bookedRows = await fetchAllRows<StoredDedupRow>(({ from, to }) =>
       supabase
         .from('transactions')
-        .select('id, date, amount, original_description, description, cash_account_id, import_source, bank_connection_id, currency, external_id, provider_transaction_id')
+        .select('id, date, amount, original_description, description, cash_account_id, import_source, bank_connection_id, currency, external_id, provider_transaction_id, merchant_name, reference')
         .eq('company_id', companyId)
         .not('journal_entry_id', 'is', null)
         .gte('date', dateFrom)
@@ -267,10 +292,8 @@ export async function buildExistingTransactionMaps(
 
     for (const tx of bookedRows) {
       // Key off the immutable bank original, not the user-editable
-      // description: a title edit must never make the dedup bridge miss a
-      // genuine re-import. Falls back to description for rows predating the
-      // original_description column.
-      const text = normalizeImportedDescription(tx.original_description ?? tx.description)
+      // description (storedDedupText).
+      const text = storedDedupText(tx)
       const key = addToBucket(
         booked,
         tx.id ?? null,
@@ -301,7 +324,7 @@ export async function buildExistingTransactionMaps(
     const unbookedRows = await fetchAllRows<StoredDedupRow>(({ from, to }) =>
       supabase
         .from('transactions')
-        .select('id, date, amount, original_description, description, cash_account_id, import_source, bank_connection_id, currency, external_id, provider_transaction_id')
+        .select('id, date, amount, original_description, description, cash_account_id, import_source, bank_connection_id, currency, external_id, provider_transaction_id, merchant_name, reference')
         .eq('company_id', companyId)
         .is('journal_entry_id', null)
         .not('import_source', 'is', null)
@@ -316,7 +339,7 @@ export async function buildExistingTransactionMaps(
     for (const tx of unbookedRows) {
       // See booked-map note: dedup on the immutable bank original so a
       // user title edit cannot reopen the duplicate-import window.
-      const text = normalizeImportedDescription(tx.original_description ?? tx.description)
+      const text = storedDedupText(tx)
       const key = addToBucket(
         unbookedImported,
         tx.id ?? null,
@@ -552,6 +575,14 @@ export interface IngestDedupState {
   unmatchedIncomingByBucket: Map<string, number>
   /** Guarded booked hand-entered candidates per bucket (import-feed batches only). */
   bookedHandEnteredByBucket: Map<string, number>
+  /**
+   * Buckets where the books held a row with no text on the batch's account
+   * before any row was decided: stored under FALLBACK_DESCRIPTION with no name
+   * or remittance beside it (storedDedupText). Read only for a row titled from
+   * its remittance (RawTransaction.was_placeholder_titled), which may be that
+   * row's re-read now that the bank sent the text (decideIngestRow).
+   */
+  textlessStoredBuckets: ReadonlySet<string>
 }
 
 /**
@@ -618,6 +649,19 @@ export function buildIngestDedupState(input: {
     }
   }
 
+  // Read before Layer 1 takes any stored row out, so a copy an id claims
+  // still counts (IngestDedupState.textlessStoredBuckets).
+  const textlessStoredBuckets = new Set<string>()
+  if (rows.some((raw) => raw.was_placeholder_titled === true)) {
+    for (const bucket of [existingMaps.booked, existingMaps.unbookedImported]) {
+      for (const [k, entries] of bucket) {
+        const textless = entries.some((entry) =>
+          bridgesFormerPlaceholder(true, entry.desc) && sameCashAccount(cashAccountId, entry.cashAccountId, physicalKeyById))
+        if (textless) textlessStoredBuckets.add(k)
+      }
+    }
+  }
+
   // A stored row an incoming id names is accounted for by Layer 1: take it out
   // of the content buckets BEFORE any row is decided, so no other incoming row
   // (earlier in the batch or later) can also be deduped against it. Counting
@@ -677,6 +721,7 @@ export function buildIngestDedupState(input: {
     crossSourceStoredByBucket,
     unmatchedIncomingByBucket,
     bookedHandEnteredByBucket,
+    textlessStoredBuckets,
   }
 }
 
@@ -807,6 +852,15 @@ export type IngestRowDecision =
  * cross-channel mirror twin and is not counted for the mirror's symmetry. Only
  * a bridging text can still take it, as when the hold itself is read again.
  *
+ * Own-feed text guard: a row titled from its remittance
+ * (RawTransaction.was_placeholder_titled) in a bucket where the books held a
+ * row with no text (IngestDedupState.textlessStoredBuckets) takes by that new
+ * text only a row of its own feed. The row with no text may be its copy,
+ * stored before the bank sent the remittance, and a row with no text in the
+ * batch may have taken it; a bank file's copy of the fee taken as well would
+ * skip both rows, and one of them would never be imported. Other channels'
+ * rows it reaches as its former title did: the placeholder and the mirrors.
+ *
  * @param description the row's normalized description (normalizeImportedDescription)
  */
 export function decideIngestRow(
@@ -840,6 +894,8 @@ export function decideIngestRow(
     batchIsImportFeed &&
     (bookedHandEnteredByBucket.get(bucketKey) ?? 0) > 0 &&
     unmatchedIncomingByBucket.get(bucketKey) === bookedHandEnteredByBucket.get(bucketKey)
+  // Own-feed text guard (see above).
+  const textInOwnFeedOnly = raw.was_placeholder_titled === true && state.textlessStoredBuckets.has(bucketKey)
   const consumeBridgingTwin = (bucket: DescBucket, ownTextOnly = false): BucketEntry | null => {
     const entries = bucket.get(bucketKey)
     if (!entries || entries.length === 0) return null
@@ -870,7 +926,8 @@ export function decideIngestRow(
       // booking. Dropping the incoming row against it would lose a real
       // movement, so it is not a candidate on any path.
       if (isOtherBookingOfSameFeed(state, raw, entry)) continue
-      if (descriptionsBridge(description, entry.desc) && entry.desc.length > bestLen) {
+      const textReaches = !textInOwnFeedOnly || entry.source === batchSource
+      if (textReaches && descriptionsBridge(description, entry.desc) && entry.desc.length > bestLen) {
         bestIdx = i
         bestLen = entry.desc.length
       }

@@ -63,6 +63,39 @@ export function normalizeImportedDescription(raw: string | null | undefined): st
 }
 
 /**
+ * Whether a text from the bank is the bank's own words: not one ingest stores
+ * as FALLBACK_DESCRIPTION (empty, 'Unknown', or the placeholder itself, which
+ * the bank-feed service gives a row whose message and counterparty name it
+ * found empty).
+ */
+export function isBankText(text: string | null | undefined): text is string {
+  return normalizeImportedDescription(text).toLowerCase() !== FALLBACK_DESCRIPTION.toLowerCase()
+}
+
+/**
+ * A bank-feed row's title: the bank's message, else the counterparty's name,
+ * else the structured remittance (`reference`). Swedbank and the savings
+ * banks read through it send the only text of a bank fee, an interest
+ * posting or a transfer there ("Pris banktjänster enligt faktura",
+ * "Utlåningsränta"). FALLBACK_DESCRIPTION only when the bank sent no text.
+ *
+ * The one definition of the Open Payments feed's title (mapBankFeedRows in
+ * lib/bank-feed/sync.ts), and of the text dedup compares a row that feed
+ * stored under the placeholder by, read from the name and the remittance
+ * stored beside it (storedDedupText in lib/transactions/ingest.ts).
+ */
+export function bankFeedRowTitle(row: {
+  message: string | null | undefined
+  counterpartyName: string | null | undefined
+  reference: string | null | undefined
+}): string {
+  if (isBankText(row.message)) return row.message
+  if (isBankText(row.counterpartyName)) return row.counterpartyName
+  if (isBankText(row.reference)) return row.reference.trim()
+  return FALLBACK_DESCRIPTION
+}
+
+/**
  * Build stable, collision-safe `external_id`s for a batch of bank transactions
  * whose provider does not supply a reliable stable id (e.g. Enable Banking).
  *
@@ -496,7 +529,9 @@ export function descriptionsBridge(
  * The bridge an incoming row keeps from its former title. A bank-feed row
  * whose title now comes from the bank's structured remittance was titled
  * FALLBACK_DESCRIPTION before (RawTransaction.was_placeholder_titled), and a
- * copy stored then keeps that placeholder as its original description. Such a
+ * copy stored then keeps that placeholder as its original description. Dedup
+ * reads a copy that holds the remittance by it (storedDedupText in ingest.ts);
+ * this bridge is for a copy stored before the bank sent the remittance. Such a
  * row also bridges what the placeholder bridged, so its re-read still pairs
  * with that copy: exactly the pairing it had under its former title, never a
  * wider one. Callers try it only after descriptionsBridge found no twin, so a

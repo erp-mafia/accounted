@@ -44,9 +44,10 @@ const bankRow = (overrides: Partial<NormalizedBankTransaction>): NormalizedBankT
   proprietary_bank_transaction_code: null,
   ...overrides,
 })
+const FEE_TEXT = 'Pris banktjänster enligt faktura'
 /** Swedbank's monthly fee: no message, no counterparty, the text in the structured remittance. */
 const bankFee = (overrides: Partial<NormalizedBankTransaction> = {}) =>
-  bankRow({ description: FALLBACK_DESCRIPTION, reference: 'Pris banktjänster enligt faktura', ...overrides })
+  bankRow({ description: FALLBACK_DESCRIPTION, reference: FEE_TEXT, ...overrides })
 
 /** One read, as the sync maps it today. */
 const read = (rows: NormalizedBankTransaction[]): RawTransaction[] =>
@@ -56,6 +57,26 @@ const read = (rows: NormalizedBankTransaction[]): RawTransaction[] =>
 const readBeforeRemittanceTitle = (rows: NormalizedBankTransaction[]): RawTransaction[] =>
   read(rows).map(({ was_placeholder_titled: wasPlaceholder, ...row }) =>
     wasPlaceholder ? { ...row, description: FALLBACK_DESCRIPTION } : row)
+
+/**
+ * The two copies the feed may hold of a fee it stored under the placeholder:
+ * with the remittance stored beside it (every such copy in production), and
+ * one stored before the bank sent the remittance at all.
+ */
+const storedCopies: Array<[string, (rows: NormalizedBankTransaction[]) => RawTransaction[]]> = [
+  ['beside its remittance', readBeforeRemittanceTitle],
+  ['before the bank sent its remittance', (rows) => read(rows.map((row) => ({ ...row, reference: null })))],
+]
+
+/** The order the bank lists a fee and a row with no text on the same day and amount. */
+const orders: Array<[string, (fee: NormalizedBankTransaction, textless: NormalizedBankTransaction) => NormalizedBankTransaction[]]> = [
+  ['the fee first', (fee, textless) => [fee, textless]],
+  ['the row with no text first', (fee, textless) => [textless, fee]],
+]
+
+/** A bank file's copy of the fee, titled with its text. */
+const seedBankFileFee = (db: IngestFakeDb) =>
+  db.seed({ date: '2026-11-15', description: FEE_TEXT, amount: -50, import_source: 'csv_swedbank', external_id: 'csv-fee' })
 
 const ingest = (db: IngestFakeDb, rows: RawTransaction[]) =>
   ingestTransactions(db.supabase as never, FAKE_COMPANY_ID, 'user-1', rows)
@@ -72,10 +93,10 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(card).not.toHaveProperty('was_placeholder_titled')
   })
 
-  it('pairs a re-dated entry with its stored placeholder copy by the bank id', async () => {
+  it.each(storedCopies)('pairs a re-dated entry with its placeholder copy stored %s by the bank id', async (_copy, storeEarlier) => {
     const db = createIngestFakeDb()
     const card = bankRow({ provider_transaction_id: 'card-1', amount: -129 })
-    expect((await ingest(db, readBeforeRemittanceTitle([card, bankFee({ provider_transaction_id: 'fee-1' })]))).imported).toBe(2)
+    expect((await ingest(db, storeEarlier([card, bankFee({ provider_transaction_id: 'fee-1' })]))).imported).toBe(2)
     expect(db.stored().map((row) => row.original_description)).toContain(FALLBACK_DESCRIPTION)
 
     // The bank dates the fee one day later on the next read.
@@ -86,10 +107,10 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(db.stored().filter((row) => row.provider_transaction_id === 'fee-1')).toHaveLength(1)
   })
 
-  it('pairs a same-day entry without a bank id with its stored placeholder copy when the bank lists the day in another order', async () => {
+  it.each(storedCopies)('pairs a same-day entry without a bank id with its placeholder copy stored %s when the bank lists the day in another order', async (_copy, storeEarlier) => {
     const db = createIngestFakeDb()
     const card = bankRow({ description: 'Kortköp ICA' })
-    expect((await ingest(db, readBeforeRemittanceTitle([bankFee(), card]))).imported).toBe(2)
+    expect((await ingest(db, storeEarlier([bankFee(), card]))).imported).toBe(2)
 
     const result = await ingest(db, read([card, bankFee()]))
 
@@ -97,9 +118,9 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(db.stored()).toHaveLength(2)
   })
 
-  it('pairs it by content when the stored copy carries no id of the same family', async () => {
+  it.each(storedCopies)('pairs it by content with its placeholder copy stored %s when that copy carries no id of the same family', async (_copy, storeEarlier) => {
     const db = createIngestFakeDb()
-    const [stored] = readBeforeRemittanceTitle([bankFee()])
+    const [stored] = storeEarlier([bankFee()])
     expect((await ingest(db, [{ ...stored, external_id: 'eb_legacy_fee' }])).imported).toBe(1)
 
     const result = await ingest(db, read([bankFee()]))
@@ -137,14 +158,70 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(db.stored()).toHaveLength(2)
   })
 
+  describe.each([
+    ['its remittance', {}],
+    ['the counterparty name', { counterparty_name: FEE_TEXT, reference: null }],
+  ] as Array<[string, Partial<NormalizedBankTransaction>]>)('a fee whose text is %s', (_field, text) => {
+    it.each(orders)('imports a new row with no text beside the fee the books hold twice, from the feed under the placeholder and from a bank file (%s)', async (_order, listed) => {
+      const db = createIngestFakeDb()
+      // The feed stored the fee under the placeholder with its text beside
+      // it; a bank file stored the same fee again, titled with that text.
+      expect((await ingest(db, readBeforeRemittanceTitle([bankFee(text)]))).imported).toBe(1)
+      seedBankFileFee(db)
+      const rows = read(listed(bankFee(text), bankFee({ reference: null })))
+      const storedBefore = db.stored().length
+
+      const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+      const result = await ingest(db, rows)
+
+      // The fee is the one the feed stored; the row with no text is new.
+      expect(result.imported).toBe(1)
+      const added = db.stored().slice(storedBefore)
+      expect(added).toHaveLength(1)
+      expect(added[0]).toMatchObject({ description: FALLBACK_DESCRIPTION, merchant_name: null, reference: null })
+      expect(preview.map((row) => row.would_skip)).toEqual(rows.map((row) => row.was_placeholder_titled === true))
+    })
+  })
+
+  it.each(orders)('imports a new row with no text when the feed stored the fee before the bank sent its remittance, and a bank file holds the fee (%s)', async (_order, listed) => {
+    const db = createIngestFakeDb()
+    // The copy the feed stored has no text, like the new row; a bank file
+    // stored the fee again, titled with its text.
+    expect((await ingest(db, read([bankFee({ reference: null })]))).imported).toBe(1)
+    seedBankFileFee(db)
+    const rows = read(listed(bankFee(), bankFee({ reference: null })))
+    const storedBefore = db.stored().length
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+    const result = await ingest(db, rows)
+
+    // Nothing tells whose copy the stored row without text is, so the fee
+    // pairs as its former title did and one of the two is imported: never
+    // both skipped against the one fee.
+    expect(result.imported).toBe(1)
+    expect(db.stored().slice(storedBefore)).toHaveLength(1)
+    expect(preview.filter((row) => !row.would_skip)).toHaveLength(1)
+  })
+
+  it('compares a bank file row stored without a title by the placeholder, whatever reference it carries', async () => {
+    const db = createIngestFakeDb()
+    db.seed({ date: '2026-11-15', description: FALLBACK_DESCRIPTION, reference: '4711000000009', amount: -50, import_source: 'csv_swedbank', external_id: 'csv-row-1' })
+
+    // The same row in a second upload of the period, under another row id.
+    const result = await ingest(db, [{ date: '2026-11-15', description: '', reference: '4711000000009', amount: -50, currency: 'SEK', external_id: 'csv-row-2', import_source: 'csv_swedbank' }])
+
+    expect(result.imported).toBe(0)
+    expect(result.duplicates_by_reason).toMatchObject({ content_match_unbooked: 1 })
+  })
+
   it('reads a placeholder the service names in English as no message', () => {
     const [unknown] = read([bankRow({ description: 'Unknown', reference: 'Utlåningsränta' })])
     expect(unknown).toMatchObject({ description: 'Utlåningsränta', was_placeholder_titled: true })
   })
 
-  it('the preview says what the commit does', async () => {
+  it.each(storedCopies)('the preview says what the commit does, the copy stored %s', async (_copy, storeEarlier) => {
     const db = createIngestFakeDb()
-    await ingest(db, readBeforeRemittanceTitle([bankFee(), bankRow({ description: 'Kortköp ICA' })]))
+    await ingest(db, storeEarlier([bankFee(), bankRow({ description: 'Kortköp ICA' })]))
     const writesBefore = db.writes.length
 
     const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, read([bankRow({ description: 'Kortköp ICA' }), bankFee()]))

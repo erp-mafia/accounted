@@ -4682,9 +4682,10 @@ export interface RawTransaction {
   /**
    * The feed titled this row "Okänd transaktion" (FALLBACK_DESCRIPTION) before
    * it took the title from the bank's structured remittance, so a copy stored
-   * earlier keeps the placeholder as its original description. Dedup lets the
-   * row pair with such a copy when no stored row carries its own text
-   * (bridgesFormerPlaceholder). Never stored.
+   * earlier keeps the placeholder as its original description. Dedup reads
+   * such a copy by the remittance stored beside it (storedDedupText), and lets
+   * the row pair with a copy stored before the bank sent the remittance when
+   * no stored row carries its own text (bridgesFormerPlaceholder). Never stored.
    */
   was_placeholder_titled?: boolean
   /** The archived raw bank response (document_attachments) this row arrived in. */
