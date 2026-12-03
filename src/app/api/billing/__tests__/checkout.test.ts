@@ -54,6 +54,13 @@ vi.mock('@/lib/stripe/client', () => ({
   priceIdForPlan: vi.fn().mockReturnValue('price_123'),
 }))
 
+// The byrå's ask to pay (lib/byra-billing) has its own tests; here only how
+// it moves the first charge. None by default.
+const readByraPayRequestMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/byra-billing/actions', () => ({
+  readByraPayRequest: (...args: unknown[]) => readByraPayRequestMock(...args),
+}))
+
 import { POST } from '../checkout/route'
 
 const routeParams = { params: Promise.resolve({}) }
@@ -81,6 +88,7 @@ beforeEach(() => {
     lookupFailed: false,
   }))
   guardSandboxMock.mockResolvedValue(null)
+  readByraPayRequestMock.mockResolvedValue(null)
   requireAuthMock.mockResolvedValue({
     user: { id: 'user-1', email: 'u@example.com', is_anonymous: false },
     supabase: userSupabase,
@@ -327,6 +335,32 @@ describe('POST /api/billing/checkout', () => {
         }),
       })
     )
+  })
+
+  it("defers the first charge to the end of the byrå's test for a client its byrå asked to pay itself", async () => {
+    const testEnd = new Date(Date.now() + 20 * 24 * 3600 * 1000).toISOString()
+    readByraPayRequestMock.mockResolvedValue({ teamName: 'Byrån AB', chargeFrom: testEnd })
+    enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+    enqueue({ data: null }) // no trial grant: byrå clients have none
+    sessionsCreate.mockResolvedValue({ url: 'https://stripe.test/session' })
+
+    const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: {} })
+    const { status } = await parseJsonResponse(await POST(req, routeParams))
+
+    expect(status).toBe(200)
+    expect(readByraPayRequestMock).toHaveBeenCalledWith(serviceSupabase, 'company-1')
+    expect(sessionsCreate.mock.calls[0][0].subscription_data.trial_end).toBe(Math.floor(new Date(testEnd).getTime() / 1000))
+  })
+
+  it('fails closed (500, no Stripe session) when the byrå ask cannot be read', async () => {
+    readByraPayRequestMock.mockRejectedValue(new Error('byra_company_payers read failed'))
+    enqueue({ data: { stripe_customer_id: 'cus_existing' } })
+    enqueue({ data: null })
+
+    const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: {} })
+    const res = await POST(req, routeParams)
+    expect(res.status).toBe(500)
+    expect(sessionsCreate).not.toHaveBeenCalled()
   })
 
   it('bills immediately when the trial is inside the 48h Stripe floor', async () => {

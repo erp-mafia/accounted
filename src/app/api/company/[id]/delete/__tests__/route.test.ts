@@ -39,6 +39,13 @@ vi.mock('@/lib/stripe/company-subscription', () => ({
   endCompanySubscriptions: (...args: unknown[]) => subscriptionMocks.end(...args),
 }))
 
+// A company its byrå pays for leaves the byrå's subscription (lib/byra-billing,
+// its own tests in actions.test.ts). By default nobody pays for it.
+const releaseByraMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/byra-billing/actions', () => ({
+  releaseByraPaidCompany: (...args: unknown[]) => releaseByraMock(...args),
+}))
+
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getActiveCompanyId } from '@/lib/company/active-company'
@@ -128,6 +135,7 @@ beforeEach(() => {
   mockGetActiveCompanyId.mockResolvedValue('c2')
   subscriptionMocks.readRef.mockResolvedValue(null)
   subscriptionMocks.end.mockResolvedValue([])
+  releaseByraMock.mockResolvedValue(undefined)
 })
 
 describe('POST /api/company/[id]/delete', () => {
@@ -471,6 +479,30 @@ describe('POST /api/company/[id]/delete: the company subscription', () => {
     expect(body.error).toContain('abonnemang')
     expect(updateSpies.companies).not.toHaveBeenCalled()
     expect(emitted).toHaveLength(0)
+  })
+
+  it("takes the company out of its byrå's subscription before the archive", async () => {
+    const { updateSpies } = ownerOfAcme()
+    releaseByraMock.mockResolvedValue(undefined)
+
+    const { status } = await parseJsonResponse(await POST(archiveRequest(), createMockRouteParams({ id: 'c1' })))
+
+    expect(status).toBe(200)
+    expect(releaseByraMock).toHaveBeenCalledWith(expect.anything(), stripeClient, 'c1')
+    expect(releaseByraMock.mock.invocationCallOrder[0]).toBeLessThan(updateSpies.companies.mock.invocationCallOrder[0])
+  })
+
+  it("does not archive (502) when the company cannot leave its byrå's subscription", async () => {
+    const { updateSpies } = ownerOfAcme()
+    releaseByraMock.mockRejectedValue(new Error('stripe down'))
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(
+      await POST(archiveRequest(), createMockRouteParams({ id: 'c1' })),
+    )
+
+    expect(status).toBe(502)
+    expect(body.error).toContain('byråns abonnemang')
+    expect(updateSpies.companies).not.toHaveBeenCalled()
   })
 
   it('does not archive when the subscription row cannot be read', async () => {

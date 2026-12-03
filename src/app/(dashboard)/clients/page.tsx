@@ -1,16 +1,28 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { getTranslations } from 'next-intl/server'
+import { getLocale, getTranslations } from 'next-intl/server'
+import { ATTN_ACTION_CLASS, AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
+import { hasFullAccess } from '@/lib/byra-billing/access-state'
+import { byraBillingConfigured, byraCompanyPriceId } from '@/lib/byra-billing/config'
+import { loadByraAccess } from '@/lib/byra-billing/load-access'
+import { loadByraPrice } from '@/lib/byra-billing/price'
+import { byraPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
+import { getStripe } from '@/lib/stripe/client'
+import { createServiceClient } from '@/lib/supabase/server'
+import { createLogger } from '@/lib/logger'
+import { formatDateLong, formatKronor } from '@/lib/utils'
 import { getDashboardAuthContext } from '../request-context'
 import ClientsTable from './ClientsTable'
 import NewClientCompanyButton from './NewClientCompanyButton'
 import TakeInCompanyButton from './TakeInCompanyButton'
 
 export const dynamic = 'force-dynamic'
+
+const log = createLogger('clients/page')
 
 /**
  * Byrå cockpit: the client list (WL-14). Five urgency-sorted columns per
@@ -19,7 +31,11 @@ export const dynamic = 'force-dynamic'
  * only aggregates; acting on a client happens by jumping in, which switches
  * the active company.
  */
-export default async function ClientsPage() {
+export default async function ClientsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
   const { supabase, user } = await getDashboardAuthContext()
   if (!user) {
     redirect('/login')
@@ -39,6 +55,42 @@ export default async function ClientsPage() {
   const campaign = switchCampaign()
   const bankSwitchCampaign = campaign.on ? { deadline: campaign.deadline, passed: switchDaysLeft(campaign.deadline) < 0 } : null
 
+  // Who pays for each client's full access (lib/byra-billing), where byrå
+  // billing is on. The overview above checked the byrå membership; the
+  // service client reads the team's grants and subscription for it.
+  // Best-effort, like the bank switch column: a failed read leaves the
+  // column out rather than failing the client list.
+  const locale = await getLocale()
+  let access: ClientsAccessView | null = null
+  if (byraBillingConfigured()) {
+    try {
+      const overviewAccess = await loadByraAccess(
+        createServiceClient(),
+        overview.team.id,
+        overview.clients.map((c) => c.companyId),
+      )
+      // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
+      const price = overviewAccess.licence.kind === 'agreement' ? null : await loadByraPrice(getStripe(), byraCompanyPriceId()!)
+      access = {
+        licence: overviewAccess.licence,
+        companies: Object.fromEntries(overviewAccess.companies),
+        paidCount: overviewAccess.paidCount,
+        subscriptionLive: overviewAccess.subscription?.row.status === 'active' || overviewAccess.subscription?.row.status === 'trialing',
+        price: byraPriceView(price, overviewAccess.paidCount),
+        canManage: canCreate,
+      }
+    } catch (error) {
+      log.warn('client access read failed: the access column is left out', { error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  const showAccess = access !== null && access.licence.kind !== 'agreement'
+  const fullCount = access ? Object.values(access.companies).filter((c) => hasFullAccess(c.state, access.licence)).length : 0
+  const paidAmount =
+    access?.price && access.paidCount > 0
+      ? t(access.price.interval === 'year' ? 'per_year' : 'per_month', { amount: formatKronor(access.price.totalNowOre / 100) })
+      : null
+  const paidReturn = (await searchParams).access === 'paid'
+
   return (
     <div className="space-y-8">
       <PageHeader
@@ -48,12 +100,48 @@ export default async function ClientsPage() {
             <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
               <Link href="/clients/access">{t('access_link')}</Link>
             </Button>
+            {showAccess && canCreate && (
+              <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
+                <Link href="/clients/billing">{t('billing_link')}</Link>
+              </Button>
+            )}
             {canCreate && <TakeInCompanyButton />}
             {canCreate && <NewClientCompanyButton />}
           </div>
         }
       />
-      <ClientsTable clients={overview.clients} bankSwitchCampaign={bankSwitchCampaign} canEditClientNumber={canCreate} canCreate={canCreate} />
+      {showAccess && access && (
+        <div className="space-y-2">
+          {/* One attention line at a time: back from Stripe, the card line; then the test's end. */}
+          {paidReturn ? (
+            <AttnLine tone="info">{t('access_paid_return')}</AttnLine>
+          ) : access.licence.kind === 'test' ? (
+            <AttnLine>{t('access_test_notice', { date: formatDateLong(access.licence.endsAt, locale) })}</AttnLine>
+          ) : (
+            overview.clients.length > 0 && (
+              <p className="text-[13px] text-muted-foreground">
+                {t('access_summary', { full: fullCount, total: overview.clients.length })}
+                {paidAmount && <>, {t('access_summary_paid', { count: access.paidCount, amount: paidAmount })}</>}
+                {canCreate && (
+                  <>
+                    {' '}
+                    <Link href="/clients/billing" className={ATTN_ACTION_CLASS}>
+                      {t('billing_link')}
+                    </Link>
+                  </>
+                )}
+              </p>
+            )
+          )}
+        </div>
+      )}
+      <ClientsTable
+        clients={overview.clients}
+        bankSwitchCampaign={bankSwitchCampaign}
+        canEditClientNumber={canCreate}
+        canCreate={canCreate}
+        access={access}
+      />
     </div>
   )
 }

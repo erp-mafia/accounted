@@ -7,7 +7,9 @@
  *   trial         the seeded trial: covers nothing
  *   seat          a multi_user grant: a seat, never the paid product
  *   subscription  a Stripe grant: the company's own subscription
- *   team          a team-scoped grant: a byrå's agreement (lib/entitlements/team-agreement.ts)
+ *   team          a team-scoped grant: a byrå's agreement (lib/entitlements/team-agreement.ts),
+ *                 or a byrå grant: the byrå pays for this company on its own
+ *                 subscription (lib/stripe/team-subscription.ts)
  *   agreement     any other company-scoped grant given by hand (manual, comp,
  *                 connector): an agreement without a Stripe customer behind it
  *
@@ -29,7 +31,7 @@ export function grantCoverage(row: Pick<CoverageGrantRow, 'capability_key' | 'so
   if (row.source === 'trial') return 'trial'
   if (row.capability_key === CAPABILITY.multi_user) return 'seat'
   if (row.source === 'stripe') return 'subscription'
-  if (row.team_id) return 'team'
+  if (row.team_id || row.source === 'byra') return 'team'
   return 'agreement'
 }
 

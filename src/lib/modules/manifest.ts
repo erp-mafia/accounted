@@ -716,7 +716,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     layer: 'surface',
     // supplier-invoices: the client list's Väntar på kund and Redo att betala read its attest queues (crm#1569).
     uses: ['bank-feed', 'deadlines', 'supplier-invoices'],
-    libFolders: ['byra', 'clients', 'portfolio'],
+    // byra-billing: the firm chooses which clients keep full access and who pays.
+    libFolders: ['byra', 'byra-billing', 'clients', 'portfolio'],
     // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
     operationPrefixes: ['byra-tasks'],
     v1Segments: ['portfolio', 'byra', 'byra-tasks'],

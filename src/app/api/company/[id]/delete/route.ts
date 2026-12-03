@@ -10,6 +10,7 @@ import { getMailSearchService } from '@/lib/mail-search/service'
 import { getActiveCompanyId } from '@/lib/company/active-company'
 import { getStripe } from '@/lib/stripe/client'
 import { endCompanySubscriptions, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
+import { releaseByraPaidCompany } from '@/lib/byra-billing/actions'
 
 // company.deleted ends the company's bank connections at the bank inline
 // (lib/events/handlers/company-deleted-bank-feed-handler.ts), up to 30 s a
@@ -151,6 +152,19 @@ export async function POST(
     log.error('Failed to end the company subscription before archive', err, { companyId })
     return NextResponse.json(
       { error: 'Kunde inte avsluta företagets abonnemang. Försök igen om en stund.' },
+      { status: 502 }
+    )
+  }
+
+  // 3c. A company its byrå pays for leaves the byrå's subscription
+  // (lib/byra-billing), on the same terms as 3b: the byrå is not charged for
+  // a company nobody can open, and a failure leaves the company visible.
+  try {
+    await releaseByraPaidCompany(service, getStripe(), companyId)
+  } catch (err) {
+    log.error("Failed to take the company out of its byrå's subscription before archive", err, { companyId })
+    return NextResponse.json(
+      { error: 'Kunde inte ta bort företaget från byråns abonnemang. Försök igen om en stund.' },
       { status: 502 }
     )
   }

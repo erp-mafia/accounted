@@ -1,0 +1,224 @@
+import { redirect } from 'next/navigation'
+import { getLocale, getTranslations } from 'next-intl/server'
+import { AttnLine } from '@/components/ui/attn-line'
+import { EmptyState } from '@/components/ui/empty-state'
+import { PageHeader } from '@/components/ui/page-header'
+import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
+import { loadByraStripeView } from '@/lib/byra-billing/billing-page'
+import { byraBillingConfigured, byraCompanyPriceId } from '@/lib/byra-billing/config'
+import { loadByraAccess } from '@/lib/byra-billing/load-access'
+import { byraPriceIsFlat, byraTotalOre, byraUnitOreAt, loadByraPrice } from '@/lib/byra-billing/price'
+import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { getStripe } from '@/lib/stripe/client'
+import { createServiceClient } from '@/lib/supabase/server'
+import { cn, formatDate, formatDateLong, formatKronor } from '@/lib/utils'
+import { getDashboardAuthContext } from '../../request-context'
+import { ChangeCardButton, StopPayingButton } from './ByraBillingActions'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * Byrå cockpit: what the byrå pays for its client companies (lib/byra-billing):
+ * the monthly total, the card it is charged on, the companies it pays for
+ * (each can be switched off), who else pays, and the byrå's receipts.
+ * Owners and admins only, where byrå billing is on; everyone else is sent
+ * back to Klienter.
+ */
+export default async function ByraBillingPage() {
+  const { supabase, user } = await getDashboardAuthContext()
+  if (!user) redirect('/login')
+  const membership = await getByraMembership(supabase, user.id)
+  if (!membership) redirect('/')
+  if (membership.role === 'member' || !byraBillingConfigured()) redirect('/clients')
+
+  const t = await getTranslations('clients')
+  const locale = await getLocale()
+  const service = createServiceClient()
+
+  const { data: companyRows, error: companiesError } = await service
+    .from('companies')
+    .select('id, name')
+    .eq('team_id', membership.teamId)
+    .is('archived_at', null)
+  if (companiesError) throw new Error(`companies read failed: ${companiesError.message}`)
+  const companies = (companyRows ?? []) as Array<{ id: string; name: string }>
+  const ids = companies.map((c) => c.id)
+  const { data: settingsRows, error: settingsError } = ids.length
+    ? await service.from('company_settings').select('company_id, company_name').in('company_id', ids)
+    : { data: [], error: null }
+  if (settingsError) throw new Error(`company_settings read failed: ${settingsError.message}`)
+  const displayName = new Map(companies.map((c) => [c.id, c.name]))
+  for (const row of (settingsRows ?? []) as Array<{ company_id: string; company_name: string | null }>) {
+    if (row.company_name?.trim()) displayName.set(row.company_id, row.company_name.trim())
+  }
+  const byName = (a: string, b: string) => (displayName.get(a) ?? '').localeCompare(displayName.get(b) ?? '', 'sv')
+
+  const access = await loadByraAccess(service, membership.teamId, ids)
+  // An open-ended agreement is paid outside the app: nothing here to show it.
+  if (access.licence.kind === 'agreement') redirect('/clients')
+  const [price, stripeView] = await Promise.all([
+    loadByraPrice(getStripe(), byraCompanyPriceId()!),
+    loadByraStripeView(getStripe(), access.subscriptionRow),
+  ])
+
+  const idsIn = (kind: string) => ids.filter((id) => access.companies.get(id)?.state.kind === kind).sort(byName)
+  const paid = idsIn('byra')
+  const paying = idsIn('company')
+  const requested = idsIn('requested')
+  const free = idsIn('free')
+  const names = (list: string[]) => list.map((id) => displayName.get(id) ?? '').join(', ')
+
+  const row = access.subscriptionRow
+  const status = row?.status ?? null
+  const per = (ore: number) =>
+    t(price?.interval === 'year' ? 'per_year' : 'per_month', { amount: formatKronor(ore / 100) })
+  const total = price ? per(byraTotalOre(price, paid.length)) : null
+  const periodEnd = row?.current_period_end ?? null
+  const summary =
+    status === 'past_due' || status === 'unpaid'
+      ? t('billing_summary_due', { count: paid.length })
+      : periodEnd && status === 'trialing'
+        ? t('billing_summary_first', { count: paid.length, date: formatDateLong(periodEnd, locale) })
+        : periodEnd && status === 'active'
+          ? t('billing_summary_next', { count: paid.length, date: formatDateLong(periodEnd, locale) })
+          : null
+
+  return (
+    <div className="space-y-8">
+      <PageHeader title={t('billing_title')} parent={{ label: t('title'), href: '/clients' }} />
+
+      {stripeView.failed && <AttnLine>{t('billing_stripe_failed')}</AttnLine>}
+
+      {paid.length === 0 ? (
+        <EmptyState title={t('billing_empty')} />
+      ) : (
+        <section className="space-y-1">
+          <p className="text-[13px] text-muted-foreground">{t('billing_pays')}</p>
+          {total && <p className="font-display text-2xl text-strong">{total}</p>}
+          {summary && <p className="text-[13px] text-muted-foreground">{summary}</p>}
+          {price && byraPriceIsFlat(price) && (
+            <p className="text-[13px] text-muted-foreground">{t('billing_per_company', { amount: per(byraUnitOreAt(price, paid.length)) })}</p>
+          )}
+        </section>
+      )}
+
+      {row?.stripe_customer_id && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y-hairline py-3 text-[13px]">
+          <span className="w-24 text-muted-foreground">{t('billing_card')}</span>
+          {stripeView.card ? (
+            <span className="tabular-nums text-foreground">
+              <span className="capitalize">{stripeView.card.brand}</span> •••• {stripeView.card.last4}
+              <span className="ml-3 text-muted-foreground">
+                {t('billing_card_expires', {
+                  date: `${String(stripeView.card.expMonth).padStart(2, '0')}/${String(stripeView.card.expYear).slice(-2)}`,
+                })}
+              </span>
+            </span>
+          ) : (
+            <span className="text-muted-foreground">{t('billing_no_card')}</span>
+          )}
+          <span className="ml-auto">
+            <ChangeCardButton />
+          </span>
+        </div>
+      )}
+
+      {paid.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-[13px] font-medium text-strong">{t('billing_companies')}</h2>
+          <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
+            <table className="w-full border-collapse text-[13px]">
+              <thead>
+                <tr>
+                  <th className={TH_CLASS}>{t('billing_col_company')}</th>
+                  <th className={TH_CLASS}>{t('billing_col_since')}</th>
+                  <th className={TH_CLASS}>
+                    <span className="sr-only">{t('col_actions')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {paid.map((id) => {
+                  const chosenAt = access.companies.get(id)?.chosenAt ?? null
+                  return (
+                    <tr key={id}>
+                      <td className={cn(TD_CLASS, 'font-medium text-foreground')}>{displayName.get(id)}</td>
+                      <td className={cn(TD_CLASS, 'date-figures text-muted-foreground')}>{chosenAt ? formatDate(chosenAt) : '-'}</td>
+                      <td className={cn(TD_CLASS, 'text-right')}>
+                        <StopPayingButton companyId={id} clientName={displayName.get(id) ?? ''} />
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {(paying.length > 0 || requested.length > 0 || free.length > 0) && (
+        <div className="space-y-1 text-[13px] text-muted-foreground">
+          {paying.length > 0 && <p>{t('billing_others_company', { names: names(paying) })}</p>}
+          {requested.length > 0 && <p>{t('billing_others_requested', { names: names(requested) })}</p>}
+          {free.length > 0 && <p>{t('billing_others_free', { names: names(free) })}</p>}
+        </div>
+      )}
+
+      {row?.stripe_customer_id && !stripeView.failed && (
+        <section className="space-y-3">
+          <h2 className="text-[13px] font-medium text-strong">{t('billing_receipts')}</h2>
+          {stripeView.receipts.length === 0 ? (
+            <p className="text-[13px] text-muted-foreground">{t('billing_no_receipts')}</p>
+          ) : (
+            <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
+              <table className="w-full border-collapse text-[13px]">
+                <thead>
+                  <tr>
+                    <th className={TH_CLASS}>{t('billing_col_date')}</th>
+                    <th className={TH_CLASS}>{t('billing_col_number')}</th>
+                    <th className={cn(TH_CLASS, 'text-right')}>{t('billing_col_amount')}</th>
+                    <th className={TH_CLASS}>{t('billing_col_status')}</th>
+                    <th className={TH_CLASS}>
+                      <span className="sr-only">{t('billing_pdf')}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stripeView.receipts.map((receipt) => (
+                    <tr key={receipt.id}>
+                      <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(receipt.createdAt)}</td>
+                      <td className={cn(TD_CLASS, 'tabular-nums text-muted-foreground')}>{receipt.number ?? '-'}</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatKronor(receipt.totalOre / 100)}</td>
+                      <td className={cn(TD_CLASS, receipt.status === 'paid' ? 'text-muted-foreground' : 'text-attn')}>
+                        {receipt.status === 'paid'
+                          ? t('billing_status_paid')
+                          : receipt.status === 'void'
+                            ? t('billing_status_void')
+                            : receipt.status === 'open'
+                              ? t('billing_status_open')
+                              : t('billing_status_uncollectible')}
+                      </td>
+                      <td className={cn(TD_CLASS, 'text-right')}>
+                        {receipt.pdfUrl && (
+                          <a
+                            href={receipt.pdfUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={t('billing_pdf_aria', { number: receipt.number ?? '' })}
+                            className="text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
+                          >
+                            {t('billing_pdf')}
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  )
+}

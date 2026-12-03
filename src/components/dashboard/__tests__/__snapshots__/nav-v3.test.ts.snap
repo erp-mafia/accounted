@@ -47,6 +47,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/chat/x-id": "agents > /chat",
   "/clients": "byra > /clients",
   "/clients/access": "byra > /clients",
+  "/clients/billing": "byra > /clients",
   "/commitments": "company > /bolaget/avtal",
   "/customers": "sales > /customers",
   "/customers/x-id": "sales > /customers",

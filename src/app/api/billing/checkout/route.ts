@@ -13,6 +13,7 @@ import {
 } from '@/lib/stripe/customer-identity'
 import { payingCompanySubscription, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
 import { guardSandbox, sandboxBlockedResponse } from '@/lib/sandbox/guard'
+import { readByraPayRequest } from '@/lib/byra-billing/actions'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { localeFromCookieHeader } from '@/i18n/config'
 import { toError } from '@/lib/errors/to-error'
@@ -108,10 +109,16 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
   // with no active trial, billing starts immediately.
   const trialExpiry = (trialGrant as { expires_at: string | null } | null)?.expires_at ?? null
   const trialExpiryMs = trialExpiry ? new Date(trialExpiry).getTime() : null
+  // A byrå client its byrå asked to pay itself (lib/byra-billing) holds the
+  // capabilities free until the byrå's test ends: the first charge waits for
+  // that end the same way. A failed read throws (500), like the trial read.
+  const byraRequest = await readByraPayRequest(service, companyId)
+  const byraTestEndMs = byraRequest?.chargeFrom ? new Date(byraRequest.chargeFrom).getTime() : null
+  const deferUntilMs = Math.max(trialExpiryMs ?? 0, byraTestEndMs ?? 0) || null
   const STRIPE_MIN_TRIAL_END_MS = 49 * 3600 * 1000 // Stripe's 48h floor + 1h clock margin
   const trialEnd =
-    trialExpiryMs && trialExpiryMs - Date.now() > STRIPE_MIN_TRIAL_END_MS
-      ? Math.floor(trialExpiryMs / 1000)
+    deferUntilMs && deferUntilMs - Date.now() > STRIPE_MIN_TRIAL_END_MS
+      ? Math.floor(deferUntilMs / 1000)
       : undefined
 
   // One subscription per company (crm#1373). Stripe lets a customer hold

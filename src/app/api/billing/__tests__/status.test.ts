@@ -75,6 +75,7 @@ interface StatusBody {
   trialEndsAt: string | null
   isDemo: boolean
   teamAgreement?: { teamName: string }
+  byraRequest?: { teamName: string; chargeFrom: string | null }
   entitlementState: string
   coverage: { kind: string; coveredUntil: string | null } | null
 }
@@ -345,6 +346,26 @@ describe('GET /api/billing/status team agreement', () => {
     expect(status).toBe(200)
     expect(body.isPaying).toBe(false)
     expect(body.teamAgreement).toEqual({ teamName: 'Siffran AB' })
+  })
+
+  it("offers the plan to a client its byrå asked to pay itself, with the byrå's test end", async () => {
+    authAs({
+      company_subscriptions: { data: null },
+      capability_grants: { data: TRIAL_LAPSED },
+    })
+    serviceByTable = {
+      byra_company_payers: {
+        data: { company_id: '11111111-1111-4111-8111-111111111111', team_id: 'team-1', payer: 'company', chosen_by: null, chosen_at: '2026-12-01T00:00:00Z', requested_at: '2026-12-01T00:00:00Z' },
+      },
+      companies: { data: { team_id: 'team-1' } },
+      teams: { data: { name: 'Siffran AB', kind: 'byra' } },
+      capability_grants: { data: [{ capability_key: 'ai', expires_at: '2099-01-01T00:00:00.000Z' }] },
+    }
+
+    const { status, body } = await parseJsonResponse<StatusBody>(await GET())
+    expect(status).toBe(200)
+    expect(body.byraRequest).toEqual({ teamName: 'Siffran AB', chargeFrom: '2099-01-01T00:00:00.000Z' })
+    expect(body.teamAgreement).toBeUndefined()
   })
 
   it('accepts a future-dated grant expiry', async () => {

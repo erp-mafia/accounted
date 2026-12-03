@@ -16,6 +16,8 @@ import { companySwitchErrorKey, performCompanySwitch } from '@/lib/company/switc
 import { filterClientRows, type ClientBankSwitch, type ClientOverviewRow } from '@/lib/clients/aggregate'
 import type { AttestQueue } from '@/lib/supplier-invoices/attest-queues'
 import { CLIENT_NUMBER_MAX_LENGTH } from '@/lib/clients/client-number'
+import type { ClientsAccessView } from '@/lib/byra-billing/view'
+import { AccessCell, AccessDialog } from './ClientAccess'
 
 /** The bank connection switch campaign as the page passes it: on with its deadline, or null. */
 export interface BankSwitchCampaignView {
@@ -31,6 +33,13 @@ interface ClientsTableProps {
   canEditClientNumber?: boolean
   /** Owners and admins have Nytt klientbolag in the header; the empty list points members elsewhere. */
   canCreate?: boolean
+  /**
+   * Who pays for each client's full access (lib/byra-billing): the Åtkomst
+   * column and its choice. Null where byrå billing is off; the column also
+   * stays away for a byrå on an open-ended agreement, which has nothing to
+   * choose.
+   */
+  access?: ClientsAccessView | null
 }
 
 type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; count: number }
@@ -69,8 +78,12 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * date and the fallen-due ones marked. A count enters the client
  * on the supplier invoice list's matching tab. Same queues as the client's
  * own Att göra row (lib/supplier-invoices/attest-queues.ts).
+ *
+ * Where the byrå chooses who pays for its clients (lib/byra-billing), an
+ * Åtkomst column says each client's state, and the byrå's owners and admins
+ * open the choice from it (ClientAccess.tsx).
  */
-export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false }: ClientsTableProps) {
+export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null }: ClientsTableProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const tSwitcher = useTranslations('company_switcher')
@@ -79,6 +92,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const [query, setQuery] = useState('')
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [nudge, setNudge] = useState<NudgeTarget | null>(null)
+  const [accessTarget, setAccessTarget] = useState<ClientOverviewRow | null>(null)
   // Numbers saved on this page, over the server-rendered rows.
   const [savedNumbers, setSavedNumbers] = useState<Record<string, string | null>>({})
 
@@ -90,7 +104,8 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const showClientNumber = canEditClientNumber || withNumbers.some((c) => c.clientNumber)
   const showBankSwitch = bankSwitchCampaign !== null
   const showAttest = withNumbers.some((c) => c.attest)
-  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0)
+  const showAccess = access !== null && access.licence.kind !== 'agreement'
+  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showAccess ? 1 : 0)
   const notSwitched = useMemo(
     () => clients.filter((c) => c.bankSwitch?.state === 'pending' || c.bankSwitch?.state === 'stopped'),
     [clients],
@@ -182,6 +197,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
               {showAttest && <th className={TH_CLASS}>{t('col_attest_ready')}</th>}
               <th className={TH_CLASS}>{t('col_next_deadline')}</th>
               <th className={TH_CLASS}>{t('col_last_booked')}</th>
+              {showAccess && <th className={TH_CLASS}>{t('col_access')}</th>}
               {showBankSwitch && <th className={TH_CLASS}>{t('col_bank_switch')}</th>}
               <th className={TH_CLASS}>
                 <span className="sr-only">{t('col_actions')}</span>
@@ -317,6 +333,21 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                     <span className="text-muted-foreground">{t('never_booked')}</span>
                   )}
                 </td>
+                {showAccess && access && (
+                  <td className={TD_CLASS}>
+                    {access.companies[row.companyId] ? (
+                      <AccessCell
+                        state={access.companies[row.companyId]!.state}
+                        canManage={access.canManage}
+                        disabled={pendingId !== null}
+                        clientName={row.name}
+                        onChoose={() => setAccessTarget(row)}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </td>
+                )}
                 {showBankSwitch && (
                   <td className={TD_CLASS}>
                     <BankSwitchCell
@@ -351,6 +382,25 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
           </tbody>
         </table>
       </div>
+
+      {showAccess && access && (
+        <AccessDialog
+          access={access}
+          target={
+            accessTarget && access.companies[accessTarget.companyId]
+              ? {
+                  companyId: accessTarget.companyId,
+                  name: accessTarget.name,
+                  state: access.companies[accessTarget.companyId]!.state,
+                  clientContacts: access.companies[accessTarget.companyId]!.clientContacts,
+                }
+              : null
+          }
+          onOpenChange={(open) => {
+            if (!open) setAccessTarget(null)
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={nudge !== null}

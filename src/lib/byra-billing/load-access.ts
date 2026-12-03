@@ -1,0 +1,130 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { coveredByAgreement, type CoverageGrantRow } from '@/lib/entitlements/grant-coverage'
+import { PAID_CAPABILITIES } from '@/lib/entitlements/keys'
+import { statusGrantsAccess } from '@/lib/stripe/paid-grants'
+import { readTeamSubscription, type TeamSubscriptionRow } from '@/lib/stripe/team-subscription'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
+import {
+  clientAccessState,
+  teamLicenceFrom,
+  type ByraPayerChoice,
+  type ClientAccessState,
+  type TeamLicence,
+  type TeamSubscriptionFacts,
+} from './access-state'
+import { clientContactCounts } from './client-contacts'
+
+/**
+ * Where a byrå and each of its client companies stand on full access: the
+ * byrå's licence, its own subscription and one state per client
+ * (access-state.ts). One grouped read per table, never one per company.
+ * SERVICE client: the caller has checked that the user belongs to the byrå
+ * team; team grants, other companies' subscriptions and the client's own
+ * people are not readable through RLS for every byrå member.
+ */
+
+export interface ClientAccess {
+  state: ClientAccessState
+  /** The client's own owners and admins (client-contacts.ts): who an ask to pay is mailed to. */
+  clientContacts: number
+  /** When the byrå made its choice for the company; null when it made none. */
+  chosenAt: string | null
+}
+
+export interface ByraAccessOverview {
+  licence: TeamLicence
+  subscription: (TeamSubscriptionFacts & { row: TeamSubscriptionRow }) | null
+  /** The byrå's mirror row, also before it has a subscription (a customer made for a checkout). */
+  subscriptionRow: TeamSubscriptionRow | null
+  companies: Map<string, ClientAccess>
+  /** Companies the byrå pays for now (state byra). */
+  paidCount: number
+}
+
+/** The byrå's licence: its team-scoped manual grants. Throws on a failed read. */
+export async function readTeamLicence(service: SupabaseClient, teamId: string, now = Date.now()): Promise<TeamLicence> {
+  const { data, error } = await service
+    .from('capability_grants')
+    .select('capability_key, expires_at')
+    .eq('team_id', teamId)
+    .eq('source', 'manual')
+  if (error) throw new Error(`capability_grants read failed: ${error.message}`)
+  return teamLicenceFrom((data ?? []) as Array<{ capability_key: string; expires_at: string | null }>, now)
+}
+
+/** The facts the states read off the byrå's subscription mirror. */
+export function teamSubscriptionFacts(row: TeamSubscriptionRow | null): (TeamSubscriptionFacts & { row: TeamSubscriptionRow }) | null {
+  if (!row?.stripe_subscription_id) return null
+  return {
+    row,
+    grantsAccess: statusGrantsAccess(row.status),
+    firstChargeAt: row.status === 'trialing' ? row.current_period_end : null,
+  }
+}
+
+export async function loadByraAccess(
+  service: SupabaseClient,
+  teamId: string,
+  companyIds: readonly string[],
+  now = Date.now(),
+): Promise<ByraAccessOverview> {
+  const [licence, subscriptionRow, payerRows, contacts] = await Promise.all([
+    readTeamLicence(service, teamId, now),
+    readTeamSubscription(service, teamId),
+    service.from('byra_company_payers').select('company_id, payer, chosen_at, requested_at').eq('team_id', teamId),
+    clientContactCounts(service, teamId, companyIds),
+  ])
+  if (payerRows.error) throw new Error(`byra_company_payers read failed: ${payerRows.error.message}`)
+  const payers = new Map(
+    ((payerRows.data ?? []) as Array<{ company_id: string; payer: ByraPayerChoice; chosen_at: string; requested_at: string | null }>).map((row) => [
+      row.company_id,
+      row,
+    ]),
+  )
+
+  const ownPaying = new Set<string>()
+  const grantRows: Array<CoverageGrantRow & { company_id: string }> = []
+  for (const ids of chunk([...companyIds], ID_READ_CHUNK)) {
+    const [subscriptions, grants] = await Promise.all([
+      service.from('company_subscriptions').select('company_id, status').in('company_id', ids),
+      // Grants given by hand to the companies themselves: the trial and the
+      // two subscription sources are never an agreement (grant-coverage.ts),
+      // so they are not read. Paged: a hand-given grant is one row per key.
+      fetchAllRows<CoverageGrantRow & { company_id: string; id: string }>(({ from, to }) =>
+        service
+          .from('capability_grants')
+          .select('id, company_id, capability_key, source, team_id, expires_at')
+          .in('company_id', ids)
+          .in('source', ['manual', 'comp'])
+          .in('capability_key', [...PAID_CAPABILITIES])
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    if (subscriptions.error) throw new Error(`company_subscriptions read failed: ${subscriptions.error.message}`)
+    for (const row of (subscriptions.data ?? []) as Array<{ company_id: string; status: string | null }>) {
+      if (statusGrantsAccess(row.status)) ownPaying.add(row.company_id)
+    }
+    grantRows.push(...grants)
+  }
+  const grantsByCompany = new Map<string, CoverageGrantRow[]>()
+  for (const row of grantRows) grantsByCompany.set(row.company_id, [...(grantsByCompany.get(row.company_id) ?? []), row])
+
+  const subscription = teamSubscriptionFacts(subscriptionRow)
+  const companies = new Map<string, ClientAccess>()
+  let paidCount = 0
+  for (const companyId of companyIds) {
+    const payer = payers.get(companyId)
+    const state = clientAccessState(licence, subscription, {
+      payer: payer?.payer ?? null,
+      requestedAt: payer?.requested_at ?? null,
+      ownSubscriptionPays: ownPaying.has(companyId),
+      ownAgreement: coveredByAgreement(grantsByCompany.get(companyId) ?? [], now),
+    })
+    if (state.kind === 'byra') paidCount++
+    companies.set(companyId, { state, clientContacts: contacts.get(companyId) ?? 0, chosenAt: payer?.chosen_at ?? null })
+  }
+  return { licence, subscription, subscriptionRow, companies, paidCount }
+}

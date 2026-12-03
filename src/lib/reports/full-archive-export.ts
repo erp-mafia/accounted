@@ -1674,6 +1674,7 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   company_team_transfer_requests: "a byrå's ask to take the company into its client list and the owner's answer; membership state like company_invitations, not räkenskapsinformation",
   rattelse_actor_names: 'the name behind a platform user id, kept for the reports\' labels after the account is deleted; user identities are platform state, like company_members',
   company_subscriptions: 'billing state',
+  byra_company_payers: "billing state: who pays for the company's full access, as its byrå chose",
   usage_statements: "billing state: Accounted's monthly usage statements and invoice ids, not räkenskapsinformation (the usage itself is in the exported payment orders, deliveries and signings)",
   usage_consents: 'billing state: the charge for use above what the plan includes, opened for the company, by whom and at what price; not räkenskapsinformation',
   usage_requests: 'support requests for more of a priced service than the month includes; platform correspondence, not räkenskapsinformation',

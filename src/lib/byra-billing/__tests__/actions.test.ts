@@ -1,0 +1,315 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type Stripe from 'stripe'
+import { createRowsMockSupabase } from '@/tests/helpers'
+import type { Logger } from '@/lib/logger'
+
+const mailMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/email/send-byra-pay-request', () => ({ sendByraPayRequestMail: (...a: unknown[]) => mailMock(...a) }))
+
+import { activateByraPays, readByraPayRequest, releaseByraPaidCompany, requestCompanyPays, stopByraPays } from '../actions'
+
+const TEAM = '7e000000-0000-4000-8000-000000000001'
+const OTHER_TEAM = '7e000000-0000-4000-8000-000000000002'
+const A = 'c0000000-0000-4000-8000-00000000000a'
+const B = 'c0000000-0000-4000-8000-00000000000b'
+const ELSEWHERE = 'c0000000-0000-4000-8000-00000000000e'
+const BYRA_OWNER = 'a0000000-0000-4000-8000-0000000000b1'
+const CLIENT_OWNER = 'a0000000-0000-4000-8000-0000000000c1'
+const NOW = Date.parse('2026-12-03T12:00:00Z')
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Logger
+
+type Write = { table: string; method: string; row: unknown }
+
+function world(opts: {
+  payers?: Array<Record<string, unknown>>
+  teamSubscription?: Record<string, unknown> | null
+  licence?: Array<Record<string, unknown>>
+  /** A payer row a delete removes, as the real table would (the rows mock applies no delete). */
+  deletes?: string
+} = {}) {
+  const writes: Write[] = []
+  const payers = (opts.payers ?? []).map((row) => ({ ...row }))
+  const db = createRowsMockSupabase(
+    {
+      companies: [
+        { id: A, team_id: TEAM, archived_at: null, name: 'Bageriet AB' },
+        { id: B, team_id: TEAM, archived_at: null, name: 'Cykelverkstan AB' },
+        { id: ELSEWHERE, team_id: OTHER_TEAM, archived_at: null, name: 'Annans AB' },
+      ],
+      teams: [{ id: TEAM, name: 'Byrån AB', kind: 'byra' }],
+      team_members: [{ team_id: TEAM, user_id: BYRA_OWNER }],
+      company_members: [
+        // The byrå person who made the company is its owner too.
+        { company_id: A, user_id: BYRA_OWNER, role: 'owner' },
+        { company_id: A, user_id: CLIENT_OWNER, role: 'owner' },
+        { company_id: B, user_id: BYRA_OWNER, role: 'owner' },
+      ],
+      profiles: [{ id: CLIENT_OWNER, email: 'Agare@Bageriet.se', deleted_at: null }],
+      byra_company_payers: payers,
+      team_subscriptions: opts.teamSubscription ? [{ ...opts.teamSubscription }] : [],
+      capability_grants: (opts.licence ?? [{ team_id: TEAM, source: 'manual', capability_key: 'ai', expires_at: '2026-12-31T22:59:59.000Z' }]).map((r) => ({ ...r })),
+    },
+    writes,
+    {
+      answerWrite: (write) => {
+        if (write.table === 'byra_company_payers' && write.method === 'delete' && opts.deletes) {
+          const at = payers.findIndex((row) => row.company_id === opts.deletes)
+          if (at >= 0) payers.splice(at, 1)
+        }
+        return undefined
+      },
+    },
+  )
+  return { db: db.supabase as unknown as SupabaseClient, writes }
+}
+
+function subscription(status: string, quantity = 1): Stripe.Subscription {
+  return {
+    id: 'sub_team',
+    status,
+    customer: 'cus_team',
+    metadata: { team_id: TEAM },
+    default_payment_method: null,
+    items: { data: [{ id: 'si_byra', quantity, price: { id: 'price_byra' }, current_period_end: Date.parse('2027-01-01T00:00:00Z') / 1000 }] },
+  } as unknown as Stripe.Subscription
+}
+
+function stripeMock(live: Stripe.Subscription | null) {
+  const retrieve = vi.fn(async () => {
+    if (!live) throw Object.assign(new Error('No such subscription'), { code: 'resource_missing' })
+    return live
+  })
+  const list = vi.fn(async () => ({ data: live ? [live] : [] }))
+  const update = vi.fn(async (_id: string, params: { items: Array<{ quantity: number }> }) => subscription(live?.status ?? 'active', params.items[0]!.quantity))
+  const cancel = vi.fn(async () => subscription('canceled'))
+  const customersCreate = vi.fn(async () => ({ id: 'cus_new' }))
+  const sessionsCreate = vi.fn(async () => ({ url: 'https://checkout.stripe.test/s' }))
+  const stripe = {
+    subscriptions: { retrieve, list, update, cancel },
+    customers: { create: customersCreate, update: vi.fn() },
+    checkout: { sessions: { create: sessionsCreate } },
+  } as unknown as Stripe
+  return { stripe, retrieve, update, cancel, customersCreate, sessionsCreate }
+}
+
+const ACTIVATE = {
+  teamId: TEAM,
+  teamName: 'Byrån AB',
+  companyId: B,
+  userId: BYRA_OWNER,
+  userEmail: 'agare@byran.se',
+  appOrigin: 'https://app.test',
+  locale: 'sv' as const,
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+  vi.stubEnv('STRIPE_PRICE_BYRA_COMPANY', 'price_byra')
+  mailMock.mockReset()
+  mailMock.mockResolvedValue({ emailSent: true })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
+
+describe('activateByraPays', () => {
+  it('adds the company to a subscription that charges, at once', async () => {
+    const { db, writes } = world({
+      payers: [{ company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+    })
+    const { stripe, update, sessionsCreate } = stripeMock(subscription('active', 1))
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: true, kind: 'activated' })
+    expect(writes).toContainEqual(
+      expect.objectContaining({ table: 'byra_company_payers', method: 'upsert', row: expect.objectContaining({ company_id: B, payer: 'byra', chosen_by: BYRA_OWNER }) }),
+    )
+    expect(update).toHaveBeenCalledWith('sub_team', { items: [{ id: 'si_byra', quantity: 2 }], proration_behavior: 'create_prorations' })
+    expect(sessionsCreate).not.toHaveBeenCalled()
+    const granted = writes.filter((w) => w.table === 'capability_grants' && w.method === 'upsert').flatMap((w) => w.row as Array<{ company_id: string }>)
+    expect(new Set(granted.map((g) => g.company_id))).toEqual(new Set([A, B]))
+  })
+
+  it('takes the choice back when Stripe refuses the new count', async () => {
+    const { db, writes } = world({
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+    })
+    const { stripe, update } = stripeMock(subscription('active', 0))
+    update.mockRejectedValue(new Error('card_declined'))
+    await expect(activateByraPays(db, stripe, ACTIVATE)).rejects.toThrow('card_declined')
+    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['upsert', 'delete'])
+  })
+
+  it('opens Stripe Checkout for the first company, its first charge at the test end', async () => {
+    const { db, writes } = world()
+    const { stripe, customersCreate, sessionsCreate } = stripeMock(null)
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: true, kind: 'checkout', url: 'https://checkout.stripe.test/s' })
+    expect(customersCreate).toHaveBeenCalledWith({ name: 'Byrån AB', email: 'agare@byran.se', metadata: { team_id: TEAM } })
+    expect(writes).toContainEqual(expect.objectContaining({ table: 'team_subscriptions', row: { team_id: TEAM, stripe_customer_id: 'cus_new' } }))
+    const params = (sessionsCreate.mock.calls[0] as unknown[])[0] as Record<string, unknown> & { metadata: Record<string, string>; subscription_data: Record<string, unknown> }
+    expect(params).toMatchObject({
+      mode: 'subscription',
+      customer: 'cus_new',
+      line_items: [{ price: 'price_byra', quantity: 1 }],
+      automatic_tax: { enabled: true },
+      metadata: { team_id: TEAM, activate_company_id: B, chosen_by: BYRA_OWNER },
+      success_url: 'https://app.test/clients?access=paid',
+    })
+    // Never a company id: the webhook would read it as the company's own subscription.
+    expect(params.metadata).not.toHaveProperty('company_id')
+    expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM }, trial_end: Date.parse('2026-12-31T22:59:59.000Z') / 1000 })
+    // Nothing is chosen until the card is in.
+    expect(writes.some((w) => w.table === 'byra_company_payers')).toBe(false)
+  })
+
+  it('charges at checkout once the test ends within two days', async () => {
+    const { db } = world({ licence: [{ team_id: TEAM, source: 'manual', capability_key: 'ai', expires_at: '2026-12-04T12:00:00.000Z' }] })
+    const { stripe, sessionsCreate } = stripeMock(null)
+    await activateByraPays(db, stripe, ACTIVATE)
+    const params = (sessionsCreate.mock.calls[0] as unknown[])[0] as { subscription_data: Record<string, unknown> }
+    expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM } })
+  })
+
+  it('adds nothing to a subscription whose payment has failed', async () => {
+    const { db } = world({ teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'past_due' } })
+    const { stripe, update } = stripeMock(subscription('past_due'))
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'payment_due' })
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('pays for nothing an open-ended agreement already covers', async () => {
+    const { db, writes } = world({ licence: [{ team_id: TEAM, source: 'manual', capability_key: 'ai', expires_at: null }] })
+    const { stripe, sessionsCreate, update } = stripeMock(null)
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'agreement' })
+    expect(await requestCompanyPays(db, { teamId: TEAM, teamName: 'Byrån AB', userId: BYRA_OWNER, log, companyId: A })).toEqual({ ok: false, reason: 'agreement' })
+    expect(sessionsCreate).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(mailMock).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  it("refuses another byrå's company and an installation without the price", async () => {
+    const { db } = world()
+    const { stripe } = stripeMock(null)
+    expect(await activateByraPays(db, stripe, { ...ACTIVATE, companyId: ELSEWHERE })).toEqual({ ok: false, reason: 'not_client' })
+    vi.stubEnv('STRIPE_PRICE_BYRA_COMPANY', '')
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'not_configured' })
+  })
+})
+
+describe('stopByraPays', () => {
+  it('takes the company off the subscription, prorated', async () => {
+    const { db, writes } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }, { company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+      deletes: B,
+    })
+    const { stripe, update } = stripeMock(subscription('active', 2))
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: true })
+    expect(writes).toContainEqual(expect.objectContaining({ table: 'byra_company_payers', method: 'delete' }))
+    expect(update).toHaveBeenCalledWith('sub_team', { items: [{ id: 'si_byra', quantity: 1 }], proration_behavior: 'create_prorations' })
+  })
+
+  it('ends the subscription when the last company is stopped', async () => {
+    const { db } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+      deletes: B,
+    })
+    const { stripe, cancel, update } = stripeMock(subscription('active', 1))
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: true })
+    expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('answers for a company the byrå does not pay for', async () => {
+    const { db } = world({ payers: [{ company_id: B, team_id: TEAM, payer: 'company', chosen_at: '2026-12-01T00:00:00Z' }] })
+    const { stripe } = stripeMock(null)
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: false, reason: 'not_paid_by_byra' })
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: A })).toEqual({ ok: false, reason: 'not_paid_by_byra' })
+  })
+})
+
+describe('requestCompanyPays', () => {
+  const REQUEST = { teamId: TEAM, teamName: 'Byrån AB', userId: BYRA_OWNER, log }
+
+  it("mails the client's own owners, never the byrå's people, with the test end", async () => {
+    const { db, writes } = world()
+    expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: true, recipients: 1 })
+    expect(mailMock).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ companyId: A, byraName: 'Byrån AB', recipients: ['agare@bageriet.se'], chargeFrom: '2026-12-31T22:59:59.000Z', reminder: false }),
+    )
+    expect(writes).toContainEqual(
+      expect.objectContaining({
+        table: 'byra_company_payers',
+        method: 'upsert',
+        row: expect.objectContaining({ company_id: A, payer: 'company', requested_at: new Date(NOW).toISOString() }),
+      }),
+    )
+  })
+
+  it('refuses a company with nobody of its own to mail', async () => {
+    const { db, writes } = world()
+    expect(await requestCompanyPays(db, { ...REQUEST, companyId: B })).toEqual({ ok: false, reason: 'no_recipient' })
+    expect(mailMock).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  it('reminds at most once a week', async () => {
+    const recent = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-12-01T00:00:00Z', requested_at: '2026-12-01T00:00:00.000Z' }] })
+    expect(await requestCompanyPays(recent.db, { ...REQUEST, companyId: A })).toEqual({
+      ok: false,
+      reason: 'recently_requested',
+      nextAt: '2026-12-08T00:00:00.000Z',
+    })
+
+    const due = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-11-20T00:00:00Z', requested_at: '2026-11-25T00:00:00.000Z' }] })
+    expect(await requestCompanyPays(due.db, { ...REQUEST, companyId: A })).toEqual({ ok: true, recipients: 1 })
+    expect(mailMock).toHaveBeenCalledWith(due.db, expect.objectContaining({ reminder: true }))
+    expect(due.writes[0]!.row).toMatchObject({ chosen_at: '2026-11-20T00:00:00Z' })
+  })
+
+  it('asks nothing of a company the byrå pays for', async () => {
+    const { db } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }] })
+    expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: false, reason: 'already_byra' })
+  })
+
+  it('takes the ask back when the mail did not go', async () => {
+    mailMock.mockResolvedValue({ emailSent: false })
+    const { db, writes } = world()
+    expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: false, reason: 'mail_failed' })
+    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['upsert', 'delete'])
+  })
+})
+
+describe('readByraPayRequest', () => {
+  it("answers the asking byrå's name and its test end", async () => {
+    const { db } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-12-01T00:00:00Z' }] })
+    expect(await readByraPayRequest(db, A)).toEqual({ teamName: 'Byrån AB', chargeFrom: '2026-12-31T22:59:59.000Z' })
+  })
+
+  it('answers null without an ask, for a byrå that pays, and after the company left the byrå', async () => {
+    expect(await readByraPayRequest(world().db, A)).toBeNull()
+    expect(await readByraPayRequest(world({ payers: [{ company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '' }] }).db, A)).toBeNull()
+    expect(await readByraPayRequest(world({ payers: [{ company_id: ELSEWHERE, team_id: TEAM, payer: 'company', chosen_at: '' }] }).db, ELSEWHERE)).toBeNull()
+  })
+})
+
+describe('releaseByraPaidCompany', () => {
+  it('drops an ask and leaves Stripe alone', async () => {
+    const { db, writes } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '' }] })
+    const { stripe, retrieve } = stripeMock(null)
+    await releaseByraPaidCompany(db, stripe, A)
+    expect(writes).toEqual([expect.objectContaining({ table: 'byra_company_payers', method: 'delete' })])
+    expect(retrieve).not.toHaveBeenCalled()
+  })
+
+  it('does nothing for a company nobody chose for', async () => {
+    const { db, writes } = world()
+    await releaseByraPaidCompany(db, stripeMock(null).stripe, A)
+    expect(writes).toEqual([])
+  })
+})

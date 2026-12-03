@@ -90,6 +90,16 @@ describe('readCompanyPayer', () => {
     expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
   })
 
+  it('names the byrå for a client it pays for on its own subscription, after its agreement ended', async () => {
+    // The team's manual grants ended; the company holds the byrå's grants itself.
+    const bySource = (chain: { method: string; args: unknown[] }[]) =>
+      chain.some((c) => c.method === 'eq' && c.args[0] === 'source' && c.args[1] === 'byra')
+        ? { data: [{ expires_at: '2027-01-04T00:00:00Z' }] }
+        : { data: [{ expires_at: '2026-01-01T00:00:00Z' }] }
+    const db = createTableMockSupabase({ ...byra, capability_grants: bySource })
+    expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
+  })
+
   it('has no payer for a byrå client whose agreement ended, nor for a sandbox', async () => {
     const ended = createTableMockSupabase({ ...byra, capability_grants: { data: [{ expires_at: '2026-01-01T00:00:00Z' }] } })
     expect(await readCompanyPayer(ended.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
@@ -216,6 +226,19 @@ describe('readByraAgreements', () => {
     })
     expect(await readByraAgreements(db.supabase as unknown as SupabaseClient, ['c1', 'c2', 'c3'])).toEqual(new Map([['c1', { teamId: 't1', teamName: 'Byrån AB' }]]))
     expect(db.findCalls('capability_grants', 'neq')).toContainEqual(['capability_key', 'multi_user'])
+  })
+
+  it('maps a client the byrå pays for on its own subscription to its byrå', async () => {
+    const bySource = (chain: { method: string; args: unknown[] }[]) =>
+      chain.some((c) => c.method === 'eq' && c.args[0] === 'source' && c.args[1] === 'byra')
+        ? { data: [{ company_id: 'c1', expires_at: '2027-01-04T00:00:00Z' }, { company_id: 'c4', expires_at: '2026-01-01T00:00:00Z' }] }
+        : { data: [] }
+    const db = createTableMockSupabase({
+      companies: { data: [{ id: 'c1', team_id: 't1' }, { id: 'c4', team_id: 't1' }] },
+      teams: { data: [{ id: 't1', name: 'Byrån AB', kind: 'byra' }] },
+      capability_grants: bySource,
+    })
+    expect(await readByraAgreements(db.supabase as unknown as SupabaseClient, ['c1', 'c4'])).toEqual(new Map([['c1', { teamId: 't1', teamName: 'Byrån AB' }]]))
   })
 
   it('throws on a failed read rather than bill a byrå client to nobody', async () => {
