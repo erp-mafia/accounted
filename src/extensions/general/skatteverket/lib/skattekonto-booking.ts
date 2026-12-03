@@ -12,6 +12,7 @@ import {
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
+import { isLockDateRefusal, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import {
@@ -1104,8 +1105,7 @@ export function duplicateOverrideNote(
  * source_id = the skattekonto row id, so a second Bokför racing the first for
  * the same row fails at the draft INSERT with 23505 before any draft exists.
  * The engine wraps the failure in BookkeepingDatabaseError and keeps only the
- * Postgres message, which names the index: match on that, the same technique
- * as isPeriodLockTriggerError.
+ * Postgres message, which names the index: match on that.
  */
 const SYSTEM_SOURCE_LIVE_UNIQUE_INDEX = 'journal_entries_system_source_live_unique'
 
@@ -1568,6 +1568,24 @@ export async function bokforSkattekontoTransaction(
         'ALREADY_BOOKED',
       )
     }
+    // Step 4's findFiscalPeriod skips only a closed year: a period locked but
+    // not closed, or a date the company lock date covers, passes it, and the
+    // engine's lock trigger refuses the draft instead. The same PERIOD_LOCKED
+    // the precheck answers, so every door says the lock, not a server error.
+    if (isLockDateRefusal(err)) {
+      throw new SkattekontoBookingError(
+        `Bokföringens låsdatum täcker ${tx.transaktionsdatum}. ` +
+          'Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
+        'PERIOD_LOCKED',
+      )
+    }
+    if (isPeriodLockRefusal(err)) {
+      throw new SkattekontoBookingError(
+        `Datumet ${tx.transaktionsdatum} ligger i en låst räkenskapsperiod. ` +
+          'Lås upp perioden eller hoppa över raden.',
+        'PERIOD_LOCKED',
+      )
+    }
     throw err
   }
 
@@ -1622,22 +1640,6 @@ export async function bokforSkattekontoTransaction(
 }
 
 export type { SkattekontoBatchResult }
-
-/**
- * The period-lock enforcement trigger (migration 20240101000017) raises
- * 'Cannot write to locked/closed fiscal period "..." (is_closed=..., locked_at=...)'.
- * findFiscalPeriod's precheck only filters is_closed=false, so a period that
- * is locked (locked_at set) but not closed passes the precheck and the draft
- * INSERT throws this instead. Detect the signature (also when wrapped by
- * BookkeepingDatabaseError, which appends the DB message) so the batch can
- * report PERIOD_LOCKED rather than UNKNOWN with raw English trigger text.
- */
-function isPeriodLockTriggerError(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    err.message.includes('locked/closed fiscal period')
-  )
-}
 
 /**
  * Book several skattekonto rows in one server-side pass: draft + commit per
@@ -1744,14 +1746,6 @@ export async function bokforSkattekontoTransactionsBatch(
           ...(err.ledgerTwins ? { ledger_twins: err.ledgerTwins } : {}),
           ...(err.ledgerCover ? { ledger_cover: err.ledgerCover } : {}),
           ...(err.ledgerDirect ? { ledger_direct: err.ledgerDirect } : {}),
-        })
-      } else if (isPeriodLockTriggerError(err)) {
-        results.push({
-          id,
-          ok: false,
-          error_code: 'PERIOD_LOCKED',
-          error_message:
-            'Raden ligger i en låst räkenskapsperiod. Lås upp perioden eller hoppa över raden.',
         })
       } else {
         results.push({
