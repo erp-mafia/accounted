@@ -6,7 +6,8 @@ import { seedCompany, insertAuthUser } from './fixtures'
 // Migrations under test: 20260802090000 (phone links + link codes),
 // 20260802091000 (conversations + messages + sender quota RPC),
 // 20260802092000 (inbox source CHECK widening + channel_context),
-// 20260802210000 (acked_at combined-ack marker).
+// 20260802210000 (acked_at combined-ack marker),
+// 20261203192100 (questions_off_at: the question list off for one link).
 
 function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex')
@@ -105,6 +106,63 @@ describe('whatsapp_phone_links', () => {
     await expect(insertPhoneLink({ userId: owner })).rejects.toThrow(
       /whatsapp_phone_links_user_active/,
     )
+  })
+})
+
+describe('whatsapp_phone_links.questions_off_at (20261203192100)', () => {
+  it('is a nullable timestamp, null on a new link', async () => {
+    const owner = await insertAuthUser()
+    const linkId = await insertPhoneLink({ userId: owner })
+    const column = await getPool().query<{ data_type: string; is_nullable: string; column_default: string | null }>(
+      `SELECT data_type, is_nullable, column_default
+         FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'whatsapp_phone_links' AND column_name = 'questions_off_at'`,
+    )
+    expect(column.rows).toEqual([{ data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null }])
+    const row = await getPool().query(`SELECT questions_off_at, muted_at FROM public.whatsapp_phone_links WHERE id = $1`, [linkId])
+    expect(row.rows[0]).toEqual({ questions_off_at: null, muted_at: null })
+  })
+
+  it('lets the person read and set it on their own link, and clear it again, without touching the pause', async () => {
+    const owner = await insertAuthUser()
+    const linkId = await insertPhoneLink({ userId: owner })
+
+    const states = await withUserContext(owner, async (client) => {
+      const off = await client.query(
+        `UPDATE public.whatsapp_phone_links SET questions_off_at = now()
+          WHERE user_id = $1 AND revoked_at IS NULL
+        RETURNING id, questions_off_at IS NOT NULL AS off, muted_at`,
+        [owner],
+      )
+      const on = await client.query(
+        `UPDATE public.whatsapp_phone_links SET questions_off_at = NULL
+          WHERE user_id = $1 AND revoked_at IS NULL
+        RETURNING id, questions_off_at IS NOT NULL AS off`,
+        [owner],
+      )
+      return { off: off.rows, on: on.rows }
+    })
+
+    expect(states.off).toEqual([{ id: linkId, off: true, muted_at: null }])
+    expect(states.on).toEqual([{ id: linkId, off: false }])
+  })
+
+  it('cannot be set on another person\'s link', async () => {
+    const owner = await insertAuthUser()
+    const other = await insertAuthUser()
+    const linkId = await insertPhoneLink({ userId: owner })
+
+    const updated = await withUserContext(other, async (client) => {
+      const res = await client.query(
+        `UPDATE public.whatsapp_phone_links SET questions_off_at = now() WHERE id = $1 RETURNING id`,
+        [linkId],
+      )
+      return res.rows
+    })
+
+    expect(updated).toHaveLength(0)
+    const row = await getPool().query(`SELECT questions_off_at FROM public.whatsapp_phone_links WHERE id = $1`, [linkId])
+    expect(row.rows[0].questions_off_at).toBeNull()
   })
 })
 

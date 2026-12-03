@@ -1112,6 +1112,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/whatsapp-inbox/link/start': uiOnly('links the logged-in person\'s own WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/revoke': uiOnly('links the logged-in person\'s own WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/unmute': uiOnly('links the logged-in person\'s own WhatsApp number'),
+  'POST /api/extensions/ext/whatsapp-inbox/link/questions': uiOnly('the logged-in person\'s own choice for the questions sent to their WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/default-company': uiOnly('links the logged-in person\'s own WhatsApp number'),
 
   // woocommerce

@@ -1004,3 +1004,102 @@ describe('a question in flight that ends through another door', () => {
   })
 })
 
+
+describe('the questions turned off and on in the chat', () => {
+  const originalEnv = { ...process.env }
+  const OFF_AT = '2026-11-20T09:30:00.000Z'
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sendTextMock.mockResolvedValue(SENT)
+    sendButtonsMock.mockResolvedValue(SENT)
+    process.env.COMPANY_QUESTIONS_COMPANY_IDS = COMPANY
+    process.env.WHATSAPP_APP_SECRET = SECRET
+    process.env.WHATSAPP_PHONE_HASH_KEY = 'test-pepper'
+    process.env.WHATSAPP_PHONE_ENCRYPTION_KEY = 'a'.repeat(64)
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://test.supabase.co'
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key'
+  })
+
+  afterEach(() => {
+    process.env = { ...originalEnv }
+  })
+
+  const filed = (supabase: SupabaseClient): Promise<void> | void => {
+    const registration = (whatsappInboxExtension.eventHandlers ?? []).find((entry) => entry.eventType === 'company_question.filed')
+    if (!registration) throw new Error('no handler for company_question.filed')
+    const payload: EventPayload<'company_question.filed'> = {
+      questionId: NEWER_QUESTION,
+      status: 'open',
+      createdAt: '2026-11-20T08:00:00.000Z',
+      userId: USER,
+      companyId: COMPANY,
+    }
+    return registration.handler(payload, { supabase } as unknown as ExtensionContext)
+  }
+
+  it('"inga frågor" while a question waits: the questions go off, the question leaves the chat unanswered, and one confirmation goes out', async () => {
+    const first = world()
+    await route.handler(signedText('Hey', 'wamid.TXT1'))
+    const [held] = contextWrites(first.writes)
+    expect(held.pending_question?.question_id).toBe(OLDER_QUESTION)
+    vi.clearAllMocks()
+    sendTextMock.mockResolvedValue(SENT)
+
+    const second = world({ conversation: { context: held as Row } })
+    await route.handler(signedText('Inga frågor', 'wamid.TXT2'))
+
+    const [off] = writesTo(second.writes, 'whatsapp_phone_links').filter((row) => 'questions_off_at' in row)
+    expect(typeof off.questions_off_at).toBe('string')
+    expect((second.conversation.context as ConversationContext).pending_question).toBeUndefined()
+    // The question is not answered or closed: it stays open on the list.
+    expect(writesTo(second.writes, 'company_questions')).toEqual([])
+    expect(writesTo(second.writes, 'agent_memory')).toEqual([])
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m32QuestionsOff])
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(second.messages[0]).toMatchObject({ body_text: 'Inga frågor', processing_status: 'done', error_message: null })
+    expect(kickMock).toHaveBeenCalledWith([])
+  })
+
+  it('with the questions off, a text gets the fallback and no question, and the conversation is not touched', async () => {
+    const { writes } = world({ link: { questions_off_at: OFF_AT } })
+
+    await route.handler(signedText('Hey'))
+
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m16Fallback])
+    expect(contextWrites(writes)).toEqual([])
+  })
+
+  it('with the questions off, a filed question is not sent', async () => {
+    const { supabase, writes } = world({
+      link: { questions_off_at: OFF_AT },
+      conversation: { service_window_expires_at: new Date(Date.now() + HOUR).toISOString() },
+    })
+
+    await filed(supabase)
+
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(sendTextMock).not.toHaveBeenCalled()
+    expect(contextWrites(writes)).toEqual([])
+  })
+
+  it('"frågor" turns them on again with one confirmation and no question; the next text gets one', async () => {
+    const first = world({ link: { questions_off_at: OFF_AT } })
+    await route.handler(signedText('frågor', 'wamid.TXT1'))
+
+    expect(writesTo(first.writes, 'whatsapp_phone_links').filter((row) => 'questions_off_at' in row)).toEqual([{ questions_off_at: null }])
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m33QuestionsOn])
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(contextWrites(first.writes)).toEqual([])
+
+    vi.clearAllMocks()
+    sendTextMock.mockResolvedValue(SENT)
+    sendButtonsMock.mockResolvedValue(SENT)
+    world({ link: { questions_off_at: null } })
+    await route.handler(signedText('Hey', 'wamid.TXT2'))
+
+    expect(sendButtonsMock).toHaveBeenCalledTimes(1)
+    expect(sendButtonsMock.mock.calls[0][1].buttons[0].id).toBe(`cq:${COMPANY}:${OLDER_QUESTION}:o:office`)
+  })
+})

@@ -13,7 +13,9 @@
  *   - the question list is switched on for the question's company, the
  *     company is not archived, and the question is open;
  *   - the person is owner, admin or member of that company;
- *   - their phone link is active and not paused;
+ *   - their phone link is active and not paused, and they have not turned
+ *     the questions off (questions_off_at, the chat words "inga frågor" or
+ *     the settings panel's switch);
  *   - the 24 hour service window is open;
  *   - nothing else is in flight in the conversation: no receipt question, none
  *     queued, no company choice, no other list question, no burst waiting for
@@ -61,6 +63,10 @@
  * "question_back" and "other" leave it open and in flight with one reply to
  * the person and no next question (replyToOpenQuestion). Without a reader,
  * and without a usable reading, the reply is the answer as written.
+ *
+ * Turning the questions off takes the question in flight out of the
+ * conversation, and nothing is said (dropListQuestionInFlight); it stays
+ * open on the list. Turning them on again sends nothing by itself.
  *
  * A question that ends through another door leaves every conversation it is
  * in flight in, and nothing is said (clearEndedListQuestion). One ending is
@@ -229,17 +235,18 @@ function askedToday(context: ConversationContext, now: Date): number {
 
 /**
  * What the link and the conversation say, without a query: the link is
- * active and not paused, the service window is open, nothing else is in
- * flight, the day has a question left and, after a burst, so has the burst.
+ * active, not paused and has the questions on, the service window is open,
+ * nothing else is in flight, the day has a question left and, after a burst,
+ * so has the burst.
  */
 export function conversationTakesListQuestion(
   conversation: WhatsAppConversation,
-  link: Pick<WhatsAppPhoneLink, 'revoked_at' | 'muted_at'>,
+  link: Pick<WhatsAppPhoneLink, 'revoked_at' | 'muted_at' | 'questions_off_at'>,
   opts: { usesBurstSlot: boolean; now?: Date },
 ): boolean {
   const now = opts.now ?? new Date()
   const context = getContext(conversation)
-  if (link.revoked_at != null || link.muted_at != null) return false
+  if (link.revoked_at != null || link.muted_at != null || link.questions_off_at != null) return false
   if (!serviceWindowOpen(conversation, now)) return false
   if (!nothingInFlight(conversation, context, now)) return false
   if (askedToday(context, now) >= MAX_QUESTIONS_PER_DAY) return false
@@ -651,7 +658,19 @@ export function offerListQuestionOnText(supabase: SupabaseClient, conversationId
   return offerNextWithoutSlot(supabase, conversationId, 'text')
 }
 
-/** The active, unpaused links of the company's members with a bookkeeping role. */
+/**
+ * Whether the question list can reach the person in the chat: it is
+ * switched on for a company they keep the books of. Whether their questions
+ * are off is not read here. Reads nothing while the list is switched on for
+ * nobody; throws when the memberships cannot be read.
+ */
+export async function listQuestionsReachPerson(supabase: SupabaseClient, userId: string): Promise<boolean> {
+  if (listIsOnForNobody()) return false
+  const companies = await bookkeptCompanies(supabase, userId)
+  return companies.some((company) => isCompanyQuestionsEnabled(company.id))
+}
+
+/** The active, unpaused links with the questions on of the company's members with a bookkeeping role. */
 async function bookkeeperLinks(supabase: SupabaseClient, companyId: string): Promise<WhatsAppPhoneLink[]> {
   const { data: members, error: membersError } = await supabase
     .from('company_members')
@@ -674,6 +693,7 @@ async function bookkeeperLinks(supabase: SupabaseClient, companyId: string): Pro
       .in('user_id', userIds.slice(at, at + USER_ID_CHUNK))
       .is('revoked_at', null)
       .is('muted_at', null)
+      .is('questions_off_at', null)
     if (error) throw new Error(`phone links could not be read: ${error.message}`)
     links.push(...((data ?? []) as WhatsAppPhoneLink[]))
   }
@@ -791,6 +811,30 @@ async function clearListQuestion(
     if (listQuestionOf(context)?.questionId !== questionId) return null
     const next: ConversationContext = { ...context }
     delete next.pending_question
+    return { context: next }
+  })
+  return written !== null
+}
+
+/**
+ * The person turned the questions off: the list question in the
+ * conversation's slot, whatever its age, is taken out and nothing is sent.
+ * It stays open on the list. One past its 48 hours is remembered as expired
+ * here, as the expiry pass would, so it is not sent here again. A receipt
+ * question or the company choice in the slot is left where it is. True when
+ * this call took a question out.
+ */
+export async function dropListQuestionInFlight(
+  supabase: SupabaseClient,
+  conversation: WhatsAppConversation,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const written = await updateConversation(supabase, conversation, (_current, context) => {
+    const inSlot = listQuestionOf(context)
+    if (!inSlot) return null
+    const next: ConversationContext = { ...context }
+    delete next.pending_question
+    if (isExpired(inSlot, now)) next.list_questions_expired = rememberExpired(context, inSlot.questionId)
     return { context: next }
   })
   return written !== null

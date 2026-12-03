@@ -36,6 +36,53 @@ describe('m3Linked, multi-company sender', () => {
   })
 })
 
+describe('m3Linked, the words for the question list', () => {
+  for (const locale of ['sv', 'en'] as const) {
+    it(`${locale}: names "inga frågor" beside the other words when the question list reaches the person, and only then`, () => {
+      const copy = botCopy(locale)
+      const withList = copy.m3Linked({ companyName: 'Bolaget AB', companyCount: 1, questionList: true })
+      const without = copy.m3Linked({ companyName: 'Bolaget AB', companyCount: 1 })
+
+      const disclosure = withList.split('\n\n').find((p) => /AI[- ]assistant|AI-assistent/i.test(p))
+      expect(disclosure).toContain('*inga frågor*')
+      expect(disclosure).toContain('*hjälp*')
+      expect(disclosure).toContain('*stopp*')
+      expect(without).not.toContain('inga frågor')
+      expect(withList).not.toMatch(/[–—]/)
+    })
+  }
+})
+
+describe('m32QuestionsOff and m33QuestionsOn, the questions turned off and on in the chat', () => {
+  it('have their own message ids, shared with no other message', () => {
+    const ids = Object.values(TEMPLATE)
+    expect(TEMPLATE.m32QuestionsOff).toBe('m32_questions_off')
+    expect(TEMPLATE.m33QuestionsOn).toBe('m33_questions_on')
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  for (const locale of ['sv', 'en'] as const) {
+    const copy = botCopy(locale)
+
+    it(`${locale}: the off message says no more questions, that receipts go on, and names the word that turns them on, without a dash`, () => {
+      const msg = copy.m32QuestionsOff()
+      expect(msg).toMatch(locale === 'sv' ? /inga fler frågor/i : /not send any more questions/i)
+      expect(msg).toMatch(locale === 'sv' ? /kvitton/i : /receipts/i)
+      expect(msg).toContain('*frågor*')
+      // It does not claim the channel is paused: that is stopp.
+      expect(msg).not.toMatch(/pausar|pausing|stopp/i)
+      expect(msg).not.toMatch(/[–—]/)
+    })
+
+    it(`${locale}: the on message is one line without a dash, and promises no question now`, () => {
+      const msg = copy.m33QuestionsOn()
+      expect(msg.split('\n')).toHaveLength(1)
+      expect(msg).toMatch(locale === 'sv' ? /frågor om bokföringen/i : /questions about the bookkeeping/i)
+      expect(msg).not.toMatch(/[–—]/)
+    })
+  }
+})
+
 describe('m22LookupRetry, link lookup unavailable (#2365)', () => {
   for (const locale of ['sv', 'en'] as const) {
     it(`${locale}: asks for a resend without mentioning a code or linking`, () => {
