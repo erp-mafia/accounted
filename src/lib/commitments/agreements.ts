@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { commitmentsEnabledFor } from '@/lib/env/commitments-switch'
 import { addDays, todayIso } from '@/lib/arkiv/agreements/dates'
@@ -7,7 +7,7 @@ import { syncAgreementDeadlines, syncObligations } from '@/lib/arkiv/agreements/
 import type { OperationOutcome } from '@/lib/operations/types'
 import { manualAgreementSchedule, manualDeadlineNote, type ManualAgreementTerms } from './schedule'
 import type { CreateAgreementInput, EndAgreementInput, UpdateAgreementInput } from './schemas'
-import type { AgreementPeriod, AgreementStatus, AgreementView, ManualAgreementKind, ObligationView } from './types'
+import { agreementKindDirection, type AgreementPeriod, type AgreementStatus, type AgreementView, type ManualAgreementKind, type ObligationView } from './types'
 
 /**
  * Agreements for every company in the Bolaget rollout: registered by hand
@@ -33,7 +33,7 @@ const UNAVAILABLE = { ok: false as const, code: 'COMMITMENTS_UNAVAILABLE' }
  */
 export type AgreementRow = Omit<
   AgreementView,
-  'agreement_id' | 'amount' | 'principal' | 'interest_rate' | 'next_payment' | 'notice_deadline' | 'end_deadline'
+  'agreement_id' | 'amount' | 'principal' | 'interest_rate' | 'next_payment' | 'notice_deadline' | 'end_deadline' | 'direction' | 'amount_is_estimate'
 > & {
   id: string
   company_id: string
@@ -86,6 +86,11 @@ export function agreementView(row: AgreementRow, obligations: ObligationRow[], d
     [...own].reverse().find((o) => o.status === 'missed') ??
     own.find((o) => o.due_on >= today) ??
     null
+  // The whole of that day: a loan's interest and amortisation fall together.
+  const sameDay = next
+    ? own.filter((o) => o.due_on === next.due_on && o.status === next.status && o.currency === next.currency && o.direction === next.direction)
+    : []
+  const amount = num(row.amount)
   const deadline = (key: string) => {
     const d = deadlines.get(`agreement:${row.id}:${key}`)
     return d ? { due_date: d.due_date, title: d.title } : null
@@ -102,7 +107,7 @@ export function agreementView(row: AgreementRow, obligations: ObligationRow[], d
     ends_on: row.ends_on,
     notice_months: row.notice_months,
     renewal_terms: row.renewal_terms,
-    amount: num(row.amount),
+    amount,
     currency: row.currency,
     period: row.period,
     first_due_on: row.first_due_on,
@@ -111,8 +116,17 @@ export function agreementView(row: AgreementRow, obligations: ObligationRow[], d
     document_id: row.document_id,
     source_document_id: row.source_document_id,
     notes: row.notes,
+    direction: own[0]?.direction ?? agreementKindDirection(row.kind),
+    amount_is_estimate: amount != null && own.some((o) => o.amount_is_estimate && Number(o.amount) === amount),
     next_payment: next
-      ? { due_on: next.due_on, amount: Number(next.amount), currency: next.currency, status: next.status, direction: next.direction }
+      ? {
+          due_on: next.due_on,
+          amount: sumOre(sameDay.map((o) => Number(o.amount))),
+          currency: next.currency,
+          status: next.status,
+          direction: next.direction,
+          amount_is_estimate: sameDay.some((o) => o.amount_is_estimate),
+        }
       : null,
     notice_deadline: deadline('notice'),
     end_deadline: deadline('end') ?? deadline('maturity'),

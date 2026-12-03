@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils'
 import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_HREF, INKORG_VIEW_QUERY } from '@/lib/inkorg/flag'
 import { TO_BOOK_PATH, TO_BOOK_RETURN_PARAM, toBookReturnPath } from '@/lib/bookkeeping/to-book'
 import { useClaimNavRow } from '@/components/dashboard/nav-row-claim'
+import { useNavClickTo } from '@/components/dashboard/nav-click'
 import { ALL_STARTABLE, offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import { companionOf, doorsInUse, mailProviderOf, needCount, parseViewKey, queueFor, recentlyRoutedAway, viewKey, type InkorgItem, type InkorgView } from '@/lib/inkorg/items'
@@ -57,6 +58,7 @@ import { useMissingContext } from './use-missing-context'
 import { useExpectations } from './use-expectations'
 import { ViewHeading } from './row-parts'
 import { BOOK_URL, type OneClickBooking } from './use-booking-plan'
+import { oneClickDoneWords } from './one-click-words'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import type { InkorgBooked } from '@/lib/operations/inkorg-book'
 import { ToastAction } from '@/components/ui/toast'
@@ -355,7 +357,7 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
   // Opened from Att bokföra (a document row): the way back leads there, with
   // its filter, and the list stays lit in the menu.
   const router = useRouter()
-  const [returnTo] = useState(() => (wantedFocus.current ? toBookReturnPath(searchParams.get(TO_BOOK_RETURN_PARAM)) : null))
+  const [returnTo, setReturnTo] = useState(() => (wantedFocus.current ? toBookReturnPath(searchParams.get(TO_BOOK_RETURN_PARAM)) : null))
   useClaimNavRow(INKORG_HREF, returnTo ? TO_BOOK_PATH : null)
   useEffect(() => {
     const wanted = wantedFocus.current
@@ -430,6 +432,17 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     else url.searchParams.set(INKORG_VIEW_QUERY, viewKey(next))
     window.history.replaceState(null, '', url)
   }, [])
+
+  // The menu's Inkommande row while the page is showing: the list, in the view the row's
+  // address names, as arriving from another page shows it. NavLink refreshes the page, or
+  // navigates when only the query differs, and Next keeps it mounted: a document opened
+  // here stayed open under the row, and the click did nothing visible.
+  useNavClickTo(INKORG_HREF, (href) => {
+    wantedFocus.current = null
+    setReturnTo(null)
+    chooseView(parseViewKey(new URL(href, window.location.origin).searchParams.get(INKORG_VIEW_QUERY)))
+    scrollContentTop()
+  })
 
   // Ångra on a removal's toast: the item is back in the queue, and back in focus, from the
   // left, when the focus view is open (as a one-click booking's Ångra brings its item back).
@@ -551,8 +564,9 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
         if (booked.settled === false) {
           toast({ title: t('booking_registered_not_settled'), description: getErrorMessage({ error: booked.settlement_error }, { locale: errorLocale }), variant: 'destructive' })
         } else {
-          const key = booked.voucher ? (booked.supplier_created ? 'booking_done_new_supplier' : 'booking_done') : booked.supplier_created ? 'booking_done_no_voucher_new_supplier' : 'booking_done_no_voucher'
-          toast({ title: t(key, { voucher: booked.voucher ?? '' }) })
+          // What was written: a registration the company books in its own Bokför step has no verifikat.
+          const words = oneClickDoneWords(booked)
+          toast({ title: t(words.title, { voucher: words.voucher }), ...(words.description ? { description: t(words.description) } : {}) })
         }
         await refresh()
         release(id)
@@ -601,15 +615,16 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
     sendBookingRef.current = sendBooking
   }, [sendBooking])
 
+  // registersOnly: the click registers a supplier invoice the company books in its own Bokför step.
   const bookInOneClick = useCallback(
-    (item: InkorgItem, body: OneClickBooking) => {
+    (item: InkorgItem, body: OneClickBooking, registersOnly: boolean) => {
       const id = item.id
       if (heldBookings.current.has(id)) return
       const timer = window.setTimeout(() => void sendBookingRef.current(id), BOOK_UNDO_MS)
       heldBookings.current.set(id, { body, timer })
       setBooking((current) => new Set(current).add(id))
       toast({
-        title: t('booking_pending'),
+        title: registersOnly ? t('registration_pending') : t('booking_pending'),
         duration: BOOK_UNDO_MS,
         action: (
           <ToastAction
@@ -882,7 +897,7 @@ function InkorgPageInner({ startable, ownerAccount }: { startable: InkorgStartab
                     startable={startable}
                     ownerAccount={ownerAccount}
                     onBack={back}
-                    onBook={(body) => bookInOneClick(item, body)}
+                    onBook={(body, registersOnly) => bookInOneClick(item, body, registersOnly)}
                     canWrite={canWrite}
                     openEditor={editorRequest?.itemId === item.id ? editorRequest.nonce : null}
                   />

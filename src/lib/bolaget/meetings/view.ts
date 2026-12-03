@@ -194,7 +194,7 @@ export async function buildMeetingView(ctx: OperationContext, record: MeetingRec
   ].filter((id): id is string => Boolean(id))
   const parties = await loadRegisterParties(ctx.companyId, partyIds)
   const nameOf = (id: string | null): PersonRef | null => (id ? { party_id: id, name: parties.get(id)?.name ?? 'okänd' } : null)
-  const effects = registerEffectsFrom(roles, decisions, record.meeting_date)
+  const effects = registerEffectsFrom(roles, decisions, record)
   const justering = justerareState(shape, boardSize)
   const hasAuditor = roles.roles.some((r) => r.active && (r.role === 'revisor' || r.role === 'huvudansvarig_revisor'))
   const textContext: MinutesTextContext = {
@@ -258,7 +258,11 @@ export async function buildMeetingView(ctx: OperationContext, record: MeetingRec
     justering,
     signers: slots.map((s) => ({ party_id: s.party_id, name: parties.get(s.party_id)?.name ?? 'okänd', role_label: s.role_label, has_email: Boolean(parties.get(s.party_id)?.email) })),
     register_effects: effects,
-    warnings: meetingWarnings(shape, decisions, { boardSize, boardAfter: boardAfterElection([...effects.planned, ...effects.kept]) }),
+    warnings: meetingWarnings(shape, decisions, {
+      boardSize,
+      boardAfter: boardAfterElection([...effects.planned, ...effects.kept]),
+      effects: [...effects.planned, ...effects.kept],
+    }),
     signing: record.signing_request_id ? await signingSummary(ctx, record.signing_request_id) : null,
   }
 }

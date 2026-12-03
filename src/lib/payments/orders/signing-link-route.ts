@@ -21,7 +21,7 @@ import { createTokenRateLimiter } from '@/lib/api/token-rate-limit'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { typedPersonalNumber } from '@/lib/bank-feed/invite-route'
 import { isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
-import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { classifyError, errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger, type Logger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'
 import type { SignerInput } from './party'
@@ -84,7 +84,13 @@ export function withSigningLinkToken<P extends { token: string }>(operation: str
     if (!limiter.allow(token)) return errorResponseFromCode('RATE_LIMITED', log, { requestId, reason: 'signing link token over its budget' })
 
     const service = createServiceClientNoCookies()
-    const resolved = await resolvePaymentSigningLink(service, token, { allowConsumedWithinMs: options.stage === 'follow_up' ? CONSUMED_SIGNING_LINK_GRACE_MS : 0 })
+    let resolved
+    try {
+      resolved = await resolvePaymentSigningLink(service, token, { allowConsumedWithinMs: options.stage === 'follow_up' ? CONSUMED_SIGNING_LINK_GRACE_MS : 0 })
+    } catch (error) {
+      // A failed read of the link answers 5xx, so the signing poll asks again; 404 means the link is gone.
+      return thrownFailureResponse(error, log, requestId)
+    }
     if (!resolved.ok) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: `signing link ${resolved.reason}` })
     const { link } = resolved
     const linkLog = log.child({ companyId: link.company_id, signingLinkId: link.id })
@@ -101,7 +107,16 @@ export function withSigningLinkToken<P extends { token: string }>(operation: str
     try {
       return await handler(request, ctx, resolvedParams)
     } catch (error) {
-      return errorResponse(error, linkLog, { requestId })
+      return thrownFailureResponse(error, linkLog, requestId)
     }
   }
+}
+
+/**
+ * A thrown failure is the server's. Behind the link, 404 says the link or
+ * its signing is gone, and the signing page stops polling at it; a database
+ * error that reads as not found (a missing table, P0002) answers 500 instead.
+ */
+function thrownFailureResponse(error: unknown, log: Logger, requestId: string): NextResponse {
+  return errorResponse(error, log, { requestId, ...(classifyError(error).code === 'NOT_FOUND' ? { status: 500 } : {}) })
 }

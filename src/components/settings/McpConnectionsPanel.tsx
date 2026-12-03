@@ -343,14 +343,8 @@ export function McpConnectionsPanel({
                 <ClientMark kind="claude" size="lg" />
                 <h3 className="text-xl">{t(colleagueOnClaude ? 'hero_title_own' : 'hero_title')}</h3>
               </div>
-              <p className="max-w-prose text-[13px] text-muted-foreground">
-                {plan === 'personal'
-                  ? t('hero_body')
-                  : colleagueClaude?.owner_name
-                    ? t('hero_body_team_colleague_named', { appName: branding.appName, owner: colleagueClaude.owner_name })
-                    : t(colleagueOnClaude ? 'hero_body_team_colleague' : 'hero_body_team', { appName: branding.appName })}
-              </p>
-              <div className="mt-4">
+              {/* Above the text: the plans' texts differ in length, and the choice moved under the pointer. */}
+              <div>
                 <SettingsSeg
                   aria-label={t('hero_plan_aria')}
                   value={plan}
@@ -361,6 +355,13 @@ export function McpConnectionsPanel({
                   ]}
                 />
               </div>
+              <p className="mt-4 max-w-prose text-[13px] text-muted-foreground">
+                {plan === 'personal'
+                  ? t('hero_body')
+                  : colleagueClaude?.owner_name
+                    ? t('hero_body_team_colleague_named', { appName: branding.appName, owner: colleagueClaude.owner_name })
+                    : t(colleagueOnClaude ? 'hero_body_team_colleague' : 'hero_body_team', { appName: branding.appName })}
+              </p>
               <ol className="mt-4 space-y-2">
                 {[1, 2, 3].map((n) => {
                   const set = plan === 'team' ? 'claude_team' : 'claude_signin'

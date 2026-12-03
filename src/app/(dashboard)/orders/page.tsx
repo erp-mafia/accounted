@@ -16,8 +16,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { useToast } from '@/components/ui/use-toast'
+import { ToastAction } from '@/components/ui/toast'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { TH_CLASS, TD_CLASS, RowSelectCheckbox, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
@@ -27,6 +28,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getCountryName } from '@/lib/vat/country-codes'
 import {
   isCancelledWithoutRefund,
+  isHideable,
   isVoidable,
   isVoidOutdated,
   webshopOrderBookingStatus,
@@ -73,7 +75,8 @@ function bookingOf(order: OrderListRow): { booked: boolean; namesVerifikat: bool
  * selectable on purpose: the server guard decides and the per-order failure
  * report explains (no dead-end soft guard). An order the store cancelled
  * without a refund is left out: the sweep refuses it, and its row offers
- * Markera som makulerad instead (Bokför sits in its menu).
+ * Markera som makulerad instead (Bokför sits in its menu). A hidden row
+ * (Dölj) books nothing until it is shown again.
  */
 function isBulkBookable(order: OrderListRow, canWrite: boolean): boolean {
   return (
@@ -81,6 +84,7 @@ function isBulkBookable(order: OrderListRow, canWrite: boolean): boolean {
     !bookingOf(order).booked &&
     order.invoice_id === null &&
     order.manually_booked_at === null &&
+    order.hidden_at === null &&
     (order.row_type === 'refund' || order.is_paid) &&
     !isCancelledWithoutRefund(order)
   )
@@ -92,7 +96,7 @@ interface StoreFacet {
   store_label: string | null
 }
 
-type StatusTab = 'all' | 'unpaid' | 'paid' | 'refunds' | 'booked'
+type StatusTab = 'all' | 'unpaid' | 'paid' | 'refunds' | 'booked' | 'hidden'
 
 const PAGE_SIZE = 50
 
@@ -107,6 +111,9 @@ function tabQuery(tab: StatusTab): string {
       return '&row_type=refund'
     case 'booked':
       return '&booked=booked'
+    // Rows a person hid (Dölj) show only here; every other tab leaves them out.
+    case 'hidden':
+      return '&hidden=only'
     default:
       return ''
   }
@@ -114,6 +121,7 @@ function tabQuery(tab: StatusTab): string {
 
 export default function OrdersPage() {
   const t = useTranslations('webshop_orders')
+  const tCommon = useTranslations('common')
   const errorLocale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
@@ -259,6 +267,67 @@ export default function OrdersPage() {
     [t, toast, errorLocale],
   )
 
+  // Dölj and Visa igen: one write, answered false after its failure toast.
+  const writeHidden = useCallback(
+    async (order: WebshopOrder, hidden: boolean): Promise<boolean> => {
+      const failedTitle = hidden ? t('hide_failed') : t('unhide_failed')
+      try {
+        const res = await fetch(`/api/webshop-orders/${order.id}/hidden`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hidden }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || json?.error) {
+          toast({
+            title: failedTitle,
+            description: getErrorMessage(json, {
+              context: 'transaction',
+              statusCode: res.status,
+              locale: errorLocale,
+            }),
+            variant: 'destructive',
+          })
+          return false
+        }
+        return true
+      } catch {
+        toast({ title: failedTitle, variant: 'destructive' })
+        return false
+      }
+    },
+    [t, toast, errorLocale],
+  )
+
+  // Dölj: an order that is never booked (a test order, one the customer
+  // cancelled) leaves Att bokföra without a verifikat or a mark, and moves to
+  // the Dolda tab, where Visa igen brings it back. The row is not deleted:
+  // the store sync would fetch it again. Ångra on the toast turns it back.
+  const setOrderHidden = useCallback(
+    async (order: WebshopOrder, hidden: boolean) => {
+      if (!(await writeHidden(order, hidden))) return
+      toast({
+        title: hidden
+          ? t('hide_done', { number: order.order_number })
+          : t('unhide_done', { number: order.order_number }),
+        action: (
+          <ToastAction
+            altText={tCommon('undo')}
+            onClick={() => {
+              void writeHidden(order, !hidden).then((undone) => {
+                if (undone) void loadRef.current()
+              })
+            }}
+          >
+            {tCommon('undo')}
+          </ToastAction>
+        ),
+      })
+      void loadRef.current()
+    },
+    [writeHidden, t, tCommon, toast],
+  )
+
   // A booked order whose verifikat lacks its orderunderlag (archiving never
   // fails a booking) gets it here. Idempotent: a verifikat that already has
   // one answers already_attached and nothing is filed twice.
@@ -310,6 +379,7 @@ export default function OrdersPage() {
     { key: 'paid', label: t('tab_to_book') },
     { key: 'refunds', label: t('tab_refunds') },
     { key: 'booked', label: t('tab_booked') },
+    { key: 'hidden', label: t('tab_hidden') },
   ]
 
   return (
@@ -349,18 +419,17 @@ export default function OrdersPage() {
       </div>
 
       {loading ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="hidden h-3.5 w-16 md:block" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-20' },
+            { bar: 'w-16' },
+            { bar: 'w-40', cell: 'w-full' },
+            { bar: 'w-16', cell: 'hidden md:table-cell' },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailed ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void load()} />
       ) : visibleRows.length === 0 && (tab !== 'all' || storeScope) ? (
@@ -436,6 +505,8 @@ export default function OrdersPage() {
                   }}
                   onMarkBooked={() => setMarkingOrder(order)}
                   onVoid={() => void voidOrder(order)}
+                  onHide={() => void setOrderHidden(order, true)}
+                  onShow={() => void setOrderHidden(order, false)}
                   onUnmark={() => void unmarkOrder(order)}
                   onCreateUnderlag={() => void createUnderlag(order)}
                   t={t}
@@ -553,6 +624,8 @@ function OrderRow({
   onCashInvoice,
   onMarkBooked,
   onVoid,
+  onHide,
+  onShow,
   onUnmark,
   onCreateUnderlag,
   t,
@@ -568,6 +641,8 @@ function OrderRow({
   onCashInvoice: () => void
   onMarkBooked: () => void
   onVoid: () => void
+  onHide: () => void
+  onShow: () => void
   onUnmark: () => void
   onCreateUnderlag: () => void
   t: ReturnType<typeof useTranslations<'webshop_orders'>>
@@ -580,22 +655,38 @@ function OrderRow({
   const { booked, namesVerifikat } = bookingOf(order)
   const invoiced = order.invoice_id !== null
   const manuallyMarked = order.manually_booked_at !== null
+  // A hidden row (Dölj) offers only Visa igen: it books, invoices and marks
+  // nothing until it is shown again.
+  const hidden = order.hidden_at !== null
   // Cross-marked rows (legacy_transaction_id) keep their action buttons: the
   // server guard decides (it allows booking once the feed row is booked-
   // elsewhere-no, ignored-yes) and its 409 message explains what to do.
   // Hiding the button would be a dead-end soft guard.
   const bookable =
-    canWrite && !booked && !invoiced && !manuallyMarked && (isRefund || order.is_paid)
-  const invoiceable = canWrite && !isRefund && !namesVerifikat && !invoiced && !manuallyMarked
+    canWrite && !hidden && !booked && !invoiced && !manuallyMarked && (isRefund || order.is_paid)
+  const invoiceable =
+    canWrite && !hidden && !isRefund && !namesVerifikat && !invoiced && !manuallyMarked
   // Secondary actions live in the overflow menu so the cell keeps one text
   // button (the two-button layout used to overflow the panel width).
-  const markable = canWrite && !namesVerifikat && !invoiced && !manuallyMarked
+  const markable = canWrite && !hidden && !namesVerifikat && !invoiced && !manuallyMarked
   const unmarkable = canWrite && manuallyMarked
+  // Dölj: an open row that will never be booked leaves Att bokföra without
+  // being marked as booked.
+  const hideable = canWrite && isHideable(order)
   // The store cancelled the order and refunded nothing: Markera som
   // makulerad holds the button, and Bokför and Skapa faktura move to the
   // menu (the status says Avbruten, so booking it is the exception).
-  const voidable = canWrite && isVoidable(order)
-  const primary = voidable ? 'void' : bookable ? 'book' : invoiceable ? 'invoice' : null
+  const voidable = canWrite && !hidden && isVoidable(order)
+  const primary =
+    hidden && canWrite
+      ? 'show'
+      : voidable
+        ? 'void'
+        : bookable
+          ? 'book'
+          : invoiceable
+            ? 'invoice'
+            : null
   // Whatever does not hold the button is offered in the menu: Skapa faktura
   // on a paid order (Bokför holds it), both on a voidable one.
   const bookViaMenu = bookable && primary !== 'book'
@@ -692,7 +783,11 @@ function OrderRow({
           {/* Hover-revealed (touch keeps it visible): the status chip
               already says which rows wait, so a button on every row only
               repeats it. */}
-          {primary === 'void' ? (
+          {primary === 'show' ? (
+            <Button variant="outline" className={HOVER_REVEAL_CLASS} onClick={onShow}>
+              {t('action_unhide')}
+            </Button>
+          ) : primary === 'void' ? (
             <Button variant="outline" className={HOVER_REVEAL_CLASS} onClick={onVoid}>
               {t('action_void')}
             </Button>
@@ -705,7 +800,7 @@ function OrderRow({
               {t('action_create_invoice')}
             </Button>
           ) : null}
-          {(bookViaMenu || invoiceViaMenu || markable || unmarkable || namesVerifikat) && (
+          {(bookViaMenu || invoiceViaMenu || markable || unmarkable || hideable || namesVerifikat) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -744,6 +839,11 @@ function OrderRow({
                 {unmarkable && (
                   <DropdownMenuItem onSelect={onUnmark}>
                     {order.manually_voided ? t('action_unvoid') : t('action_unmark_booked')}
+                  </DropdownMenuItem>
+                )}
+                {hideable && (
+                  <DropdownMenuItem onSelect={onHide}>
+                    {t('action_hide')}
                   </DropdownMenuItem>
                 )}
                 {/* The verifikat the order names (also one a storno
@@ -813,6 +913,9 @@ function OrderStatus({
       ) : (
         <span className="text-xs text-muted-foreground">{t('status_voided')}</span>
       )
+    // Hidden by a person (Dölj): a chosen state, so muted text.
+    case 'hidden':
+      return <span className="text-xs text-muted-foreground">{t('status_hidden')}</span>
     case 'invoiced':
       return (
         <Link

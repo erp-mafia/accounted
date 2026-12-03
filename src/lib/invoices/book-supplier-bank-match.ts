@@ -138,6 +138,13 @@ export interface BookSupplierBankMatchArgs {
    */
   stornoExisting?: boolean
   /**
+   * The bank payment's own currency exchange quote, for the debit of a
+   * payment abroad (payment_orders.fx_*): its rate reads the settlement
+   * instead of the payment day's rate, and its fee is the bank's charge
+   * (6570), not part of the kursdifferens.
+   */
+  quote?: { rate: number; feeSek: number } | null
+  /**
    * A person reviewed the verifikat a MATCH_SI_POSSIBLE_DUPLICATE refusal
    * named and confirms this bank row is a separate payment: the match books
    * anyway. Bound to that verifikat by `expectedJournalEntryId`, which is
@@ -334,7 +341,13 @@ export async function bookSupplierBankMatch(
   } catch (err) {
     return { ok: false, code: 'MATCH_SI_JE_FAILED', error: err }
   }
-  const planned = planSupplierBankMatch({ invoice, transaction, accountingMethod, ...fx })
+  const planned = planSupplierBankMatch({
+    invoice,
+    transaction,
+    accountingMethod,
+    ...fx,
+    ...(args.quote && args.quote.rate > 0 ? { paymentRate: args.quote.rate, quotedFeeSek: args.quote.feeSek } : {}),
+  })
   if (!planned.ok) {
     return { ok: false, code: planned.code, details: planned.details }
   }

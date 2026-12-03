@@ -23,6 +23,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
+const { fetchEntryLines } = await import('@/lib/bookkeeping/entry-lines')
 const { loadRegisterParties, loadFullPersonnummer } = await import('@/lib/bolaget/people')
 const { requireCompanyAdmin } = await import('@/lib/operations/access')
 const { loadKu31Status, generateKu31File, saveKu31Settings, splitName } = await import('../ku31')
@@ -56,7 +57,13 @@ const PERSON = (party_id: string, name: string, masked: string | null) => ({
   address: null,
   email: null,
 })
+const JOHN = 'party-john'
+const KARI = 'party-kari'
 const ALL_PARTIES = new Map<string, unknown>([
+  // Resident in Norway: a foreign id and no personnummer (kupongskatt, not KU31).
+  [JOHN, { ...PERSON(JOHN, 'John Hansen', null), foreign_id_masked: 'XXXXXXX4567', address: { line1: 'Storgata 1', line2: null, postal_code: '0155', city: 'Oslo', country: 'NO' } }],
+  // A Swedish personnummer and an address in Denmark: resident abroad too.
+  [KARI, { ...PERSON(KARI, 'Kari Holm', 'XXXXXXXX-5675'), address: { line1: 'Gade 2', line2: null, postal_code: '1000', city: 'København', country: 'DK' } }],
   [ANNA, PERSON(ANNA, 'Anna Ek', 'XXXXXXXX-1231')],
   [BO, PERSON(BO, 'Bo Ek', 'XXXXXXXX-2342')],
   [CIA, PERSON(CIA, 'Cia Berg', 'XXXXXXXX-3453')],
@@ -112,6 +119,7 @@ function setup(distributions: Array<{ dividend_id: string; party_id: string; amo
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(requireCompanyAdmin).mockResolvedValue(null)
+  vi.mocked(fetchEntryLines).mockResolvedValue([] as never)
   vi.mocked(loadShareRegisterData).mockResolvedValue({
     summary: { holders: [{ party_id: ANNA, votes: 600 }, { party_id: BO, votes: 400 }] },
   } as never)
@@ -148,11 +156,45 @@ describe('loadKu31Status', () => {
     ])
   })
 
-  it('blocks until the fåmansföretag question and the contact are answered, and counts dividends only decided', async () => {
-    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' })], null)
+  it('blocks until the fåmansföretag question and the contact are answered', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1')], null)
     const status = await loadKu31Status(ctx, 2026)
     expect(status.blockers.map((b) => b.code)).toEqual(['KU31_FAMANS_UNANSWERED', 'KU31_CONTACT_MISSING'])
+  })
+
+  it('blocks the file while a dividend with a betalningsdag in the year is decided but not booked', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 1 }], [dividendRow('d1'), dividendRow('d3', { status: 'decided' }), dividendRow('d4', { status: 'decided', payment_date: '2027-05-15' })])
+    const status = await loadKu31Status(ctx, 2026)
     expect(status.unbooked_dividends).toBe(1)
+    expect(status.blockers).toEqual([expect.objectContaining({ code: 'KU31_UNBOOKED_DIVIDEND', message_sv: expect.stringContaining('Bokför eller avbryt den') })])
+    expect(status.ready).toBe(false)
+    expect(await generateKu31File(ctx, 2026)).toMatchObject({ ok: false, code: 'KU31_NOT_READY' })
+  })
+
+  it('a holder resident abroad is left out as kupongskatt and does not block the file for the Swedish ones', async () => {
+    setup([{ dividend_id: 'd1', party_id: ANNA, amount: 60_000 }, { dividend_id: 'd1', party_id: JOHN, amount: 30_000 }, { dividend_id: 'd1', party_id: KARI, amount: 10_000 }])
+    const status = await loadKu31Status(ctx, 2026)
+    expect(status.recipients.find((r) => r.party_id === JOHN)).toMatchObject({ reported: false, reason: 'foreign_resident', identity: 'XXXXXXX4567' })
+    expect(status.recipients.find((r) => r.party_id === KARI)).toMatchObject({ reported: false, reason: 'foreign_resident' })
+    expect(status.recipients.find((r) => r.party_id === ANNA)).toMatchObject({ reported: true, reason: null })
+    expect(status.blockers).toEqual([])
+    expect(status.ready).toBe(true)
+    vi.mocked(loadFullPersonnummer).mockResolvedValue(new Map([[ANNA, pnr('800101123')]]))
+    const file = await generateKu31File(ctx, 2026)
+    expect(file.ok && !file.dryRun && file.data.recipients).toBe(1)
+  })
+
+  it('leaves out a cancelled dividend (its verifikat reversed by storno)', async () => {
+    const rows = [{ dividend_id: 'd1', party_id: ANNA, amount: 60_000 }, { dividend_id: 'd9', party_id: BO, amount: 40_000 }]
+    setup(rows, [dividendRow('d1'), dividendRow('d9', { status: 'cancelled' })])
+    // Only the dividends asked for, as the .in() filter answers.
+    mock.setTable('dividend_distributions', (chain) => {
+      const ids = (chain.find((c) => c.method === 'in')?.args[1] ?? []) as string[]
+      return { data: rows.filter((r) => ids.includes(r.dividend_id)).map((r) => ({ ...r, share_count: 1, by_class: [] })) }
+    })
+    const status = await loadKu31Status(ctx, 2026)
+    expect(status.recipients.map((r) => r.party_id)).toEqual([ANNA])
+    expect(status.dividends.find((d) => d.dividend_id === 'd9')).toMatchObject({ status: 'cancelled' })
   })
 
   it('says the file is for inkomstår 2026 only (schema 12.0)', async () => {
@@ -160,6 +202,62 @@ describe('loadKu31Status', () => {
     const status = await loadKu31Status(ctx, 2025)
     expect(status.file_supported).toBe(false)
     expect(status.blockers.map((b) => b.code)).toContain('KU31_SCHEMA_YEAR')
+  })
+
+  describe('a dividend paid before it was in the register (D 2898 in the ledger)', () => {
+    const payoutLine = (id: string, amount: number, date: string) => ({
+      journal_entry_id: id,
+      account_number: '2898',
+      debit_amount: String(amount),
+      journal_entries: { id, voucher_series: 'A', voucher_number: 12, entry_date: date, description: 'Utdelning' },
+    })
+
+    it('lists the payout and blocks the file until who received it is recorded, in place of "no dividend"', async () => {
+      setup([], [])
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([payoutLine('je-pay', 50_000, '2026-04-30')] as never)
+        .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
+      const status = await loadKu31Status(ctx, 2026)
+      expect(status.ledger_payouts).toEqual([{ journal_entry_id: 'je-pay', voucher: 'A12', entry_date: '2026-04-30', description: 'Utdelning', amount: 50_000 }])
+      const codes = status.blockers.map((b) => b.code)
+      expect(codes).toContain('KU31_LEDGER_PAYOUT')
+      expect(codes).not.toContain('KU31_NO_RECIPIENTS')
+      expect(status.blockers.find((b) => b.code === 'KU31_LEDGER_PAYOUT')?.message_sv).toBe(
+        'En utbetalning på 2898 under 2026 saknar mottagare. Ange vem som fick den under Bolaget, Kapital, innan filen skapas.',
+      )
+      expect(status.ready).toBe(false)
+    })
+
+    it('blocks a file that has register recipients too: it would leave the earlier payout out', async () => {
+      setup([{ dividend_id: 'd1', party_id: ANNA, amount: 100_000 }])
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([payoutLine('je-early', 20_000, '2026-02-10'), payoutLine('je-late', 30_000, '2026-11-10')] as never)
+        .mockResolvedValueOnce([{ journal_entry_id: 'je-early', account_number: '1930' }, { journal_entry_id: 'je-late', account_number: '1930' }] as never)
+      const status = await loadKu31Status(ctx, 2026)
+      expect(status.ledger_payouts.map((p) => p.journal_entry_id)).toEqual(['je-early', 'je-late'])
+      expect(status.blockers).toEqual([expect.objectContaining({ code: 'KU31_LEDGER_PAYOUT', message_sv: expect.stringContaining('2 utbetalningar på 2898 under 2026') })])
+    })
+
+    it('a decision undone by hand (2898 against eget kapital only) is no payout', async () => {
+      setup([], [])
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([payoutLine('je-undo', 50_000, '2026-04-30')] as never)
+        .mockResolvedValueOnce([{ journal_entry_id: 'je-undo', account_number: '2098' }] as never)
+      const status = await loadKu31Status(ctx, 2026)
+      expect(status.ledger_payouts).toEqual([])
+      expect(status.blockers.map((b) => b.code)).toContain('KU31_NO_RECIPIENTS')
+    })
+
+    it('leaves the payout of a booked dividend not yet paid to its pay step: it is reported from the register', async () => {
+      setup([{ dividend_id: 'd1', party_id: ANNA, amount: 100_000 }], [dividendRow('d1', { status: 'booked', paid_on: null })])
+      vi.mocked(fetchEntryLines)
+        .mockResolvedValueOnce([payoutLine('je-bank', 100_000, '2026-05-20')] as never)
+        .mockResolvedValueOnce([{ journal_entry_id: 'je-bank', account_number: '1930' }] as never)
+      const status = await loadKu31Status(ctx, 2026)
+      expect(status.ledger_payouts).toEqual([])
+      expect(status.recipients.map((r) => [r.party_id, r.amount])).toEqual([[ANNA, 100_000]])
+      expect(status.ready).toBe(true)
+    })
   })
 })
 

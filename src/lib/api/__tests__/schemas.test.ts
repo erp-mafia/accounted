@@ -16,8 +16,6 @@ import {
   JournalEntrySourceTypeSchema,
   AccountTypeSchema,
   NormalBalanceSchema,
-  MappingRuleTypeSchema,
-  RiskLevelSchema,
   DeadlineTypeSchema,
   DeadlinePrioritySchema,
   TaxDeadlineTypeSchema,
@@ -76,7 +74,6 @@ import {
   CorrectJournalEntrySchema,
   // Report query schemas
   VatDeclarationQuerySchema,
-  PaginationQuerySchema,
   // Employee schemas
   CreateEmployeeSchema,
   UpdateEmployeeSchema,
@@ -223,12 +220,6 @@ describe('Enum schemas', () => {
     }
   })
 
-  it('RiskLevelSchema accepts all risk levels', () => {
-    for (const r of ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'VERY_HIGH']) {
-      expect(RiskLevelSchema.safeParse(r).success).toBe(true)
-    }
-  })
-
   it('InvoiceDocumentTypeSchema accepts all document types', () => {
     for (const t of ['invoice', 'proforma', 'delivery_note']) {
       expect(InvoiceDocumentTypeSchema.safeParse(t).success).toBe(true)
@@ -269,12 +260,9 @@ describe('Enum schemas', () => {
     expect(TaxDeadlineTypeSchema.safeParse('bokslut').success).toBe(false)
   })
 
-  it('NormalBalanceSchema and MappingRuleTypeSchema', () => {
+  it('NormalBalanceSchema', () => {
     for (const b of ['debit', 'credit']) {
       expect(NormalBalanceSchema.safeParse(b).success).toBe(true)
-    }
-    for (const t of ['mcc_code', 'merchant_name', 'description_pattern', 'amount_threshold', 'combined']) {
-      expect(MappingRuleTypeSchema.safeParse(t).success).toBe(true)
     }
   })
 
@@ -894,6 +882,48 @@ describe('CreateCustomerSchema', () => {
       ),
     }))
     expect(result.success).toBe(false)
+  })
+})
+
+// The customer's own Peppol id: one parser (parseCustomerPeppolId) behind
+// every door that writes a customer.
+describe('customer peppol_id', () => {
+  it('stores the normalised scheme:identifier on create and update', () => {
+    const created = CreateCustomerSchema.safeParse(validCustomer({ peppol_id: ' 0088: 7300010000001 ' }))
+    expect(created.success && created.data.peppol_id).toBe('0088:7300010000001')
+    const updated = UpdateCustomerSchema.safeParse({ peppol_id: '0007:556677-8899' })
+    expect(updated.success && updated.data.peppol_id).toBe('0007:5566778899')
+  })
+
+  it("reads '' and null as none, and leaves an omitted id out of an update", () => {
+    for (const none of ['', '  ', null]) {
+      const created = CreateCustomerSchema.safeParse(validCustomer({ peppol_id: none }))
+      expect(created.success && created.data.peppol_id).toBeNull()
+      const updated = UpdateCustomerSchema.safeParse({ peppol_id: none })
+      expect(updated.success && updated.data.peppol_id).toBeNull()
+    }
+    const untouched = UpdateCustomerSchema.safeParse({ name: 'Acme AB' })
+    expect(untouched.success && 'peppol_id' in untouched.data).toBe(false)
+  })
+
+  it('refuses an id it cannot read, naming the field and the rule', () => {
+    for (const [written, rule] of [
+      ['7300010000001', /scheme:id/],
+      ['9999:123', /scheme is not recognised/],
+      ['0088:12345', /13 digits/],
+      ['0007:5566778898', /valid Swedish organisation number/],
+      ['0007:800101-1231', /personal identity number/],
+    ] as const) {
+      for (const result of [
+        CreateCustomerSchema.safeParse(validCustomer({ peppol_id: written })),
+        UpdateCustomerSchema.safeParse({ peppol_id: written }),
+      ]) {
+        expect(result.success, written).toBe(false)
+        if (result.success) continue
+        expect(result.error.issues[0].path).toEqual(['peppol_id'])
+        expect(result.error.issues[0].message).toMatch(rule)
+      }
+    }
   })
 })
 
@@ -3141,41 +3171,6 @@ describe('VatDeclarationQuerySchema', () => {
   })
 })
 
-describe('PaginationQuerySchema', () => {
-  it('accepts valid pagination', () => {
-    const result = PaginationQuerySchema.safeParse({ limit: '25', offset: '50' })
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.limit).toBe(25)
-      expect(result.data.offset).toBe(50)
-    }
-  })
-
-  it('applies defaults when empty', () => {
-    const result = PaginationQuerySchema.safeParse({})
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.limit).toBe(50)
-      expect(result.data.offset).toBe(0)
-    }
-  })
-
-  it('rejects limit above 100', () => {
-    const result = PaginationQuerySchema.safeParse({ limit: '101' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects limit below 1', () => {
-    const result = PaginationQuerySchema.safeParse({ limit: '0' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects negative offset', () => {
-    const result = PaginationQuerySchema.safeParse({ offset: '-1' })
-    expect(result.success).toBe(false)
-  })
-})
-
 // ============================================================
 // Update schemas (partial variants)
 // ============================================================
@@ -3987,6 +3982,7 @@ describe('salary calculation policy and engångsskatt shapes', () => {
       expect(result.data.salary_calculation_policy).toEqual({
         partial_month: 'workdays',
         sick_rate: 'annual_hourly',
+        short_leave_rate: 'daily_divisor',
         long_leave: 'workdays',
         leave_context: 'all_registered',
         net_rounding: 'up',

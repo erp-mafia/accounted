@@ -1,13 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
-import { ClockIcon } from '@/components/icons'
+import { ArrowUpTrayIcon, ClockIcon, Cog6ToothIcon, SparklesIcon, UserIcon, type Icon } from '@/components/icons'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
+import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { ContextPicker } from '@/components/common/ContextPicker'
+import { REPORT_FILTER_SLOT_ID, ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { formatDateTime } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
@@ -16,8 +20,34 @@ import {
   type BehandlingshistorikCategory,
   type BehandlingshistorikReport,
 } from '@/lib/reports/behandlingshistorik-types'
+import {
+  actorKindsPresent,
+  behandlingshistorikRows,
+  filterBehandlingshistorik,
+  type BehandlingshistorikActorKind,
+} from '@/lib/reports/behandlingshistorik-filter'
 
 type CategoryFilter = 'all' | BehandlingshistorikCategory
+type KindFilter = 'all' | BehandlingshistorikActorKind
+
+/** One quiet glyph per kind of actor, beside the actor's own words. */
+const ACTOR_KIND_ICONS: Record<BehandlingshistorikActorKind, Icon> = {
+  person: UserIcon,
+  agent: SparklesIcon,
+  system: Cog6ToothIcon,
+  import: ArrowUpTrayIcon,
+}
+
+/** The kind's glyph, named on hover and to a screen reader; the actor's words stay beside it. */
+function ActorKindGlyph({ kind, label }: { kind: BehandlingshistorikActorKind; label: string }) {
+  const Glyph = ACTOR_KIND_ICONS[kind]
+  return (
+    <div title={label} className="mt-0.5 flex shrink-0">
+      <Glyph className="h-4 w-4" />
+      <span className="sr-only">{label}</span>
+    </div>
+  )
+}
 
 function buildQuery(periodId: string, dateRange: DateRangeValue): string {
   const params = new URLSearchParams({ period_id: periodId })
@@ -26,10 +56,16 @@ function buildQuery(periodId: string, dateRange: DateRangeValue): string {
   return params.toString()
 }
 
+/** A count as a picker row's note: nothing for none, like the segments' count tiles. */
+function countNote(count: number): string | undefined {
+  return count > 0 ? String(count) : undefined
+}
+
 /**
  * Behandlingshistorik report body (BFL 5 kap. 11 §). Event labels arrive in
  * Swedish from the read model (räkenskapsinformation); the chrome here
- * (headers, filter, counts) is translated.
+ * (headers, filters, counts) is translated. The category, who and search
+ * filters narrow what is loaded; the exports always carry the whole window.
  */
 export function BehandlingshistorikView({
   periodId,
@@ -39,12 +75,23 @@ export function BehandlingshistorikView({
   dateRange: DateRangeValue
 }) {
   const t = useTranslations('reports')
+  const tCommon = useTranslations('common')
   const [data, setData] = useState<BehandlingshistorikReport | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<CategoryFilter>('all')
+  const [kind, setKind] = useState<KindFilter>('all')
+  const [search, setSearch] = useState('')
+  // Typing stays immediate; the list follows when React has time.
+  const deferredSearch = useDeferredValue(search)
   // Bumped by "Försök igen" to ask again for the same query.
   const [attempt, setAttempt] = useState(0)
+  // The end of the page's picker row: "Utförd av" and the search share the
+  // row with the period instead of starting a row of their own.
+  const [filterSlot, setFilterSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    setFilterSlot(document.getElementById(REPORT_FILTER_SLOT_ID))
+  }, [])
 
   const query = buildQuery(periodId, dateRange)
 
@@ -77,11 +124,16 @@ export function BehandlingshistorikView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [periodId, query, attempt])
 
-  const visible = useMemo(() => {
-    if (!data) return []
-    if (filter === 'all') return data.events
-    return data.events.filter((e) => e.category === filter)
-  }, [data, filter])
+  const rows = useMemo(() => (data ? behandlingshistorikRows(data.events) : []), [data])
+  const kinds = useMemo(() => actorKindsPresent(rows), [rows])
+  // A choice the loaded window has no events for reads as all, so a new
+  // window never opens on an empty list behind a choice it does not show.
+  const category: CategoryFilter = filter !== 'all' && data && data.by_category[filter] > 0 ? filter : 'all'
+  const actorKind: KindFilter = kind !== 'all' && kinds.includes(kind) ? kind : 'all'
+  const filtered = useMemo(
+    () => filterBehandlingshistorik(rows, { category, kind: actorKind, search: deferredSearch }),
+    [rows, category, actorKind, deferredSearch],
+  )
 
   if (loading) {
     return (
@@ -108,87 +160,141 @@ export function BehandlingshistorikView({
   }
 
   const filterOptions = [
-    { value: 'all' as CategoryFilter, label: t('bh_filter_all'), count: data.total_events },
+    { value: 'all' as CategoryFilter, label: t('bh_filter_all'), count: filtered.categoryCounts.all },
     ...BEHANDLINGSHISTORIK_CATEGORIES.filter((c) => data.by_category[c] > 0).map((c) => ({
       value: c as CategoryFilter,
       label: t(`bh_cat_${c}`),
-      count: data.by_category[c],
+      count: filtered.categoryCounts[c],
     })),
   ]
 
+  const kindChoices: KindFilter[] = ['all', ...kinds]
+  const clearSearch = () => {
+    setSearch('')
+    setKind('all')
+  }
+
+  // Who did it (only when the window holds more than one kind) and the search.
+  const quickFilters = (
+    <>
+      {kinds.length > 1 && (
+        <ContextPicker
+          ariaLabel={t('bh_actor_filter_aria')}
+          value={actorKind}
+          onChange={(id) => {
+            const next = kindChoices.find((k) => k === id)
+            if (next) setKind(next)
+          }}
+          triggerLabel={actorKind === 'all' ? t('bh_col_actor') : t(`bh_actor_${actorKind}`)}
+          items={kindChoices.map((k) => ({
+            id: k,
+            label: k === 'all' ? t('bh_filter_all') : t(`bh_actor_${k}`),
+            annotation: countNote(filtered.kindCounts[k]),
+          }))}
+        />
+      )}
+      <ToolbarSearch
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder={t('bh_search_placeholder')}
+        aria-label={t('bh_search_placeholder')}
+        containerClassName={TOOLBAR_SEARCH_END_CLASS}
+      />
+    </>
+  )
+  const narrowed = filtered.rows.length !== rows.length
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="overflow-x-auto">
-          <SegmentedControl
-            value={filter}
-            onChange={setFilter}
-            options={filterOptions}
-            aria-label={t('bh_filter_aria')}
-          />
-        </div>
-        <ReportExportMenu
-          items={[
-            { format: 'pdf', href: `/api/reports/behandlingshistorik?${query}&format=pdf` },
-            { format: 'xlsx', href: `/api/reports/behandlingshistorik?${query}&format=xlsx` },
-            { format: 'csv', href: `/api/reports/behandlingshistorik?${query}&format=csv` },
-          ]}
+      {filterSlot ? createPortal(quickFilters, filterSlot) : <div className="flex flex-wrap items-center gap-2">{quickFilters}</div>}
+      <div className="max-w-full overflow-x-auto rounded-lg">
+        <SegmentedControl
+          className="whitespace-nowrap"
+          value={category}
+          onChange={setFilter}
+          options={filterOptions}
+          aria-label={t('bh_filter_aria')}
         />
       </div>
+      <ReportExportMenu
+        items={[
+          { format: 'pdf', href: `/api/reports/behandlingshistorik?${query}&format=pdf` },
+          { format: 'xlsx', href: `/api/reports/behandlingshistorik?${query}&format=xlsx` },
+          { format: 'csv', href: `/api/reports/behandlingshistorik?${query}&format=csv` },
+        ]}
+      />
 
       <p className="text-sm text-muted-foreground tabular-nums">
-        {t('bh_summary', { count: data.total_events })} · {data.range.from} {t('bh_range_to')} {data.range.to}
+        {narrowed
+          ? t('bh_summary_filtered', { shown: filtered.rows.length, count: data.total_events })
+          : t('bh_summary', { count: data.total_events })}{' '}
+        · {data.range.from} {t('bh_range_to')} {data.range.to}
         {data.app_version ? ` · ${t('bh_version')}: ${data.app_version}` : ''}
       </p>
 
-      <Card>
-        <CardContent>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[760px]">
-              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                <tr className="border-b text-left">
-                  <th className="px-4 py-2 w-40">{t('bh_col_time')}</th>
-                  <th className="px-4 py-2">{t('bh_col_event')}</th>
-                  <th className="px-4 py-2 w-56">{t('bh_col_actor')}</th>
-                  <th className="px-4 py-2">{t('bh_col_details')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((e) => (
-                  <tr key={e.id} className="border-b last:border-0 align-top">
-                    <td className="px-4 py-2 tabular-nums whitespace-nowrap text-muted-foreground">
-                      {formatDateTime(e.occurred_at)}
-                    </td>
-                    <td className="px-4 py-2">
-                      <div>{e.event}</div>
-                      {e.object && (
-                        <div className="font-mono text-xs text-muted-foreground">{e.object}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 text-muted-foreground break-words">
-                      {e.actor.label}
-                      {e.verified && (
-                        <div className="mt-0.5 text-xs">
-                          {t('bh_verified_by_database')}: {e.verified.label}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2">
-                      {e.details.length > 0 && (
-                        <ul className="space-y-0.5 text-xs text-muted-foreground">
-                          {e.details.map((d, i) => (
-                            <li key={i}>{d}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </td>
+      {filtered.rows.length === 0 ? (
+        // No hits: one line in the list, with the way back.
+        <p className="px-1 py-3 text-[13px] text-muted-foreground">
+          {t('bh_no_hits')}{' '}
+          <button type="button" className={QUIET_LINK_CLASS} onClick={clearSearch}>
+            {tCommon('clear_search')}
+          </button>
+        </p>
+      ) : (
+        <Card>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm min-w-[760px]">
+                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
+                  <tr className="border-b text-left">
+                    <th className="px-4 py-2 w-40">{t('bh_col_time')}</th>
+                    <th className="px-4 py-2">{t('bh_col_event')}</th>
+                    <th className="px-4 py-2 w-56">{t('bh_col_actor')}</th>
+                    <th className="px-4 py-2">{t('bh_col_details')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+                </thead>
+                <tbody>
+                  {filtered.rows.map(({ event: e, kind: rowKind }) => (
+                    <tr key={e.id} className="border-b last:border-0 align-top">
+                      <td className="px-4 py-2 tabular-nums whitespace-nowrap text-muted-foreground">
+                        {formatDateTime(e.occurred_at)}
+                      </td>
+                      <td className="px-4 py-2">
+                        <div>{e.event}</div>
+                        {e.object && (
+                          <div className="font-mono text-xs text-muted-foreground">{e.object}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-muted-foreground break-words">
+                        <div className="flex items-start gap-1.5">
+                          <ActorKindGlyph kind={rowKind} label={t(`bh_actor_kind_${rowKind}`)} />
+                          <div className="min-w-0">
+                            {e.actor.label}
+                            {e.verified && (
+                              <div className="mt-0.5 text-xs">
+                                {t('bh_verified_by_database')}: {e.verified.label}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2">
+                        {e.details.length > 0 && (
+                          <ul className="space-y-0.5 text-xs text-muted-foreground">
+                            {e.details.map((d, i) => (
+                              <li key={i}>{d}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }

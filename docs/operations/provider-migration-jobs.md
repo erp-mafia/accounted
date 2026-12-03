@@ -64,6 +64,18 @@ not among the imported ones. These warnings do not by themselves put
 every record into `needs_attention` and must be reviewed before later accounting
 actions. The existing mapper is reused without changing its VAT rules.
 
+A sales invoice the company already holds (by its source map, or adopted on
+its number) keeps its stored header, but not a payment state the provider has
+moved past: when the provider now reports it paid or part paid and nothing
+about its payment was decided here (still sent or overdue with nothing paid, no
+payment row, not a credit note and none credits it, no deduction, write-off,
+collection case, live autogiro debit or kontantmetod year-end carry), it takes
+the status, `paid_amount`, `remaining_amount` and `paid_at` the import writes
+for a new row (migration 20261201193000), and its receipt says
+`paymentStateFromProvider`. No voucher is written or linked. Running the
+register import again therefore brings an invoice imported open, and paid at
+the provider since, in line with the provider.
+
 A foreign-currency invoice is converted at import with our own rate index, but
 the source booked its verifikat at its own rate (crm#1039). When the verifikat
 its reference singles out books within 10% of the invoice's SEK total on

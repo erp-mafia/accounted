@@ -24,8 +24,8 @@
     "version": 6
   },
   "horizontal/swedish-asset-accounting/accounts-and-registry": {
-    "hash": "b5567f495a34f593ff6066c97078c878cccedab16215f294dbe35d9b1d5f366b",
-    "version": 3
+    "hash": "7040eb66eeea1bd5bbbef041bbade293a872cb7fe65efb2c9d5b9d021c82d22e",
+    "version": 4
   },
   "horizontal/swedish-asset-accounting/depreciation": {
     "hash": "2722aed634874044485aca9ca3e00b5bb49509c77513dbd911d0ab3c90f5a941",
@@ -84,8 +84,8 @@
     "version": 4
   },
   "horizontal/swedish-e-invoicing/swedish-cius-and-specifics": {
-    "hash": "1c184e10f633ee23a56758576c8aacace85dfe64afeb5464ea82598104b07ce9",
-    "version": 5
+    "hash": "ba023bf7349d0cce4ae7a5e3bcd004533dd2d13976861055fde6b4350df45f63",
+    "version": 6
   },
   "horizontal/swedish-ef-skatteplanering": {
     "hash": "ada339fa01a85e180882f2c5a0ad16dc657714e76a06944dc7b6f206572f4aaa",
@@ -96,24 +96,24 @@
     "version": 1
   },
   "horizontal/swedish-ef-skatteplanering/aktiv-passiv-naringsverksamhet": {
-    "hash": "a59dc26e97336f89c1458341d4a5118ed249c7d8db93f52ddc503c377c24b62f",
-    "version": 1
+    "hash": "a3de923c21a441ae4e6e571be7a2435be738d90092fe375249fb2fa9d6e3418b",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/ef-vs-ab-breakeven": {
-    "hash": "8908f5fac939475440a3dc1b07340ae6195fa840164a2e9e5be37e6a2e9a42c6",
-    "version": 1
+    "hash": "fdc9f184a4eb8c3d5eee90bf579ea6b98229d7dd2bf2c67621dd5a0727b8595b",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/egenavgifter-sgi-pgi-jsa": {
-    "hash": "2394e7cb2f9ed28c20455837b6497beb9ec80cc3e8e6a3f11708decb1f4d4f25",
-    "version": 1
+    "hash": "8768366c6371fa73f5e0b4f54d9d6d8b917ab106c8f91afd2c47075b701e096d",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/ersattningsfond": {
     "hash": "e2db7ce261d3049c9cb70e3f21c1bc0a69a600ba906b44be5dff079c945484a9",
     "version": 1
   },
   "horizontal/swedish-ef-skatteplanering/inkomstuppdelning-familj": {
-    "hash": "403139d2dd82324184630b38706b1ba5b4a328754e10d7f19ec6fd9451f1d56f",
-    "version": 1
+    "hash": "ef85271e1e7504a7a34cde607a18c2d926b4b2ce5acd79b7637e45f08abbab10",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/kvittning-underskott": {
     "hash": "122561d35a80e2ce5db50d4cac7c7e8d2278ec08e0efbf76d3acd74f22053595",
@@ -124,16 +124,16 @@
     "version": 1
   },
   "horizontal/swedish-ef-skatteplanering/periodiseringsfond-expansionsfond-ef": {
-    "hash": "6b508b82e334aa5692537ce636eb1e47dd6a447c3572b7156372a3c1753999ee",
-    "version": 1
+    "hash": "eb929102c4c2ddcd66bd162093b12fa03fa1fb63ec502289bff41159c270da87",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/rantefordelning-planning": {
-    "hash": "f1b82ee4633255ca03ccc3dd7d135fbcec3cb99507c6ba9ec5d3548f552e8b28",
-    "version": 1
+    "hash": "1b901f5f782e8e4df289df79d0b09519dfdf4af0a56f98a1dbb1e3378a19e648",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/rates-and-thresholds": {
-    "hash": "63981d717aacc84726e87a532e5400e6c6027e12eb476e514be7a9fd04a6a05c",
-    "version": 1
+    "hash": "daae9d239f2cff31faf576a2791f79574e150e76e3629fc6ce95ab2a5d6244f5",
+    "version": 2
   },
   "horizontal/swedish-financial-reporting": {
     "hash": "42beacb0b2d742d060f4f77630d2dc68a80e831f4f15d30186354930936cbc03",
@@ -168,12 +168,12 @@
     "version": 14
   },
   "horizontal/swedish-invoice-compliance/decision-trees": {
-    "hash": "022e1b8319f58a9cbbbec4ca1157733e9e9daba5a80191a6bf54e246c9d77435",
-    "version": 1
+    "hash": "49b476639567eafc5f0ef6bbd734b5f53feaecbb6289255f7fc7ce2408ecaeaa",
+    "version": 2
   },
   "horizontal/swedish-invoice-compliance/invoice-rules": {
-    "hash": "c39e680d4ac80b2aea21811af9b23c5d45bf595c68dc766a3309dbd25e559c66",
-    "version": 4
+    "hash": "7b4f908206e8177ae5f046e92353a369a0d2d876638b833dc42ca74aa6f9121e",
+    "version": 5
   },
   "horizontal/swedish-k3-k4-judgment": {
     "hash": "2ed476051c0c2f7684dd7d829224f11ea101f02488847f5fb72d43b1e9365c73",
@@ -216,8 +216,8 @@
     "version": 2
   },
   "horizontal/swedish-payroll/benefits": {
-    "hash": "884cd13dcf454b88d3620859787237a173a7dce71ece0c2722a4e818d7e08582",
-    "version": 2
+    "hash": "e995659ca8af3daf3de246a3a9a8aeedeb733924a51c1cc8339ec1218762301f",
+    "version": 3
   },
   "horizontal/swedish-payroll/deductions-lonevaxling": {
     "hash": "d8f767270237900466415f8fccb79f093b441eec3cb457eeeeb7251360b224e4",
@@ -264,8 +264,8 @@
     "version": 2
   },
   "horizontal/swedish-project-accounting/tax-and-grants": {
-    "hash": "3e6e6785cd4f71afc24711205a92686a870afa0016e964522e83bccc3adcf93d",
-    "version": 2
+    "hash": "53c21bbe886df608d58223ace570436f6233854f89b9519e163c2290daf8966c",
+    "version": 3
   },
   "horizontal/swedish-sie-import-export": {
     "hash": "e402e100e9b0918d5b7d0d2bbdb1aa027e3eb56c3a8cfeadb2f683f190d2c101",
@@ -300,8 +300,8 @@
     "version": 4
   },
   "horizontal/swedish-tax-planning/312-regler": {
-    "hash": "e9d79e7a3f8bc30b32ed7cc42cb82fd83b089ae0a3c69e95001ae9bbd8c04114",
-    "version": 2
+    "hash": "72bf53f16c3aff655b4a3370c55ce8a958b6231d2c5bf39b69cd5d0913224ca1",
+    "version": 4
   },
   "horizontal/swedish-tax-planning/kapitalforsakring": {
     "hash": "c1625850cbb0373660e732d18f5e1eec03e81da84541395074c389745f275e02",
@@ -380,12 +380,12 @@
     "version": 4
   },
   "horizontal/swedish-year-end-closing/pitfalls-and-rates": {
-    "hash": "06f3a02b359970d79add039a99021b672f59ac381bad95a83064b4730b382614",
-    "version": 4
+    "hash": "5eb5c94d4893dc7e523fab79e9c06370e4c5c3c46a9d1a57081927a9429a7627",
+    "version": 5
   },
   "horizontal/swedish-year-end-closing/reporting-and-filing": {
-    "hash": "ea5224f8513bccf1d908edb21ee7ad2b824276ec6c676f09ef341850c0cee143",
-    "version": 3
+    "hash": "d9e3de29357e5659a8f1d4627b1133f8bb522c9df4f49cedc43ace545fb7881c",
+    "version": 4
   },
   "horizontal/swedish-year-end-closing/tax-calculations": {
     "hash": "2b98d1e2912ff02b150c76c3545310d084d85657c4de70f143c442682ce44a17",
@@ -396,8 +396,8 @@
     "version": 3
   },
   "modifier/holding-ab/312-holding": {
-    "hash": "653018bdef26a7e058fd95c10bdf7e8427f11aeb6c18a3ee450521a0fc2c5efc",
-    "version": 3
+    "hash": "0ec1e9d090e008e461d6caf11e1586c2bf0ab698c9b4a6375fe81b59c4257050",
+    "version": 4
   },
   "modifier/holding-ab/aktieagartillskott": {
     "hash": "a5247f943c02e6bcab445f9aeaa1efbe5d01d9ca5c251ae447f4cbe23b6a56f4",
@@ -448,8 +448,8 @@
     "version": 3
   },
   "modifier/single-shareholder-ab-fmb": {
-    "hash": "14cab12e9b7739476248ac6702364b8dc8f109490af46852ad214884c56cf654",
-    "version": 5
+    "hash": "8ef2940843764c4125b3df3d4785444ac4223b68969706d36fd971510b33ed02",
+    "version": 6
   },
   "vertical/bygg-hantverk": {
     "hash": "e8598f1485ec106c832ed251fffad19dffe82a5028f3f850aab0fbaa987fc1bf",
@@ -512,24 +512,24 @@
     "version": 3
   },
   "vertical/e-handel/vouchers-presentkort": {
-    "hash": "040d98acadd3cc53cac93be1c9487cdb1104892d0aa4318c5df8e3308c7ad579",
-    "version": 4
-  },
-  "vertical/konsult-it": {
-    "hash": "776d39fa07f278ba2047577d8cb4c6d9cf1254af279df6e7f15bf3437c5b101a",
+    "hash": "26b2d5100431ea5b365c3a4ed10a0a2f78b151e07f5a062951d265fa5fd76a15",
     "version": 5
   },
+  "vertical/konsult-it": {
+    "hash": "a9a29b59b14d7d3ca8f5fbdb6ff4e694d8bdbe18ff41064f3887e03acc223762",
+    "version": 7
+  },
   "vertical/konsult-it/3-12-rules": {
-    "hash": "341d013b503161dbc6ebafaaa2171c9cabfc6d200483f375ea2ce744ccbb7bef",
-    "version": 3
+    "hash": "ccb079f97374020d9f0d58e4c069b3980b16d35102dc59d426288d3dbac84658",
+    "version": 4
   },
   "vertical/konsult-it/consultant-vs-employee": {
     "hash": "9a740383592f4fa7e9ab747d5f8c46f98eb180c350444d08bf02293efbc490fe",
     "version": 2
   },
   "vertical/konsult-it/cross-border-payroll": {
-    "hash": "48da0e3542137b1a152fcf5bac458a03025ccfa4308734b0406a9bd568ae7db6",
-    "version": 3
+    "hash": "5c19737dae50b5ea2ad8fcf48f7e7a6a995e1b41c933fa569da0a3bbc400cab5",
+    "version": 4
   },
   "vertical/konsult-it/electronic-services-classification": {
     "hash": "75e8cf244604ed0117d87e1a4aea7211e1ecf0e50613c7a6bbd8bba131255027",
@@ -544,8 +544,8 @@
     "version": 3
   },
   "vertical/reklambyra-marknadsforing": {
-    "hash": "73bc72b6dd79c06d35a528734144ca82e290d6802f67963b172d98cc6ac29dfe",
-    "version": 4
+    "hash": "bc69aff90307d32219eeab1089640a1087dacaa8307d05f22de57087b48fa0da",
+    "version": 5
   },
   "vertical/restaurang-cafe": {
     "hash": "bf64cc3966305caf10414735161b291f04448bc057b967d1c96771950e01f2da",
@@ -560,8 +560,8 @@
     "version": 1
   },
   "vertical/software-saas-ai": {
-    "hash": "dd8a7b99b20e4c87e388b2899fe91442513837b0e8f48c285132a13ec5008065",
-    "version": 5
+    "hash": "c35e54250599ef1d45779cbc10b2c2e57adcddea2c0b53b68b6f800bc651dfce",
+    "version": 6
   },
   "vertical/vard-halsa": {
     "hash": "2c54cb41a496d773c168e3cbfa7390d44d871353d9d6102abe747ff9b836006d",

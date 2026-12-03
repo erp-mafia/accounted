@@ -542,6 +542,61 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     expect(logMock.info).not.toHaveBeenCalledWith('peppol send refused', expect.anything())
   })
 
+  describe("the customer's own Peppol id (customers.peppol_id)", () => {
+    const GLN = { scheme: '0088', identifier: '7300010000001' }
+
+    it('looks up, stages and submits to it instead of 0007 and the org number', async () => {
+      const transport = makeTransport({
+        lookupRecipient: vi.fn().mockResolvedValue({
+          reachable: true,
+          participant: GLN,
+          capabilities: [],
+          checkedAt: '2026-08-21T10:00:01.000Z',
+        }),
+      })
+      unregister = registerPeppolTransport(transport)
+      realCompany()
+      grantAccess()
+      stageInvoice(
+        { customer: makeCustomer({ ...customer, peppol_id: '0088:7300010000001' }) },
+        { ...stagedDelivery, recipient_scheme: '0088', recipient_identifier: '7300010000001' },
+      )
+
+      const response = await send()
+
+      expect(response.status).toBe(201)
+      expect((await response.json()).data.recipient).toEqual(GLN)
+      expect(transport.lookupRecipient).toHaveBeenCalledWith(GLN)
+      expect(findStageArgs()).toMatchObject({ p_recipient_scheme: '0088', p_recipient_identifier: '7300010000001' })
+      const submission = (transport.submit as ReturnType<typeof vi.fn>).mock.calls[0][0]
+      expect(submission.recipient).toEqual(GLN)
+      expect(submission.sender).toEqual({ scheme: '0007', identifier: '5560160680' })
+      expect(submission.document).toContain('<cbc:EndpointID schemeID="0088">7300010000001</cbc:EndpointID>')
+    })
+
+    it('refuses a stored id it cannot read before the network, never sending to the org number instead', async () => {
+      const transport = makeTransport()
+      unregister = registerPeppolTransport(transport)
+      realCompany()
+      grantAccess()
+      enqueue({ data: invoiceRow({ customer: makeCustomer({ ...customer, peppol_id: '9999:123' }) }), error: null })
+      enqueue({ data: company, error: null })
+      attachmentRows()
+
+      const response = await send()
+
+      expect(response.status).toBe(400)
+      expect((await response.json()).error.code).toBe('VALIDATION_ERROR')
+      expect(transport.lookupRecipient).not.toHaveBeenCalled()
+      expect(transport.submit).not.toHaveBeenCalled()
+      expect(logMock.info).toHaveBeenCalledWith('peppol send refused', {
+        invoiceId: INVOICE_ID,
+        code: 'VALIDATION_ERROR',
+        issues: ['BUYER_PEPPOL_ID_INVALID'],
+      })
+    })
+  })
+
   describe('attachments inside the e-faktura (crm#1545)', () => {
     const pdfBytes = Buffer.from('%PDF-1.7 tidrapport')
     const row = (overrides: Record<string, unknown> = {}) => ({

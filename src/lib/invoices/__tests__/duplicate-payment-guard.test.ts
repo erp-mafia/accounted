@@ -5,6 +5,7 @@ import {
   counterpartySearchTerms,
   counterpartySweepLogic,
   normalizeOcrReference,
+  textWords,
 } from '../duplicate-payment-guard'
 
 describe('normalizeOcrReference', () => {
@@ -108,5 +109,20 @@ describe('counterpartySweepLogic', () => {
     expect(() => counterpartySweepLogic('currency.eq.SEK', 'a,b')).toThrow(/letters and digits/)
     expect(() => counterpartySweepLogic('currency.eq.SEK', 'x.ilike.%')).toThrow(/letters and digits/)
     expect(() => counterpartySweepLogic('currency.eq.SEK', '')).toThrow(/letters and digits/)
+  })
+})
+
+describe('textWords', () => {
+  it('cuts a bank text into the whole words a name is cut into', () => {
+    expect(textWords('Hyra januari, BETA-Måleri AB')).toEqual(new Set(['hyra', 'januari', 'betamåleri', 'ab']))
+  })
+
+  it('carries a word only as a whole: "jan" is not in "januari"', () => {
+    expect(textWords('Hyra januari').has('jan')).toBe(false)
+  })
+
+  it('answers nothing for no text', () => {
+    expect(textWords(null)).toEqual(new Set())
+    expect(textWords('')).toEqual(new Set())
   })
 })

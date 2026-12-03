@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import { CreateDrawer } from '@/components/ui/create-drawer'
@@ -431,11 +431,7 @@ export function CompanyMembersSection() {
           )}
         </div>
         {!loadError && (
-          <div aria-busy className="space-y-3 py-3">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-4 w-full" />
-            ))}
-          </div>
+          <SettingsListSkeleton lineClassName="h-8" />
         )}
       </div>
     )

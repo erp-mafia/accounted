@@ -13,7 +13,7 @@ const P2025 = { id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_
 const P2026 = { id: 'fp-2026', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }
 
 const ink2s = (values: Record<string, number>) =>
-  ({ ink2s: { '7670': 0, '7770': 0, '7763': 0, ...values } }) as unknown as Awaited<ReturnType<typeof generateINK2Declaration>>
+  ({ ink2s: { '7670': 0, '7770': 0, '7763': 0, '7671': 0, '7672': 0, ...values } }) as unknown as Awaited<ReturnType<typeof generateINK2Declaration>>
 
 let mock: ReturnType<typeof createQueuedMockSupabase>
 
@@ -59,6 +59,31 @@ describe('proposeLossCarryforward', () => {
         ],
         // 4.15 20 000 with 4.14 a 180 000 added back.
         result_before_deficit: 200_000,
+      },
+    })
+  })
+
+  it('carries the koncernbidragsspärrat 4.14 c in the INK2 figure (1.2), and takes 4.14 b and c off the result before the deduction', async () => {
+    // Audit case C the year before: 4.14 a 1 000 000, 4.14 c 950 000, 4.15 150 000.
+    vi.mocked(generateINK2Declaration).mockImplementation(async (_s, _c, periodId) =>
+      periodId === P2025.id
+        ? ink2s({ '7670': 150_000, '7763': 1_000_000, '7672': 950_000 })
+        : ink2s({ '7770': 50_000, '7763': 300_000, '7672': 300_000 }),
+    )
+    mock.enqueue({ data: { entity_type: 'aktiebolag' } })
+    mock.enqueue({ data: [P2026] })
+    mock.enqueue({ data: P2025 })
+    mock.enqueue({ data: { entity_type: 'aktiebolag' } })
+    mock.enqueue({ data: [] })
+    mock.enqueue({ data: [] })
+
+    const outcome = await proposeLossCarryforward({ supabase: mock.supabase as never, companyId: COMPANY, log }, P2026.id)
+    expect(outcome).toMatchObject({
+      ok: true,
+      data: {
+        candidates: [{ source: 'ink2_history', amount: 950_000, fiscal_period_id: P2025.id }],
+        // Audit case E this year: 4.16 50 000 = -(R - 300 000 + 300 000), so R = -50 000.
+        result_before_deficit: -50_000,
       },
     })
   })

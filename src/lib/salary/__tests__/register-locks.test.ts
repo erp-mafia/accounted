@@ -10,7 +10,7 @@
  * run that is neither paid nor declared, a draft with the employee on it.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
@@ -19,6 +19,9 @@ import {
   planRegisterUpsert,
   registerRefusalMessageSv,
 } from '@/lib/salary/register-locks'
+
+/** The rollout as the environment had it, restored after each test that sets it. */
+const rolloutBefore = process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const EMPLOYEE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -1261,5 +1264,84 @@ describe('registerRefusalMessageSv', () => {
   it('is null for any other code', () => {
     expect(registerRefusalMessageSv('VALIDATION_ERROR', { field: 'x' }, 'api')).toBeNull()
     expect(registerRefusalMessageSv('SALARY_REGISTER_DATES_LOCKED_BY_RUN', undefined, 'api')).toBeNull()
+  })
+})
+
+describe('planRegisterUpsert: several runs in one month', () => {
+  // Two runs of November share its window: the hourly staff's, booked on the
+  // 5th, and the monthly staff's, still a draft.
+  const BOOKED_HOURLY = run({ id: 'run-hourly', status: 'booked', period_year: 2026, period_month: 11 })
+  const DRAFT_MONTHLY = run({ id: 'run-monthly', status: 'draft', period_year: 2026, period_month: 11 })
+
+  beforeEach(() => {
+    process.env.SALARY_EXTRA_RUNS_COMPANY_IDS = COMPANY_ID
+  })
+
+  afterEach(() => {
+    if (rolloutBefore === undefined) delete process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
+    else process.env.SALARY_EXTRA_RUNS_COMPANY_IDS = rolloutBefore
+  })
+
+  it("lets the employee's own draft run read a day the other run of the period already booked past", async () => {
+    mock.enqueue({ data: [BOOKED_HOURLY, DRAFT_MONTHLY] })
+    mock.enqueue({ data: [{ salary_run_id: 'run-monthly' }] }) // the employee is on the monthly run
+    mock.enqueue({ data: [] })
+    const result = await upsert(['2026-11-10'])
+    expect(carriedTo(result)).toEqual({ '2026-11-10': null })
+  })
+
+  it("still locks the day for an employee on the booked run", async () => {
+    mock.enqueue({ data: [BOOKED_HOURLY, DRAFT_MONTHLY] })
+    mock.enqueue({ data: [{ salary_run_id: 'run-hourly' }] })
+    mock.enqueue({ data: [] })
+    const result = await upsert(['2026-11-10'])
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { salary_run_id: 'run-hourly' } })
+  })
+
+  describe('a day between two windows', () => {
+    // October paid two groups in two booked runs, both reading September; the
+    // employee is on the second. November, booked, reads November.
+    const OCTOBER_HOURLY = { ...BOOKED_OCTOBER_READS_SEPTEMBER, id: 'run-oct-hourly' }
+    const OCTOBER_MONTHLY = { ...BOOKED_OCTOBER_READS_SEPTEMBER, id: 'run-oct-monthly' }
+    const BOOKED_NOVEMBER = { ...DRAFT_NOVEMBER, status: 'booked' }
+
+    it("is a late day of the employee's own October run, never of the other group's", async () => {
+      mock.enqueue({ data: [OCTOBER_HOURLY, OCTOBER_MONTHLY, BOOKED_NOVEMBER, DRAFT_DECEMBER] })
+      mock.enqueue({ data: [{ salary_run_id: 'run-oct-monthly' }, { salary_run_id: 'run-dec' }] })
+      mock.enqueue({ data: [] })
+      mock.enqueue(payslips(['run-dec'], ['run-oct-monthly']))
+      const carried = await upsert(['2026-10-19'], { absenceType: 'vab', carriedToRunId: 'run-dec' })
+      expect(carriedTo(carried)).toEqual({ '2026-10-19': 'run-dec' })
+    })
+
+    it("resolves to the last version of the employee's chain, refused when that correction left the employee off", async () => {
+      const CORRECTED_MONTHLY = { ...OCTOBER_MONTHLY, status: 'corrected' }
+      const MONTHLY_CORRECTION = { ...OCTOBER_MONTHLY, id: 'run-oct-monthly-c1', corrects_run_id: 'run-oct-monthly' }
+      mock.enqueue({ data: [OCTOBER_HOURLY, CORRECTED_MONTHLY, MONTHLY_CORRECTION, BOOKED_NOVEMBER, DRAFT_DECEMBER] })
+      mock.enqueue({ data: [{ salary_run_id: 'run-oct-monthly' }, { salary_run_id: 'run-dec' }] })
+      mock.enqueue({ data: [] })
+      mock.enqueue(payslips(['run-dec'], ['run-oct-monthly']))
+      const carried = await upsert(['2026-10-19'], { absenceType: 'vab', carriedToRunId: 'run-dec' })
+      expect(carried).toMatchObject({
+        ok: false,
+        code: 'SALARY_REGISTER_LATE_DAY_REFUSED',
+        details: { reason: 'not_paid_then', period_salary_run: { salary_run_id: 'run-oct-monthly-c1' } },
+      })
+    })
+
+    it("is a late day of the month's other run when that run paid the employee after a correction left them off", async () => {
+      // The correction took the employee off the monthly run, and October's
+      // other run paid their monthly salary instead.
+      const CORRECTED_MONTHLY = { ...OCTOBER_MONTHLY, status: 'corrected' }
+      const MONTHLY_CORRECTION = { ...OCTOBER_MONTHLY, id: 'run-oct-monthly-c1', corrects_run_id: 'run-oct-monthly' }
+      mock.enqueue({ data: [OCTOBER_HOURLY, CORRECTED_MONTHLY, MONTHLY_CORRECTION, BOOKED_NOVEMBER, DRAFT_DECEMBER] })
+      mock.enqueue({
+        data: [{ salary_run_id: 'run-oct-monthly' }, { salary_run_id: 'run-oct-hourly' }, { salary_run_id: 'run-dec' }],
+      })
+      mock.enqueue({ data: [] })
+      mock.enqueue(payslips(['run-dec'], ['run-oct-hourly']))
+      const carried = await upsert(['2026-10-19'], { absenceType: 'vab', carriedToRunId: 'run-dec' })
+      expect(carriedTo(carried)).toEqual({ '2026-10-19': 'run-dec' })
+    })
   })
 })

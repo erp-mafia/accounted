@@ -330,8 +330,9 @@ describe('commitSubmitVatDeclaration', () => {
       http_status: 400,
       recoverable: false,
       error:
-        'Skatteverket tog inte emot utkastet och angav ingen orsak (svarskod 400). Försök igen om en stund. ' +
-        'Går det fortfarande inte kan deklarationen lämnas direkt i Skatteverkets e-tjänst.',
+        'Skatteverket tog inte emot utkastet och angav ingen orsak (svarskod 400). ' +
+        'Det brukar betyda att utkastet för perioden redan är låst för signering hos Skatteverket. ' +
+        'Signera det där, eller lås upp det under Fler åtgärder på momsdeklarationen och skicka igen.',
       details: { stage: 'draft', draft_saved: false, skv_step: 'draft', skv_status: 400, skv_kod: 400 },
     })
   })

@@ -58,3 +58,27 @@ export const ANONYMOUS_METHODS: ReadonlySet<string> = new Set([
   'skills/list',
   'skills/get',
 ])
+
+/**
+ * Whether an authenticated request is left out of its key's per-minute limit
+ * (validateApiKey with count: false): the methods above, which a client may
+ * send without a token at all (the handshake, ping and the catalog), and
+ * notifications. Every reconnect sends them, so counted like tool calls they
+ * used up an agent's minute before it did any work. tools/call and every
+ * other method count as before.
+ */
+export function isUncountedMcpMethod(method: unknown): boolean {
+  if (typeof method !== 'string') return false
+  return ANONYMOUS_METHODS.has(method) || method.startsWith('notifications/')
+}
+
+/**
+ * The ceiling on those uncounted requests, per key: ten times the default
+ * per-key limit (api_keys.rate_limit_rpm, 100), so a client that reconnects
+ * in a loop is still stopped. Enforced by checkRateLimit (Upstash), which
+ * no-ops on deployments without Redis.
+ */
+export const UNCOUNTED_RATE_LIMIT = {
+  maxRequests: 1000,
+  windowMs: 60 * 1000,
+} as const

@@ -74,7 +74,8 @@ describe('gnubok_mark_invoice_as_paid staging: a kreditfaktura', () => {
     expect(result.preview).toMatchObject({
       refund_amount: 12500,
       source_type: 'invoice_paid',
-      journal_entry_preview: { total_debit: 12500, total_credit: 12500 },
+      // A company without a per-type setting numbers it in A.
+      journal_entry_preview: { total_debit: 12500, total_credit: 12500, voucher_series: 'A' },
     })
     expect(mockRefund.mock.calls[0][3]).toMatchObject({ refundDate: '2026-10-20', dryRun: true, force: false, settlementAccountNumber: '1930' })
     expect(findCall('pending_operations', 'insert')).toBeDefined()

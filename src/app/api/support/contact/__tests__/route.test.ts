@@ -15,8 +15,11 @@ vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 vi.mock('@/lib/auth/require-auth', () => ({
   requireAuth: (...args: unknown[]) => requireAuthMock(...args),
 }))
+// The company lookup a signed-in person without an active company gets
+// (requireCompanyId throws exactly this). The contact form must not need one.
+const requireCompanyIdMock = vi.fn()
 vi.mock('@/lib/company/context', () => ({
-  requireCompanyId: vi.fn().mockResolvedValue('company-1'),
+  requireCompanyId: (...args: unknown[]) => requireCompanyIdMock(...args),
 }))
 vi.mock('@/lib/email/service', () => ({
   getEmailService: () => ({
@@ -71,6 +74,7 @@ describe('POST /api/support/contact', () => {
     isConfiguredMock.mockReturnValue(true)
     sendEmailMock.mockResolvedValue({ success: true })
     requireAuthMock.mockResolvedValue({ user, supabase: mockSupabase, error: null })
+    requireCompanyIdMock.mockResolvedValue('company-1')
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -82,6 +86,18 @@ describe('POST /api/support/contact', () => {
     const response = await POST(jsonRequest({ message: 'Hjälp tack' }))
     expect(response.status).toBe(401)
     expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('delivers the message from a person with no active company', async () => {
+    // A new sign-up before its company exists, or a person whose companies
+    // are all archived or left: the dialog's mail path is their way in.
+    requireCompanyIdMock.mockRejectedValue(new Error('No company context'))
+    const response = await POST(jsonRequest({ subject: 'Fråga om kontoradering', message: 'Hur tar jag bort mitt konto?' }))
+    expect(response.status).toBe(200)
+    expect(sendEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'support@example.test', replyTo: 'user@example.test' })
+    )
+    expect((await response.json()).data).toEqual({ sent: true, reply_to: 'user@example.test' })
   })
 
   it('rejects a message shorter than 5 characters', async () => {

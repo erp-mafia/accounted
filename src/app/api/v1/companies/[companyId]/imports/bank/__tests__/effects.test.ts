@@ -106,6 +106,27 @@ describe('POST /api/v1/companies/:companyId/imports/bank: the effects of a bank 
     expect(ingestMock.mock.calls[0][4]).toMatchObject({ bankFileImportId: 'import-1', settlementAccount: '1941' })
   })
 
+  it('imports a file without a currency column in the currency of the account it names', async () => {
+    setup({ cash_accounts: { data: { currency: 'EUR' } } })
+    matchMock.mockResolvedValue({ ledger_account: '1932', ledger_accounts: ['1932'] })
+
+    expect((await post()).status).toBe(202)
+
+    // The file states no currency, so the match is asked for any of the account's pockets.
+    expect(matchMock.mock.calls[0][3]).toBeNull()
+    const rows = ingestMock.mock.calls[0][3] as Array<{ currency: string }>
+    expect(rows.map((row) => row.currency)).toEqual(['EUR'])
+  })
+
+  it('imports an unbound file without a currency column in SEK', async () => {
+    setup()
+
+    expect((await post()).status).toBe(202)
+
+    const rows = ingestMock.mock.calls[0][3] as Array<{ currency: string }>
+    expect(rows.map((row) => row.currency)).toEqual(['SEK'])
+  })
+
   it('leaves a file naming no known account unbound, and refuses nothing', async () => {
     setup()
 

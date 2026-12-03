@@ -37,17 +37,6 @@ export function templateGroupHue(group: TemplateGroup | null | undefined): Templ
   return (group && HUE_BY_GROUP[group]) || 'slate'
 }
 
-/** Tailwind background class for the dot. Listed in full so the class scanner keeps them. */
-export const HUE_DOT_CLASS: Record<TemplateHue, string> = {
-  green: 'bg-emerald-500',
-  blue: 'bg-sky-500',
-  amber: 'bg-amber-500',
-  rose: 'bg-rose-400',
-  violet: 'bg-violet-500',
-  teal: 'bg-teal-500',
-  slate: 'bg-slate-400',
-}
-
 /** First-digit fallback for a bare account number (library templates, manual bookings). */
 export function accountHue(account: string | null | undefined): TemplateHue {
   switch ((account ?? '').charAt(0)) {

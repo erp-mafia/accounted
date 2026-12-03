@@ -1,9 +1,9 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
-import { useState, useRef } from 'react'
+import { useMemo, useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -27,7 +27,7 @@ import {
   Square2StackIcon,
   TrashIcon,
 } from '@/components/icons'
-import { convertLibraryToBookingTemplate } from '@/lib/bookkeeping/template-library'
+import { convertLibraryToBookingTemplate, isPerLineTemplate, templateLineLabel, templateLineVatRate } from '@/lib/bookkeeping/template-library'
 import { GROUP_LABEL_KEYS, libraryTemplateGroup } from '@/lib/bookkeeping/template-groups'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { TemplateForm } from '@/components/settings/TemplateForm'
@@ -36,7 +36,7 @@ import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn } from '@/lib/utils'
 import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { useBookingTemplates } from '@/lib/reference-data/hooks'
+import { useAccounts, useBookingTemplates } from '@/lib/reference-data/hooks'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 export function BookingTemplatesPanel() {
@@ -258,11 +258,7 @@ export function BookingTemplatesPanel() {
       </div>
 
       {isLoading ? (
-        <div aria-busy className="space-y-3 py-3">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-4 w-full" />
-          ))}
-        </div>
+        <SettingsListSkeleton rows={4} />
       ) : loadFailed ? (
         <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
       ) : templates.length === 0 ? (
@@ -444,6 +440,12 @@ function TemplateSection({
   const t = useTranslations('settings_booking_templates')
   const tGroup = useTranslations('tx_template_picker')
   const tCommon = useTranslations('common')
+  // A line saved without text shows its account's name, as it is booked.
+  const { accounts } = useAccounts()
+  const accountNames = useMemo(
+    () => new Map(accounts.map((a) => [a.account_number, a.account_name])),
+    [accounts],
+  )
   return (
     <SettingsGroup>
       {/* Origin eyebrow with count; mirrors SettingsGroup's label line. */}
@@ -475,6 +477,7 @@ function TemplateSection({
                     <span className="text-xs text-muted-foreground">
                       {tGroup(GROUP_LABEL_KEYS[libraryTemplateGroup(tt)])}
                       {tt.entity_type !== 'all' && ` · ${entityLabels[tt.entity_type]}`}
+                      {isPerLineTemplate(tt) && ` · ${t('per_line_meta')}`}
                     </span>
                     {!isConvertible && (
                       <Badge variant="warning" className="px-1.5 py-0 text-xs">
@@ -550,19 +553,22 @@ function TemplateSection({
                       </tr>
                     </thead>
                     <tbody>
-                      {tt.lines.map((line: BookingTemplateLibraryLine, i: number) => (
-                        <tr key={i} className="border-b-hairline last:border-0">
-                          <td className="py-1 font-mono">{line.account}</td>
-                          <td className="py-1">{line.label}</td>
-                          <td className="py-1 text-center">
-                            {line.type === 'vat' && line.vat_rate
-                              ? t('vat_with_rate', { rate: (line.vat_rate * 100).toFixed(0) })
-                              : line.type === 'settlement' ? t('type_settlement') : t('type_cost_revenue')}
-                          </td>
-                          <td className="py-1 text-right">{line.side === 'debit' ? t('debit_short') : ''}</td>
-                          <td className="py-1 text-right">{line.side === 'credit' ? t('credit_short') : ''}</td>
-                        </tr>
-                      ))}
+                      {tt.lines.map((line: BookingTemplateLibraryLine, i: number) => {
+                        const vatRate = line.type === 'vat' ? templateLineVatRate(line) : undefined
+                        return (
+                          <tr key={i} className="border-b-hairline last:border-0">
+                            <td className="py-1 font-mono">{line.account}</td>
+                            <td className="py-1">{templateLineLabel(line, (account) => accountNames.get(account))}</td>
+                            <td className="py-1 text-center">
+                              {vatRate
+                                ? t('vat_with_rate', { rate: (vatRate * 100).toFixed(0) })
+                                : line.type === 'settlement' ? t('type_settlement') : t('type_cost_revenue')}
+                            </td>
+                            <td className="py-1 text-right">{line.side === 'debit' ? t('debit_short') : ''}</td>
+                            <td className="py-1 text-right">{line.side === 'credit' ? t('credit_short') : ''}</td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>

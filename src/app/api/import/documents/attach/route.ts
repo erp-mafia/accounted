@@ -14,6 +14,7 @@ import { uploadedFileBaseName } from '@/lib/documents/upload-file-name'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 
 const AttachFieldsSchema = z.object({
   journal_entry_id: z.string().uuid(),
@@ -252,6 +253,14 @@ export const POST = withRouteContext(
       return NextResponse.json({ data: document })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown'
+
+      // The database refused the session, not the file: its active company
+      // was switched in another tab after the door let this request in. The
+      // wizard stops at this answer as at the door's own refusal.
+      if (refusedByCompanyContext(err)) {
+        opLog.warn('underlag attach refused: the session may no longer write in this company')
+        return errorResponseFromCode('ACTIVE_COMPANY_CHANGED', opLog, { requestId })
+      }
 
       // enforce_period_lock_documents: a migrated year is often closed by the
       // time the receipts arrive, and the trigger blocks the link outright.

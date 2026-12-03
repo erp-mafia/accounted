@@ -193,7 +193,7 @@ export const swedbankFormat: BankFileFormat = {
         date: normalizedDate,
         description,
         amount,
-        currency: 'SEK',
+        currency: null,
         balance,
         reference: null,
         counterparty: reference || null,

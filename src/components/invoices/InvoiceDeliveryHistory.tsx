@@ -12,7 +12,7 @@ import {
   showsRecipientBreakdown,
 } from '@/lib/invoices/delivery-recipient-statuses'
 import { mergeDeliveryHistory, type MailboxDispatchView } from '@/lib/invoices/digital-mailbox-view'
-import { invoiceArchivedPdfUrl } from '@/lib/invoices/invoice-pdf-source'
+import { invoiceArchivedPdfUrl, type DeliveryHistoryEmptyState } from '@/lib/invoices/invoice-pdf-source'
 import { PROVIDER_DISPLAY_NAMES } from '@/lib/providers/unfinished-connect'
 import type { ProviderName } from '@/lib/providers/types'
 import type { InvoiceDelivery, InvoiceDeliveryProviderStatus } from '@/types'
@@ -42,7 +42,8 @@ interface InvoiceDeliveryHistoryProps {
   deliveries: InvoiceDeliveryView[]
   /** Sends to the customer's Kivra or Billo mailbox, merged in by time. */
   mailboxDispatches?: MailboxDispatchView[]
-  showLegacyEmptyState: boolean
+  /** What an empty history says (deliveryHistoryEmptyState); null hides the section when it is empty. */
+  emptyState: DeliveryHistoryEmptyState | null
   /** Set for the invoicing-only role: a delivery's file is linked through this invoice, not through /api/documents. */
   pdfThroughInvoiceId?: string
 }
@@ -76,10 +77,16 @@ const outcomeVariant: Partial<Record<DeliveryOutcome, 'warning' | 'destructive'>
   suppressed: 'destructive',
 }
 
+const EMPTY_STATE_KEYS = {
+  predates_history: 'delivery_history_legacy_description',
+  not_emailed: 'delivery_history_not_emailed_description',
+  credit_note_not_emailed: 'delivery_history_credit_note_not_emailed_description',
+} as const satisfies Record<DeliveryHistoryEmptyState, string>
+
 export function InvoiceDeliveryHistory({
   deliveries,
   mailboxDispatches = [],
-  showLegacyEmptyState,
+  emptyState,
   pdfThroughInvoiceId,
 }: InvoiceDeliveryHistoryProps) {
   const t = useTranslations('invoice_detail')
@@ -95,7 +102,7 @@ export function InvoiceDeliveryHistory({
     (delivery) => delivery.sent_at || delivery.failed_at || delivery.created_at,
     mailboxDispatches,
   )
-  if (entries.length === 0 && !showLegacyEmptyState) return null
+  if (entries.length === 0 && !emptyState) return null
 
   const formatTimestamp = (value: string) =>
     format.dateTime(new Date(value), {
@@ -113,7 +120,7 @@ export function InvoiceDeliveryHistory({
       help={<HelpPopover>{t('delivery_history_description')}</HelpPopover>}
     >
       {entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('delivery_history_legacy_description')}</p>
+        <p className="text-sm text-muted-foreground">{t(EMPTY_STATE_KEYS[emptyState ?? 'predates_history'])}</p>
       ) : (
         <div className="divide-y divide-border">
           {entries.map((entry) => {

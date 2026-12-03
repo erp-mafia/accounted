@@ -46,7 +46,8 @@ const mockBestInvoiceMatch = vi.fn()
 vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => ({
   CONFIDENCE: (await importOriginal<typeof import('@/lib/invoices/invoice-matching')>()).CONFIDENCE,
   loadInvoiceMatchPool: (...args: unknown[]) => mockLoadInvoiceMatchPool(...args),
-  bestInvoiceMatch: (...args: unknown[]) => mockBestInvoiceMatch(...args),
+  // What the ingest matcher asks; never a tie here.
+  offeredInvoiceMatch: (...args: unknown[]) => mockBestInvoiceMatch(...args),
 }))
 // The company's auto-book switch (crm#2226) is off, as for every company
 // that has not turned it on: the passes here hint, they never book. The one
@@ -3595,5 +3596,68 @@ describe('ingestTransactions', () => {
       expect(inserts['bank_transaction_parts']).toBeUndefined()
       expect(mockBestInvoiceMatch).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+// The active company is one per user, shared by every tab. The insert policy
+// on transactions admits a row only in the session's active company
+// (company_id = current_active_company_id() AND current_user_can_write(),
+// migration 20260702093000), so after a switch in another tab every row left
+// in a dashboard import is refused with the database's 42501.
+describe('ingestTransactions: the active company switched in another tab mid-batch', () => {
+  const refusedByPolicy = { code: '42501', message: 'new row violates row-level security policy for table "transactions"' }
+  const fourRows = () => [-100, -200, -300, -400].map((amount) => makeRaw({ amount }))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockReadAutoBook.mockResolvedValue(false)
+  })
+
+  it('stops at the first refused row for a session that asked to: the rows left are neither imported nor errors', async () => {
+    const { supabase, enqueue, inserts } = createQueueMockSupabase()
+    enqueue({ data: [] }, { data: [] }, { data: [] }) // booked map, unbooked map, external_id pre-fetch
+    enqueue({ data: makeTransaction({ id: 'tx-1' }) }) // the first row goes in
+    enqueue({ error: refusedByPolicy }) // the switch: the second row is refused
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, fourRows(), {
+      rawInsertOnly: true,
+      stopAtCompanySwitch: true,
+    })
+
+    expect(result).toMatchObject({ imported: 1, errors: 0, transaction_ids: ['tx-1'], rows_left_at_company_switch: 3 })
+    expect(result.first_error).toBeUndefined()
+    // The third and fourth rows were never tried.
+    expect(inserts.transactions).toHaveLength(2)
+  })
+
+  it('counts each refused row as an error, as before, for a caller that did not ask to stop', async () => {
+    const { supabase, enqueue, inserts } = createQueueMockSupabase()
+    enqueue({ data: [] }, { data: [] }, { data: [] })
+    enqueue({ data: makeTransaction({ id: 'tx-1' }) })
+    enqueue({ error: refusedByPolicy }, { error: refusedByPolicy }, { error: refusedByPolicy })
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, fourRows(), { rawInsertOnly: true })
+
+    expect(result).toMatchObject({ imported: 1, errors: 3 })
+    expect(result.rows_left_at_company_switch).toBeUndefined()
+    expect(result.first_error).toMatchObject(refusedByPolicy)
+    expect(inserts.transactions).toHaveLength(4)
+  })
+
+  it('still counts a row refused for its own reason and goes on', async () => {
+    const { supabase, enqueue, inserts } = createQueueMockSupabase()
+    const ownReason = { code: '23514', message: 'new row for relation "transactions" violates check constraint' }
+    enqueue({ data: [] }, { data: [] }, { data: [] })
+    enqueue({ error: ownReason })
+    enqueue({ data: makeTransaction({ id: 'tx-2' }) }, { data: makeTransaction({ id: 'tx-3' }) }, { data: makeTransaction({ id: 'tx-4' }) })
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, fourRows(), {
+      rawInsertOnly: true,
+      stopAtCompanySwitch: true,
+    })
+
+    expect(result).toMatchObject({ imported: 3, errors: 1, transaction_ids: ['tx-2', 'tx-3', 'tx-4'] })
+    expect(result.rows_left_at_company_switch).toBeUndefined()
+    expect(inserts.transactions).toHaveLength(4)
   })
 })

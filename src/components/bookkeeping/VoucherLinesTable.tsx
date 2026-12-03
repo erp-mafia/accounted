@@ -45,8 +45,21 @@ interface VoucherLinesTableProps {
    * (the year-end wizard, the verifikat page).
    */
   swedish?: boolean
+  /**
+   * Fixed Debet and Kredit widths (px), so a host can line the amounts up
+   * with its own columns: the verifikat list's foldout puts Debet under its
+   * Belopp column (useAlignedAmountColumns). Without them the columns size
+   * to their content.
+   */
+  amountColumnWidths?: AmountColumnWidths | null
   'aria-label'?: string
   className?: string
+}
+
+/** Debet's and Kredit's cell widths in px, padding included. */
+export interface AmountColumnWidths {
+  debit: number
+  credit: number
 }
 
 const SWEDISH_HEADS = { account: 'Konto', description: 'Beskrivning', debit: 'Debet', credit: 'Kredit', total: 'Summa' } as const
@@ -75,8 +88,8 @@ export function lineTextAddsSomething(
 }
 
 /**
- * The read-only kontering of a verifikat: Konto (number and name), Text,
- * Debet, Kredit, and optionally a Summa row. One table for every surface
+ * The read-only kontering of a verifikat: Konto (number and name), Text
+ * (only when a line has one), Debet, Kredit, and optionally a Summa row. One table for every surface
  * that shows the rows a booking posts or posted (the verifikat list foldout,
  * approval cards, payment and salary previews, the year-end closing preview),
  * in the verifikat list's dry-table idiom. Amounts are SEK, the bookkeeping
@@ -93,6 +106,7 @@ export function VoucherLinesTable({
   accountNames,
   withCurrency = false,
   swedish = false,
+  amountColumnWidths,
   'aria-label': ariaLabel,
   className,
 }: VoucherLinesTableProps) {
@@ -104,6 +118,15 @@ export function VoucherLinesTable({
   const hidden = lines.length - shown.length
   const totals = voucherLinesTotals(lines)
   const money = (amount: number) => (withCurrency ? formatCurrency(amount, 'SEK') : formatAmount(amount))
+  const rows = shown.map((line) => {
+    const text = line.description?.trim() ?? ''
+    const givenName = line.account_name || accountNames?.[line.account_number] || null
+    const accountName = givenName || (accountNames ? null : getAccountDescription(line.account_number)?.name)
+    return { line, text, givenName, showText: lineTextAddsSomething(text, accountName, redundantTexts) }
+  })
+  // The text column only when some line has a text of its own (or an extra):
+  // a head over an empty column says nothing.
+  const showTextColumn = rows.some(({ line, showText }) => showText || Boolean(line.extra))
 
   return (
     // Its own scroller: four columns can outgrow a phone, and the page must
@@ -116,20 +139,28 @@ export function VoucherLinesTable({
                 wraps instead of pushing Debet and Kredit out of a narrow
                 review panel behind a hidden sideways scroll (crm#1232). Where
                 there is room the column still sizes to the name on one line. */}
-            <th className={VTH_CLASS}>{head('account')}</th>
-            <th className={VTH_CLASS}>{head('description')}</th>
-            <th className={cn(VTH_CLASS, 'text-right')}>{head('debit')}</th>
-            <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{head('credit')}</th>
+            {/* Half the table, not the widest name: the names come from the
+                chart after the rows do, and the columns beside them moved. */}
+            <th className={cn(VTH_CLASS, 'w-1/2')}>{head('account')}</th>
+            {showTextColumn && <th className={VTH_CLASS}>{head('description')}</th>}
+            <th
+              className={cn(VTH_CLASS, 'text-right')}
+              style={amountColumnWidths ? { width: amountColumnWidths.debit } : undefined}
+            >
+              {head('debit')}
+            </th>
+            <th
+              className={cn(VTH_CLASS, 'pr-0 text-right')}
+              style={amountColumnWidths ? { width: amountColumnWidths.credit } : undefined}
+            >
+              {head('credit')}
+            </th>
           </tr>
         </thead>
         <tbody>
-          {shown.map((line, i) => {
+          {rows.map(({ line, text, givenName, showText }, i) => {
             const debit = amountOf(line.debit_amount)
             const credit = amountOf(line.credit_amount)
-            const text = line.description?.trim() ?? ''
-            const givenName = line.account_name || accountNames?.[line.account_number] || null
-            const accountName = givenName || (accountNames ? null : getAccountDescription(line.account_number)?.name)
-            const showText = lineTextAddsSomething(text, accountName, redundantTexts)
             const strike = line.struck ? 'line-through decoration-foreground/25' : undefined
             const amountCell = (amount: number) =>
               amount > 0 ? (
@@ -152,10 +183,12 @@ export function VoucherLinesTable({
                     <AccountNumber number={line.account_number} name={givenName || undefined} showName />
                   )}
                 </td>
-                <td className={cn(VTD_CLASS, 'text-muted-foreground')}>
-                  {showText && <span className={strike}>{text}</span>}
-                  {line.extra && <span className={cn(showText && 'ml-2')}>{line.extra}</span>}
-                </td>
+                {showTextColumn && (
+                  <td className={cn(VTD_CLASS, 'text-muted-foreground')}>
+                    {showText && <span className={strike}>{text}</span>}
+                    {line.extra && <span className={cn(showText && 'ml-2')}>{line.extra}</span>}
+                  </td>
+                )}
                 <td className={cn(VTD_CLASS, 'text-right tabular-nums whitespace-nowrap')}>{amountCell(debit)}</td>
                 <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums whitespace-nowrap')}>{amountCell(credit)}</td>
               </tr>
@@ -163,14 +196,14 @@ export function VoucherLinesTable({
           })}
           {hidden > 0 && (
             <tr>
-              <td colSpan={4} className={cn(VTD_CLASS, 'pr-0 text-center text-muted-foreground')}>
+              <td colSpan={showTextColumn ? 4 : 3} className={cn(VTD_CLASS, 'pr-0 text-center text-muted-foreground')}>
                 {moreRows(hidden)}
               </td>
             </tr>
           )}
           {showTotals && (
             <tr>
-              <td colSpan={2} className={TOTAL_TD_CLASS}>{totalLabel ?? head('total')}</td>
+              <td colSpan={showTextColumn ? 2 : 1} className={TOTAL_TD_CLASS}>{totalLabel ?? head('total')}</td>
               <td className={cn(TOTAL_TD_CLASS, 'text-right whitespace-nowrap')}>{money(totals.debit)}</td>
               <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right whitespace-nowrap')}>{money(totals.credit)}</td>
             </tr>

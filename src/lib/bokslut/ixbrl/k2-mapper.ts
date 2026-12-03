@@ -352,12 +352,14 @@ export const K2_BR_MAPPINGS: PostMapping[] = [
   },
   { concept: 'AretsResultatEgetKapital', balance: 'credit', ranges: [r('2099', '2099')] },
   // Obeskattade reserver
-  { concept: 'Periodiseringsfonder', balance: 'credit', ranges: [r('2100', '2129')] },
+  // 213x is BAS "Periodiseringsfond 20xx: nr 2", a second fund of a tax
+  // year: INK2R 2.29 (SRU 7321) takes 211x-213x together.
+  { concept: 'Periodiseringsfonder', balance: 'credit', ranges: [r('2100', '2139')] },
   { concept: 'AckumuleradeOveravskrivningar', balance: 'credit', ranges: [r('2150', '2159')] },
   {
     concept: 'OvrigaObeskattadeReserver',
     balance: 'credit',
-    ranges: [r('2130', '2149'), r('2160', '2199')],
+    ranges: [r('2140', '2149'), r('2160', '2199')],
   },
   // Avsättningar
   {
@@ -365,12 +367,19 @@ export const K2_BR_MAPPINGS: PostMapping[] = [
     balance: 'credit',
     ranges: [r('2210', '2219')],
   },
+  // 2220 is BAS "Avsättningar för garantier" and 2230 "Övriga avsättningar
+  // för pensioner och liknande förpliktelser": INK2R 2.33 (SRU 7332) takes
+  // 223x, 2.34 (SRU 7333) takes 2220-2229 and 2240-2299.
   {
     concept: 'OvrigaAvsattningarPensionerLiknandeForpliktelser',
     balance: 'credit',
-    ranges: [r('2220', '2229')],
+    ranges: [r('2230', '2239')],
   },
-  { concept: 'OvrigaAvsattningar', balance: 'credit', ranges: [r('2230', '2299')] },
+  {
+    concept: 'OvrigaAvsattningar',
+    balance: 'credit',
+    ranges: [r('2220', '2229'), r('2240', '2299')],
+  },
   // Långfristiga skulder
   { concept: 'Obligationslan', balance: 'credit', ranges: [r('2300', '2329')] },
   { concept: 'CheckrakningskreditLangfristig', balance: 'credit', ranges: [r('2330', '2339')] },
@@ -395,7 +404,8 @@ export const K2_BR_MAPPINGS: PostMapping[] = [
   // lib/bookkeeping/bas-data/class-2-equity-liabilities.ts (2410 = andra
   // kortfristiga låneskulder, 2420 = förskott från kunder, 2430 = pågående
   // arbeten, 2450 = fakturerad ej upparbetad, 2460 = koncern, 2470 =
-  // intresse/gem styrda/ägarintresse, 2480 = kontokredit, 2492 = växelskulder).
+  // intresse/gem styrda/ägarintresse, 2480 = kontokredit, 2492 = växelskulder,
+  // 2860 = koncern, 2870 = intresse/gem styrda/ägarintresse).
   { concept: 'ForskottFranKunder', balance: 'credit', ranges: [r('2420', '2429')] },
   { concept: 'CheckrakningskreditKortfristig', balance: 'credit', ranges: [r('2480', '2489')] },
   {
@@ -411,22 +421,35 @@ export const K2_BR_MAPPINGS: PostMapping[] = [
   { concept: 'FaktureradEjUpparbetadIntakt', balance: 'credit', ranges: [r('2450', '2459')] },
   { concept: 'Leverantorsskulder', balance: 'credit', ranges: [r('2440', '2449')] },
   { concept: 'Vaxelskulder', balance: 'credit', ranges: [r('2492', '2492')] },
-  { concept: 'SkulderKoncernforetagKortfristiga', balance: 'credit', ranges: [r('2460', '2469')] },
+  // 286x-287x (kortfristiga skulder till koncern-, intresse- och
+  // ägarintresseföretag) mirror 246x-247x, as 166x-167x mirror 156x-157x on
+  // the receivable side.
+  {
+    concept: 'SkulderKoncernforetagKortfristiga',
+    balance: 'credit',
+    ranges: [r('2460', '2469'), r('2860', '2869')],
+  },
   {
     concept: 'SkulderIntresseforetagGemensamtStyrdaForetagKortfristiga',
     balance: 'credit',
-    ranges: [r('2470', '2472')],
+    ranges: [r('2470', '2472'), r('2870', '2872')],
   },
   {
     concept: 'SkulderOvrigaForetagAgarintresseKortfristiga',
     balance: 'credit',
-    ranges: [r('2473', '2479')],
+    ranges: [r('2473', '2479'), r('2873', '2879')],
   },
   { concept: 'Skatteskulder', balance: 'credit', ranges: [r('2500', '2599')] },
   {
     concept: 'OvrigaKortfristigaSkulder',
     balance: 'credit',
-    ranges: [r('2400', '2409'), r('2490', '2491'), r('2493', '2499'), r('2600', '2899')],
+    ranges: [
+      r('2400', '2409'),
+      r('2490', '2491'),
+      r('2493', '2499'),
+      r('2600', '2859'),
+      r('2880', '2899'),
+    ],
   },
   {
     concept: 'UpplupnaKostnaderForutbetaldaIntakter',

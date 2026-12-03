@@ -104,7 +104,7 @@ describe('gnubok_register_booked_invoice: staging', () => {
     expect(isRegisterBookedInvoiceParams(staged.params)).toBe(true)
     // Exactly what the commit re-validates: a staged row the executor would refuse is a broken approval.
     expect(RegisterBookedInvoiceParamsSchema.parse(staged.params)).toEqual({ mode: 'register_booked', ...ARGS })
-    expect(staged.title).toBe('Registrera bokförd faktura 1023: Testkund AB 12500 SEK, kvar 5000 per 2026-03-31 (verifikat B45)')
+    expect(staged.title).toBe('Registrera bokförd faktura 1023: Testkund AB, 12\u00a0500,00 SEK, kvar 5\u00a0000,00 per 2026-03-31 (verifikat B45)')
     expect(staged.preview_data).toMatchObject({
       mode: 'register_booked',
       invoice_number: '1023',
@@ -140,7 +140,7 @@ describe('gnubok_register_booked_invoice: staging', () => {
     await tool.execute(args, COMPANY_ID, USER_ID, supabase as never, ACTOR)
 
     const staged = findCall('pending_operations', 'insert')?.[0] as { title: string; preview_data: Record<string, unknown> }
-    expect(staged.title).toBe('Koppla faktura 1023 i kundreskontran till verifikat B45: Testkund AB 12500 SEK')
+    expect(staged.title).toBe('Koppla faktura 1023 i kundreskontran till verifikat B45: Testkund AB, 12\u00a0500,00 SEK')
     // The row's own dates, not the caller's 2026-03-02 / 2026-04-01: nothing else is written.
     expect(staged.preview_data).toMatchObject({
       links_invoice_id: existing.id, invoice_date: '2026-03-01', due_date: '2026-03-31',
@@ -162,7 +162,7 @@ describe('gnubok_register_booked_invoice: staging', () => {
     // The staged params carry no rate: the commit reads it from the verifikat again.
     expect(RegisterBookedInvoiceParamsSchema.parse(staged.params)).toMatchObject({ currency: 'EUR', total: 1000 })
     expect(staged.params).not.toHaveProperty('exchange_rate')
-    expect(staged.title).toBe('Registrera bokförd faktura 1023: Testkund AB 1000 EUR (verifikat B45)')
+    expect(staged.title).toBe('Registrera bokförd faktura 1023: Testkund AB, 1\u00a0000,00 EUR (verifikat B45)')
     expect(staged.preview_data).toMatchObject({
       currency: 'EUR',
       exchange_rate: 11.4825,

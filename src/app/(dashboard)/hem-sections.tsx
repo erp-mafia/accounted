@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import type { ReactNode } from 'react'
+import { cache, type ReactNode } from 'react'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
@@ -42,11 +42,16 @@ import type { Notice } from '@/lib/notices/types'
 import { expiringBankConnectionsFrom } from '@/lib/notices/categories'
 import { RECEIPT_UPLOAD_SOURCES, hasBankFeed, skippedSetupSteps, vatDeadlineLine } from '@/lib/onboarding/checklist'
 import { findUnfinishedConnect } from '@/lib/providers/unfinished-connect'
+import { storedBooksMoveStop, unfinishedMove } from '@/lib/onboarding-books/move-stop'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { InitialSetupState, MomsPeriod, OnboardingProgress, UserUiState } from '@/types'
-import { getDashboardAuthContext } from './request-context'
+import { LeftAfterKnownLine } from '@/components/dashboard/LeftAfterKnownLine'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { loadLeftAfterKnownPayments, type LeftAfterKnownPayments } from '@/lib/forecast/known-left'
+import { createLogger } from '@/lib/logger'
+import { getDashboardAuthContext, getDashboardCompanyRole } from './request-context'
 
 /**
  * Hem's streamed sections. Each is an async server component rendered behind
@@ -109,6 +114,38 @@ const HEM_NOTICE_SLOT_SKIPS: ReadonlySet<Notice['category']> = new Set([
   'bank_switch_needed',
   'bank_connection_expiring',
 ])
+
+const log = createLogger('hem')
+
+/**
+ * What is left in the bank after the known payments, read once per request:
+ * PageHeader writes its facts line twice (in the bar, and under it on a
+ * phone). Nothing for a role that does not see the bank (an invoicer, who is
+ * sent off Hem before this anyway), without a balance to start from, or when
+ * the read fails: Hem never shows a figure with a part missing.
+ */
+const readLeftAfterKnownPayments = cache(async (companyId: string, today: string): Promise<LeftAfterKnownPayments | null> => {
+  const role = await getDashboardCompanyRole()
+  if (!role || isInvoicerRole(role)) return null
+  const { supabase } = await getDashboardAuthContext()
+  try {
+    return await loadLeftAfterKnownPayments(supabase, companyId, today)
+  } catch (err) {
+    log.warn('left after known payments unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  }
+})
+
+/**
+ * Hem's facts line in the top bar: what is left after the known payments,
+ * with its breakdown (lib/forecast/known-left.ts). Streamed behind its own
+ * Suspense with no fallback, so the bar paints at once and the line appears
+ * when it is ready, or not at all.
+ */
+export async function HemLeftAfterKnownSection({ companyId, now }: { companyId: string; now: Date }) {
+  const left = await readLeftAfterKnownPayments(companyId, todayIsoStockholm(now))
+  return left ? <LeftAfterKnownLine left={left} /> : null
+}
 
 export async function HemChecklistSection({
   companyId,
@@ -186,8 +223,8 @@ export async function HemChecklistSection({
       .limit(1)
       .maybeSingle(),
     // A provider connect that stalled before the token: the books step
-    // offers to retry it or upload a SIE file instead. Service client:
-    // provider_consent_tokens has no user policy.
+    // names it as where the move stopped, when this person's own stop does
+    // not say. Service client: provider_consent_tokens has no user policy.
     ENABLED_EXTENSION_IDS.has('arcim-migration')
       ? findUnfinishedConnect(createServiceClient(), companyId, now)
       : Promise.resolve(null),
@@ -203,7 +240,8 @@ export async function HemChecklistSection({
       .eq('company_id', companyId)
       .in('upload_source', [...RECEIPT_UPLOAD_SOURCES])
       .limit(1),
-    // The Kom igång steps this user skipped for this company.
+    // The Kom igång steps this user skipped for this company, and where
+    // their move of the books stopped.
     supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
     isSkatteverketOmbudEnabled(),
     // Appointed but not yet in Skatteverket's register: the step says it waits.
@@ -249,7 +287,11 @@ export async function HemChecklistSection({
       hasMcpKey={hasMcpKey}
       skippedSteps={skippedSetupSteps(userPreferences?.ui_state as UserUiState | null, companyId)}
       vatLine={vatLine}
-      unfinishedConnect={unfinishedConnect ? { provider: unfinishedConnect.provider } : null}
+      unfinishedMove={unfinishedMove({
+        stop: storedBooksMoveStop(userPreferences?.ui_state as UserUiState | null, companyId),
+        unfinishedConnect: unfinishedConnect ? { provider: unfinishedConnect.provider } : null,
+        migrationAvailable: ENABLED_EXTENSION_IDS.has('arcim-migration'),
+      })}
       sieSweep={
         sieSweep
           ? {

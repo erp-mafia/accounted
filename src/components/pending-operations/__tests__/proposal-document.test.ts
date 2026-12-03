@@ -28,6 +28,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {}, replace:
 
 const { OperationPreview } = await import('../OperationPreview')
 const { ReviewUnderlag } = await import('../ProposalReview')
+// The underlag viewer's toolbar has tooltips: the app's root layout provides their context.
+const { TooltipProvider } = await import('@/components/ui/tooltip-provider')
 
 const DOC = '11111111-1111-4111-8111-111111111111'
 const INBOX = '22222222-2222-4222-8222-222222222222'
@@ -120,7 +122,11 @@ describe('OperationPreview', () => {
 
   it('embeds the underlag in the review of a voucher booked from the inbox', () => {
     const html = renderToStaticMarkup(
-      createElement(OperationPreview, { op: { ...voucher, params: { document_id: DOC, inbox_item_id: INBOX } }, detail: true }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(OperationPreview, { op: { ...voucher, params: { document_id: DOC, inbox_item_id: INBOX } }, detail: true }),
+      ),
     )
     expect(html).toContain('preview_link_document_heading')
     expect(html).toContain(`/api/documents/${DOC}/inline`)

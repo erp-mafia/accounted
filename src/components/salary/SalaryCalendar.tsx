@@ -43,6 +43,7 @@ import { calendarOpeningMonth, countAbsenceDatesInWindow } from '@/lib/salary/pa
 import { defaultDayHours } from '@/lib/salary/work-schedule'
 import type { SalaryType } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { refusalsByMessage, registerAbsenceDays, type SkippedAbsenceDay } from '@/lib/salary/bulk-absence'
 
 // ─── Types ─────────────────────────────────────────────────────────
 
@@ -782,7 +783,8 @@ interface BulkAbsenceDialogProps {
   scheduledDayHours: number
   salaryRunEmployeeId?: string
   onClose: () => void
-  onSaved: (conflicts: BulkConflict[]) => void
+  /** With the days left out, which stay selected. */
+  onSaved: (skipped: ReadonlyArray<{ date: string }>) => void
 }
 
 function BulkAbsenceDialog({
@@ -799,21 +801,28 @@ function BulkAbsenceDialog({
   const [notes, setNotes] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [conflicts, setConflicts] = useState<BulkConflict[]>([])
+  const [skipped, setSkipped] = useState<SkippedAbsenceDay[]>([])
+  // Set once a run has written some days and left others out: the days not
+  // registered, which stay selected when the dialog closes on a fresh calendar.
+  const [notRegistered, setNotRegistered] = useState<string[] | null>(null)
+  const close = () => (notRegistered ? onSaved(notRegistered.map((date) => ({ date }))) : onClose())
+  const overCap = skipped.filter((day) => day.reason === 'hours_cap')
+  const refusals = refusalsByMessage(skipped)
 
   const handleSave = async () => {
     setSubmitting(true)
     setError(null)
-    setConflicts([])
+    setSkipped([])
+    setNotRegistered(null)
     try {
       const hoursNum = parseFloat(hours)
       if (!isFinite(hoursNum) || hoursNum <= 0 || hoursNum > 24) {
         throw new Error(t('error_hours_range'))
       }
-      // No batch endpoint for absence: call POST per date so we can isolate
-      // 24h-cap conflicts. Pay-period sized loops are fine.
-      const localConflicts: BulkConflict[] = []
-      for (const date of dates) {
+      // No batch endpoint for absence: one POST per date, so a day the route
+      // refuses is left out with its own reason and the others go in. A
+      // company switch in another tab stops the run (lib/salary/bulk-absence.ts).
+      const run = await registerAbsenceDays(dates, async (date) => {
         const res = await fetch(`/api/salary/employees/${employeeId}/absence`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -825,21 +834,22 @@ function BulkAbsenceDialog({
             salary_run_employee_id: salaryRunEmployeeId,
           }),
         })
-        if (res.status === 409) {
-          const j = await res.json().catch(() => ({}))
-          localConflicts.push({ date, reason: j.error || '24h-tak' })
-          continue
-        }
-        if (!res.ok) {
-          const j = await res.json().catch(() => null)
-          setError(getUserErrorMessage(j, { statusCode: res.status }))
-          return
-        }
-      }
-      if (localConflicts.length > 0) {
-        setConflicts(localConflicts)
+        return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
+      })
+      // The days left out before a stop keep their reasons beside it.
+      setSkipped(run.skipped)
+      const leftOut = [...run.skipped.map((day) => day.date), ...(run.stopped ? dates.slice(run.at) : [])]
+      // Something was written, or every day was refused for its own reason.
+      if (run.stopped ? leftOut.length < dates.length : leftOut.length > 0) setNotRegistered(leftOut)
+      if (run.stopped) {
+        setError(
+          run.cause === 'company_changed'
+            ? t('bulk_absence_company_changed', { registered: run.registered, total: dates.length })
+            : getUserErrorMessage(run.answer.body, { statusCode: run.answer.status }),
+        )
         return
       }
+      if (run.skipped.length > 0) return
       onSaved([])
     } catch (e) {
       setError(e instanceof Error ? getUserErrorMessage(e) : t('unknown_error'))
@@ -849,7 +859,7 @@ function BulkAbsenceDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogContent size="confirm">
         <DialogHeader>
           <DialogTitle>{t('bulk_absence_title')}</DialogTitle>
@@ -905,14 +915,32 @@ function BulkAbsenceDialog({
             />
           </div>
 
-          {conflicts.length > 0 && (
+          {skipped.length > 0 && (
             <div className="space-y-1 rounded-lg p-2 text-xs bg-control shadow-raised">
-              <div className="font-medium text-attn">
-                {t('conflicts_absence', { count: conflicts.length })}
-              </div>
-              <ul className="list-disc space-y-0.5 pl-4 text-attn tabular-nums">
-                {conflicts.map(c => <li key={c.date}>{c.date}</li>)}
-              </ul>
+              {overCap.length > 0 && (
+                <>
+                  <div className="font-medium text-attn">
+                    {t('conflicts_absence', { count: overCap.length })}
+                  </div>
+                  <ul className="list-disc space-y-0.5 pl-4 text-attn tabular-nums">
+                    {overCap.map(day => <li key={day.date}>{day.date}</li>)}
+                  </ul>
+                </>
+              )}
+              {refusals.length > 0 && (
+                <>
+                  <div className="font-medium text-attn">
+                    {t('refused_absence', { count: skipped.length - overCap.length })}
+                  </div>
+                  <ul className="list-disc space-y-0.5 pl-4 text-attn">
+                    {refusals.map(refusal => (
+                      <li key={refusal.message}>
+                        <span className="tabular-nums">{refusal.dates.join(', ')}</span>: {refusal.message}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
           )}
 
@@ -922,9 +950,9 @@ function BulkAbsenceDialog({
         </div>
 
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onClose} disabled={submitting}>{t('close')}</Button>
-          {conflicts.length > 0 ? (
-            <Button onClick={() => onSaved(conflicts)}>{t('ok')}</Button>
+          <Button variant="outline" onClick={close} disabled={submitting}>{t('close')}</Button>
+          {notRegistered ? (
+            <Button onClick={close}>{t('ok')}</Button>
           ) : (
             <Button onClick={handleSave} loading={submitting}>
               {t('save')}

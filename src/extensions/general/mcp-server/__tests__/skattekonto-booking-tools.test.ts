@@ -14,6 +14,14 @@ import { OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
 
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
 // 1630 here, what every company resolved to before the setting existed.
+// The company runs its skattekonto in the books (the default): the choice is
+// read through its own module, tested in lib/skatteverket/__tests__.
+vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
+  readSkattekontoInBooks: async () => true,
+  readSkattekontoInBooksOrDefault: async () => true,
+  assertSkattekontoInBooks: async () => {},
+}))
 vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-account')>()),
   resolveSkattekontoAccount: vi.fn(async () => '1630'),
@@ -253,9 +261,10 @@ describe('gnubok_book_skattekonto_row: validation gates', () => {
     )
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { ...ROW } })
+    // Coded, so the agent books it by hand instead of reading UNKNOWN_ERROR, "Försök igen".
     await expect(
       single.execute({ skattekonto_transaction_id: ROW.id }, 'company-1', 'user-1', supabase as never),
-    ).rejects.toThrow(/motkontoregel/)
+    ).rejects.toMatchObject({ code: 'SKATTEKONTO_ROW_NO_RULE', message: expect.stringMatching(/motkontoregel/) })
   })
 })
 
@@ -446,7 +455,7 @@ describe('gnubok_book_skattekonto_rows: batch staging', () => {
         { skattekonto_transaction_ids: ['skv-booked'] },
         'company-1', 'user-1', supabase as never,
       ),
-    ).rejects.toThrow(/ALREADY_BOOKED/)
+    ).rejects.toMatchObject({ code: 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE', message: expect.stringMatching(/ALREADY_BOOKED/) })
   })
 })
 

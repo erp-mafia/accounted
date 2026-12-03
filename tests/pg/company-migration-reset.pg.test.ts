@@ -416,6 +416,33 @@ describe('company migration reset RPCs (pg)', () => {
     })
   })
 
+  it('counts a live ombud connection as an integration, and one the company disconnected not at all', async () => {
+    const ombud = await seedCompany()
+    await getPool().query(
+      `INSERT INTO public.skatteverket_company_connections
+         (company_id, environment, org_number, status, lasombud_status, moms_ombud_status)
+       VALUES ($1, 'production', '165560000000', 'verified', 'granted', 'granted')`,
+      [ombud.companyId],
+    )
+    const live = await preview(ombud.userId, ombud.companyId)
+    expect(live.eligibility?.eligible).toBe(false)
+    expect(live.eligibility?.blockers).toContainEqual({
+      code: 'active_integrations_or_schedules',
+      count: 1,
+    })
+
+    // What the settings card's Koppla från writes (markConnectionRevoked).
+    await getPool().query(
+      `UPDATE public.skatteverket_company_connections
+          SET status = 'revoked', lasombud_status = 'unknown', moms_ombud_status = 'unknown'
+        WHERE company_id = $1`,
+      [ombud.companyId],
+    )
+    const ended = await preview(ombud.userId, ombud.companyId)
+    expect(ended.eligibility?.blockers).toEqual([])
+    expect(ended.eligibility?.eligible).toBe(true)
+  })
+
   // The preview lists blockers in a fixed order and the UI renders them in
   // that order, so the order is part of the contract. Three fixtures raise
   // several blockers at once: one with every counted blocker (Zettle and POS

@@ -95,6 +95,7 @@ import CustomerForm from '@/components/customers/CustomerForm'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { BankDetailsSetupForm } from '@/components/invoices/BankDetailsSetupForm'
+import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
 import { useCompany, useCapability } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -127,8 +128,12 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
-import { DEFAULT_DEFERRED_REVENUE_ACCOUNT } from '@/lib/bookkeeping/accruals/account-suggestions'
+import {
+  DEFAULT_DEFERRED_REVENUE_ACCOUNT,
+  type AccrualPanelValue,
+} from '@/lib/bookkeeping/accruals/account-suggestions'
 import { countCalendarMonths, invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
+import { accrualCopyTargets, invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
 import {
   cashAccountPayee,
   invoicePayeeAccountLabel as payeeAccountLabel,
@@ -357,6 +362,9 @@ const ROW_GRID_TWO_EXTRA =
 const ROW_CELL_DESCRIPTION_CLASS = '@max-[30rem]:col-span-full'
 const ROW_CELL_AMOUNT_CLASS = '@max-[30rem]:col-start-3 @max-[30rem]:row-start-2'
 const ROW_CELL_MENU_CLASS = '@max-[30rem]:col-start-4 @max-[30rem]:row-start-2'
+// A head over a cell input takes the input's box (CELL_INPUT_CLASS: a 1px
+// border, px-2), so the head's text edge meets the text typed under it.
+const ROW_HEAD_INPUT_CLASS = 'border border-transparent px-2'
 
 // The quiet field look of the one-line note and the claim fields.
 const FIELD_LABEL_CLASS = 'text-[13px] font-normal'
@@ -737,7 +745,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const { periods: fiscalPeriods } = useFiscalPeriods()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSavingDraft, setIsSavingDraft] = useState(false)
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
+  // A draft is read with its customer, so the customer's lines stand there from
+  // the first paint and the form under them does not move when the list comes.
+  const initialCustomer = initial?.customer ?? null
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(initialCustomer)
   // Omvänd betalningsskyldighet for construction services (crm#1007): a
   // statement about this invoice, ticked by hand, never derived from the
   // customer. A draft that states it, or a copy of one, starts ticked.
@@ -804,7 +815,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [oreRounding, setOreRounding] = useState<boolean>(
     typeof initialOreRounding === 'boolean' ? initialOreRounding : true,
   )
-  const [vatRegistered, setVatRegistered] = useState<boolean>(true)
+  const [vatRegistered, setVatRegistered] = useState<boolean>(companySettings?.vat_registered ?? true)
   const [numberPreview, setNumberPreview] = useState<string | null>(null)
   // Set when the series already has a higher number (an import): the confirm
   // continues the series on this number instead.
@@ -844,7 +855,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // the toggle is off. defaultDims is the invoice-level default; per-item
   // overrides live on the form items and open via the row ⋮ menu (same
   // open/close bookkeeping as accountOverrideRows).
-  const [dimensionsEnabled, setDimensionsEnabled] = useState(false)
+  // Read at first paint when the session already holds the settings: the
+  // "Dimensioner" chip takes a row of its own in a narrow form.
+  const [dimensionsEnabled, setDimensionsEnabled] = useState(companySettings?.dimensions_enabled === true)
   const [defaultDims, setDefaultDims] = useState<Record<string, string>>(
     initial?.default_dimensions ?? copyInitial?.default_dimensions ?? {},
   )
@@ -1782,7 +1795,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     cardBeforeEditRef.current = null
     if (watchCustomerId) {
       const customer = customers.find((c) => c.id === watchCustomerId)
-      setSelectedCustomer(customer || null)
+      setSelectedCustomer(customer || (customersLoading && initialCustomer?.id === watchCustomerId ? initialCustomer : null))
 
       // Skip the derived side-effects (due_date, VAT rate snap) the first time
       // we resolve a pre-filled customer in edit mode: those values came from
@@ -1901,7 +1914,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       prefilledMarkingRef.current = markingPlan.prefilled
       if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
     }
-  }, [watchCustomerId, customers, setValue, getValues, mode, storedOutsideScope])
+  }, [watchCustomerId, customers, customersLoading, initialCustomer, setValue, getValues, mode, storedOutsideScope])
 
   // One-click VIES check from the draft (#2749). /api/vat/validate has
   // already stamped the customer row; mirror it on the local copy so the
@@ -2199,6 +2212,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const extraColumns = (showVatColumn ? 1 : 0) + (showDeductionColumn ? 1 : 0)
   const rowGridClass =
     extraColumns === 2 ? ROW_GRID_TWO_EXTRA : extraColumns === 1 ? ROW_GRID_ONE_EXTRA : ROW_GRID_BASE
+  // The unit the Antal head leaves room for: the first product row's (one
+  // invoice's rows mostly share a unit), else the entry row's "st".
+  const headUnit = watchItems?.find((item) => item?.line_type !== 'text')?.unit?.trim() || 'st'
 
   // ROT/RUT yearly-ceiling context: what this customer has already been
   // granted in the invoice's calendar year (SEK), across issued invoices with
@@ -2361,6 +2377,20 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         DEFAULT_DEFERRED_REVENUE_ACCOUNT,
         { shouldDirty: true },
       )
+    }
+  }
+
+  // "Använd på alla rader": the other rows that can carry a periodisering
+  // (not text, skattereduktion or zero rows) take this row's period and
+  // account. Their strips stay shut; each row's badge shows the months.
+  const acceptsAccrual = (item: FormData['items'][number] | undefined) =>
+    item != null && invoiceLineAccrualRefusals(item).length === 0
+
+  function applyAccrualToAllRows(sourceIndex: number, value: AccrualPanelValue) {
+    for (const index of accrualCopyTargets(getValues('items'), sourceIndex, acceptsAccrual)) {
+      setValue(`items.${index}.accrual_period_start`, value.start, { shouldDirty: true })
+      setValue(`items.${index}.accrual_period_end`, value.end, { shouldDirty: true })
+      setValue(`items.${index}.accrual_balance_account`, value.balanceAccount, { shouldDirty: true })
     }
   }
 
@@ -4653,13 +4683,28 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 <div>
                   {/* Header row: offset by the drag-grip gutter (w-8). */}
                   <div className="pl-8">
+                    {/* Each head's text edge meets its cell's: the same
+                        box (border and padding) as the field under it. */}
                     <div className={cn(rowGridClass, 'border-b-hairline pb-2 text-xs text-muted-foreground')}>
-                      <div className={cn('px-2', ROW_CELL_DESCRIPTION_CLASS)}>{t('description_label')}</div>
-                      <div className="px-2 text-right">{t('quantity_label')}</div>
-                      <div className="px-2 text-right">{t('unit_price_label')}</div>
+                      <div className={cn(ROW_HEAD_INPUT_CLASS, ROW_CELL_DESCRIPTION_CLASS)}>{t('description_label')}</div>
+                      {/* Antal over the quantity, not over the unit picker
+                          beside it: the head takes the Antal and Enhet cell's
+                          shape (QTY_UNIT_CELL_CLASS, the input's pl-2 pr-1),
+                          with an invisible copy of the unit picker's trigger
+                          (px-1, gap-1, the 12px chevron and the row's mr-1)
+                          holding Enhet's place, headless. */}
+                      <div className="flex items-center border border-transparent">
+                        <span className="min-w-0 flex-1 whitespace-nowrap pl-2 pr-1 text-right">{t('quantity_label')}</span>
+                        <span aria-hidden="true" className="invisible mr-1 inline-flex shrink-0 items-center gap-1 px-1 text-[13px] leading-4">
+                          {headUnit}
+                          <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                        </span>
+                      </div>
+                      <div className={cn(ROW_HEAD_INPUT_CLASS, 'text-right')}>{t('unit_price_label')}</div>
                       {showVatColumn && <div className="px-2">{t('vat_label')}</div>}
-                      {showDeductionColumn && <div className="px-2">{tForm('deduction_column')}</div>}
-                      <div className={cn('px-2 text-right', ROW_CELL_AMOUNT_CLASS)}>{t('amount_label')}</div>
+                      {/* The Avdrag picker and the amount pad px-1. */}
+                      {showDeductionColumn && <div className="px-1">{tForm('deduction_column')}</div>}
+                      <div className={cn('px-1 text-right', ROW_CELL_AMOUNT_CLASS)}>{t('amount_label')}</div>
                       <div className={ROW_CELL_MENU_CLASS} />
                     </div>
                   </div>
@@ -5178,6 +5223,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                     setValue(`items.${index}.accrual_balance_account`, next.balanceAccount, { shouldDirty: true })
                                   }}
                                   onRemove={() => toggleAccrual(index)}
+                                  onApplyToAll={
+                                    accrualCopyTargets(watchItems, index, acceptsAccrual).length > 0
+                                      ? (value) => applyAccrualToAllRows(index, value)
+                                      : undefined
+                                  }
                                 />
                                 {errors.items?.[index]?.accrual_period_end && (
                                   <p className="mt-1 text-sm text-destructive">
@@ -5351,7 +5401,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                         </button>
                       )}
                       {showDeductionColumn && <div />}
-                      <div className={ROW_CELL_AMOUNT_CLASS} />
+                      {/* What the ghost row would come to (1 at 0), in the
+                          ghost look, so Belopp is never blank. */}
+                      <div
+                        aria-hidden="true"
+                        className={cn('whitespace-nowrap px-1 text-right text-[13px] italic text-muted-foreground tabular-nums', ROW_CELL_AMOUNT_CLASS)}
+                      >
+                        {formatCurrency(0, watchCurrency)}
+                      </div>
                       <div className={ROW_CELL_MENU_CLASS} />
                     </div>
                   </div>
@@ -5687,12 +5744,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 canEditCompany={isCompanyAdmin && canWrite}
                 addForm={
                   addingPayee ? (
-                    <BankDetailsSetupForm
-                      onComplete={() => void handleBankSetupComplete()}
-                      onCancel={() => {
-                        setAddingPayee(false)
-                        setQueuedIntent(null)
+                    // The one click the company's bank accounts allow (the
+                    // IBAN a bank connection knows) in front of the
+                    // first-invoice form, which keeps its numbering fold.
+                    <InvoicePaymentDetailsPanel
+                      currency={watchCurrency as Currency}
+                      canEditCompany={isCompanyAdmin && canWrite}
+                      quiet
+                      initialState={payeeState}
+                      onSaved={async (fresh) => {
+                        if (fresh) setPayeeState(fresh)
+                        await handleBankSetupComplete()
                       }}
+                      typedForm={
+                        <BankDetailsSetupForm
+                          onComplete={() => void handleBankSetupComplete()}
+                          onCancel={() => {
+                            setAddingPayee(false)
+                            setQueuedIntent(null)
+                          }}
+                        />
+                      }
                     />
                   ) : null
                 }

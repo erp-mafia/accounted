@@ -105,9 +105,12 @@ describe('gnubok_get_inbox_item intake_source', () => {
     expect(await get.execute({ inbox_item_id: 'x' }, 'company-1', 'user-1', supabase as never)).toMatchObject({ intake_source: 'mailbox' })
   })
 
-  it('answers the same not-found error as before', async () => {
+  it('answers a miss with the typed inbox item refusal', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: null })
-    await expect(get.execute({ inbox_item_id: 'x' }, 'company-1', 'user-1', supabase as never)).rejects.toThrow('Inbox item not found')
+    await expect(get.execute({ inbox_item_id: 'x' }, 'company-1', 'user-1', supabase as never)).rejects.toMatchObject({
+      code: 'INBOX_ITEM_NOT_FOUND',
+      message: 'Inbox item x not found for this company.',
+    })
   })
 })

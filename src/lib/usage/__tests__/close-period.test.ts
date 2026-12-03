@@ -52,7 +52,13 @@ function fakeService(tables: Record<string, Row[]>) {
 function fakeStripe() {
   let item = 0
   const invoiceItemsCreate = vi.fn().mockImplementation(async () => ({ id: `ii_${++item}` }))
-  const invoicesCreate = vi.fn().mockResolvedValue({ id: 'in_1' })
+  // Stripe refuses these two together (parameters_exclusive), in these words.
+  const invoicesCreate = vi.fn().mockImplementation(async (params: Record<string, unknown>) => {
+    if ('subscription' in params && 'pending_invoice_items_behavior' in params) {
+      throw new Error('You may only specify one of these parameters: pending_invoice_items_behavior, subscription.')
+    }
+    return { id: 'in_1' }
+  })
   const finalizeInvoice = vi.fn().mockResolvedValue({ id: 'in_1', status: 'open' })
   const stripe = { invoices: { create: invoicesCreate, finalizeInvoice }, invoiceItems: { create: invoiceItemsCreate } }
   return { stripe: stripe as unknown as Stripe, invoicesCreate, finalizeInvoice, invoiceItemsCreate }
@@ -162,15 +168,23 @@ describe('closeUsagePeriod', () => {
 
     const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
 
+    expect(result.failed).toEqual([])
     expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 800, invoiceId: 'in_1' }])
+    // The item waits on the subscription first; an invoice for that subscription then takes
+    // it. `subscription` alone says so: pending_invoice_items_behavior beside it is refused.
+    expect(s.invoiceItemsCreate).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_1', subscription: 'sub_1' }), expect.anything())
+    expect(s.invoiceItemsCreate.mock.invocationCallOrder[0]).toBeLessThan(s.invoicesCreate.mock.invocationCallOrder[0])
+    expect(s.invoicesCreate).toHaveBeenCalledTimes(1)
     expect(s.invoicesCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
+      {
         customer: 'cus_1',
         subscription: 'sub_1',
-        pending_invoice_items_behavior: 'include',
         collection_method: 'charge_automatically',
+        auto_advance: true,
         automatic_tax: { enabled: true },
-      }),
+        description: 'Styckavgifter september 2026',
+        metadata: { company_id: 'c1', period: PERIOD, purpose: 'usage_statement' },
+      },
       { idempotencyKey: 'usage-invoice:c1:2026-09' },
     )
     expect(s.finalizeInvoice).toHaveBeenCalledWith('in_1', { auto_advance: true })

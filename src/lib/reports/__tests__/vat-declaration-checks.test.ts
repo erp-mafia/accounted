@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { VatDeclarationRutor } from '@/types'
-import { runVatDeclarationChecks } from '../vat-declaration-checks'
+import { passedVatDeclarationChecks, runVatDeclarationChecks } from '../vat-declaration-checks'
 import { isFilingBlocked } from '../vat-filing-gate'
 
 const emptyRutor: VatDeclarationRutor = {
@@ -1055,5 +1055,49 @@ describe('KONTANTMETOD_CUTOFF_INCOMPLETE and LEGACY_KONTANTMETOD_VANDNING', () =
       message: expect.stringContaining('Makulera inte vändningarna'),
     })])
     expect(isFilingBlocked(checks)).toBe(false)
+  })
+})
+
+describe('passedVatDeclarationChecks', () => {
+  const ran = { ledger: true, rcBasisScanned: true }
+
+  it('lists ruta 49, the sales pair and the ledger for a clean sales-only period', () => {
+    const rutor: VatDeclarationRutor = { ...emptyRutor, ruta05: 100000, ruta10: 25000, ruta49: 25000 }
+    const findings = runVatDeclarationChecks(rutor, undefined, { revenueAccountsWithoutRuta: [], vatAccountsWithoutRuta: [] })
+    expect(findings).toEqual([])
+    expect(passedVatDeclarationChecks(rutor, findings, ran)).toEqual(['ruta49', 'sales', 'ledger'])
+  })
+
+  it('lists a pair only when one of its sides files an amount', () => {
+    const rutor: VatDeclarationRutor = { ...emptyRutor, ruta21: 10000, ruta30: 2500, ruta48: 2500, ruta49: 0 }
+    expect(passedVatDeclarationChecks(rutor, runVatDeclarationChecks(rutor), ran)).toEqual([
+      'ruta49',
+      'reverse_charge',
+      'ledger',
+    ])
+    const imported: VatDeclarationRutor = { ...emptyRutor, ruta50: 10000, ruta60: 2500, ruta48: 2500, ruta49: 0 }
+    expect(passedVatDeclarationChecks(imported, runVatDeclarationChecks(imported), ran)).toContain('import')
+    // Öre only files as nothing.
+    const ore: VatDeclarationRutor = { ...emptyRutor, ruta05: 0.8 }
+    expect(passedVatDeclarationChecks(ore, [], ran)).not.toContain('sales')
+  })
+
+  it('holds the reverse-charge pair back until the per-verifikat scan has answered', () => {
+    const rutor: VatDeclarationRutor = { ...emptyRutor, ruta21: 10000, ruta30: 2500, ruta48: 2500, ruta49: 0 }
+    expect(passedVatDeclarationChecks(rutor, [], { ledger: true, rcBasisScanned: false })).not.toContain('reverse_charge')
+  })
+
+  it('leaves out the ledger group when the declaration did not carry its accounts', () => {
+    expect(passedVatDeclarationChecks(emptyRutor, [], { ledger: false, rcBasisScanned: true })).toEqual(['ruta49'])
+  })
+
+  it('drops a group when any of its checks has a finding, reviewed or not', () => {
+    const rutor: VatDeclarationRutor = { ...emptyRutor, ruta05: 100000, ruta10: 25000, ruta49: 0 }
+    const findings = runVatDeclarationChecks(rutor)
+    expect(findings.map((f) => f.code)).toEqual(['SUMMA_MOMS_DRIFT'])
+    expect(passedVatDeclarationChecks(rutor, findings, ran)).toEqual(['sales', 'ledger'])
+    expect(
+      passedVatDeclarationChecks(rutor, [{ code: 'SALES_OUTPUT_VAT_SHORTFALL' }, { code: 'VAT_ACCOUNT_WITHOUT_RUTA' }], ran),
+    ).toEqual(['ruta49'])
   })
 })

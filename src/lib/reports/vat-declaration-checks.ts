@@ -960,3 +960,66 @@ export function runVatDeclarationChecks(
 
   return findings
 }
+
+/**
+ * The checks above that had something to check in the period and found
+ * nothing, grouped as the momsdeklaration says them (one sentence each):
+ *
+ *   ruta49          SUMMA_MOMS_DRIFT: ruta 49 is utgående moms minus ingående moms.
+ *   sales           the sales pair (TAXABLE_SALES_WITHOUT_OUTPUT,
+ *                   OUTPUT_VAT_WITHOUT_SALES_BASE, SALES_OUTPUT_VAT_SHORTFALL),
+ *                   when rutor 05-08 or 10-12 file an amount.
+ *   reverse_charge  the reverse-charge pair (RC_BASIS_MISSING, RC_OUTPUT_MISSING,
+ *                   RC_INPUT_VAT_MISMATCH), when rutor 20-24 or 30-32 file an
+ *                   amount and the per-verifikat basis scan has answered.
+ *   import          the import pair (IMPORT_BASE_WITHOUT_OUTPUT,
+ *                   IMPORT_OUTPUT_WITHOUT_BASE), when ruta 50 or 60-62 file an amount.
+ *   ledger          REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA,
+ *                   when the declaration carried the accounts they read.
+ *
+ * A group passes when none of its codes is among `findings`, the list the
+ * page shows (scan findings and reviews applied): a reviewed warning is not a
+ * pass. A pair with nothing filed on either side checked nothing and is not
+ * listed. The kontantmetoden cut-off findings have no passed sentence.
+ */
+export type PassedVatCheckGroup = 'ruta49' | 'sales' | 'reverse_charge' | 'import' | 'ledger'
+
+export function passedVatDeclarationChecks(
+  rutor: VatDeclarationRutor,
+  findings: ReadonlyArray<Pick<VatDeclarationCheck, 'code'>>,
+  ran: {
+    /** The declaration carried revenueAccountsWithoutRuta and vatAccountsWithoutRuta. */
+    ledger: boolean
+    /** The per-verifikat reverse-charge basis scan has answered (RcBasisGapScan 'scanned'). */
+    rcBasisScanned: boolean
+  },
+): PassedVatCheckGroup[] {
+  const failed = new Set(findings.map((finding) => finding.code))
+  const anyFiled = (keys: ReadonlyArray<keyof VatDeclarationRutor>) => keys.some((key) => filesAmount(rutor[key]))
+  const groups: ReadonlyArray<{
+    group: PassedVatCheckGroup
+    codes: ReadonlyArray<VatDeclarationCheck['code']>
+    checked: boolean
+  }> = [
+    { group: 'ruta49', codes: ['SUMMA_MOMS_DRIFT'], checked: true },
+    {
+      group: 'sales',
+      codes: ['TAXABLE_SALES_WITHOUT_OUTPUT', 'OUTPUT_VAT_WITHOUT_SALES_BASE', 'SALES_OUTPUT_VAT_SHORTFALL'],
+      checked: anyFiled(SALES_BASE_RUTOR) || anyFiled(SALES_OUTPUT_RUTOR),
+    },
+    {
+      group: 'reverse_charge',
+      codes: ['RC_BASIS_MISSING', 'RC_OUTPUT_MISSING', 'RC_INPUT_VAT_MISMATCH'],
+      checked: ran.rcBasisScanned && (anyFiled(RC_BASIS_RUTOR) || anyFiled(RC_OUTPUT_RUTOR)),
+    },
+    {
+      group: 'import',
+      codes: ['IMPORT_BASE_WITHOUT_OUTPUT', 'IMPORT_OUTPUT_WITHOUT_BASE'],
+      checked: anyFiled(['ruta50']) || anyFiled(IMPORT_OUTPUT_RUTOR),
+    },
+    { group: 'ledger', codes: ['REVENUE_ACCOUNT_WITHOUT_RUTA', 'VAT_ACCOUNT_WITHOUT_RUTA'], checked: ran.ledger },
+  ]
+  return groups
+    .filter(({ codes, checked }) => checked && codes.every((code) => !failed.has(code)))
+    .map(({ group }) => group)
+}

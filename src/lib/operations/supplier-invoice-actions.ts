@@ -75,13 +75,13 @@ export const supplierInvoicesDelete = defineOperation({
   docs: {
     summary: 'Delete an unbooked, unpaid supplier invoice (no verifikat, no payment).',
     description:
-      'Removes a supplier invoice that never reached the books: status registered, approved or overdue, no registration verifikat, no payment, no accrual schedule and no payment-batch row. Its lines go with it. A booked invoice is never deleted: withdraw it with a credit note (POST /supplier-invoices/{id}/credit), which keeps both verifikat in the audit trail (BFL 5 kap 5 §). Idempotent. Dry-runnable.',
+      'Removes a supplier invoice that never reached the books: status registered, approved or overdue, no registration verifikat, no payment, no accrual schedule, no year-end carry or set-off and no payment-batch row. Its lines go with it. A booked invoice is never deleted: withdraw it with a credit note (POST /supplier-invoices/{id}/credit), which keeps both verifikat in the audit trail (BFL 5 kap 5 §). Idempotent. Dry-runnable.',
     useWhen:
       'A supplier invoice was registered by mistake (a duplicate, the wrong company, a quote) under defer_invoice_booking or kontantmetoden, so no verifikat exists yet.',
     doNotUseFor:
       'Booked invoices (credit them), credit notes (undo the credit on the original: POST /supplier-invoices/{id}/uncredit) or discarding an inbox item (DELETE /inbox-items/{id}).',
     pitfalls: [
-      'An invoice with a registration verifikat, a payment or an accrual schedule answers 400 SI_DELETE_HAS_BOOKING with details.reason (registration_journal_entry, payments, accrual_schedule).',
+      'An invoice with a registration verifikat, a payment, an accrual schedule, a kontantmetod year-end carry or a set-off (also after their storno) answers 400 SI_DELETE_HAS_BOOKING with details.reason (registration_journal_entry, payments, accrual_schedule, kontantmetod_carry, setoff).',
       'A credit note answers 400 SI_DELETE_CREDIT_NOTE; paid, partially paid or credited invoices answer 400 SI_DELETE_INVALID_STATUS.',
       'An invoice in a payment batch (even a cancelled one) answers 409 SI_DELETE_IN_PAYMENT_BATCH: the batch rows document the payment instruction.',
       'An invoice that bank matching ever suggested or linked a bank transaction for answers 409 SI_DELETE_HAS_MATCH_HISTORY: the payment match log is append-only and keeps its reference.',
@@ -243,6 +243,7 @@ export const supplierInvoicesUpdate = defineOperation({
       'An issued self-billing invoice keeps its number and date: 409 SI_SELF_BILL_IMMUTABLE.',
       'At least one field beside supplier_invoice_id is required: otherwise 400 VALIDATION_ERROR.',
       'A payment, attest or booking that lands between staging and approval answers 409 SI_EDIT_CONFLICT (or SI_EDIT_VERIFIKAT_LOCKED): read the invoice again and stage anew.',
+      'A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, the dry run\'s preview.warnings and the answer\'s warnings carry SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.',
     ],
     example: {
       request: { due_date: '2026-10-15' },
@@ -307,13 +308,26 @@ export const supplierInvoicesUpdate = defineOperation({
         const number = preview?.supplier_invoice_number ?? (preview?.arrival_number != null ? `ankomst ${String(preview.arrival_number)}` : '')
         return `Ändra leverantörsfaktura ${String(number)}`.trim()
       },
+      // The approver reads what the agent reads: an open bank payment that
+      // keeps its own day, or a check of it that could not run
+      // (preview.warnings), goes on the approval card.
+      extras: (_input, preview) => {
+        const notes = (Array.isArray(preview.warnings) ? preview.warnings : [])
+          .map((warning: unknown) => (warning as { message_sv?: unknown } | null)?.message_sv)
+          .filter((note): note is string => typeof note === 'string')
+        return notes.length > 0 ? { complianceNote: notes.join(' ') } : {}
+      },
     },
   },
   run: async (ctx, { supplier_invoice_id, ...patch }, { dryRun }) => {
     const outcome = await updateSupplierInvoiceHeader(ctx, supplier_invoice_id, patch, { dryRun, columns: HEADER_COLUMNS })
     if (!outcome.ok) return outcome
     if (outcome.dryRun) return { ok: true, dryRun: true, preview: toHeaderState(outcome.preview) }
-    return { ok: true, data: toHeaderState(outcome.data) as z.infer<typeof SupplierInvoiceHeaderState> }
+    return {
+      ok: true,
+      data: toHeaderState(outcome.data) as z.infer<typeof SupplierInvoiceHeaderState>,
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
+    }
   },
 })
 

@@ -5,6 +5,7 @@ export type WebshopOrderBookingStatus =
   | 'marked_booked'
   | 'voided'
   | 'invoiced'
+  | 'hidden'
   | 'in_transactions'
   | 'cancelled'
   | 'unpaid'
@@ -69,6 +70,24 @@ export function isVoidOutdated(
 }
 
 /**
+ * Whether the row can be hidden (Dölj): an open row that names no verifikat
+ * (one a storno released included, like isVoidable), no invoice and no mark,
+ * and is not hidden already. Hiding books nothing and marks nothing; the row
+ * leaves the to-book set until Visa igen. The database check
+ * webshop_orders_hidden_is_open holds the same line.
+ */
+export function isHideable(
+  order: Pick<WebshopOrder, 'journal_entry_id' | 'invoice_id' | 'manually_booked_at' | 'hidden_at'>,
+): boolean {
+  return (
+    order.hidden_at === null &&
+    order.journal_entry_id === null &&
+    order.invoice_id === null &&
+    order.manually_booked_at === null
+  )
+}
+
+/**
  * Whether the verifikat an order names (webshop_orders.journal_entry_id) has
  * released it. A plain storno (reverseEntry) reverses the verifikat and leaves
  * the pointer where it is: the order reads not booked, and booking it again
@@ -94,10 +113,10 @@ export function isWebshopBookingReleased(
 /**
  * Where an order row stands, in the order the Orders page decides its status
  * chip: booked through the integration, marked as booked outside it or
- * voided, invoiced, already in the legacy transactions feed, cancelled in the
- * store, unpaid, or to book. `released` is isWebshopBookingReleased for the
- * verifikat the order names: a released order is not booked, and reads as if
- * it had never been.
+ * voided, invoiced, hidden, already in the legacy transactions feed,
+ * cancelled in the store, unpaid, or to book. `released` is
+ * isWebshopBookingReleased for the verifikat the order names: a released
+ * order is not booked, and reads as if it had never been.
  */
 export function webshopOrderBookingStatus(
   order: Pick<
@@ -106,6 +125,7 @@ export function webshopOrderBookingStatus(
     | 'manually_booked_at'
     | 'manually_voided'
     | 'invoice_id'
+    | 'hidden_at'
     | 'legacy_transaction_id'
     | 'is_paid'
     | 'row_type'
@@ -116,6 +136,7 @@ export function webshopOrderBookingStatus(
   if (order.journal_entry_id && !options.released) return 'booked'
   if (order.manually_booked_at) return order.manually_voided ? 'voided' : 'marked_booked'
   if (order.invoice_id) return 'invoiced'
+  if (order.hidden_at) return 'hidden'
   if (order.legacy_transaction_id) return 'in_transactions'
   if (isCancelledInStore(order)) return 'cancelled'
   if (!order.is_paid && order.row_type === 'order') return 'unpaid'
@@ -141,8 +162,8 @@ const MARKED_BOOKED_FILTER = 'and(manually_booked_at.not.is.null,manually_voided
  * verifikat that stands, or one marked as booked outside the integration,
  * never a voided row. Unbooked is the open set: no verifikat, or one that
  * released the order (`releasedEntryIds`, from
- * readCompanyReleasedWebshopBookings), and no mark, a void included. With no
- * released verifikat the filters read the pointer alone.
+ * readCompanyReleasedWebshopBookings), no mark, a void included, and not
+ * hidden. With no released verifikat the filters read the pointer alone.
  */
 export function whereWebshopOrderBooked<Query>(
   query: Query,
@@ -162,5 +183,5 @@ export function whereWebshopOrderBooked<Query>(
     releasedEntryIds.length === 0
       ? q.is('journal_entry_id', null)
       : q.or(`journal_entry_id.is.null,journal_entry_id.in.(${released})`)
-  return open.is('manually_booked_at', null) as unknown as Query
+  return open.is('manually_booked_at', null).is('hidden_at', null) as unknown as Query
 }

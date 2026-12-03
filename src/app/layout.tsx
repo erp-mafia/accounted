@@ -59,20 +59,25 @@ void RootErrorBoundary;
 
 // Stil v3 (product decision 2026-10-29): Inter is the one face for text,
 // Geist Mono stays for account numbers and code, Hedvig for headline numbers.
+// `optional` on these three: they are preloaded, and one that still is not
+// there at first paint is used from the next page load on. With `swap` it
+// replaced the fallback on a page already in use, and buttons moved 3 to 5px.
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
+  display: "optional",
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  display: "optional",
 });
 
 const hedvigSerif = Hedvig_Letters_Serif({
   variable: "--font-hedvig-serif",
   subsets: ["latin"],
-  display: "swap",
+  display: "optional",
   // Hedvig Letters Serif on Google Fonts only ships 400; the brand wordmark
   // requests 700, which browsers synthesize from this file. Keep the load
   // single-file to stay within the existing display-font budget.
@@ -210,6 +215,16 @@ export default async function RootLayout({
       }
     >
       <head>
+        {/* iOS Safari's HTML parser turns digits it reads as a phone number
+            (the Skatteverket bankgiro 5050-1055 in a Hem row, OCR numbers)
+            into tel: links while it parses the server HTML. That cuts a text
+            node React rendered in two, so hydration throws error #418 and
+            React renders the tree again in the browser. WebKit honours
+            telephone=no only for text parsed after the tag, so the tag is
+            written here, in the head that is sent before the body, and not
+            through the metadata API: Next streams those tags, and they can
+            land after body text. No page links a phone number on purpose. */}
+        <meta name="format-detection" content="telephone=no" />
         <link rel="apple-touch-icon" href={branding.appleTouchIconPath} />
         {/* Tab icon: the brand's dedicated square favicon when set, else the
             logo (a wide lockup squeezed to 16px, but better than the default

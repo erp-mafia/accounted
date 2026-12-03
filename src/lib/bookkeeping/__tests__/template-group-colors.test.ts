@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HUE_DOT_CLASS, accountHue, templateGroupHue } from '../template-group-colors'
+import { accountHue, templateGroupHue } from '../template-group-colors'
 
 describe('template group colours', () => {
   it('gives every family a hue and unknown groups the neutral one', () => {
@@ -15,11 +15,5 @@ describe('template group colours', () => {
     expect(accountHue('6071')).toBe('rose')
     expect(accountHue('1930')).toBe('slate')
     expect(accountHue(null)).toBe('slate')
-  })
-
-  it('has a dot class for every hue', () => {
-    for (const hue of ['green', 'blue', 'amber', 'rose', 'violet', 'teal', 'slate'] as const) {
-      expect(HUE_DOT_CLASS[hue]).toMatch(/^bg-/)
-    }
   })
 })

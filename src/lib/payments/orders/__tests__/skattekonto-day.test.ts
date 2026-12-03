@@ -5,6 +5,7 @@ import {
   isSkattekontoDayInPayment,
   isSkattekontoPaymentSigned,
   readSkattekontoPaymentsTowards,
+  skattekontoOrdersDuplicates,
   skattekontoPaymentDayFor,
   skattekontoPaymentPaysDeclaration,
 } from '../skattekonto-day'
@@ -163,5 +164,109 @@ describe('skattekontoPaymentPaysDeclaration', () => {
   it('is false for a smaller payment and for a declaration asking for nothing', () => {
     expect(skattekontoPaymentPaysDeclaration(signed(24567.99), 24568, NOW)).toBe(false)
     expect(skattekontoPaymentPaysDeclaration(signed(0), 0, NOW)).toBe(false)
+  })
+})
+
+describe('skattekontoOrdersDuplicates', () => {
+  // An order left approved by a first attempt whose BankID never started,
+  // about to be signed from Betalningar while a second payment of the same
+  // amount waits signed at the bank.
+  const leftover = { id: 'leftover', amount: '30568.00', created_at: '2026-11-23T08:44:29Z' }
+  const row = (id: string, status: string, day: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    status,
+    amount: '30568.00',
+    requested_execution_date: day,
+    executed_at: null,
+    created_at: '2026-11-20T09:00:00+00:00',
+    signing: null,
+    ...extra,
+  })
+
+  it('names the other payments of its amount, those the bank pays first, itself left out', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        row('leftover', 'approved', '2026-12-14'),
+        // Another leftover for another day: signed in the same BankID, it is the double payment itself.
+        row('other-leftover', 'approved', '2026-12-10'),
+        row('unsigned', 'draft', '2026-12-09'),
+        row('paid', 'executed', '2026-11-11', { executed_at: '2026-11-11T09:00:00Z' }),
+        row('signed', 'accepted', '2026-12-11'),
+        row('other-amount', 'accepted', '2026-12-11', { amount: '30567.00' }),
+      ],
+    })
+
+    const named = (await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [leftover])).get('leftover')
+
+    expect(named).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true },
+      { code: 'possible_duplicate', payment_order_id: 'paid', status: 'executed', requested_execution_date: '2026-11-11', executed_at: '2026-11-11T09:00:00Z', pays_declaration: true },
+      { code: 'possible_duplicate', payment_order_id: 'other-leftover', status: 'approved', requested_execution_date: '2026-12-10', executed_at: null, pays_declaration: false },
+      { code: 'possible_duplicate', payment_order_id: 'unsigned', status: 'draft', requested_execution_date: '2026-12-09', executed_at: null, pays_declaration: false },
+    ])
+    // The read a new payment gets: the company's skattekonto payments, open or executed, made since the first day of the month before.
+    expect(findCalls('payment_orders', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['purpose', 'skattekonto'],
+    ])
+    expect(findCalls('payment_orders', 'in')).toEqual([
+      ['status', ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed']],
+    ])
+    // From midnight in Stockholm on 1 October (summer time).
+    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-09-30T22:00:00.000Z']])
+  })
+
+  it('counts the month by the Swedish calendar day the order was made, across a year, from midnight in Stockholm', async () => {
+    for (const [createdAt, since] of [
+      // 00:30 on 1 December in Stockholm: from 1 November, winter time.
+      ['2026-11-30T23:30:00Z', '2026-10-31T23:00:00.000Z'],
+      ['2027-01-05T10:00:00Z', '2026-11-30T23:00:00.000Z'],
+    ] as const) {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: [] })
+
+      const named = await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [{ ...leftover, created_at: createdAt }])
+      expect(named.get('leftover')).toEqual([])
+      expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', since]])
+    }
+  })
+
+  it('reads once for several orders, from the earliest day, and names for each only its amount made from its own day', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        row('leftover', 'approved', '2026-12-14'),
+        row('october-paid', 'executed', '2026-10-12', { executed_at: '2026-10-12T09:00:00Z', created_at: '2026-10-05T09:00:00+00:00' }),
+        row('other-sum', 'accepted', '2027-01-12', { amount: '12000.00', created_at: '2026-12-20T09:00:00+00:00' }),
+        row('august-paid', 'executed', '2026-08-12', { amount: '12000.00', executed_at: '2026-08-12T09:00:00Z', created_at: '2026-08-05T09:00:00+00:00' }),
+      ],
+    })
+    const january = { id: 'january', amount: 12000, created_at: '2027-01-02T10:00:00Z' }
+
+    const named = await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [leftover, january])
+
+    // One read, from the earlier order's month before (October).
+    expect(findCalls('payment_orders', 'select')).toHaveLength(1)
+    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-09-30T22:00:00.000Z']])
+    // The November order names October's payment of its sum; January's names December's of its own, not August's.
+    expect(named.get('leftover')?.map((w) => w.payment_order_id)).toEqual(['october-paid'])
+    expect(named.get('january')?.map((w) => w.payment_order_id)).toEqual(['other-sum'])
+  })
+
+  it('names a payment made in the first hour of the month in Stockholm, still the month before in UTC', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    // 00:30 on 1 November in Stockholm; the order is December's, so payments from 1 November count.
+    enqueue({ data: [row('first-hour', 'accepted', '2026-12-11', { created_at: '2026-10-31T23:30:00+00:00' })] })
+
+    const named = await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [{ ...leftover, created_at: '2026-12-03T10:00:00Z' }])
+
+    expect(named.get('leftover')?.map((w) => w.payment_order_id)).toEqual(['first-hour'])
+  })
+
+  it('reads nothing without an order', async () => {
+    const { supabase, findCalls } = createQueuedMockSupabase()
+    expect((await skattekontoOrdersDuplicates(supabase as unknown as SupabaseClient, 'company-1', [])).size).toBe(0)
+    expect(findCalls('payment_orders', 'select')).toEqual([])
   })
 })

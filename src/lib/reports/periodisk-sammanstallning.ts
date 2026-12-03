@@ -991,5 +991,3 @@ export async function reconcilePsAgainstVatDeclaration(
     },
   }
 }
-
-export { formatPeriodLabel } from './period-dates'

@@ -39,6 +39,7 @@ import {
 import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { resolveLineVatTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { consumerCreditRefusal } from '@/lib/invoices/consumer-credit'
 import {
@@ -273,6 +274,12 @@ export type BuildInvoiceWriteResult =
        * `vat_warnings`) instead of composing its own sentence.
        */
       warnings: InvoiceVatWarning[]
+      /**
+       * True when the deduction personnummer is the one on the customer
+       * card (neither sent nor stored on the draft). Decrypting it is a
+       * reveal, and a surface that must record one reads it here.
+       */
+      personnummerFromCustomerCard: boolean
     }
   // Domain validation failure: map via errorResponseFromCode(code, { details }).
   | { ok: false; code: string; details?: Record<string, unknown> }
@@ -313,6 +320,15 @@ export async function buildInvoiceWriteData(params: {
     .eq('company_id', companyId)
     .maybeSingle()
   const notVatRegistered = vatSettings?.vat_registered === false
+  // Momsbefriad (ML 18 kap.): only the notice the invoice carries follows from
+  // it. A failed read refuses the write rather than store an invoice without
+  // the notice it needs. A delivery note carries no notice, so it never reads it.
+  let smallBusinessExemption = false
+  if (notVatRegistered && documentType !== 'delivery_note') {
+    const exemptionRead = await readSmallBusinessExemption(supabase, companyId)
+    if (!exemptionRead.ok) return { ok: false, dbError: exemptionRead.error }
+    smallBusinessExemption = exemptionRead.exemption
+  }
   if (notVatRegistered && documentType !== 'delivery_note') {
     for (const item of items) item.vat_rate = 0
   }
@@ -623,6 +639,7 @@ export async function buildInvoiceWriteData(params: {
   let lineDeductions: number[] = []
   let deductionPersonnummerEncrypted: string | null = null
   let deductionPersonnummerLast4: string | null = null
+  let personnummerFromCustomerCard = false
   if (documentType === 'invoice') {
     // Housing info satisfies the ROT and grön teknik requirement in either of
     // two shapes (Begaran.xsd V6 and V1): fastighetsbeteckning
@@ -733,6 +750,7 @@ export async function buildInvoiceWriteData(params: {
       // Already expanded to 12 digits and Luhn-validated above.
       deductionPersonnummerEncrypted = encryptPersonnummer(customerCardPersonnummer)
       deductionPersonnummerLast4 = extractLast4(customerCardPersonnummer)
+      personnummerFromCustomerCard = true
     }
   }
 
@@ -748,6 +766,7 @@ export async function buildInvoiceWriteData(params: {
   // deriveInvoiceVatHeader for the mixed-rate and Swedish-rate rules).
   const vatHeader = deriveInvoiceVatHeader(vatRules, [...uniqueRates], {
     vatRegistered: !notVatRegistered,
+    smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items, { documentType }),
   })
 
   // "Härleds automatiskt" by article type (crm#1661), following the
@@ -1058,5 +1077,5 @@ export async function buildInvoiceWriteData(params: {
           itemRows.filter((row) => row.line_type !== 'text').map((row) => row.vat_rate),
         )
 
-  return { ok: true, invoiceFields, items: itemRows, warnings }
+  return { ok: true, invoiceFields, items: itemRows, warnings, personnummerFromCustomerCard }
 }
