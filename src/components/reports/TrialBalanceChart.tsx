@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { useTranslations } from 'next-intl'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatCurrency } from '@/lib/utils'
@@ -12,6 +13,7 @@ interface TrialBalanceChartProps {
 }
 
 export function TrialBalanceChart({ rows }: TrialBalanceChartProps) {
+  const t = useTranslations('reports')
   const chartData = useMemo(() => {
     return rows
       .map((row) => ({
@@ -28,7 +30,7 @@ export function TrialBalanceChart({ rows }: TrialBalanceChartProps) {
   return (
     <Card className="mb-4">
       <CardHeader>
-        <CardTitle className="text-base">Topp 10 konton (nettosaldo)</CardTitle>
+        <CardTitle className="text-base">{t('chart_top_accounts')}</CardTitle>
       </CardHeader>
       <CardContent>
         <ResponsiveContainer width="100%" height={300}>

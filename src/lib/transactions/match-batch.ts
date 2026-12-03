@@ -33,6 +33,13 @@
  *      (lib/invoices/batch-cash-single-supplier.ts, PH 243); anything
  *      else (several supplier invoices, a mix with booked invoices, a foreign
  *      currency, an installment) is refused, before anything is written;
+ *   3r. Skatteverket's ROT/RUT payout in the same deposit (input.rot_rut_payouts,
+ *      customer batches only): each begäran's payout lines, planned as the
+ *      settle flow plans them (lib/invoices/batch-rot-rut-payouts.ts, handed
+ *      in by the door as options.rotRutPayouts; the RPC's p_payout_lines); a
+ *      begäran not open, an amount other than its beslut, one of its
+ *      invoices in the batch or a 1513 line beside a kontantmetoden sale with
+ *      a deduction refuses before anything is written;
  *   3b. faktureringsmetoden with defer_invoice_booking: a supplier invoice
  *      registered without its verifikat is booked first by the Bokför step,
  *      right before the RPC (lib/supplier-invoices/registration-first.ts);
@@ -111,10 +118,16 @@ import { batchAllocationBusinessEvent, type BatchAllocationFacts } from '@/lib/b
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import { payoutBankAmount, payoutFeeLines, payoutFeeTotal } from '@/lib/bookkeeping/payout-fee-lines'
 import { supplierDebtLines, supplierDebtTotal, type SupplierDebtLine } from '@/lib/bookkeeping/supplier-debt-lines'
 import { customerReceivableLines, customerReceivableTotal } from '@/lib/bookkeeping/customer-receivable-lines'
+import type {
+  BatchRotRutPayout,
+  BatchRotRutPayoutInput,
+  BatchRotRutPayoutPlan,
+} from '@/lib/invoices/batch-rot-rut-payouts'
+import { rotRutPayoutBusinessEvent } from '@/lib/bookkeeping/rot-rut-business-events'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
 import { invoiceDocumentRefusal, type InvoiceDocumentFields } from '@/lib/transactions/invoice-document-refusal'
 import { bankRowRefusalCode, decideBankRowRebookingById } from '@/lib/transactions/is-booked'
@@ -160,6 +173,10 @@ export interface MatchBatchResult {
    * rows, or the customer receivable rows); absent without such rows.
    */
   total_debts?: number
+  /** What Skatteverket paid on the begäran the row carried, together; absent without payout rows. */
+  total_rot_rut_payouts?: number
+  /** Each begäran the verifikat settled; absent without payout rows. */
+  rot_rut_payouts?: Array<{ request_id: string; status: 'paid' | 'partially_paid'; amount: number }>
   /**
    * Supplier invoice id to the registration verifikat the batch booked first
    * (defer_invoice_booking); absent when it booked none.
@@ -186,12 +203,51 @@ interface RpcErr {
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
 /**
+ * Skatteverket's ROT/RUT payout in the deposit (input.rot_rut_payouts) is
+ * the invoicing block's: it plans each begäran's payout lines and retires
+ * the other rows' hints at a settled begäran (batchRotRutPayoutDoor,
+ * lib/invoices/batch-rot-rut-payouts.ts). The doors that offer payout rows
+ * (the dashboard route, the operation) hand it in, so this block does not
+ * reach into invoicing for it.
+ */
+export interface BatchRotRutPayoutDoor {
+  plan: (
+    supabase: OperationContext['supabase'],
+    companyId: string,
+    params: {
+      payouts: readonly BatchRotRutPayoutInput[]
+      paymentDate: string
+      invoiceIds: readonly string[]
+      cashLines: Readonly<Record<string, readonly { account_number: string }[]>>
+    },
+  ) => Promise<BatchRotRutPayoutPlan>
+  settled: (
+    supabase: OperationContext['supabase'],
+    companyId: string,
+    requestIds: readonly string[],
+    exceptTransactionId: string,
+  ) => Promise<void>
+}
+
+/** What the begäran in a batch were paid together: the bank row carries it on top of the invoices. */
+function payoutTotal(payouts: readonly BatchRotRutPayout[] | undefined): number {
+  return sumOre((payouts ?? []).map((payout) => payout.amount))
+}
+
+/**
  * The one supplier allocation a kontantmetoden batch hands to the single bank
  * match (PH 243): one supplier invoice, no fee or debt rows. Null for any
  * other shape.
  */
 export function singleSupplierAllocation(input: MatchBatchInput): SupplierAllocation | null {
-  if (input.allocations.length !== 1 || (input.fees?.length ?? 0) > 0 || (input.supplier_debts?.length ?? 0) > 0) return null
+  if (
+    input.allocations.length !== 1 ||
+    (input.fees?.length ?? 0) > 0 ||
+    (input.supplier_debts?.length ?? 0) > 0 ||
+    (input.rot_rut_payouts?.length ?? 0) > 0
+  ) {
+    return null
+  }
   const [allocation] = input.allocations
   if (allocation?.kind !== 'supplier_invoice' || !allocation.supplier_invoice_id) return null
   return allocation as SupplierAllocation
@@ -217,12 +273,22 @@ export async function matchTransactionBatch(
   ctx: OperationContext,
   transactionId: string,
   input: MatchBatchInput,
-  /** via: which door honoured a force override, for behandlingshistorik. */
-  options: { dryRun?: boolean; via?: string } = {},
+  /**
+   * via: which door honoured a force override, for behandlingshistorik.
+   * rotRutPayouts: the invoicing block's payout planner, required for a
+   * request with rot_rut_payouts.
+   */
+  options: { dryRun?: boolean; via?: string; rotRutPayouts?: BatchRotRutPayoutDoor } = {},
 ): Promise<OperationOutcome<MatchBatchResult>> {
   const { supabase, companyId, userId, log } = ctx
   const txLog = log.child({ transactionId })
   const { allocations } = input
+
+  // Skatteverket pays into the bank: a payout row belongs to a customer
+  // batch, refused before anything is read (the schema and the RPC agree).
+  if ((input.rot_rut_payouts?.length ?? 0) > 0 && allocations.some((a) => a.kind !== 'customer_invoice')) {
+    return { ok: false, code: 'BATCH_ROT_RUT_CUSTOMER_ONLY' }
+  }
 
   // 1. Only fakturor carry a receivable.
   const customerInvoiceIds = Array.from(
@@ -361,6 +427,49 @@ export async function matchTransactionBatch(
     }
   }
 
+  // 3r. Skatteverket's ROT/RUT payout in the same deposit: each begäran's
+  // payout lines, as the settle flow books them, dated the row's date. A
+  // refusal refuses the batch before anything is written.
+  let payouts: BatchRotRutPayout[] = []
+  let payoutVat: Record<string, number> = {}
+  if ((input.rot_rut_payouts?.length ?? 0) > 0) {
+    const door = options.rotRutPayouts
+    if (!door) return failed(new Error('match-batch: rot_rut_payouts reached a door without the payout planner'))
+    const { data: row, error: rowError } = await supabase
+      .from('transactions')
+      .select('date')
+      .eq('id', transactionId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (rowError) return failed(rowError)
+    const paymentDate = (row as { date?: string | null } | null)?.date
+    if (!paymentDate) return { ok: false, code: 'BATCH_TX_NOT_FOUND' }
+    const plan = await door.plan(supabase, companyId, {
+      payouts: input.rot_rut_payouts ?? [],
+      paymentDate,
+      invoiceIds: customerInvoiceIds,
+      cashLines: cashLines ?? {},
+    })
+    if (!plan.ok && 'error' in plan) {
+      txLog.error('match-batch: rot/rut payout plan failed', plan.error as Error)
+      return failed(plan.error)
+    }
+    if (!plan.ok) return { ok: false, code: plan.code, ...(plan.details ? { details: plan.details } : {}) }
+    payouts = plan.payouts
+    payoutVat = plan.recognisedVatSek
+    // As for the kontantmetoden lines: a standard BAS account the chart lacks
+    // (3740) is seeded at commit; a deactivated or non-BAS one refuses here.
+    let unresolvable: string[]
+    try {
+      unresolvable = await findUnresolvableAccounts(supabase, companyId, payoutLineAccounts(payouts))
+    } catch (err) {
+      return failed(err)
+    }
+    if (unresolvable.length > 0) {
+      return { ok: false, code: 'BATCH_ROT_RUT_ACCOUNT_INVALID', details: { accounts: unresolvable } }
+    }
+  }
+
   // 3b. A deferring company's unbooked supplier invoices are booked first,
   // dated as the Bokför step dates them; the batch's own date must take the
   // samlingsverifikation, checked before anything is booked.
@@ -403,10 +512,12 @@ export async function matchTransactionBatch(
       registrations: registrations.plans,
       sales: sales.plans,
       cashLines,
+      payouts,
     })
   }
 
   if (cashLines) await backfillStandardBASAccounts(supabase, companyId, userId, cashLineAccounts(cashLines))
+  if (payouts.length > 0) await backfillStandardBASAccounts(supabase, companyId, userId, payoutLineAccounts(payouts))
 
   if (explained.status === 'overridden') {
     txLog.warn('match-batch: already-explained guard bypassed', {
@@ -450,7 +561,7 @@ export async function matchTransactionBatch(
     businessEvents = await postingPort.recordEventsForSql({
       supabase,
       companyId,
-      events: () => batchAllocationEvents(ctx, transactionId, allocations),
+      events: () => batchAllocationEvents(ctx, transactionId, allocations, payouts, payoutVat),
     })
   } catch (err) {
     // strict: an event that could not be recorded stops the booking before any number.
@@ -475,6 +586,7 @@ export async function matchTransactionBatch(
         ...(feeLines.length > 0 ? { feeLines } : {}),
         ...(cashLines ? { cashLines } : {}),
         ...(debtLines.length > 0 ? { debtLines } : {}),
+        ...(payouts.length > 0 ? { payoutLines: payouts } : {}),
         ...(businessEvents ? { businessEvents } : {}),
       },
     ],
@@ -507,6 +619,17 @@ export async function matchTransactionBatch(
   // company's OTHER transactions (issue #1259).
   await clearSettledBatchAllocationSuggestions(supabase, companyId, result.allocations, transactionId)
 
+  // Every begäran the verifikat settled is no longer matchable: the other
+  // rows' hints at it die, as after the settle flow. Never throws.
+  if (payouts.length > 0 && options.rotRutPayouts) {
+    await options.rotRutPayouts.settled(
+      supabase,
+      companyId,
+      payouts.map((payout) => payout.request_id),
+      transactionId,
+    )
+  }
+
   // The bank row's own underlag, as on every booking of a row: one row, one
   // samlingsverifikat, so its document has one verifikat to land on. Never throws.
   await propagateUnderlagForBookedTransaction(supabase, companyId, transactionId, result.journal_entry_id)
@@ -533,6 +656,12 @@ export async function matchTransactionBatch(
       leftover: result.leftover,
       ...(feeLines.length > 0 ? { total_fees: result.total_fees ?? payoutFeeTotal(feeLines) } : {}),
       ...(debtLines.length > 0 ? { total_debts: result.total_debts ?? supplierDebtTotal(debtLines) } : {}),
+      ...(payouts.length > 0
+        ? {
+            total_rot_rut_payouts: result.total_rot_rut_payouts ?? payoutTotal(payouts),
+            rot_rut_payouts: result.rot_rut_payouts ?? [],
+          }
+        : {}),
       ...(Object.keys(booked.journalEntryIds).length > 0
         ? { registration_journal_entry_ids: booked.journalEntryIds }
         : {}),
@@ -549,6 +678,11 @@ export async function matchTransactionBatch(
 /** The accounts the kontantmetoden lines book on, each once. */
 function cashLineAccounts(cashLines: Record<string, BatchCashLine[]>): string[] {
   return Array.from(new Set(Object.values(cashLines).flatMap((lines) => lines.map((line) => line.account_number))))
+}
+
+/** The accounts the ROT/RUT payout rows book on, each once. */
+function payoutLineAccounts(payouts: readonly BatchRotRutPayout[]): string[] {
+  return Array.from(new Set(payouts.flatMap((payout) => payout.lines.map((line) => line.account_number))))
 }
 
 /** The registrations a batch posted, keyed for partialPostedIds. */
@@ -576,6 +710,8 @@ async function batchAllocationEvents(
   ctx: OperationContext,
   transactionId: string,
   allocations: MatchBatchAllocation[],
+  payouts: readonly BatchRotRutPayout[] = [],
+  payoutVat: Readonly<Record<string, number>> = {},
 ): Promise<BusinessEventDraft[]> {
   const { supabase, companyId } = ctx
   const kinds = new Set(allocations.map((a) => a.kind))
@@ -620,11 +756,21 @@ async function batchAllocationEvents(
   if (ids.some((id) => !invoices.has(id))) return []
 
   const linkBasis = linkBasisColumns('user_confirmed')
-  return allocations.map((a) => {
-    const invoiceId = a.kind === 'customer_invoice' ? a.invoice_id : a.supplier_invoice_id
-    const { partyId, invoice } = invoices.get(invoiceId)!
-    return batchAllocationBusinessEvent({ kind: a.kind, invoiceId, partyId, amount: a.amount, invoice }, transaction, linkBasis)
-  })
+  return [
+    ...allocations.map((a) => {
+      const invoiceId = a.kind === 'customer_invoice' ? a.invoice_id : a.supplier_invoice_id
+      const { partyId, invoice } = invoices.get(invoiceId)!
+      return batchAllocationBusinessEvent({ kind: a.kind, invoiceId, partyId, amount: a.amount, invoice }, transaction, linkBasis)
+    }),
+    // One payout event per begäran the row carried, as the settle flow
+    // records a payout matched from a bank line.
+    ...payouts.map((payout) =>
+      rotRutPayoutBusinessEvent(
+        { paymentDate: transaction.date, amount: payout.amount, recognisedVatSek: payoutVat[payout.request_id] ?? 0 },
+        { linkBasis, bankLine: true },
+      ),
+    ),
+  ]
 }
 
 /**
@@ -644,6 +790,8 @@ async function previewMatchBatch(
     sales: RequiredSaleFirstPlan[]
     /** Kontantmetoden: the lines each unbooked invoice books in place of 1510. */
     cashLines?: Record<string, BatchCashLine[]>
+    /** The ROT/RUT begäran the row also carries, with their payout lines (3r). */
+    payouts?: BatchRotRutPayout[]
   },
 ): Promise<OperationOutcome<MatchBatchResult>> {
   const { supabase, companyId, log } = ctx
@@ -757,11 +905,14 @@ async function previewMatchBatch(
   const totalDebts = isCustomer
     ? customerReceivableTotal(input.customer_receivables)
     : supplierDebtTotal(input.supplier_debts)
-  const settled = payoutBankAmount(allocations[0]!.kind, totalAllocated, totalFees, totalDebts)
+  // What Skatteverket paid on the begäran in the deposit, on top of the invoices.
+  const totalPayouts = payoutTotal(guard.payouts)
+  const settled = roundOre(payoutBankAmount(allocations[0]!.kind, totalAllocated, totalFees, totalDebts) + totalPayouts)
   const sums = {
     total_allocated: totalAllocated,
     ...(totalFees > 0 ? { total_fees: totalFees } : {}),
     ...(totalDebts > 0 ? { total_debts: totalDebts } : {}),
+    ...(totalPayouts > 0 ? { total_rot_rut_payouts: totalPayouts } : {}),
     transaction_amount: txAbs,
   }
   if (settled - txAbs > 0.005) return { ok: false, code: 'BATCH_AMOUNT_EXCEEDS_TX', details: sums }
@@ -812,6 +963,7 @@ async function previewMatchBatch(
     cashLines: guard.cashLines,
     supplierDebts: input.supplier_debts,
     customerReceivables: input.customer_receivables,
+    rotRutPayouts: guard.payouts,
   })
 
   return {
@@ -828,6 +980,13 @@ async function previewMatchBatch(
       total_allocated: totalAllocated,
       ...(totalFees > 0 ? { total_fees: totalFees } : {}),
       ...(totalDebts > 0 ? { total_debts: totalDebts } : {}),
+      // The begäran the verifikat settles, each at what Skatteverket paid.
+      ...(totalPayouts > 0
+        ? {
+            total_rot_rut_payouts: totalPayouts,
+            rot_rut_payouts: (guard.payouts ?? []).map((payout) => ({ request_id: payout.request_id, amount: payout.amount })),
+          }
+        : {}),
       expected_entry_date: expected.entry_date,
       expected_description: expected.description,
       expected_lines: expected.lines,

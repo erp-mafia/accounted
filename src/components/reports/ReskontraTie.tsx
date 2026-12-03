@@ -46,11 +46,13 @@ async function readLedger(ledger: ReskontraLedger, periodId: string): Promise<Su
  * The year is the one the reskontra report opens on (a started year, the
  * sidebar's), so the link lands on the reconciliation the line read. A year
  * that has ended is read as of its last day, not now: nothing is asked then.
+ * `expected` is false for such a year, so the page keeps no room for a line
+ * that cannot come.
  */
 export function useReskontraTie(
   ledger: ReskontraLedger,
   { enabled, accountingMethod }: { enabled: boolean; accountingMethod: string | null | undefined },
-): ReskontraTie | null {
+): { tie: ReskontraTie | null; expected: boolean } {
   const companyId = useCompanyOptional()?.company?.id ?? null
   const { period, ready } = useFiscalScope({ allowAll: false, hideFuture: true })
   const periodId = period && !hasEnded(period.period_end, todayIsoStockholm()) ? period.id : null
@@ -63,12 +65,13 @@ export function useReskontraTie(
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   })
-  if (!data || accountingMethod === undefined) return null
+  const expected = !ready || periodId !== null
+  if (!data || accountingMethod === undefined) return { tie: null, expected }
   const figures =
     ledger === 'supplier'
       ? supplierReskontraFigures(data as SupplierLedgerRouteAnswer)
       : customerReskontraFigures(data as CustomerLedgerRouteAnswer)
-  return reskontraTie(figures, reskontraAccount(ledger), accountingMethod)
+  return { tie: reskontraTie(figures, reskontraAccount(ledger), accountingMethod), expected }
 }
 
 /** The line itself: muted, with the account's figure linking to the reskontra when the two disagree. */

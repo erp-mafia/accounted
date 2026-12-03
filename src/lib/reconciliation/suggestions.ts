@@ -1,8 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { manualLink, ledgerLineAmountIn } from './bank-reconciliation'
+import { manualLink } from './bank-reconciliation'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
+import { suggestionAmountProblem, suggestionVoucherConsumed } from './suggestion-checks'
 import { logMatchEvent } from '@/lib/invoices/match-log'
-import { holdersOnAccount, readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
+import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
+import { ACTIVE_COMPANY_CHANGED } from '@/lib/company/active-company-changed'
 
 /**
  * Confirm / reject persisted journal-entry match suggestions
@@ -32,6 +35,8 @@ import { holdersOnAccount, readBankLegHolders } from '@/lib/transactions/voucher
 export type SuggestionSkipReason =
   | 'not_found'
   | 'no_suggestion'
+  /** The row's suggestion names another verifikat than the one the caller reviewed. */
+  | 'suggestion_changed'
   | 'already_linked'
   | 'voucher_consumed'
   | 'amount_mismatch'
@@ -41,6 +46,12 @@ export interface SuggestionActionResult {
   confirmed: string[]
   rejected: string[]
   skipped: Array<{ transactionId: string; reason: SuggestionSkipReason; message?: string }>
+  /**
+   * Set when the batch stopped at a company switch (stopAtCompanySwitch):
+   * the row it stopped at and the rows after it are named neither confirmed
+   * nor skipped; none of them was linked.
+   */
+  stopped?: typeof ACTIVE_COMPANY_CHANGED
 }
 
 interface SuggestionRow {
@@ -77,7 +88,9 @@ async function fetchSuggestionRow(
  * (includeUnassigned), so confirmation must resolve the same way: hard-coding
  * '1930' made every unassigned-row suggestion unconfirmable in a company whose
  * primary account is e.g. 1920 Plusgiro. '1930' remains only the final
- * fallback for companies with no cash_accounts rows at all.
+ * fallback for companies with no cash_accounts rows at all. The same choice
+ * suggestionSettlementAccount (./suggestion-checks.ts) makes on cash accounts
+ * already read: change one, change the other.
  */
 async function resolveSettlementAccount(
   supabase: SupabaseClient,
@@ -91,15 +104,11 @@ async function resolveSettlementAccount(
   return (data?.ledger_account as string | undefined) ?? DEFAULT_SETTLEMENT_ACCOUNT
 }
 
-/** Fuzzy band tolerance: the widest amount slack any persisted suggestion was
- *  created under (auto_fuzzy, +-0.01), plus float headroom. */
-const CONFIRM_AMOUNT_TOLERANCE = 0.011
-
 /**
  * The suggested voucher's net movement on the settlement account must still
  * agree with the transaction, in the transaction's own currency. Returns null
  * when it does; a skip reason message when it does not or cannot be verified
- * (no comparable amount = no honest link, per the determinism rule).
+ * (suggestionAmountProblem, ./suggestion-checks.ts).
  */
 async function verifySuggestedAmount(
   supabase: SupabaseClient,
@@ -112,34 +121,29 @@ async function verifySuggestedAmount(
     .eq('journal_entry_id', tx.potential_journal_entry_id)
     .eq('account_number', accountNumber)
 
-  if (!lines || lines.length === 0) {
-    return `Verifikationen saknar rad på ${accountNumber}`
-  }
-  const txCurrency = tx.currency ?? 'SEK'
-  let movement = 0
-  for (const line of lines) {
-    const amount = ledgerLineAmountIn(line, txCurrency)
-    if (amount === null) {
-      return 'Verifikationens belopp kan inte jämföras i transaktionens valuta'
-    }
-    movement += amount
-  }
-  const txAmount = Number(tx.amount)
-  if (!Number.isFinite(txAmount)) return 'Transaktionens belopp kunde inte läsas'
-  if (Math.abs(Math.abs(txAmount) - Math.abs(movement)) > CONFIRM_AMOUNT_TOLERANCE) {
-    return 'Beloppet stämmer inte längre med verifikationen'
-  }
-  if (Math.sign(txAmount) !== Math.sign(movement)) {
-    return 'Riktningen stämmer inte längre med verifikationen'
-  }
-  return null
+  return suggestionAmountProblem(lines ?? [], tx, accountNumber)
 }
 
+/**
+ * `expectedJournalEntryIds`: the verifikat the caller reviewed per bank row
+ * (Att bokföra's ready-made matches). A row whose suggestion names another
+ * one now, because the matcher ran again after the review, is skipped
+ * (suggestion_changed) instead of linked to a verifikat nobody saw. A row
+ * not named in it is confirmed against its suggestion as it stands.
+ *
+ * `stopAtCompanySwitch`: the session's own client links (the dashboard
+ * door), so its active company decides where it may write, and a switch in
+ * another tab moves it mid-batch. A link that fails because the session no
+ * longer writes in this company (failedForCompanyContext) stops the batch:
+ * every row left would fail the same way. Unset for a caller with no active
+ * company to switch.
+ */
 export async function confirmJournalEntrySuggestions(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
   transactionIds: string[],
+  options: { expectedJournalEntryIds?: Readonly<Record<string, string>>; stopAtCompanySwitch?: boolean } = {},
 ): Promise<SuggestionActionResult> {
   const result: SuggestionActionResult = { confirmed: [], rejected: [], skipped: [] }
 
@@ -160,6 +164,11 @@ export async function confirmJournalEntrySuggestions(
       result.skipped.push({ transactionId, reason: 'no_suggestion' })
       continue
     }
+    const expected = options.expectedJournalEntryIds?.[transactionId]
+    if (expected && expected !== tx.potential_journal_entry_id) {
+      result.skipped.push({ transactionId, reason: 'suggestion_changed' })
+      continue
+    }
 
     // Explicit consumption check on top of the invalidation trigger: a
     // verifikat another transaction already settles is not offered twice.
@@ -177,12 +186,7 @@ export async function confirmJournalEntrySuggestions(
       })
       continue
     }
-    const txSign = Math.sign(Number(tx.amount))
-    const consumed = holdersOnAccount(held.holders.get(tx.potential_journal_entry_id) ?? [], {
-      cashAccountId: tx.cash_account_id,
-      currency: tx.currency || 'SEK',
-    }).some((holder) => Math.sign(holder.amount) === txSign)
-    if (consumed) {
+    if (suggestionVoucherConsumed(held.holders.get(tx.potential_journal_entry_id) ?? [], tx)) {
       result.skipped.push({ transactionId, reason: 'voucher_consumed' })
       continue
     }
@@ -220,6 +224,14 @@ export async function confirmJournalEntrySuggestions(
         },
       },
     )
+    if (
+      !linkResult.success &&
+      options.stopAtCompanySwitch === true &&
+      (await failedForCompanyContext(supabase, userId, companyId, linkResult))
+    ) {
+      result.stopped = ACTIVE_COMPANY_CHANGED
+      break
+    }
     if (!linkResult.success) {
       result.skipped.push({
         transactionId,

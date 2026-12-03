@@ -398,7 +398,7 @@ export const lansforsakringarFormat: BankFileFormat = {
         date,
         description: (text || type || 'Unknown').trim(),
         amount: amount.value,
-        currency: 'SEK',
+        currency: null,
         balance: parseLansforsakringarAmount(balanceRaw),
         reference: null,
         counterparty: null,

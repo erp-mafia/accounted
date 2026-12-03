@@ -15,7 +15,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -259,16 +259,15 @@ export default function AccrualSchedulesPage() {
       />
 
       {isLoading ? (
-        <LateReveal>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-6 border-b-hairline">
-              <Skeleton className="h-3.5 w-56" />
-              <Skeleton className="h-3.5 w-24" />
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { bar: 'w-56', cell: 'w-full' },
+            { bar: 'w-24' },
+            { bar: 'w-40' },
+            { bar: 'w-20', right: true },
+          ]}
+        />
       ) : loadError && schedules.length === 0 ? (
         <LoadError title={t('load_failed')} description={loadError} onRetry={() => void fetchSchedules(statusFilter)} />
       ) : schedules.length === 0 && statusFilter !== 'all' ? (

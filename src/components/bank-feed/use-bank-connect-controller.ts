@@ -11,7 +11,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { useMediaQuery } from '@/lib/hooks/use-media-query'
 import { resolveBankByName, type SigningApproach } from './bank-help'
 import { sparbankParent, type SparbankGroup } from './bank-search-results'
-import { displayBankName, flowAccountContext, flowReducer, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, type FlowAction, type FlowState } from './connect-flow-reducer'
+import { displayBankName, flowAccountContext, flowReducer, offersOtherSigner, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, type FlowAction, type FlowState } from './connect-flow-reducer'
 import {
   isBankBusy,
   isSecondConsent,
@@ -90,7 +90,10 @@ export interface BankConnectControllerOptions {
 export interface BankConnectController {
   state: FlowState
   dispatch: (action: FlowAction) => void
+  /** Nothing to type: a personnummer is on file and the person on file signs. */
   signerKnown: boolean
+  /** A personnummer is on file and someone else may sign instead: the step offers to type theirs (never on a resumed connection). */
+  otherSignerOffered: boolean
   personalNumberInvalid: boolean
   /** The chosen bank is Nordea: the optional Corporate Netbank logon id is offered under the personnummer. */
   asksPsuAuthoriserId: boolean
@@ -115,6 +118,8 @@ export interface BankConnectController {
   restart: (method?: ConnectMethod) => Promise<void>
   /** The second signatory of a partially authorised consent starts their own BankID on the same consent. */
   signAsSignatory: (method: ConnectMethod) => Promise<void>
+  /** Someone other than the person on file signs: their personnummer is typed, on a new consent when one was started. */
+  signAsOtherPerson: () => Promise<void>
   /** Leave for the bank's own page (the top window, never a popup). */
   continueToBank: (url: string) => void
   activate: () => Promise<void>
@@ -154,6 +159,10 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
 
   const connectionId = state.connectionId
   const returnTo = session.returnTo
+  // The number on file names the signer unless the person said someone else
+  // signs (a consultant beside the company's VD): then the typed one goes,
+  // exactly as for a person with nothing on file.
+  const signerOnFile = signerKnown && !state.otherSigner
 
   function describe(error: unknown, fallback: string): string {
     const body = error instanceof OpenPaymentsClientError || error instanceof PaymentsClientError ? error.body : null
@@ -289,7 +298,7 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
   const polling = pollingActive(state)
   const secondSigner = state.pollState === 'partially_authorised'
   const pollAtOnce = state.attempt === null
-  const typedPersonalNumber = signerKnown ? null : normalizePersonalNumber(state.personalNumber)
+  const typedPersonalNumber = signerOnFile ? null : normalizePersonalNumber(state.personalNumber)
   // Nordea Corporate Netbank's logon id rides along the same way (Connect puts
   // it on the authorisation poll only); never kept beyond this page.
   const asksPsuAuthoriserId = takesPsuAuthoriserId({ bic: state.bank?.bic ?? null })
@@ -429,7 +438,7 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
   async function start(method: ConnectMethod) {
     if (!state.bank) return
     let personalNumber: string | undefined
-    if (!signerKnown) {
+    if (!signerOnFile) {
       const normalized = normalizePersonalNumber(state.personalNumber)
       if (!normalized) {
         setPersonalNumberInvalid(true)
@@ -466,7 +475,7 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
   // and the page to come back to, so a bank that signs on its own page
   // (Svea's second consent included) can be started that way.
   function signerInput(method: ConnectMethod = state.method): SignerInput {
-    const typed = signerKnown ? null : normalizePersonalNumber(state.personalNumber)
+    const typed = signerOnFile ? null : normalizePersonalNumber(state.personalNumber)
     return {
       method,
       ...(typed ? { personal_number: typed } : {}),
@@ -493,13 +502,32 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
   // at Nordea Corporate Netbank their own logon id, typed on their screen).
   // The bank then has both mandated authorisations and the consent turns valid.
   async function signAsSignatory(method: ConnectMethod) {
-    if (!signerKnown && !normalizePersonalNumber(state.personalNumber)) {
+    if (!signerOnFile && !normalizePersonalNumber(state.personalNumber)) {
       setPersonalNumberInvalid(true)
       return
     }
     setPersonalNumberInvalid(false)
     dispatch({ type: 'method_set', method })
     await restart(method)
+  }
+
+  // The person on file is not the one signing. Before a start the field opens.
+  // After one, the consent at the bank was created with the number on file and
+  // the bank wants that same number on every call to it (a restart would sign
+  // it again as that person): the half-made connection is removed, as on a
+  // close, and the flow starts over for a new consent with the typed number.
+  async function signAsOtherPerson() {
+    if (connectionId && removesConnectionOnClose(state)) {
+      stopConsentPoll.current?.()
+      stopConsentPoll.current = null
+      try {
+        await backend.bank.deleteConnection(connectionId)
+      } catch {
+        // The server sweeps abandoned attempts.
+      }
+    }
+    setPersonalNumberInvalid(false)
+    dispatch({ type: 'other_signer' })
   }
 
   async function activate() {
@@ -557,7 +585,8 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
   return {
     state,
     dispatch,
-    signerKnown,
+    signerKnown: signerOnFile,
+    otherSignerOffered: offersOtherSigner(state, signerKnown),
     personalNumberInvalid,
     asksPsuAuthoriserId,
     psuAuthoriserIdInvalid,
@@ -572,6 +601,7 @@ export function useBankConnectController({ session, backend, banks, banksFailed,
     start,
     restart,
     signAsSignatory,
+    signAsOtherPerson,
     continueToBank,
     activate,
     openVerification,

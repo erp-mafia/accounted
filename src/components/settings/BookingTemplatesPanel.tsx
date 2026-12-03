@@ -3,7 +3,7 @@
 import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -258,11 +258,7 @@ export function BookingTemplatesPanel() {
       </div>
 
       {isLoading ? (
-        <div aria-busy className="space-y-3 py-3">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-4 w-full" />
-          ))}
-        </div>
+        <SettingsListSkeleton rows={4} />
       ) : loadFailed ? (
         <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
       ) : templates.length === 0 ? (

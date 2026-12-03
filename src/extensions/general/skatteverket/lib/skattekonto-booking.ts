@@ -12,6 +12,7 @@ import {
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import {
   getSkattekontoReconciliationStatus,
@@ -1764,9 +1765,10 @@ export async function bokforSkattekontoTransactionsBatch(
       continue
     }
 
+    let committed: JournalEntry
     try {
       // The draft carries its event link already: the commit is commitEntry's own.
-      const committed = await postingPort.commitJournalEntry({
+      committed = await postingPort.commitJournalEntry({
         supabase,
         companyId,
         userId,
@@ -1791,7 +1793,29 @@ export async function bokforSkattekontoTransactionsBatch(
             ? err.message
             : 'Utkastet skapades men kunde inte bokföras.',
       })
+      continue
     }
+    // An inbetalning books the bank account (the __PRIMARY_SEK__ rule), and
+    // the bank row of that payment is usually in already, dated a day or two
+    // before Skatteverket's. The verifikat meets the open row as every door
+    // that posts a verifikat does (lib/reconciliation/voucher-bank-link.ts):
+    // left unmet, the row waits under Att bokföra with nothing proposed and
+    // invites booking the payment a second time. Suggestions only: the
+    // verifikat carries Skatteverket's date, so a row on that very date is as
+    // likely another payment of the same amount. Best-effort: the verifikat
+    // stands whatever happens there.
+    await linkOpenBankRowsToVoucher(
+      supabase,
+      companyId,
+      userId,
+      {
+        journalEntryId: committed.id,
+        entryDate: committed.entry_date,
+        lines: committed.lines ?? [],
+        suggestOnly: true,
+      },
+      log,
+    )
   }
 
   const succeeded = results.filter(r => r.ok).length

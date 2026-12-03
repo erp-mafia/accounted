@@ -207,7 +207,10 @@ export function InvoiceUnderlagSection({ invoiceId, canWrite }: { invoiceId: str
       }
     >
       {loading ? (
-        <Skeleton className="h-4 w-1/2" />
+        // The empty line's own height (text-sm), so the buttons under it stay put.
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-4 w-1/2" />
+        </div>
       ) : rows.length + pending.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('empty')}</p>
       ) : (

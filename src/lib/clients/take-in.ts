@@ -7,7 +7,9 @@
  * the owner says yes or no in their own company (Inställningar > Medlemmar).
  * On a yes, accept_company_team_transfer moves the company to the byrå team in
  * one transaction: nothing is deleted, and the company's own subscription is
- * not touched.
+ * not touched. When the byrå person IS the company's owner (a consultant's own
+ * client company that was created outside the byrå), there is nobody else to
+ * ask: the same ask and the same function move it at once (moveOwnCompanyIn).
  *
  * Every read and write here runs on the SERVICE client: the asks are service
  * role only (company_team_transfer_requests), and the owner is never on the
@@ -30,6 +32,12 @@ export interface TakeInCandidate {
   pending: boolean
   /** The owner said no to this byrå within TAKE_IN_DECLINE_PAUSE_DAYS: no new ask, and no new mail, until then. */
   declined: boolean
+  /**
+   * The byrå person is the company's owner: taking it in moves it at once.
+   * Such a company is never `pending` or `declined`, since the only one who
+   * could answer an ask is the person taking it in.
+   */
+  ownedByYou: boolean
 }
 
 /** After an owner's no, the same byrå may ask about the company again after this many days. */
@@ -45,7 +53,12 @@ export interface PendingTakeIn {
   createdAt: string
 }
 
-export type TakeInRefusal = 'not_found' | 'pending_elsewhere' | 'declined'
+/** `refused`: the owner's own move met accept_company_team_transfer's refusal (the company changed under the list). */
+export type TakeInRefusal = 'not_found' | 'pending_elsewhere' | 'declined' | 'refused'
+
+export type TakeInResult =
+  | { ok: true; created: boolean; moved: boolean; candidate: TakeInCandidate }
+  | { ok: false; reason: TakeInRefusal; message?: string }
 
 interface CompanyRow {
   id: string
@@ -54,6 +67,8 @@ interface CompanyRow {
   team_id: string | null
   /** The company's team, embedded on team_id (one row, typed loosely by supabase-js). */
   teams: { kind: string } | { kind: string }[] | null
+  /** The caller's own membership (the inner join filters to it). */
+  company_members?: { role: string } | { role: string }[] | null
 }
 
 /**
@@ -70,7 +85,7 @@ export async function listTakeInCandidates(
   const companies = await fetchAllRows<CompanyRow>(({ from, to }) =>
     service
       .from('companies')
-      .select('id, name, org_number, team_id, teams:team_id(kind), company_members!inner(user_id)')
+      .select('id, name, org_number, team_id, teams:team_id(kind), company_members!inner(user_id, role)')
       .eq('company_members.user_id', userId)
       .is('archived_at', null)
       .or(`team_id.is.null,team_id.neq.${teamId}`)
@@ -78,6 +93,7 @@ export async function listTakeInCandidates(
       .range(from, to),
   )
   const teamKind = (c: CompanyRow) => (Array.isArray(c.teams) ? c.teams[0]?.kind : c.teams?.kind)
+  const ownRole = (c: CompanyRow) => (Array.isArray(c.company_members) ? c.company_members[0]?.role : c.company_members?.role)
   const open = companies.filter((c) => teamKind(c) !== 'byra')
   if (open.length === 0) return []
   const ids = open.map((c) => c.id)
@@ -122,12 +138,14 @@ export async function listTakeInCandidates(
     })
     .map((c) => {
       const s = settingsByCompany.get(c.id)
+      const ownedByYou = ownRole(c) === 'owner'
       return {
         companyId: c.id,
         name: s?.company_name?.trim() || c.name?.trim() || '',
         orgNumber: effectiveOrgNumber(s?.org_number, c.org_number),
-        pending: askByCompany.get(c.id) === teamId && !staleHere.has(c.id),
-        declined: !askByCompany.has(c.id) && declinedHere.has(c.id),
+        pending: !ownedByYou && askByCompany.get(c.id) === teamId && !staleHere.has(c.id),
+        declined: !ownedByYou && !askByCompany.has(c.id) && declinedHere.has(c.id),
+        ownedByYou,
       }
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'sv'))
@@ -137,11 +155,12 @@ export async function listTakeInCandidates(
  * The byrå asks to take in one company. The company must be one of the
  * caller's candidates. Asking again while this byrå's ask is open answers
  * `created: false` and changes nothing, so the owner is not mailed twice.
+ * A company the caller owns moves at once (`moved: true`, nobody is mailed).
  */
 export async function requestTakeIn(
   service: SupabaseClient,
   params: { userId: string; teamId: string; companyId: string },
-): Promise<{ ok: true; created: boolean; candidate: TakeInCandidate } | { ok: false; reason: TakeInRefusal }> {
+): Promise<TakeInResult> {
   const { userId, teamId, companyId } = params
   const candidates = await listTakeInCandidates(service, { userId, teamId })
   const candidate = candidates.find((c) => c.companyId === companyId)
@@ -158,7 +177,8 @@ export async function requestTakeIn(
     const isMember = await isCompanyMember(service, companyId, userId)
     return { ok: false, reason: isMember && (other ?? []).length > 0 ? 'pending_elsewhere' : 'not_found' }
   }
-  if (candidate.pending) return { ok: true, created: false, candidate }
+  if (candidate.ownedByYou) return moveOwnCompanyIn(service, { userId, teamId, companyId, candidate })
+  if (candidate.pending) return { ok: true, created: false, moved: false, candidate }
   if (candidate.declined) return { ok: false, reason: 'declined' }
 
   const { error } = await service
@@ -170,7 +190,70 @@ export async function requestTakeIn(
     if ((error as { code?: string }).code === '23505') return settleOpenAsk(service, { userId, teamId, companyId, asked })
     throw new Error(`take-in request insert failed: ${error.message}`)
   }
-  return { ok: true, created: true, candidate: asked }
+  return { ok: true, created: true, moved: false, candidate: asked }
+}
+
+/**
+ * The caller owns the company and runs the byrå, so there is nobody else to
+ * ask: the company moves now. It goes through an ask and
+ * accept_company_team_transfer exactly like an owner's yes in the company,
+ * so the trail (who asked, who decided, when) reads the same either way and
+ * the function's checks (owner, byrå, not another byrå's client) still hold.
+ */
+async function moveOwnCompanyIn(
+  service: SupabaseClient,
+  params: { userId: string; teamId: string; companyId: string; candidate: TakeInCandidate },
+): Promise<TakeInResult> {
+  const { userId, companyId, candidate } = params
+  const ask = await openOwnAsk(service, params)
+  if ('reason' in ask) return { ok: false, reason: ask.reason }
+  const decided = await decideTakeIn(service, { requestId: ask.id, companyId, userId, decision: 'accept' })
+  if (!decided.ok) return { ok: false, reason: 'refused', message: decided.message }
+  return { ok: true, created: false, moved: true, candidate: { ...candidate, pending: false, declined: false } }
+}
+
+/**
+ * The ask the owner's move answers: this byrå's open one when there is one
+ * (the owner's own earlier ask, or a colleague's), else a new one by the
+ * owner. An open ask left by someone who no longer runs the byrå becomes the
+ * owner's, since accept_company_team_transfer refuses an asker who left.
+ */
+async function openOwnAsk(
+  service: SupabaseClient,
+  params: { userId: string; teamId: string; companyId: string },
+): Promise<{ id: string } | { reason: 'pending_elsewhere' }> {
+  const { userId, teamId, companyId } = params
+  const { data: created, error } = await service
+    .from('company_team_transfer_requests')
+    .insert({ company_id: companyId, team_id: teamId, requested_by: userId })
+    .select('id')
+    .single()
+  if (!error) return { id: (created as { id: string }).id }
+  // The one-pending index: an ask is open on the company.
+  if ((error as { code?: string }).code !== '23505') throw new Error(`take-in request insert failed: ${error.message}`)
+
+  const { data, error: readError } = await service
+    .from('company_team_transfer_requests')
+    .select('id, team_id, requested_by')
+    .eq('company_id', companyId)
+    .eq('status', 'pending')
+    .maybeSingle()
+  if (readError) throw new Error(`take-in request read failed: ${readError.message}`)
+  const open = data as { id: string; team_id: string; requested_by: string } | null
+  if (!open || open.team_id !== teamId) return { reason: 'pending_elsewhere' }
+  if (open.requested_by !== userId) {
+    const stale = await staleAsks(service, teamId, [{ company_id: companyId, requested_by: open.requested_by }])
+    if (stale.has(companyId)) {
+      const { error: takeError } = await service
+        .from('company_team_transfer_requests')
+        .update({ requested_by: userId })
+        .eq('id', open.id)
+        .eq('status', 'pending')
+        .eq('requested_by', open.requested_by)
+      if (takeError) throw new Error(`take-in request update failed: ${takeError.message}`)
+    }
+  }
+  return { id: open.id }
 }
 
 /**
@@ -182,7 +265,7 @@ export async function requestTakeIn(
 async function settleOpenAsk(
   service: SupabaseClient,
   params: { userId: string; teamId: string; companyId: string; asked: TakeInCandidate },
-): Promise<{ ok: true; created: boolean; candidate: TakeInCandidate } | { ok: false; reason: TakeInRefusal }> {
+): Promise<TakeInResult> {
   const { userId, teamId, companyId, asked } = params
   const { data, error } = await service
     .from('company_team_transfer_requests')
@@ -194,7 +277,7 @@ async function settleOpenAsk(
   const open = data as { id: string; team_id: string; requested_by: string } | null
   if (!open || open.team_id !== teamId) return { ok: false, reason: 'pending_elsewhere' }
   const stale = await staleAsks(service, teamId, [{ company_id: companyId, requested_by: open.requested_by }])
-  if (!stale.has(companyId)) return { ok: true, created: false, candidate: asked }
+  if (!stale.has(companyId)) return { ok: true, created: false, moved: false, candidate: asked }
 
   const { data: taken, error: takeError } = await service
     .from('company_team_transfer_requests')
@@ -204,7 +287,7 @@ async function settleOpenAsk(
     .eq('requested_by', open.requested_by)
     .select('id')
   if (takeError) throw new Error(`take-in request update failed: ${takeError.message}`)
-  return { ok: true, created: (taken ?? []).length > 0, candidate: asked }
+  return { ok: true, created: (taken ?? []).length > 0, moved: false, candidate: asked }
 }
 
 /** The companies among `asks` (this byrå's) whose asker is no longer the byrå's owner or admin. */

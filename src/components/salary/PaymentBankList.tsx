@@ -9,6 +9,8 @@ import { DefRow } from '@/components/ui/detail-section'
 import { Skeleton } from '@/components/ui/skeleton'
 import { QUIET_LINK_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { bankFileIdsFix, type PaymentFileFix } from '@/lib/salary/payment/missing-bank-details'
+import { PaymentDetailsFix } from '@/components/salary/PaymentDetailsFix'
 import type { SalaryBankList } from '@/lib/salary/payment/bank-list'
 import type { OverpaidEmployee } from '@/lib/salary/payment/payable'
 import { salaryBankListUrl, type SalaryPaymentFileFormat } from '@/lib/salary/payment/payment-format'
@@ -30,6 +32,8 @@ class BankListError extends Error {
     readonly problem: string | null,
     /** The employees without bank details, for SALARY_RUN_PAYMENT_FILE_EMPLOYEE_BANK_MISSING. */
     readonly employees: string[],
+    /** The bank file ids the refusal names (details.fields), asked for in place. */
+    readonly idsFix: PaymentFileFix | null,
   ) {
     super(message)
   }
@@ -74,7 +78,7 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
   // DOM text reaches the fetch or the link attribute as is.
   const listUrl = salaryBankListUrl(salaryRunId, format)
   const pdfUrl = salaryBankListUrl(salaryRunId, format, 'pdf')
-  const { data, error, isLoading } = useSWR<SalaryBankList, BankListError>(
+  const { data, error, isLoading, mutate } = useSWR<SalaryBankList, BankListError>(
     listUrl,
     async (url: string) => {
       const res = await fetch(url)
@@ -98,6 +102,7 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
           Array.isArray(employees)
             ? employees.map((employee) => employee?.name).filter((name): name is string => typeof name === 'string' && name !== '')
             : [],
+          bankFileIdsFix(envelope?.error),
         )
       }
       return (json as { data: SalaryBankList }).data
@@ -157,6 +162,8 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
             ? t('employee_bank_missing_named', { names: error.employees.join(', '), count: error.employees.length })
             : error.message}
         </AttnLine>
+        {/* The ids themselves, asked for here; the list is read again once they are saved. */}
+        {error.idsFix && <PaymentDetailsFix fix={error.idsFix} onSaved={() => void mutate()} />}
       </>
     )
   }

@@ -139,7 +139,9 @@ export function VoucherLinesTable({
                 wraps instead of pushing Debet and Kredit out of a narrow
                 review panel behind a hidden sideways scroll (crm#1232). Where
                 there is room the column still sizes to the name on one line. */}
-            <th className={VTH_CLASS}>{head('account')}</th>
+            {/* Half the table, not the widest name: the names come from the
+                chart after the rows do, and the columns beside them moved. */}
+            <th className={cn(VTH_CLASS, 'w-1/2')}>{head('account')}</th>
             {showTextColumn && <th className={VTH_CLASS}>{head('description')}</th>}
             <th
               className={cn(VTH_CLASS, 'text-right')}

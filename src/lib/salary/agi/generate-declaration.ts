@@ -1159,7 +1159,7 @@ export async function generateAgiDeclaration(
         // A malformed row on another run of the month refuses like one on
         // this run would be named, not as a server error.
         if (err instanceof AGIIncompleteDataError) {
-          return { ok: false, code: 'AGI_INCOMPLETE_DATA', details: { missing_fields: err.missingFields, message: err.message } }
+          return { ok: false, code: 'AGI_INCOMPLETE_DATA', details: err.toRefusalDetails() }
         }
         throw err
       }
@@ -1422,7 +1422,7 @@ export async function generateAgiDeclaration(
       return {
         ok: false,
         code: 'AGI_INCOMPLETE_DATA',
-        details: { missing_fields: err.missingFields, message: err.message },
+        details: err.toRefusalDetails(),
       }
     }
     if (err instanceof AGIPayloadTooLargeError) {

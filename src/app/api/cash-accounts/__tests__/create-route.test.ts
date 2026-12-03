@@ -109,4 +109,37 @@ describe('POST /api/cash-accounts (manual bank account)', () => {
       plusgiro: null,
     })
   })
+
+  // A payment service (PayPal) or currency account: a currency and no bank
+  // details. It is never an invoice payee, and gets the currency's ledger.
+  it('creates a currency account with no bank details, not as an invoice payee', async () => {
+    findFreeLedgerAccountMock.mockResolvedValue('1933')
+    enqueue({ data: [{ ledger_account: '1930' }] }) // rows the company already holds
+    enqueue({ data: { id: 'ca-paypal', ledger_account: '1933', name: 'PayPal USD', currency: 'USD', invoice_payee: false } })
+
+    const response = await POST(postReq({ name: 'PayPal USD', currency: 'USD', invoice_payee: false }), createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ data: { ledger_account: string } }>(response)
+
+    expect(status).toBe(201)
+    expect(body.data.ledger_account).toBe('1933')
+    expect(findFreeLedgerAccountMock).toHaveBeenCalledWith(expect.anything(), 'company-1', 'USD', new Set(['1930']))
+    const [insert] = findCalls('cash_accounts', 'insert')
+    expect(insert[0]).toMatchObject({
+      ledger_account: '1933',
+      currency: 'USD',
+      name: 'PayPal USD',
+      source: 'manual',
+      invoice_payee: false,
+      iban: null,
+      clearing_number: null,
+      account_number: null,
+      bankgiro: null,
+    })
+  })
+
+  it('returns 400 for a currency account in a currency it does not know, before any write', async () => {
+    const response = await POST(postReq({ name: 'PayPal', currency: 'XYZ', invoice_payee: false }), createMockRouteParams({}))
+    expect(response.status).toBe(400)
+    expect(findCalls('cash_accounts', 'insert')).toHaveLength(0)
+  })
 })

@@ -134,7 +134,8 @@ describe.each(['/declaration/draft', '/declaration/submit'])('POST %s: server-si
     const body = await response.json()
 
     expect(response.status).toBe(400)
-    expect(body.error).toMatch(/^Skatteverket tog inte emot .+ och angav ingen orsak \(svarskod 400\)\. Försök igen om en stund\./)
+    // The next step after the sentence follows the step refused (vat-refusal.test.ts).
+    expect(body.error).toMatch(/^Skatteverket tog inte emot .+ och angav ingen orsak \(svarskod 400\)\. \S/)
     expect(body.error).not.toContain('{')
     expect(body.skv).toMatchObject({ skv_status: 400, skv_kod: 400 })
   })
