@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -14,7 +15,7 @@ import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postedDespiteCommitError } from '@/lib/posting/commit-recovery'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
-import type { CreateJournalEntryInput, JournalEntry } from '@/types'
+import type { CreateJournalEntryInput, CreateJournalEntryLineInput, JournalEntry } from '@/types'
 import { linkedEntryCancelled } from './claims'
 import { buildSpendItemEntry, evaluateSpendExpense, spendItemDescription, spendItemNotes } from './evaluate'
 import { loadSpendCompanyContext } from './master-data'
@@ -43,10 +44,30 @@ export interface BookSpendItemInput {
   item_id: string
   /** raw_sha256 of the expense the person reviewed; the booking is refused if it changed since. */
   expected_raw_sha256?: string
+  /** lines_sha256 of the verifikat the person reviewed; the booking is refused if the lines would differ now. */
+  expected_lines_sha256?: string
   /** Book an expense flagged for review; a person read the reasons. */
   acknowledge_review?: boolean
   /** For a private purchase or a cash withdrawal: the account the debit side books on. */
   debit_account?: string
+}
+
+/**
+ * The fingerprint of a verifikat's lines, for an approval to pin the lines
+ * its preview showed: account, sides, text and dimensions, in order. The
+ * lines follow the expense and also the connection's accounts, the VAT
+ * registration and the chart, any of which can change between the preview
+ * and the approval.
+ */
+export function spendLinesSha256(lines: readonly CreateJournalEntryLineInput[]): string {
+  const canonical = lines.map((line) => [
+    line.account_number,
+    line.debit_amount,
+    line.credit_amount,
+    line.line_description ?? '',
+    Object.entries(line.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  ])
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
 }
 
 export interface BookSpendItemResult {
@@ -222,10 +243,17 @@ export async function bookSpendItem(
   if (plan.problems.length > 0) {
     const code = plan.problems.some((p) => p.code === 'representation_vat')
       ? 'SPEND_ITEM_REPRESENTATION_VAT'
-      : plan.problems.some((p) => p.code === 'counter_account_needed')
-        ? 'SPEND_DEBIT_ACCOUNT_REQUIRED'
-        : 'SPEND_ITEM_NEEDS_REVIEW'
+      : plan.problems.some((p) => p.code === 'reverse_charge_without_receipt' || p.code === 'reverse_charge_mixed_signs')
+        ? 'SPEND_ITEM_REVERSE_CHARGE_HELD'
+        : plan.problems.some((p) => p.code === 'counter_account_needed')
+          ? 'SPEND_DEBIT_ACCOUNT_REQUIRED'
+          : 'SPEND_ITEM_NEEDS_REVIEW'
     return { ok: false, code, details: { reasons: plan.problems } }
+  }
+  // The approver saw these lines: a settings or chart change since makes another verifikat.
+  const linesSha256 = spendLinesSha256(plan.lines)
+  if (input.expected_lines_sha256 && input.expected_lines_sha256 !== linesSha256) {
+    return { ok: false, code: 'SPEND_ITEM_CHANGED', details: { raw_sha256: item.raw_sha256, lines_sha256: linesSha256 } }
   }
 
   const verdict = await checkPeriodLock(supabase, companyId, item.expense_date)
@@ -252,6 +280,7 @@ export async function bookSpendItem(
         expense_date: item.expense_date,
         provider_name: connection.provider_name,
         raw_sha256: item.raw_sha256,
+        lines_sha256: linesSha256,
         acknowledged_reasons: evaluation.status === 'review' ? evaluation.reasons : [],
         receipts: item.document_ids.length,
         journal_entry: toEntryPreview(entryInput),
@@ -398,10 +427,11 @@ export interface BookSpendItemsResult {
  * With expected_raw_sha256 (a staged approval pins what its preview showed)
  * only those expenses book, each only as that version: one that changed
  * since, or was not in the preview, is reported as SPEND_ITEM_CHANGED.
+ * expected_lines_sha256 pins each one's lines the same way.
  */
 export async function bookSpendItems(
   ctx: OperationContext,
-  input: { item_ids: string[]; expected_raw_sha256?: Record<string, string> },
+  input: { item_ids: string[]; expected_raw_sha256?: Record<string, string>; expected_lines_sha256?: Record<string, string> },
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<BookSpendItemsResult>> {
   // Postgres compares uuids case-blind and answers in lowercase; an object
@@ -409,6 +439,9 @@ export async function bookSpendItems(
   // expense named in capitals is no "changed" one.
   const pinned = input.expected_raw_sha256
     ? Object.fromEntries(Object.entries(input.expected_raw_sha256).map(([id, sha]) => [id.toLowerCase(), sha]))
+    : undefined
+  const pinnedLines = input.expected_lines_sha256
+    ? Object.fromEntries(Object.entries(input.expected_lines_sha256).map(([id, sha]) => [id.toLowerCase(), sha]))
     : undefined
   const ids = [...new Set(input.item_ids.map((id) => id.toLowerCase()))].slice(0, SPEND_BOOK_BATCH_MAX)
   const { data, error } = await ctx.supabase
@@ -427,14 +460,18 @@ export async function bookSpendItems(
   // An expense the approver was not shown never books from a pinned batch.
   const unpinned = pinned ? ready.filter((row) => pinned[row.id] === undefined) : []
   const bookable = pinned ? ready.filter((row) => pinned[row.id] !== undefined) : ready
-  const single = (itemId: string): BookSpendItemInput => (pinned ? { item_id: itemId, expected_raw_sha256: pinned[itemId] } : { item_id: itemId })
+  const single = (itemId: string): BookSpendItemInput => ({
+    item_id: itemId,
+    ...(pinned ? { expected_raw_sha256: pinned[itemId] } : {}),
+    ...(pinnedLines?.[itemId] ? { expected_lines_sha256: pinnedLines[itemId] } : {}),
+  })
   if (options.dryRun) {
     // The total is what the verifikat will post, reverse-charge lines
     // included, so an unattended ceiling prices the batch as it books. Each
     // entry names the version it previews, for the approval to pin. An
     // expense the live checks refuse now (a period locked since it arrived)
     // is named in `refused` with its code, never priced or pinned.
-    const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string }> = []
+    const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string; lines_sha256: string }> = []
     const refused: Array<{ item_id: string; code: string }> = []
     for (const row of bookable) {
       let preview: OperationOutcome<BookSpendItemResult>
@@ -448,7 +485,12 @@ export async function bookSpendItems(
       }
       if (preview.ok && preview.dryRun) {
         const entry = preview.preview.journal_entry as { total_debit?: number } | undefined
-        previews.push({ item_id: row.id, total_debit: entry?.total_debit ?? 0, raw_sha256: String(preview.preview.raw_sha256) })
+        previews.push({
+          item_id: row.id,
+          total_debit: entry?.total_debit ?? 0,
+          raw_sha256: String(preview.preview.raw_sha256),
+          lines_sha256: String(preview.preview.lines_sha256),
+        })
       } else if (!preview.ok) {
         refused.push({ item_id: row.id, code: preview.code })
       }

@@ -4020,15 +4020,16 @@ Example response `200`:
 **Book one spend expense as its verifikat, with its receipts as underlag.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line's account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server's, from the stored expense and the connection's settings, never the caller's. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256, flagged for review without acknowledge_review, or the date is locked. Dry-runnable.
+Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line's account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server's, from the stored expense and the connection's settings, never the caller's. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256 (or its lines since expected_lines_sha256), flagged for review without acknowledge_review, or the date is locked. Dry-runnable.
 
 **Use when:** An expense is ready, or in review and a person has read its reasons.
-**Do not use for:** Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or a corrected expense (storno, then book again).
+**Do not use for:** Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or a corrected expense (a storno does not release it: book the correction as a journal entry).
 
 **Pitfalls:**
 - Pass expected_raw_sha256 from the expense you reviewed: a newer export answers 409 SPEND_ITEM_CHANGED instead of booking different figures.
 - Without a receipt no input VAT is booked: the gross goes to cost (ML 13 kap 31 §).
 - Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry instead.
+- Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry.
 - A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
 
@@ -4041,7 +4042,12 @@ Posts the expense as one verifikat (source_type spend_item, dated the expense da
 
 Request body:
 ```ts
-{ expected_raw_sha256?: string, acknowledge_review?: boolean, debit_account?: string }
+{
+  expected_raw_sha256?: string,
+  expected_lines_sha256?: string,
+  acknowledge_review?: boolean,
+  debit_account?: string
+}
 ```
 
 Example request:
@@ -4105,7 +4111,7 @@ Books up to 50 expenses whose status is ready, each as its own verifikat exactly
 **Do not use for:** Expenses that need a person's look (book those one by one with acknowledge_review).
 
 **Pitfalls:**
-- An approval books exactly the expenses and versions its preview showed: one that changed since is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 to pin a direct call the same way.
+- An approval books exactly the expenses, versions and lines its preview showed: one that changed since (or whose lines would differ, after an account or VAT setting changed) is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 and expected_lines_sha256 to pin a direct call the same way.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4115,7 +4121,11 @@ Books up to 50 expenses whose status is ready, each as its own verifikat exactly
 
 Request body:
 ```ts
-{ item_ids: string[], expected_raw_sha256?: Record<string, string> }
+{
+  item_ids: string[],
+  expected_raw_sha256?: Record<string, string>,
+  expected_lines_sha256?: Record<string, string>
+}
 ```
 
 Example request:

@@ -52,6 +52,8 @@ export type SpendReviewCode =
   | 'vat_over_simplified_limit'
   | 'representation'
   | 'representation_vat'
+  | 'reverse_charge_without_receipt'
+  | 'reverse_charge_mixed_signs'
   | 'foreign_merchant_domestic_vat'
   | 'vat_amount_mismatch'
   | 'payroll_related'
@@ -263,6 +265,9 @@ export function evaluateSpendExpense(expense: SpendExpenseModel, ctx: SpendEvalu
     }
     if (definition.handling.kind === 'reverse') reverseVat = true
   }
+  if (reverseVat && reverseChargeMixesSigns(expense, ctx.vatRegistered)) {
+    reasons.push({ code: 'reverse_charge_mixed_signs', params: {} })
+  }
   if ((domesticVat || reverseVat) && !hasReceipt && needsCodedLines(kind)) {
     reasons.push({ code: 'vat_without_receipt', params: {} })
   }
@@ -335,6 +340,25 @@ function lineText(expense: SpendExpenseModel, description: string | null): strin
   return (description?.trim() || expense.merchant?.name || spendKindLabel(expense.kind)).slice(0, 200)
 }
 
+/**
+ * Whether one reverse-charge set (one kind at one rate) holds both purchases
+ * and credits. The shared planner books one basis for a set and never a
+ * negative basis adjustment, so the basis it reports and the VAT base could
+ * differ: such an expense is not booked from card spend.
+ */
+function reverseChargeMixesSigns(expense: SpendExpenseModel, vatRegistered: SpendEntryContext['vatRegistered']): boolean {
+  const signs = new Map<string, Set<number>>()
+  for (const line of expense.lines) {
+    const handling = findSpendVatCode(line.vat?.code, vatRegistered)?.handling
+    if (handling?.kind !== 'reverse' || line.amount === 0) continue
+    const key = `${handling.reverseKind}:${handling.rate}`
+    const set = signs.get(key) ?? new Set<number>()
+    set.add(Math.sign(line.amount))
+    signs.set(key, set)
+  }
+  return [...signs.values()].some((set) => set.size > 1)
+}
+
 export function buildSpendItemEntry(expense: SpendExpenseModel, ctx: SpendEntryContext): SpendEntryPlan {
   const kind = expense.kind
   if (UNSUPPORTED_KINDS.has(kind) || NO_ENTRY_KINDS.has(kind)) {
@@ -366,6 +390,9 @@ export function buildSpendItemEntry(expense: SpendExpenseModel, ctx: SpendEntryC
   if (expense.lines.length === 0) return { lines: [], problems: [{ code: 'account_missing', params: {} }], deductibleVat: 0 }
 
   const hasReceipt = expense.files.length > 0
+  if (reverseChargeMixesSigns(expense, ctx.vatRegistered)) {
+    return { lines: [], problems: [{ code: 'reverse_charge_mixed_signs', params: {} }], deductibleVat: 0 }
+  }
   let deductibleVat = 0
   // Reverse-charge purchases are collected per kind and rate and booked once
   // through the sanctioned generator, against the cost lines they sit on.
@@ -377,6 +404,13 @@ export function buildSpendItemEntry(expense: SpendExpenseModel, ctx: SpendEntryC
     if (!definition) return { lines: [], problems: [{ code: 'vat_code_unknown', params: { vat_code: line.vat?.code ?? '' } }], deductibleVat: 0 }
     const text = lineText(expense, line.description)
     const handling = definition.handling
+    // Reverse charge books the self-assessed pair, its deduction included,
+    // in full. Whether that deduction may be taken before the receipt is
+    // here is not settled in this path, so the expense waits for its receipt
+    // here (or a person books it by hand with what the company has).
+    if (handling.kind === 'reverse' && !hasReceipt) {
+      return { lines: [], problems: [{ code: 'reverse_charge_without_receipt', params: {} }], deductibleVat: 0 }
+    }
 
     if (handling.kind === 'domestic' && hasReceipt && !sellerVatIsCost(ctx.vatRegistered, false)) {
       // Representation deducts VAT only up to a cap per person and occasion

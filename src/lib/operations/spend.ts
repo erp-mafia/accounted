@@ -423,13 +423,14 @@ export const spendItemBook = defineOperation({
   docs: {
     summary: 'Book one spend expense as its verifikat, with its receipts as underlag.',
     description:
-      'Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line\'s account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server\'s, from the stored expense and the connection\'s settings, never the caller\'s. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256, flagged for review without acknowledge_review, or the date is locked. Dry-runnable.',
+      'Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line\'s account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server\'s, from the stored expense and the connection\'s settings, never the caller\'s. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256 (or its lines since expected_lines_sha256), flagged for review without acknowledge_review, or the date is locked. Dry-runnable.',
     useWhen: 'An expense is ready, or in review and a person has read its reasons.',
-    doNotUseFor: 'Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or a corrected expense (storno, then book again).',
+    doNotUseFor: 'Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or a corrected expense (a storno does not release it: book the correction as a journal entry).',
     pitfalls: [
       'Pass expected_raw_sha256 from the expense you reviewed: a newer export answers 409 SPEND_ITEM_CHANGED instead of booking different figures.',
       'Without a receipt no input VAT is booked: the gross goes to cost (ML 13 kap 31 §).',
       'Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry instead.',
+      'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry.',
       'A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.',
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
@@ -444,6 +445,11 @@ export const spendItemBook = defineOperation({
   input: z.object({
     item_id: z.string().uuid(),
     expected_raw_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional().describe('raw_sha256 of the expense you reviewed. Refused if it changed since.'),
+    expected_lines_sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe('lines_sha256 of the dry run you reviewed. Refused if the verifikat would book other lines now.'),
     acknowledge_review: z.boolean().optional().describe('Book an expense flagged for review; a person read the reasons.'),
     debit_account: accountNumber.optional().describe('For a private purchase or a cash withdrawal: the account the debit side books on.'),
   }),
@@ -463,6 +469,7 @@ export const spendItemBook = defineOperation({
     'SPEND_ITEM_CHANGED',
     'SPEND_ITEM_NEEDS_REVIEW',
     'SPEND_ITEM_REPRESENTATION_VAT',
+    'SPEND_ITEM_REVERSE_CHARGE_HELD',
     'SPEND_DEBIT_ACCOUNT_REQUIRED',
     'SPEND_DEBIT_ACCOUNT_UNKNOWN',
     'PERIOD_LOCKED',
@@ -480,9 +487,12 @@ export const spendItemBook = defineOperation({
     stage: {
       pendingType: 'book_spend_item',
       title: (input) => `Bokför utgift (${String(input.item_id ?? '').slice(0, 8)})`,
-      // The approver saw this version of the expense: the commit must book it.
-      pinParams: (input, preview) =>
-        typeof preview.raw_sha256 === 'string' ? { ...input, expected_raw_sha256: preview.raw_sha256 } : input,
+      // The approver saw this version of the expense and these lines: the commit must book them.
+      pinParams: (input, preview) => ({
+        ...input,
+        ...(typeof preview.raw_sha256 === 'string' ? { expected_raw_sha256: preview.raw_sha256 } : {}),
+        ...(typeof preview.lines_sha256 === 'string' ? { expected_lines_sha256: preview.lines_sha256 } : {}),
+      }),
     },
   },
   run: async (ctx, input, { dryRun }) => (await booking()).bookSpendItem(ctx, input, { dryRun }),
@@ -501,7 +511,7 @@ export const spendItemsBook = defineOperation({
     useWhen: 'Booking a month of clean card expenses in one approval.',
     doNotUseFor: 'Expenses that need a person\'s look (book those one by one with acknowledge_review).',
     pitfalls: [
-      'An approval books exactly the expenses and versions its preview showed: one that changed since is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 to pin a direct call the same way.',
+      'An approval books exactly the expenses, versions and lines its preview showed: one that changed since (or whose lines would differ, after an account or VAT setting changed) is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 and expected_lines_sha256 to pin a direct call the same way.',
     ],
     example: {
       request: { item_ids: ['7c1e…', '8d2f…'] },
@@ -514,6 +524,10 @@ export const spendItemsBook = defineOperation({
       .record(z.string().uuid(), z.string().regex(/^[0-9a-f]{64}$/))
       .optional()
       .describe('Per expense, the raw_sha256 that was reviewed. With it, only these expenses book, each only as that version.'),
+    expected_lines_sha256: z
+      .record(z.string().uuid(), z.string().regex(/^[0-9a-f]{64}$/))
+      .optional()
+      .describe('Per expense, the lines_sha256 of the dry run that was reviewed. An expense whose verifikat would book other lines now is reported as SPEND_ITEM_CHANGED.'),
   }),
   output: z.object({
     booked: z.array(z.record(z.string(), z.unknown())),
@@ -537,6 +551,11 @@ export const spendItemsBook = defineOperation({
               ...input,
               expected_raw_sha256: Object.fromEntries(
                 (preview.entries as Array<{ item_id: string; raw_sha256: string }>).map((entry) => [entry.item_id, entry.raw_sha256]),
+              ),
+              expected_lines_sha256: Object.fromEntries(
+                (preview.entries as Array<{ item_id: string; lines_sha256?: unknown }>)
+                  .filter((entry) => typeof entry.lines_sha256 === 'string')
+                  .map((entry) => [entry.item_id, entry.lines_sha256 as string]),
               ),
             }
           : input,

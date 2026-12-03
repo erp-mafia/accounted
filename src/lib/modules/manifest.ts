@@ -555,7 +555,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'Expenses from a connected company card or spend platform, received with their receipts and coding and booked one verifikat each.',
     dependsOn: [],
     layer: 'process',
-    uses: [],
+    // An utlägg is owed on the liability an employee's expense claim books
+    // to (resolveExpenseLiabilityAccount, lib/expenses/payer.ts).
+    uses: ['expenses'],
     libFolders: ['spend'],
     operationPrefixes: ['spend'],
     v1Segments: ['spend'],

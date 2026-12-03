@@ -83,7 +83,11 @@ describe('the spend settings', () => {
     const load = slice(settings, 'const load = useCallback(async () => {', '}, [errorLocale, t])')
     expect(load).toContain('if (!res.ok || !json.data) {')
     expect(load).toContain('setConnectionsFailed(true)')
-    expect(settings).toContain(') : connectionsFailed ? (')
+    // One group answers both: a failed read says so and offers Retry, an
+    // installation without the capability says that, without Retry.
+    expect(settings).toContain(') : connectionsFailed || !available ? (')
+    expect(settings).toContain("<SettingsRowNote>{connectionsFailed ? t('load_failed') : t('unavailable')}</SettingsRowNote>")
+    expect(settings).toContain('{connectionsFailed ? (\n              <SettingsRowEnd>')
   })
 
   it('keeps unsaved account edits when the connection is read again, and takes what a save stored', () => {

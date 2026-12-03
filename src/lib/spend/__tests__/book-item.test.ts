@@ -286,6 +286,38 @@ describe('bookSpendItem', () => {
     expect(h.createDraftEntry).not.toHaveBeenCalled()
   })
 
+  it('refuses reverse charge whose receipt has not arrived, also after a look', async () => {
+    seed(
+      { status: 'review', amount: 1000 },
+      expenseModel({
+        amount: 1000,
+        lines: [{ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: null }, dimensions: {}, description: 'Licens' }],
+        files: [],
+      }),
+    )
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1', acknowledge_review: true })).toEqual({
+      ok: false,
+      code: 'SPEND_ITEM_REVERSE_CHARGE_HELD',
+      details: { reasons: [{ code: 'reverse_charge_without_receipt', params: {} }] },
+    })
+    expect(h.createDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('books only the lines an approval saw: other lines now answer SPEND_ITEM_CHANGED', async () => {
+    seed()
+    const preview = await bookSpendItem(ctx(), { item_id: 'item-1' }, { dryRun: true })
+    if (!preview.ok || !preview.dryRun) throw new Error('expected a preview')
+    const seen = String(preview.preview.lines_sha256)
+    expect(seen).toMatch(/^[0-9a-f]{64}$/)
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1', expected_lines_sha256: 'd'.repeat(64) })).toEqual({
+      ok: false,
+      code: 'SPEND_ITEM_CHANGED',
+      details: { raw_sha256: SHA, lines_sha256: seen },
+    })
+    expect(h.createDraftEntry).not.toHaveBeenCalled()
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1', expected_lines_sha256: seen })).toMatchObject({ ok: true })
+  })
+
   it.each([
     ['personal_spend', 'Privat köp', '1685'],
     ['atm_withdrawal', 'Kontantuttag', '1910'],
@@ -624,8 +656,8 @@ describe('bookSpendItems', () => {
         refused: [],
         total_debit: 205,
         entries: [
-          { item_id: 'item-1', total_debit: 125, raw_sha256: SHA },
-          { item_id: 'item-2', total_debit: 80, raw_sha256: SHA },
+          { item_id: 'item-1', total_debit: 125, raw_sha256: SHA, lines_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+          { item_id: 'item-2', total_debit: 80, raw_sha256: SHA, lines_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
         ],
       },
     })

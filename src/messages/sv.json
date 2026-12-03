@@ -19350,6 +19350,8 @@
     "reason_vat_over_simplified_limit": "Beloppet är {amount}. Över 4 000 kr räcker inte ett förenklat kvitto för momsavdrag: kontrollera att kvittot är en fullständig faktura med företagets namn och adress.",
     "reason_representation": "Representation: momsavdraget är begränsat per person, och deltagare och syfte ska framgå av underlaget. {attendees, plural, =0 {Inga deltagare angavs.} one {# deltagare angiven.} other {# deltagare angivna.}}",
     "reason_representation_vat": "Representation med svensk moms bokförs inte härifrån än: avdraget är begränsat per person och tillfälle, och det framgår inte av konteringen. Bokför utgiften som ett verifikat med kvittot.",
+    "reason_reverse_charge_without_receipt": "Omvänd moms bokförs härifrån först när kvittot har kommit. Vänta på kvittot, eller bokför utgiften som ett verifikat med underlaget.",
+    "reason_reverse_charge_mixed_signs": "Raderna med omvänd moms blandar köp och återbetalning, och det bokförs inte härifrån än. Bokför utgiften som ett verifikat.",
     "reason_foreign_merchant_domestic_vat": "Säljaren finns i {country} men raden har svensk moms. Utländsk moms dras aldrig av i Sverige: kontrollera momskoden.",
     "reason_vat_amount_mismatch": "Angiven moms {stated} stämmer inte med momssatsen, som ger {expected}. Förslaget använder den angivna momsen: kontrollera den mot kvittot.",
     "reason_payroll_related": "Milersättning och traktamente hör till lönen: kontrollera beloppet mot de skattefria nivåerna innan du bokför, eller betala ut det via lönen.",

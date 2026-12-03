@@ -12677,6 +12677,11 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat med kvittot.',
     message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry with its receipt.',
   },
+  SPEND_ITEM_REVERSE_CHARGE_HELD: {
+    httpStatus: 409,
+    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp än: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat med underlaget.',
+    message_en: 'The expense has reverse-charge VAT and is not booked from card spend yet: the receipt has not arrived, or the expense mixes purchases and refunds. Wait for the receipt, or book the expense as a journal entry with its documentation.',
+  },
   SPEND_DEBIT_ACCOUNT_REQUIRED: {
     httpStatus: 400,
     message_sv: 'Välj vilket konto köpet ska bokföras mot (en fordran, ett eget uttag eller kassa).',

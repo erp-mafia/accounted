@@ -19350,6 +19350,8 @@
     "reason_vat_over_simplified_limit": "The amount is {amount}. Above 4,000 kr a simplified receipt is not enough for a VAT deduction: check that the receipt is a full invoice with the company's name and address.",
     "reason_representation": "Representation: the VAT deduction is capped per person, and attendees and purpose must appear in the underlag. {attendees, plural, =0 {No attendees were given.} one {# attendee given.} other {# attendees given.}}",
     "reason_representation_vat": "Representation with Swedish VAT is not booked from here yet: the deduction is capped per person and occasion, which the coding cannot say. Book the expense as a journal entry with its receipt.",
+    "reason_reverse_charge_without_receipt": "Reverse-charge VAT is booked from here only once the receipt has arrived. Wait for the receipt, or book the expense as a journal entry with its documentation.",
+    "reason_reverse_charge_mixed_signs": "The reverse-charge lines mix purchases and refunds, which is not booked from here yet. Book the expense as a journal entry.",
     "reason_foreign_merchant_domestic_vat": "The merchant is in {country} but the line has Swedish VAT. Foreign VAT is never deducted in Sweden: check the VAT code.",
     "reason_vat_amount_mismatch": "The stated VAT {stated} does not match the VAT rate, which gives {expected}. The proposal uses the stated VAT: check it against the receipt.",
     "reason_payroll_related": "Mileage and per diem belong to payroll: check the amount against the tax-free levels before booking, or pay it through payroll.",

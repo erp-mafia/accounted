@@ -519,6 +519,46 @@ describe('buildSpendItemEntry', () => {
       ])
       expectBalanced(entry.lines)
     })
+
+    it('builds no verifikat for reverse charge before the receipt has arrived', () => {
+      const entry = buildSpendItemEntry(
+        expense({ files: [], amount: 1000, lines: [line({ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: 250 } })] }),
+        entryCtx(),
+      )
+      expect(entry.lines).toEqual([])
+      expect(entry.problems).toEqual([{ code: 'reverse_charge_without_receipt', params: {} }])
+    })
+
+    it('holds an expense whose reverse-charge set mixes a purchase and a refund, and says why before booking', () => {
+      const mixed = expense({
+        amount: 800,
+        lines: [
+          line({ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: null } }),
+          line({ account: '6540', amount: -200, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: null } }),
+        ],
+      })
+      const entry = buildSpendItemEntry(mixed, entryCtx())
+      expect(entry.lines).toEqual([])
+      expect(entry.problems).toEqual([{ code: 'reverse_charge_mixed_signs', params: {} }])
+      const evaluation = evaluateSpendExpense(mixed, ctx())
+      expect(evaluation.status).toBe('review')
+      expect(evaluation.reasons.map((r) => r.code)).toContain('reverse_charge_mixed_signs')
+    })
+
+    it('books a purchase and a refund under different reverse codes, each set one sign', () => {
+      const entry = buildSpendItemEntry(
+        expense({
+          amount: 800,
+          lines: [
+            line({ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: null } }),
+            line({ account: '5460', amount: -200, vat: { code: 'EUVARA', type: 'reverse', rate: 0.25, amount: null } }),
+          ],
+        }),
+        entryCtx(),
+      )
+      expect(entry.problems).toEqual([])
+      expectBalanced(entry.lines)
+    })
   })
 
   describe('a refund swaps every side', () => {
