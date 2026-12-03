@@ -31,7 +31,8 @@
  * account. Step 3 is then one cash verifikat (Dr 19xx, Cr revenue + output
  * VAT, no 1510) in either accounting method, and the invoice ends paid.
  * issueAndBookInvoice refuses anything but a plain faktura with
- * INVOICE_PAID_AT_ISSUE_NOT_ALLOWED before anything changes.
+ * INVOICE_PAID_AT_ISSUE_NOT_ALLOWED before anything changes. A key of the
+ * invoicing role is refused it (403), as on the dashboard.
  *
  * Idempotent (mandatory Idempotency-Key). Dry-run shows the would-be
  * post-send state without allocating a number, posting a journal entry,
@@ -45,6 +46,7 @@ import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { MarkInvoiceSentPaidAtIssueSchema } from '@/lib/api/schemas'
+import { INVOICER_PAID_AT_ISSUE_REFUSAL, roleMayIssueInvoicePaid } from '@/lib/auth/invoicer-role'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -113,6 +115,7 @@ registerEndpoint({
     'Idempotency-Key is mandatory. A retried mark-sent with the same key replays the cached response.',
     'Fails closed: when the invoice\'s verifikat cannot be posted (no open or a locked period, a required dimension, an account outside the chart) the invoice stays a draft, keeps any number already allocated, and the request fails with the engine\'s code or 500 INVOICE_MARK_SENT_BOOK_FAILED (details.reason in Swedish). Fix the cause and retry.',
     'paid_at_issue is only for a plain faktura: a proforma or quote (details.reason not_invoice), a självfaktura (self_billed) or an invoice with periodised lines (periodisering) returns 400 INVOICE_PAID_AT_ISSUE_NOT_ALLOWED before anything changes; issue it without paid_at_issue and record the payment with :mark-paid. account_number must be a 19xx account, 1686, or an account a webshop store books a payment method to (400 INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED otherwise, details.provider_accounts lists the store accounts), and exist in the chart. It always settles the full amount on the invoice date: for a partial or later payment, issue without it and use :mark-paid.',
+    'A key whose membership in the company has the Invoicing role (invoicer) cannot issue an invoice paid: paid_at_issue returns 403 FORBIDDEN (details.code INVOICER_PAID_AT_ISSUE_NOT_ALLOWED) before the invoice is read, as in the dashboard. Issue it without paid_at_issue.',
   ],
   example: {
     request: { paid_at_issue: { account_number: resolveAccountRole(PINNED_JURISDICTION, 'bank') } },
@@ -172,6 +175,18 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const bodyParse = MarkInvoiceSentPaidAtIssueSchema.safeParse(rawBody ?? {})
     if (!bodyParse.success) return v1ValidationError(ctx, bodyParse.error)
     const paidAtIssue = bodyParse.data.paid_at_issue ?? null
+
+    // Issuing it paid also registers the payment, which the invoicing role
+    // may not do (lib/auth/invoicer-role.ts): refused as the dashboard
+    // mark-sent refuses it, before the invoice is read, dry run included.
+    if (paidAtIssue && !roleMayIssueInvoicePaid(ctx.companyRole)) {
+      return v1ErrorResponseFromCode('FORBIDDEN', ctx.log, {
+        requestId: ctx.requestId,
+        messageSv: INVOICER_PAID_AT_ISSUE_REFUSAL.messageSv,
+        messageEn: INVOICER_PAID_AT_ISSUE_REFUSAL.messageEn,
+        details: { code: INVOICER_PAID_AT_ISSUE_REFUSAL.code },
+      })
+    }
 
     // Pre-flight: fetch the invoice (with items + customer for the journal-
     // entry generator) and verify it's a draft. is_self_billed and the items'

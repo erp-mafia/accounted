@@ -1,5 +1,5 @@
 import { isUnsafeUrlError, safeFetch } from '@/lib/http/safe-fetch'
-import type { ShopifyOrder, ShopifyPayout, ShopifyShopInfo } from '../types'
+import type { ShopifyOrder, ShopifyOrderTransaction, ShopifyPayout, ShopifyShopInfo } from '../types'
 import { sleep } from '@/lib/utils'
 
 /**
@@ -599,6 +599,78 @@ export async function listPayoutsPage(
     if (error instanceof ShopifyApiError && error.code === ACCESS_DENIED_CODE) return { kind: 'scope_missing' }
     throw error
   }
+}
+
+/**
+ * Transactions read per order. The field is a plain list with no page info,
+ * so one more is asked for: an order that returns more than this many is
+ * treated as unread and held, never read from part of its list.
+ */
+export const SHOPIFY_TRANSACTIONS_PER_ORDER = 40
+/**
+ * Orders per transactions request. Each costs about one point for the order
+ * and one per transaction asked for (scalars and enums are free), so five
+ * stay near 200 points: far from the 1000-point ceiling, and small enough to
+ * follow an expensive orders page without being throttled.
+ */
+export const SHOPIFY_TENDER_ORDERS_PER_REQUEST = 5
+
+const ORDER_TRANSACTIONS_QUERY = `
+query OrderTransactions($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on Order {
+      legacyResourceId
+      transactions(first: ${SHOPIFY_TRANSACTIONS_PER_ORDER + 1}) { kind status gateway }
+    }
+  }
+}`
+
+/** An error on one order's transactions leaves that order unread, not the request failed. */
+const TRANSACTION_FIELDS = ['transactions'] as const
+
+interface OrderTransactionsData {
+  nodes: Array<{ legacyResourceId?: string; transactions?: ShopifyOrderTransaction[] | null } | null>
+}
+
+/**
+ * The transactions of the given orders (numeric ids), keyed by order id, for
+ * telling which gateway took an order's money and paid it back:
+ * paymentGatewayNames also lists gateways whose attempt failed. An order
+ * missing from the map was not read (deleted since, its list longer than
+ * SHOPIFY_TRANSACTIONS_PER_ORDER, or an error on its transactions); the
+ * caller holds it.
+ *
+ * Transactions need read_orders only, which the orders page just used. Should
+ * the store still refuse the request (ACCESS_DENIED), the orders not yet read
+ * are left out instead of the error surfacing: that error classifies as
+ * revoked and would wipe the stored credentials over orders that are merely
+ * held. Any other failure of a request throws, so the page is listed again.
+ */
+export async function listOrderTransactions(
+  session: ShopifySession,
+  orderIds: readonly string[],
+): Promise<Map<string, ShopifyOrderTransaction[]>> {
+  const read = new Map<string, ShopifyOrderTransaction[]>()
+  for (let start = 0; start < orderIds.length; start += SHOPIFY_TENDER_ORDERS_PER_REQUEST) {
+    const ids = orderIds
+      .slice(start, start + SHOPIFY_TENDER_ORDERS_PER_REQUEST)
+      .map((id) => `gid://shopify/Order/${id}`)
+    let data: OrderTransactionsData
+    try {
+      data = (
+        await requestGraphQL<OrderTransactionsData>(session, ORDER_TRANSACTIONS_QUERY, { ids }, TRANSACTION_FIELDS)
+      ).data
+    } catch (error) {
+      if (error instanceof ShopifyApiError && error.code === ACCESS_DENIED_CODE) return read
+      throw error
+    }
+    for (const node of data.nodes ?? []) {
+      if (!node?.legacyResourceId || !Array.isArray(node.transactions)) continue
+      if (node.transactions.length > SHOPIFY_TRANSACTIONS_PER_ORDER) continue
+      read.set(node.legacyResourceId, node.transactions)
+    }
+  }
+  return read
 }
 
 const PROBE_QUERY = `
