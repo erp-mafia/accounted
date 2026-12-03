@@ -44,6 +44,7 @@ import {
   type BookkeepingOperation,
 } from '@/lib/bookkeeping/errors'
 import {
+  correctedOriginalOf,
   correctionChainDepth,
   CORRECTION_CHAIN_GUARD_DEPTH,
 } from '@/lib/core/bookkeeping/correction-chain'
@@ -61,7 +62,12 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { isPaymentSourceType } from '@/lib/bookkeeping/payment-sync'
-import { selectReversalHooks, type ReversalHookAfterContext, type ReversalHookContext } from '@/lib/bookkeeping/reversal-hooks'
+import {
+  selectCorrectionReversalHooks,
+  selectReversalHooks,
+  type ReversalHookAfterContext,
+  type ReversalHookContext,
+} from '@/lib/bookkeeping/reversal-hooks'
 import { REVERSAL_HOOKS } from '@/lib/composition/reversal-hooks'
 import { defaultCommitMethod, getActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
@@ -2437,9 +2443,29 @@ export interface MatchBatchAllocationInput {
    */
   debtLines?: SupplierDebtLine[]
   /**
+   * A customer batch: the ROT/RUT begäran Skatteverket paid in the same
+   * deposit, each with the payout verifikat's lines without the bank leg
+   * (planBatchRotRutPayouts, lib/invoices/batch-rot-rut-payouts.ts), sent as
+   * p_payout_lines (migration 20261201233000). Empty or omitted: the
+   * parameter is not sent. Sent to a database without it, the call answers
+   * PGRST202: a refusal, never a booking without the payout.
+   */
+  payoutLines?: Array<{
+    request_id: string
+    amount: number
+    lines: Array<{
+      account_number: string
+      debit_amount: number
+      credit_amount: number
+      line_description?: string
+      dimensions?: Record<string, string>
+    }>
+  }>
+  /**
    * The posting port's events, one per allocation (sale.payment_received or
-   * purchase.paid), linked to the samlingsverifikat before its number is
-   * drawn. Omitted: the RPC is called as before.
+   * purchase.paid) and one per ROT/RUT payout row (se.rot_rut.payout_received),
+   * linked to the samlingsverifikat before its number is drawn. Omitted: the
+   * RPC is called as before.
    */
   businessEvents?: SqlBusinessEventLink
 }
@@ -2477,6 +2503,7 @@ export async function commitMatchBatchAllocation(
       ...(input.feeLines?.length ? { p_fee_lines: input.feeLines } : {}),
       ...(input.cashLines && Object.keys(input.cashLines).length > 0 ? { p_cash_lines: input.cashLines } : {}),
       ...(input.debtLines?.length ? { p_debt_lines: input.debtLines } : {}),
+      ...(input.payoutLines?.length ? { p_payout_lines: input.payoutLines } : {}),
       ...events,
     }),
   )
@@ -3009,6 +3036,14 @@ export async function reverseEntry(
      */
     salaryRunCorrection?: boolean
     /**
+     * Ta bort on an expense claim only (deleteExpenseClaim,
+     * lib/expenses/expense-claims-service.ts): lets the storno of the claim's
+     * verifikat through, since the claim is removed right after it. Every
+     * other caller leaves it unset, so the generic storno of such a verifikat
+     * stays refused while the claim stands (the expense claim's reversal hook).
+     */
+    expenseClaimRemoval?: boolean
+    /**
      * Posting port: the business event the storno answers, linked right
      * after the reversal's draft header and before its voucher number is
      * drawn (see CreateEntryOptions.businessEvent). Absent, nothing changes.
@@ -3046,6 +3081,29 @@ export async function reverseEntry(
     throw new CannotReverseStornoError(original.source_type)
   }
 
+  // A correction (correctEntry) is booked as source_type 'correction' with no
+  // source_id, while the records the verifikat it corrects booked now name it
+  // (correction-payment-relink.ts). The storno rules follow it back to that
+  // verifikat (correctedOriginalOf, over correction_of_id): the collected
+  // payment refusal below and the reversal hooks marked followsCorrection
+  // apply as for its source type, to the records that name the correction.
+  // One read per correction generation; a storno of anything else reads
+  // nothing here. A chain that ends before its root (a parent not found,
+  // MAX_CHAIN_WALK) runs no hook, as before; a failed read refuses the storno
+  // before anything is written.
+  const correctedRoot =
+    original.source_type === 'correction' && original.correction_of_id
+      ? await correctedOriginalOf(supabase, companyId, original)
+      : null
+  const correctedOriginal: ReversalHookContext['correctedOriginal'] =
+    correctedRoot?.source_type
+      ? {
+          id: correctedRoot.id,
+          source_type: correctedRoot.source_type as JournalEntrySourceType,
+          source_id: correctedRoot.source_id,
+        }
+      : undefined
+
   // A payment the collections provider collected (invoice_payments.source
   // 'collections', step C in lib/collections/collected-payments.ts) is
   // corrected only through the collections rebook, which reopens and
@@ -3053,9 +3111,10 @@ export async function reverseEntry(
   // reverse the voucher while block_delete_collected_payment keeps the
   // payment row: the invoice would stay paid against a reopened receivable,
   // and the provider's payout would still clear the reversed capital.
-  // Checked before any voucher number is drawn.
+  // Checked before any voucher number is drawn. A correction of a payment
+  // verifikat carries its payment rows, so it is checked by its own id.
   let collectionsRebook = false
-  if (isPaymentSourceType(original.source_type)) {
+  if (isPaymentSourceType(correctedOriginal?.source_type ?? original.source_type)) {
     const { data: collected, error: collectedError } = await supabase
       .from('invoice_payments')
       .select('id')
@@ -3133,17 +3192,23 @@ export async function reverseEntry(
   // voucher number: a source type that needs a mirror with none registered
   // throws ReversalHookMissingError, and a beforeReversal may refuse (a
   // migrated invoice's deduction reclassification while a begäran holds the
-  // invoice).
-  const reversalHooks = selectReversalHooks(REVERSAL_HOOKS, original.source_type)
+  // invoice). The storno of a correction runs the hooks that follow one, for
+  // the source type of the verifikat it corrects.
+  const reversalHooks = correctedOriginal
+    ? selectCorrectionReversalHooks(REVERSAL_HOOKS, correctedOriginal.source_type)
+    : selectReversalHooks(REVERSAL_HOOKS, original.source_type)
   const reversalHookContext: ReversalHookContext = {
     supabase,
     companyId,
     userId,
     entry: original as JournalEntry,
+    ...(correctedOriginal ? { correctedOriginal } : {}),
     // The rebook removes the collections payment row itself, inside its window.
     ...(collectionsRebook ? { leaveCollectedPaymentRows: true } : {}),
     // Korrigera lönekörning reverses all of the run's verifikat together.
     ...(options?.salaryRunCorrection === true ? { salaryRunCorrection: true } : {}),
+    // Ta bort on an expense claim reverses its verifikat and removes the claim.
+    ...(options?.expenseClaimRemoval === true ? { expenseClaimRemoval: true } : {}),
   }
   for (const hook of reversalHooks) {
     if (hook.beforeReversal) await hook.beforeReversal(reversalHookContext)

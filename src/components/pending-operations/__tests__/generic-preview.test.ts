@@ -147,6 +147,23 @@ describe('the generic approval card', () => {
     expect(html).toContain('1510')
     expect(html).toContain(formatCurrency(1250, 'SEK'))
     expect(html).not.toContain('Datum')
+    // No series staged: none stated, never a guessed A.
+    expect(html).not.toContain('Serie')
+  })
+
+  it('names the series a payment preview states', () => {
+    const html = render('mark_invoice_paid', {
+      journal_entry_preview: {
+        lines: [
+          { account_number: '1930', debit_amount: 1250, credit_amount: 0, line_description: 'Inbetalning' },
+          { account_number: '1510', debit_amount: 0, credit_amount: 1250, line_description: 'Kundfordran' },
+        ],
+        total_debit: 1250,
+        total_credit: 1250,
+        voucher_series: 'C',
+      },
+    })
+    expect(html).toMatch(/Serie<\/[a-z]+>.*?>C</)
   })
 
   it('says there is no detailed preview rather than showing an empty box', () => {

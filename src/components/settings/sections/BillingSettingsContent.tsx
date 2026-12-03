@@ -51,9 +51,10 @@ const UNLOCK_KEYS = ['unlock_bank', 'unlock_bank_payments', 'unlock_skv', 'unloc
 const UNLOCK_COLLECTIONS_KEY = 'unlock_collections'
 const UNLOCK_SIGNING_KEY = 'unlock_signing'
 
-// What stays without a subscription (the free plan card). Retention is the
-// last item and carries its own gloss.
-const FREE_KEYS = ['free_bookkeeping', 'free_invoices', 'free_reports'] as const
+// What stays without a subscription (the free plan card): none of these has
+// a capability key. The MCP door and retention follow with their own gloss,
+// retention last.
+const FREE_KEYS = ['free_bookkeeping', 'free_invoices', 'free_payroll', 'free_reports', 'free_annual_report'] as const
 
 // Mirrors the checkout route's deferred-first-charge condition (Stripe's 48h
 // trial_end floor plus clock margin). Above this, checkout collects the card
@@ -363,7 +364,9 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
 
   if (!view) {
     return (
-      <div>
+      // flow-root: the first block's margin stayed outside the page otherwise,
+      // and the whole section moved up 8px when the plan was there.
+      <div className="flow-root">
         {header}
         {/* Live region always mounted so the failure is announced when it
             appears, not merely inserted. */}
@@ -491,6 +494,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
               {FREE_KEYS.map((key) => (
                 <CheckItem key={key} label={t(key)} />
               ))}
+              <CheckItem label={t('free_agents')} gloss={t('free_agents_gloss')} />
               <CheckItem label={t('free_retention')} gloss={t('free_retention_gloss')} />
             </>
           }
@@ -523,7 +527,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
             : { price: listPrice.perMonthEquivalent, period: t('period_monthly'), note: listNote })}
           items={
             <>
-              <CheckItem label={t('includes_free')} />
+              <CheckItem label={t('includes_free')} gloss={t('includes_free_gloss')} />
               {UNLOCK_KEYS.map((key) => (
                 <CheckItem key={key} label={t(key)} gloss={t(`${key}_gloss`)} />
               ))}

@@ -3,7 +3,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { Fragment, useState, useEffect, useRef, useMemo, useId } from 'react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { createClient } from '@/lib/supabase/client'
@@ -95,6 +95,7 @@ import CustomerForm from '@/components/customers/CustomerForm'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { BankDetailsSetupForm } from '@/components/invoices/BankDetailsSetupForm'
+import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
 import { useCompany, useCapability } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -119,15 +120,20 @@ import {
   type PriorYearDeductions,
 } from '@/lib/bookkeeping/rot-rut-rules'
 import { UNDECRYPTABLE_PERSONAL_NUMBER_MASK } from '@/lib/customers/mask-personal-number'
-import { roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { isFiscalYear, normalizeOrgNumber } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
-import { DEFAULT_DEFERRED_REVENUE_ACCOUNT } from '@/lib/bookkeeping/accruals/account-suggestions'
+import {
+  DEFAULT_DEFERRED_REVENUE_ACCOUNT,
+  type AccrualPanelValue,
+} from '@/lib/bookkeeping/accruals/account-suggestions'
 import { countCalendarMonths, invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
+import { accrualCopyTargets, invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
 import {
   cashAccountPayee,
   invoicePayeeAccountLabel as payeeAccountLabel,
@@ -356,6 +362,9 @@ const ROW_GRID_TWO_EXTRA =
 const ROW_CELL_DESCRIPTION_CLASS = '@max-[30rem]:col-span-full'
 const ROW_CELL_AMOUNT_CLASS = '@max-[30rem]:col-start-3 @max-[30rem]:row-start-2'
 const ROW_CELL_MENU_CLASS = '@max-[30rem]:col-start-4 @max-[30rem]:row-start-2'
+// A head over a cell input takes the input's box (CELL_INPUT_CLASS: a 1px
+// border, px-2), so the head's text edge meets the text typed under it.
+const ROW_HEAD_INPUT_CLASS = 'border border-transparent px-2'
 
 // The quiet field look of the one-line note and the claim fields.
 const FIELD_LABEL_CLASS = 'text-[13px] font-normal'
@@ -736,7 +745,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const { periods: fiscalPeriods } = useFiscalPeriods()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSavingDraft, setIsSavingDraft] = useState(false)
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
+  // A draft is read with its customer, so the customer's lines stand there from
+  // the first paint and the form under them does not move when the list comes.
+  const initialCustomer = initial?.customer ?? null
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(initialCustomer)
   // Omvänd betalningsskyldighet for construction services (crm#1007): a
   // statement about this invoice, ticked by hand, never derived from the
   // customer. A draft that states it, or a copy of one, starts ticked.
@@ -798,12 +810,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [paymentPanelOpen, setPaymentPanelOpen] = useState(false)
   const [paymentPanelScope, setPaymentPanelScope] = useState<PaymentPanelScope>('all')
   const [accountingMethod, setAccountingMethod] = useState<'accrual' | 'cash'>('accrual')
-  // Öresavrundning is display-only. In edit mode the draft's stored flag wins;
+  // Öresavrundning: Att betala and the issue verifikat. In edit mode the draft's stored flag wins;
   // otherwise it defaults to the company-wide setting (loaded below).
   const [oreRounding, setOreRounding] = useState<boolean>(
     typeof initialOreRounding === 'boolean' ? initialOreRounding : true,
   )
-  const [vatRegistered, setVatRegistered] = useState<boolean>(true)
+  const [vatRegistered, setVatRegistered] = useState<boolean>(companySettings?.vat_registered ?? true)
   const [numberPreview, setNumberPreview] = useState<string | null>(null)
   // Set when the series already has a higher number (an import): the confirm
   // continues the series on this number instead.
@@ -824,7 +836,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)
   // Active balance-sheet, revenue and interest-income accounts (PH 246) for
   // the optional per-line posting override, plus which rows show that picker.
-  const { accounts: activeAccounts } = useAccounts()
+  const { accounts: activeAccounts, isLoading: accountsLoading } = useAccounts()
+  // The same cache entry with the inactive rows: 3740 switched off means the
+  // issue books the exact total (oreRoundingAccountOff), as the confirm shows.
+  const { accounts: allAccounts } = useAccounts(false)
   const paymentLedger = usePaymentBankLedger()
   const postingAccounts = useMemo(
     () => activeAccounts.filter((account) => isInvoiceLinePostingAccount(account.account_number)),
@@ -840,7 +855,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // the toggle is off. defaultDims is the invoice-level default; per-item
   // overrides live on the form items and open via the row ⋮ menu (same
   // open/close bookkeeping as accountOverrideRows).
-  const [dimensionsEnabled, setDimensionsEnabled] = useState(false)
+  // Read at first paint when the session already holds the settings: the
+  // "Dimensioner" chip takes a row of its own in a narrow form.
+  const [dimensionsEnabled, setDimensionsEnabled] = useState(companySettings?.dimensions_enabled === true)
   const [defaultDims, setDefaultDims] = useState<Record<string, string>>(
     initial?.default_dimensions ?? copyInitial?.default_dimensions ?? {},
   )
@@ -1097,6 +1114,32 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       cancelled = true
     }
   }, [isInvoicer])
+  // Kontantfaktura (crm#2323, crm#2324): the store payment-method accounts it
+  // may also be paid to, and the account the webshop order this draft was
+  // made from books its payment method to (the confirm's default). Read
+  // once; a failed read offers 19xx and 1686 only, the rule without them.
+  const paidAtIssueInvoiceId = isEditMode ? initial?.id ?? null : null
+  const [paidAtIssueAccounts, setPaidAtIssueAccounts] = useState<{
+    provider_accounts: string[]
+    order_account: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (isInvoicer) return
+    let cancelled = false
+    const query = paidAtIssueInvoiceId ? `?invoice_id=${encodeURIComponent(paidAtIssueInvoiceId)}` : ''
+    fetch(`/api/invoices/paid-at-issue-accounts${query}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return
+        setPaidAtIssueAccounts(json?.data ?? { provider_accounts: [], order_account: null })
+      })
+      .catch(() => {
+        if (!cancelled) setPaidAtIssueAccounts({ provider_accounts: [], order_account: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isInvoicer, paidAtIssueInvoiceId])
   // The digital mailboxes this company sends through (Kivra, Billo), read
   // once: the caret menu offers one only where its send can go. A failed
   // read offers none; email stays the channel.
@@ -1752,7 +1795,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     cardBeforeEditRef.current = null
     if (watchCustomerId) {
       const customer = customers.find((c) => c.id === watchCustomerId)
-      setSelectedCustomer(customer || null)
+      setSelectedCustomer(customer || (customersLoading && initialCustomer?.id === watchCustomerId ? initialCustomer : null))
 
       // Skip the derived side-effects (due_date, VAT rate snap) the first time
       // we resolve a pre-filled customer in edit mode: those values came from
@@ -1871,7 +1914,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       prefilledMarkingRef.current = markingPlan.prefilled
       if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
     }
-  }, [watchCustomerId, customers, setValue, getValues, mode, storedOutsideScope])
+  }, [watchCustomerId, customers, customersLoading, initialCustomer, setValue, getValues, mode, storedOutsideScope])
 
   // One-click VIES check from the draft (#2749). /api/vat/validate has
   // already stamped the customer row; mirror it on the local copy so the
@@ -2169,6 +2212,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const extraColumns = (showVatColumn ? 1 : 0) + (showDeductionColumn ? 1 : 0)
   const rowGridClass =
     extraColumns === 2 ? ROW_GRID_TWO_EXTRA : extraColumns === 1 ? ROW_GRID_ONE_EXTRA : ROW_GRID_BASE
+  // The unit the Antal head leaves room for: the first product row's (one
+  // invoice's rows mostly share a unit), else the entry row's "st".
+  const headUnit = watchItems?.find((item) => item?.line_type !== 'text')?.unit?.trim() || 'st'
 
   // ROT/RUT yearly-ceiling context: what this customer has already been
   // granted in the invoice's calendar year (SEK), across issued invoices with
@@ -2331,6 +2377,20 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         DEFAULT_DEFERRED_REVENUE_ACCOUNT,
         { shouldDirty: true },
       )
+    }
+  }
+
+  // "Använd på alla rader": the other rows that can carry a periodisering
+  // (not text, skattereduktion or zero rows) take this row's period and
+  // account. Their strips stay shut; each row's badge shows the months.
+  const acceptsAccrual = (item: FormData['items'][number] | undefined) =>
+    item != null && invoiceLineAccrualRefusals(item).length === 0
+
+  function applyAccrualToAllRows(sourceIndex: number, value: AccrualPanelValue) {
+    for (const index of accrualCopyTargets(getValues('items'), sourceIndex, acceptsAccrual)) {
+      setValue(`items.${index}.accrual_period_start`, value.start, { shouldDirty: true })
+      setValue(`items.${index}.accrual_period_end`, value.end, { shouldDirty: true })
+      setValue(`items.${index}.accrual_balance_account`, value.balanceAccount, { shouldDirty: true })
     }
   }
 
@@ -2519,9 +2579,19 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   async function prepareConfirm(data: FormData, intent: ConfirmIntent) {
     // A send books on the invoice date: one in a locked or closed period is
     // refused by the database, so the date is the thing to fix first (the
-    // status line says why). A kontantfaktura books its payment on that date.
+    // status line says why). A kontantfaktura books its payment on that date
+    // in either method, so it meets the lock even where a send does not; the
+    // status line does not name that lock, so the toast does.
     const issues = intent.kind === 'send' || intent.kind === 'issue_paid'
-    if (issues && dateLock && data.document_type === 'invoice') {
+    const lock = intent.kind === 'issue_paid' ? paidDateLock : dateLock
+    if (issues && lock && data.document_type === 'invoice') {
+      if (!dateLock) {
+        toast({
+          title: tShell('issue_paid_blocked_title'),
+          description: tForm(`date_lock_${lock}`),
+          variant: 'destructive',
+        })
+      }
       focusSettingsField('invoice_date')
       return
     }
@@ -3286,14 +3356,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const documentLanguage: DocumentLanguage = documentLanguageOf(selectedCustomer)
   // The invoice date against the lock date and the fiscal periods, only where
   // sending books on it (a faktura under faktureringsmetoden).
-  const dateLock =
-    !isSelfBilled && booksOnIssue
-      ? invoiceDateLock({
-          date: watchInvoiceDate,
-          lockedThrough: companySettings?.bookkeeping_locked_through,
-          periods: fiscalPeriods,
-        })
-      : null
+  // A kontantfaktura books its cash verifikat on the invoice date in either
+  // accounting method (lib/invoices/paid-at-issue.ts), so its date meets the
+  // locks even where a sent invoice books nothing at issue (kontantmetoden,
+  // deferred booking): paidDateLock. dateLock is the lock a send meets.
+  const paidDateLock = !isSelfBilled
+    ? invoiceDateLock({
+        date: watchInvoiceDate,
+        lockedThrough: companySettings?.bookkeeping_locked_through,
+        periods: fiscalPeriods,
+      })
+    : null
+  const dateLock = booksOnIssue ? paidDateLock : null
   // The same date against the filed momsdeklarationer: an open date in a
   // filed period books, and the declaration then needs correcting. Said
   // beside the date, where it can still be changed.
@@ -3648,19 +3722,42 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  // ?intent=issue_paid: Skapa kontantfaktura on Ordrar (crm#2322) lands on
+  // the draft with the kontantfaktura confirm open, once what the confirm
+  // reads has loaded (the company, the customer, the accounts). The flag
+  // leaves the URL first, so a reload does not open it again. Opening it is
+  // the whole step: nothing is issued until the user confirms.
+  const searchParams = useSearchParams()
+  const arrivesToIssuePaid = isEditMode && searchParams.get('intent') === 'issue_paid'
+  const arrivalIntentDone = useRef(false)
+  const readyToIssuePaid =
+    companySettings !== null && selectedCustomer !== null && !accountsLoading && paidAtIssueAccounts !== null
+  useEffect(() => {
+    if (!arrivesToIssuePaid || arrivalIntentDone.current || !readyToIssuePaid) return
+    arrivalIntentDone.current = true
+    router.replace(pathname, { scroll: false })
+    requestIntentRef.current({ kind: 'issue_paid' })
+  }, [arrivesToIssuePaid, readyToIssuePaid, router, pathname])
+
   // ===== Confirm dialog ====================================================
   const confirmData = pendingData
   const confirmDocType = confirmData?.document_type ?? watchDocumentType
-  // Kontantfaktura (crm#1281): issued paid at once to a 19xx account active
-  // in the chart (kassa, bank, Swish). The default is the account the invoice
-  // asks to be paid to, else the primary bank account. The receipt is mailed when email can go.
+  // Kontantfaktura (crm#1281): issued paid at once to an account active in
+  // the chart that the rule allows (19xx, 1686 or a store payment-method
+  // account, crm#2324). The default is the account the webshop order this
+  // draft came from books its payment method to (crm#2323), else the
+  // account the invoice asks to be paid to, else the primary bank account.
+  // The receipt is mailed when email can go.
   const isPaidConfirm = confirmIntent?.kind === 'issue_paid'
-  const paidAccountOptions = activeAccounts.filter((account) => isPaidAtIssueAccount(account.account_number))
+  const paidProviderAccounts = paidAtIssueAccounts?.provider_accounts ?? []
+  const paidAccountOptions = activeAccounts.filter((account) =>
+    isPaidAtIssueAccount(account.account_number, paidProviderAccounts),
+  )
   const payeeLedgerAccount = (
     watchPayeeAccount ? payeeState?.accounts.find((account) => account.id === watchPayeeAccount) : defaultPayee
   )?.ledger_account
   const defaultPaidAccount =
-    [payeeLedgerAccount, paymentLedger].find(
+    [paidAtIssueAccounts?.order_account, payeeLedgerAccount, paymentLedger].find(
       (candidate) => candidate && paidAccountOptions.some((option) => option.account_number === candidate),
     ) ??
     paidAccountOptions[0]?.account_number ??
@@ -3775,6 +3872,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         items: confirmData.items,
         defaultDimensions: defaultDims,
         entityType,
+        oreRounding,
       }
     : null
   let confirmVoucher: ConfirmVoucher | null = null
@@ -3812,7 +3910,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     } else if (confirmInForeignCurrency) {
       confirmVoucher = { kind: 'note', text: tShell('confirm_voucher_foreign') }
     } else {
-      const lines = proposeDraftSendLines(confirmDraft)
+      const oreAccountOff = oreRoundingAccountOff(
+        allAccounts.find((account) => account.account_number === ORE_ROUNDING_ACCOUNT),
+      )
+      const lines = proposeDraftSendLines(oreAccountOff ? { ...confirmDraft, oreRounding: undefined } : confirmDraft)
       if (lines.length > 0) {
         // The periodisering entries the send books besides this verifikat.
         const accrualDates = draftAccrualEntryDates(confirmDraft)
@@ -3859,7 +3960,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     (partiesUnknown || partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing')
   const confirmDisabled =
     !canWrite ||
-    (isPaidConfirm && !isPaidAtIssueAccount(paidAccount)) ||
+    (isPaidConfirm && !isPaidAtIssueAccount(paidAccount, paidProviderAccounts)) ||
     (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) ||
     partiesRefuseConfirm ||
     (confirmChannel === 'email' && isCompanyAdmin && extraCcError !== null)
@@ -4582,13 +4683,28 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 <div>
                   {/* Header row: offset by the drag-grip gutter (w-8). */}
                   <div className="pl-8">
+                    {/* Each head's text edge meets its cell's: the same
+                        box (border and padding) as the field under it. */}
                     <div className={cn(rowGridClass, 'border-b-hairline pb-2 text-xs text-muted-foreground')}>
-                      <div className={cn('px-2', ROW_CELL_DESCRIPTION_CLASS)}>{t('description_label')}</div>
-                      <div className="px-2 text-right">{t('quantity_label')}</div>
-                      <div className="px-2 text-right">{t('unit_price_label')}</div>
+                      <div className={cn(ROW_HEAD_INPUT_CLASS, ROW_CELL_DESCRIPTION_CLASS)}>{t('description_label')}</div>
+                      {/* Antal over the quantity, not over the unit picker
+                          beside it: the head takes the Antal and Enhet cell's
+                          shape (QTY_UNIT_CELL_CLASS, the input's pl-2 pr-1),
+                          with an invisible copy of the unit picker's trigger
+                          (px-1, gap-1, the 12px chevron and the row's mr-1)
+                          holding Enhet's place, headless. */}
+                      <div className="flex items-center border border-transparent">
+                        <span className="min-w-0 flex-1 whitespace-nowrap pl-2 pr-1 text-right">{t('quantity_label')}</span>
+                        <span aria-hidden="true" className="invisible mr-1 inline-flex shrink-0 items-center gap-1 px-1 text-[13px] leading-4">
+                          {headUnit}
+                          <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                        </span>
+                      </div>
+                      <div className={cn(ROW_HEAD_INPUT_CLASS, 'text-right')}>{t('unit_price_label')}</div>
                       {showVatColumn && <div className="px-2">{t('vat_label')}</div>}
-                      {showDeductionColumn && <div className="px-2">{tForm('deduction_column')}</div>}
-                      <div className={cn('px-2 text-right', ROW_CELL_AMOUNT_CLASS)}>{t('amount_label')}</div>
+                      {/* The Avdrag picker and the amount pad px-1. */}
+                      {showDeductionColumn && <div className="px-1">{tForm('deduction_column')}</div>}
+                      <div className={cn('px-1 text-right', ROW_CELL_AMOUNT_CLASS)}>{t('amount_label')}</div>
                       <div className={ROW_CELL_MENU_CLASS} />
                     </div>
                   </div>
@@ -5107,6 +5223,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                     setValue(`items.${index}.accrual_balance_account`, next.balanceAccount, { shouldDirty: true })
                                   }}
                                   onRemove={() => toggleAccrual(index)}
+                                  onApplyToAll={
+                                    accrualCopyTargets(watchItems, index, acceptsAccrual).length > 0
+                                      ? (value) => applyAccrualToAllRows(index, value)
+                                      : undefined
+                                  }
                                 />
                                 {errors.items?.[index]?.accrual_period_end && (
                                   <p className="mt-1 text-sm text-destructive">
@@ -5280,7 +5401,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                         </button>
                       )}
                       {showDeductionColumn && <div />}
-                      <div className={ROW_CELL_AMOUNT_CLASS} />
+                      {/* What the ghost row would come to (1 at 0), in the
+                          ghost look, so Belopp is never blank. */}
+                      <div
+                        aria-hidden="true"
+                        className={cn('whitespace-nowrap px-1 text-right text-[13px] italic text-muted-foreground tabular-nums', ROW_CELL_AMOUNT_CLASS)}
+                      >
+                        {formatCurrency(0, watchCurrency)}
+                      </div>
                       <div className={ROW_CELL_MENU_CLASS} />
                     </div>
                   </div>
@@ -5616,12 +5744,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 canEditCompany={isCompanyAdmin && canWrite}
                 addForm={
                   addingPayee ? (
-                    <BankDetailsSetupForm
-                      onComplete={() => void handleBankSetupComplete()}
-                      onCancel={() => {
-                        setAddingPayee(false)
-                        setQueuedIntent(null)
+                    // The one click the company's bank accounts allow (the
+                    // IBAN a bank connection knows) in front of the
+                    // first-invoice form, which keeps its numbering fold.
+                    <InvoicePaymentDetailsPanel
+                      currency={watchCurrency as Currency}
+                      canEditCompany={isCompanyAdmin && canWrite}
+                      quiet
+                      initialState={payeeState}
+                      onSaved={async (fresh) => {
+                        if (fresh) setPayeeState(fresh)
+                        await handleBankSetupComplete()
                       }}
+                      typedForm={
+                        <BankDetailsSetupForm
+                          onComplete={() => void handleBankSetupComplete()}
+                          onCancel={() => {
+                            setAddingPayee(false)
+                            setQueuedIntent(null)
+                          }}
+                        />
+                      }
                     />
                   ) : null
                 }

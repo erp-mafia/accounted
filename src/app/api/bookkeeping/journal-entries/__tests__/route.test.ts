@@ -874,8 +874,14 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       attachment_counts?: Record<string, number>
       invoice_references?: Record<string, number>
       no_doc_required?: Record<string, string | null>
+      first_document?: Record<string, string>
     }
-    const counted = { counts: { 'je-1': 2 }, invoice_references: { 'je-2': 1 }, no_doc_required: { 'je-2': 'Bankavgift' } }
+    const counted = {
+      counts: { 'je-1': 2 },
+      invoice_references: { 'je-2': 1 },
+      no_doc_required: { 'je-2': 'Bankavgift' },
+      first_document: { 'je-1': 'doc-1' },
+    }
     const noParams = { params: Promise.resolve({}) }
 
     it('leaves the counts out unless asked, and reads none', async () => {
@@ -904,6 +910,8 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       // The rows' "Inget underlag krävs" marks ride along too: the list no
       // longer reads the company's whole exemption list on mount.
       expect(body.no_doc_required).toEqual({ 'je-2': 'Bankavgift' })
+      // The document each row's paperclip previews on hover.
+      expect(body.first_document).toEqual({ 'je-1': 'doc-1' })
       expect(mockCountUnderlag).toHaveBeenCalledWith(mockSupabase, 'company-1', ['je-1', 'je-2'])
     })
 
@@ -1283,6 +1291,23 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       expect(mockSupabase.from).not.toHaveBeenCalled()
     })
 
+    it('leaves imported verifikat out unless include_imported: their underlag is in the earlier system', async () => {
+      enqueue({ data: { ok: true, total_count: 0, ids: [] }, error: null })
+      enqueue({ data: { ok: true, total_count: 0, ids: [] }, error: null })
+
+      await GET(createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { missing_underlag: 'true', exclude_draft: 'true' },
+      }), { params: Promise.resolve({}) })
+      await GET(createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { missing_underlag: 'true', include_imported: 'true', exclude_draft: 'true' },
+      }), { params: Promise.resolve({}) })
+
+      const calls = mockSupabase.rpc.mock.calls.filter(([name]) => name === RPC) as unknown as [string, Record<string, unknown>][]
+      // Not sent without include_imported: the RPC's default leaves them out.
+      expect(calls.map(([, args]) => 'p_include_imported' in args)).toEqual([false, true])
+      expect(calls[1][1].p_include_imported).toBe(true)
+    })
+
     it('takes this path instead of the include_related RPC when a period is selected', async () => {
       enqueue({ data: { ok: true, total_count: 0, ids: [] }, error: null })
 
@@ -1346,6 +1371,112 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       // The drafts view goes through the normal direct query, not the RPC.
       expect(mockSupabase.from).toHaveBeenCalledWith('journal_entries')
       expect(mockSupabase.rpc).not.toHaveBeenCalledWith(RPC, expect.anything())
+    })
+  })
+
+  describe('who: the list\'s "who booked" quick filter', () => {
+    const noParams = { params: Promise.resolve({}) }
+    const listShape = { period_id: 'period-1', sort_by: 'date_desc', exclude_draft: 'true' }
+
+    it('answers 400 for a value that is not one of the filters, before any read', async () => {
+      const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { ...listShape, who: 'everyone' } })
+      const { status } = await parseJsonResponse(await GET(request, noParams))
+
+      expect(status).toBe(400)
+      expect(mockSupabase.from).not.toHaveBeenCalled()
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('narrows the direct query to a person, strict to the year like a search', async () => {
+      enqueue({ data: [], error: null, count: 0 })
+
+      const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { ...listShape, who: 'person' } })
+      const { status } = await parseJsonResponse(await GET(request, noParams))
+
+      expect(status).toBe(200)
+      // The include_related RPC has no such filter: the direct query serves it.
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+      expect(findCalls('journal_entries', 'eq')).toContainEqual(['fiscal_period_id', 'period-1'])
+      expect(findCalls('journal_entries', 'neq')).toContainEqual(['source_type', 'import'])
+      expect(findCalls('journal_entries', 'or').map((c) => c[0])).toContain(
+        'committed_actor_type.eq.user,and(committed_actor_type.is.null,or(commit_method.is.null,commit_method.neq.api_key))',
+      )
+    })
+
+    it('narrows to Regler och system and to Rättelser by their columns', async () => {
+      enqueue({ data: [], error: null, count: 0 })
+      await GET(createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { ...listShape, who: 'automatic' } }), noParams)
+      expect(findCalls('journal_entries', 'or').map((c) => c[0])).toContainEqual(
+        expect.stringContaining('committed_actor_type.in.(api_key,mcp_oauth,service_account,agent_chat,cron,system)'),
+      )
+
+      reset()
+      enqueue({ data: [], error: null, count: 0 })
+      await GET(createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { ...listShape, who: 'corrections' } }), noParams)
+      expect(findCalls('journal_entries', 'in')).toContainEqual(['source_type', ['storno', 'correction']])
+    })
+
+    it('refuses the views it cannot narrow: saknade underlag and the Belopp sort', async () => {
+      const missing = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { ...listShape, who: 'person', missing_underlag: 'true' },
+      })
+      const byAmount = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { ...listShape, who: 'automatic', sort_by: 'total_desc' },
+      })
+
+      const first = await parseJsonResponse<{ error: { code: string } }>(await GET(missing, noParams))
+      const second = await parseJsonResponse<{ error: { code: string } }>(await GET(byAmount, noParams))
+
+      expect(first.status).toBe(400)
+      expect(first.body.error.code).toBe('VALIDATION_ERROR')
+      expect(second.status).toBe(400)
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+      expect(mockSupabase.from).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('reversed_by: a reversed row names the verifikat that reversed it', () => {
+    const noParams = { params: Promise.resolve({}) }
+    type Body = { data: { id: string }[]; reversed_by?: Record<string, { id: string; voucher_series: string; voucher_number: number }> }
+
+    it('reads the reversing verifikat of the page\'s reversed rows, in the company', async () => {
+      enqueue({
+        data: [
+          makeJournalEntry({ id: 'je-1', status: 'reversed', reversed_by_id: 'je-9' }),
+          makeJournalEntry({ id: 'je-2' }),
+        ],
+        error: null,
+        count: 2,
+      })
+      enqueue({ data: [{ id: 'je-9', voucher_series: 'A', voucher_number: 414 }], error: null })
+
+      const { status, body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(status).toBe(200)
+      expect(body.reversed_by).toEqual({ 'je-1': { id: 'je-9', voucher_series: 'A', voucher_number: 414 } })
+      expect(findCalls('journal_entries', 'in')).toContainEqual(['id', ['je-9']])
+      expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', 'company-1'])
+    })
+
+    it('reads nothing more for a page without a reversed row', async () => {
+      enqueue({ data: [makeJournalEntry({ id: 'je-1' })], error: null, count: 1 })
+
+      const { body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(body.reversed_by).toBeUndefined()
+      expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+    })
+
+    it('still answers the rows when the read fails, without the names', async () => {
+      enqueue({ data: [makeJournalEntry({ id: 'je-1', status: 'reversed', reversed_by_id: 'je-9' })], error: null, count: 1 })
+      enqueue({ data: null, error: { message: 'connection reset' } })
+
+      const { status, body } = await parseJsonResponse<Body>(await GET(createMockRequest('/api/bookkeeping/journal-entries'), noParams))
+
+      expect(status).toBe(200)
+      expect(body.data.map((e) => e.id)).toEqual(['je-1'])
+      expect(body.reversed_by).toBeUndefined()
+      expect(mockLogWarn).toHaveBeenCalledWith('reversing verifikat for the verifikat list failed', expect.anything())
     })
   })
 })

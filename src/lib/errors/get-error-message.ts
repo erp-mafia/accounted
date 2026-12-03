@@ -32,6 +32,8 @@ import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
 import { ACCOUNT_NUMBER_MESSAGE } from '@/lib/invariants/account-number'
 import { syncHoldMessage } from '@/lib/bank-sync/sync-hold-message'
 import { bankRefusalMessage } from '@/lib/bank-feed/failure-text'
+// Pure module (no imports): the wording of an AGI refusal's details.
+import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
 
 export type ErrorContext =
   | 'invoice'
@@ -760,6 +762,14 @@ export function getErrorMessage(
         if (reason) return locale === 'en' ? reason.message_en : reason.message_sv
       }
 
+      // Name only what the AGI lacks (details.missing_fields, or the
+      // generator's own sentence): the registry's one sentence listed every
+      // field an AGI could lack. Both locales, before the English shortcut.
+      if (structured.code === 'AGI_INCOMPLETE_DATA') {
+        const agi = agiIncompleteDataMessages(structured.details)
+        if (agi) return locale === 'en' ? agi.message_en : agi.message_sv
+      }
+
       // A match on a booked bank row: name the verifikat that books it, in
       // the UI's locale (accounted#58).
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
@@ -790,12 +800,15 @@ export function getErrorMessage(
       // English one, not the registry's generic line. A role refusal is the
       // same: it says why this person may not (readOnlyRefusal), and without
       // its own sentence it carries the registry's. So is a mailbox send
-      // refused while sending is off, waits for the provider or was declined.
+      // refused while sending is off, waits for the provider or was declined,
+      // and an underlag file the import kept off a verifikat because its bytes
+      // are already underlag on another (it names both).
       if (
         locale === 'en' &&
         (structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
+          structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

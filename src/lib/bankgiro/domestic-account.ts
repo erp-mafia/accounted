@@ -29,8 +29,20 @@ export interface DomesticBankAccountParts {
   accountDigits: string
 }
 
+/**
+ * The pair as one account number, clearing then account: what a bank API
+ * payment carries (Open Payments' BBAN). Concatenated it equals
+ * clearing4 + accountDigits, the parts every payment file is written from.
+ */
+export interface DomesticAccountNumber {
+  /** The clearing as given: four digits, or a Swedbank clearing's five. */
+  clearing: string
+  /** The account itself: an 11-digit entry that repeats the clearing in front of it loses the repeat. */
+  account: string
+}
+
 export type DomesticBankAccountResolution =
-  | ({ ok: true } & DomesticBankAccountParts)
+  | ({ ok: true } & DomesticBankAccountParts & DomesticAccountNumber)
   | { ok: false; problem: DomesticAccountProblem }
 
 /**
@@ -46,10 +58,12 @@ export function isPayableAccountFor(clearing: string, account: string): boolean 
  * Resolve a clearing/account pair into the 4-digit clearing and the account
  * digits used by EVERY payout format, or say why it names no payable account.
  * This is the single source of truth: the Bankgirot LB file (fixed 4-digit
- * clearing field, TK40) and the pain.001 files (CdtrAgt ClrSysMmbId SESBA +
+ * clearing field, TK40), the pain.001 files (CdtrAgt ClrSysMmbId SESBA +
  * CdtrAcct BBAN, written by lib/payments/creditor-account.ts from these same
- * parts) must present identical routing for the same payee, or one format
- * pays a different account than the other.
+ * parts) and the bank API payment (clearing and account, the
+ * DomesticAccountNumber, sent by lib/payments/orders/signing.ts) must present
+ * identical routing for the same payee, or one rail pays a different account
+ * than the other.
  *
  * Inputs may contain spaces/hyphens. Anything else that is not a digit makes
  * the pair invalid: a generator must never silently drop a stray character
@@ -72,10 +86,8 @@ export function resolveDomesticBankAccount(
   if (!isValidClearing(clearing)) return { ok: false, problem: 'clearing_format' }
   if (!isPayableAccountFor(clearing, account)) return { ok: false, problem: 'account_format' }
 
-  const clearing4 = clearing.slice(0, 4)
-  let accountDigits = account
-  if (clearing.length === 5) accountDigits = clearing.slice(4) + account
-  else if (account.length === 11) accountDigits = account.slice(4)
-
-  return { ok: true, clearing4, accountDigits }
+  // An 11-digit account is payable only with its 4-digit clearing in front (isPayableAccountFor).
+  const ownAccount = account.length === 11 ? account.slice(4) : account
+  // A 5-digit clearing's last digit leads the account field; a 4-digit clearing adds nothing.
+  return { ok: true, clearing4: clearing.slice(0, 4), accountDigits: clearing.slice(4) + ownAccount, clearing, account: ownAccount }
 }

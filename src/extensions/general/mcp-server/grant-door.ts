@@ -87,6 +87,8 @@ const REFUSAL_NOTES: Record<string, string> = {
   inbox_item_already_claimed: 'another booking of this inbox item is in progress',
   duplicate_invoice_number: "the supplier's invoice number is already registered",
   registration_not_booked: 'the company does not book supplier invoices when they are registered',
+  payment_reference_reused: 'the payment reference is already on another invoice of this supplier',
+  filed_vat_period: 'it changes a VAT return already filed',
 }
 
 /** Who a rule is for, as the agent is told: a bank line's counterparty, or a supplier. */
@@ -117,6 +119,11 @@ export function withGrantOutcome(
   }
   if (outcome.committed) {
     const { approve: _approve, ...rest } = result
+    // What the staging warned about still holds once a rule booked it (a
+    // rule never books a filed momsperiod's row once 20261129131729 is
+    // applied). The staged answer said it after WARNING:.
+    const preview = result.preview as Record<string, unknown> | undefined
+    const warning = typeof preview?.compliance_warning === 'string' && preview.compliance_warning ? ` WARNING: ${preview.compliance_warning}` : ''
     return {
       ...rest,
       operation_status: 'committed',
@@ -127,11 +134,13 @@ export function withGrantOutcome(
         journal_entry_id: outcome.journalEntryId,
         ...(outcome.patternVerified === false ? { pattern_verified: false } : {}),
       },
-      message: supplierInvoice
-        ? `Registered and booked without approval under the company's rule for this supplier (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
-          'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel", where the invoice opens to correct or credit it.'
-        : `Booked without approval under the company's rule for this counterparty (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
-          'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel" and can undo it there.',
+      message:
+        (supplierInvoice
+          ? `Registered and booked without approval under the company's rule for this supplier (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
+            'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel", where the invoice opens to correct or credit it.'
+          : `Booked without approval under the company's rule for this counterparty (grant ${grant.grant_id}, version ${grant.grant_version}): ` +
+            'nothing to approve. Tell the user it was booked under their rule; they review it afterwards in Att göra under "Bokfört enligt regel" and can undo it there.') +
+        warning,
     }
   }
   const operationStatus = outcome.result.operation_status

@@ -10,6 +10,7 @@ import { groupForAccount } from './template-groups'
 import { formatCurrency } from '@/lib/utils'
 import {
   DEFAULT_REVERSE_CHARGE_KIND,
+  isBasisOffsetAccount,
   REVERSE_CHARGE_TREATMENT_KINDS,
   reverseChargeKindForBasisAccount,
   reverseChargeKindForSupplierType,
@@ -147,6 +148,8 @@ export interface BookingProposal {
   /** Evidence: what the why line and the direct-booking policy read. */
   seen_count?: number
   rule_mode?: CategorizationTemplate['mode']
+  /** The version of the counterpart rule that proposed it (categorization_templates.version). */
+  template_version?: number
   rule_own?: boolean
   rule_requires_review?: boolean
   /** A learned counterpart rule a person set to always ask (categorization_templates.always_review). */
@@ -367,9 +370,6 @@ export function reverseChargeKindOf(p: BookingProposal): ReverseChargeKind | und
   return PROPOSAL_REVERSE_CHARGE_KINDS.includes(kind) ? kind : undefined
 }
 
-/** The offset leg of a learned basis pair: 4598, or a company's own 4599 (patternReplayPlan). */
-const RC_BASIS_OFFSET = /^4[45]9\d$/
-
 /**
  * The boxes a proposal reports its reverse-charge basis in (ruta 20-24), as
  * its booking posts them: a learned pattern's basis accounts (4515, 4535,
@@ -492,7 +492,7 @@ function singleCostLine(
   }
   if (!p.line_pattern || p.line_pattern.length === 0) return { account: businessAccount(p) }
   const costs = p.line_pattern.filter(
-    (l) => l.type === 'business' && !reverseChargeKindForBasisAccount(l.account) && !RC_BASIS_OFFSET.test(l.account),
+    (l) => l.type === 'business' && !reverseChargeKindForBasisAccount(l.account) && !isBasisOffsetAccount(l.account),
   )
   return costs.length === 1 ? { account: costs[0].account, dimensions: costs[0].dimensions } : null
 }

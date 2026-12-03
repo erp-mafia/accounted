@@ -184,6 +184,7 @@ registerPaymentInitiationProvider({
   getBankCapabilities: noBank,
   getCompanyVerification: noBank,
   startCompanyVerification: noBank,
+  createFxQuote: noBank,
 } as PaymentInitiationProvider)
 
 type Tool = (typeof tools)[number]
@@ -229,6 +230,10 @@ const ALLOWED_MUTATION_TABLES = new Set(['pending_operations', 'idempotency_keys
  */
 const READ_ONLY_RPCS = new Set([
   'account_ib_floor',
+  // Whether the company's ledger summaries are built: STABLE SQL, asked by
+  // every account balance read (sumAccountBalance), so the skattekonto
+  // booking and sign-off previews reach it.
+  'ledger_account_days_ready',
   'standing_correction',
   // The trial balance (generateTrialBalance, both STABLE): the dividend
   // previews (gnubok_create_dividend, gnubok_book_dividend) read fritt eget
@@ -287,6 +292,9 @@ const READ_ONLY_RPCS = new Set([
   // save_bank_account_selection runs at approval.
   'read_bank_configuration',
   'cash_account_booked_rows',
+  // The verifikat list's missing-underlag filter: STABLE, the dry run of
+  // gnubok_mark_no_document_required_by_filter counts the set it would mark.
+  'list_verifikat_missing_underlag',
 ])
 
 /**
@@ -1015,6 +1023,11 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   },
   // Every synthesized id "belongs" to the company as a posted verifikat.
   gnubok_mark_no_document_required: { args: { reason: 'Avskrivning enligt plan' } },
+  // The list's Markera alla for an agent: the dry run counts the missing set.
+  gnubok_mark_no_document_required_by_filter: {
+    args: { series: 'C', reason: 'Bokslutsposter' },
+    rows: { 'rpc:list_verifikat_missing_underlag': { ok: true, total_count: 3, ids: [SOME_UUID] } },
+  },
   // Deferred Bokför (#967): a sent/registered, unbooked invoice under
   // faktureringsmetoden in an open, unlocked year. The preview builds the
   // real generator's lines, which reads the fiscal period and writes nothing.
@@ -1072,7 +1085,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Delete: an unbooked, unpaid invoice with nothing hanging off it.
   gnubok_delete_supplier_invoice: {
     rows: { supplier_invoices: { status: 'registered', registration_journal_entry_id: null, is_credit_note: false } },
-    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items'],
+    empty: [
+      'supplier_invoice_payments',
+      'accrual_schedules',
+      'kontantmetod_cutoff_entries',
+      'counterparty_setoffs',
+      'supplier_payment_batch_items',
+      'payment_match_log',
+    ],
   },
   // Uncredit: a credited original whose live credit note has a posted
   // verifikat in an open, unlocked 2026; the preview never calls reverseEntry.
@@ -1098,6 +1118,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // The harness answers one row per table, so the single 6580 line nets to
   // zero (800/800): no exact match, the plan splits it into 6580 credit 500 +
   // 6550 debit 500, and the corrected entry has two lines and balances.
+  // Byt leverantör on an unbooked, unpaid invoice nobody attested: the move
+  // is staged; no number, so no other invoice of the new supplier can hold it.
+  gnubok_change_supplier_invoice_supplier: {
+    rows: {
+      supplier_invoices: { supplier_id: OTHER_INVOICE_UUID, status: 'registered', is_credit_note: false, is_self_billed: false, approved_at: null, paid_amount: 0, remaining_amount: 125, bank_entered_at: null, supplier_invoice_number: null, arrival_number: 1, registration_journal_entry_id: null },
+      suppliers: { name: 'Kontorsleverantören AB', supplier_type: 'swedish_business', archived_at: null },
+    },
+    empty: ['supplier_invoice_payments', 'supplier_invoice_attestations', 'supplier_payment_batch_items', 'payment_orders'],
+  },
   gnubok_update_supplier_invoice_item_account: {
     args: { account_number: '6550' },
     rows: {
@@ -1842,6 +1871,8 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_update_share_class: { rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' } } },
   gnubok_add_company_role: { args: { name: 'Bo Ek', valid_from: '2026-01-15' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' } } },
   gnubok_end_company_role: { args: { valid_to: '2026-06-30' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_roles: { valid_from: '2026-01-15', valid_to: null } } },
+  gnubok_correct_company_role: { args: { valid_from: '2013-10-27' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_roles: { role: 'styrelsesuppleant', valid_from: '2026-01-15', valid_to: null, source: 'person', decision_id: null, details: {} } } },
+  gnubok_remove_company_role: { rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_roles: { role: 'styrelsesuppleant', valid_from: '2026-01-15', valid_to: null, source: 'person', decision_id: null, details: {} } } },
   gnubok_set_signatory_rule: { args: { valid_from: '2026-01-15' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_signatory_rules: { valid_from: '2025-01-01', valid_to: null } } },
   gnubok_confirm_beneficial_owners: {
     args: { assessed_on: '2026-01-15' },

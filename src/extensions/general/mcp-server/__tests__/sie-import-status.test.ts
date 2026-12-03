@@ -72,7 +72,8 @@ describe('MCP SIE legacy recovery', () => {
       recovery: { legacy_status: status, entry_ownership: 'unverified', mutation_available: false,
         fiscal_period: { fiscal_period_id: 'period-1', is_closed: true },
         period_entries: { all: 6850, posted: 6849, importOrOpening: 6848 },
-        company_lock: { known: true, through: '2026-06-30' }, assessment_api_url: `/api/import/sie/${IMPORT}/recovery` },
+        company_lock: { known: true, through: '2026-06-30' }, review_url: '/import?history=sie',
+        assessment_api_url: `/api/import/sie/${IMPORT}/recovery` },
     })
     expect(outputValidator.safeParse(result).success).toBe(true)
     expect(outputValidator.safeParse({ ...result, kind: 'durable' }).success).toBe(false)

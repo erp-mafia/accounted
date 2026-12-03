@@ -24,8 +24,10 @@ vi.mock('@/lib/operations/inbox-pair-guard', () => ({
 // (lib/reconciliation/voucher-bank-link.ts, tested there): here only that
 // the door asks, and when it must not.
 const mockBankLink = vi.hoisted(() => vi.fn())
+const mockCorrectedBankLink = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ linked: 0, suggested: 0 })))
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOpenBankRowsToVoucher: (...args: unknown[]) => mockBankLink(...args),
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => mockCorrectedBankLink(...args),
 }))
 
 // Where a correction lands and its VAT advice (lib/vat/moved-correction-vat.ts,
@@ -1361,6 +1363,9 @@ describe('commitPendingOperation: correct_entry', () => {
     )
     // A row staged without a description keeps correctEntry's default text.
     expect(vi.mocked(correctEntry).mock.calls[0][5]?.description).toBeUndefined()
+    // The corrected verifikat meets an open bank row it books.
+    expect(mockCorrectedBankLink).toHaveBeenCalledTimes(1)
+    expect(mockCorrectedBankLink).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'je-corrected', expect.anything())
   })
 
   it('passes a staged description through to correctEntry (#1031 on the MCP door)', async () => {
@@ -1955,6 +1960,84 @@ describe('commitPendingOperation: reverse_entry', () => {
     expect(result.status).toBe('rejected')
     expect(result.http_status).toBe(409)
     expect(result.error).toMatch(/låst|omprövning/i)
+    expect(reverseEntry).not.toHaveBeenCalled()
+  })
+
+  // A storno staged with a reversal_date after the company lock date, of an
+  // original dated before it, in a year that is still open: the staging
+  // (assertStornoTarget on the storno's date), the engine and the v1 reverse
+  // route all take it. The approval checked the original's date instead and
+  // refused it as "Räkenskapsperioden är låst".
+  it('posts a storno whose reversal_date is after the company-wide lock, of an original before it', async () => {
+    vi.mocked(reverseEntry).mockResolvedValueOnce(
+      makeJournalEntry({ id: 'je-storno', voucher_number: 101, voucher_series: 'A', fiscal_period_id: 'fp-1' })
+    )
+
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: {
+        id: 'je-original',
+        status: 'posted',
+        entry_date: '2026-09-09',
+        fiscal_period_id: 'fp-1',
+        fiscal_periods: { is_closed: false, locked_at: null },
+      },
+      error: null,
+    }) // pre-flight fetch: the original's year is open
+    // resolvePeriodStatusForDate: the company is locked through 2025-09-30.
+    enqueue({ data: { bookkeeping_locked_through: '2026-09-30' }, error: null })
+    enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null }) // the year covering the storno's date
+    enqueue({ data: null, error: null }) // dispatcher's commit update
+
+    const op = makePendingOp({
+      operation_type: 'reverse_entry',
+      params: { entry_id: 'je-original', reversal_date: '2026-11-25' },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({ original_entry_id: 'je-original', reversal_entry_id: 'je-storno' })
+    // The lock was read for the storno's date, the one the staging checked.
+    expect(findCalls('fiscal_periods', 'lte')).toContainEqual(['period_start', '2026-11-25'])
+    expect(reverseEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      'je-original',
+      '2026-11-25',
+      { allowDeepChain: false }
+    )
+  })
+
+  it('still refuses a storno whose reversal_date is on or before the company-wide lock', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: {
+        id: 'je-original',
+        status: 'posted',
+        entry_date: '2026-09-09',
+        fiscal_period_id: 'fp-1',
+        fiscal_periods: { is_closed: false, locked_at: null },
+      },
+      error: null,
+    })
+    enqueue({ data: { bookkeeping_locked_through: '2026-09-30' }, error: null })
+    enqueue({ data: { id: 'fp-1' }, error: null }) // covering period lookup
+    enqueue({ data: null, error: null }) // dispatcher's reject update
+
+    const op = makePendingOp({
+      operation_type: 'reverse_entry',
+      params: { entry_id: 'je-original', reversal_date: '2026-09-30' },
+    })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('rejected')
+    expect(result.http_status).toBe(409)
+    expect(result.error).toMatch(/låst/i)
     expect(reverseEntry).not.toHaveBeenCalled()
   })
 })

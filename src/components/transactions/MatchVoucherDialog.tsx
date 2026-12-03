@@ -19,6 +19,8 @@ import {
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { buildSplitSelection, proposeSplitSelection } from '@/lib/reconciliation/split-selection'
+import { isStrongMatch } from '@/lib/reconciliation/match-strength'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useToast } from '@/components/ui/use-toast'
 import { ArrowDownRightIcon, ArrowUpRightIcon } from '@/components/icons'
@@ -149,10 +151,12 @@ export function MatchVoucherDialog({
         const top = lines[0]
         const strong = preferred
           ? preferred.journal_entry_id
-          : top && (top.confidence ?? 0) >= 0.85 && !(top.linked_transaction_count ?? 0)
+          : top && isStrongMatch(top.confidence) && !(top.linked_transaction_count ?? 0)
             ? top.journal_entry_id
             : null
-        const proposed = strong ? null : proposeSplitSelection(lines, tx.amount, tx.date)
+        // The lines are kronor: a row in another currency is matched to one
+        // verifikat picked by hand, never to a proposed split.
+        const proposed = strong || !isKronorCurrency(tx.currency) ? null : proposeSplitSelection(lines, tx.amount, tx.date)
         setProposal(proposed)
         setSelected((prev) => (prev.length > 0 ? prev : strong ? [strong] : (proposed ?? [])))
       } catch {
@@ -190,9 +194,15 @@ export function MatchVoucherDialog({
   const isMatched = (id: string) =>
     (glLines.find((l) => l.journal_entry_id === id)?.linked_transaction_count ?? 0) > 0
 
+  // The lines are kronor, so only a row in kronor is set against them: a row
+  // in another currency takes one verifikat, and no sum or difference against
+  // its amount is shown.
+  const amountMeetsLines = isKronorCurrency(transaction?.currency)
+
   function toggleVoucher(id: string) {
     setSelected((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id)
+      if (!amountMeetsLines) return [id]
       // An already-matched verifikat joins no split (N:M has no engine shape,
       // the same rule as the reconciliation worksheet): picking one replaces
       // the selection, and picking anything else drops it.
@@ -221,7 +231,7 @@ export function MatchVoucherDialog({
   // exactly here. Not shown for a matched pick (N:1), where a difference is
   // the expected shape.
   const singleDiffers =
-    selectedLine !== null && !isMatched(selectedLine.journal_entry_id) && !split.balanced
+    amountMeetsLines && selectedLine !== null && !isMatched(selectedLine.journal_entry_id) && !split.balanced
   const showingProposal =
     proposal !== null &&
     proposal.length === selected.length &&

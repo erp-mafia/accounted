@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Progress } from '@/components/ui/progress'
 import { Button } from '@/components/ui/button'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { fetchSIEJob } from '@/lib/import/sie-job-client'
+import { failureEndsPolling } from '@/lib/http/failed-request'
 import { announceSIEHoldsChanged } from '@/lib/import/sie-holds-client'
 import { describeSIEJobFailure, formatImportFailureReference } from '@/lib/import/import-failure'
 import type { SIEJob } from '@/lib/import/sie-job-contract'
@@ -25,6 +26,10 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
   // The job holds its year: the dashboard hold banner refetches now instead
   // of waiting for its next nudge.
   useEffect(() => {announceSIEHoldsChanged()},[importId])
+  // Read at the moment they are called: a parent that passes new callbacks on
+  // every render must not start a poll that stopped over again.
+  const callbacks = useRef({onCompleted,onUndone})
+  useEffect(() => {callbacks.current = {onCompleted,onUndone}},[onCompleted,onUndone])
   useEffect(() => {
     const controller = new AbortController()
     let timer:ReturnType<typeof setTimeout>
@@ -33,17 +38,22 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
         const next = await fetchSIEJob(importId,controller.signal)
         setJob(next);setError(null)
         if (next.job_state === 'completed') {
-          if (next.job_kind !== 'duplicate_repair') onCompleted?.(next.job_result as unknown as ImportResult)
+          if (next.job_kind !== 'duplicate_repair') callbacks.current.onCompleted?.(next.job_result as unknown as ImportResult)
           return
         }
-        if (next.job_state === 'undone') {onUndone?.();return}
+        if (next.job_state === 'undone') {callbacks.current.onUndone?.();return}
         if (next.job_state === 'failed') return
-      } catch { if (!controller.signal.aborted) setError(t('connection')) }
+      } catch (failure) {
+        if (controller.signal.aborted) return
+        // A refused session or an import the server does not know answers the same again: stop asking.
+        if (failureEndsPolling(failure)) {setError(t('connectionStopped'));return}
+        setError(t('connection'))
+      }
       if (!controller.signal.aborted) timer = setTimeout(poll,2000)
     }
     void poll()
     return () => {controller.abort();clearTimeout(timer)}
-  },[importId,onCompleted,onUndone,t])
+  },[importId,t])
   async function act(action:'resume'|'undo') {
     setBusy(true)
     try {

@@ -23,16 +23,21 @@ import {
   type RuleRow,
 } from '@/lib/rules/model'
 import type { RuleMatch } from '@/lib/rules/service'
+import type { RuleTrackRecord } from '@/lib/rules/track-record'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
+import { PauseRuleDialog } from './PauseRuleDialog'
+import { RuleTestRunDifferences, RuleTestRunValue, useRuleTestRun } from './RuleTestRun'
 import { accountLabel, counterpartyTitle, ruleTitle, vatLabelKey } from './rule-text'
 
 interface Payload {
   rule: RuleRow
   matches: RuleMatch[]
   direct_booking?: DirectBookingSettings
+  /** Null when it could not be read; absent from an older server. */
+  track_record?: RuleTrackRecord | null
 }
 
 async function fetchRule(url: string): Promise<Payload> {
@@ -48,9 +53,11 @@ function Pill({ children }: { children: React.ReactNode }) {
 
 /**
  * One rule (UI v2 PR 5): Om / Gör as pills, the sentence Accounted reads
- * the rule as, this year's matches, and the side with origin, trust and
- * links. One primary action: pause or resume. The auto step is shown on the
- * ladder and explained; it becomes reachable with the autopilot tier.
+ * the rule as, a test run over the last 12 months on request, this year's
+ * matches, and the side with origin, trust and links. One primary action:
+ * pause, which asks why, or resume; a paused rule says why above the ladder.
+ * The auto step is shown on the ladder and explained; it becomes reachable
+ * with the autopilot tier.
  */
 export default function RuleDetail({ id }: { id: string }) {
   const t = useTranslations('rules')
@@ -59,8 +66,10 @@ export default function RuleDetail({ id }: { id: string }) {
   const { toast } = useToast()
   const { data, isLoading, error, mutate } = useSWR<Payload>(`/api/rules/${id}`, fetchRule)
   const [busy, setBusy] = useState(false)
+  const [pausing, setPausing] = useState(false)
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
+  const testRun = useRuleTestRun(id)
 
   async function setMode(mode: RuleMode) {
     setBusy(true)
@@ -159,11 +168,20 @@ export default function RuleDetail({ id }: { id: string }) {
               {t('resume')}
             </Button>
           ) : (
-            <Button size="toolbar" variant="outline" disabled={!canWrite || busy} title={lockedTitle} onClick={() => void setMode('paused')}>
+            <Button size="toolbar" variant="outline" disabled={!canWrite || busy} title={lockedTitle} onClick={() => setPausing(true)}>
               {t('pause')}
             </Button>
           )
         }
+      />
+      <PauseRuleDialog
+        open={pausing}
+        onOpenChange={setPausing}
+        rule={rule}
+        onPaused={async () => {
+          toast({ title: t('toast_paused') })
+          await mutate()
+        }}
       />
 
       <div className="mb-5 flex overflow-hidden">
@@ -264,6 +282,8 @@ export default function RuleDetail({ id }: { id: string }) {
               )}
             </tbody>
           </table>
+
+          <RuleTestRunDifferences state={testRun.state} />
         </div>
 
         <aside className="text-[13px]">
@@ -271,10 +291,18 @@ export default function RuleDetail({ id }: { id: string }) {
             <Kv k={t('created_from')} v={t(`origin_${ruleOrigin(rule.source)}`)} />
             <Kv k={t('since')} v={formatDate(rule.created_at)} />
             <Kv k={t('edited')} v={rule.updated_at !== rule.created_at ? formatDate(rule.updated_at) : t('never')} />
+            {data.track_record?.version != null && (
+              <Kv k={t('version_label')} v={<span className="tabular-nums">{data.track_record.version}</span>} />
+            )}
           </Section>
           <Section title={t('sect_trust')}>
             <Kv k={t('mode_label')} v={<ModeChip mode={rule.mode} />} />
+            {rule.mode === 'paused' && rule.paused_reason && (
+              <Kv k={t('paused_why_label')} v={<span data-ph-mask>{rule.paused_reason}</span>} />
+            )}
             <Kv k={t('hits_label')} v={t('hits_line', { hits: rule.occurrence_count, corrections: rule.corrections })} />
+            {data.track_record && <Kv k={t('track_label')} v={<TrackRecordValue record={data.track_record} />} />}
+            <Kv k={t('dry_run_label')} v={<RuleTestRunValue state={testRun.state} run={testRun.run} />} />
             <Kv
               k={t('th_one_click')}
               v={
@@ -308,6 +336,30 @@ export default function RuleDetail({ id }: { id: string }) {
           </Section>
         </aside>
       </div>
+    </>
+  )
+}
+
+/**
+ * How often the rule's suggestion was booked as proposed (lib/rules/track-record),
+ * and the same since its current version when it has been changed.
+ */
+function TrackRecordValue({ record }: { record: RuleTrackRecord }) {
+  const t = useTranslations('rules')
+  const overall =
+    record.decided === 0
+      ? t('track_none')
+      : t(record.capped ? 'track_capped' : 'track_line', { right: record.as_proposed, count: record.decided })
+  const current =
+    record.version != null && record.version > 1 && record.current
+      ? record.current.decided === 0
+        ? t('track_current_none', { version: record.version })
+        : t('track_current', { version: record.version, right: record.current.as_proposed, count: record.current.decided })
+      : null
+  return (
+    <>
+      <span className="tabular-nums">{overall}</span>
+      {current && <span className="block tabular-nums text-muted-foreground">{current}</span>}
     </>
   )
 }

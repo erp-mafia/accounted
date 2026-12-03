@@ -72,7 +72,7 @@ Mechanics and interactions for both fonder: [[periodiseringsfond-expansionsfond-
 |---|---|---|
 | Prisbasbelopp (PBB) | 58 800 kr | 59 200 kr |
 | Inkomstbasbelopp (IBB) | 80 600 kr | 83 400 kr |
-| Lägsta PGI (0,423 PBB) | 24 870 kr | 25 042 kr |
+| Lägsta PGI (0,423 PBB) | 24 873 kr | 25 042 kr |
 | Lägsta SGI (0,24 PBB) | 14 112 kr | 14 208 kr |
 | Skiktgräns statlig skatt | 625 800 kr | 643 000 kr |
 | Brytpunkt statlig skatt (under pensionsåldersgränsen) | 643 100 kr | 660 400 kr |

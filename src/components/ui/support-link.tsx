@@ -39,6 +39,7 @@ import {
   SUPPORT_MAX_ATTACHMENT_TOTAL_BYTES,
   SUPPORT_MAX_ATTACHMENT_TOTAL_MB,
   isSupportedAttachmentType,
+  pastedImageFiles,
 } from '@/lib/support/attachments'
 import { shrinkImageForUpload } from '@/lib/documents/shrink-image'
 import { isShrinkableImage } from '@/lib/documents/upload-size'
@@ -367,6 +368,15 @@ export function SupportLink({
     }
   }
 
+  // A screenshot pasted into the message joins the attachments through the
+  // picker's own checks; a text paste lands in the box as before.
+  function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const images = pastedImageFiles(event.clipboardData)
+    if (images.length === 0) return
+    event.preventDefault()
+    void addFiles(images)
+  }
+
   function resetAttachments() {
     attachmentGenerationRef.current += 1
     setAttachments([])
@@ -621,6 +631,7 @@ export function SupportLink({
         ref={textareaRef}
         value={message}
         onChange={(e) => updateMessage(e.target.value)}
+        onPaste={handlePaste}
         placeholder={t('placeholder')}
         className="min-h-[120px] resize-none"
         maxLength={5000}

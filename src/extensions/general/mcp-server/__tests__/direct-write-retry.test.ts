@@ -111,10 +111,14 @@ describe('direct MCP writes are safe to retry', () => {
     expect(replaying).toEqual([
       'gnubok_auto_match_period',
       'gnubok_cancel_cash_forecast_row',
+      'gnubok_complete_byra_task',
+      'gnubok_create_byra_task',
       'gnubok_create_company',
       'gnubok_create_skill',
       'gnubok_create_transactions',
       'gnubok_generate_rot_rut_file',
+      'gnubok_remove_byra_task',
+      'gnubok_update_byra_task',
       'gnubok_upload_document',
       'gnubok_upsert_cash_forecast_rows',
     ])

@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 480 endpoints.
+  pagination, scopes), and all 491 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 480 operations. Paths are shown without
+API version `2026-05-12`, 491 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -260,7 +260,7 @@ GET /health : Health check [risk:low idempotent]
 GET /operations/{id} : Poll a long-running operation by id [scope:operations:read risk:low idempotent]
 ```
 
-### Journal entries (18)
+### Journal entries (19)
 
 Full detail: [references/journal-entries.md](references/journal-entries.md)
 
@@ -282,6 +282,7 @@ POST /companies/{companyId}/journal-entries/{id}/reverse : Storno a posted journ
 POST /companies/{companyId}/journal-entries/{id}/strike-lines : Strike lines of a posted verifikat and add replacement lines inside the same verifikat (inline rättelse) [scope:bookkeeping:write risk:high idempotent dry-run]
 POST /companies/{companyId}/journal-entries/batch-create : Create up to 50 draft journal entries (partial-success) [scope:bookkeeping:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/journal-entries/no-document-required : Mark many posted verifikat as "Inget underlag krävs" in one call [scope:bookkeeping:write risk:medium idempotent dry-run reversible]
+POST /companies/{companyId}/journal-entries/no-document-required/by-filter : Mark every verifikat missing underlag in a period, series or date range as "Inget underlag krävs", in one call [scope:bookkeeping:write risk:medium idempotent dry-run reversible]
 POST /companies/{companyId}/voucher-gap-explanations : Document a gap in the verifikationsserie (BFL 5 kap 6-7 §§) [scope:bookkeeping:write risk:low idempotent dry-run]
 ```
 
@@ -425,7 +426,7 @@ POST /companies/{companyId}/customers/merge : Merge duplicate customers into one
 POST /companies/{companyId}/customers/merges/{mergeId}/undo : Undo a customer merge [scope:customers:write risk:medium idempotent dry-run reversible]
 ```
 
-### Suppliers (AP) (50)
+### Suppliers (AP) (51)
 
 Full detail: [references/suppliers.md](references/suppliers.md)
 
@@ -458,6 +459,7 @@ POST /companies/{companyId}/supplier-invoices/{id}/approve : Approve a registere
 GET /companies/{companyId}/supplier-invoices/{id}/attestations : Where the attest of one supplier invoice stands: who attested, who is left, every decision [scope:suppliers:read risk:low idempotent]
 POST /companies/{companyId}/supplier-invoices/{id}/bank-entered : Mark a supplier invoice as entered in the internet bank ("inlagd i banken"), or clear the mark [scope:suppliers:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/{id}/book : Book a registered supplier invoice that was registered without a verifikat (the deferred Bokför step) [scope:suppliers:write risk:high idempotent dry-run]
+POST /companies/{companyId}/supplier-invoices/{id}/change-supplier : Move an unpaid, unattested supplier invoice to another supplier, correcting the registration verifikat's text inline [scope:suppliers:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/{id}/credit : Issue a credit note for a supplier invoice [scope:suppliers:write risk:high idempotent dry-run]
 PATCH /companies/{companyId}/supplier-invoices/{id}/items/{itemId} : Move one supplier-invoice line to another account, correcting the registration verifikat inline [scope:suppliers:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/{id}/mark-paid : Record a payment against a supplier invoice [scope:suppliers:write risk:medium idempotent dry-run]
@@ -482,7 +484,7 @@ DELETE /companies/{companyId}/suppliers/{id} : Archive a supplier (soft-delete) 
 POST /companies/{companyId}/suppliers/bulk-create : Create up to 50 suppliers in one call (partial-success) [scope:suppliers:write risk:low idempotent dry-run reversible]
 ```
 
-### Documents (26)
+### Documents (27)
 
 Full detail: [references/documents.md](references/documents.md)
 
@@ -507,6 +509,7 @@ PUT /companies/{companyId}/inbox-items/{id}/purchase-category : Set, or clear, w
 POST /companies/{companyId}/inbox-items/{id}/restore : Put a deleted inbox item back in the inbox, as it was deleted [scope:documents:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/inbox-items/{id}/stamp : Mark an inbox item as consumed by a journal entry [scope:documents:write risk:low idempotent]
 POST /companies/{companyId}/inbox-items/{id}/unmatch-transaction : Release an inbox item's bank transaction match [scope:documents:write risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/inbox-items/inbound-mail : List the mails the company's inbox addresses received, newest first, with what became of each [scope:documents:read risk:low idempotent]
 GET /companies/{companyId}/inbox-items/removed : List the inbox items deleted most recently that can still be put back [scope:documents:read risk:low idempotent]
 GET /companies/{companyId}/signing-requests : List the company's BankID signing requests, newest first, with every signer's status [scope:documents:read risk:low idempotent]
 POST /companies/{companyId}/signing-requests : Send an archived PDF for BankID signing: one link per signer, mailed when they have an address [scope:documents:write risk:medium idempotent dry-run]
@@ -515,7 +518,7 @@ POST /companies/{companyId}/signing-requests/{id}/cancel : Cancel an open signin
 POST /companies/{companyId}/signing-requests/{id}/signers/{signerId}/remind : Mail a pending signer again, once a day at most; the mail carries a new link and the old one stops working [scope:documents:write risk:low idempotent dry-run]
 ```
 
-### Company registers (Bolaget) (17)
+### Company registers (Bolaget) (19)
 
 Full detail: [references/company-registers.md](references/company-registers.md)
 
@@ -524,6 +527,8 @@ GET /companies/{companyId}/beneficial-owners : Read the verkliga huvudmän: the 
 POST /companies/{companyId}/beneficial-owners/assessments : Record an assessment of the verkliga huvudmän (LRVH 2:1): who they are and why, or that there is none [scope:companies:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/company-roles : List the company's roles over time (board, VD, firmatecknare, revisor, verkliga huvudmän) and the firmateckning [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/company-roles : Add a role from a date: board member, chair, suppleant, VD, vice VD, firmatecknare, revisor or contact person [scope:companies:write risk:low idempotent dry-run]
+DELETE /companies/{companyId}/company-roles/{id} : Remove a role entered by mistake, one that never held [scope:companies:write risk:low idempotent dry-run]
+POST /companies/{companyId}/company-roles/{id}/correct : Correct a role entered wrong: the person, the role, the first or last day, or when Bolagsverket registered it [scope:companies:write risk:low idempotent dry-run]
 POST /companies/{companyId}/company-roles/{id}/end : End a role on a date (the last day in it). The row is kept [scope:companies:write risk:low idempotent dry-run]
 GET /companies/{companyId}/corporate-meetings : List the company's bolagsstämmor, styrelsemöten and per capsulam decisions, newest first [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/corporate-meetings : Plan a meeting: an årsstämma (prefilled from the årsredovisning and the roles), an extra stämma, a styrelsemöte or a per capsulam decision [scope:companies:write risk:low idempotent dry-run]
@@ -539,16 +544,17 @@ POST /companies/{companyId}/share-register/events : Add a dated entry to the akt
 POST /companies/{companyId}/signatory-rules : Set the firmateckning from a date; the rule in force ends the day before [scope:companies:write risk:low idempotent dry-run]
 ```
 
-### Capital events (Bolaget) (8)
+### Capital events (Bolaget) (9)
 
 Full detail: [references/capital-events.md](references/capital-events.md)
 
 ```text
 POST /companies/{companyId}/capital-changes : Record a nyemission, fondemission or minskning av aktiekapitalet, with its allotment and its filing deadlines [scope:companies:write risk:medium idempotent dry-run]
-POST /companies/{companyId}/capital-changes/{id}/book : Book a capital change: a nyemission's payment (D bank / K 2082, 2097), or the registration of any change [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/capital-changes/{id}/book : Book a capital change: a nyemission's payment (D bank / K 2082, 2087, 2097), or the registration of any change [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/capital-events : Read the capital events: dividends with the split per holder, aktieägartillskott, and nyemission, fondemission and minskning [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/dividends : Record a dividend decided by the bolagsstämma and split it over the holders of the aktiebok [scope:companies:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/dividends/{id}/book : Book a decided dividend: D 2098 (or 2091) / K 2898 on the decision day, and freeze the split per holder [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/dividends/{id}/cancel : Cancel a dividend: withdraw a decided one, or undo a booked one by storno of its decision verifikat. A paid one is refused while its payout stands [scope:bookkeeping:write risk:high idempotent dry-run]
 POST /companies/{companyId}/dividends/{id}/pay : Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/ku31/{year} : Read the KU31 status of an inkomstår: who received a dividend, what is reported, what still blocks the file [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/shareholder-contributions : Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one [scope:bookkeeping:write risk:high idempotent dry-run]
@@ -584,7 +590,7 @@ GET /companies/{companyId}/cash-accounts : List bank/cash accounts with the bank
 POST /companies/{companyId}/cash-accounts : Create a bank account by hand (no bank connection), with the payee details invoices print, or a company card [scope:companies:write risk:low idempotent dry-run]
 PATCH /companies/{companyId}/cash-accounts/{id} : Edit a bank account: verifikationsserie, payee details, name, or turn it on/off [scope:companies:write risk:medium idempotent dry-run reversible]
 POST /companies/{companyId}/cash-accounts/{id}/set-primary : Make a bank account the company's primary [scope:companies:write risk:medium idempotent dry-run reversible]
-POST /companies/{companyId}/cash-accounts/change-ledgers : Change which 19xx ledger account bank-connected accounts book on from now on [scope:companies:write risk:medium idempotent dry-run reversible]
+POST /companies/{companyId}/cash-accounts/change-ledgers : Change which 19xx ledger account bank accounts book on from now on [scope:companies:write risk:medium idempotent dry-run reversible]
 PUT /companies/{companyId}/cash-accounts/payee-defaults : Choose which bank account invoices in a currency tell the customer to pay to [scope:companies:write risk:medium idempotent dry-run reversible]
 POST /companies/{companyId}/imports/bank : Import a bank-file (CSV / Excel / XML / CAMT053) [scope:transactions:write risk:medium idempotent]
 POST /companies/{companyId}/imports/bank/{id}/undo : Undo a bank file import: delete the rows it created that are still unbooked [scope:transactions:write risk:high idempotent dry-run]
@@ -832,6 +838,18 @@ Full detail: [references/portfolio.md](references/portfolio.md)
 
 ```text
 GET /portfolio/overview : Cross-company overview: unbooked, inbox and next deadline per company the key can reach [scope:companies:read risk:low idempotent]
+```
+
+### Firm tasks (5)
+
+Full detail: [references/byra-tasks.md](references/byra-tasks.md)
+
+```text
+GET /byra/tasks : The accounting firm's recurring tasks of one week, across the clients the key reaches [scope:companies:read risk:low idempotent]
+POST /companies/{companyId}/byra-tasks : Create a recurring task of the accounting firm for this client company [scope:tasks:write risk:low idempotent dry-run reversible]
+PATCH /companies/{companyId}/byra-tasks/{id} : Change a recurring task's title, note, owner or schedule [scope:tasks:write risk:low idempotent dry-run reversible]
+DELETE /companies/{companyId}/byra-tasks/{id} : Remove a recurring task: it no longer falls due from today [scope:tasks:write risk:low idempotent dry-run]
+POST /companies/{companyId}/byra-tasks/{id}/complete : Tick the task of one day done, or take the tick back [scope:tasks:write risk:low idempotent dry-run reversible]
 ```
 
 ## Gotchas (Swedish accounting domain)

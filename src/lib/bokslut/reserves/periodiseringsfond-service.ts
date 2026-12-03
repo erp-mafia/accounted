@@ -39,6 +39,7 @@ const SCHABLONINTAKT_RATE_BY_CLOSING_YEAR: Record<number, number> = {
   2024: 0.0262, // SLR 2023-11-30 = 2.62 %
   2025: 0.0196, // SLR 2024-11-30 = 1.96 %
   2026: 0.0255, // SLR 2025-11-30 = 2.55 %
+  2027: 0.0288, // SLR 2026-11-30 = 2.88 %
 }
 
 /**

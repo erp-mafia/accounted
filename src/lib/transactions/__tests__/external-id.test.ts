@@ -383,13 +383,28 @@ describe('reconcileStableExternalIds: the bank\'s own id (crm#2024)', () => {
     )).toEqual([covering.external_id, feedId('2026-11-16', -99, 0)])
   })
 
-  it('pairs only within one feed, one connection and one account scope', () => {
+  it('pairs across the switch: an Open Payments re-read takes the Enable Banking row its connection took over', () => {
+    // Both aggregators write the one 'eb' key, and the handover moves the
+    // Enable Banking rows onto the Open Payments connection: an entry the bank
+    // dated a day later on the first Open Payments read is still that row.
+    const covering = incomingRow('2026-11-15', -1, 0, 'other')
+    const takenOver = [storedRow('2026-11-15', -99, 0, 'fee-1', 'fee', { source: 'enable_banking' })]
+    expect(reconcileStableExternalIds([covering, incomingRow('2026-11-16', -99, 0, 'fee-1')], takenOver))
+      .toEqual([covering.external_id, feedId('2026-11-15', -99, 0)])
+  })
+
+  it('pairs only within the bank feed, one connection and one account scope', () => {
     const covering = incomingRow('2026-11-15', -1, 0, 'other')
     const stored = [storedRow('2026-11-15', -99, 0, 'fee-1')]
-    for (const over of [{ bankConnectionId: 'bc-2' }, { source: 'enable_banking' }, { source: 'csv_lunar' }]) {
+    for (const over of [{ bankConnectionId: 'bc-2' }, { source: 'csv_lunar' }]) {
       expect(reconcileStableExternalIds([covering, incomingRow('2026-11-16', -99, 0, 'fee-1', 'Fee', over)], stored))
         .toEqual([covering.external_id, feedId('2026-11-16', -99, 0)])
     }
+    // An Enable Banking row the switch did not hand over keeps its own connection.
+    expect(reconcileStableExternalIds(
+      [covering, incomingRow('2026-11-16', -99, 0, 'fee-1')],
+      [storedRow('2026-11-15', -99, 0, 'fee-1', 'fee', { source: 'enable_banking', bankConnectionId: 'bc-eb' })],
+    )).toEqual([covering.external_id, feedId('2026-11-16', -99, 0)])
     expect(reconcileStableExternalIds(
       [covering, { ...incomingRow('2026-11-16', -99, 0, 'fee-1'), external_id: 'eb_SE99_2026-11-16_-99_0' }],
       stored,

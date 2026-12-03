@@ -4,6 +4,7 @@
  */
 import { describeEvent } from './pdf-data'
 import { nextFreeShareNumber, voidedEventIds } from './register-state'
+import { isCorrectableRole } from './role-rules'
 import type { RolesView } from './roles'
 import type { ShareRegisterData } from './share-register'
 import { HOLDINGS_FLAG_ROLES, SHARE_EVENT_LABELS_SV, type RegisterParty, type ShareClass, type ShareEventKind } from './types'
@@ -225,6 +226,8 @@ export function rolesView(roles: RolesView) {
       registered_at: r.registered_at,
       decision_id: r.decision_id,
       details: r.details,
+      // Entered wrong, it is corrected or removed; else it only ends.
+      correctable: isCorrectableRole(r),
     })),
     signatory_rules: roles.signatory_rules.map((r) => ({
       signatory_rule_id: r.id,

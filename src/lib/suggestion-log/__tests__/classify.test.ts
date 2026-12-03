@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { accountProposal, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { businessAccountOfLines, classifyBankLineDecision, type BankLineFinal } from '../classify'
+import { businessAccountsOfLines } from '../business-account'
 
 const assistant = accountProposal({
   id: 'assistant:tx-1',
@@ -132,6 +133,14 @@ describe('classifyBankLineDecision', () => {
     expect(out.suggestions[1]).not.toHaveProperty('evidence')
   })
 
+  it('keeps the version of the counterpart rule that offered it', () => {
+    const out = classifyBankLineDecision({
+      proposals: [{ ...counterparty, seen_count: 4, rule_mode: 'propose', template_version: 3 }],
+      final: final(),
+    })
+    expect(out.suggestions[0].evidence).toEqual({ seen_count: 4, rule_mode: 'propose', template_version: 3 })
+  })
+
   it("bands the acted-on suggestion by the direct-booking policy, on the proposal as offered", () => {
     const on = { enabled: true }
     const habit = { ...counterparty, seen_count: 3, rule_mode: 'propose' as const }
@@ -203,5 +212,21 @@ describe('businessAccountOfLines', () => {
     expect(businessAccountOfLines(cardPurchase, ['2890'])).toBe('6540')
     // Without it 2890 is a second business account (a bank row paying a debt).
     expect(businessAccountOfLines(cardPurchase)).toBeNull()
+  })
+})
+
+describe('businessAccountsOfLines', () => {
+  it('is every business account by the same rule, each once, sorted', () => {
+    const lines = [
+      { account: '2731', debit: 200, credit: 0 },
+      { account: '2710', debit: 300, credit: 0 },
+      { account: '2710', debit: 100, credit: 0 },
+      { account: '2641', debit: 50, credit: 0 },
+      { account: '1630', debit: 0, credit: 650 },
+      { account: '1930', debit: 0, credit: 0 },
+    ]
+    expect(businessAccountsOfLines(lines)).toEqual(['1630', '2710', '2731'])
+    expect(businessAccountsOfLines([{ account: '6540' }, { account: '2890' }], ['2890'])).toEqual(['6540'])
+    expect(businessAccountsOfLines([])).toEqual([])
   })
 })

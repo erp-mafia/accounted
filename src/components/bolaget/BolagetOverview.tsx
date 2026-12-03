@@ -186,7 +186,7 @@ export function BolagetOverview({ access }: { access: BolagetHubAccess }) {
 
   return (
     <div className="space-y-8">
-      <BolagetHeader title={tNav('v3_overview')} subtitle={t('subtitle')} help={t('help')} />
+      <BolagetHeader title={tNav('v3_overview')} help={t('help')} />
       {!loaded ? (
         <LateReveal className="space-y-2">
           <Skeleton className="h-8 w-full" />

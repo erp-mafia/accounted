@@ -11,8 +11,8 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { createLogger } from '@/lib/logger'
-import { walkQuestions } from '@/lib/onboarding/question-first'
-import { listAppQuestions } from '@/lib/questions/app-answer'
+import { ANSWER_PICKUP_WINDOW_MS, walkQuestions } from '@/lib/onboarding/question-first'
+import { hasAnswerSince, listAppQuestions } from '@/lib/questions/app-answer'
 import { getWorklistCounts } from '@/lib/worklist'
 import type { UserUiState } from '@/types'
 import { countCompletedSieImports, countTransactions, readActiveBankConnections } from './hem-reads'
@@ -94,11 +94,13 @@ export async function HemFirstThingSection({
   const createdFrom = hemFirstThingCreatedFrom()
   if (createdFrom && !createdOnOrAfter(createdAt, createdFrom)) return hem
 
-  const [worklist, bankConnections, transactions, sieImports] = await Promise.all([
+  const [worklist, bankConnections, transactions, sieImports, readingAnswers] = await Promise.all([
     getWorklistCounts(supabase, companyId),
     readActiveBankConnections(companyId),
     countTransactions(companyId),
     countCompletedSieImports(companyId),
+    // An answer given a moment ago: the block says it is being gone through and reads itself again.
+    hasAnswerSince(supabase, companyId, new Date(now.getTime() - ANSWER_PICKUP_WINDOW_MS)),
   ])
   // A failed read shows the usual Hem: guessing "nothing connected" would send a connected company to the bank step.
   if (bankConnections.error || transactions.error || sieImports.error) return hem
@@ -144,6 +146,8 @@ export async function HemFirstThingSection({
           bankFileHref="/import?mode=bank"
           inboxHref={worklist.inboxHref ?? null}
           companyId={companyId}
+          proposals={worklist.counts.pending_operations ?? 0}
+          readingAnswers={readingAnswers}
         />
       }
     />

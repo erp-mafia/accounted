@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowDownTrayIcon,
@@ -37,6 +37,13 @@ export interface ReportExportItem {
 export const REPORT_TOOLBAR_SLOT_ID = 'report-toolbar-end'
 
 /**
+ * The end of the focused report page's picker row (the period, the dimension,
+ * the budget). A report's own quick filters and its search move in there, so
+ * they share the row with the period instead of starting a row of their own.
+ */
+export const REPORT_FILTER_SLOT_ID = 'report-filter-end'
+
+/**
  * The single "Exportera" affordance for a report. Replaces the scattered
  * per-format download buttons that used to float inside report card bodies.
  * `children` lets a report append a sibling action (e.g. the VAT review agent).
@@ -57,12 +64,14 @@ export function ReportExportMenu({
   const { pending, download } = useExportDownload()
   // Resolved after mount: the slot is a sibling rendered above, present
   // only on the focused report page (never on the standalone VAT page).
-  const [slot, setSlot] = useState<HTMLElement | null>(null)
-  useEffect(() => {
+  // Undefined until then, and nothing is drawn: drawn where it was mounted,
+  // the button showed in the report's own row and then jumped to the bar.
+  const [slot, setSlot] = useState<HTMLElement | null | undefined>(undefined)
+  useLayoutEffect(() => {
     setSlot(document.getElementById(REPORT_TOOLBAR_SLOT_ID))
   }, [])
   const hasItems = !!items && items.length > 0
-  if (!hasItems && !children) return null
+  if (slot === undefined || (!hasItems && !children)) return null
 
   const menu = (
     <div className="flex items-center justify-end gap-2">

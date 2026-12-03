@@ -49,7 +49,7 @@ import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { coveredDayMessage, coveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
 import { BANK_LEG_PLACEHOLDER, learnableBankPair } from '@/lib/bookkeeping/bank-leg'
 import { loadCardLedgers, needsCardLedgers } from '@/lib/cash-accounts/load-card-ledgers'
-import { guardCounterLegs } from '@/lib/cash-accounts/service'
+import { guardCounterLegs, type CurrencyCounterLeg } from '@/lib/cash-accounts/service'
 import { buildTransactionEntryLines, createTransactionJournalEntry } from '@/lib/bookkeeping/transaction-entries'
 import { finalFromCategorize, recordDecisions, snapshotSuggestions, type SuggestionSnapshot } from '@/lib/suggestion-log/record'
 import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
@@ -104,6 +104,7 @@ import type { ClearingBooking, ClearingRef } from '@/lib/transactions/clearing-p
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { invoiceMatchSide } from '@/lib/transactions/invoice-match-side'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -302,6 +303,26 @@ export interface CategorizePreview {
   transaction: Transaction
   /** The reverse-charge box booked: the one sent, or the one read off the underlag (reverseChargeBoxParam). */
   reverse_charge_kind?: ReverseChargeKind
+  /**
+   * Counter legs on a cash account kept in another currency (an own
+   * transfer): booked in kronor only, they count in that currency once that
+   * account's own row is linked to the verifikat (guardCounterLegs).
+   */
+  currency_counter_legs?: CurrencyCounterLeg[]
+}
+
+/**
+ * What the approver and the agent are told about such legs, in Swedish as
+ * the staged operation's other notes; null when there are none.
+ */
+export function currencyCounterLegsNote(legs: readonly CurrencyCounterLeg[]): string | null {
+  if (legs.length === 0) return null
+  return legs
+    .map(({ account_number, currency }) =>
+      `Konto ${account_number} förs i ${currency}, men raden på kontot bokförs bara i kronor. ` +
+      `Koppla kontots egen transaktion i ${currency} till verifikatet när den finns: då räknas raden i ${currency} och kontot kan stämmas av.`,
+    )
+    .join(' ')
 }
 
 export interface CategorizeBooked {
@@ -718,7 +739,10 @@ export async function buildCategorizeMapping(
   input: CategorizeInput,
   context: CategorizeContext,
   options: CategorizeMappingOptions,
-): Promise<{ ok: true; mappingResult: MappingResult; settlementAccount: string } | CategorizeRefusal> {
+): Promise<
+  | { ok: true; mappingResult: MappingResult; settlementAccount: string; currencyCounterLegs: CurrencyCounterLeg[] }
+  | CategorizeRefusal
+> {
   const isBusiness = input.is_business
   const { template, finalCategory, entityType, vatRegistered } = context
 
@@ -1008,7 +1032,7 @@ export async function buildCategorizeMapping(
         },
     })
   }
-  return { ok: true, mappingResult: guarded.mappingResult, settlementAccount }
+  return { ok: true, mappingResult: guarded.mappingResult, settlementAccount, currencyCounterLegs: guarded.currencyLegs }
 }
 
 // ── The service ──────────────────────────────────────────────────────
@@ -1289,7 +1313,7 @@ export async function categorizeTransaction(
     statedReverseChargeBox,
   })
   if (!mapped.ok) return { ...mapped, transaction }
-  const { mappingResult, settlementAccount } = mapped
+  const { mappingResult, settlementAccount, currencyCounterLegs } = mapped
   // A feed row (Stripe) on a day a samlingsverifikat or the migrated ledger
   // already holds is the same money a second time (accounted#101): link it to
   // that verifikat or ignore it. Bank rows are never read for. The refusal
@@ -1455,6 +1479,7 @@ export async function categorizeTransaction(
         underlag,
         transaction,
         ...(input.reverse_charge_kind ? { reverse_charge_kind: input.reverse_charge_kind } : {}),
+        ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
       },
     }
   }
@@ -1466,7 +1491,15 @@ export async function categorizeTransaction(
   // that writes no verifikat lets go of it below.
   const clearingBooking = clearingBookingFor(input.clearing_ref)
   if (clearingBooking && input.clearing_ref) {
-    const claimed = await clearingBooking.claim(supabase, companyId, input.clearing_ref.ref, txId)
+    // A claim that cannot read its record has written nothing: a refusal,
+    // like every other failure before the verifikat.
+    let claimed: boolean
+    try {
+      claimed = await clearingBooking.claim(supabase, companyId, input.clearing_ref.ref, txId)
+    } catch (err) {
+      txLog.warn('clearing claim failed', { error: err instanceof Error ? err.message : String(err) })
+      return refuseFor('INTERNAL_ERROR', undefined, { cause: err })
+    }
     if (!claimed) return refuseFor('CLEARING_RECORD_TAKEN', { clearing_ref: input.clearing_ref })
   }
   const releaseClearing = async () => {
@@ -1688,6 +1721,18 @@ export async function categorizeTransaction(
       }
     }
   }
+
+  // A counter line on another bank-fed account (a transfer to the savings
+  // account, a card bill) meets that account's open row, so the transfer's
+  // other row is not left to be booked a second time. Best-effort.
+  await linkOtherAccountRows(
+    supabase,
+    companyId,
+    userId,
+    { journalEntryId: bookedEntry.id, entryDate: bookedEntry.entry_date, lines: bookedEntry.lines ?? [] },
+    [settlementAccount],
+    txLog,
+  )
 
   // Learning runs only after the booking won its write, so it never learns
   // from a booking that did not happen. direction_mismatch = a mirrored
@@ -2170,6 +2215,18 @@ export interface BulkBookInboxFiledVatQuestion {
 }
 
 /**
+ * The same question with nothing booked: every item is prepared as it would
+ * be booked and asked, and the ones whose booking would change the underlag
+ * for a filed declaration come back skipped with the warning. What the staged
+ * proposal of the same booking tells its approver
+ * (lib/pending-operations/filed-vat-note.ts).
+ */
+export interface BulkBookInboxFiledVatAskOnly {
+  askOnly: true
+  ask: BulkBookInboxFiledVatQuestion['ask']
+}
+
+/**
  * Book each selected inbox item against its matched bank transaction with one
  * shared category + VAT treatment. Items without a matched transaction, already
  * booked, already linked to a leverantörsfaktura, or still mid AI extraction
@@ -2188,7 +2245,7 @@ export async function bulkBookMatchedInboxItems(
   userId: string,
   companyId: string,
   input: BulkBookInboxInput,
-  options: { filedVat?: BulkBookInboxFiledVatQuestion } = {},
+  options: { filedVat?: BulkBookInboxFiledVatQuestion | BulkBookInboxFiledVatAskOnly } = {},
 ): Promise<BulkBookInboxResult> {
   const { item_ids, category, vat_treatment, vat_amount, notes, allow_duplicate, dimensions } = input
 
@@ -2334,10 +2391,11 @@ export async function bulkBookMatchedInboxItems(
         categorizeInputFromStaged(booking),
         matchedTransactionOptions(booking, exclude),
       )
-      if (filedVat && !options.filedVat.confirmed) {
+      if (filedVat && ('askOnly' in options.filedVat || !options.filedVat.confirmed)) {
         skipped.push({ item_id: itemId, reason: 'filed_vat_period', detail: filedVat.message_sv, warning: filedVat })
         continue
       }
+      if ('askOnly' in options.filedVat) continue
     }
 
     // The model's reading of the underlag, taken before the booking.
@@ -2394,7 +2452,7 @@ export async function bulkBookMatchedInboxItems(
       transaction_id: bookedTxId,
       journal_entry_id: bookedJeId,
     })
-    if (filedVat && bookedJeId) await options.filedVat?.record(bookedJeId, filedVat)
+    if (filedVat && bookedJeId && options.filedVat && 'record' in options.filedVat) await options.filedVat.record(bookedJeId, filedVat)
 
     // The bank line's own row came from categorizeMatchedTransaction; this
     // one records the underlag: booked as read, or with a total that differs.

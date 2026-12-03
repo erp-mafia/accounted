@@ -1,5 +1,6 @@
 'use client'
 
+import { useCallback, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -8,7 +9,6 @@ import { InvoiceSettingsForm } from '@/components/settings/InvoiceSettingsForm'
 import { InvoiceTypesSettings } from '@/components/settings/InvoiceTypesSettings'
 import { InvoicePaymentLinkSettings } from '@/components/settings/InvoicePaymentLinkSettings'
 import { InvoicePaymentAccountsSettings } from '@/components/settings/InvoicePaymentAccountsSettings'
-import { SendOrderSettingsRow } from '@/components/invoices/send-order/SendOrderSettingsRow'
 import { InvoicePreviewCard } from '@/components/settings/InvoicePreviewCard'
 import { NavGateToggle } from '@/components/settings/NavGateToggle'
 import { PdfPrintSettings } from '@/components/settings/PdfPrintSettings'
@@ -19,6 +19,7 @@ import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSk
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsSectionHeader, SettingsViewerScope } from '@/components/settings/SettingsRows'
 import { SwedbankFileIdsSettings, swedbankFileIdUpdates } from '@/components/settings/SwedbankFileIdsSettings'
 import { NordeaSignerIdSettings, nordeaSignerIdUpdates } from '@/components/settings/NordeaSignerIdSettings'
+import { useCompany } from '@/contexts/CompanyContext'
 import { useSettings } from '@/components/settings/useSettings'
 import type { CompanySettings } from '@/types'
 
@@ -29,6 +30,12 @@ export function InvoicingSettingsContent() {
   const tConnections = useTranslations('settings_connections')
   const { settings, isLoading, updateSettings, refetch } = useSettings()
   const collections = useCollectionsAvailability()
+  const [accountsRead, setAccountsRead] = useState(false)
+  const onAccountsRead = useCallback(() => setAccountsRead(true), [])
+  // Only an owner or admin sees the accounts: for anyone else nothing above
+  // the form has a length to wait for.
+  const { role } = useCompany()
+  const awaitingAccounts = (role === 'owner' || role === 'admin') && !accountsRead
 
   if (isLoading) return <SettingsLoadingSkeleton />
   if (!settings) return <SettingsLoadError onRetry={refetch} />
@@ -62,59 +69,60 @@ export function InvoicingSettingsContent() {
       />
 
       {/* Owner/admin only: the component gates itself on role. */}
-      <InvoicePaymentAccountsSettings settings={settings} onUpdate={updateSettings} />
+      <InvoicePaymentAccountsSettings settings={settings} onUpdate={updateSettings} onRead={onAccountsRead} />
 
-      <SettingsFormWrapper onSave={handleSave}>
-        {/* Swedbank's ids and Nordea's Signer ID for payment files, next to
-            the bank details above: owner/admin of a company at that bank
-            only, saved with this form. */}
-        <SwedbankFileIdsSettings settings={settings} />
-        <NordeaSignerIdSettings settings={settings} />
-        <InvoiceSettingsForm
-          settings={settings}
-          // Invoice kinds on/off, right after Fakturainställningar: each
-          // switch saves itself, independent of the form's Spara. Kundorder
-          // sits beside them: its menu row lives under Fakturering, where
-          // people look for the switch (crm#1513).
-          afterInvoiceSettings={
-            <>
-              <InvoiceTypesSettings />
-              <SettingsGroup>
-                <NavGateToggle setting="sales_orders_enabled" namespace="sales_orders" href="/sales-orders" />
-              </SettingsGroup>
-            </>
-          }
-        />
-        {/* Självfakturor on the purchase side, saved with this form (crm#1367). */}
-        <SelfBillingSettings settings={settings} />
-      </SettingsFormWrapper>
+      {/* Shown once the accounts above have their length: they came later and
+          pushed every field of the form down while it was being used. */}
+      <div className={awaitingAccounts ? 'invisible' : undefined}>
+        <SettingsFormWrapper onSave={handleSave}>
+          {/* Swedbank's ids and Nordea's Signer ID for payment files, next to
+              the bank details above: owner/admin of a company at that bank
+              only, saved with this form. */}
+          <SwedbankFileIdsSettings settings={settings} />
+          <NordeaSignerIdSettings settings={settings} />
+          <InvoiceSettingsForm
+            settings={settings}
+            // Invoice kinds on/off, right after Fakturainställningar: each
+            // switch saves itself, independent of the form's Spara. Kundorder
+            // sits beside them: its menu row lives under Fakturering, where
+            // people look for the switch (crm#1513).
+            afterInvoiceSettings={
+              <>
+                <InvoiceTypesSettings />
+                <SettingsGroup>
+                  <NavGateToggle setting="sales_orders_enabled" namespace="sales_orders" href="/sales-orders" />
+                </SettingsGroup>
+              </>
+            }
+          />
+          {/* Självfakturor on the purchase side, saved with this form (crm#1367). */}
+          <SelfBillingSettings settings={settings} />
+        </SettingsFormWrapper>
 
-      {/* Payment link opt-in: saves individually via toggle switch */}
-      <SettingsViewerScope>
-        <InvoicePaymentLinkSettings settings={settings} onUpdate={updateSettings} />
-      </SettingsViewerScope>
+        {/* Payment link opt-in: saves individually via toggle switch */}
+        <SettingsViewerScope>
+          <InvoicePaymentLinkSettings settings={settings} onUpdate={updateSettings} />
+        </SettingsViewerScope>
 
-      {/* The order invoices go out in: saves itself, owner/admin only. */}
-      <SendOrderSettingsRow settings={settings} />
+        {/* PDF settings: saves individually via toggle switches */}
+        <SettingsViewerScope>
+          <PdfPrintSettings settings={settings} onUpdate={updateSettings} />
+        </SettingsViewerScope>
 
-      {/* PDF settings: saves individually via toggle switches */}
-      <SettingsViewerScope>
-        <PdfPrintSettings settings={settings} onUpdate={updateSettings} />
-      </SettingsViewerScope>
-
-      {/* Påminnelser och inkasso lives under Kopplingar; linked here only
-          where the installation offers it or a connection exists. */}
-      {collectionsEntryShown(collections) ? (
-        <SettingsGroup>
-          <SettingsRow label={tCollections('title')} help={tConnections('collections_help')}>
-            <SettingsRowEnd>
-              <Button variant="outline" asChild>
-                <Link href="/settings/collections">{tConnections('open')}</Link>
-              </Button>
-            </SettingsRowEnd>
-          </SettingsRow>
-        </SettingsGroup>
-      ) : null}
+        {/* Påminnelser och inkasso lives under Kopplingar; linked here only
+            where the installation offers it or a connection exists. */}
+        {collectionsEntryShown(collections) ? (
+          <SettingsGroup>
+            <SettingsRow label={tCollections('title')} help={tConnections('collections_help')}>
+              <SettingsRowEnd>
+                <Button variant="outline" asChild>
+                  <Link href="/settings/collections">{tConnections('open')}</Link>
+                </Button>
+              </SettingsRowEnd>
+            </SettingsRow>
+          </SettingsGroup>
+        ) : null}
+      </div>
     </div>
   )
 }

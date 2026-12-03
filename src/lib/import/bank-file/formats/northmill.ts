@@ -132,7 +132,7 @@ export const northmillFormat: BankFileFormat = {
         date,
         description: description.trim(),
         amount,
-        currency: 'SEK',
+        currency: null,
         balance,
         reference: null,
         counterparty: null,

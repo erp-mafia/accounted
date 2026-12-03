@@ -16,6 +16,7 @@ import { BookTransactionSchema } from '@/lib/api/schemas'
 import { detectKonteringBookingDuplicate } from '@/lib/transactions/skattekonto-tax-double'
 import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
 import { finalFromLines, linesOf, recordDecisions, snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { duplicateCheck, passed, type DecisionCheck, type DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -407,6 +408,17 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }], user.id)
 
     await propagateUnderlagForBookedTransaction(supabase, companyId, id, journalEntry.id)
+
+    // A typed line on another bank-fed account (a transfer to the savings
+    // account) meets that account's open row. Best-effort.
+    await linkOtherAccountRows(
+      supabase,
+      companyId,
+      user.id,
+      { journalEntryId: journalEntry.id, entryDate: journalEntry.entry_date, lines },
+      [settlementAccount],
+      log,
+    )
 
     // Emit event (non-blocking)
     try {

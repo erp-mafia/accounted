@@ -20,6 +20,7 @@ vi.mock('@/lib/invoices/voucher-matching', async (importOriginal) => ({
 
 import { tools } from '../server'
 import { toToolError } from '../tool-result'
+import { DimensionResolutionError } from '../dimensions'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const tool = (name: string) => {
@@ -335,5 +336,104 @@ describe('registry codes the refusal already had', () => {
       message_sv: getErrorEntry('LINK_VOUCHER_AMOUNT_EXCEEDS_REMAINING')!.message_sv,
     })
     expect(error.message_en).toContain('Details: {"ar_credit":313,"remaining":312}')
+  })
+})
+
+// Refusals production answered as UNKNOWN_ERROR (mcp.tool_called, 30 days to
+// 2026-12-02): plain Errors whose sentence was right but whose code told the
+// agent nothing, so one agent sent the same link eleven times. Each now
+// carries the registry code its sibling door already used.
+describe('state refusals carry their registry code, not UNKNOWN_ERROR', () => {
+  const SI_ID = '5f1a0000-0000-4000-8000-000000000004'
+
+  it('link_invoice_to_voucher: a paid invoice is MATCH_INVOICE_NOT_OPEN', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inv-1', invoice_number: '1042', status: 'paid', document_type: 'invoice', currency: 'SEK', remaining_amount: 0 } })
+    const error = await refusal('gnubok_link_invoice_to_voucher', { invoice_id: 'inv-1', journal_entry_id: JE_ID }, supabase)
+
+    expect(error).toMatchObject({ code: 'MATCH_INVOICE_NOT_OPEN', retryable: false })
+    expect(error.message_en).toContain('must be sent, overdue, or partially_paid')
+    expect(mockValidateInvoiceLink).not.toHaveBeenCalled()
+  })
+
+  it('link_supplier_invoice_to_voucher: a missing supplier invoice is NOT_FOUND', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: NO_ROW })
+    expect(await refusal('gnubok_link_supplier_invoice_to_voucher', { supplier_invoice_id: SI_ID, journal_entry_id: JE_ID }, supabase))
+      .toMatchObject({ code: 'NOT_FOUND', retryable: false, message_en: 'Supplier invoice not found' })
+  })
+
+  it('find_voucher_candidates_for_supplier_invoice: an unknown id is NOT_FOUND, as the customer-invoice twin answers', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: NO_ROW })
+    expect(await refusal('gnubok_find_voucher_candidates_for_supplier_invoice', { supplier_invoice_id: SI_ID }, supabase))
+      .toMatchObject({ code: 'NOT_FOUND', retryable: false })
+  })
+
+  it('find_voucher_candidates_for_supplier_invoice: a statement timeout stays transient, not a wrong id', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: TIMEOUT })
+    const error = await refusal('gnubok_find_voucher_candidates_for_supplier_invoice', { supplier_invoice_id: SI_ID }, supabase)
+    expect(error.code).not.toBe('NOT_FOUND')
+    expect(error.retryable).toBe(true)
+  })
+
+  it('create_invoice: an unknown customer is CUSTOMER_NOT_FOUND', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: NO_ROW })
+    const error = await refusal('gnubok_create_invoice', {
+      customer_id: '0c0c0000-0000-4000-8000-000000000005',
+      items: [{ description: 'Konsult', quantity: 1, unit: 'tim', unit_price: 1000 }],
+    }, supabase)
+    expect(error).toMatchObject({ code: 'CUSTOMER_NOT_FOUND', retryable: false })
+  })
+
+  it('approve_pending_operation: a high-risk operation without confirmed names the argument', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: OP_ID, company_id: 'company-1', status: 'pending', operation_type: 'create_voucher', risk_level: 'high', params: {} } })
+    const error = await refusal('gnubok_approve_pending_operation', { operation_id: OP_ID }, supabase)
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false })
+    expect(error.message_en).toContain('pass confirmed=true')
+    expect(error.message_sv).toContain('confirmed')
+  })
+})
+
+describe('the refusals still seen as UNKNOWN_ERROR carry a code', () => {
+  it('generate_rot_rut_file: an unknown deduction_type names the argument', async () => {
+    const from = vi.fn()
+    const error = await refusal('gnubok_generate_rot_rut_file', { deduction_type: 'roth' }, { from })
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_sv: 'deduction_type: Ogiltigt värde.' })
+    expect(error.message_en).toBe('deduction_type must be rot, rut or gron_teknik')
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('a dimension value the register cannot resolve is VALIDATION_ERROR with its Swedish reason', async () => {
+    const message = 'Okänt kostnadsställe: "KVADRAT" (dimension 1). Skapa värdet i registret först.'
+    const error = toToolError(new DimensionResolutionError(message, 1, 'KVADRAT')).error
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_en: message })
+    expect(error.message_sv).toBe(`dimensions: ${message}`)
+  })
+
+  it('bulk_book_inbox_items: nothing bookable is INBOX_BOOK_NOTHING_BOOKABLE with the counts in Swedish', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'inbox-1', matched_transaction_id: null, created_journal_entry_id: null, created_supplier_invoice_id: null }] })
+    const error = await refusal('gnubok_bulk_book_inbox_items', { item_ids: ['inbox-1', 'inbox-2'], category: 'expense_other' }, supabase)
+
+    expect(error).toMatchObject({ code: 'INBOX_BOOK_NOTHING_BOOKABLE', retryable: false })
+    expect(error.message_sv).toContain('Inga av de 2 valda underlagen kan bokföras: 1 saknar matchad banktransaktion, 0 är redan bokförda, 1 hittades inte.')
+    expect(error.remediation?.tool).toBe('gnubok_match_transaction_to_invoice')
+  })
+
+  it('the new codes are registered, permanent, and keep the Swedish text the site composes', () => {
+    for (const code of ['INBOX_BOOK_NOTHING_BOOKABLE', 'SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
+      expect(getErrorEntry(code), code).toMatchObject({ retryable: false, thrown_message_sv: true })
+    }
+    // A row booked by hand stays open until it is linked: both hints say so.
+    for (const code of ['SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
+      expect(getErrorEntry(code)?.remediation?.description, code).toMatch(/gnubok_create_voucher.*gnubok_reconcile_match/)
+    }
   })
 })

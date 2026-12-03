@@ -140,7 +140,7 @@ async function supplier(w: Pick<World, 'userId' | 'companyId'>, name: string, or
 /** A supplier invoice in the inbox: its document in the archive and what extraction read off it. */
 async function inboxInvoice(
   w: World,
-  opts: { amount?: number; date: string; supplierId?: string; supplierName?: string; account?: string },
+  opts: { amount?: number; date: string; supplierId?: string; supplierName?: string; account?: string; reference?: string },
 ): Promise<string> {
   const amount = opts.amount ?? 1249
   const net = Math.round((amount / 1.25) * 100) / 100
@@ -153,7 +153,13 @@ async function inboxInvoice(
   const extracted = {
     documentKind: 'supplier_invoice',
     supplier: { name: opts.supplierName ?? 'Telia Sverige AB' },
-    invoice: { invoiceNumber: `F-${randomUUID().slice(0, 8)}`, invoiceDate: opts.date, dueDate: '2026-12-31', currency: 'SEK' },
+    invoice: {
+      invoiceNumber: `F-${randomUUID().slice(0, 8)}`,
+      invoiceDate: opts.date,
+      dueDate: '2026-12-31',
+      currency: 'SEK',
+      ...(opts.reference ? { paymentReference: opts.reference } : {}),
+    },
     totals: { subtotal: net, vat, total: amount },
     lineItems: [
       { description: 'Mobilabonnemang', quantity: 1, unitPrice: net, lineTotal: net, vatRate: 25, ...(opts.account ? { accountSuggestion: opts.account } : {}) },
@@ -165,6 +171,20 @@ async function inboxInvoice(
     [w.userId, w.companyId, doc[0].id, opts.supplierId ?? w.supplierId, JSON.stringify(extracted)],
   )
   return rows[0].id as string
+}
+
+/** A rule for Telia's invoices on 6212 at 25 %, up to 5 000 kr, accepted by the owner. */
+async function supplierRule(w: World): Promise<void> {
+  const { rows } = await getPool().query(
+    `SELECT public.create_company_grant(
+       p_company_id => $1, p_decided_by => $2, p_actor_type => 'user', p_actor_label => 'owner@example.se', p_pending_operation_id => NULL,
+       p_operation_type => 'create_supplier_invoice_from_inbox', p_counterparty_key => NULL, p_counterparty_label => 'Telia Sverige AB',
+       p_direction => 'out', p_category => NULL, p_vat_treatment => 'standard_25', p_reverse_charge_kind => NULL, p_account_number => NULL,
+       p_line_accounts => ARRAY['2440','2641','6212'], p_amount_limit_sek => 5000, p_monthly_limit_sek => NULL, p_credential_scope => 'any',
+       p_credential_id => NULL, p_evidence => '{}'::jsonb, p_supplier_id => $3, p_item_lines => ARRAY['6212:25']) AS r`,
+    [w.companyId, w.userId, w.supplierId],
+  )
+  expect(rows[0].r).toMatchObject({ ok: true })
 }
 
 /** What the agent does: the MCP tool stages, the dispatcher's grant door decides. */
@@ -375,18 +395,58 @@ describe('grants slice 2 exit check: a known supplier invoice suggested, accepte
     expect(report!.events.some((e) => e.event === 'Bokfört automatiskt enligt regel')).toBe(true)
   }, 60_000)
 
+  it('holds an invoice whose OCR another invoice carries, and one in a filed momsperiod, for a person, naming each reason (crm#2253)', async () => {
+    const w = await seedWorld()
+    await supplierRule(w)
+
+    // The first invoice with the OCR books under the rule: nothing else carries it.
+    const first = await agentStages(w, await inboxInvoice(w, { amount: 1249, date: '2026-06-05', reference: '7350 0123 4567 89' }))
+    expect(first).toMatchObject({ operation_status: 'committed', grant: { applied: true, status: 'committed' } })
+    expect((await pendingOperation(first.operation_id as string)).preview_data).not.toHaveProperty('payment_reference_reused')
+
+    // The next one with the same OCR (another number, date and amount) may be the same invoice again: it waits.
+    const again = await agentStages(w, await inboxInvoice(w, { amount: 1299, date: '2026-07-03', reference: '73500123456789' }))
+    expect(again).toMatchObject({
+      staged: true,
+      grant: { applied: false, reason: 'payment_reference_reused' },
+      approve: expect.any(Object),
+      message: expect.stringContaining('did not apply (the payment reference is already on another invoice of this supplier)'),
+    })
+    const held = await pendingOperation(again.operation_id as string)
+    expect(held.status).toBe('pending')
+    const reused = (held.preview_data as Record<string, unknown>).payment_reference_reused as Record<string, unknown>
+    expect(reused).toMatchObject({ count: 1, twin: false, invoice: { invoice_date: '2026-06-05', total: 1249, payment: { state: 'unpaid' } } })
+    expect(String(reused.note)).toMatch(/^The reference is already on invoice F-/)
+    expect(String((held.preview_data as Record<string, unknown>).compliance_warning)).toMatch(/Referensen används redan på faktura F-/)
+
+    // A momsdeklaration on record as filed: an invoice dated in its quarter waits too.
+    await getPool().query(
+      `INSERT INTO public.deadlines
+         (company_id, user_id, title, due_date, deadline_type, tax_deadline_type, tax_period, is_completed, completed_at, status)
+       VALUES ($1, $2, 'Momsdeklaration 2026-Q2', '2026-08-12', 'tax', 'moms_quarterly', '2026-Q2', true, '2026-08-10T10:00:00Z', 'submitted')`,
+      [w.companyId, w.userId],
+    )
+    const late = await agentStages(w, await inboxInvoice(w, { amount: 1249, date: '2026-06-20' }))
+    expect(late).toMatchObject({ staged: true, grant: { applied: false, reason: 'filed_vat_period' } })
+    const lateOp = await pendingOperation(late.operation_id as string)
+    expect(lateOp.status).toBe('pending')
+    const preview = lateOp.preview_data as Record<string, unknown>
+    expect(preview.filed_vat_periods).toEqual([
+      expect.objectContaining({ tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-10' }),
+    ])
+    expect(String(preview.compliance_warning)).toContain(
+      'Momsdeklarationen för 2026-Q2 är redan inlämnad (2026-08-10), och leverantörsfakturans verifikation ändrar underlaget för den.',
+    )
+    expect(String(late.message)).toContain('WARNING: Momsdeklarationen för 2026-Q2')
+
+    // The control: the same kind of invoice after the quarter, without the OCR, still books under the rule.
+    const after = await agentStages(w, await inboxInvoice(w, { amount: 1249, date: '2026-07-10' }))
+    expect(after).toMatchObject({ operation_status: 'committed', grant: { applied: true, status: 'committed' } })
+  }, 60_000)
+
   it('turns a supplier rule that exists off with GRANT_SUGGESTIONS: the next matching invoice waits for a person', async () => {
     const w = await seedWorld()
-    const { rows } = await getPool().query(
-      `SELECT public.create_company_grant(
-         p_company_id => $1, p_decided_by => $2, p_actor_type => 'user', p_actor_label => 'owner@example.se', p_pending_operation_id => NULL,
-         p_operation_type => 'create_supplier_invoice_from_inbox', p_counterparty_key => NULL, p_counterparty_label => 'Telia Sverige AB',
-         p_direction => 'out', p_category => NULL, p_vat_treatment => 'standard_25', p_reverse_charge_kind => NULL, p_account_number => NULL,
-         p_line_accounts => ARRAY['2440','2641','6212'], p_amount_limit_sek => 5000, p_monthly_limit_sek => NULL, p_credential_scope => 'any',
-         p_credential_id => NULL, p_evidence => '{}'::jsonb, p_supplier_id => $3, p_item_lines => ARRAY['6212:25']) AS r`,
-      [w.companyId, w.userId, w.supplierId],
-    )
-    expect(rows[0].r).toMatchObject({ ok: true })
+    await supplierRule(w)
     process.env.GRANT_SUGGESTIONS = 'false'
     try {
       const staged = await agentStages(w, await inboxInvoice(w, { amount: 1249, date: '2026-06-05' }))

@@ -389,8 +389,10 @@ describe('gnubok_vat_declaration_submit', () => {
     mockBuildMomsuppgift.mockResolvedValue({ redovisare: '165560000000', redovisningsperiod: '202503', momsuppgift: { summaMoms: 100 }, declaration: COMPLETE_VAT_DECLARATION })
     mockSkvRequest.mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: 'OK' }) })
     const { supabase, enqueue } = createQueuedMockSupabase()
-    // The lock offer and then stagePendingOperation each read how the books
-    // stand on the last day (company_settings + fiscal_periods); then the insert.
+    // The company's own cadence first; then the lock offer and
+    // stagePendingOperation each read how the books stand on the last day
+    // (company_settings + fiscal_periods); then the insert.
+    enqueue({ data: { moms_period: 'monthly' } })
     for (let read = 0; read < 4; read++) enqueue({ data: null })
     enqueue({ data: { id: 'op-1' }, error: null })
 
@@ -420,7 +422,9 @@ describe('VAT filing tools: the offer to lock the books through the filed period
     mockBuildMomsuppgift.mockResolvedValue({ redovisare: '165560000000', redovisningsperiod: '202503', momsuppgift: { summaMoms: 100 }, declaration: COMPLETE_VAT_DECLARATION })
     mockSkvRequest.mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: 'OK' }) })
     const { supabase, enqueue } = createQueuedMockSupabase()
-    // The offer reads the lock date and the company's räkenskapsår ...
+    // The company's own cadence ...
+    enqueue({ data: { moms_period: 'monthly' } })
+    // ... then the offer reads the lock date and the company's räkenskapsår ...
     enqueue({ data: { bookkeeping_locked_through: lockedThrough } })
     enqueue({ data: [YEAR_2024, OPEN_YEAR] })
     // ... and stagePendingOperation the status of the same day, for period_status.
@@ -527,6 +531,61 @@ describe('VAT filing tools: the offer to lock the books through the filed period
     )
 
     expect(result).not.toHaveProperty('next')
+  })
+})
+
+describe("gnubok_vat_declaration_submit: the company's own cadence", () => {
+  // Skatteverket knows a declaration by its last month alone (202609). A
+  // quarter staged for a company that declares monthly was signed as the
+  // company's September, with the whole quarter's moms in it.
+  type Refusal = Error & { code?: string; issues?: Array<{ field: string; message: string }> }
+
+  it('refuses a quarter for a company that declares monthly: no ledger read, no Skatteverket call, nothing staged', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { moms_period: 'monthly' } })
+
+    const thrown = await vatSubmit
+      .execute({ period_type: 'quarterly', year: 2026, period: 3 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (err: unknown) => err as Refusal)
+
+    expect(thrown?.code).toBe('VALIDATION_ERROR')
+    expect(thrown?.message).toContain('period_type=monthly')
+    expect(thrown?.issues).toEqual([{ field: 'period_type', message: expect.stringContaining('per månad') }])
+    expect(mockBuildMomsuppgift).not.toHaveBeenCalled()
+    expect(mockSkvRequest).not.toHaveBeenCalled()
+    expect(findCalls('pending_operations', 'insert')).toEqual([])
+  })
+
+  it.each([
+    ['yearly', 'quarterly', { period_type: 'quarterly', year: 2026, period: 4 }],
+    ['quarterly', 'monthly', { period_type: 'monthly', year: 2026, period: 9 }],
+    ['quarterly', 'yearly', { period_type: 'yearly', year: 2026 }],
+  ])('refuses for a company that declares %s a %s period too', async (momsPeriod, _asked, args) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { moms_period: momsPeriod } })
+
+    const thrown = await vatSubmit
+      .execute(args, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (err: unknown) => err as Refusal)
+
+    expect(thrown?.code).toBe('VALIDATION_ERROR')
+    expect(thrown?.message).toContain(`period_type=${momsPeriod}`)
+    expect(mockSkvRequest).not.toHaveBeenCalled()
+  })
+
+  it('stages when the company has set no momsperiod: there is nothing to compare with', async () => {
+    mockBuildMomsuppgift.mockResolvedValue({ redovisare: '165560000000', redovisningsperiod: '202609', momsuppgift: { summaMoms: 100 }, declaration: COMPLETE_VAT_DECLARATION })
+    mockSkvRequest.mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: 'OK' }) })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { moms_period: null } })
+    for (let read = 0; read < 4; read++) enqueue({ data: null })
+    enqueue({ data: { id: 'op-1' }, error: null })
+
+    const result = (await vatSubmit.execute(
+      { period_type: 'quarterly', year: 2026, period: 3 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )) as { staged: boolean }
+
+    expect(result.staged).toBe(true)
   })
 })
 

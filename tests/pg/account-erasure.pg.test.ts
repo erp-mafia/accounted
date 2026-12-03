@@ -206,6 +206,7 @@ const RETAINED = new Set([
   'supplier_payment_batches.user_id',
   'suppliers.user_id',
   'pos_sales_days.booked_by',
+  'webshop_orders.hidden_by',
   'webshop_orders.manually_booked_by',
   'webshop_orders.user_id',
   'webshop_payouts.user_id',
@@ -246,6 +247,13 @@ const RETAINED = new Set([
   // Who filed and who answered a question put to the company: the company keeps its question list.
   'company_questions.answered_by',
   'company_questions.created_by_user_id',
+  // A byrå's recurring tasks for a client: who created each one, who owns it
+  // and who ticked each occurrence done. The firm's record of the work it did
+  // for the client; an erased owner leaves the team, and the week view then
+  // shows the task as having no owner.
+  'byra_task_rules.assignee_user_id',
+  'byra_task_rules.created_by',
+  'byra_task_completions.done_by',
   'agent_profiles.verified_by_user_id',
   'company_skills.created_by',
   'community_feedback.user_id', // An upvote on a shared item: one count among others, no personal content.
@@ -268,6 +276,10 @@ const RETAINED = new Set([
   'companies.created_by',
   'company_invitations.invited_by',
   'company_members.invited_by',
+  // Who at a byrå asked to take the company in and which owner answered: the
+  // company's record of how it joined the byrå's client list.
+  'company_team_transfer_requests.decided_by',
+  'company_team_transfer_requests.requested_by',
   'company_settings.user_id',
   'counterparty_aliases.user_id',
   'deadlines.user_id',

@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -638,17 +639,16 @@ export default function MileagePage() {
       )}
 
       {loading ? (
-        <LateReveal role="status">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="hidden h-3.5 w-48 sm:block" />
-              <Skeleton className="ml-auto h-3.5 w-10" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-20' },
+            { bar: 'w-40' },
+            { bar: 'w-48', cell: 'w-full hidden sm:table-cell' },
+            { bar: 'w-10', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailed && trips.length === 0 ? (
         <LoadError title={t('load_error')} onRetry={() => void loadTrips()} />
       ) : visibleTrips.length === 0 && trips.length > 0 ? (

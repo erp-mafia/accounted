@@ -19,6 +19,9 @@ vi.mock('@/lib/composition/ledger-move-twins', () => ({
   },
 }))
 
+const ensureChartAccount = vi.fn()
+vi.mock('@/lib/cash-accounts/invoice-payee', () => ({ ensureChartAccount: (...a: unknown[]) => ensureChartAccount(...a) }))
+
 import { changeBankAccountLedgers, changeCashAccountLedgers } from '../ledger-change'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
@@ -527,12 +530,12 @@ describe('changeCashAccountLedgers', () => {
     expect(saved()).toBeUndefined()
   })
 
-  it('refuses an unknown account, one no bank connection syncs, and accounts of two connections', async () => {
+  it('refuses an unknown account, one its connection does not sync, and accounts of two connections', async () => {
     const { ctx } = setup({
       accounts: [account('1111')],
       cash: [
         cashRow('cash-a', '1111', '1947'),
-        cashRow('cash-manual', null, '1940'),
+        cashRow('cash-unsynced', null, '1940', { bank_connection_id: CONNECTION }),
         cashRow('cash-other', '9999', '1932', { bank_connection_id: 'conn-2' }),
       ],
     })
@@ -540,7 +543,7 @@ describe('changeCashAccountLedgers', () => {
       changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: 'nope', ledger_account: '1945' }] }),
     ).resolves.toMatchObject({ ok: false, code: 'CASH_ACCOUNT_NOT_FOUND' })
     await expect(
-      changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: 'cash-manual', ledger_account: '1945' }] }),
+      changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: 'cash-unsynced', ledger_account: '1945' }] }),
     ).resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_bank_connected' } })
     await expect(
       changeCashAccountLedgers(ctx, {
@@ -561,3 +564,89 @@ describe('changeCashAccountLedgers', () => {
   })
 })
 
+
+describe('changeCashAccountLedgers on an account no bank connection holds', () => {
+  const manual = (ledger = '1932') => cashRow('cash-manual', null, ledger, { name: 'PayPal EUR', currency: 'EUR' })
+  const ask = (ledger: string) => ({ accounts: [{ cash_account_id: 'cash-manual', ledger_account: ledger }] })
+
+  /** The account's row, who holds the asked number, and what the UPDATE answers. */
+  function setupManual(options: { row?: unknown; holder?: unknown; update?: { data?: unknown; error?: unknown }; booked?: number; unbooked?: number } = {}) {
+    const mock = setup({ accounts: [], cash: [], booked: options.booked, unbooked: options.unbooked })
+    mock.setTable('cash_accounts', () => {
+      if (mock.findCalls('cash_accounts', 'update').length > 0) return options.update ?? { data: [{ id: 'cash-manual' }] }
+      if (mock.findCalls('cash_accounts', 'maybeSingle').length > 0) return { data: options.holder ?? null }
+      return { data: [options.row ?? manual()] }
+    })
+    return { ...mock, updates: () => mock.findCalls('cash_accounts', 'update').map(([values]) => values) }
+  }
+
+  it('previews the move with its counts and writes nothing', async () => {
+    const { ctx, updates } = setupManual({ booked: 2, unbooked: 7 })
+    await expect(changeCashAccountLedgers(ctx, ask('1945'), { dryRun: true })).resolves.toEqual({
+      ok: true,
+      dryRun: true,
+      preview: {
+        connection_id: null,
+        moves: [{
+          name: 'PayPal EUR', iban_last4: null, currency: 'EUR', cash_account_id: 'cash-manual',
+          from_ledger: '1932', to_ledger: '1945', booked_rows: 2, unbooked_rows: 7, swapped: false,
+        }],
+      },
+    })
+    expect(updates()).toEqual([])
+    expect(ensureChartAccount).not.toHaveBeenCalled()
+    expect(requireCompanyAdmin).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-ledgers the row in place, on the number it was read with and only while no connection holds it', async () => {
+    const { ctx, updates, findCalls, saved } = setupManual()
+    const outcome = await changeCashAccountLedgers(ctx, ask('1945'))
+    expect(outcome).toMatchObject({ ok: true, data: { connection_id: null, moves: [{ from_ledger: '1932', to_ledger: '1945' }] } })
+    expect(ensureChartAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, 'user-1', '1945', 'Bankkonto EUR')
+    expect(updates()).toEqual([{ ledger_account: '1945' }])
+    expect(findCalls('cash_accounts', 'eq')).toEqual(expect.arrayContaining([['company_id', COMPANY], ['id', 'cash-manual'], ['ledger_account', '1932']]))
+    expect(findCalls('cash_accounts', 'is')).toEqual([['bank_connection_id', null]])
+    expect(saved()).toBeUndefined()
+  })
+
+  it('refuses a number another row holds, also one taken since the read', async () => {
+    const held = setupManual({ holder: { id: 'cash-other' } })
+    await expect(changeCashAccountLedgers(held.ctx, ask('1945'), { dryRun: true }))
+      .resolves.toMatchObject({ ok: false, code: 'CASH_ACCOUNT_LEDGER_TAKEN', messageSv: expect.stringMatching(/^1945 används redan/), details: { ledger_account: '1945' } })
+    const raced = setupManual({ update: { error: { code: '23505', message: 'duplicate key' } } })
+    await expect(changeCashAccountLedgers(raced.ctx, ask('1945'))).resolves.toMatchObject({ ok: false, code: 'CASH_ACCOUNT_LEDGER_TAKEN' })
+  })
+
+  it('refuses when the account was moved or connected since the read', async () => {
+    const { ctx } = setupManual({ update: { data: [] } })
+    await expect(changeCashAccountLedgers(ctx, ask('1945'))).resolves.toMatchObject({ ok: false, code: 'BANK_CONFIGURATION_CHANGED' })
+  })
+
+  it('moves only bank accounts, only to bank accounts', async () => {
+    const till = setupManual()
+    await expect(changeCashAccountLedgers(till.ctx, ask('1910')))
+      .resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
+    const stripe = setupManual({ row: manual('1686') })
+    await expect(changeCashAccountLedgers(stripe.ctx, ask('1945')))
+      .resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
+    expect([...till.updates(), ...stripe.updates()]).toEqual([])
+  })
+
+  it('answers no moves for the number it already has', async () => {
+    const { ctx, updates } = setupManual()
+    await expect(changeCashAccountLedgers(ctx, ask('1932'))).resolves.toEqual({ ok: true, data: { connection_id: null, moves: [] } })
+    expect(updates()).toEqual([])
+  })
+
+  it('is named alone', async () => {
+    const { ctx } = setup({ accounts: [account('1111')], cash: [cashRow('cash-a', '1111', '1947'), manual()] })
+    await expect(
+      changeCashAccountLedgers(ctx, {
+        accounts: [
+          { cash_account_id: 'cash-a', ledger_account: '1945' },
+          { cash_account_id: 'cash-manual', ledger_account: '1946' },
+        ],
+      }),
+    ).resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'unconnected_account_alone', cash_account_id: 'cash-manual' } })
+  })
+})

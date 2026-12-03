@@ -5,6 +5,7 @@ import { ContextPicker } from '@/components/common/ContextPicker'
 import { ALL_YEARS_VALUE } from '@/components/common/fiscal-year-storage'
 import { useFiscalScopeChoice } from '@/components/providers/FiscalScopeProvider'
 import { fiscalYearShortName } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { resolveAppFiscalChoice } from '@/lib/reference-data/fiscal-scope'
 
 /**
  * The fiscal year as app-wide context, in the company row that heads the
@@ -16,9 +17,14 @@ import { fiscalYearShortName } from '@/lib/bookkeeping/suggest-fiscal-period'
  */
 export function SidebarFiscalYear({ placement = 'row' }: { placement?: 'row' | 'sheet' } = {}) {
   const t = useTranslations('fiscal_year')
-  const { choice, periods, ready, setChoice } = useFiscalScopeChoice()
+  const { choice: restored, periods, ready, setChoice } = useFiscalScopeChoice()
   if (periods.length === 0) return null
 
+  // The person's own pick is in localStorage, so the server's markup cannot
+  // know it. Until it is restored the chip shows the year a person without a
+  // pick gets, not "Alla år": that label is wrong for almost everyone and
+  // wider, so the row resized when the page hydrated.
+  const choice = ready ? restored : resolveAppFiscalChoice(periods, null)
   const selected = choice ? periods.find((p) => p.id === choice) : null
   const short = selected ? fiscalYearShortName(selected.name) : t('all_years_short')
   const annotationFor = (locked: boolean, closed: boolean) =>

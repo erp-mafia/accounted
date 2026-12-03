@@ -16,6 +16,13 @@ import { CASH_ACCOUNT_BUSY_RETRY } from '@/lib/bookkeeping/cash-account-busy'
 
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
+const mockLinkOther = vi.fn()
+// The other accounts' rows a booking links (its own reads) are covered in
+// lib/reconciliation, not by this file's queued client.
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOtherAccountRows: (...args: unknown[]) => mockLinkOther(...args),
+}))
+
 const requireAuthMock = vi.fn()
 // suggestion_log is recorded around every booking; its own reads and writes
 // are covered in lib/suggestion-log, not by this file's queued client.
@@ -131,6 +138,7 @@ describe('POST /api/transactions/[id]/book', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockResolveSettlementAccount.mockResolvedValue('1930')
+    mockLinkOther.mockResolvedValue({ linked: 0, suggested: 0 })
     reset()
     eventBus.clear()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase })
@@ -566,6 +574,13 @@ describe('POST /api/transactions/[id]/book', () => {
 
     expect(emitSpy).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'transaction.categorized' })
+    )
+    // The verifikat's lines on other bank-fed accounts meet their open rows;
+    // the row's own account holds its line already.
+    expect(mockLinkOther).toHaveBeenCalledWith(
+      mockSupabase, 'company-1', 'user-1',
+      { journalEntryId: 'je-new', entryDate: je.entry_date, lines: validBody.lines },
+      ['1930'], expect.anything(),
     )
   })
 

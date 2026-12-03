@@ -10,7 +10,7 @@ const ombudReadAccessMock = vi.hoisted(() => vi.fn(async () => false))
 vi.mock('@/lib/extensions/_generated/enabled-extensions', () => ({
   ENABLED_EXTENSION_IDS: new Set(['cloud-backup', 'skatteverket']),
 }))
-vi.mock('@/lib/company/other-account-hint', () => ({
+vi.mock('@/lib/notices/other-account-hint', () => ({
   shouldShowOtherAccountHint: otherAccountHintMock,
 }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({
@@ -30,6 +30,7 @@ import {
   detectBankSwitchUncovered,
   detectBrokenBankConnections,
   detectExpiringBankConnections,
+  detectKivraActivationWaiting,
   detectNoFiscalYear,
   detectOtherAccountHint,
   detectPosConnectionAction,
@@ -639,6 +640,7 @@ describe('never-throws contract', () => {
     await expect(detectOtherAccountHint(throwing, COMPANY, USER)).resolves.toBeNull()
     await expect(detectNoFiscalYear(throwing, COMPANY)).resolves.toBeNull()
     await expect(detectPosConnectionAction(throwing, COMPANY)).resolves.toBeNull()
+    await expect(detectKivraActivationWaiting(throwing, COMPANY, NOW)).resolves.toBeNull()
   })
 })
 
@@ -689,6 +691,60 @@ describe('detectPosConnectionAction', () => {
     for (const locale of ['sv', 'en']) {
       const { notices } = JSON.parse(readFileSync(`src/messages/${locale}.json`, 'utf8')) as { notices: Record<string, string> }
       for (const key of ['pos_action_one', 'pos_action_many', 'pos_action_action']) {
+        expect(notices[key], `${locale}.${key}`).toBeTruthy()
+      }
+    }
+  })
+})
+
+// Before: a Kivra connection the person started and never activated at Kivra
+// waited without a word anywhere, and nothing from Kivra reached the Inkorg.
+describe('detectKivraActivationWaiting', () => {
+  const HOUR = 60 * 60 * 1000
+  const startedAgo = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+
+  it('reads only the waiting Kivra row of the company', async () => {
+    enqueue({ data: null })
+    await expect(detectKivraActivationWaiting(supabase, COMPANY, NOW)).resolves.toBeNull()
+    expect(findCalls('digital_mailbox_connections', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['provider', 'kivra'],
+      ['receive_state', 'pending'],
+    ])
+  })
+
+  it('stays quiet while the person may still be at Kivra', async () => {
+    enqueue({ data: { id: 'k1', receive_connected_at: startedAgo(HOUR - 60_000), created_at: startedAgo(30 * 24 * HOUR) } })
+    await expect(detectKivraActivationWaiting(supabase, COMPANY, NOW)).resolves.toBeNull()
+  })
+
+  it('says so once the attempt is an hour old, and leads to Kopplingar', async () => {
+    const since = startedAgo(2 * HOUR)
+    enqueue({ data: { id: 'k1', receive_connected_at: since, created_at: startedAgo(30 * 24 * HOUR) } })
+    await expect(detectKivraActivationWaiting(supabase, COMPANY, NOW)).resolves.toEqual({
+      id: `kivra_activation_waiting:k1:${since}`,
+      category: 'kivra_activation_waiting',
+      severity: 'warning',
+      messageKey: 'kivra_waiting',
+      actionKey: 'kivra_waiting_action',
+      actionHref: '/settings/connections',
+    })
+  })
+
+  it('falls back to when the row was created when the attempt has no start', async () => {
+    enqueue({ data: { id: 'k1', receive_connected_at: null, created_at: startedAgo(3 * HOUR) } })
+    await expect(detectKivraActivationWaiting(supabase, COMPANY, NOW)).resolves.toMatchObject({ category: 'kivra_activation_waiting' })
+  })
+
+  it('soft-fails to null on query error', async () => {
+    enqueue({ error: { message: 'boom' } })
+    await expect(detectKivraActivationWaiting(supabase, COMPANY, NOW)).resolves.toBeNull()
+  })
+
+  it('has its wording in both locales', () => {
+    for (const locale of ['sv', 'en']) {
+      const { notices } = JSON.parse(readFileSync(`src/messages/${locale}.json`, 'utf8')) as { notices: Record<string, string> }
+      for (const key of ['kivra_waiting', 'kivra_waiting_action']) {
         expect(notices[key], `${locale}.${key}`).toBeTruthy()
       }
     }

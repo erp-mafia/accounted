@@ -192,6 +192,33 @@ describe('webshopPayoutProposer.propose', () => {
     expect((await webshopPayoutProposer.propose(db.client as never, COMPANY, [bankRow()], noBank)).size).toBe(0)
     expect(from.mock.calls.map(([t]) => t)).toEqual(['webshop_payouts'])
   })
+
+  it('reads every page of the window\'s payouts: the row\'s payout past the first thousand is still found', async () => {
+    // A thousand payouts of other amounts fill the first page; the row's own is on the second.
+    const others = Array.from({ length: 1000 }, (_, i) => payout({ id: `other-${i}`, external_id: `kustom_M100_payout_O${i}`, amount: 100 + i }))
+    const db = createFakeDb({ webshop_payouts: [...others, payout({ id: 'payout-last' })], webshop_store_settings: [], company_settings: [] })
+    // The fake ignores range: here a read is cut to its page, and to PostgREST's 1 000 rows without one.
+    const client = {
+      from: (table: string) => {
+        const query = db.client.from(table) as Record<string, unknown>
+        if (table !== 'webshop_payouts') return query
+        let page: [number, number] = [0, 999]
+        const then = query.then as (resolve: (value: unknown) => void, reject?: (err: unknown) => void) => void
+        query.range = (start: number, end: number) => {
+          page = [start, end]
+          return query
+        }
+        query.then = (resolve: (value: unknown) => void, reject?: (err: unknown) => void) =>
+          then((result) => {
+            const r = result as { data: unknown[]; error: unknown }
+            resolve({ ...r, data: r.data.slice(page[0], page[1] + 1) })
+          }, reject)
+        return query
+      },
+    }
+    const out = await webshopPayoutProposer.propose(client as never, COMPANY, [bankRow()], noBank)
+    expect(out.get('tx-1')?.template_id).toBe('clearing:webshop-payout:payout-last')
+  })
 })
 
 describe('webshopPayoutProposer.booking', () => {

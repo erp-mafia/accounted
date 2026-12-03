@@ -105,6 +105,8 @@ const RISK_TIERS = {
   // like update_invoice: the due date and the reference steer the payment.
   update_supplier_invoice: 'medium',
   update_supplier_invoice_item_account: 'high',
+  // Byt leverantör: who the invoice is paid to, and a verifikat's text corrected inline.
+  change_supplier_invoice_supplier: 'high',
   // Operation registry, wave 3: documents, transactions, rättelse, filing.
   delete_document: 'medium',
   delete_inbox_item: 'medium',
@@ -146,6 +148,7 @@ const RISK_TIERS = {
   commit_k3_transition: 'high',
   redate_entry: 'high',
   mark_no_document_required: 'medium',
+  mark_no_document_required_by_filter: 'medium',
   book_vat_settlement: 'high',
   // Momsdeklaration filing record: completes or reopens the period's moms
   // deadline and nothing else (no verifikat, nothing sent to Skatteverket).
@@ -585,11 +588,15 @@ const RISK_TIERS = {
   // the votes and with them the verkliga huvudmän, medium; an LRVH
   // assessment is a legal record and may raise a filing, medium. Roles, a
   // new class and the firmateckning are end-dated or superseded later: low.
+  // Correcting or removing a role entered wrong touches no protocol and no
+  // LRVH record (those rows refuse it): low.
   register_share_event: 'medium',
   create_share_class: 'low',
   update_share_class: 'medium',
   add_company_role: 'low',
   end_company_role: 'low',
+  correct_company_role: 'low',
+  remove_company_role: 'low',
   set_signatory_rule: 'low',
   confirm_beneficial_owners: 'medium',
 
@@ -602,6 +609,7 @@ const RISK_TIERS = {
   create_dividend: 'medium',
   book_dividend: 'high',
   pay_dividend: 'high',
+  cancel_dividend: 'high',
   create_shareholder_contribution: 'high',
   create_capital_change: 'medium',
   book_capital_change: 'high',
@@ -643,6 +651,11 @@ const RISK_TIERS = {
   // Saves a year of prior tax losses: no verifikat, re-saved to undo, but
   // its 4.14 a feeds the year's tax provision and INK2, so a person reviews.
   save_tax_loss_carryforward: 'medium',
+  // ── Agent memory ───────────────────────────────────────────────────
+  // A fact an agent learned, waiting because the company asked to see them
+  // first (company_settings.agent_memory_requires_approval): no ledger write,
+  // forgotten again with one click.
+  remember_fact: 'low',
 } as const satisfies Record<string, RiskLevel>
 
 /** A pending_operations.operation_type: a key of the tier table above. */

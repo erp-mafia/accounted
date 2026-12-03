@@ -102,7 +102,7 @@ export function invoiceFor(orderId: string, overrides: Record<string, unknown> =
   return { id: `inv-${orderId}`, company_id: COMPANY, status: 'approved', is_credit_note: false, remaining_amount: 737.5, ...overrides }
 }
 
-export const CAPABLE = { decoupled: true, redirect: true, basket: { supported: true, maxPayments: 100 } }
+export const CAPABLE = { decoupled: true, redirect: true, basket: { supported: true, maxPayments: 100 }, crossBorder: true }
 
 export function fakeProvider(overrides: Partial<PaymentInitiationProvider> = {}): PaymentInitiationProvider {
   let n = 0
@@ -127,6 +127,14 @@ export function fakeProvider(overrides: Partial<PaymentInitiationProvider> = {})
     pollSigning: vi.fn(),
     getPaymentState: vi.fn().mockResolvedValue({ providerStatus: 'RCVD', status: 'submitted', messages: [] }),
     cancelPayment: vi.fn().mockResolvedValue({ outcome: 'cancelled', providerStatus: 'CANC' }),
+    createFxQuote: vi.fn().mockResolvedValue({
+      fxQuoteId: 'Q-1',
+      fxRate: 11.0748,
+      fee: 1.5,
+      totalAmount: 1441.23,
+      sourceCurrency: 'SEK',
+      targetCurrency: 'EUR',
+    }),
     ...overrides,
   }
 }

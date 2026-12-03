@@ -62,9 +62,11 @@ import {
   type PasteSkipReason,
 } from '@/lib/invoices/invoice-number-paste'
 import { beslutFileIsForCompany, readBeslutFile } from '@/lib/invoices/rot-rut-beslut-file'
+import { loadOpenRotRutPayoutRequests, type OpenRotRutPayoutRequest } from '@/lib/invoices/open-rot-rut-payout-requests'
+import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
-import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
+import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS } from '@/lib/reconciliation/limits'
 import type { TransactionWithInvoice } from './transaction-types'
 import type { BatchAllocationPrefill } from '@/lib/transactions/parts-read'
 import { parseAmountInput, formatAmountInput, roundOre, sumOre, ORE_ROUNDING_SETTLEMENT_MAX } from '@/lib/money'
@@ -220,6 +222,16 @@ type FeeDraft = {
  */
 type DebtDraft = FeeDraft
 
+/**
+ * Skatteverket's ROT/RUT payout of a begäran in the same deposit as the
+ * customers' payments (lib/invoices/batch-rot-rut-payouts.ts): the begäran
+ * and what Skatteverket pays on it, its beslut or else what was requested.
+ */
+type PayoutDraft = { request: OpenRotRutPayoutRequest; amount: number }
+
+/** Begäran offered at once when the row is larger than its invoices. */
+const PAYOUT_OFFERS_MAX = 3
+
 /** The voucher preview of a split with fee or debt rows: the route's dry run of `body`, or why it refused. */
 type VoucherPreview = { body: string } & (
   | { state: 'ready'; lines: PostingLineLike[] }
@@ -332,6 +344,10 @@ export default function MatchAllocationDialog({
   // on 244x, an incoming payment's customer receivable on 151x.
   const [debts, setDebts] = useState<DebtDraft[]>([])
   const debtKey = useRef(0)
+  // Skatteverket's ROT/RUT payout in an incoming deposit: the company's open
+  // begäran, and the ones this row carries.
+  const [openPayoutRequests, setOpenPayoutRequests] = useState<OpenRotRutPayoutRequest[]>([])
+  const [payouts, setPayouts] = useState<PayoutDraft[]>([])
   const [voucherPreview, setVoucherPreview] = useState<VoucherPreview | null>(null)
   // A failed confirm, link or paste says so where the action is (Stil v3):
   // the footer, under the link buttons, in the paste area.
@@ -481,6 +497,19 @@ export default function MatchAllocationDialog({
     }
   }, [open, transaction, company, kind, supabase, appliedSearch, initialAllocations, customerCandidate, supplierCandidate, loadAttempt])
 
+  // An incoming deposit may carry Skatteverket's payout of an open begäran:
+  // read them once per opening. A failed read offers none; the rest works.
+  useEffect(() => {
+    if (!open || !company || kind !== 'customer_invoice') return
+    let cancelled = false
+    void loadOpenRotRutPayoutRequests(supabase, company.id).then(({ requests }) => {
+      if (!cancelled) setOpenPayoutRequests(requests)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, company, kind, supabase])
+
   // Pre-flight: does the ledger already explain this row? Same detector the
   // route refuses with, so the panel shows before a doomed submit. Fail-open:
   // a failed pre-flight only means the route's own check does the refusing.
@@ -517,6 +546,8 @@ export default function MatchAllocationDialog({
       setPickedExpanded(false)
       setFees([])
       setDebts([])
+      setPayouts([])
+      setOpenPayoutRequests([])
       setVoucherPreview(null)
       setSubmitError(null)
       setLinkError(null)
@@ -530,7 +561,7 @@ export default function MatchAllocationDialog({
   // A refusal belongs to the split it was given for: any edit clears it.
   useEffect(() => {
     setSubmitError(null)
-  }, [drafts, fees, debts, explainingAcknowledged])
+  }, [drafts, fees, debts, payouts, explainingAcknowledged])
 
   const txAmountAbs = transaction ? Math.abs(transaction.amount) : 0
   const txCurrency = transaction?.currency ?? 'SEK'
@@ -556,7 +587,9 @@ export default function MatchAllocationDialog({
   // before it also pays. The tally below compares that net with the row.
   const feeTotal = useMemo(() => sumOre(fees.map((f) => parseAmount(f.amount))), [fees])
   const debtTotal = useMemo(() => sumOre(debts.map((d) => parseAmount(d.amount))), [debts])
-  const settled = payoutBankAmount(kind, allocated, feeTotal, debtTotal)
+  // What Skatteverket pays on the begäran the deposit carries, on top of the invoices.
+  const payoutTotal = useMemo(() => sumOre(payouts.map((p) => p.amount)), [payouts])
+  const settled = roundOre(payoutBankAmount(kind, allocated, feeTotal, debtTotal) + payoutTotal)
   const feeAccountOk = (account: string) =>
     isPayoutFeeAccount(account) && (accountsLoading || feeAccounts.some((a) => a.account_number === account))
   const feesValid =
@@ -566,7 +599,7 @@ export default function MatchAllocationDialog({
     isDebtAccount(account) && (accountsLoading || debtAccounts.some((a) => a.account_number === account))
   const debtsValid = debts.every((d) => debtAccountOk(d.account) && parseAmount(d.amount) > 0)
   const extraRowsValid = feesValid && debtsValid
-  const hasExtraRows = fees.length + debts.length > 0
+  const hasExtraRows = fees.length + debts.length + payouts.length > 0
 
   // "Lägg till avgiftsrad": the gap a fee would close, a krona or more (under
   // that it is öresavrundning). Customer: every picked invoice paid in full,
@@ -598,8 +631,25 @@ export default function MatchAllocationDialog({
   // picked invoice paid in full, the fees and the receivable rows already
   // there. The opposite direction of the customer's fee gap, so the two
   // offers never stand together.
-  const debtGap = incoming ? roundOre(txAmountAbs + feeTotal - owedTotal - debtTotal) : feeGap
+  const debtGap = incoming ? roundOre(txAmountAbs + feeTotal - owedTotal - debtTotal - payoutTotal) : feeGap
   const offerDebt = roomForExtraRow && debtGap >= ORE_ROUNDING_SETTLEMENT_MAX
+  // The same rest may be Skatteverket's payout of an open begäran (a
+  // Bankgirot deposit pools it with the customers' payments): the begäran
+  // that fit in it are offered beside the receivable, each at what
+  // Skatteverket pays on it.
+  const payoutOffers = useMemo(() => {
+    if (!incoming || Object.keys(drafts).length === 0 || payouts.length >= MAX_BATCH_ROT_RUT_PAYOUTS) return []
+    if (debtGap < ORE_ROUNDING_SETTLEMENT_MAX) return []
+    const picked = new Set(payouts.map((p) => p.request.id))
+    return openPayoutRequests
+      .filter((request) => !picked.has(request.id))
+      .map((request) => ({ request, amount: expectedRotRutPayoutAmount(request) }))
+      // Never more than the rest: Skatteverket's sum is exact, so a begäran
+      // that does not fit would leave the split over the row.
+      .filter((offer) => offer.amount > 0 && roundOre(offer.amount - debtGap) <= 0)
+      .slice(0, PAYOUT_OFFERS_MAX)
+  }, [incoming, drafts, payouts, openPayoutRequests, debtGap])
+  const offerPayout = payoutOffers.length > 0
 
   // A customer's fee or receivable row is the gap only once every invoice is
   // allocated what it owed.
@@ -630,6 +680,15 @@ export default function MatchAllocationDialog({
       ...prev,
       { key: debtKey.current++, account: debtDefaultAccount, amount: formatAmountInput(debtGap), description: '' },
     ])
+  }
+
+  function addPayout(offer: PayoutDraft) {
+    allocateWhatEachInvoiceOwes()
+    setPayouts((prev) => (prev.some((p) => p.request.id === offer.request.id) ? prev : [...prev, offer]))
+  }
+
+  function removePayout(requestId: string) {
+    setPayouts((prev) => prev.filter((p) => p.request.id !== requestId))
   }
 
   function updateDebt(key: number, patch: Partial<Omit<DebtDraft, 'key'>>) {
@@ -908,6 +967,9 @@ export default function MatchAllocationDialog({
             })),
           }
         : {}),
+      ...(incoming && payouts.length > 0
+        ? { rot_rut_payouts: payouts.map((p) => ({ request_id: p.request.id, amount: p.amount })) }
+        : {}),
       // Acknowledged set: echo its ids so the route can verify that what
       // the user overrode is what it still detects.
       ...(explaining && explainingAcknowledged
@@ -917,7 +979,7 @@ export default function MatchAllocationDialog({
           }
         : {}),
     }
-  }, [drafts, fees, debts, incoming, explaining, explainingAcknowledged])
+  }, [drafts, fees, debts, payouts, incoming, explaining, explainingAcknowledged])
 
   // Fee or debt rows: the verifikat the confirm would post, from the route's
   // dry run (the bank leg on the row's own account), once the row balances.
@@ -1101,7 +1163,7 @@ export default function MatchAllocationDialog({
         partialLabels.length > 0
           ? t('consequence_partial', { count: partialLabels.length, labels: partialLabels.join(', ') })
           : t('consequence_paid', { count: pickedCount })
-      }`
+      }${payouts.length > 0 ? ` ${t('consequence_payouts', { count: payouts.length })}` : ''}`
     : pickedCount > 0 && !explainingBlocks
       ? t('consequence_unbalanced')
       : null
@@ -1707,6 +1769,51 @@ export default function MatchAllocationDialog({
               </div>
             )}
 
+            {/* Skatteverket's ROT/RUT payout in the deposit: one row per
+                begäran, at what Skatteverket pays on it, in the fee rows'
+                columns. Booked as the payout match books it. */}
+            {payouts.length > 0 && (
+              <div data-testid="rot-rut-payout-rows">
+                <ul>
+                  {payouts.map((payout) => {
+                    const invoiceNumbers = payout.request.invoices
+                      .map((invoice) => invoice.invoice_number)
+                      .filter((number): number is string => !!number)
+                    return (
+                      <li key={payout.request.id} className="border-b-hairline py-1.5">
+                        <div className={cn(FEE_GRID_CLASS, 'min-h-8')}>
+                          <span className="text-[13px] text-foreground/80">{t('payout_source')}</span>
+                          <span className="min-w-0 truncate text-[13px]" title={invoiceNumbers.join(', ')}>
+                            {payout.request.name}
+                            {invoiceNumbers.length > 0 && (
+                              <span className="text-muted-foreground">
+                                {' · '}
+                                {t('payout_invoices', { numbers: invoiceNumbers.join(', ') })}
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-right text-[13px] tabular-nums">
+                            {formatAmount(payout.amount)}
+                          </span>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => removePayout(payout.request.id)}
+                            aria-label={t('payout_remove_aria', { name: payout.request.name })}
+                            className="text-muted-foreground"
+                          >
+                            <XMarkIcon className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <p className="mt-1 text-[12px] leading-4 text-muted-foreground">{t('payout_note')}</p>
+              </div>
+            )}
+
             {/* The tally against the bank row: with fee or debt rows, the
                 invoices, the fees and the debt rows first, then the net. */}
             {pickedCount > 0 && (
@@ -1735,6 +1842,13 @@ export default function MatchAllocationDialog({
                     <span />
                   </div>
                 )}
+                {payouts.length > 0 && (
+                  <div className={cn(TOTAL_GRID_CLASS, 'min-h-9')}>
+                    <span className="text-muted-foreground">{t('payouts_label')}</span>
+                    <span className="text-right">+{formatCurrency(payoutTotal, transaction.currency)}</span>
+                    <span />
+                  </div>
+                )}
                 <div className={cn(TOTAL_GRID_CLASS, 'min-h-11', hasExtraRows && 'border-t-total')}>
                   <span className="text-muted-foreground">{t('net_label')}</span>
                   <span className={cn('text-right font-medium text-strong', overshoot && 'text-destructive')}>
@@ -1754,7 +1868,7 @@ export default function MatchAllocationDialog({
           {/* Where the split stands, as one line. Undershoot blocks too: the
               verifikat's bank line must equal the bank's actual receipt or
               reconciliation breaks (PR #607 round-1 review). */}
-          {(overLimit || overshoot || balanced || (undershoot && pickedCount > 0) || offerFee || offerDebt) && (
+          {(overLimit || overshoot || balanced || (undershoot && pickedCount > 0) || offerFee || offerDebt || offerPayout) && (
             <div className="space-y-2">
               {overLimit && (
                 <div className="flex items-start gap-2 text-[13px] leading-5 text-destructive">
@@ -1785,13 +1899,23 @@ export default function MatchAllocationDialog({
                   the invoices) or a supplier debt from the bookkeeping kept
                   before. An incoming payment's rest beyond its invoices is a
                   customer receivable from the bookkeeping kept before. */}
-              {offerDebt && incoming ? (
+              {(offerDebt || offerPayout) && incoming ? (
                 <AttnLine tone="info">
                   {t('remainder_offer_customer', { amount: formatCurrency(debtGap, txCurrency) })}
                   <div className="mt-1.5 flex flex-wrap gap-2 print:hidden">
-                    <Button type="button" variant="outline" onClick={addDebtRow}>
-                      {t('remainder_as_customer_receivable', { account: CUSTOMER_RECEIVABLE_DEFAULT_ACCOUNT })}
-                    </Button>
+                    {payoutOffers.map((offer) => (
+                      <Button key={offer.request.id} type="button" variant="outline" onClick={() => addPayout(offer)}>
+                        {t('remainder_as_rot_rut_payout', {
+                          name: offer.request.name,
+                          amount: formatCurrency(offer.amount, txCurrency),
+                        })}
+                      </Button>
+                    ))}
+                    {offerDebt && (
+                      <Button type="button" variant="outline" onClick={addDebtRow}>
+                        {t('remainder_as_customer_receivable', { account: CUSTOMER_RECEIVABLE_DEFAULT_ACCOUNT })}
+                      </Button>
+                    )}
                   </div>
                 </AttnLine>
               ) : offerDebt ? (

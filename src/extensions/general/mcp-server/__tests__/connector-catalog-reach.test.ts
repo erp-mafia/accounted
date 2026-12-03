@@ -227,6 +227,16 @@ const UNREACHABLE_SEARCH_ONLY_WRITES: Record<string, string> = {
   gnubok_link_question_operation: 'Direct link of an own staged operation to a question (not bookkeeping), search-only by the frozen tools/list; a raw tools/call carries it.',
   // Search-only by the frozen tools/list; the rot/rut page imports the same file.
   gnubok_import_rot_rut_beslut: 'Direct import of a beslutsfil, search-only by the frozen tools/list; a raw tools/call and the rot/rut page carry it.',
+  // The accounting firm's recurring tasks (#4166): the firm's planning, not
+  // bookkeeping, so they commit directly (DIRECT_WRITE_SCOPES, tasks:write)
+  // rather than staging in the client company's approval list, which the
+  // client's own users read. Search-only by the frozen tools/list. Reachable
+  // over v1 REST and a raw tools/call; the week is the bridged read
+  // gnubok_list_byra_tasks.
+  gnubok_create_byra_task: 'Direct firm task write (planning, not bookkeeping), search-only by the frozen tools/list; v1 POST /byra-tasks carries it.',
+  gnubok_update_byra_task: 'Direct firm task write (planning, not bookkeeping), search-only by the frozen tools/list; v1 PATCH /byra-tasks/{id} carries it.',
+  gnubok_remove_byra_task: 'Direct firm task write (planning, not bookkeeping), search-only by the frozen tools/list; v1 DELETE /byra-tasks/{id} carries it.',
+  gnubok_complete_byra_task: 'Direct firm task tick (planning, not bookkeeping), search-only by the frozen tools/list; v1 POST /byra-tasks/{id}/complete carries it.',
 }
 
 describe('no search-only WRITE is out of reach (issue #2800)', () => {

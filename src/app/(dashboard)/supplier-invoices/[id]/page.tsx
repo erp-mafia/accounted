@@ -22,6 +22,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
   ArrowPathIcon,
   ArrowUturnLeftIcon,
+  ArrowsRightLeftIcon,
   BuildingLibraryIcon,
   CalendarDaysIcon,
   CheckCircleIcon,
@@ -51,6 +52,7 @@ import { AccountChip } from '@/components/ui/account-chip'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import TemplatePicker from '@/components/transactions/TemplatePicker'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
+import JournalEntryAttachments from '@/components/bookkeeping/JournalEntryAttachments'
 import { AccrualLineInfo, useInvoiceAccrualSchedules } from '@/components/bookkeeping/AccrualLineInfo'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import useSWR from 'swr'
@@ -79,6 +81,8 @@ import {
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
+import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
+import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
@@ -191,6 +195,32 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
   )
 }
 
+/**
+ * Every underlag on the invoice's registration verifikat, the invoice's own
+ * file among them, in the verifikat page's list: a paper invoice photographed
+ * page by page arrives as several documents, and the pages after the first
+ * are linked to the verifikat. "Välj från inkorgen" and "Lägg till underlag"
+ * link through the same doors as on the verifikat page, and a link only adds:
+ * a document on a verifikat stays (arkivering, BFL 7 kap). The parent keys
+ * it by the verifikat, so the pager's next invoice starts from its own count.
+ */
+function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
+  const t = useTranslations('supplier_invoice_detail')
+  const [count, setCount] = useState(0)
+  return (
+    <DetailSection
+      kicker={t('underlag_title')}
+      aside={
+        count > 0 ? (
+          <span className="text-xs tabular-nums text-muted-foreground">{t('underlag_count', { count })}</span>
+        ) : undefined
+      }
+    >
+      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={setCount} variant="section" />
+    </DetailSection>
+  )
+}
+
 export default function SupplierInvoiceDetailPage() {
   const { canWrite } = useCanWrite()
   const { settings: companySettings } = useCompanySettings()
@@ -252,6 +282,7 @@ export default function SupplierInvoiceDetailPage() {
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false)
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
+  const [isChangeSupplierOpen, setIsChangeSupplierOpen] = useState(false)
   const [isDueDateDialogOpen, setIsDueDateDialogOpen] = useState(false)
   // Betala via banken is offered where bank payments are switched on for the
   // company (GET /api/payments/availability), beside the payment file.
@@ -644,7 +675,7 @@ export default function SupplierInvoiceDetailPage() {
   }, [creditOnArrival, invoice, params.id, canWrite, router, handleCredit])
 
   if (isLoading) {
-    return <DetailPageSkeleton cards={3} />
+    return <DetailPageSkeleton layout="document" />
   }
 
   // A pager step that failed leaves the previous invoice in state: never show
@@ -832,9 +863,13 @@ export default function SupplierInvoiceDetailPage() {
     !invoice.is_credit_note &&
     !invoice.registration_journal_entry_id &&
     payments.length === 0
+  // Byt leverantör: the row's own rules (change-supplier-rules.ts), and no
+  // payment file or bank payment open. The server reads the rest.
+  const canChangeSupplier =
+    supplierChangeRowRefusal(invoice) === null && payments.length === 0 && !lifecycle?.batch && !lifecycle?.payment_order
   // Secondary actions collapse into one overflow menu (convention 9: one
   // obvious next step in the header, the alternatives behind a caret).
-  const hasMenu = canCredit || canDelete
+  const hasMenu = canCredit || canDelete || canChangeSupplier
   // The ways to pay collapse into one split button (convention 9) whose face
   // is the last-used mode; each mode keeps its own gate above. Attest gates
   // payment, so while attest is pending the button steps back to outline and
@@ -1014,6 +1049,12 @@ export default function SupplierInvoiceDetailPage() {
               <DropdownMenuContent align="end" className="min-w-[240px]">
                 {/* On a phone the bar's other actions are listed here first. */}
                 <PageHeaderOverflowItems />
+                {canChangeSupplier && (
+                  <DropdownMenuItem onSelect={() => setIsChangeSupplierOpen(true)} disabled={isProcessing || !canWrite}>
+                    <ArrowsRightLeftIcon className="h-4 w-4" />
+                    {t('change_supplier_button')}
+                  </DropdownMenuItem>
+                )}
                 {canCredit && (
                   <DropdownMenuItem onSelect={() => void handleCredit()} disabled={isProcessing || !canWrite}>
                     <DocumentTextIcon className="h-4 w-4" />
@@ -1022,7 +1063,7 @@ export default function SupplierInvoiceDetailPage() {
                 )}
                 {canDelete && (
                   <>
-                    {canCredit && <DropdownMenuSeparator />}
+                    {(canCredit || canChangeSupplier) && <DropdownMenuSeparator />}
                     <DropdownMenuItem
                       onSelect={() => void handleDelete()}
                       disabled={isProcessing || !canWrite}
@@ -1061,8 +1102,9 @@ export default function SupplierInvoiceDetailPage() {
           }}
         />
       )}
-      {/* Bank details the invoice states that hold its payment back. */}
-      {!invoice.is_credit_note && <SupplierPayeeAlertLine supplierInvoiceId={invoice.id} />}
+      {/* Bank details the invoice states that hold its payment back, read
+          again for the new card after Byt leverantör. */}
+      {!invoice.is_credit_note && <SupplierPayeeAlertLine key={invoice.supplier_id} supplierInvoiceId={invoice.id} />}
 
       {/* The invoice head is one line of facts. The number is the title, the
           dates that moved are on the strip, so only the supplier and the
@@ -1142,6 +1184,16 @@ export default function SupplierInvoiceDetailPage() {
           {/* The supplier's own document, shown as the file itself. */}
           {invoice.document_id && (
             <SupplierInvoiceDocument documentId={invoice.document_id} openLabel={t('view_document')} />
+          )}
+
+          {/* All of the invoice's underlag, the pages after the first among
+              them. Before the invoice is booked there is no verifikat to hold
+              them, and the invoice's own file above is what the page shows. */}
+          {invoice.registration_journal_entry_id && (
+            <RegistrationUnderlag
+              key={invoice.registration_journal_entry_id}
+              journalEntryId={invoice.registration_journal_entry_id}
+            />
           )}
 
           {/* Invoice lines: the list-page table idiom straight on the panel, with
@@ -1262,6 +1314,7 @@ export default function SupplierInvoiceDetailPage() {
                 <Link href="/payments" className="hover:underline underline-offset-4">
                   {t(paymentOrderWaitsFor(lifecycle.payment_order) ? 'bank_payment_created_unsigned' : 'bank_payment_created', {
                     date: formatDate(lifecycle.payment_order.created_at),
+                    payDate: formatDate(lifecycle.payment_order.requested_execution_date),
                   })}
                 </Link>
               </DefRow>
@@ -1418,6 +1471,20 @@ export default function SupplierInvoiceDetailPage() {
           }}
         />
       )}
+      {isChangeSupplierOpen && invoice.supplier_id && (
+        <ChangeSupplierDialog
+          invoiceId={invoice.id}
+          currentSupplierId={invoice.supplier_id}
+          booked={!!invoice.registration_journal_entry_id}
+          onOpenChange={(open) => {
+            if (!open) setIsChangeSupplierOpen(false)
+          }}
+          onChanged={() => {
+            // Read again only while the changed invoice is still the one shown.
+            if (shownInvoiceIdRef.current === invoice.id) void fetchInvoice()
+          }}
+        />
+      )}
       {isOcrDialogOpen && (
         <PaymentReferenceDialog
           invoiceId={invoice.id}
@@ -1431,6 +1498,7 @@ export default function SupplierInvoiceDetailPage() {
       {isDueDateDialogOpen && (
         <DueDateDialog
           invoice={invoice}
+          paymentOrder={lifecycle?.payment_order ?? null}
           onOpenChange={(open) => {
             if (!open) setIsDueDateDialogOpen(false)
           }}

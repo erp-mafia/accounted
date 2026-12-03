@@ -9,7 +9,12 @@ import {
   getVacationYearBounds,
   getVacationYearStart,
 } from '@/lib/salary/vacation-year'
-import { computeEntitledDays, paidDaysEarnedIn, syncVacationLedgerForEmployees } from '@/lib/salary/vacation-ledger'
+import {
+  computeEntitledDays,
+  deriveOpenVacationLedgerRows,
+  paidDaysEarnedIn,
+  syncVacationLedgerForEmployees,
+} from '@/lib/salary/vacation-ledger'
 
 describe('vacation-year helpers', () => {
   it('calendar basis: Jan 1 boundary', () => {
@@ -580,5 +585,66 @@ describe('computeEntitledDays: the paid days of a semesterÃ¥r (Semesterlagen 7 Â
   it('a kollektivavtal entitlement above 25 days pro-rates the same way', () => {
     // 214/365 x 30 = 17.59.
     expect(paidDaysEarnedIn({ start: '2026-01-01', end: '2027-01-01' }, 30, '2026-06-01')).toBe(18)
+  })
+})
+
+describe('deriveOpenVacationLedgerRows: a run counted before it is booked', () => {
+  const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const EMPLOYEE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const RUN_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+
+  const queue = (mock: ReturnType<typeof createQueuedMockSupabase>, inFlight: Array<Record<string, unknown>> | null) => {
+    mock.enqueue({ data: { salary_vacation_year_basis: 'calendar' } }) // company_settings
+    mock.enqueue({
+      data: [{ id: EMPLOYEE_ID, vacation_days_per_year: 25, vacation_days_saved: 0, vacation_rule: 'procentregeln', employment_start: '2015-01-01' }],
+    }) // employees
+    mock.enqueue({ data: [] }) // opening balances
+    mock.enqueue({ data: [] }) // open ledger rows
+    mock.enqueue({
+      data: [{ employee_id: EMPLOYEE_ID, vacation_days_taken: 3, salary_run: { period_year: 2026, period_month: 6, status: 'booked' } }],
+    }) // booked sre rows
+    if (inFlight) mock.enqueue({ data: inFlight }) // the in-flight run's rows
+  }
+
+  it('counts the leave of an approved run that is not booked yet', async () => {
+    const mock = createQueuedMockSupabase()
+    queue(mock, [{ employee_id: EMPLOYEE_ID, vacation_days_taken: 4, salary_run: { period_year: 2026, period_month: 7, status: 'approved' } }])
+
+    const result = await deriveOpenVacationLedgerRows(mock.supabase as unknown as SupabaseClient, COMPANY_ID, [EMPLOYEE_ID], {
+      asOf: '2026-07-25',
+      inFlightRunId: RUN_ID,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]).toMatchObject({ employee_id: EMPLOYEE_ID, vacation_year_start: '2026-01-01', taken_days: 7, status: 'open' })
+    expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['salary_run_id', RUN_ID])
+    // Derived, never written.
+    expect(mock.findCalls('employee_vacation_balances', 'upsert')).toEqual([])
+  })
+
+  it('counts a run that is already booked once', async () => {
+    const mock = createQueuedMockSupabase()
+    queue(mock, [{ employee_id: EMPLOYEE_ID, vacation_days_taken: 3, salary_run: { period_year: 2026, period_month: 6, status: 'booked' } }])
+
+    const result = await deriveOpenVacationLedgerRows(mock.supabase as unknown as SupabaseClient, COMPANY_ID, [EMPLOYEE_ID], {
+      asOf: '2026-07-25',
+      inFlightRunId: RUN_ID,
+    })
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.rows[0].taken_days).toBe(3)
+  })
+
+  it('reads no in-flight run without one, as the sync derives', async () => {
+    const mock = createQueuedMockSupabase()
+    queue(mock, null)
+
+    const result = await deriveOpenVacationLedgerRows(mock.supabase as unknown as SupabaseClient, COMPANY_ID, [EMPLOYEE_ID], { asOf: '2026-07-25' })
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.rows[0].taken_days).toBe(3)
+    expect(mock.findCalls('salary_run_employees', 'select')).toHaveLength(1)
   })
 })

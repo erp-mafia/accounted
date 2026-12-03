@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
   createSchedulesForCustomerInvoice,
@@ -11,6 +12,7 @@ import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
 import type { CustomIssuanceLine } from '@/lib/invoices/issuance-custom-lines'
 import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
+import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
@@ -93,6 +95,42 @@ export function emailRefusal(invoice: Pick<Invoice, 'document_type'>): IssueRefu
 }
 
 /**
+ * Which refusal a credit note gets at a door that issues ordinary invoices
+ * (the agent's send and mark-sent): a credit note has its own issue step.
+ */
+export function creditNoteDoorRefusal(
+  invoice: Pick<Invoice, 'status' | 'credited_invoice_id'>,
+): IssueRefusal {
+  // A cancelled credit note is not a valid document: no PDF goes to anyone.
+  if (invoice.status === 'cancelled') return { code: 'INVOICE_SEND_CANCELLED' }
+  if (invoice.status !== 'draft') return { code: 'INVOICE_SEND_CREDIT_NOTE_ISSUED' }
+  return {
+    code: invoice.credited_invoice_id ? 'INVOICE_SEND_CREDIT_NOTE_DRAFT' : 'INVOICE_CREDIT_NOTE_NOT_ISSUABLE',
+  }
+}
+
+/**
+ * Which refusal the agent's email send (gnubok_send_invoice) gives this
+ * document: the code its staging and its approval (commitSendInvoice) both
+ * refuse with, so the agent hears it before a person approves, not after.
+ * That send emails and issues a draft. A credit note has its own step, a
+ * följesedel is marked sent (emailRefusal), an issued invoice is issued
+ * already, and a cancelled one is no faktura.
+ */
+export function emailSendRefusal(
+  invoice: Pick<Invoice, 'status' | 'document_type' | 'credited_invoice_id' | 'total'>,
+): IssueRefusal | null {
+  if (isCreditNoteDocument(invoice)) return creditNoteDoorRefusal(invoice)
+  const notEmailed = emailRefusal(invoice)
+  if (notEmailed) return notEmailed
+  if (invoice.status === 'cancelled') return { code: 'INVOICE_SEND_CANCELLED' }
+  if (!(NON_ISSUED_INVOICE_STATUSES as readonly string[]).includes(invoice.status)) {
+    return { code: 'INVOICE_ALREADY_SENT', details: { currentStatus: invoice.status } }
+  }
+  return null
+}
+
+/**
  * A draft with no moms_ruta that is not a sale with no ruta to state: an
  * imported draft, as every write path stamps one. Two sales have none. A
  * momsfri sale: a seller outside the VAT register and no VAT on the row;
@@ -160,13 +198,15 @@ export interface IssueAndBookOptions {
   customLines?: CustomIssuanceLine[] | null
   /**
    * The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): the invoice
-   * is paid when it is issued, to this 19xx account on the fakturadatum.
+   * is paid when it is issued, to this account on the fakturadatum.
    * The issue books no registration verifikat; the payment books the one
    * cash verifikat, in either accounting method. issueAndBookInvoice refuses
-   * it (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED, paidAtIssueBlockReason) before
-   * anything changes; the account is a 19xx one (MarkInvoiceSentPaidAtIssueSchema,
-   * checked where the request is parsed). The dashboard and v1 mark-sent and
-   * the MCP mark_invoice_sent approval all pass it here.
+   * it before anything changes: a document that cannot be issued paid
+   * (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED, paidAtIssueBlockReason) and an
+   * account outside 19xx, 1686 and the company's store payment-method
+   * accounts (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED,
+   * paidAtIssueAccountRefusal). The dashboard and v1 mark-sent and the MCP
+   * mark_invoice_sent approval all pass it here.
    */
   paidAtIssue?: { settlementAccountNumber: string } | null
 }
@@ -617,6 +657,12 @@ export async function issueAndBookInvoice(
     const reason = paidAtIssueBlockReason(invoice, { customLines: opts.customLines })
     if (reason) {
       return { ok: false, errorCode: 'INVOICE_PAID_AT_ISSUE_NOT_ALLOWED', details: { reason } }
+    }
+    // The account it is paid to (crm#2324): 19xx, 1686 or a store's
+    // payment-method account, never anything else.
+    const accountRefusal = await paidAtIssueAccountRefusal(supabase, companyId, opts.paidAtIssue.settlementAccountNumber)
+    if (accountRefusal) {
+      return { ok: false, errorCode: 'INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED', details: accountRefusal }
     }
   }
 

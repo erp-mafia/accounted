@@ -14,14 +14,14 @@ import {
   visibleSettingsSections,
   type SettingsGroupKey,
 } from '@/lib/navigation/settings-sections'
-import { ActiveCompanyBadge } from './ActiveCompanyBadge'
 import { useByraSettingsScope } from './useSettingsNavItems'
 
 /**
  * The top bar of every settings page (V7 shell, design convention 2): it
  * names the section as the sidebar does, with the group it sits in before it
  * ("Bokföring › Räkenskapsår"), the section's help behind the "?" and the
- * section's own action at the right end. The section draws no second title:
+ * section's own action at the right end. The active company is named once,
+ * in the sidebar's company row, not again here. The section draws no second title:
  * its SettingsSectionHeader hands its help and action up here through the
  * slots below (SettingsRows.tsx).
  *
@@ -119,8 +119,6 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
         </div>
         <div className="page-header-action ml-auto">
           <span ref={setAction} className="contents" />
-          {/* On a phone the chip leaves the bar so the title and the action stay on one row. */}
-          <ActiveCompanyBadge className="hidden sm:inline-flex" />
         </div>
       </div>
       {children}

@@ -1,0 +1,5 @@
+Contact: mailto:support@accounted.se
+Expires: 2027-11-30T00:00:00.000Z
+Preferred-Languages: sv, en
+Canonical: https://app.accounted.se/.well-known/security.txt
+Policy: https://github.com/erp-mafia/accounted/blob/main/.github/SECURITY.md

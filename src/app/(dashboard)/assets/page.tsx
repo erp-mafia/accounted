@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import {
@@ -136,15 +136,14 @@ export default function AssetsPage() {
       </div>
 
       {assets === null && !error && (
-        <LateReveal>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-6 border-b-hairline">
-              <Skeleton className="h-3.5 w-64" />
-              <Skeleton className="h-3.5 w-24" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { bar: 'w-64', cell: 'w-full' },
+            { bar: 'w-24' },
+            { bar: 'w-20', right: true },
+          ]}
+        />
       )}
 
       {error && assets === null && <LoadError title={error} onRetry={retryLoad} />}

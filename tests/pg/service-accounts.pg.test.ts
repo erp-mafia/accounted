@@ -439,7 +439,7 @@ describe('service accounts (pg)', () => {
       'public.revoke_service_account(uuid, uuid, uuid, text, text)',
       'public.create_service_account_key(uuid, uuid, text, text, text, text[], text, boolean, timestamptz, uuid, text, text)',
       'public.revoke_service_account_key(uuid, uuid, uuid, uuid, text, text)',
-      'public.validate_and_increment_api_key(text)',
+      'public.validate_and_increment_api_key(text, boolean)',
     ]
     for (const signature of signatures) {
       const { rows } = await getPool().query<{ anon: boolean; authenticated: boolean; service: boolean }>(

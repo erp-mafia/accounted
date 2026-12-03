@@ -14,7 +14,7 @@
 import { z } from 'zod'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { stockCountEnabledFor } from '@/lib/env/stock-count-switch'
-import { bookStockCount, previewStockCountBooking } from '@/lib/bokslut/stock-count/booking'
+import { bookStockCount, previewStockCountBooking, unmodelledStockRefusal } from '@/lib/bokslut/stock-count/booking'
 import { StockCountError } from '@/lib/bokslut/stock-count/errors'
 import {
   createStockCount,
@@ -42,6 +42,7 @@ const STOCK_COUNT_ERRORS = [
   'STOCK_COUNT_NOT_SIGNED',
   'STOCK_COUNT_ALREADY_BOOKED',
   'STOCK_COUNT_ARTICLE_NOT_FOUND',
+  'STOCK_COUNT_UNMODELLED_ACCOUNTS',
 ]
 
 async function guarded<O>(companyId: string, fn: () => Promise<OperationOutcome<O>>): Promise<OperationOutcome<O>> {
@@ -304,7 +305,7 @@ export const inventoryCountsBook = defineOperation({
   docs: {
     summary: 'Book the lagerförändring of a signed stock count on balansdagen: counted value per kind of stock against the ledger, one verifikat.',
     description:
-      'For each kind of stock (råvaror 1410/4910, förnödenheter 1420/4920, produkter i arbete 1440/4940, färdiga varor 1450/4950, handelsvaror 1460/4960) the counted value is compared with the ledger balance at balansdagen and the difference is booked on the stock account against its förändring account. Once per fiscal year; a closed or locked year refuses. The signed list becomes the verifikat\'s underlag. Dry-runnable: the dry run answers the adjustments.',
+      'For each kind of stock (råvaror 1410/4910, förnödenheter 1420/4920, produkter i arbete 1440/4940, färdiga varor 1450/4950, handelsvaror 1460/4960) the counted value is compared with the ledger balance at balansdagen of the whole account group (14x0-14x9, so 1465-1467 VMB goods count as handelsvaror) and the difference is booked on the stock account against its förändring account. Once per fiscal year; a closed or locked year refuses, and so does stock on 1400-1409 or 1430-1439 (STOCK_COUNT_UNMODELLED_ACCOUNTS). The signed list becomes the verifikat\'s underlag. Dry-runnable: the dry run answers the adjustments.',
     useWhen: 'The count is signed and the year-end books need the stock value.',
     doNotUseFor: 'An unsigned count (a person signs it first in Accounted).',
     pitfalls: [
@@ -340,6 +341,8 @@ export const inventoryCountsBook = defineOperation({
         if (record.status === 'booked') return { ok: false, code: 'STOCK_COUNT_ALREADY_BOOKED' }
         if (record.status !== 'signed') return { ok: false, code: 'STOCK_COUNT_NOT_SIGNED' }
         const preview = await previewStockCountBooking(ctx.supabase, ctx.companyId, record.id, { record })
+        const refusal = unmodelledStockRefusal(preview)
+        if (refusal) return { ok: false, code: refusal.code, details: refusal.details }
         return {
           ok: true,
           dryRun: true,

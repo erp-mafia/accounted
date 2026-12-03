@@ -4,6 +4,7 @@ import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
 import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
 import { readFortnoxTopup } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
+import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
 import { buildTheaterModel } from '@/lib/import/theater-model'
 import { submitSIEJob } from '@/lib/import/sie-jobs'
@@ -90,6 +91,7 @@ import {
   getBjornLundenActivationKey,
 } from '@/lib/providers/bjornlunden/activation'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { SIEIntakeNotFoundError, SIEIntakePathError, SIEJobDatabaseError, SIEJobValidationError } from '@/lib/import/sie-jobs'
 import { sieJobValidationResponse } from '@/lib/import/sie-job-validation-response'
@@ -185,7 +187,7 @@ async function translateOAuthError(error: string, description: string | null, co
     return (await consentHoldsTokens(consentId)) ? FORTNOX_SCOPE_LICENCE_RECONNECT_MESSAGE : FORTNOX_SCOPE_LICENCE_MESSAGE
   }
   if (licence === 'app' || isMissingLicenseError(`${error} ${description ?? ''}`)) {
-    return 'Du behöver aktivera tilläggstjänsten "Fortnox Integration" (~149 kr/mån) på ditt Fortnox-konto innan du kan ansluta. Aktivera den under Inställningar → Tilläggstjänster i Fortnox och försök igen.'
+    return 'Du behöver aktivera tilläggstjänsten "Fortnox Integration" (~149 kr/mån) på ditt Fortnox-konto innan du kan ansluta. Beställ den i Fortnox (klicka på företagsnamnet högst upp och välj Tilläggsbeställning) och försök igen.'
   }
 
   if (error === 'access_denied') {
@@ -827,6 +829,13 @@ export const arcimMigrationExtension: Extension = {
                 details: { provider, reason: error.message },
               })
             }
+            // WINT: what was pasted is no API key, so a retry cannot help;
+            // say what the key looks like and where it is.
+            if (error.kind === 'api-key-invalid') {
+              return errorResponseFromCode('WINT_API_KEY_INVALID', moduleLog, {
+                details: { provider, reason: error.message },
+              })
+            }
             return errorResponseFromCode('PROVIDER_TOKEN_INVALID', moduleLog, {
               details: { provider, reason: error.message },
             })
@@ -901,11 +910,6 @@ export const arcimMigrationExtension: Extension = {
           if (consentId) fallbackUrl.searchParams.set('consentId', consentId)
           if (cancelled) fallbackUrl.searchParams.set('cancelled', '1')
 
-          const escapedReason = reason
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-
           // The popup deliberately stays open on error: the postMessage is
           // dropped whenever the popup's origin differs from the opener's
           // (browser targetOrigin/origin checks), and closing anyway turns any
@@ -919,13 +923,19 @@ export const arcimMigrationExtension: Extension = {
           // can only fail (a cancel leaves the state unspent, and a reload of
           // it repeats the cancel sentence). no-store keeps it out of the
           // browser cache for the same reason.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen misslyckades',
+            message: reason,
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-error', reason: ${jsLiteral(reason)}, cancelled: ${cancelled} }, ${jsLiteral(responseOrigin)});
             } else {
               window.location.replace(${jsLiteral(fallbackUrl.toString())});
             }
-          </script><p>Anslutningen misslyckades: ${escapedReason}</p><p>Du kan stänga detta fönster.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
@@ -1092,14 +1102,19 @@ export const arcimMigrationExtension: Extension = {
           // consequence of leaving the URL in history: a second delivery 19
           // seconds after a successful connect, answered with a red "ingen
           // giltig migrationssession" about a connection that had just worked.
-          const html = `<!DOCTYPE html><html><body><script nonce="${scriptNonce}">
+          const html = renderPopupOutcomePage({
+            title: 'Anslutningen lyckades',
+            note: 'Du kan stänga det här fönstret.',
+            cspNonce: scriptNonce,
+            script: `
             if (window.opener) {
               window.opener.postMessage({ type: 'arcim-oauth-success', consentId: ${jsLiteral(consentId)} }, ${jsLiteral(responseOrigin)});
               window.close();
             } else {
               window.location.replace(${jsLiteral(successUrl)});
             }
-          </script><p>Anslutningen lyckades. Du kan stänga denna flik.</p></body></html>`
+          `,
+          })
 
           return new Response(html, {
             status: 200,
@@ -1771,6 +1786,18 @@ export const arcimMigrationExtension: Extension = {
           // it was a 500 that said the outcome could not be confirmed, while
           // nothing had started and the sentence said what to change.
           if (userFacingCode(error)) return errorResponse(error, moduleLog, { requestId: ctx.requestId })
+          // The database refused the session's own write, not the file: the
+          // active company was switched in another tab after the dispatcher
+          // let this request in (creating a company makes it the active one).
+          // The job is created last, so nothing started: the answer is the
+          // dispatcher's own for a write from another company's tab, and the
+          // year is run again on the right company. As SIE_IMPORT_UNEXPECTED
+          // the wizard said the outcome could not be confirmed, and the year
+          // was left out of the books.
+          if (refusedByCompanyContext(error)) {
+            log.warn('arcim sie import stopped: the session may no longer write in this company')
+            return errorResponseFromCode('ACTIVE_COMPANY_CHANGED', moduleLog, { requestId: ctx.requestId })
+          }
           log.error('arcim sie import failed', error as Error)
           return providerFailureResponse(error, 'SIE_IMPORT_UNEXPECTED')
         }
@@ -2295,6 +2322,25 @@ export const arcimMigrationExtension: Extension = {
           })
           // Where this slice really started: the same rule the import applied.
           const startCursor = continuationCursor(ownRun, result.provider, cursor)
+          // The database refused the session a write in this company part-way
+          // (import-documents.ts: refusedByCompanyContext), in practice
+          // because the active company was switched in another tab. The slice
+          // stopped before the refused file and is not kept: the session
+          // cannot write the run's summary here either. The page gets the
+          // answer the tab guard gives a write from a tab that shows another
+          // company, so it stops instead of passing files by; "Försök igen"
+          // on the right company, or the server's continuation, carries the
+          // run on from its last kept point.
+          if (result.companyContextRefused) {
+            log.warn('arcim import-documents stopped: the session may no longer write in this company', {
+              cursor,
+              startCursor,
+              nextCursor: result.nextCursor,
+              scanned: result.scanned,
+              linked: result.linked,
+            })
+            return errorResponseFromCode('ACTIVE_COMPANY_CHANGED', moduleLog)
+          }
           log.info('arcim import-documents completed', {
             companyId,
             dryRun,

@@ -76,7 +76,7 @@ export function sanitizeFileName(name: string): string {
  * finds its company-scoped copy, is storage-key.ts: read, sign and remove a
  * row's object through it, never through the stored pointer alone.
  */
-export { documentStoragePathCandidates, downloadDocumentObject, isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
+export { documentStoragePathCandidates, downloadDocumentObject } from '@/lib/core/documents/storage-key'
 export const DOCUMENTS_BUCKET = 'documents'
 const DOCUMENTS_PATH_ROOT = 'documents'
 export const SIGNED_DOCUMENT_UPLOAD_TTL_MS = 2 * 60 * 60 * 1000
@@ -140,7 +140,7 @@ export const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024 // 10 MB
 // The upload allowlist and the declared-type reading live in one pure module
 // that the browser drop zones import too (crm#268); re-exported here so
 // server callers keep importing them from the document service.
-export { ALLOWED_DOCUMENT_TYPES, OFFICE_DOCUMENT_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
+export { ALLOWED_DOCUMENT_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
 
 /**
  * Validate file size and MIME type before upload.
@@ -975,7 +975,7 @@ export async function uploadDocument(
   // Reject corrupt uploads at the boundary: see validateDocumentMagicBytes.
   if (file.type) {
     const magicError = validateDocumentMagicBytes(file.buffer, file.type, { allowImageTypeMismatch: true })
-    if (magicError) throw new Error(magicError)
+    if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
   }
   // Stored and stamped type is the validated one, never the raw client type.
   const storedMimeType = resolveStoredMimeType(file.buffer, file.type)
@@ -1150,7 +1150,7 @@ export async function createNewVersion(
 
   if (file.type) {
     const magicError = validateDocumentMagicBytes(file.buffer, file.type, { allowImageTypeMismatch: true })
-    if (magicError) throw new Error(magicError)
+    if (magicError) throw Object.assign(new Error(magicError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
   }
   const storedMimeType = resolveStoredMimeType(file.buffer, file.type)
 

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CollectionsFeatures } from '@accounted/connect-contract'
-import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
+import { logCustomerPersonalNumberReveal, revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger, type Logger } from '@/lib/logger'
 import { runBankCheck, type BankCheckResult } from './bank-check'
@@ -123,7 +123,7 @@ export function revealDebtorPersonalNumber(
     })
     return { status: 'invalid' }
   }
-  log.info('customer personal number revealed', {
+  logCustomerPersonalNumberReveal(log, {
     purpose: context.purpose,
     customerId: context.customerId,
     userId: context.userId,

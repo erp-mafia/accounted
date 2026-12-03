@@ -80,7 +80,8 @@ export async function loadConnectedAiClients(supabase: SupabaseClient, userId: s
  * moves for a person who never asked it anything. mcp.tool_called is the
  * first row that means work (kept 180 days, so someone idle longer than that
  * reads as not yet worked and gets the same harmless offer). The read walks
- * this person's event_log rows through idx_event_log_user_seq. A failed read
+ * this person's tool calls through idx_event_log_user_type_created_company
+ * (migration 20261130221300). A failed read
  * answers true: this only decides whether to offer a prompt, and a broken
  * read must not start asking people who already work.
  */

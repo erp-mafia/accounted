@@ -41,7 +41,12 @@ This modifier composes with:
    Lön ger socialförsäkringsrätt och pension; utdelning gör det inte.
 2. **Löneunderlagsregeln** (3:12-reglernas favorit): genom att ägaren tar ut
    minst en viss årslön (cirka 6 IBB + 5% av total löneunderlag, max 9,6 IBB)
-   adderas en stor del av bolagets totala lönesumma till gränsbeloppet.
+   adderas en stor del av bolagets totala lönesumma till gränsbeloppet. Det
+   lönekravet gäller t.o.m. inkomstår 2025. Från inkomstår 2026 är det slopat
+   (SFS 2025:1361): det lönebaserade utrymmet är 50 % av den del av delägarens
+   andel av löneunderlaget som överstiger 8 IBB, högst 50 gånger den kontanta
+   lön delägaren eller en närstående fick från bolaget och dess dotterföretag
+   året före.
 3. **K10**: ägaren ska lämna K10-blankett varje år där gränsbelopp,
    sparade utdelningsutrymmen och utdelningen själv redovisas.
 4. **2026-års 3:12-reform**: vissa parametrar är reviderade (löneunderlag,

@@ -25,12 +25,14 @@ import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { checkNeverCheckedInboxItems, neverChecked, neverCheckedToCheck, proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import type { InboxPairing } from '@/lib/inkorg/pairs'
 import { nothingRead } from '@/lib/inkorg/decision'
-import { INBOX_ITEM_DOCUMENT_HOLD, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow, type StageFields } from '@/lib/documents/inbox-item-state'
 import { inboxScope, type InkorgItem, type ReadingRetry } from '@/lib/inkorg/items'
 import { readingRetryOf } from './lib/provider-retry'
 import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairings'
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
+import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { readInboxBankMatch, readInboxBankMatches, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -84,6 +86,7 @@ import {
   composeInboxAddress,
 } from './lib/inbox-provisioning'
 import { inboxAddressCarriesName } from '@/lib/documents/inbox-address'
+import { declaredDocumentType } from '@/lib/documents/upload-types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { roundOre } from '@/lib/money'
 import { CreateSupplierInvoiceSchema, BookInboxItemDirectlySchema, DashboardBulkBookInboxSchema } from '@/lib/api/schemas'
@@ -119,13 +122,20 @@ import {
 import { convertInboxItemToSupplierInvoice } from '@/lib/operations/inbox-convert'
 import { setInboxItemPurchaseCategory, SetInboxPurchaseCategorySchema } from '@/lib/documents/inbox-purchase-category'
 import { resolveInboxPurchaseCategoryChoices } from '@/lib/categories/inbox-purchase-category'
+import { accountsMovedByInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import {
+  INBOUND_MAIL_HISTORY_DEFAULT_DAYS,
+  INBOUND_MAIL_HISTORY_MAX_DAYS,
+  readInboundMailHistory,
+} from '@/lib/inkorg/inbound-mail-history'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import type { InvoiceExtractionResult } from '@/types'
 
@@ -135,11 +145,6 @@ const MAX_ATTACHMENTS_PER_EMAIL = 20
 const RotateInboxSchema = z.object({ keep_previous: z.boolean().optional() }).strict()
 /** POST /inbox/previous/stop: one earlier address, as GET /inbox/address lists it. */
 const StopPreviousInboxSchema = z.object({ address: z.string().trim().min(1).max(320) }).strict()
-// Received-mail panel window (#2181): 30 days covers "the mail I sent last
-// week"; the hard cap keeps the query bounded.
-const INBOUND_HISTORY_DEFAULT_DAYS = 30
-const INBOUND_HISTORY_MAX_DAYS = 365
-const INBOUND_HISTORY_LIMIT = 200
 // One mail can name several inboxes (#2181), but the recipient list is
 // sender-controlled and every target costs a full download-and-extract
 // pass: cap the fan-out so a mail addressed to fifty known inboxes cannot
@@ -879,6 +884,23 @@ export const invoiceInboxExtension: Extension = {
           extensionLog.warn('inbox item bank match read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
         }
 
+        // The same file on a posted verifikat already (lib/inkorg/same-file.ts):
+        // the focus view offers to take this copy out. Only for an item still
+        // waiting for its first decision; a failed read says nothing.
+        let sameFileOnEntry: SameFileOnEntry | null = null
+        const stage = itemStage({
+          ...(data as StageFields),
+          matched_transaction_journal_entry_id: matchedTransactionJournalEntryId,
+          underlag_status: underlagStatus,
+        })
+        if (row.document_id && (stage === 'needs_action' || stage === 'error')) {
+          try {
+            sameFileOnEntry = await readSameFileOnEntry(ctx.supabase, ctx.companyId, row.document_id, releasedEntries)
+          } catch (err) {
+            extensionLog.warn('inbox item same file read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
+          }
+        }
+
         // Same stand-in as the list: the document's reading when the item has none.
         if (row.extracted_data == null && row.document_id) {
           const { data: doc } = await ctx.supabase.from('document_attachments').select('id, extracted_data').eq('id', row.document_id).maybeSingle()
@@ -892,6 +914,12 @@ export const invoiceInboxExtension: Extension = {
         // What the underlag bought, computed at read time (null when ambiguous),
         // and what else the evidence points to for the picker.
         const purchaseCategory = await resolveInboxPurchaseCategoryChoices(ctx.supabase, ctx.companyId, row)
+        // The accounts the invoice's words move (trängselskatt against
+        // fordonsskatt): the supplier invoice editor fills its rows through it.
+        const accountByWords = accountsMovedByInvoiceWords(
+          readingLinesForWords(row.extracted_data),
+          purchaseCategory.proposal?.code ?? null,
+        )
 
         // As the list: whether the card number read off it is one of the company's own cards (crm#1534).
         let paymentCardKnown: boolean | null = null
@@ -912,7 +940,9 @@ export const invoiceInboxExtension: Extension = {
             underlag_status: underlagStatus,
             purchase_category: purchaseCategory.proposal,
             purchase_category_alternatives: purchaseCategory.alternatives,
+            account_by_words: accountByWords,
             bank_match: bankMatch,
+            same_file_on_entry: sameFileOnEntry,
             ...(documentReading ? { reading: documentReading } : {}),
           },
         })
@@ -1756,7 +1786,7 @@ export const invoiceInboxExtension: Extension = {
               error_message:
                 signatureImages.length > 0
                   ? 'Mejlet innehöll bara signaturbilder och ingen mejltext att spara som underlag'
-                  : 'Email had no attachments',
+                  : NO_ATTACHMENTS_ERROR,
               raw_email_payload: { messageId: message_id },
             })
             return { processed: 0, reason: 'no_attachments', attachments: ignoredOutcomes }
@@ -1897,7 +1927,15 @@ export const invoiceInboxExtension: Extension = {
                 replacedItemId = existing.id
               }
 
-              const download = await fetchInboundAttachment(email_id, att.id)
+              const fetched = await fetchInboundAttachment(email_id, att.id)
+              // The type the sender's mail client declared, read the way the
+              // upload doors read it: a JPEG declared image/jpg is a JPEG, and
+              // a known file sent as application/octet-stream is what its
+              // extension says. The upload checks the bytes against it.
+              const download = {
+                ...fetched,
+                contentType: declaredDocumentType({ name: fetched.filename, type: fetched.contentType }),
+              }
 
               // Gmail "Forward as attachment" wraps the original email as message/rfc822.
               // Unwrap it and process the inner attachments as if they had arrived
@@ -2010,7 +2048,7 @@ export const invoiceInboxExtension: Extension = {
                 )
                 for (let i = 0; i < innerAttachments.length; i++) {
                   const inner = innerAttachments[i]
-                  const innerType = sanitiseMime(inner.contentType)
+                  const innerType = declaredDocumentType({ name: inner.filename, type: sanitiseMime(inner.contentType) })
                   const innerName = sanitiseFilename(inner.filename, `attachment-${i}`)
                   const innerBuffer = inner.content
                   if (!innerBuffer) continue
@@ -2034,7 +2072,7 @@ export const invoiceInboxExtension: Extension = {
                     continue
                   }
                   if (!EMAIL_ALLOWED_MIME_TYPES.has(innerType)) {
-                    const rejectedId = await logRejection(innerId, innerName, innerType, `Avvisad bilaga från vidarebefordrat mejl: filtypen ${innerType} stöds inte`)
+                    const rejectedId = await logRejection(innerId, innerName, innerType, rejectedTypeError(innerType, { forwarded: true }))
                     results.push({ attachment_id: innerId, error: `Unsupported type ${innerType}` })
                     attachmentOutcomes.push({ id: innerId, outcome: 'rejected', reason: 'unsupported_type', mime: innerType, inbox_item_id: rejectedId })
                     continue
@@ -2072,7 +2110,7 @@ export const invoiceInboxExtension: Extension = {
               }
 
               if (!EMAIL_ALLOWED_MIME_TYPES.has(download.contentType)) {
-                const rejectedId = await logRejection(att.id, download.filename, download.contentType, `Avvisad: filtypen ${download.contentType} stöds inte`)
+                const rejectedId = await logRejection(att.id, download.filename, download.contentType, rejectedTypeError(download.contentType, { forwarded: false }))
                 results.push({ attachment_id: att.id, error: `Unsupported type ${download.contentType}` })
                 attachmentOutcomes.push({ id: att.id, outcome: 'rejected', reason: 'unsupported_type', mime: sanitiseMime(download.contentType), inbox_item_id: rejectedId })
                 continue
@@ -2293,66 +2331,29 @@ export const invoiceInboxExtension: Extension = {
     // webhook appends, so a user can tell "never arrived" from "arrived
     // and was rejected" or "arrived and is hidden by a filter". Sender and
     // subject are not in the payload (see the webhook); the filed item ids
-    // are, which is what the panel links to.
+    // are, which is what the panel links to. The read is
+    // readInboundMailHistory, which the v1 and MCP door
+    // (inbox-items.list-inbound-mail) reads too.
     {
       method: 'GET',
       path: '/inbound-history',
       handler: async (request: Request, ctx: ExtensionContext) => {
         const url = new URL(request.url)
         const rawDays = url.searchParams.get('days')
-        const days = rawDays === null ? INBOUND_HISTORY_DEFAULT_DAYS : Number(rawDays)
-        if (!Number.isInteger(days) || days < 1 || days > INBOUND_HISTORY_MAX_DAYS) {
+        // 30 days covers "the mail I sent last week"; the hard cap keeps the query bounded.
+        const days = rawDays === null ? INBOUND_MAIL_HISTORY_DEFAULT_DAYS : Number(rawDays)
+        if (!Number.isInteger(days) || days < 1 || days > INBOUND_MAIL_HISTORY_MAX_DAYS) {
           return NextResponse.json(
-            { error: `days must be an integer between 1 and ${INBOUND_HISTORY_MAX_DAYS}` },
+            { error: `days must be an integer between 1 and ${INBOUND_MAIL_HISTORY_MAX_DAYS}` },
             { status: 400 }
           )
         }
-        const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-
-        const { data, error } = await ctx.supabase
-          .from('processing_history')
-          .select('event_id, correlation_id, occurred_at, payload')
-          .eq('company_id', ctx.companyId)
-          .eq('event_type', 'InboundMailReceived')
-          .gte('occurred_at', since)
-          .order('occurred_at', { ascending: false })
-          // One past the cap: the extra row only says whether older mail in
-          // the window was cut off, so the panel can say so.
-          .limit(INBOUND_HISTORY_LIMIT + 1)
-
-        if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-        const hasMore = (data ?? []).length > INBOUND_HISTORY_LIMIT
-        const page = (data ?? []).slice(0, INBOUND_HISTORY_LIMIT)
-
-        // The event stores inbox_id only (no address, see the webhook); the
-        // company's own addresses are resolved here, for its own members.
-        const inboxes = new Map<string, { local_part: string; status: string }>()
-        if (page.length > 0) {
-          const { data: rows } = await ctx.supabase
-            .from('company_inboxes')
-            .select('id, local_part, status')
-            .eq('company_id', ctx.companyId)
-          for (const row of rows ?? []) inboxes.set(row.id, { local_part: row.local_part, status: row.status })
+        try {
+          return NextResponse.json({ data: await readInboundMailHistory(ctx.supabase, ctx.companyId, days) })
+        } catch (error) {
+          const message = (error as { message?: string } | null)?.message ?? String(error)
+          return NextResponse.json({ error: message }, { status: 500 })
         }
-
-        return NextResponse.json({
-          data: {
-            days,
-            has_more: hasMore,
-            mails: page.map((row) => {
-              const payload = row.payload as Record<string, unknown>
-              const inbox = typeof payload.inbox_id === 'string' ? inboxes.get(payload.inbox_id) : undefined
-              return {
-                event_id: row.event_id,
-                email_id: row.correlation_id,
-                occurred_at: row.occurred_at,
-                ...payload,
-                inbox_local_part: inbox?.local_part ?? null,
-                inbox_status: inbox?.status ?? null,
-              }
-            }),
-          },
-        })
       },
     },
 

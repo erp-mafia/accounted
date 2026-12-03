@@ -68,3 +68,22 @@ describe('leadWithSkattekonto', () => {
     expect(leadWithSkattekonto(list, skvPayment(4500))).toBe(list)
   })
 })
+
+describe('a skattekonto kept outside the books', () => {
+  it('offers no catalog template that books the skattekonto account', async () => {
+    const tx = skvPayment()
+    const kept = await getSuggestedTemplates(tx, 'enskild_firma')
+    const outside = await getSuggestedTemplates(tx, 'enskild_firma', undefined, { skattekontoInBooks: false })
+
+    expect(kept.some((p) => p.debit_account === '1630' || p.credit_account === '1630')).toBe(true)
+    expect(outside.some((p) => p.debit_account === '1630' || p.credit_account === '1630')).toBe(false)
+  })
+
+  it('leads with nothing for a payment to Skatteverket, and takes the catalog skattekonto proposal off', () => {
+    const tmpl = getTemplateById('financial_tax_account')!
+    const catalogLead = proposalFromTemplate(tmpl, 'catalog', 0.9)
+
+    expect(leadWithSkattekonto([], skvPayment(), { inBooks: false })).toEqual([])
+    expect(leadWithSkattekonto([learnedTravel, catalogLead], skvPayment(), { inBooks: false })).toEqual([learnedTravel])
+  })
+})

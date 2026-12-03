@@ -196,6 +196,17 @@ describe('categorizeTransaction with a clearing record', () => {
     expect(booking.settle).not.toHaveBeenCalled()
   })
 
+  it('refuses when the claim cannot read the record, before anything is written', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueRow(enqueue)
+    enqueue({ data: [{ id: 'fp-1' }] })
+    booking.claim.mockRejectedValue(new Error('webshop payout read failed: connection reset'))
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', 'company-1', TX_ID, input, { onBooked: 'refuse' })
+    expect(outcome).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mockCreateJE).not.toHaveBeenCalled()
+    expect(booking.settle).not.toHaveBeenCalled()
+  })
+
   it('lets go of the claim when no verifikat is written', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueueRow(enqueue)

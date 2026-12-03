@@ -53,6 +53,42 @@ const POSSIBLY_DELIVERED_STATUSES = [
   'written_off',
 ] as const
 
+/**
+ * When Accounted began keeping a row for every send: the invoice_deliveries
+ * history (migration 20260722101319), with every email door reserving its row
+ * before the provider call (#1105, #1116, 22 and 23 July 2026). The start of
+ * 24 July in Stockholm, so a document created while that rolled out still
+ * counts as possibly sent without a row.
+ */
+export const INVOICE_DELIVERY_HISTORY_START = '2026-07-23T22:00:00.000Z'
+
+/**
+ * What an issued document's empty delivery history says.
+ *
+ *  - `predates_history`: created before the history began, so it may have
+ *    been sent without a row. Nothing more can be said.
+ *  - `not_emailed`: created after, so no email went out: every email door
+ *    keeps its row. It can still have been issued by a door that sends
+ *    nothing (marked through the API or an agent, imported, registered from
+ *    the books), or sent by Peppol, which has its own section.
+ *  - `credit_note_not_emailed`: the same for a kreditfaktura, which is never
+ *    emailed once issued (INVOICE_SEND_CREDIT_NOTE_ISSUED): its PDF is sent
+ *    by hand.
+ */
+export type DeliveryHistoryEmptyState = 'predates_history' | 'not_emailed' | 'credit_note_not_emailed'
+
+/** Null for a document that was never issued: an empty history says nothing there. */
+export function deliveryHistoryEmptyState(invoice: {
+  status: string
+  created_at: string
+  isCreditNote: boolean
+}): DeliveryHistoryEmptyState | null {
+  if (!(POSSIBLY_DELIVERED_STATUSES as readonly string[]).includes(invoice.status)) return null
+  // An unreadable time keeps the hedged text: it claims nothing.
+  if (!(Date.parse(invoice.created_at) >= Date.parse(INVOICE_DELIVERY_HISTORY_START))) return 'predates_history'
+  return invoice.isCreditNote ? 'credit_note_not_emailed' : 'not_emailed'
+}
+
 export interface InvoicePdfDelivery {
   id: string
   status: 'pending' | 'sent' | 'failed' | 'marked_sent'
@@ -65,7 +101,7 @@ export type InvoicePdfRerenderReason =
   | 'not_sent_yet'
   /** Latest completed delivery was a manual mark: Accounted never held that file. */
   | 'sent_outside_accounted'
-  /** Sent, but no archived delivery exists (invoice predates delivery history). */
+  /** Issued, but no archived delivery exists: it predates the history, or no door emailed it. */
   | 'no_archived_copy'
   /** An archived copy may exist but could not be retrieved; the user chose this. */
   | 'archive_unreachable'
@@ -230,7 +266,7 @@ export function resolveInvoicePdfSource(input: {
 
   // No completed delivery in a history that loaded fine. For a status that was
   // never sent there is no sent document to be confused with; otherwise the
-  // invoice went out before delivery history existed.
+  // invoice was issued without an archived send (deliveryHistoryEmptyState).
   return {
     kind: 'rerender',
     url: rerenderUrl,

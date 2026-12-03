@@ -210,6 +210,9 @@ export const SCOPE_DOORS: Readonly<Record<ApiKeyScope, DoorSpec | null>> = Objec
   // The liquidity forecast's rows: planning data no verifikat reads, written
   // directly over v1 and MCP, never staged (decision 2026-10-28).
   'forecast:write': BOOK_HOUSE,
+  // The accounting firm's recurring tasks for a client: its planning, never
+  // bookkeeping, written directly over v1 and MCP (#4166).
+  'tasks:write': BOOK_HOUSE,
 })
 
 export function isApiKeyScope(value: string | null | undefined): value is ApiKeyScope {
@@ -480,6 +483,7 @@ export const PENDING_TYPE_DOORS: Readonly<Record<string, DoorSpec>> = Object.fre
   delete_asset: BOOK_RECORD,
   dispose_asset: BOOK,
   arkiv_propose_fact: BOOK_HOUSE,
+  remember_fact: BOOK_HOUSE,
   link_document_to_voucher: BOOK_HOUSE,
   link_documents_to_vouchers: BOOK_HOUSE,
   create_transaction: BOOK,
@@ -639,11 +643,14 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // The 18.7 model choice (K3 18.3A): requireAdmin today.
     'PATCH /api/company/accounting-policies': SETTINGS,
     '/api/company/members': MEMBERS,
+    // The owner answers a byrå's ask to take the company in; the handler checks the owner.
+    '/api/company/team-transfer': MEMBERS,
     'PATCH /api/onboarding/state': SETTINGS,
     'PUT /api/settings': SETTINGS,
     '/api/settings/registered-office': SETTINGS,
     '/api/settings/collections': SETTINGS,
     '/api/settings/data-sharing': SETTINGS,
+    '/api/settings/agent-memory': SETTINGS,
     '/api/settings/skattekonto-account': SETTINGS,
     'POST /api/settings/skattekonto-account/transfer-draft': PAYMENTS,
     '/api/settings/booking-templates': BOOK_RECORD,
@@ -785,6 +792,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/invoices/preview-pdf': INVOICING_READ,
     'POST /api/invoices/preview-email': INVOICING_READ,
     'POST /api/invoices/:id/quote-status': INVOICING_RECORD,
+    // A new due date on a sent invoice: nothing is booked.
+    'POST /api/invoices/:id/due-date': INVOICING_RECORD,
     'PUT /api/invoices/autogiro/settings': INVOICING_RECORD,
     '/api/customers': INVOICING_RECORD,
     '/api/articles': INVOICING_RECORD,

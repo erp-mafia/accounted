@@ -81,6 +81,12 @@ interface RunHeaderProps {
   // With a mailbox the send asks which first; email alone sends at once.
   payslipChannels: PayslipSendChannel[]
   onSendPayslips: (channel: PayslipSendChannel) => void
+  // Skicka lönebesked, from the menu or the page's step bar: the page sends
+  // by email at once, or opens the channel dialog below when a mailbox can
+  // be chosen. The dialog's open state is the page's for that reason.
+  onStartPayslipSend: () => void
+  payslipDialogOpen: boolean
+  onPayslipDialogOpenChange: (open: boolean) => void
   onDownloadPayslips: () => void
   onDownloadAgi: () => void
   // Fora's monthly file for the run's payment month (lib/salary/fora). Null
@@ -107,6 +113,9 @@ export function RunHeader({
   onUnapprove,
   payslipChannels,
   onSendPayslips,
+  onStartPayslipSend,
+  payslipDialogOpen,
+  onPayslipDialogOpenChange,
   onDownloadPayslips,
   onDownloadAgi,
   onOpenForaReport,
@@ -118,9 +127,13 @@ export function RunHeader({
   const tSalary = useTranslations('salary')
   const tNav = useTranslations('nav')
   const [correctOpen, setCorrectOpen] = useState(false)
-  // The channel dialog: open only when a mailbox can be chosen.
-  const [channelDialogOpen, setChannelDialogOpen] = useState(false)
+  // The channel dialog's pick, back to the recommended way each time it opens.
   const [channelChoice, setChannelChoice] = useState<PayslipSendChannel | null>(null)
+  const [dialogWasOpen, setDialogWasOpen] = useState(payslipDialogOpen)
+  if (payslipDialogOpen !== dialogWasOpen) {
+    setDialogWasOpen(payslipDialogOpen)
+    if (payslipDialogOpen) setChannelChoice(null)
+  }
   const pickedChannel = resolvePayslipChannel(channelChoice, payslipChannels)
   const periodLabel = periodLabelOf(run)
   const hasEmailSend = useCapability(CAPABILITY.email_send)
@@ -294,7 +307,11 @@ export function RunHeader({
           where we are, so there is no back link. */}
       <RecordHeader
         parent={{ label: tNav('v2_salary_runs'), href: '/salary' }}
-        title={t('title', { period: periodLabel })}
+        title={
+          (run.run_number ?? 1) > 1
+            ? t('title_extra', { period: periodLabel, number: run.run_number ?? 1 })
+            : t('title', { period: periodLabel })
+        }
         status={statusChips}
         facts={runFacts}
         actions={<>
@@ -331,17 +348,7 @@ export function RunHeader({
                   // Email send is a paid capability: without it the item stays
                   // visible but disabled, and says why on the item itself (a
                   // disabled menu item takes no hover, so no tooltip).
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      if (payslipChannels.length > 1) {
-                        setChannelChoice(null)
-                        setChannelDialogOpen(true)
-                      } else {
-                        onSendPayslips('email')
-                      }
-                    }}
-                    disabled={busy || !hasEmailSend}
-                  >
+                  <DropdownMenuItem onSelect={onStartPayslipSend} disabled={busy || !hasEmailSend}>
                     <PaperAirplaneIcon className="h-4 w-4" />
                     <span className="min-w-0 flex-1">
                       {deliveries && deliveries.sent > 0
@@ -424,7 +431,7 @@ export function RunHeader({
       {/* How the payslips go out, when a digital mailbox can carry them: the
           email link (default), or Billo or Kivra first with the email link
           for whoever the mailbox does not reach. */}
-      <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
+      <Dialog open={payslipDialogOpen} onOpenChange={onPayslipDialogOpenChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('payslips_channel_title')}</DialogTitle>
@@ -450,12 +457,12 @@ export function RunHeader({
             ))}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setChannelDialogOpen(false)}>
+            <Button variant="outline" onClick={() => onPayslipDialogOpenChange(false)}>
               {t('payslips_channel_cancel')}
             </Button>
             <Button
               onClick={() => {
-                setChannelDialogOpen(false)
+                onPayslipDialogOpenChange(false)
                 onSendPayslips(pickedChannel)
               }}
               disabled={busy}

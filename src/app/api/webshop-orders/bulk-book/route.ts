@@ -19,6 +19,8 @@ import {
 import { getBoxForAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
 import { isEuMemberCountry } from '@/lib/vat/eu-countries'
 import { bookOrderThroughEngine } from '@/lib/webshop-orders/book-order'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
+import { ACTIVE_COMPANY_CHANGED } from '@/lib/company/active-company-changed'
 import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 
 // Up to 50 sequential draft -> claim -> commit round trips against the
@@ -324,7 +326,15 @@ export const POST = withRouteContext(
     // voucher sequence; 50 orders (the schema cap) stay well inside the
     // route budget.
     const results: BulkBookOrderResult[] = []
-    for (const id of ids) {
+    // The session's own client writes the verifikat, so its active company
+    // decides where it may write, and a switch in another tab moves it
+    // mid-batch. An order whose draft failed because the session no longer
+    // writes in this company (failedForCompanyContext) stops the batch: every
+    // order left would fail the same way. That order and the ones after it are
+    // answered ACTIVE_COMPANY_CHANGED, none of them booked, and the answer
+    // says `stopped`.
+    let stopped: typeof ACTIVE_COMPANY_CHANGED | undefined
+    for (const [index, id] of ids.entries()) {
       const order = orderById.get(id)
       if (!order) {
         results.push({
@@ -394,6 +404,27 @@ export const POST = withRouteContext(
         log,
       )
 
+      // Only the draft can be refused by a switch: the claim on webshop_orders
+      // and the commit ask for membership, not the active company, so a
+      // failure there keeps its own reason.
+      if (
+        !outcome.ok &&
+        outcome.kind === 'engine_error' &&
+        outcome.stage === 'draft' &&
+        (await failedForCompanyContext(supabase, user.id, companyId, outcome.error))
+      ) {
+        stopped = ACTIVE_COMPANY_CHANGED
+        for (const leftId of ids.slice(index)) {
+          results.push({
+            order_id: leftId,
+            order_number: orderById.get(leftId)?.order_number ?? null,
+            success: false,
+            error: failureFromCode(ACTIVE_COMPANY_CHANGED),
+          })
+        }
+        break
+      }
+
       if (!outcome.ok) {
         results.push({
           order_id: id,
@@ -402,7 +433,9 @@ export const POST = withRouteContext(
           error:
             outcome.kind === 'claimed_elsewhere'
               ? failureFromCode('WEBSHOP_ORDER_ALREADY_BOOKED')
-              : failureFromError(outcome.error),
+              : outcome.kind === 'not_bookable'
+                ? failureFromCode(outcome.failure.code, outcome.failure.details)
+                : failureFromError(outcome.error),
         })
         continue
       }
@@ -424,6 +457,7 @@ export const POST = withRouteContext(
         results,
         booked_count: bookedCount,
         failed_count: results.length - bookedCount,
+        ...(stopped ? { stopped } : {}),
       },
       success: true,
     })

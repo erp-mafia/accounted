@@ -154,7 +154,7 @@ Only when the user needs to correct something in a locked month. For the month l
 
 ## Approval discipline
 
-Every write stages a pending operation. The user approves in Accounted under Granskning, or with \`gnubok_list_pending_operations({ render_ui: true })\` where the widget renders (optional). In harnesses without widgets (ChatGPT, Grok), list what is staged (what, date, amount, accounts) and ask; on a clear yes call \`gnubok_approve_pending_operation({ operation_id })\` per operation, adding \`confirmed: true\` only for high-risk operations after stating that they cannot be undone. Never approve on your own initiative.
+Every write stages a pending operation. The user approves in Accounted under Att gÃ¶ra âº Att godkÃ¤nna, or with \`gnubok_list_pending_operations({ render_ui: true })\` where the widget renders (optional). In harnesses without widgets (ChatGPT, Grok), list what is staged (what, date, amount, accounts) and ask; on a clear yes call \`gnubok_approve_pending_operation({ operation_id })\` per operation, adding \`confirmed: true\` only for high-risk operations after stating that they cannot be undone. Never approve on your own initiative.
 
 ## Stop conditions: this needs a human
 

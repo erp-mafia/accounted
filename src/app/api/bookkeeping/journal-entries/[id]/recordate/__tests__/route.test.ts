@@ -30,6 +30,13 @@ vi.mock('@/lib/core/bookkeeping/storno-service', () => ({
   recordateEntry: (...args: unknown[]) => mockRecordateEntry(...args),
 }))
 
+// The bank matcher the verifikat on its new date meets afterwards (its own
+// tests in lib/reconciliation/__tests__/voucher-bank-link.test.ts).
+const mockMeetBankRows = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ linked: 0, suggested: 0 })))
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => mockMeetBankRows(...args),
+}))
+
 import { POST } from '../route'
 
 describe('POST /api/bookkeeping/journal-entries/[id]/recordate', () => {
@@ -112,6 +119,8 @@ describe('POST /api/bookkeeping/journal-entries/[id]/recordate', () => {
       '2025-07-03',
       { allowDeepChain: undefined }
     )
+    // The verifikat on its new date meets an open bank row it books.
+    expect(mockMeetBankRows).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'corrected-1', expect.anything())
   })
 
   it('maps a no-op move (same date) to a 400 with the typed reason', async () => {
@@ -142,5 +151,7 @@ describe('POST /api/bookkeeping/journal-entries/[id]/recordate', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('TARGET_PERIOD_LOCKED')
     expect(body.error.details.lockDate).toBe('2025-12-31')
+    // A refused move posted nothing: no bank row is met.
+    expect(mockMeetBankRows).not.toHaveBeenCalled()
   })
 })

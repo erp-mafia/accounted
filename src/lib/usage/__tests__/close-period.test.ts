@@ -52,7 +52,13 @@ function fakeService(tables: Record<string, Row[]>) {
 function fakeStripe() {
   let item = 0
   const invoiceItemsCreate = vi.fn().mockImplementation(async () => ({ id: `ii_${++item}` }))
-  const invoicesCreate = vi.fn().mockResolvedValue({ id: 'in_1' })
+  // Stripe refuses these two together (parameters_exclusive), in these words.
+  const invoicesCreate = vi.fn().mockImplementation(async (params: Record<string, unknown>) => {
+    if ('subscription' in params && 'pending_invoice_items_behavior' in params) {
+      throw new Error('You may only specify one of these parameters: pending_invoice_items_behavior, subscription.')
+    }
+    return { id: 'in_1' }
+  })
   const finalizeInvoice = vi.fn().mockResolvedValue({ id: 'in_1', status: 'open' })
   const stripe = { invoices: { create: invoicesCreate, finalizeInvoice }, invoiceItems: { create: invoiceItemsCreate } }
   return { stripe: stripe as unknown as Stripe, invoicesCreate, finalizeInvoice, invoiceItemsCreate }
@@ -162,15 +168,23 @@ describe('closeUsagePeriod', () => {
 
     const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
 
+    expect(result.failed).toEqual([])
     expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 800, invoiceId: 'in_1' }])
+    // The item waits on the subscription first; an invoice for that subscription then takes
+    // it. `subscription` alone says so: pending_invoice_items_behavior beside it is refused.
+    expect(s.invoiceItemsCreate).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_1', subscription: 'sub_1' }), expect.anything())
+    expect(s.invoiceItemsCreate.mock.invocationCallOrder[0]).toBeLessThan(s.invoicesCreate.mock.invocationCallOrder[0])
+    expect(s.invoicesCreate).toHaveBeenCalledTimes(1)
     expect(s.invoicesCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
+      {
         customer: 'cus_1',
         subscription: 'sub_1',
-        pending_invoice_items_behavior: 'include',
         collection_method: 'charge_automatically',
+        auto_advance: true,
         automatic_tax: { enabled: true },
-      }),
+        description: 'Styckavgifter september 2026',
+        metadata: { company_id: 'c1', period: PERIOD, purpose: 'usage_statement' },
+      },
       { idempotencyKey: 'usage-invoice:c1:2026-09' },
     )
     expect(s.finalizeInvoice).toHaveBeenCalledWith('in_1', { auto_advance: true })
@@ -332,6 +346,54 @@ describe('closeUsagePeriod', () => {
       const { service, upserts } = fakeService(ended)
       await closeUsagePeriod(service, PERIOD, { stripe: fakeStripe().stripe, billed, log })
       expect(upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'not_paying' })])
+    })
+  })
+
+  describe('a company covered by an agreement of its own', () => {
+    const cancelled = { company_id: 'c3', status: 'canceled', stripe_customer_id: 'cus_3', stripe_subscription_id: 'sub_3', plan: 'monthly' }
+    const ownTables = (extra: Record<string, Row[]> = {}): Record<string, Row[]> => ({
+      company_subscriptions: [cancelled],
+      capability_grants: [{ company_id: 'c3', team_id: null, source: 'comp', capability_key: 'ai', expires_at: null }],
+      ...extra,
+    })
+    const kivraOpen = { company_id: 'c3', kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-09-12T08:00:00Z', revoked_at: null }
+    const billed = new Set<UsageKind>(['kivra_send'])
+
+    it('writes its open lines as manual, for its own invoice, and makes no Stripe line', async () => {
+      counts({ kivra_send: { c3: 2 } })
+      const { service, upserts } = fakeService(ownTables({ usage_consents: [kivraOpen] }))
+      const s = fakeStripe()
+
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+
+      expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+      expect(upserts).toEqual([
+        expect.objectContaining({ company_id: 'c3', kind: 'kivra_send', billable: 2, amount_ore: 600, status: 'manual', reason: 'own_agreement' }),
+      ])
+      expect(result.manual).toEqual([{ companyId: 'c3', teamId: null, teamName: null, lines: [expect.objectContaining({ kind: 'kivra_send', billable: 2 })] }])
+    })
+
+    it('previews what nobody has opened, and what a trial grant alone covers as nobody paying', async () => {
+      counts({ kivra_send: { c3: 2 } })
+      const unopened = fakeService(ownTables())
+      expect((await closeUsagePeriod(unopened.service, PERIOD, { stripe: fakeStripe().stripe, billed, log })).manual).toEqual([])
+      expect(unopened.upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'no_consent' })])
+
+      const trial = ownTables({ usage_consents: [kivraOpen] })
+      trial.capability_grants = [{ company_id: 'c3', team_id: null, source: 'trial', capability_key: 'ai', expires_at: '2099-01-01T00:00:00Z' }]
+      const trialOnly = fakeService(trial)
+      await closeUsagePeriod(trialOnly.service, PERIOD, { stripe: fakeStripe().stripe, billed, log })
+      expect(trialOnly.upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'not_paying' })])
+    })
+
+    it('bills a company that also has a subscription that pays on the subscription', async () => {
+      counts({ kivra_send: { c3: 2 } })
+      const { service, upserts } = fakeService(ownTables({ company_subscriptions: [{ ...cancelled, status: 'active' }], usage_consents: [kivraOpen] }))
+      const s = fakeStripe()
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed, log })
+      expect(s.invoiceItemsCreate).toHaveBeenCalledTimes(1)
+      expect(result.manual).toEqual([])
+      expect(upserts.at(-1)).toEqual(expect.objectContaining({ status: 'billed' }))
     })
   })
 

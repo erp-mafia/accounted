@@ -8,8 +8,19 @@ export const FIRST_THING_MAX_COMPANY_AGE_DAYS = 30
 /** The most entries the "after" list shows. */
 export const FIRST_THING_MAX_AFTER = 3
 
-/** `import_bank_file` stands where `connect_bank` would when the deployment offers no bank connection. */
-export type FirstThingKind = 'connect_bank' | 'import_bank_file' | 'book_bank_rows' | 'find_receipts' | 'go_through_documents'
+/**
+ * `import_bank_file` stands where `connect_bank` would when the deployment
+ * offers no bank connection. `approve_proposals`: bookings somebody prepared
+ * wait for the person's yes; they come before anything the person would
+ * start themselves.
+ */
+export type FirstThingKind =
+  | 'approve_proposals'
+  | 'connect_bank'
+  | 'import_bank_file'
+  | 'book_bank_rows'
+  | 'find_receipts'
+  | 'go_through_documents'
 
 /** What is in, for the lead line. */
 export type FirstThingLead = 'books_and_bank' | 'bank' | 'books' | 'nothing'
@@ -102,7 +113,8 @@ export function pickFirstThing(input: FirstThingInput): FirstThing | null {
   if (count('deadline_action') > 0) return null
 
   let kind: FirstThingKind | null = null
-  if (!hasBankRows) kind = input.bankConnectOffered ? 'connect_bank' : 'import_bank_file'
+  if ((input.counts.pending_operations ?? 0) > 0) kind = 'approve_proposals'
+  else if (!hasBankRows) kind = input.bankConnectOffered ? 'connect_bank' : 'import_bank_file'
   else if (count('book_transaction') > 0) kind = 'book_bank_rows'
   else if (count('verifikat_missing_document') > 0) kind = 'find_receipts'
   else if (count('inbox_document') > 0) kind = 'go_through_documents'

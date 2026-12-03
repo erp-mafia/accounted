@@ -120,9 +120,10 @@ describe('MCP key over its per-minute limit', () => {
     expect((await eventPromise).tool).toBe('<unknown>')
   })
 
-  it('keeps the plain HTTP 429 for every other request, with the real wait in Retry-After', async () => {
+  // The handshake and the catalog are not counted (uncounted-handshake.test.ts).
+  it('keeps the plain HTTP 429 for every other counted request, with the real wait in Retry-After', async () => {
     mocks.validateApiKey.mockResolvedValue(limited(REAL_WAIT))
-    const response = await handleMcpRequest(rpc('tools/list'))
+    const response = await handleMcpRequest(rpc('prompts/get', { name: 'month-end-close' }))
 
     expect(response.status).toBe(429)
     expect(response.headers.get('Content-Type')).toBe('text/plain')
@@ -133,9 +134,9 @@ describe('MCP key over its per-minute limit', () => {
   it('falls back to the upper-bound wait and no limit when the database does not say', async () => {
     mocks.validateApiKey.mockResolvedValue(limited())
 
-    const list = await handleMcpRequest(rpc('tools/list'))
-    expect(list.status).toBe(429)
-    expect(list.headers.get('Retry-After')).toBe(String(RATE_LIMIT_RETRY_AFTER_SECONDS))
+    const read = await handleMcpRequest(rpc('resources/read', { uri: 'skill://month-end-close/SKILL.md' }))
+    expect(read.status).toBe(429)
+    expect(read.headers.get('Retry-After')).toBe(String(RATE_LIMIT_RETRY_AFTER_SECONDS))
 
     const call = await handleMcpRequest(rpc('tools/call', { name: 'gnubok_list_customers', arguments: {} }))
     const payload = JSON.parse((await call.json()).result.content[0].text)

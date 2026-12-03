@@ -21,7 +21,8 @@ vi.mock('@/lib/vat/voucher-filed-period-warning', () => leaf)
 const core = vi.hoisted(() => ({ categorizeTransaction: vi.fn() }))
 vi.mock('../categorize-core', () => core)
 
-import { filedPeriodCategorizeWarning } from '../filed-vat-categorize'
+import { createTableMockSupabase } from '@/tests/helpers'
+import { filedPeriodCategorizeWarning, transactionsInFiledVatPeriods } from '../filed-vat-categorize'
 
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as Logger
 const BOOKING = { is_business: true, category: 'expense_software' } as never
@@ -163,5 +164,35 @@ describe('filedPeriodCategorizeWarning', () => {
     expect(await ask(db({ date: '2026-09-27' }).client)).toBeNull()
 
     expect(log.warn).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe('transactionsInFiledVatPeriods', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    filed.fail = false
+    filed.dates = new Set(['2026-09-27'])
+  })
+
+  it('names the rows dated in a filed period, from one read of their dates', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      transactions: { data: [{ id: 't-1', date: '2026-09-27' }, { id: 't-2', date: '2026-10-05' }, { id: 't-3', date: null }] },
+    })
+
+    const rows = await transactionsInFiledVatPeriods(supabase as unknown as SupabaseClient, 'c-1', ['t-1', 't-2', 't-3'], log)
+
+    expect([...rows]).toEqual(['t-1'])
+    expect(findCalls('transactions', 'in')).toEqual([['id', ['t-1', 't-2', 't-3']]])
+  })
+
+  it('reads nothing for no rows, and names none when a read fails', async () => {
+    const { supabase, tables } = createTableMockSupabase({})
+    expect([...(await transactionsInFiledVatPeriods(supabase as unknown as SupabaseClient, 'c-1', [], log))]).toEqual([])
+    expect(tables()).toEqual([])
+
+    filed.fail = true
+    const failing = createTableMockSupabase({ transactions: { data: [{ id: 't-1', date: '2026-09-27' }] } })
+    expect([...(await transactionsInFiledVatPeriods(failing.supabase as unknown as SupabaseClient, 'c-1', ['t-1'], log))]).toEqual([])
+    expect(log.warn).toHaveBeenCalledTimes(1)
   })
 })

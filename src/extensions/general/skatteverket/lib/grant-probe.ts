@@ -283,6 +283,8 @@ export async function probeCompanyGrants(
     environment: currentSkvEnvironment(),
     orgNumber,
     createdBy,
+    // A member's own appoint or check: it opts in, also after a disconnect.
+    optIn: true,
     lasombud: { status: lasombud.status, detail: lasombud.detail, reason: lasombud.reason },
     momsOmbud: { status: momsOmbud.status, detail: momsOmbud.detail, reason: momsOmbud.reason },
     error:

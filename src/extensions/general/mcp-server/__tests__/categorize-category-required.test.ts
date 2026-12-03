@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // posting off that row, so the fields it reads are pinned below.
 const filedVatAsked = vi.hoisted(() => [] as unknown[])
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
-  stagedFiledVatNote: async (_supabase: unknown, _companyId: unknown, op: unknown) => {
+  stagedFiledVatNote: async (_ctx: unknown, op: unknown) => {
     filedVatAsked.push(op)
     return null
   },

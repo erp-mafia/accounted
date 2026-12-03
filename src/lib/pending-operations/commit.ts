@@ -18,6 +18,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { commitArkivProposeFact } from '@/lib/arkiv/facts/propose'
+import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
@@ -33,7 +34,8 @@ import { createCustomer, PERSONAL_NUMBER_CIPHERTEXT_RE, updateCustomer } from '@
 import { toCustomerRecord } from '@/lib/customers/customer-record'
 import {
   archiveIssuedInvoicePdf,
-  emailRefusal,
+  creditNoteDoorRefusal,
+  emailSendRefusal,
   issuable,
   issueAndBookInvoice,
   markInvoiceSentAndBook,
@@ -144,7 +146,8 @@ import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { describeRefundFailure, refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import type { SaleFirstRefusal } from '@/lib/invoices/sale-first'
-import { CREDIT_NOTE_NOT_DELIVERED, creditInvoice } from '@/lib/invoices/credit-invoice'
+import { CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE, creditInvoice } from '@/lib/invoices/credit-invoice'
+import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { matchTransactionToRotRutPayout } from '@/lib/invoices/rot-rut-match-transaction'
 import { linkRotRutPayoutVoucher } from '@/lib/invoices/rot-rut-link-voucher'
 import {
@@ -156,7 +159,7 @@ import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefu
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
-import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
@@ -186,7 +189,7 @@ import {
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
 import { fixableRefusalFor } from './fixable-refusals'
-import { getEmailService } from '@/lib/email/service'
+import { getEmailService, type EmailService } from '@/lib/email/service'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import { hasCapability, capabilityBlockedError } from '@/lib/entitlements/has-capability'
 import { PAID_OPERATION_CAPABILITY_MAP } from '@/lib/entitlements/keys'
@@ -206,6 +209,7 @@ import {
   invoiceEmailRecipientCount,
   resolveInvoiceEmailRecipients,
   resolveInvoiceReplyTo,
+  type ResolvedInvoiceEmailRecipients,
 } from '@/lib/invoices/email-recipients'
 import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
@@ -213,6 +217,7 @@ import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
+  type TrackedInvoiceEmailInput,
 } from '@/lib/invoices/invoice-deliveries'
 import { linkInvoiceAttachments, loadInvoiceEmailAttachments } from '@/lib/invoices/invoice-attachments'
 import { createLogger } from '@/lib/logger'
@@ -306,7 +311,6 @@ import type {
 } from '@/types'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   ACCOUNTING_METHOD_MISSING,
@@ -3000,18 +3004,8 @@ async function commitCreditNoteRefund(
  * person's copy (approval-refusal.ts).
  */
 function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoice_id'>): ExecutorResult {
-  // A cancelled credit note is not a valid document: no PDF goes to anyone.
-  // 409 as for the other cases, so the dispatcher consumes the operation.
-  if (invoice.status === 'cancelled') {
-    const message = getErrorEntry('INVOICE_SEND_CANCELLED')?.message_sv ?? 'INVOICE_SEND_CANCELLED'
-    return { error: message, errorCode: 'INVOICE_SEND_CANCELLED', status: 409 }
-  }
-  const code =
-    invoice.status !== 'draft'
-      ? 'INVOICE_SEND_CREDIT_NOTE_ISSUED'
-      : invoice.credited_invoice_id
-        ? 'INVOICE_SEND_CREDIT_NOTE_DRAFT'
-        : 'INVOICE_CREDIT_NOTE_NOT_ISSUABLE'
+  // 409 for every case, the cancelled one too, so the dispatcher consumes the operation.
+  const { code } = creditNoteDoorRefusal(invoice)
   const entry = getErrorEntry(code)
   const agentStep =
     code === 'INVOICE_SEND_CREDIT_NOTE_ISSUED'
@@ -3062,6 +3056,183 @@ async function commitSendInvoiceToMailbox(
   }
 }
 
+/**
+ * The agent's email of a customer document, an invoice or an issued credit
+ * note: the company's texts for it, the reply-to and sender, to the resolved
+ * recipients, sent and recorded as one delivery (sendTrackedInvoiceEmail).
+ * Throws as that does when the delivery snapshot cannot be saved.
+ */
+async function emailCustomerDocument(
+  supabase: SupabaseClient,
+  mail: Pick<TrackedInvoiceEmailInput, 'emailService' | 'companyId' | 'userId' | 'deliveryId' | 'filename' | 'pdfBuffer' | 'extraAttachments'> & {
+    userEmail?: string
+    invoice: Invoice
+    customer: Customer
+    company: CompanySettings
+    recipients: ResolvedInvoiceEmailRecipients
+  },
+) {
+  const replyTo = resolveInvoiceReplyTo(mail.company, mail.userEmail)
+  const emailData = { invoice: mail.invoice, customer: mail.customer, company: mail.company, replyTo }
+  return sendTrackedInvoiceEmail({
+    supabase,
+    emailService: mail.emailService,
+    companyId: mail.companyId,
+    userId: mail.userId,
+    invoiceId: mail.invoice.id,
+    deliveryId: mail.deliveryId,
+    to: mail.recipients.to,
+    cc: mail.recipients.cc,
+    bcc: mail.recipients.bcc,
+    subject: generateInvoiceEmailSubject(emailData),
+    html: generateInvoiceEmailHtml(emailData),
+    text: generateInvoiceEmailText(emailData),
+    replyTo,
+    fromName: mail.company.company_name ?? undefined,
+    from: await resolveInvoiceSender(supabase, mail.companyId, mail.company.company_name),
+    filename: mail.filename,
+    pdfBuffer: mail.pdfBuffer,
+    extraAttachments: mail.extraAttachments,
+  })
+}
+
+/**
+ * send_invoice on a kreditfaktura. One that is issued, linked to its original
+ * and finished (creditNoteEmailRefusal) is emailed to the customer as it
+ * stands: the delivery the dashboard send route makes of a credit note that
+ * is already sent, with the original's number on the PDF (ML 17 kap 22 §),
+ * the invoice's recipients and files, and the delivered PDF on the credit's
+ * own verifikat. Nothing is numbered, booked or flipped, and invoice.sent is
+ * not emitted (the route emits it for invoices only). Every other credit
+ * note gets the refusal it always had.
+ */
+async function commitSendCreditNote(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  creditNote: Invoice,
+  params: Record<string, unknown>,
+  emailService: EmailService,
+  userEmail?: string,
+): Promise<ExecutorResult> {
+  // No read unless the credit note is issued and linked.
+  const original = await readCreditNoteEmailOriginal(supabase, companyId, creditNote)
+  let company: CompanySettings | null = null
+  if (original) {
+    const { data, error } = await supabase.from('company_settings').select('*').eq('company_id', companyId).single()
+    if (error || !data) return { error: 'Company settings missing', status: 500 }
+    company = data as CompanySettings
+  }
+  const refused = creditNoteEmailRefusal(creditNote, original, company?.accounting_method)
+  if (refused === 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' || refused === 'INVOICE_SEND_CREDIT_NOTE_INCOMPLETE') {
+    return { error: getErrorEntry(refused)?.message_sv ?? refused, errorCode: refused, status: 409 }
+  }
+  if (refused || !original || !company) return creditNoteSendRefusal(creditNote)
+
+  // The customer may have been deleted since the credit.
+  if (invoiceLacksCustomer(creditNote)) return customerMissingResult()
+  const customer = creditNote.customer as Customer
+  if (!customer.email?.trim()) return { error: 'Customer has no email address', status: 400 }
+
+  const recipients = resolveInvoiceEmailRecipients({
+    to: customer.email,
+    configuredCc: company.invoice_email_cc_addresses,
+    configuredBcc: company.invoice_email_bcc_addresses,
+    customerCc: customer.invoice_email_cc_addresses,
+    customerBcc: customer.invoice_email_bcc_addresses,
+  })
+  if (exceedsInvoiceEmailRecipientLimit(recipients)) {
+    return {
+      error:
+        getErrorEntry('INVOICE_SEND_TOO_MANY_RECIPIENTS')?.message_sv
+        ?? `Ett fakturautskick får inte ha ${invoiceEmailRecipientCount(recipients)} mottagare.`,
+      status: 400,
+    }
+  }
+
+  const attachmentFailure = (code: string): ExecutorResult => {
+    const entry = getErrorEntry(code)
+    return { error: entry?.message_sv ?? code, errorCode: code, status: entry?.httpStatus ?? 400 }
+  }
+  const requestedAttachments = Array.isArray(params.attachment_document_ids)
+    ? (params.attachment_document_ids as unknown[]).filter((id): id is string => typeof id === 'string')
+    : []
+  if (requestedAttachments.length > 0) {
+    const linked = await linkInvoiceAttachments(supabase, companyId, creditNote.id, requestedAttachments)
+    if (!linked.ok) return attachmentFailure(linked.code)
+  }
+  const extraAttachments = await loadInvoiceEmailAttachments(supabase, companyId, creditNote.id)
+  if (!extraAttachments.ok) return attachmentFailure(extraAttachments.code)
+
+  let deliveryId: string
+  try {
+    deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId: creditNote.id })
+  } catch (err) {
+    log.error('failed to reserve credit note delivery (agent send)', err as Error, { companyId, invoiceId: creditNote.id })
+    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+  }
+
+  const items = ((creditNote.items ?? []) as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
+  // Self-billed originals carry their number in external_invoice_number.
+  const originalInvoiceNumber = original.invoice_number ?? original.external_invoice_number ?? undefined
+  const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    invoice: creditNote,
+    customer,
+    items,
+    company,
+    originalInvoiceNumber,
+    paymentAccountRequired: invoiceRequiresPaymentAccount(creditNote),
+  })
+  const filename = invoicePdfFilename({
+    companyName: company.company_name,
+    customerName: customer.name,
+    invoiceNumber: creditNote.invoice_number,
+    invoiceId: creditNote.id,
+    invoiceDate: creditNote.invoice_date,
+    documentType: creditNote.document_type,
+    isCreditNote: true,
+  })
+
+  let result
+  try {
+    result = await emailCustomerDocument(supabase, {
+      emailService,
+      companyId,
+      userId,
+      userEmail,
+      deliveryId,
+      invoice: creditNote,
+      customer,
+      company,
+      recipients,
+      filename,
+      pdfBuffer,
+      extraAttachments: extraAttachments.value,
+    })
+  } catch (err) {
+    log.error('failed to persist credit note delivery snapshot before agent send', err as Error, {
+      companyId,
+      invoiceId: creditNote.id,
+    })
+    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+  }
+  if (!result.success) return { error: `Failed to send email: ${result.error}`, status: 500 }
+
+  // The delivered PDF as underlag on the credit's verifikat, as the route links it.
+  if (creditNote.journal_entry_id) {
+    try {
+      await linkToJournalEntry(supabase, companyId, result.documentId, creditNote.journal_entry_id, linkBasisColumns('system_derived'))
+    } catch { /* non-blocking */ }
+  }
+
+  return {
+    data: {
+      message: `Credit note ${creditNote.invoice_number} sent to ${customer.email}`,
+      ...(result.trackingWarning ? { warning: 'Delivery history requires reconciliation.' } : {}),
+    },
+  }
+}
+
 async function commitSendInvoice(
   supabase: SupabaseClient,
   userId: string,
@@ -3091,26 +3262,17 @@ async function commitSendInvoice(
     .single()
 
   if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
-  if (isCreditNoteDocument(invoice)) return creditNoteSendRefusal(invoice)
-  const notEmailed = emailRefusal(invoice)
-  if (notEmailed) return issueRefusalResult(notEmailed, invoice.currency)
-  // partially_paid/credited imply the invoice was already issued too: the
-  // status flip below would regress them to 'sent' (PR #666 review, ASVS V2.3).
-  if ([...OWED_INVOICE_STATUSES, 'paid', 'credited', 'written_off'].includes(invoice.status)) {
-    return { error: 'Invoice has already been sent', status: 409 }
+  if (isCreditNoteDocument(invoice)) {
+    return commitSendCreditNote(supabase, userId, companyId, invoice, params, emailService, userEmail)
   }
-  // A cancelled invoice keeps its F-series number for ML 17 kap 24§ compliance
-  // but is not a valid faktura: sending it would silently re-activate it (the
-  // status flip below has no guard) and deliver a "MAKULERAD" PDF as if live.
-  // Mirrors the send route's guard (audit C17, this agent path lacked it).
-  if (invoice.status === 'cancelled') {
-    return {
-      error:
-        getErrorEntry('INVOICE_SEND_CANCELLED')?.message_sv ??
-        'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
-      status: 400,
-    }
-  }
+  // The rule the staging applies too (emailSendRefusal). An invoice that went
+  // out, partially_paid and credited included, is issued already: the status
+  // flip below would regress it to 'sent' (PR #666 review, ASVS V2.3). A
+  // cancelled one keeps its F-series number for ML 17 kap 24§ but is no
+  // faktura: sending it would re-activate it and deliver a "MAKULERAD" PDF as
+  // if live (audit C17).
+  const notSent = emailSendRefusal(invoice)
+  if (notSent) return issueRefusalResult(notSent, invoice.currency)
 
   // The customer was deleted while the draft pointed at it (crm#263).
   if (invoiceLacksCustomer(invoice)) return customerMissingResult()
@@ -3326,29 +3488,18 @@ async function commitSendInvoice(
     }
   }
 
-  const replyTo = resolveInvoiceReplyTo(company as CompanySettings, userEmail)
-  const emailData = { invoice: renderableInvoice, customer, company: company as CompanySettings, replyTo }
-  const subject = generateInvoiceEmailSubject(emailData)
-  const html = generateInvoiceEmailHtml(emailData)
-  const text = generateInvoiceEmailText(emailData)
   let result
   try {
-    result = await sendTrackedInvoiceEmail({
-      supabase,
+    result = await emailCustomerDocument(supabase, {
       emailService,
       companyId,
       userId,
-      invoiceId,
+      userEmail,
       deliveryId,
-      to: recipients.to,
-      cc: recipients.cc,
-      bcc: recipients.bcc,
-      subject,
-      html,
-      text,
-      replyTo,
-      fromName: company.company_name,
-      from: await resolveInvoiceSender(supabase, companyId, company.company_name),
+      invoice: renderableInvoice,
+      customer,
+      company: company as CompanySettings,
+      recipients,
       filename,
       pdfBuffer,
       extraAttachments: extraAttachments.value,
@@ -3412,9 +3563,10 @@ async function commitMarkInvoiceSent(
   const invoiceId = params.invoice_id as string
   // The kontantfaktura (crm#1281), staged by gnubok_mark_invoice_as_sent with
   // paid_at_issue_account: the dashboard mark-sent body, the same schema.
+  // Which accounts it may be paid to (crm#2324) issueAndBookInvoice decides.
   const paidAtIssueParse = MarkInvoiceSentPaidAtIssueSchema.safeParse({ paid_at_issue: params.paid_at_issue })
   if (!paidAtIssueParse.success) {
-    return { error: 'Betalkontot måste vara ett 19xx-konto (kassa, bank eller Swish).', status: 400 }
+    return { error: 'Betalkontot måste vara ett kontonummer med fyra siffror, till exempel 1930.', status: 400 }
   }
   const paidAtIssue = paidAtIssueParse.data.paid_at_issue ?? null
 
@@ -3446,8 +3598,9 @@ async function commitMarkInvoiceSent(
   // archived dimension value or a locked period, leaves the invoice in draft),
   // then the PDF archived as underlag, the manual delivery recorded and
   // invoice.sent emitted. A kontantfaktura is refused there for anything but
-  // a plain faktura (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED), and otherwise booked
-  // as one cash verifikat with the invoice ending paid.
+  // a plain faktura (INVOICE_PAID_AT_ISSUE_NOT_ALLOWED) or an account outside
+  // 19xx, 1686 and the store accounts (INVOICE_PAID_AT_ISSUE_ACCOUNT_NOT_ALLOWED),
+  // and otherwise booked as one cash verifikat with the invoice ending paid.
   const issued = await issueAndBookInvoice({
     supabase,
     companyId,
@@ -4748,7 +4901,7 @@ async function commitCreditInvoice(
       journal_entry_id: result.journalEntryId,
       // accounted#45: the deferred original was booked first, on its own date.
       ...(result.originalJournalEntryId ? { original_journal_entry_id: result.originalJournalEntryId } : {}),
-      warning: CREDIT_NOTE_NOT_DELIVERED.message,
+      warning: CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE,
     },
   }
 }
@@ -5435,6 +5588,9 @@ async function commitCorrectEntry(
         },
       },
     })
+    // The corrected verifikat meets an open bank row it books
+    // (lib/reconciliation/voucher-bank-link.ts).
+    await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, userId, result.corrected.id, log)
     // The original's date took no write (its period was locked, perhaps
     // after the proposal was staged): the pair landed in the first open
     // period, and the answer says so instead of implying the original's date.
@@ -5477,7 +5633,10 @@ async function commitReverseEntry(
   // Pre-flight matches commitCorrectEntry: posted + period not closed. Surfaces
   // Swedish messages before reverseEntry() throws less helpful errors. Period
   // lock check is two-layer (per-period + company-wide bookkeeping_locked_through)
-  // via resolvePeriodStatusForDate, matching the staging-time signal.
+  // via resolvePeriodStatusForDate, on the date the storno is booked on
+  // (reversal_date, else the original's): the date the staging checked
+  // (assertStornoTarget). An original dated on or before the company lock
+  // date takes a storno dated after it in its still open year.
   const { data: original, error: origErr } = await supabase
     .from('journal_entries')
     .select('id, status, entry_date, fiscal_period_id, fiscal_periods!journal_entries_fiscal_period_id_fkey!inner(is_closed, locked_at)')
@@ -5503,7 +5662,7 @@ async function commitReverseEntry(
     }
   }
   try {
-    const periodStatus = await resolvePeriodStatusForDate(supabase, companyId, original.entry_date)
+    const periodStatus = await resolvePeriodStatusForDate(supabase, companyId, reversalDate ?? original.entry_date)
     if (periodStatus.status === 'locked' || periodStatus.status === 'closed') {
       return {
         error: 'Räkenskapsperioden är låst. Öppna perioden eller använd omprövning för redan inlämnade momsdeklarationer.',
@@ -5587,18 +5746,29 @@ async function commitCreateSalaryRun(
   try {
     const { createSalaryRunWithEmployees } = await import('@/lib/salary/create-run')
     const { SalaryDeviationPeriodError } = await import('@/lib/salary/deviation-period')
+    // An extra run beside the period's run (several runs in one month).
+    const extraRun = params.extra_run === true
     try {
       const { run, employeeCount, deviationWindow } = await createSalaryRunWithEmployees(
         supabase,
         companyId,
         userId,
-        { periodYear, periodMonth, paymentDate, deviationPeriodStart, deviationPeriodEnd, voucherSeries },
+        {
+          periodYear,
+          periodMonth,
+          paymentDate,
+          deviationPeriodStart,
+          deviationPeriodEnd,
+          voucherSeries,
+          ...(extraRun ? { extraRun: true } : {}),
+        },
       )
       return {
         data: {
           salary_run_id: (run as { id?: string }).id,
           employee_count: employeeCount,
           period: `${periodYear}-${String(periodMonth).padStart(2, '0')}`,
+          ...(extraRun ? { run_number: (run as { run_number?: number }).run_number ?? 1 } : {}),
           deviation_period_start: deviationWindow.start,
           deviation_period_end: deviationWindow.end,
         },
@@ -5609,6 +5779,10 @@ async function commitCreateSalaryRun(
           error: err.message,
           status: err.code === 'SALARY_RUN_DEVIATION_PERIOD_OVERLAP' ? 409 : 400,
         }
+      }
+      // By name, so a mocked module still matches (SalaryExtraRunError).
+      if (err instanceof Error && err.name === 'SalaryExtraRunError') {
+        return { error: err.message, status: 409 }
       }
       throw err
     }
@@ -6984,6 +7158,9 @@ async function commitPendingOperationInner(
         break
       case 'arkiv_propose_fact':
         result = await commitArkivProposeFact(supabase, userId, companyId, pendingOp.params)
+        break
+      case 'remember_fact':
+        result = await commitRememberFact(supabase, userId, companyId, pendingOp.params)
         break
       case 'ignore_transaction':
         result = await commitIgnoreTransaction(supabase, companyId, pendingOp.params, userId)

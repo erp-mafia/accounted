@@ -5,6 +5,7 @@ import {
   prorateBaseSalaryForPeriod,
 } from '../calculation-engine'
 import { payslipLineFlags } from '../line-item-roles'
+import { OneOffTaxAllocationError } from '../one-off-tax'
 import { deriveAbsenceLineItems, type AbsenceDay, type DeriveInput } from '../derive-absence-line-items'
 import { dailyDivisor } from '../work-schedule'
 import { roundOre } from '@/lib/money'
@@ -2042,6 +2043,140 @@ describe('calculation policy: engångsskatt (one_off_tax_percent)', () => {
   })
 })
 
+describe('engångsskatt when the deductions exceed the regular pay', () => {
+  const grossDeduction = (amount: number) => ({
+    itemType: 'gross_deduction_other' as const,
+    amount: -amount,
+    isTaxable: true,
+    isAvgiftBasis: true,
+    isVacationBasis: false,
+    isGrossDeduction: true,
+    isNetDeduction: false,
+  })
+  const tableStep = (result: ReturnType<typeof calculateSalary>) =>
+    result.steps.find(s => s.label.startsWith('Skatteavdrag (tabell'))!
+
+  it('takes the part of a bruttolöneavdrag the regular pay cannot absorb off the engångsbelopp', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 0,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 10000, oneOffTaxPercent: 30 }), grossDeduction(1000)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxableIncome).toBe(9000)
+    // 30 % of what is left of the bonus, never of more than the taxable income.
+    expect(result.taxWithheld).toBe(2700)
+    expect(result.steps.find(s => s.label === 'Engångsskatt (30 %)')).toMatchObject({ input: { basis: 9000, percent: 30 }, output: 2700 })
+    expect(result.steps.find(s => s.label === 'Engångsbelopp efter avdrag')).toMatchObject({
+      input: { one_off_amount: 10000, reduction: 1000 },
+      output: 9000,
+    })
+    expect(tableStep(result).input.taxable_income).toBe(0)
+  })
+
+  it('lets the regular pay absorb what it can and the engångsbelopp only the rest', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 2000,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 10000, oneOffTaxPercent: 30 }), grossDeduction(3000)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxableIncome).toBe(9000)
+    expect(tableStep(result).input.taxable_income).toBe(0)
+    expect(result.steps.find(s => s.label === 'Engångsskatt (30 %)')).toMatchObject({ input: { basis: 9000 }, output: 2700 })
+  })
+
+  it('leaves the engångsbelopp whole while the regular pay covers the deduction', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 5000,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 10000, oneOffTaxPercent: 30 }), grossDeduction(3000)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(tableStep(result).input.taxable_income).toBe(2000)
+    expect(result.steps.find(s => s.label === 'Engångsskatt (30 %)')).toMatchObject({ input: { basis: 10000 }, output: 3000 })
+    expect(result.steps.some(s => s.label === 'Engångsbelopp efter avdrag')).toBe(false)
+  })
+
+  it('withholds nothing on an engångsbelopp the deductions use up entirely', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 0,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 1000, oneOffTaxPercent: 30 }), grossDeduction(1500)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxableIncome).toBe(-500)
+    expect(result.taxWithheld).toBe(0)
+  })
+
+  it('stops when the payslip has several percentages and the deductions reach the engångsbelopp', () => {
+    expect(() =>
+      calculateSalary(
+        makeBasicInput({
+          monthlySalary: 0,
+          taxTableNumber: 33,
+          lineItems: [
+            oneOff({ amount: 5000, oneOffTaxPercent: 30 }),
+            oneOff({ itemType: 'commission', amount: 5000, oneOffTaxPercent: 34 }),
+            grossDeduction(1000),
+          ],
+        }),
+        config2026,
+        zeroIncomeTaxRates,
+      ),
+    ).toThrow(OneOffTaxAllocationError)
+  })
+
+  it('keeps several percentages when the regular pay covers the deductions', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 2000,
+        taxTableNumber: 33,
+        lineItems: [
+          oneOff({ amount: 5000, oneOffTaxPercent: 30 }),
+          oneOff({ itemType: 'commission', amount: 5000, oneOffTaxPercent: 34 }),
+          grossDeduction(1000),
+        ],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxWithheld).toBe(1500 + 1700)
+  })
+
+  it('does not stop when a jämkning decision governs the whole payslip', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 0,
+        taxTableNumber: 33,
+        jamkningPercentage: 20,
+        jamkningValidFrom: '2026-01-01',
+        jamkningValidTo: '2026-12-31',
+        lineItems: [
+          oneOff({ amount: 5000, oneOffTaxPercent: 30 }),
+          oneOff({ itemType: 'commission', amount: 5000, oneOffTaxPercent: 34 }),
+          grossDeduction(1000),
+        ],
+      }),
+      config2026,
+      emptyTaxRates,
+    )
+    expect(result.taxWithheld).toBe(1800)
+  })
+})
+
 describe('calculation policy: signed taxable additions', () => {
   it.each(['other', 'correction', 'semesterersattning'] as const)('pays a signed taxable %s row into gross', (itemType) => {
     const line = oneOff({ itemType, amount: 1500, oneOffTaxPercent: null })
@@ -2122,6 +2257,132 @@ describe('calculation policy: partial_month = annual_calendar_days', () => {
       input: { calendar_days: 22, overlap_start: '2037-08-10', overlap_end: '2037-08-31' },
       output: 30378.04,
     })
+  })
+})
+
+describe('skatteavdrag only from cash pay (SFL 10 kap. 3 §)', () => {
+  // A table 32 excerpt: a benefit alone lands in a taxed bracket.
+  const rates: TaxTableRate[] = [
+    { tableYear: 2026, tableNumber: 32, columnNumber: 1, incomeFrom: 0, incomeTo: 2000, kind: 'amount', taxAmount: 0 },
+    { tableYear: 2026, tableNumber: 32, columnNumber: 1, incomeFrom: 2001, incomeTo: 6700, kind: 'amount', taxAmount: 558 },
+    { tableYear: 2026, tableNumber: 32, columnNumber: 1, incomeFrom: 6701, incomeTo: 9999999, kind: 'amount', taxAmount: 700 },
+  ]
+  const carBenefit = (amount: number) =>
+    lineItem({ itemType: 'benefit_car', amount, isVacationBasis: false })
+  const capStep = (steps: Array<{ label: string }>) =>
+    steps.find((s) => s.label === 'Skatteavdrag begränsat till kontant lön')
+
+  it('withholds nothing from a car benefit paid without cash salary', () => {
+    const r = calculateSalary(
+      makeBasicInput({
+        taxTableNumber: 32,
+        salaryType: 'hourly',
+        monthlySalary: 0,
+        hourlyRate: 300,
+        hoursWorked: 0,
+        lineItems: [carBenefit(6615)],
+      }),
+      config2026,
+      rates,
+    )
+    expect(r.grossSalary).toBe(0)
+    expect(r.benefitValues).toBe(6615)
+    expect(r.taxableIncome).toBe(6615)
+    expect(r.taxWithheld).toBe(0)
+    expect(r.netSalary).toBe(0)
+    // The table row still shows what the table gives; the cap is its own row.
+    expect(r.steps.find((s) => s.label.startsWith('Skatteavdrag (tabell'))).toMatchObject({ output: 558 })
+    expect(capStep(r.steps)).toMatchObject({ input: { tax: 558, cash_pay: 0 }, output: 0 })
+    // Avgifter are still due on the benefit.
+    expect(r.avgifterBasis).toBe(6615)
+  })
+
+  it('withholds at most the whole-krona cash pay when the cash is less than the tax', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 300.75, lineItems: [baseLineItem(300.75), carBenefit(6615)] }),
+      config2026,
+      rates,
+    )
+    expect(r.grossSalary).toBe(300.75)
+    expect(r.taxWithheld).toBe(300)
+    expect(r.netSalary).toBe(0.75)
+    expect(capStep(r.steps)).toMatchObject({ input: { tax: 700, cash_pay: 300 }, output: 300 })
+  })
+
+  it.each([
+    ['sidoinkomst', { isSidoinkomst: true }],
+    ['an unverified status', { fSkattStatus: 'not_verified' }],
+    ['no tax table', { taxTableNumber: null }],
+    ['jämkning', { jamkningPercentage: 20, jamkningValidFrom: '2026-01-01', jamkningValidTo: '2026-12-31' }],
+  ])('withholds nothing from a benefit alone with %s', (_name, overrides) => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 0, lineItems: [carBenefit(6615)], ...overrides }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(0)
+    expect(r.netSalary).toBe(0)
+  })
+
+  it('leaves the tax and the breakdown untouched when the cash covers it', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 1000, lineItems: [baseLineItem(1000), carBenefit(5000)] }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(558)
+    expect(r.netSalary).toBe(442)
+    expect(capStep(r.steps)).toBeUndefined()
+  })
+
+  it('takes no förhöjt skatteavdrag once the statutory tax has used the cash', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 300, extraTaxAmount: 500, lineItems: [baseLineItem(300), carBenefit(6615)] }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(300)
+    expect(r.extraTaxWithheld).toBe(0)
+    expect(r.netSalary).toBe(0)
+  })
+
+  // A net row that repays the employee is paid out, but it is not pay for
+  // work: no tax, extra or statutory, is taken from it.
+  const repayment = lineItem({
+    itemType: 'net_deduction_other',
+    amount: 500,
+    isTaxable: false,
+    isAvgiftBasis: false,
+    isVacationBasis: false,
+    isNetDeduction: true,
+  })
+
+  it('takes no förhöjt skatteavdrag from a repayment when there is no cash pay', () => {
+    const r = calculateSalary(
+      makeBasicInput({ taxTableNumber: 32, monthlySalary: 0, extraTaxAmount: 500, lineItems: [carBenefit(6615), repayment] }),
+      config2026,
+      rates,
+    )
+    expect(r.taxWithheld).toBe(0)
+    expect(r.extraTaxWithheld).toBe(0)
+    expect(r.netSalary).toBe(500)
+  })
+
+  it('keeps the statutory and extra tax together within the cash pay beside a repayment', () => {
+    const r = calculateSalary(
+      makeBasicInput({
+        taxTableNumber: 32,
+        monthlySalary: 1000,
+        extraTaxAmount: 500,
+        lineItems: [baseLineItem(1000), carBenefit(6615), repayment],
+      }),
+      config2026,
+      rates,
+    )
+    // 700 statutory + 300 extra = the 1 000 kr cash pay; the 500 kr repayment is paid out whole.
+    expect(r.taxWithheld).toBe(1000)
+    expect(r.extraTaxWithheld).toBe(300)
+    expect(r.netSalary).toBe(500)
   })
 })
 

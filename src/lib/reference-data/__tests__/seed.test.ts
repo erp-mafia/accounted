@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { unstable_serialize } from 'swr'
 import { buildReferenceFallback } from '../seed'
-import { refKeys } from '../keys'
-import type { CompanySettings, FiscalPeriod } from '@/types'
+import { refKeys, USER_UI_STATE_KEY } from '../keys'
+import type { CompanySettings, FiscalPeriod, UserUiState } from '@/types'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
 
 const periods = [{ id: 'p1' }] as unknown as FiscalPeriod[]
@@ -41,6 +41,15 @@ describe('buildReferenceFallback', () => {
     expect(fallback[unstable_serialize(refKeys.fiscalPeriods('c1'))]).toBeUndefined()
     expect(noCash[unstable_serialize(refKeys.fiscalPeriods('c1'))]).toEqual([])
     expect(unstable_serialize(refKeys.cashAccounts('c1')) in noCash).toBe(false)
+  })
+
+  it("seeds the person's ui_state, and omits it when it was not read", () => {
+    const uiState = { create_mode: { bookkeeping: 'manual' } } as unknown as UserUiState
+    const fallback = buildReferenceFallback('c1', { uiState })
+    expect(fallback[unstable_serialize(USER_UI_STATE_KEY)]).toBe(uiState)
+
+    const notRead = buildReferenceFallback('c1', { settings })
+    expect(unstable_serialize(USER_UI_STATE_KEY) in notRead).toBe(false)
   })
 
   it('seeds nothing without an active company', () => {

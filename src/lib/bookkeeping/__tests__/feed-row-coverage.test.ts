@@ -2,8 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const covered = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/bookkeeping/ledger-coverage', () => ({ ledgerCoverage: covered }))
+// For the tests that run the real ledgerCoverage over a fake ledger.
+vi.mock('@/lib/bookkeeping/migration-coverage-end', () => ({ fetchMigrationCoverageEnd: vi.fn(async () => null) }))
+vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
 
+import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { coveredDayMessage, coveredDayReason, coveredFeedRows, isFeedConnectorRow, type CoveredFeedRows } from '../feed-row-coverage'
+import { fakeLedger, type FakeVoucher } from './settlement-ledger.fake'
 
 const supabase = {} as never
 const ledgerOf = (accounts: Record<string, string>) => (id: string) => accounts[id]
@@ -100,11 +105,73 @@ describe('coveredFeedRows', () => {
   })
 })
 
+// Stripe day vouchers staged per day (sales, then fees) and approved in any
+// order: each samlingsverifikat bulk book posted counted as a hand-entered
+// voucher on 1686, so the fees of its own day and every earlier day were
+// refused after it. Run over the real ledgerCoverage.
+describe('coveredFeedRows after samlingsverifikat made by bulk book', () => {
+  const stripe = (id: string, date: string) => ({ id, date, import_source: 'stripe' })
+  const on1686 = () => '1686'
+  const bulkBooked = (id: string, day: string, n: number): FakeVoucher => ({
+    id,
+    entry_date: day,
+    voucher_number: n,
+    // Its one line on 1686 (the fake's default net 100) books exactly this row.
+    bank_booking_context: [{ transaction_id: `${id}-row`, settlement_account: '1686', amount: 100 }],
+  })
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('@/lib/bookkeeping/ledger-coverage')>(
+      '@/lib/bookkeeping/ledger-coverage',
+    )
+    covered.mockImplementation(actual.ledgerCoverage)
+  })
+
+  it('books a second samlingsverifikat for the same day', async () => {
+    // The day's sales are booked; its fees come next.
+    vi.mocked(fetchEntryLines).mockImplementation(fakeLedger([bulkBooked('je-sales', '2026-11-16', 41)]))
+    expect(await coveredFeedRows(supabase, 'company-1', [stripe('fee', '2026-11-16')], on1686)).toEqual([])
+  })
+
+  it('books an earlier day after a later one', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(
+      fakeLedger([bulkBooked('je-16', '2026-11-16', 41), bulkBooked('je-28', '2026-11-28', 53)]),
+    )
+    expect(
+      await coveredFeedRows(supabase, 'company-1', [stripe('sale', '2026-11-02'), stripe('fee', '2026-11-02')], on1686),
+    ).toEqual([])
+  })
+
+  it('still refuses the days a hand-entered verifikat on the account holds', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(
+      fakeLedger([
+        { id: 'je-hand', entry_date: '2026-11-10', voucher_number: 35 },
+        bulkBooked('je-16', '2026-11-16', 41),
+      ]),
+    )
+    const result = await coveredFeedRows(
+      supabase,
+      'company-1',
+      [stripe('held', '2026-11-02'), stripe('same-day', '2026-11-10'), stripe('after', '2026-11-12')],
+      on1686,
+    )
+    expect(result).toEqual([
+      {
+        settlement_account: '1686',
+        covered_through: '2026-11-10',
+        covered_by: 'manual_voucher',
+        covering_voucher: { journal_entry_id: 'je-hand', voucher_label: 'A35' },
+        transaction_ids: ['held', 'same-day'],
+      },
+    ])
+  })
+})
+
 describe('coveredDayReason', () => {
   it('names the migrated ledger and its last day, so nobody blames a verifikat that did not set it', () => {
     const reason = coveredDayReason(MIGRATED)
     expect(reason.sv).toBe(
-      'Bokföringen du importerade från ditt förra program når till och med 2026-10-15 (dess sista verifikat). Transaktioner som hämtats till konto 1686 räknas som redan bokförda där till och med den dagen.',
+      'Bokföringen du importerade från ditt förra program når till och med 2026-10-15 (dess sista verifikat). Verifikat som det förra programmet daterade efter importen räknas inte. Transaktioner som hämtats till konto 1686 räknas som redan bokförda där till och med den dagen.',
     )
     expect(reason.en).toContain('reaches 2026-10-15 (its last imported verifikat, on any account)')
   })

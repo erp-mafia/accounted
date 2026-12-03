@@ -40,7 +40,7 @@ vi.mock('@/lib/bookkeeping/mapping-engine', () => ({
 vi.mock('@/lib/bookkeeping/transaction-entries', () => ({ createTransactionJournalEntry: vi.fn() }))
 vi.mock('@/lib/invoices/invoice-matching', () => ({
   loadInvoiceMatchPool: vi.fn().mockResolvedValue({ invoices: [] }),
-  bestInvoiceMatch: vi.fn().mockReturnValue(null),
+  offeredInvoiceMatch: vi.fn().mockReturnValue(null),
 }))
 vi.mock('@/lib/currency/riksbanken', () => ({ fetchExchangeRate: vi.fn().mockResolvedValue(null) }))
 vi.mock('@/lib/invoices/rot-rut-payout-candidates', () => ({

@@ -7,7 +7,7 @@ import {
   createQueuedMockSupabase,
 } from '@/tests/helpers'
 
-const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCalls, calls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -23,6 +23,16 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 
+// The match-log lookup reads with the service client (most log rows carry no
+// company_id, so RLS hides them from the session): a queue of its own, so a
+// lookup through the session client would miss the row as it would in
+// production.
+const service = createQueuedMockSupabase()
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => service.supabase,
+}))
+
 import { DELETE, GET } from '../route'
 
 describe('DELETE /api/supplier-invoices/[id]', () => {
@@ -31,8 +41,22 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     reset()
+    service.reset()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
   })
+
+  /** Every lookup before the delete finds nothing. */
+  function enqueueNoBlockers() {
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null }) // counterparty_setoffs
+    enqueue({ data: null }) // supplier_payment_batch_items
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: null }) // payment_match_log
+  }
+
+  const UNBOOKED = { status: 'overdue', registration_journal_entry_id: null, is_credit_note: false }
 
   function deleteRequest() {
     return DELETE(
@@ -149,6 +173,66 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     expect(status).toBe(400)
   })
 
+  it('refuses an invoice once carried over a year end, before anything is deleted', async () => {
+    // Kontantmetoden: the storno of the year-end carry released the invoice's
+    // link and kept the marker, whose key is ON DELETE RESTRICT. The drafts
+    // used to go first and the invoice delete then fail.
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: { journal_entry_id: 'je-carry' } }) // kontantmetod_cutoff_entries
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; details: { reason: string; journalEntryId: string } }
+    }>(await deleteRequest())
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SI_DELETE_HAS_BOOKING')
+    expect(body.error.details).toEqual({ reason: 'kontantmetod_carry', journalEntryId: 'je-carry' })
+    expect(findCalls('kontantmetod_cutoff_entries', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['supplier_invoice_id', 'si-1'],
+    ])
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('refuses an invoice a set-off names, before anything is deleted', async () => {
+    // The set-off row outlives its storno and is never deleted, so the
+    // cascade from the invoice would be refused.
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: { id: 'setoff-1' } }) // counterparty_setoffs
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; details: { reason: string; setoffId: string } }
+    }>(await deleteRequest())
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SI_DELETE_HAS_BOOKING')
+    expect(body.error.details).toEqual({ reason: 'setoff', setoffId: 'setoff-1' })
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('fails closed when the carry or set-off lookup errors', async () => {
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null, error: { message: 'timeout' } }) // kontantmetod_cutoff_entries
+    expect((await parseJsonResponse(await deleteRequest())).status).toBe(500)
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+
+    reset()
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null, error: { message: 'timeout' } }) // counterparty_setoffs
+    expect((await parseJsonResponse(await deleteRequest())).status).toBe(500)
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
   it('fails closed when the payment lookup errors', async () => {
     // A transient DB/RLS failure must block the delete rather than read as
     // "no payment exists".
@@ -176,6 +260,56 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     expect(mockSupabase.from).toHaveBeenCalledTimes(3)
   })
 
+  it('refuses an invoice the payment match log names, before anything is deleted', async () => {
+    // The bank matcher once suggested a bank row for it. The log is
+    // append-only and its FK is ON DELETE SET NULL, which the log's trigger
+    // refuses: the delete used to take the rows first and then fail, leaving
+    // the invoice with its total and no rows.
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null }) // counterparty_setoffs
+    enqueue({ data: null }) // supplier_payment_batch_items
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: { id: 'log-1' } }) // payment_match_log
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await deleteRequest())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
+    expect(service.findCalls('payment_match_log', 'eq')).toEqual([['supplier_invoice_id', 'si-1']])
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('fails closed when the match-log lookup errors', async () => {
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null }) // counterparty_setoffs
+    enqueue({ data: null }) // supplier_payment_batch_items
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: null, error: { message: 'timeout' } }) // payment_match_log
+
+    const { status } = await parseJsonResponse(await deleteRequest())
+
+    expect(status).toBe(500)
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('answers a log row written after the check with the same refusal, the invoice whole', async () => {
+    enqueue({ data: UNBOOKED })
+    enqueueNoBlockers()
+    enqueue({ data: null, error: { code: 'P0001', message: 'Audit log entries cannot be modified or deleted' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await deleteRequest())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
+    expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
+  })
+
   it('deletes an unbooked registered invoice', async () => {
     enqueue({
       data: {
@@ -184,9 +318,7 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
         is_credit_note: false,
       },
     })
-    enqueue({ data: null }) // supplier_invoice_payments lookup: none
-    enqueue({ data: null }) // accrual_schedules lookup: none
-    enqueue({ data: null }) // items delete
+    enqueueNoBlockers()
     enqueue({ data: null }) // invoice delete
 
     const response = await deleteRequest()
@@ -194,6 +326,9 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
 
     expect(status).toBe(200)
     expect(body.success).toBe(true)
+    // One statement: the rows go with the invoice (ON DELETE CASCADE).
+    expect(findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
   })
 
   it('deletes an unbooked, unpaid overdue invoice', async () => {
@@ -207,9 +342,7 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
         is_credit_note: false,
       },
     })
-    enqueue({ data: null }) // supplier_invoice_payments lookup: none
-    enqueue({ data: null }) // accrual_schedules lookup: none
-    enqueue({ data: null }) // items delete
+    enqueueNoBlockers()
     enqueue({ data: null }) // invoice delete
 
     const response = await deleteRequest()
@@ -217,6 +350,9 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
 
     expect(status).toBe(200)
     expect(body.success).toBe(true)
+    // One statement: the rows go with the invoice (ON DELETE CASCADE).
+    expect(findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
   })
 })
 

@@ -884,14 +884,19 @@ summary,
    1220ms, and it only defined delays for children 1-10, so on any list longer
    than ten rows children 11+ inherited delay 0 and arrived BEFORE the middle
    of the list.
-   The cap is on the delay, never on the animation: `both` holds a child at
-   opacity 0 until its delay elapses, so excluding rows 11+ from the animation
-   (nth-child(-n+10)) would paint them at full opacity while rows 1-10 were
-   still invisible. Rows carrying data-no-stagger opt out entirely, for the
-   case of a foldout <tr> that runs its own transition inside a staggered
-   tbody and would otherwise animate twice. */
+   The cap is on the delay, never on the animation: `backwards` holds a child
+   at opacity 0 until its delay elapses, so excluding rows 11+ from the
+   animation (nth-child(-n+10)) would paint them at full opacity while rows
+   1-10 were still invisible. Rows carrying data-no-stagger opt out entirely,
+   for the case of a foldout <tr> that runs its own transition inside a
+   staggered tbody and would otherwise animate twice.
+   The fill is `backwards`, never `both`: once the entrance ends nothing of it
+   applies. A `both` fill keeps the finished filter and transform applied for
+   good, and Safari on an iPad left a staggered child (a table row, a section
+   on Hem) faded and blurred mid-entrance after the ones around it had
+   settled. It also overrode a child's own opacity with the filled 100%. */
 .stagger-enter > *:not([data-no-stagger]) {
-  animation: rise var(--duration-base) var(--ease-emphasized) both;
+  animation: rise var(--duration-base) var(--ease-emphasized) backwards;
 }
 .stagger-enter > *:nth-child(1) { animation-delay: 0ms; }
 .stagger-enter > *:nth-child(2) { animation-delay: 30ms; }
@@ -903,6 +908,20 @@ summary,
 .stagger-enter > *:nth-child(8) { animation-delay: 210ms; }
 .stagger-enter > *:nth-child(9) { animation-delay: 240ms; }
 .stagger-enter > *:nth-child(n+10) { animation-delay: 270ms; }
+
+/* Table rows enter with opacity alone. Safari gives an animated <tr> a layer
+   of its own while the table paints the collapsed hairlines between rows, and
+   with filter and transform on the row an iPad showed a stray line on the
+   hairline above a row stuck mid-entrance. Longhands only, so the duration,
+   the `backwards` fill and the nth-child delays above still apply. */
+.stagger-enter > tr:not([data-no-stagger]) {
+  animation-name: rise-row;
+}
+@keyframes rise-row {
+  from {
+    opacity: 0;
+  }
+}
 
 /* Stil v3 entry: 3px rise with a 2px blur that clears, so content settles
    instead of sliding. */
@@ -934,8 +953,10 @@ summary,
   stroke-dashoffset: 1;
   animation: check-draw var(--duration-base) var(--ease-emphasized) 150ms forwards;
 }
+/* `backwards` for the reason given at .stagger-enter: the finished entrance
+   must not stay applied. */
 .animate-rise {
-  animation: rise var(--duration-base) var(--ease-emphasized) both;
+  animation: rise var(--duration-base) var(--ease-emphasized) backwards;
 }
 
 /* Skeletons (Stil v3): a slow shimmer of the warm wash. LateReveal holds a
@@ -999,7 +1020,7 @@ summary,
    animate height directly, so fixed-height cell content (action pill,
    badges) carries .row-collapsible: a numeric max-height at rest, so the
    transition to 0 interpolates instead of snapping. The stagger-enter
-   animation on the same row has long finished; `both` fill keeps it inert.
+   animation on the same row has long finished and no longer applies to it.
    All timings stay inside the 350ms removal window.
    pointer-events only guards the pointer: the exiting row also carries the
    `inert` attribute (set by the row components) so keyboard focus and
@@ -1341,8 +1362,32 @@ input[type="number"] {
      hydrates) a bar with a primary shows only that, so nothing is squeezed
      for a moment; the slot then folds or restores the rest. */
   [data-topbar-actions]:not([data-topbar-ready]):has([class*="bg-primary"])
-    :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]) {
+    :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]):not([data-topbar-keep]) {
     display: none;
+  }
+  /* The "more" button those actions fold into comes with the measure: its
+     place (32px, 40px on touch, and the gap) is kept from the first paint,
+     so the primary does not move left as someone reaches for it. A page
+     with a "more" menu of its own already shows it. */
+  [data-topbar-actions]:not([data-topbar-ready]):has([class*="bg-primary"]):has(
+      :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]):not([data-topbar-keep])
+    ):not(:has([data-topbar-overflow-host])) {
+    padding-inline-end: 2.5rem;
+  }
+  @media (pointer: coarse) {
+    [data-topbar-actions]:not([data-topbar-ready]):has([class*="bg-primary"]):has(
+        :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]):not([data-topbar-keep])
+      ):not(:has([data-topbar-overflow-host])) {
+      padding-inline-end: 3rem;
+    }
+  }
+  /* Two or more actions and no primary: all of them may fold, so they are
+     shown once the slot has measured itself. Shown before it they stood there
+     for a moment and then jumped into "more". */
+  [data-topbar-actions]:not([data-topbar-ready]):not(:has([class*="bg-primary"])):has(
+      :is(button, a) ~ :is(button, a)
+    ) {
+    visibility: hidden;
   }
   /* Last resort, when the title would have no room at all: the primary shows
      its symbol only. The label stays in the markup, so it is still the

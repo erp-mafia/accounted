@@ -6,7 +6,7 @@ import { roundOre } from '@/lib/money'
 import { rowsStandAsPut } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
-import { readingFormRows, readingRowsForNewTreatment, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
+import { accountAfterInvoiceWords, readingFormRows, readingRowsForNewTreatment, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 
@@ -456,5 +456,26 @@ describe('useInboxPrefill', () => {
       expect(replace.mock.calls[0][0][0].accrual_period_start).toBeUndefined()
       expect(replace.mock.calls[0][0][0].accrual_period_end).toBeUndefined()
     })
+  })
+})
+
+describe('accountAfterInvoiceWords', () => {
+  const words = { itemId: 'item-a', moved: { '5616': '5612' } }
+
+  it('moves the account while the item that read the words is on the form', () => {
+    expect(accountAfterInvoiceWords('5616', words, 'item-a')).toBe('5612')
+  })
+
+  it('keeps an account the table does not list', () => {
+    expect(accountAfterInvoiceWords('5611', words, 'item-a')).toBe('5611')
+  })
+
+  it("never moves an account on another item's words: an underlag removed and another uploaded", () => {
+    expect(accountAfterInvoiceWords('5616', words, 'item-b')).toBe('5616')
+  })
+
+  it('moves nothing with no underlag on the form, or before any reading', () => {
+    expect(accountAfterInvoiceWords('5616', words, null)).toBe('5616')
+    expect(accountAfterInvoiceWords('5616', null, 'item-a')).toBe('5616')
   })
 })

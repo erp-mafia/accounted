@@ -19,11 +19,35 @@
  *   booking.
  * A voucher the booking of a feed row created (bank_transaction), an invoice
  * payment or a single booked order is one movement, not the period, and is
- * left out: it would floor a backfill on one sale.
+ * left out: it would floor a backfill on one sale. So is a manual voucher's
+ * line booked from the settlement account's own rows, such as the
+ * samlingsverifikat bulk_book_transactions posts with source_type 'manual'
+ * from Stripe rows: the voucher names those rows in bank_booking_context, each
+ * with the account it settles on and its amount. Counting it made each booked
+ * Stripe day refuse every earlier day and the day's second verifikat. Its
+ * lines on an account are left out only when they move exactly the named
+ * rows' total there, the check bulk_book_transactions makes itself
+ * (BANK_BOOKING_SETTLEMENT_CHANGED). A voucher that names rows only on other
+ * accounts, such as a Stripe payout booked from its row on 1930, has its lines
+ * on the account left out when they move exactly the mirror of those rows:
+ * the transfer of that money off the account, one movement like the same
+ * payout booked through categorize. Either way the lines must move that money
+ * and nothing more: all one way, or for its own rows also row by row. A
+ * manual voucher that names one row but books a period on the account (the
+ * API takes a context on any manual voucher), or a payout on 1930 that also
+ * books the period's sales on 1686, still counts, also when its lines there
+ * go both ways and net to exactly the rows. So does a voucher whose rows the
+ * lines are matched against (those on the account, else all its rows for the
+ * mirror) include one in another currency: its amount is in that currency and
+ * the lines are kronor, so the two are never compared. bulk_book_transactions
+ * refuses such rows (BULK_BOOK_FOREIGN_CURRENCY); only a voucher whose author
+ * wrote the lines carries one. The context stays as posted
+ * (guard_bank_booking_context), so a later link does not change what counts.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { feedBookingOnAccount, type BookedFromRow } from '@/lib/bookkeeping/feed-booking-on-account'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 
@@ -53,8 +77,9 @@ export interface LedgerCoverage {
  * day by day for the boundary (crm#1901).
  *
  * Throws when the hand-entered vouchers cannot be read: the caller must not
- * guess the floor. The migration end reads a failure as "no migration"
- * (fetchMigrationCoverageEnd), which leaves the backfill as it was before.
+ * guess the floor. The migration end reads a failure before any voucher is
+ * read as "no migration" (fetchMigrationCoverageEnd), which leaves the
+ * backfill as it was before.
  */
 export async function ledgerCoverage(
   supabase: SupabaseClient,
@@ -62,15 +87,26 @@ export async function ledgerCoverage(
   settlementAccounts: readonly string[],
   fromDay: string,
 ): Promise<LedgerCoverage | null> {
-  type HandEntry = { id: string; entry_date: string; voucher_series?: string | null; voucher_number?: number | null }
+  type HandEntry = {
+    id: string
+    entry_date: string
+    voucher_series?: string | null
+    voucher_number?: number | null
+    bank_booking_context?: BookedFromRow[] | null
+  }
   const [migratedThrough, handLines] = await Promise.all([
     fetchMigrationCoverageEnd(supabase, companyId),
     settlementAccounts.length === 0
       ? Promise.resolve([])
-      : fetchEntryLines<{ journal_entry: HandEntry }>({
+      : fetchEntryLines<{
+          account_number: string
+          debit_amount: number
+          credit_amount: number
+          journal_entry: HandEntry
+        }>({
           supabase,
-          entryColumns: 'entry_date, voucher_series, voucher_number',
-          lineColumns: 'account_number',
+          entryColumns: 'entry_date, voucher_series, voucher_number, bank_booking_context',
+          lineColumns: 'account_number, debit_amount, credit_amount',
           filterEntries: (q: EntryLinesQuery) =>
             q
               .eq('company_id', companyId)
@@ -82,12 +118,39 @@ export async function ledgerCoverage(
         }),
   ])
 
+  // Each voucher's lines on each settlement account.
+  const lineKey = (entryId: string, account: string) => `${entryId}\u0000${account}`
+  const moves = new Map<string, Array<{ debit_amount: number; credit_amount: number }>>()
+  for (const line of handLines) {
+    if (!line.journal_entry) continue
+    const k = lineKey(line.journal_entry.id, line.account_number)
+    const move = moves.get(k) ?? []
+    move.push(line)
+    moves.set(k, move)
+  }
+  // A feed booking (feedBookingOnAccount): its lines on the account move only
+  // the rows it was booked from, or their mirror, so the voucher counts only
+  // when they do not.
+  const booksOwnRows = (entry: HandEntry, account: string): boolean =>
+    feedBookingOnAccount(entry.bank_booking_context, moves.get(lineKey(entry.id, account)) ?? [], account) !== null
+  // Once per voucher and account, not once per line.
+  const ownRows = new Map<string, boolean>()
+  const isOwnBooking = (entry: HandEntry, account: string): boolean => {
+    const k = lineKey(entry.id, account)
+    const known = ownRows.get(k)
+    if (known !== undefined) return known
+    const own = booksOwnRows(entry, account)
+    ownRows.set(k, own)
+    return own
+  }
+
   let latest: LedgerCoverage | null =
     migratedThrough && migratedThrough >= fromDay ? { through: migratedThrough, source: 'migrated_ledger' } : null
   for (const line of handLines) {
     const entry = line.journal_entry
     const day = entry?.entry_date
     if (!day) continue
+    if (isOwnBooking(entry, line.account_number)) continue
     if (latest === null || day > latest.through || (day === latest.through && latest.source === 'migrated_ledger')) {
       latest = {
         through: day,

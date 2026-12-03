@@ -18,6 +18,10 @@
  * go on the special list kept ten years (21:10).
  *
  * A loan the company takes from an owner is outside the förbud.
+ *
+ * A prohibited loan of money to a natural person is also taxed: the loan
+ * amount is income of employment for the borrower unless there are
+ * synnerliga skäl against it (IL 11:45), and the warning says so.
  */
 import type { OperationWarning } from '@/lib/operations/types'
 import { SPECIAL_LIST_EXCEPTIONS, type LoanDirection, type LoanException, type LoanKind, type LoanRelation } from './types'
@@ -54,6 +58,15 @@ function what(kind: LoanKind): { sv: string; en: string } {
   return kind === 'security' ? { sv: 'Säkerheten', en: 'The security' } : { sv: 'Lånet', en: 'The loan' }
 }
 
+/** IL 11:45: a money loan given against ABL 21:1-7 to a natural person is taxed as income of employment for the borrower. */
+function taxedAsIncome(input: Pick<LoanBanInput, 'kind' | 'party_kind'>): { sv: string; en: string } {
+  if (input.kind !== 'loan' || input.party_kind !== 'person') return { sv: '', en: '' }
+  return {
+    sv: ' Lånebeloppet tas också upp som inkomst av tjänst hos låntagaren, om det inte finns synnerliga skäl mot det (11 kap. 45 § IL).',
+    en: ' The loan amount is also taxed as income of employment for the borrower, unless there are exceptional reasons against it (IL 11:45).',
+  }
+}
+
 export function assessLoanBan(input: LoanBanInput): LoanBanAssessment {
   if (input.direction === 'borrows') {
     return { status: 'not_applicable', circle: [], exception: null, special_list: false, warnings: [] }
@@ -77,8 +90,8 @@ export function assessLoanBan(input: LoanBanInput): LoanBanAssessment {
       warnings: [
         {
           code: 'LOAN_BAN_GROUP_EXCEPTION_PERSON',
-          message_sv: `${w.sv} gäller en fysisk person: undantaget för koncernföretag (21 kap. 2 § ABL) gäller bara lån till ett annat bolag i koncernen.`,
-          message_en: `${w.en} is to a natural person: the group company exception (ABL 21:2) only covers loans to another company of the group.`,
+          message_sv: `${w.sv} gäller en fysisk person: undantaget för koncernföretag (21 kap. 2 § ABL) gäller bara lån till ett annat bolag i koncernen.${taxedAsIncome(input).sv}`,
+          message_en: `${w.en} is to a natural person: the group company exception (ABL 21:2) only covers loans to another company of the group.${taxedAsIncome(input).en}`,
         },
       ],
     }
@@ -112,8 +125,8 @@ export function assessLoanBan(input: LoanBanInput): LoanBanAssessment {
     warnings: [
       {
         code: 'LOAN_BAN_PROHIBITED',
-        message_sv: `${w.sv} omfattas av låneförbudet i 21 kap. 1 § ABL (aktieägare, styrelseledamot, VD eller närstående). Kontrollera om ett undantag i 21 kap. 2 § gäller eller om Skatteverket har gett dispens (21 kap. 8 §). Ett förbjudet lån ska betalas tillbaka (21 kap. 11 §).`,
-        message_en: `${w.en} falls under the loan prohibition in ABL 21:1 (shareholder, board member, VD or a related person). Check whether an exception in 21:2 applies or Skatteverket granted dispensation (21:8). A prohibited loan must be repaid (21:11).`,
+        message_sv: `${w.sv} omfattas av låneförbudet i 21 kap. 1 § ABL (aktieägare, styrelseledamot, VD eller närstående). Kontrollera om ett undantag i 21 kap. 2 § gäller eller om Skatteverket har gett dispens (21 kap. 8 §). Ett förbjudet lån ska betalas tillbaka (21 kap. 11 §).${taxedAsIncome(input).sv}`,
+        message_en: `${w.en} falls under the loan prohibition in ABL 21:1 (shareholder, board member, VD or a related person). Check whether an exception in 21:2 applies or Skatteverket granted dispensation (21:8). A prohibited loan must be repaid (21:11).${taxedAsIncome(input).en}`,
       },
     ],
   }

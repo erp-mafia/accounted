@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
-import { shouldShowOtherAccountHint } from '@/lib/company/other-account-hint'
+import { shouldShowOtherAccountHint } from './other-account-hint'
 import { formatCurrency } from '@/lib/utils'
 import {
   DEFAULT_SKATTEKONTO_TOLERANCE_SEK,
@@ -24,6 +24,7 @@ import {
 } from '@/lib/reconciliation/skattekonto-latest'
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
+import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
 import { expiringBankConnectionsFrom, skvStatusNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
@@ -433,6 +434,58 @@ export async function detectPosConnectionAction(
   }
 }
 
+/** Where a waiting Kivra row opens Kivra again and watches for the activation. */
+export const KIVRA_WAITING_HREF = '/settings/connections'
+
+/**
+ * kivra_activation_waiting: a Kivra mailbox connected from Accounted whose
+ * activation at Kivra never came (receive_state 'pending'), started long
+ * enough ago that the person has left Kivra's page. The id carries the row
+ * and the start of this attempt, so a new attempt that also stalls surfaces
+ * again after a dismissal.
+ */
+export async function detectKivraActivationWaiting(
+  supabase: SupabaseClient,
+  companyId: string,
+  now: Date,
+): Promise<Notice | null> {
+  try {
+    const { data, error } = await supabase
+      .from('digital_mailbox_connections')
+      .select('id, receive_connected_at, created_at')
+      .eq('company_id', companyId)
+      .eq('provider', 'kivra')
+      .eq('receive_state', 'pending')
+      .limit(1)
+      .maybeSingle()
+    if (error) return logAndNull('kivra_activation_waiting', companyId, error)
+    return kivraActivationWaitingNotice(data as KivraWaitingRow | null, now)
+  } catch (err) {
+    return logAndNull('kivra_activation_waiting', companyId, err instanceof Error ? { message: err.message } : null)
+  }
+}
+
+interface KivraWaitingRow {
+  id: string
+  receive_connected_at: string | null
+  created_at: string | null
+}
+
+/** The kivra_activation_waiting notice for a waiting row (pure; the detector and the tests share it). */
+export function kivraActivationWaitingNotice(row: KivraWaitingRow | null, now: Date): Notice | null {
+  if (!row) return null
+  const since = row.receive_connected_at ?? row.created_at
+  if (!kivraPendingLongEnough(since, now)) return null
+  return {
+    id: `kivra_activation_waiting:${row.id}:${since}`,
+    category: 'kivra_activation_waiting',
+    severity: 'warning',
+    messageKey: 'kivra_waiting',
+    actionKey: 'kivra_waiting_action',
+    actionHref: KIVRA_WAITING_HREF,
+  }
+}
+
 /** Brand names stay untranslated; the sentence around them is localised. */
 const BACKUP_PROVIDER_LABELS: Record<string, string> = {
   google_drive: 'Google Drive',
@@ -527,7 +580,7 @@ export async function detectBackupFailing(
 
 /**
  * other_account_hint: the wrong-login nudge (#1231). Delegates the detection
- * to lib/company/other-account-hint (which already fails soft to false); this
+ * to lib/notices/other-account-hint (which already fails soft to false); this
  * wrapper only shapes it as the lowest-priority notice. The id carries no
  * state discriminator: the condition is "this account is empty while another
  * holds the bookkeeping", which either holds or stops holding.

@@ -59,7 +59,7 @@ The rule of thumb: **if the customer received the invoice and it was wrong, it i
 
 **Always a full credit.** Swedish law allows a partial kreditfaktura, but Accounted credits the whole original. For a partial credit: credit the whole invoice, then issue a new invoice for what is still owed with \`gnubok_create_invoice\` (see \`invoicing-rules\`). Tell the user this before staging, with the numbers: "Jag krediterar hela faktura 1042 (12 500 kr) och skapar en ny faktura på 10 000 kr för de 8 timmar som ska stå kvar." Round money to whole öre (two decimals), never with toFixed.
 
-The credit note has not reached the customer yet: approval books it and delivers nothing, and says so in its \`warning\`. No agent tool delivers one, \`gnubok_send_invoice\` refuses a credit note and Peppol sending does not take them. Tell the user to download its PDF from the invoice page and send it the way the customer got the original.
+The credit note has not reached the customer yet: approval books it and delivers nothing, and says so in its \`warning\`. To email it, stage \`gnubok_send_invoice({ invoice_id: <credit_note_id from the approval result> })\` as its own operation for the user to approve: it emails the credit note as issued and books nothing. It is refused while the credit note's booking is unfinished (\`INVOICE_SEND_CREDIT_NOTE_INCOMPLETE\`: the user completes it on the credit note's page first). Every approved send emails it again, so before a second one read \`gnubok_get_invoice_deliveries\` and ask the user. Kivra, Billo and Peppol do not take a credit note: when the customer got the original that way, tell the user to download its PDF from the invoice page and send it the same way.
 
 ## Step 4: Moms and locked periods
 

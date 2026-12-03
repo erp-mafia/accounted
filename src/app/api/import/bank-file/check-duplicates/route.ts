@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { BankFileCheckDuplicatesSchema } from '@/lib/api/schemas'
 import { generateExternalId } from '@/lib/import/bank-file/parser'
+import { importCurrency, loadLedgerCurrency } from '@/lib/import/bank-file/import-file'
 import { previewDuplicates } from '@/lib/transactions/dedup-preview'
 import type { ParsedBankTransaction } from '@/lib/import/bank-file/types'
 
@@ -36,6 +37,15 @@ export const POST = withRouteContext(
     if (!validation.success) return validation.response
     const { transactions, format, settlement_account } = validation.data
 
+    // Rows whose file states no currency are in the settlement account's, as
+    // execute imports them. Advisory: an unread account leaves them in SEK.
+    const accountCurrency = settlement_account && transactions.some((tx) => !tx.currency)
+      ? await loadLedgerCurrency(supabase, companyId, settlement_account).catch((err) => {
+        log.warn('duplicate preview could not read the settlement account currency', err as Error)
+        return null
+      })
+      : null
+
     // Identical id derivation to the execute route: generateExternalId over
     // the same rows in the same order, so preview Layer-1 collides on exactly
     // the ids execute will collide on.
@@ -43,13 +53,13 @@ export const POST = withRouteContext(
       date: tx.date,
       description: tx.description,
       amount: tx.amount,
-      currency: tx.currency || 'SEK',
+      currency: importCurrency(tx.currency, accountCurrency),
       external_id: generateExternalId(
         {
           date: tx.date,
           description: tx.description,
           amount: tx.amount,
-          currency: tx.currency || 'SEK',
+          currency: importCurrency(tx.currency, accountCurrency),
           raw_line: tx.raw_line ?? undefined,
         } satisfies ParsedBankTransaction,
         format,

@@ -9,6 +9,7 @@ import {
   hasOpenBankPaymentOrder,
   openPaymentMarker,
   OPEN_PAYMENT_MARKER_LABEL_KEYS,
+  paymentDayApartFromDueDate,
   stageIndex,
   stagesFor,
   SUPPLIER_INVOICE_STAGES,
@@ -110,7 +111,7 @@ describe('supplier invoice stages', () => {
 })
 
 describe('openPaymentMarker (crm#1243)', () => {
-  const order = { id: 'order-1', status: 'accepted', created_at: '2026-10-15T13:54:35Z', provider_status: 'ACSP', provider_error_code: null }
+  const order = { id: 'order-1', status: 'accepted', created_at: '2026-10-15T13:54:35Z', requested_execution_date: '2026-10-20', provider_status: 'ACSP', provider_error_code: null }
   const batch = { id: 'batch-1', created_at: '2026-10-01T08:00:00Z' }
 
   it('marks an unsettled invoice a bank payment covers, before a file', () => {
@@ -135,7 +136,7 @@ describe('openPaymentMarker (crm#1243)', () => {
 })
 
 describe('a bank payment that waits for a person is a marker of its own (crm#1925)', () => {
-  const orderIn = (status: string) => ({ id: 'order-1', status, created_at: '2026-11-09T10:12:00Z', provider_status: null, provider_error_code: null })
+  const orderIn = (status: string) => ({ id: 'order-1', status, created_at: '2026-11-09T10:12:00Z', requested_execution_date: '2026-11-20', provider_status: null, provider_error_code: null })
   const invoiceWith = (status: string) => ({ status: 'approved', open_payment: { batch: null, payment_order: orderIn(status) } })
 
   it('reads an order nobody has approved or signed as unsigned, not as in payment', () => {
@@ -184,7 +185,7 @@ describe('a bank payment that waits for a person is a marker of its own (crm#192
 
 describe('the "Inlagd i banken" tick as a payment under way (crm#1824)', () => {
   const TODAY = '2026-11-12'
-  const order = { id: 'order-1', status: 'accepted', created_at: '2026-11-10T13:54:35Z', provider_status: 'ACSP', provider_error_code: null }
+  const order = { id: 'order-1', status: 'accepted', created_at: '2026-11-10T13:54:35Z', requested_execution_date: '2026-11-20', provider_status: 'ACSP', provider_error_code: null }
   const batch = { id: 'batch-1', created_at: '2026-11-01T08:00:00Z' }
   // 12 500 kr due 30 Nov, ticked on 10 Nov.
   const ticked = { status: 'approved', bank_entered_at: '2026-11-10T09:00:00Z', due_date: '2026-11-30', remaining_amount: 12500 }
@@ -230,5 +231,17 @@ describe('the "Inlagd i banken" tick as a payment under way (crm#1824)', () => {
     expect(bankEnteredHolds({ status: 'approved', bank_entered_at: ticked.bank_entered_at }, TODAY)).toBe(true)
     expect(bankEnteredHolds({ status: 'approved', bank_entered_at: ticked.bank_entered_at, due_date: '2026-11-01' }, TODAY)).toBe(false)
     expect(bankEnteredHolds({ status: 'overdue', bank_entered_at: ticked.bank_entered_at }, TODAY)).toBe(false)
+  })
+})
+
+describe('paymentDayApartFromDueDate: a bank payment keeps its day when the due date moves', () => {
+  it('answers the payment day of an order still to pay, when it is not the due date', () => {
+    // Paid already or never will: the day no longer matters.
+    const final = ['executed', 'cancelled', 'rejected', 'failed']
+    for (const status of PAYMENT_ORDER_STATUSES) {
+      const order = { status, requested_execution_date: '2026-07-20' }
+      expect(paymentDayApartFromDueDate(order, '2026-06-30'), status).toBe(final.includes(status) ? null : '2026-07-20')
+      expect(paymentDayApartFromDueDate(order, '2026-07-20'), status).toBeNull()
+    }
   })
 })

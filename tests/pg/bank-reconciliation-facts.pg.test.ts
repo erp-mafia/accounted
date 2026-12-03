@@ -10,7 +10,9 @@
  *     answer, and both candidate RPCs answer what their previous bodies
  *     (20261006121002) answered;
  *   - get_bank_reconciliation_items lists the window the status counts;
- *   - get_unexplained_bank_legs leaves out what explains a verifikat;
+ *   - get_unexplained_bank_legs leaves out what explains a verifikat, and
+ *     20261202131700_unexplained_bank_legs_json.sql answers the same legs in
+ *     the same order as one jsonb row (get_unexplained_bank_legs_json);
  *   - every read answers the same once the company's ledger summaries are
  *     built (ledger_account_entries, ledger_account_days, 20261023093900) as
  *     through the journal itself, after every write the fixtures make;
@@ -18,7 +20,11 @@
  *   - 20261123171347_foreign_account_opening_balance.sql: a foreign account
  *     reconciles over an IB booked in kronor, and account_ib_in_currency and
  *     account_currency_balance answer what the IB and the account are in the
- *     account's currency, or null.
+ *     account's currency, or null;
+ *   - 20261129104317_foreign_account_line_read_through_bank_row.sql: a line
+ *     booked in kronor on a currency account (an own transfer booked from the
+ *     SEK row) counts in the currency once the account's own row books its
+ *     verifikat, and only then (account_line_amounts_from_bank_rows).
  *
  * The engine runs on a real supabase-js client over the pool
  * (postgrest-over-pg.ts), signed in as the company's owner, so RLS, the
@@ -37,6 +43,7 @@ import {
   insertCompany,
   insertCompanyMember,
   insertFiscalPeriod,
+  insertPostedBankJournalEntry,
   insertTransaction,
 } from './fixtures'
 import { getReconciliationStatus } from '@/lib/reconciliation/bank-reconciliation'
@@ -243,6 +250,18 @@ async function facts(b: Books, dateFrom: string | null, dateTo: string | null, c
   return data as Facts
 }
 
+/** account_currency_balance on an account (the EUR one by default): the figure, or null for unknown. A failed read throws. */
+async function currencyBalance(b: Books, through: string, account = '1932', currency = 'EUR'): Promise<number | null> {
+  return numericAnswer(
+    await b.client.rpc('account_currency_balance', {
+      p_company_id: b.companyId,
+      p_account_number: account,
+      p_currency: currency,
+      p_through: through,
+    }),
+  )
+}
+
 /** A numeric RPC answer: the figure, or null when the function answered NULL. A failed call throws, so null is never a failure. */
 function numericAnswer(answer: { data: unknown; error: { message: string } | null }): number | null {
   if (answer.error) throw new Error(answer.error.message)
@@ -269,11 +288,19 @@ function previousFunction(name: string, source = PREVIOUS_RPCS): string {
   const header = new RegExp(`CREATE (?:OR REPLACE )?FUNCTION public\\.${name}\\(`)
   const match = header.exec(source)
   if (!match) throw new Error(`${name} not found in its previous migration`)
-  const end = source.indexOf('$$;', source.indexOf('AS $$', match.index)) + 3
+  // The body's own dollar quote: $$ or a tagged one ($function$).
+  const quote = /\bAS (\$\w*\$)/.exec(source.slice(match.index))
+  if (!quote) throw new Error(`${name} has no dollar-quoted body`)
+  const end = source.indexOf(`${quote[1]};`, match.index + quote.index + quote[0].length) + quote[1].length + 1
   return source.slice(match.index, end).replace(header, `CREATE FUNCTION pg_temp.previous_${name}(`)
 }
 
-/** Both candidate RPCs, now and before, over one window: the same rows. */
+/**
+ * Both candidate RPCs, now and before, over one window: the same rows. The
+ * books have one cash account, so no verifikat is held on another account
+ * and get_unlinked_gl_lines' linked_elsewhere (20261129103517, the second leg
+ * of a transfer) is false on every row.
+ */
 async function expectCandidateRpcsUnchanged(b: Books, from: string | null, to: string | null) {
   const client = await getPool().connect()
   try {
@@ -289,7 +316,11 @@ async function expectCandidateRpcsUnchanged(b: Books, from: string | null, to: s
         `SELECT * FROM ${schema}.${name}($1, '1930', $2::date, $3::date${extra}) ORDER BY line_id`
       const now = await client.query(sql('public', fn), [b.companyId, from, to])
       const before = await client.query(sql('pg_temp', `previous_${fn}`), [b.companyId, from, to])
-      expect(now.rows, `${fn}${extra}`).toEqual(before.rows)
+      const nowRows = now.rows.map(({ linked_elsewhere, ...line }) => {
+        expect(linked_elsewhere ?? false, `${fn}${extra} linked_elsewhere`).toBe(false)
+        return line
+      })
+      expect(nowRows, `${fn}${extra}`).toEqual(before.rows)
       expect(now.rows.length).toBeGreaterThan(0)
     }
   } finally {
@@ -664,18 +695,6 @@ describe('getReconciliationStatus over get_bank_reconciliation_facts', () => {
     await bankRow(b, date, eur, { entry, currency: 'EUR' })
   }
 
-  /** account_currency_balance on the EUR account: the figure, or null for unknown. A failed read throws. */
-  async function currencyBalance(b: Books, through: string): Promise<number | null> {
-    return numericAnswer(
-      await b.client.rpc('account_currency_balance', {
-        p_company_id: b.companyId,
-        p_account_number: '1932',
-        p_currency: 'EUR',
-        p_through: through,
-      }),
-    )
-  }
-
   it('reconciles a EUR account over a year start whose IB is booked in kronor', async () => {
     const b = await eurBooks2025()
     await kronorOpeningBalance(b, '2026-01-01', 2200)
@@ -893,6 +912,14 @@ describe('getReconciliationStatus over get_bank_reconciliation_facts', () => {
       p_own_transaction_ids: [],
     })
     expect(legs.data).toEqual([])
+    const legsJson = await outsider.client.rpc('get_unexplained_bank_legs_json', {
+      p_company_id: b.companyId,
+      p_account_number: '1930',
+      p_low: '2026-01-01',
+      p_high: '2026-12-31',
+      p_own_transaction_ids: [],
+    })
+    expect(legsJson.data).toEqual([])
     const balance = (client: SupabaseClient) =>
       client.rpc('account_currency_balance', {
         p_company_id: b.companyId,
@@ -912,6 +939,294 @@ describe('getReconciliationStatus over get_bank_reconciliation_facts', () => {
       })
     expect(numericAnswer(await ib(b.client)), 'account_ib_in_currency as the owner').toBe(60)
     expect(numericAnswer(await ib(outsider.client)), 'account_ib_in_currency as an outsider').toBe(0)
+  })
+})
+
+// ===========================================================================
+// A kronor line on a currency account, read through the row that books it
+// ===========================================================================
+
+describe('a line booked in kronor on a currency account, read through the bank row that books it', () => {
+  /** get_bank_reconciliation_facts and account_currency_balance as 20261123171347 stated them. */
+  const BEFORE = readFileSync(
+    join(__dirname, '../../supabase/migrations/20261123171347_foreign_account_opening_balance.sql'),
+    'utf8',
+  )
+
+  interface Transfer {
+    /** The company, its SEK account (1930, primary) as `cash`. */
+    b: Books
+    /** The same books seen from the USD account (1982). */
+    usd: Books
+    entry: string
+  }
+
+  /**
+   * The shape production holds (2026-11): a SEK deposit of 47 250 kr
+   * booked from its row by category with account_override 1982, the USD
+   * account. The engine stamps a foreign row's own bank line only, so both
+   * lines carry kronor and no amount in USD.
+   */
+  async function transfer(
+    lines?: Array<{ accountNumber: string; debitAmount: number; creditAmount: number; currency?: string }>,
+    sekAmount = 47250,
+  ): Promise<Transfer> {
+    const b = await books()
+    const usdCash = await insertCashAccount({ companyId: b.companyId, ledgerAccount: '1982', currency: 'USD' })
+    const sekRow = await bankRow(b, '2026-11-12', sekAmount)
+    const entry = await insertPostedBankJournalEntry({
+      userId: b.userId,
+      companyId: b.companyId,
+      fiscalPeriodId: b.periods['2026'],
+      entryDate: '2026-11-12',
+      transactionId: sekRow,
+      lines: lines ?? [
+        { accountNumber: '1930', debitAmount: 47250, creditAmount: 0 },
+        { accountNumber: '1982', debitAmount: 0, creditAmount: 47250 },
+      ],
+    })
+    await getPool().query('UPDATE public.transactions SET journal_entry_id = $1 WHERE id = $2', [entry, sekRow])
+    return { b, usd: { ...b, cash: usdCash }, entry }
+  }
+
+  /** A USD row on the USD account, booked by `entry` through its pointer, with the kronor its feed gave it. */
+  async function usdRow(t: Transfer, amount: number, options: { entry?: string | null; kronor?: number | null; ignored?: boolean } = {}) {
+    const id = await bankRow(t.usd, '2026-11-12', amount, {
+      currency: 'USD',
+      entry: options.entry === undefined ? t.entry : (options.entry ?? undefined),
+      ignored: options.ignored,
+    })
+    const kronor = options.kronor === undefined ? Math.round(amount * 960) / 100 : options.kronor
+    await getPool().query('UPDATE public.transactions SET amount_sek = $1 WHERE id = $2', [kronor, id])
+    return id
+  }
+
+  const usdStatus = (t: Transfer) => status(t.usd, '2026-01-01', '2026-12-31', '1982', 'USD')
+
+  async function readThrough(client: SupabaseClient, t: Transfer, cash: string | null = t.usd.cash) {
+    const { data, error } = await client.rpc('account_line_amounts_from_bank_rows', {
+      p_company_id: t.b.companyId,
+      p_account_number: '1982',
+      p_currency: 'USD',
+      p_cash_account_id: cash,
+      p_include_unassigned: false,
+    })
+    if (error) throw new Error(error.message)
+    return (data as Array<{ line_id: string; amount: number | string }>).map((r) => Number(r.amount))
+  }
+
+  it('counts the line in USD once the USD row is linked to the verifikat, and reconciles the account', async () => {
+    const t = await transfer()
+    // Before the USD row is linked nothing says what the line is in USD.
+    expect(await usdStatus(t)).toMatchObject({
+      unconvertible_gl_line_count: 1,
+      not_reconcilable_reason: 'gl_lines_missing_currency_amount',
+      is_reconciled: false,
+    })
+    expect(await currencyBalance(t.b, '2026-12-31', '1982', 'USD')).toBeNull()
+
+    await usdRow(t, -5000)
+    expect(await usdStatus(t)).toMatchObject({
+      currency: 'USD',
+      gl_1930_period_movement: -5000,
+      bank_transaction_total: -5000,
+      difference: 0,
+      matched_count: 1,
+      unmatched_transaction_count: 0,
+      unconvertible_gl_line_count: 0,
+      not_reconcilable_reason: null,
+      is_reconciled: true,
+    })
+    expect(await currencyBalance(t.b, '2026-12-31', '1982', 'USD')).toBe(-5000)
+    // The next year's IB in kronor restates the ledger, so it reads through too.
+    await verifikat(t.b, '2027-01-01', [{ account: '1982', credit: 47250 }, { account: '3001', debit: 47250 }], {
+      sourceType: 'opening_balance',
+    })
+    expect(await status(t.usd, '2027-01-01', '2027-12-31', '1982', 'USD')).toMatchObject({
+      gl_1930_opening_balance: -5000,
+      gl_1930_balance: -5000,
+    })
+    // The SEK account is read as before: kronor, the SEK row matched.
+    expect(await status(t.b, '2026-01-01', '2026-12-31')).toMatchObject({
+      gl_1930_period_movement: 47250,
+      bank_transaction_total: 47250,
+      difference: 0,
+      is_reconciled: true,
+    })
+  })
+
+  it('reads an unassigned row on the primary account in the status and the balance alike', async () => {
+    // The USD account is the primary one, so it claims the rows that have no
+    // cash account (toScope): the status reads the row, and so does the balance.
+    const b = await books({ cashLedger: '1982', currency: 'USD' })
+    const sekCash = await insertCashAccount({ companyId: b.companyId, ledgerAccount: '1930' })
+    const sek = { ...b, cash: sekCash }
+    const sekRow = await bankRow(sek, '2026-11-12', 47250)
+    const entry = await insertPostedBankJournalEntry({
+      userId: b.userId,
+      companyId: b.companyId,
+      fiscalPeriodId: b.periods['2026'],
+      entryDate: '2026-11-12',
+      transactionId: sekRow,
+      lines: [
+        { accountNumber: '1930', debitAmount: 47250, creditAmount: 0 },
+        { accountNumber: '1982', debitAmount: 0, creditAmount: 47250 },
+      ],
+    })
+    await getPool().query('UPDATE public.transactions SET journal_entry_id = $1 WHERE id = $2', [entry, sekRow])
+    const row = await bankRow(b, '2026-11-12', -5000, { currency: 'USD', entry, cash: null })
+    await getPool().query('UPDATE public.transactions SET amount_sek = -48000 WHERE id = $1', [row])
+
+    expect(await status(b, '2026-01-01', '2026-12-31', '1982', 'USD')).toMatchObject({
+      gl_1930_period_movement: -5000,
+      bank_transaction_total: -5000,
+      unconvertible_gl_line_count: 0,
+      is_reconciled: true,
+    })
+    expect(await currencyBalance(b, '2026-12-31', '1982', 'USD')).toBe(-5000)
+  })
+
+  it('reads the row through a bank_line link as through its pointer', async () => {
+    const t = await transfer()
+    const row = await usdRow(t, -5000, { entry: null })
+    await junction(t.usd, row, t.entry, -5000)
+    expect(await usdStatus(t)).toMatchObject({ gl_1930_period_movement: -5000, unconvertible_gl_line_count: 0, is_reconciled: true })
+  })
+
+  it('reads a typed transfer whose kursdifferens is booked beside it (three lines)', async () => {
+    const t = await transfer(
+      [
+        { accountNumber: '1930', debitAmount: 238.4, creditAmount: 0 },
+        { accountNumber: '1982', debitAmount: 0, creditAmount: 250 },
+        { accountNumber: '7960', debitAmount: 11.6, creditAmount: 0 },
+      ],
+      238.4,
+    )
+    await usdRow(t, -25, { kronor: -248.75 })
+    expect(await usdStatus(t)).toMatchObject({ gl_1930_period_movement: -25, unconvertible_gl_line_count: 0, is_reconciled: true })
+  })
+
+  it('leaves the line unconvertible when no single row of the account is its movement', async () => {
+    // Two rows on the side the line books.
+    const two = await transfer()
+    await usdRow(two, -2500)
+    await usdRow(two, -2500)
+    expect(await readThrough(two.b.client, two)).toEqual([])
+    expect(await usdStatus(two)).toMatchObject({ unconvertible_gl_line_count: 1, is_reconciled: false })
+
+    // A row that another verifikat books as well: its share of each is not known in USD.
+    const shared = await transfer()
+    const row = await usdRow(shared, -5000)
+    const other = await verifikat(shared.b, '2026-11-13', [{ account: '1982', credit: 100 }, { account: '6570', debit: 100 }])
+    await junction(shared.usd, row, other, -10)
+    expect(await readThrough(shared.b.client, shared)).toEqual([])
+
+    // Two lines on the account on that side.
+    const split = await transfer([
+      { accountNumber: '1930', debitAmount: 47250, creditAmount: 0 },
+      { accountNumber: '1982', debitAmount: 0, creditAmount: 40000 },
+      { accountNumber: '1982', debitAmount: 0, creditAmount: 7250 },
+    ])
+    await usdRow(split, -5000)
+    expect(await usdStatus(split)).toMatchObject({ unconvertible_gl_line_count: 2, is_reconciled: false })
+
+    // A row whose kronor are not this line's at another rate (a part of it),
+    // and a row with no kronor at all, which cannot be measured against it.
+    const part = await transfer()
+    await usdRow(part, -2000, { kronor: -19200 })
+    expect(await usdStatus(part)).toMatchObject({ unconvertible_gl_line_count: 1, is_reconciled: false })
+    const unmeasured = await transfer()
+    await usdRow(unmeasured, -50, { kronor: null })
+    expect(await readThrough(unmeasured.b.client, unmeasured)).toEqual([])
+
+    // A line that names another currency.
+    const eur = await transfer([
+      { accountNumber: '1930', debitAmount: 47250, creditAmount: 0 },
+      { accountNumber: '1982', debitAmount: 0, creditAmount: 47250, currency: 'EUR' },
+    ])
+    await usdRow(eur, -5000)
+    expect(await readThrough(eur.b.client, eur)).toEqual([])
+
+    // The USD row ignored instead of linked (an ignored row carries no
+    // verifikat, transactions_is_ignored_no_journal_entry): nothing says what
+    // the line is in USD, and the bank side leaves the row out.
+    const ignored = await transfer()
+    await usdRow(ignored, -5000, { entry: null, ignored: true })
+    expect(await readThrough(ignored.b.client, ignored)).toEqual([])
+    expect(await usdStatus(ignored)).toMatchObject({
+      unconvertible_gl_line_count: 1,
+      ignored_transaction_count: 1,
+      bank_transaction_total: 0,
+      is_reconciled: false,
+    })
+  })
+
+  it('reads no row for a reversed verifikat: the storno leaves its row open', async () => {
+    const b = await books()
+    const usdCash = await insertCashAccount({ companyId: b.companyId, ledgerAccount: '1982', currency: 'USD' })
+    const usd = { ...b, cash: usdCash }
+    const entry = await verifikat(b, '2026-11-12', [{ account: '1930', debit: 47250 }, { account: '1982', credit: 47250 }], {
+      status: 'reversed',
+    })
+    await bankRow(usd, '2026-11-12', -5000, { currency: 'USD', entry })
+    expect(await status(usd, '2026-01-01', '2026-12-31', '1982', 'USD')).toMatchObject({
+      unconvertible_gl_line_count: 1,
+      unmatched_transaction_count: 1,
+      is_reconciled: false,
+    })
+  })
+
+  it('answers a SEK account, and a USD account no row reads through, as 20261123171347 did', async () => {
+    const t = await transfer()
+    await usdRow(t, -5000, { entry: null })
+    await verifikat(t.b, '2026-11-24', [{ account: '1982', credit: 960, currency: 'USD', amountInCurrency: 100 }, { account: '6570', debit: 960 }])
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(previousFunction('get_bank_reconciliation_facts', BEFORE))
+      await client.query(previousFunction('account_currency_balance', BEFORE))
+      for (const indexed of [true, false]) {
+        if (!indexed) {
+          await client.query('DELETE FROM public.ledger_account_days_companies WHERE company_id = $1', [t.b.companyId])
+        }
+        for (const [account, currency, cash] of [
+          ['1930', 'SEK', t.b.cash],
+          ['1930', 'SEK', null],
+          ['1982', 'USD', t.usd.cash],
+        ] as const) {
+          const read = (fn: string) =>
+            client.query(`SELECT ${fn}($1, $2, $3, $4::uuid, true, '2026-01-01', '2026-12-31') AS f`, [
+              t.b.companyId,
+              account,
+              currency,
+              cash,
+            ])
+          const now = await read('public.get_bank_reconciliation_facts')
+          const before = await read('pg_temp.previous_get_bank_reconciliation_facts')
+          expect(now.rows[0].f, `${indexed ? 'indexed' : 'journal'} ${account} ${cash ? 'scoped' : 'unscoped'}`).toEqual(
+            before.rows[0].f,
+          )
+        }
+      }
+      for (const [account, currency] of [['1930', 'SEK'], ['1982', 'USD']] as const) {
+        const balance = (fn: string) => client.query(`SELECT ${fn}($1, $2, $3, '2026-12-31') AS v`, [t.b.companyId, account, currency])
+        expect((await balance('public.account_currency_balance')).rows[0].v, account).toEqual(
+          (await balance('pg_temp.previous_account_currency_balance')).rows[0].v,
+        )
+      }
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  })
+
+  it('tells a user who is not a member nothing', async () => {
+    const t = await transfer()
+    await usdRow(t, -5000)
+    expect(await readThrough(t.b.client, t)).toEqual([-5000])
+    expect(await readThrough(t.b.client, t, null)).toEqual([-5000])
+    const outsider = authenticatedClient(await insertAuthUser())
+    expect(await readThrough(outsider, t)).toEqual([])
   })
 })
 
@@ -1030,5 +1345,34 @@ describe('get_unexplained_bank_legs', () => {
     expect(await legs(b, '1930', [ownRow])).toEqual([`${open} 1930`, `${own} 1930`, `${transfer} 1930`].sort())
     // Without an account the bank range 1910-1949 is read, on the journal.
     expect(await legs(b, null)).toEqual([`${open} 1930`, `${transfer} 1930`, `${transfer} 1940`].sort())
+  })
+
+  it('answers the same legs in the same order as one jsonb row through get_unexplained_bank_legs_json', async () => {
+    const b = await books()
+    await onBank(b, '2026-07-10', 62500)
+    await onBank(b, '2026-07-11', -25750)
+    await bankRow(b, '2026-07-12', 100, { entry: await onBank(b, '2026-07-12', 100) })
+    await verifikat(b, '2026-07-15', [
+      { account: '1930', credit: 40 },
+      { account: '1940', debit: 40 },
+    ])
+    for (const account of ['1930', null]) {
+      const args = {
+        p_company_id: b.companyId,
+        p_account_number: account,
+        p_low: '2026-07-01',
+        p_high: '2026-07-31',
+        p_own_transaction_ids: [],
+      }
+      const answer = await bothPaths(b, async () => {
+        const set = await b.client.rpc('get_unexplained_bank_legs', args)
+        const json = await b.client.rpc('get_unexplained_bank_legs_json', args)
+        if (set.error) throw new Error(set.error.message)
+        if (json.error) throw new Error(json.error.message)
+        expect(json.data, `account ${account}`).toEqual(set.data)
+        return json.data as unknown[]
+      })
+      expect(answer.length, `account ${account}`).toBe(account ? 3 : 4)
+    }
   })
 })

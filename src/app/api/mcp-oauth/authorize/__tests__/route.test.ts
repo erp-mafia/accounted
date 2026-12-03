@@ -970,7 +970,7 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     // Bookkeeping always stages; a few non-ledger writes (document uploads,
     // quote status) commit directly, so the line does not promise more.
     expect(html).toContain(
-      '<strong>Skriv:</strong> Claude förbereder bokföring som förslag som du godkänner under Att göra &rsaquo; Rutin. Enklare saker, som att ladda upp underlag, görs direkt.',
+      '<strong>Skriv:</strong> Claude förbereder bokföring som förslag som du godkänner under Att göra &rsaquo; Att godkänna. Enklare saker, som att ladda upp underlag, görs direkt.',
     )
     expect(html).toContain('<strong>Godkänn:</strong> Claude får godkänna sina egna förslag och då bokförs det utan din granskning.')
     expect(html).toContain(
@@ -1389,6 +1389,13 @@ describe('Gemini custom apps', () => {
     expect((await response.json()).error).toBe('invalid_scope')
   })
 
+  /** The URL a navigation page sends the browser to, read from its meta refresh. */
+  function refreshTarget(html: string): URL {
+    const content = html.match(/<meta http-equiv="refresh" content="0;url=([^"]+)">/)?.[1]
+    expect(content).toBeDefined()
+    return new URL(content!.replace(/&amp;/g, '&'))
+  }
+
   it('POST keeps the write scopes the user left ticked', async () => {
     const response = await POST(
       new Request(buildAuthorizeUrl(params), {
@@ -1396,11 +1403,46 @@ describe('Gemini custom apps', () => {
         body: consentForm('mcp offline_access', ['transactions:read', 'transactions:write']),
       }),
     )
-    expect(response.status).toBe(303)
-    const location = new URL(response.headers.get('location')!)
-    expect(location.origin).toBe('https://oauth-redirect.googleusercontent.com')
-    expect(location.searchParams.get('code')).toBe('test-auth-code')
+    const target = refreshTarget(await response.text())
+    expect(target.origin).toBe('https://oauth-redirect.googleusercontent.com')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
     expect(lastMintedPayload().scopes).toEqual(['transactions:read', 'transactions:write'])
+  })
+
+  // Google's relay forwards the callback to another Google origin before
+  // Gemini reads the code. Chromium checks a form post's CSP form-action on
+  // every redirect hop, so a 303 from the consent POST stops at that hop and
+  // the Allow button looks dead. A page that navigates on its own is not a
+  // form submission, so the hops after it are not checked.
+  it('POST answers with a page that navigates to the callback, not a redirect form-action would stop', async () => {
+    const response = await POST(
+      new Request(buildAuthorizeUrl(params), { method: 'POST', body: consentForm('mcp offline_access') }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('content-type')).toContain('text/html')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+    const html = await response.text()
+    const target = refreshTarget(html)
+    expect(target.pathname).toBe('/r/user_bound_custom-mcp-1234567890-app_accounted_se')
+    expect(target.searchParams.get('code')).toBe('test-auth-code')
+    expect(target.searchParams.get('state')).toBe('xyz')
+    expect(target.searchParams.get('iss')).toBeTruthy()
+    // A link for a browser that does not follow the refresh.
+    expect(html).toContain(`href="${target.toString().replace(/&/g, '&amp;')}"`)
+  })
+
+  it('POST sends a denial to the callback through the same page', async () => {
+    const formData = consentForm('mcp offline_access')
+    formData.set('consent', 'deny')
+    const response = await POST(new Request(buildAuthorizeUrl(params), { method: 'POST', body: formData }))
+
+    expect(response.status).toBe(200)
+    const target = refreshTarget(await response.text())
+    expect(target.searchParams.get('error')).toBe('access_denied')
+    expect(target.searchParams.get('state')).toBe('xyz')
   })
 })
 

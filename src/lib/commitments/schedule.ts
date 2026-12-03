@@ -1,7 +1,7 @@
 import { roundOre } from '@/lib/money'
 import { addDays, addMonths, monthlySeries } from '@/lib/arkiv/agreements/dates'
 import { HORIZON, type DeadlineDraft, type ObligationDraft } from '@/lib/arkiv/agreements/derive'
-import { INCOMING_AGREEMENT_KINDS, type AgreementPeriod, type AgreementStatus, type ManualAgreementKind } from './types'
+import { agreementKindDirection, type AgreementPeriod, type AgreementStatus, type ManualAgreementKind } from './types'
 
 /**
  * What a manual agreement implies: its expected payments inside the same
@@ -39,7 +39,7 @@ export function manualAgreementSchedule(terms: ManualAgreementTerms, today: stri
   const amount = terms.amount == null ? null : roundOre(terms.amount)
   if (amount != null && amount > 0 && terms.period && anchor) {
     const fields = ['amount', 'period', terms.first_due_on ? 'first_due_on' : 'starts_on']
-    const direction = INCOMING_AGREEMENT_KINDS.includes(terms.kind) ? 'in' : 'out'
+    const direction = agreementKindDirection(terms.kind)
     const dates =
       terms.period === 'one_time'
         ? anchor >= window.from && anchor <= window.to && (!terms.ends_on || anchor <= terms.ends_on)

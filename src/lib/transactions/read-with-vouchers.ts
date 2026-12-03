@@ -1,7 +1,11 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
-import { TRANSACTION_DETAIL_COLUMNS } from '@/lib/transactions/detail-columns'
+import {
+  TRANSACTION_DETAIL_COLUMNS,
+  TRANSACTION_DETAIL_COLUMNS_BEFORE_MANAGED_PAYMENTS,
+} from '@/lib/transactions/detail-columns'
+import { readWithManagedPayments } from '@/lib/transactions/managed-payments'
 
 /**
  * One bank transaction with everything that books it and every document
@@ -70,6 +74,8 @@ export interface TransactionWithVouchers {
   /** A Stripe sale: the buyer's billing address country and card country, apart (ISO 3166-1 alpha-2). */
   billing_country: string | null
   card_country: string | null
+  /** A row of a sale Stripe made as the seller (Stripe Managed Payments). */
+  stripe_managed_payments: boolean
   instructed_amount: number | null
   instructed_currency: string | null
   balance_after: number | null
@@ -128,12 +134,14 @@ export async function readTransactionWithVouchers(
 ): Promise<TransactionWithVouchers | null> {
   // The v1 detail endpoint's column list, so the two doors cannot drift
   // apart again (crm#1347: this read never had external_id).
-  const { data, error } = await supabase
-    .from('transactions')
-    .select(`${TRANSACTION_DETAIL_COLUMNS}, is_ignored, is_booked`)
-    .eq('company_id', companyId)
-    .eq('id', transactionId)
-    .maybeSingle()
+  const { data, error } = await readWithManagedPayments((withManagedPayments) =>
+    supabase
+      .from('transactions')
+      .select(`${withManagedPayments ? TRANSACTION_DETAIL_COLUMNS : TRANSACTION_DETAIL_COLUMNS_BEFORE_MANAGED_PAYMENTS}, is_ignored, is_booked`)
+      .eq('company_id', companyId)
+      .eq('id', transactionId)
+      .maybeSingle(),
+  )
   if (error) throw dbError(error)
   if (!data) return null
   const tx = data as unknown as Record<string, unknown> & {

@@ -20,6 +20,7 @@ import { INKORG_FOCUS_QUERY, INKORG_HREF } from '@/lib/inkorg/flag'
 import { PAYMENT_STATUSES_TO_BOOK, SETTLEMENT_STATUSES_TO_BOOK } from '@/lib/collections/settlements-ui'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { TO_BOOK_RETURN_PARAM } from '@/lib/bookkeeping/to-book'
 
@@ -308,9 +309,11 @@ async function loadFromTables(kind: StepItemsKind, companyId: string, href: stri
       }))
     }
     case 'skattekonto': {
-      // The count's own reading: a row before the IB on the skattekonto
-      // account is carried by it, so it is never listed as work. An IB that
-      // cannot be read lists every open row, as the count does.
+      // The count's own reading: a skattekonto kept outside the books lists
+      // nothing, and a row before the IB on the skattekonto account is
+      // carried by it, so it is never listed as work. An IB that cannot be
+      // read lists every open row, as the count does.
+      if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return []
       const openingDate = await readSkattekontoOpeningDate(supabase, companyId).catch((err: unknown) => {
         console.warn('[StepItems] skattekonto opening balance read failed; listing every open row', err)
         return null

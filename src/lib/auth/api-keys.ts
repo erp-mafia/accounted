@@ -296,8 +296,20 @@ export function allowlistReachesCompany(allowedCompanyIds: readonly string[] | n
   return allowedCompanyIds.some((id) => id.toLowerCase() === wanted)
 }
 
+/**
+ * Whether a validation counts against the key's per-minute limit
+ * (api_keys.rate_limit_rpm). Every call counts unless the caller says
+ * `count: false`, which the MCP server does for the protocol handshake and
+ * the catalog only (isUncountedMcpMethod): the key is authenticated exactly
+ * the same, and the call is neither counted nor refused by the limit.
+ */
+export interface ValidateApiKeyOptions {
+  count?: boolean
+}
+
 export async function validateApiKey(
-  key: string
+  key: string,
+  options: ValidateApiKeyOptions = {},
 ): Promise<
   | {
       userId: string
@@ -382,9 +394,17 @@ export async function validateApiKey(
   const hash = hashApiKey(key)
   const supabase = createServiceClientNoCookies()
 
-  const { data, error } = await supabase.rpc('validate_and_increment_api_key', {
-    p_key_hash: hash,
-  })
+  const uncounted = options.count === false
+  let { data, error } = await supabase.rpc(
+    'validate_and_increment_api_key',
+    uncounted ? { p_key_hash: hash, p_count: false } : { p_key_hash: hash },
+  )
+  // A database that has not run 20261201214500 has no p_count, and PostgREST
+  // answers PGRST202 (42883 when its schema cache is ahead of the database).
+  // Asked again without it, the call is counted, as every call was before.
+  if (uncounted && (error?.code === 'PGRST202' || error?.code === '42883')) {
+    ;({ data, error } = await supabase.rpc('validate_and_increment_api_key', { p_key_hash: hash }))
+  }
 
   if (error || !data || data.length === 0) {
     if (!error) {

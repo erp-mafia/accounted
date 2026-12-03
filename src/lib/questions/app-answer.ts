@@ -233,6 +233,25 @@ export async function listQuestionPage(supabase: SupabaseClient, companyId: stri
 }
 
 /**
+ * Whether a question was answered at `since` or later. Best-effort: false when
+ * the list is not switched on, and false (with a log line) when the read fails.
+ */
+export async function hasAnswerSince(supabase: SupabaseClient, companyId: string, since: Date): Promise<boolean> {
+  if (!isCompanyQuestionsEnabled(companyId)) return false
+  const { count, error } = await supabase
+    .from('company_questions')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('status', 'answered')
+    .gte('answered_at', since.toISOString())
+  if (error) {
+    log.warn('recent answers could not be read', { companyId, error: error.message })
+    return false
+  }
+  return (count ?? 0) > 0
+}
+
+/**
  * How many questions are open, for Hem's row. Best-effort: none when the list
  * is not switched on, and none (with a log line) when the read fails.
  */

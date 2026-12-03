@@ -23,7 +23,6 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
 import {
   assessKontantmetodCutoff,
   buildCutoffLines,
-  buildCutoffNote,
   buildKontantmetodCarryLines,
   buildKontantmetodCarryPlan,
   carryBusinessEventFacts,
@@ -374,25 +373,6 @@ describe('nextDay', () => {
   it('handles a broken fiscal year and a leap day', () => {
     expect(nextDay('2026-06-30')).toBe('2026-07-01')
     expect(nextDay('2028-02-28')).toBe('2028-02-29')
-  })
-})
-
-describe('buildCutoffNote (BFL 5 kap 6-7 §: traceability)', () => {
-  it('names the invoices an aggregate verifikat covers', () => {
-    expect(buildCutoffNote('Kundfordringar', ['F-1', 'F-2'])).toBe(
-      'Kundfordringar (2 st): F-1, F-2',
-    )
-  })
-
-  it('truncates a long list to a pointer rather than an unbounded note', () => {
-    const refs = Array.from({ length: 60 }, (_, i) => `F-${i + 1}`)
-    const note = buildCutoffNote('Kundfordringar', refs)
-    expect(note).toContain('(60 st)')
-    expect(note).toContain('och 10 till')
-  })
-
-  it('is explicit when no invoice numbers exist', () => {
-    expect(buildCutoffNote('Skulder', ['', '  '])).toBe('Skulder: inga fakturanummer registrerade')
   })
 })
 
@@ -1571,6 +1551,35 @@ describe('buildKontantmetodCarryLines (årsomföring per invoice)', () => {
     expect(lineOn(built.lines, '1510')).toBe(1750)
     expect(lineOn(built.lines, '2611')).toBe(-350)
     expect(built.anchorSek).toBe(1750)
+  })
+
+  it('carries an invoice with öresavrundning at its exact total: the öre stays the payment\'s', () => {
+    // 999,75 asking 1 000. The carry is the claim open on the balansdag, and
+    // every year-2 door clears it as carried; the paid-after rättelse below
+    // clears exactly the carried figure and keeps the payment's 3740 row, so
+    // the carry books the exact total and no 3740, as before.
+    const doc = customerDoc({ outstandingOwn: 999.75, customerShareOwn: 999.75 }, {
+      subtotal: 799.8, vat_amount: 199.95, total: 999.75, ore_rounding: true,
+      items: [customerItem({ unit_price: 799.8, line_total: 799.8, vat_amount: 199.95 })],
+    })
+    const built = buildKontantmetodCarryLines(doc, 'aktiebolag')
+    expect(built.mode).toBe('full')
+    expect(lineOn(built.lines, '1510')).toBe(999.75)
+    expect(built.lines.some((l) => l.account_number === '3740')).toBe(false)
+    expect(built.anchorSek).toBe(999.75)
+    // A customer who pays 1 000 after period end, before the cut-off posts:
+    // the rättelse clears the carried 999,75 and keeps the 0,25 on 3740. The
+    // payment row says 999,75, what cleared the invoice in its currency: a
+    // door that books the öre on 3740 writes the remainder on the row, not
+    // the bank amount (lib/invoices/invoice-payment-row.ts: the amount applied).
+    const lines = buildPaidBeforePostingCorrectionLines({
+      side: 'customer',
+      reference: 'F-1',
+      carryLines: built.lines.map((l) => ({ ...l, currency: l.currency ?? null })) as never,
+      cashLines: [dr('1930', 1000), cr('3001', 799.8), cr('2611', 199.95), cr('3740', 0.25)],
+      paymentAmount: 999.75,
+    })
+    expect(shape(lines)).toEqual([['1510', 0, 999.75], ['1930', 1000, 0], ['3740', 0, 0.25]])
   })
 
   it('keeps the currency metadata on 1510 for a foreign invoice', () => {

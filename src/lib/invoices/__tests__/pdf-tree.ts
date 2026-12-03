@@ -73,7 +73,3 @@ export function styleOf(el: AnyElement): Record<string, unknown> {
   if (Array.isArray(style)) return Object.assign({}, ...style)
   return (style ?? {}) as Record<string, unknown>
 }
-
-export function containsText(el: AnyElement, needle: string, page: PdfTreePage = ONLY_PAGE): boolean {
-  return treeTextLeaves(contentOf(el, page), page).some((leaf) => leaf.includes(needle))
-}

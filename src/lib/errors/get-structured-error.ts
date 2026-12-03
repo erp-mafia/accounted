@@ -30,6 +30,8 @@ import {
   type StructuredErrorRemediation,
 } from './structured-errors'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
+import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
+import { peppolRefusalMessages } from '@/lib/invoices/peppol-refusal-code'
 import {
   AccountsNotInChartError,
   AccruedCostPeriodInvalidError,
@@ -51,6 +53,9 @@ import {
   EntryDateOutsideFiscalPeriodError,
   ImportVatWithoutBaseError,
   CorrectionBankAccountChangedError,
+  DepreciationCorrectionOwnFlowError,
+  OpeningBalanceCorrectionOwnFlowError,
+  SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
   ReversalHookMissingError,
   FiscalPeriodNotFoundError,
@@ -470,15 +475,22 @@ export function getStructuredError(
     remediation = {
       ...remediation,
       description: options.attemptedScope === 'pending_operations:approve'
-        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Rutin (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
+        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Att godkänna (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
         : `The current API key does not have the "${options.attemptedScope}" scope. Mint a new key with that scope or add it to the existing key in API settings.`,
     }
   }
 
+  // A refused AGI thrown with its details (the MCP staging door) is worded
+  // from them, as buildResponse words the REST envelope.
+  const agiIncomplete =
+    code === 'AGI_INCOMPLETE_DATA' && !classified.authored
+      ? agiIncompleteDataMessages((error as { details?: unknown } | null)?.details)
+      : null
+
   return {
     code,
-    message_sv,
-    message_en,
+    message_sv: agiIncomplete?.message_sv ?? message_sv,
+    message_en: agiIncomplete?.message_en ?? message_en,
     ...(remediation ? { remediation } : {}),
     // Registry declaration wins; otherwise the transient inference decides.
     // Always explicit: agents must never have to distinguish absent from false.
@@ -776,6 +788,16 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   if (err instanceof CorrectionBankAccountChangedError) {
     return { code: err.code, details: { bank_account: err.bankAccount, moved_to: err.movedTo } }
   }
+  // The register whose own flow corrects the verifikat (own-correction-flow.ts).
+  if (err instanceof OpeningBalanceCorrectionOwnFlowError) {
+    return { code: err.code, details: { fiscalPeriodId: err.fiscalPeriodId } }
+  }
+  if (err instanceof SalaryRunCorrectionOwnFlowError) {
+    return { code: err.code, details: { salaryRunId: err.salaryRunId } }
+  }
+  if (err instanceof DepreciationCorrectionOwnFlowError) {
+    return { code: err.code, details: { assetId: err.assetId } }
+  }
   // Without this arm a required-dimension refusal (account_dimension_rules)
   // fell through to the INTERNAL_ERROR default: a 500 that never said which
   // account needs which dimension, so the user could not fix the tag.
@@ -860,6 +882,22 @@ function buildResponse(
   if (alreadyBooked) {
     body.error.message = alreadyBooked.message_sv
     body.error.message_en = alreadyBooked.message_en
+  }
+  // A refused AGI names only what it lacks (details.missing_fields, or the
+  // generator's own sentence), not every field an AGI could lack.
+  const agiIncomplete = !authoredMessage && code === 'AGI_INCOMPLETE_DATA' ? agiIncompleteDataMessages(details) : null
+  if (agiIncomplete) {
+    body.error.message = agiIncomplete.message_sv
+    body.error.message_en = agiIncomplete.message_en
+  }
+  // A refused Peppol registration says what the access point refused
+  // (details.code, e.g. the id is published with another operator) and what
+  // to do, the same sentence the settings page shows under the switch, not
+  // the verdict's "contact support".
+  const peppolRefusal = !authoredMessage ? peppolRefusalMessages(code, details) : null
+  if (peppolRefusal) {
+    body.error.message = peppolRefusal.message_sv
+    body.error.message_en = peppolRefusal.message_en
   }
   const res = NextResponse.json(body, { status: entry.httpStatus })
   if (requestId) res.headers.set('X-Request-Id', requestId)

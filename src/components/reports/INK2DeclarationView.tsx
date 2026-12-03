@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useLocale } from 'next-intl'
+import Link from 'next/link'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
@@ -18,7 +19,9 @@ import {
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import {
   ink2PensionTaxRows,
+  ink2ResultRows,
   ink2sBuildingRows,
+  ink2sDeficitRows,
   ink2sSchablonintaktRows,
   ink2sSplitAdjustmentRows,
   type INK2Declaration,
@@ -32,7 +35,8 @@ import {
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
-export function INK2DeclarationView({ periodId }: { periodId: string }) {
+export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
+  const t = useTranslations('reports')
   const errorLocale = useLocale() as ErrorLocale
   // Fetch outcome tagged with the key it was requested under: switching
   // fiscal year discards stale responses instead of leaving last year's
@@ -123,8 +127,15 @@ export function INK2DeclarationView({ periodId }: { periodId: string }) {
           "?" with the filing steps (Ink2FilingHelp) live in the top bar, so
           no second title block here; company and org.nr print on paper via
           ReportPrintHeader. A declaration that does not tie to the books has
-          no file: the reasons are the first warnings below. */}
+          no file: the reasons are the first warnings below. The owner's
+          K10 belongs with this declaration, so its underlag is one click
+          away in the same row where the company has it. */}
       <ReportExportMenu>
+        {ownerTaxHref && (
+          <Button variant="ghost" asChild>
+            <Link href={ownerTaxHref}>{t('ink2_k10_link')}</Link>
+          </Button>
+        )}
         <Button
           variant="outline"
           onClick={downloadSRU}
@@ -299,7 +310,10 @@ export function INK2DeclarationView({ periodId }: { periodId: string }) {
             på fonderna vid årets ingång, även för brutet, förkortat och förlängt
             räkenskapsår. När en av dem inte kan räknas ut står det som en
             varning ovan. Punkt 4.14a är det underskott som angetts i
-            bokslutet, det hämtas inte från förra årets deklaration. Övriga
+            bokslutet eller i underskottsregistret, det hämtas inte från förra
+            årets deklaration. Med underskottsregistret står hela underskottet
+            på 4.14a och de spärrade delarna på 4.14b och 4.14c; 4.14c tas
+            också upp i punkt 1.2. Övriga
             punkter på INK2S och upplysningarna om årsredovisningen (biträde av
             uppdragstagare, revision) ingår inte i SRU-filen: fyll i dem i
             Skatteverkets e-tjänst.
@@ -357,27 +371,21 @@ export function INK2DeclarationView({ periodId }: { periodId: string }) {
               {ink2sBuildingRows(data.ink2s).map((row) => (
                 <DeclarationRutaRow key={row.field} code="4.9" label={row.label} amount={row.amount} />
               ))}
-              <DeclarationRutaRow
-                code="4.14a"
-                label="Outnyttjat underskott från föregående beskattningsår"
-                amount={data.ink2s['7763']}
-              />
+              {ink2sDeficitRows(data.ink2s).map((row) => (
+                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
+              ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t font-medium">
-                <td className="py-2">
-                  {data.ink2s['7670'] > 0 ? 'Överskott (punkt 1.1)' : 'Underskott (punkt 1.2)'}
-                </td>
-                <td
-                  className={`py-2 text-right tabular-nums ${
-                    data.ink2s['7670'] > 0 ? 'text-success' : 'text-destructive'
-                  }`}
-                >
-                  {formatWholeKronor(
-                    data.ink2s['7670'] > 0 ? data.ink2s['7670'] : data.ink2s['7770']
-                  )}
-                </td>
-              </tr>
+              {/* 1.1 is the 4.15 överskott; 1.2 the 4.16 underskott plus 4.14c,
+                  so a year with a koncernbidragsspärr can have both. */}
+              {ink2ResultRows(data.ink2).map((row) => (
+                <tr key={row.field} className="border-t font-medium">
+                  <td className="py-2">{row.label}</td>
+                  <td className={`py-2 text-right tabular-nums ${row.field === '7104' ? 'text-success' : 'text-destructive'}`}>
+                    {formatWholeKronor(row.amount)}
+                  </td>
+                </tr>
+              ))}
             </tfoot>
           </Table>
           {ink2PensionTaxRows(data.ink2).length > 0 && (

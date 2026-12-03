@@ -12,7 +12,7 @@ Förmånsvärde = (0.29 × PBB) + (nybilspris × (70% × SLR + 1%)) + (13% × ny
 
 ### Generation 2 (July 2018 - June 2021)
 
-Same structure but uses 75% × SLR instead of 70%, and the prisrelaterat belopp is 9% up to 7.5 × PBB, then 20% above that threshold.
+Same structure but the ränterelaterat belopp is nybilspris × 75% × SLR, with no 1% added (the 0.01 came with the July 2021 rules), and the prisrelaterat belopp is 9% up to 7.5 × PBB, then 20% above that threshold.
 
 ### Generation 1 (before July 2018)
 

@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { ContextGraph } from '@/components/context-graph/ContextGraph'
 import { AgentMemoryPanel } from '@/components/settings/AgentMemoryPanel'
+import { AgentMemoryApprovalRow } from '@/components/settings/AgentMemoryApprovalRow'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -15,7 +16,7 @@ import { RawText } from '@/components/wiki/wiki-parts'
 import { cn, formatCurrency } from '@/lib/utils'
 import type { PictureActivity, PictureAgentCard, PictureCheckLine, PictureChecks, PictureCheckStatus } from '@/lib/agent-context/agent-picture'
 import { checkDoesNotApply, orderedCheckLines } from '@/lib/agent-context/agent-picture-view'
-import { PICTURE_ROWS, isPictureRow, type PictureRow } from '@/lib/agent-context/wiki-views'
+import { isPictureRow, type PictureRow } from '@/lib/agent-context/wiki-views'
 import { AgentPanel, type AgentPanelCalls } from './AgentPanel'
 import type { PictureWords } from './agent-card-text'
 
@@ -33,7 +34,7 @@ function FoldersSkeleton() {
 const KnowledgeFolders = dynamic(() => import('@/components/skills/KnowledgeFolders').then((m) => m.KnowledgeFolders), { loading: () => <FoldersSkeleton /> })
 
 /** What a row of the company's card opens: the rows are named where their addresses are (lib/agent-context/wiki-views.ts). */
-export { PICTURE_ROWS as PICTURE_VIEWS, isPictureRow as isPictureView }
+export { isPictureRow as isPictureView }
 export type PictureView = PictureRow
 type SheetView = Exclude<PictureView, 'context'>
 
@@ -164,7 +165,15 @@ export function PictureViews({
               <SlideOverHeader kicker={companyName ? <span data-ph-mask="">{companyName}</span> : undefined} title={t(`picture.row_${shown.sheet}`)} />
               <SlideOverBody className="space-y-5">
                 {shown.sheet === 'checks' && <ChecksView checks={checks} when={when} />}
-                {shown.sheet === 'memory' && <AgentMemoryPanel plain />}
+                {/* The picture's Minne is where a company with the picture
+                    reviews what agents learn: the switch sits above the list,
+                    as in the wiki's memory view. */}
+                {shown.sheet === 'memory' && (
+                  <>
+                    <AgentMemoryApprovalRow />
+                    <AgentMemoryPanel plain />
+                  </>
+                )}
                 {shown.sheet === 'knowledge' && <KnowledgeFolders active={activeKnowledge} item={knowledgeItem} onItemClose={onKnowledgeItemClose} />}
               </SlideOverBody>
             </>

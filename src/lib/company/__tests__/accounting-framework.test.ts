@@ -3,6 +3,7 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  currentRegelverk,
   getFiscalPeriodFramework,
   previousYearFrameworkOf,
   isReliableFrameworkSource,
@@ -269,5 +270,27 @@ describe('changeAccountingFramework', () => {
     expect(result).toMatchObject({ fiscal_period_id: null, framework: 'k3', changed: true })
     expect(findCall('companies', 'update')).toEqual([{ accounting_framework: 'k3' }])
     expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('currentRegelverk', () => {
+  it("gives a form with one framework that one, without a read (K1 for an enskild firma)", async () => {
+    await expect(currentRegelverk(client, 'company-1', 'enskild_firma')).resolves.toBe('K1')
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it("gives an aktiebolag the K2 or K3 of the year running today", async () => {
+    enqueue({ data: [Y2025, Y2026] }) // fiscal_periods
+    enqueue({ data: { fiscal_period_id: 'fp-2026', framework: 'k3', source: 'election' } })
+    await expect(currentRegelverk(client, 'company-1', 'aktiebolag', '2026-06-01')).resolves.toBe('K3')
+
+    enqueue({ data: [Y2025, Y2026] })
+    enqueue({ data: { fiscal_period_id: 'fp-2026', framework: 'k2', source: 'previous_year' } })
+    await expect(currentRegelverk(client, 'company-1', 'aktiebolag', '2026-06-01')).resolves.toBe('K2')
+  })
+
+  it('is null for an unknown legal form', async () => {
+    await expect(currentRegelverk(client, 'company-1', null)).resolves.toBeNull()
+    await expect(currentRegelverk(client, 'company-1', 'okänd')).resolves.toBeNull()
   })
 })

@@ -548,6 +548,19 @@ describe('lookupCompanyRole', () => {
   })
 })
 
+describe('builtInCallbackNeedsNavigationPage', () => {
+  it("holds for Gemini's admitted callback only, not for its twins or another client", async () => {
+    const { builtInCallbackNeedsNavigationPage } = await import('../oauth-allowlist')
+    const id = 'user_bound_custom-mcp-1234567890-app_accounted_se'
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect.googleusercontent.com/r/${id}`)).toBe(true)
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect.googleusercontent.com/a/${id}`)).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage(`https://oauth-redirect-test.googleusercontent.com/r/${id}`)).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://oauth-redirect.googleusercontent.com/r/some-project')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://claude.ai/api/mcp/auth_callback')).toBe(false)
+    expect(builtInCallbackNeedsNavigationPage('https://www.cursor.com/agents/mcp/oauth/callback')).toBe(false)
+  })
+})
+
 describe('builtInOnwardOrigins', () => {
   it("names cursor.com and the local client's loopback for Cursor's web callback, which forwards to both", async () => {
     const { builtInOnwardOrigins } = await import('../oauth-allowlist')
