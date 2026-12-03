@@ -235,6 +235,27 @@ function copyRefusal(copied: LinkDocumentRefusal): StrikeLinkRefusal {
 }
 
 /**
+ * Why the strike's update matched no row, read after it: the document is on
+ * another verifikat now (a correction carried it on), or a strike made at the
+ * same moment won.
+ */
+async function missedStrike(
+  supabase: SupabaseClient,
+  companyId: string,
+  doc: { id: string; journal_entry_id: string },
+): Promise<StrikeLinkRefusalCode> {
+  const { data, error } = await supabase
+    .from('document_attachments')
+    .select('journal_entry_id')
+    .eq('id', doc.id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (!isLookupMiss(error)) throw dbError(error, 'document strike: document re-read failed')
+  const now = (error ? null : data) as { journal_entry_id: string | null } | null
+  return now && now.journal_entry_id !== doc.journal_entry_id ? 'DOC_STRIKE_HOLDER_CHANGED' : 'DOC_STRIKE_ALREADY_STRUCK'
+}
+
+/**
  * What striking the link of `input.document_id` would do: every rule the
  * strike reads before it writes, the copy's link rules included, and nothing
  * written. The staged agent tool shows it to the person who approves.
@@ -299,6 +320,9 @@ export async function strikeDocumentLink(
     })
     .eq('id', doc.id)
     .eq('company_id', companyId)
+    // The verifikat the checks read: a correction that carried the document
+    // on while the copy was made matches no row, so its link is not struck.
+    .eq('journal_entry_id', doc.journal_entry_id)
     .is('link_struck_at', null)
     .select('id, file_name, journal_entry_id, link_struck_at, link_struck_by, link_struck_reason, link_struck_copy_id')
     .maybeSingle()
@@ -307,8 +331,7 @@ export async function strikeDocumentLink(
     if (refusal) return { ok: false, code: refusal }
     throw dbError(strikeError, 'document strike: update failed')
   }
-  // Nothing matched the unstruck row: a strike made at the same moment won.
-  if (!struck) return { ok: false, code: 'DOC_STRIKE_ALREADY_STRUCK' }
+  if (!struck) return { ok: false, code: await missedStrike(supabase, companyId, doc) }
 
   return {
     ok: true,

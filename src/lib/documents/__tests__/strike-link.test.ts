@@ -38,6 +38,8 @@ function setup(overrides: {
   txPin?: boolean
   siPin?: boolean
   update?: { data: unknown; error?: unknown }
+  /** The document as a read after the update finds it. */
+  reread?: Record<string, unknown> | null
 } = {}) {
   const doc = overrides.doc === undefined
     ? { id: DOC, journal_entry_id: WRONG, is_current_version: true, link_struck_at: null }
@@ -51,8 +53,15 @@ function setup(overrides: {
     link_struck_reason: 'Hör till A12',
     link_struck_copy_id: COPY,
   }
+  let updated = false
   return createTableMockSupabase({
-    document_attachments: (chain) => (isUpdate(chain) ? overrides.update ?? { data: struck } : { data: doc }),
+    document_attachments: (chain) => {
+      if (isUpdate(chain)) {
+        updated = true
+        return overrides.update ?? { data: struck }
+      }
+      return { data: updated && overrides.reread !== undefined ? overrides.reread : doc }
+    },
     journal_entries: (chain) => {
       const id = eqValue(chain, 'id')
       if (id === WRONG) {
@@ -98,8 +107,9 @@ describe('strikeDocumentLink', () => {
     expect(update).toMatchObject({ link_struck_by: 'user-1', link_struck_reason: 'Hör till A12', link_struck_copy_id: COPY })
     // Nothing moves: the update names only the strike's own columns.
     expect(Object.keys(update).sort()).toEqual(['link_struck_at', 'link_struck_by', 'link_struck_copy_id', 'link_struck_reason'])
-    // Only an unstruck row is struck.
+    // Only an unstruck row is struck, on the verifikat the checks read.
     expect(findCalls('document_attachments', 'is')).toContainEqual(['link_struck_at', null])
+    expect(findCalls('document_attachments', 'eq')).toContainEqual(['journal_entry_id', WRONG])
     // The window is read for the date of the verifikat that holds the document.
     expect(resolvePeriodStatusForDate).toHaveBeenCalledWith(supabase, 'company-1', '2026-09-02')
   })
@@ -195,10 +205,24 @@ describe('strikeDocumentLink', () => {
   })
 
   it('answers already struck when another strike of the same link won', async () => {
-    const { supabase } = setup({ update: { data: null } })
+    const { supabase } = setup({
+      update: { data: null },
+      reread: { journal_entry_id: WRONG },
+    })
     expect(await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', input)).toEqual({
       ok: false,
       code: 'DOC_STRIKE_ALREADY_STRUCK',
+    })
+  })
+
+  it('answers holder changed when a correction carried the document on while the copy was made', async () => {
+    const { supabase } = setup({
+      update: { data: null },
+      reread: { journal_entry_id: '55555555-5555-4555-8555-555555555555' },
+    })
+    expect(await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', input)).toEqual({
+      ok: false,
+      code: 'DOC_STRIKE_HOLDER_CHANGED',
     })
   })
 
