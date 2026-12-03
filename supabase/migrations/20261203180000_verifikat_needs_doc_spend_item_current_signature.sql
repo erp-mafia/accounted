@@ -1,4 +1,5 @@
--- spend_item joins the needs-doc list of the verifikat surface.
+-- spend_item joins the needs-doc list of the verifikat surface, on the
+-- functions' current signatures.
 --
 -- A company card expense is booked with its receipt files attached
 -- (lib/spend/book-item.ts). The receipt arrives from the provider and is
@@ -7,24 +8,37 @@
 -- like a POS day or a webshop order does (BFL 5 kap 7 §). The transactions
 -- surface stays as it is: a card expense on the wallet has no bank line.
 --
--- The function body is that of 20261127160000 (the latest definition: a
--- struck link is not the verifikat's underlag) with the one added source
--- type; SECURITY DEFINER and every SET clause are kept. Same signature, six
--- arguments: CREATE OR REPLACE keeps the grants; they are restated.
+-- Each body is the current one, from 20261127194500 (an imported verifikat
+-- is left out unless p_include_imported), with the one added source type;
+-- SECURITY DEFINER and every SET clause are kept. Same seven- and
+-- twelve-argument signatures, so CREATE OR REPLACE keeps the grants; they
+-- are restated.
+--
+-- One signature each. An earlier draft of this change restated the two
+-- functions on their six- and eleven-argument signatures (in
+-- 20261127161300, since left out). Applied where 20261127194500 had already
+-- run, that CREATE OR REPLACE would have added a second overload beside the
+-- current one, and PostgREST answers a call that names only the parameters
+-- both share with PGRST203 (Hem, the worklist, Kvittojakten, the MCP lists).
+-- A database that has such a copy loses it here first; on any other the
+-- drops find nothing.
 --
 -- The partial index the needs-doc set is read from holds exactly the
--- needs-doc source types: a list that differs from the index's still answers
--- the same, only without the index. Its copy with spend_item was built
--- CONCURRENTLY in 20261127161250 (idx_journal_entries_posted_needs_doc_next),
--- so these bodies read it from the moment they commit; 20261127161310 drops
--- the old index and gives the new one its name. No table lock here: the
--- functions are replaced, journal_entries is not touched.
+-- needs-doc source types. Its copy with spend_item was built CONCURRENTLY in
+-- 20261127161250 and took the old index's name in 20261127161310. A list
+-- that is a subset of the index's (the bodies before this migration) still
+-- lets the planner use it; from here the two lists are equal again.
 --
 -- Keep the needs-doc list in lockstep with NEEDS_DOC_SOURCE_TYPES
--- (lib/worklist/types.ts), here, in the index and in
--- list_verifikat_missing_underlag below.
+-- (lib/worklist/types.ts), here and in the index.
 --
--- pg-test: tests/pg/document-surfaces-unification.pg.test.ts, tests/pg/list-verifikat-missing-underlag.pg.test.ts and tests/pg/document-link-strike.pg.test.ts
+-- pg-test: tests/pg/spend-needs-doc-one-signature.pg.test.ts, and the
+-- surfaces' own: document-surfaces-unification, list-verifikat-missing-
+-- underlag, imported-underlag-earlier-system, document-link-strike.
+
+-- 1. verifikat_without_documents -------------------------------------------
+
+DROP FUNCTION IF EXISTS public.verifikat_without_documents(uuid, date, numeric, integer, integer, date);
 
 CREATE OR REPLACE FUNCTION public.verifikat_without_documents(
   p_company_id uuid,
@@ -32,7 +46,8 @@ CREATE OR REPLACE FUNCTION public.verifikat_without_documents(
   p_min_amount numeric DEFAULT 0,
   p_limit integer DEFAULT 20,
   p_offset integer DEFAULT 0,
-  p_until date DEFAULT NULL
+  p_until date DEFAULT NULL,
+  p_include_imported boolean DEFAULT false
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -86,6 +101,10 @@ BEGIN
       )
       AND (p_since IS NULL OR je.entry_date >= p_since)
       AND (p_until IS NULL OR je.entry_date <= p_until)
+      -- An imported verifikat keeps its underlag where the earlier books
+      -- were kept (underlagInEarlierSystem, lib/worklist/types.ts): left out
+      -- unless asked for.
+      AND (p_include_imported OR je.source_type <> 'import')
   ),
   -- The company's current documents on a verifikat. Superseded versions do
   -- not satisfy BFL underlag, and neither does a struck link: the document
@@ -267,14 +286,12 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.verifikat_without_documents(uuid, date, numeric, integer, integer, date) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.verifikat_without_documents(uuid, date, numeric, integer, integer, date) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.verifikat_without_documents(uuid, date, numeric, integer, integer, date, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.verifikat_without_documents(uuid, date, numeric, integer, integer, date, boolean) TO authenticated, service_role;
 
--- The verifikat list's missing-underlag filter carries its own copy of the
--- needs-doc list: list_verifikat_missing_underlag is restated from
--- 20261127160000 (the latest definition) with the same one source type
--- added. Same signature: CREATE OR REPLACE keeps the grants; they are
--- restated with its comment.
+-- 2. list_verifikat_missing_underlag ---------------------------------------
+
+DROP FUNCTION IF EXISTS public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer);
 
 CREATE OR REPLACE FUNCTION public.list_verifikat_missing_underlag(
   p_company_id uuid,
@@ -287,7 +304,8 @@ CREATE OR REPLACE FUNCTION public.list_verifikat_missing_underlag(
   p_search_voucher_number integer DEFAULT NULL,
   p_order text[] DEFAULT NULL,
   p_limit integer DEFAULT 50,
-  p_offset integer DEFAULT 0
+  p_offset integer DEFAULT 0,
+  p_include_imported boolean DEFAULT false
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -383,6 +401,9 @@ BEGIN
           'pos_daily_sales',
           'spend_item'
         )
+        -- An imported verifikat keeps its underlag where the earlier books
+        -- were kept: left out unless asked for (p_include_imported).
+        AND ($11::boolean OR je.source_type <> 'import')
         -- Superseded document versions do not satisfy BFL underlag, and
         -- neither does a struck link (enforce_document_link_strike).
         AND NOT EXISTS (
@@ -473,16 +494,15 @@ BEGIN
     p_search_voucher_series,
     p_search_voucher_number,
     v_limit,
-    v_offset;
+    v_offset,
+    coalesce(p_include_imported, false);
 
   RETURN v_result;
 END;
 $$;
 
-COMMENT ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer) IS
-  'The verifikat list''s missing-underlag filter: the verifikat_without_documents predicate narrowed by the list''s filters, sorted and paged in one statement, an amount sort through verifikat_display_amounts. Returns {ok, total_count, ids}.';
+COMMENT ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer, boolean) IS
+  'The verifikat list''s missing-underlag filter: the verifikat_without_documents predicate narrowed by the list''s filters, sorted and paged in one statement, an amount sort through verifikat_display_amounts. Imported verifikat are left out unless p_include_imported. Returns {ok, total_count, ids}.';
 
-REVOKE ALL ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer) TO authenticated, service_role;
-
-NOTIFY pgrst, 'reload schema';
+REVOKE ALL ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer, boolean) TO authenticated, service_role;

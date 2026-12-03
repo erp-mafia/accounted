@@ -3,9 +3,10 @@
 -- idx_journal_entries_posted_needs_doc (20261023093920) holds exactly the
 -- needs-doc source types, and verifikat_without_documents and
 -- list_verifikat_missing_underlag read the needs-doc set from it. A function
--- whose list differs from the index's still answers the same, only without
--- the index, so the index gains spend_item together with the two functions
--- (20261127161300).
+-- whose list differs from the index's still answers the same; one whose list
+-- is a subset of the index's still lets the planner use it, so the index
+-- gains spend_item first and the two functions after it
+-- (20261203180000).
 --
 -- Rebuilding it in place would hold journal_entries for the whole build:
 -- DROP INDEX takes an ACCESS EXCLUSIVE lock, kept until the transaction ends,
@@ -13,8 +14,8 @@
 -- write of a verifikat would wait. Instead the new index is built here under
 -- another name, CONCURRENTLY, so bookkeeping keeps reading and writing during
 -- the build; the CLI that applies migrations runs it outside the migration's
--- transaction. The functions then switch to the new list (161300), and the
--- old index is dropped and this one takes its name (161310). A half-built
+-- transaction. The old index is dropped and this one takes its name
+-- (161310), and the functions then switch to the new list (20261203180000). A half-built
 -- index left by a cancelled run is dropped first (on a normal run the drop
 -- finds nothing). As in 20261126000200_journal_entries_company_id_id_period_index,
 -- the statement timeout is lifted for the build and restored after, and the
@@ -22,7 +23,7 @@
 -- transaction.
 --
 -- Keep the needs-doc list in lockstep with NEEDS_DOC_SOURCE_TYPES
--- (lib/worklist/types.ts), here and in the two functions of 20261127161300.
+-- (lib/worklist/types.ts), here and in the two functions of 20261203180000.
 --
 -- pg-test: covered-by tests/pg/spend-expenses.pg.test.ts and tests/pg/document-surfaces-unification.pg.test.ts
 

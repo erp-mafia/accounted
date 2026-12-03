@@ -23,7 +23,7 @@ import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
  *     CONCURRENTLY (161102, 161250) and the needs-doc index swapped in under
  *     its old name (161310), so the replay ends with the same objects a
  *     one-transaction build would leave.
- * The needs-doc list (20261127161300) is probed per source type by
+ * The needs-doc list (20261203180000) is probed per source type by
  * document-surfaces-unification.pg.test.ts against NEEDS_DOC_SOURCE_TYPES,
  * the voucher-series default (20261127161200) by
  * voucher-series-standard-default.pg.test.ts and the migration-reset blocker
