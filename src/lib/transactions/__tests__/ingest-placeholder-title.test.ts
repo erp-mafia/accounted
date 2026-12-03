@@ -205,6 +205,44 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(preview.filter((row) => !row.would_skip)).toHaveLength(1)
   })
 
+  it.each(orders)('imports a new row with no text when the feed stored the fee under another remittance, and a bank file holds the fee (%s)', async (_order, listed) => {
+    const db = createIngestFakeDb()
+    // The bank changed the fee's remittance since the feed stored it under
+    // the placeholder; a bank file stored the fee titled with today's text.
+    expect((await ingest(db, readBeforeRemittanceTitle([bankFee({ reference: 'Avgift oktober' })]))).imported).toBe(1)
+    seedBankFileFee(db)
+    const rows = read(listed(bankFee(), bankFee({ reference: null })))
+    const storedBefore = db.stored().length
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+    const result = await ingest(db, rows)
+
+    // The fee pairs with the copy the feed stored, as its former title did;
+    // the row with no text is new.
+    expect(result.imported).toBe(1)
+    const added = db.stored().slice(storedBefore)
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({ description: FALLBACK_DESCRIPTION, reference: null })
+    expect(preview.map((row) => row.would_skip)).toEqual(rows.map((row) => row.was_placeholder_titled === true))
+  })
+
+  it.each(orders)('pairs the fee and a row with no text with a bank file\'s copies by their text, and imports the new row beside them (%s)', async (_order, listed) => {
+    const db = createIngestFakeDb()
+    // The bank file holds the fee with its text and a row with no text: no
+    // copy the feed stored, so neither can be the fee's earlier copy.
+    seedBankFileFee(db)
+    db.seed({ date: '2026-11-15', description: FALLBACK_DESCRIPTION, amount: -50, import_source: 'csv_swedbank', external_id: 'csv-textless' })
+    const rows = read([...listed(bankFee(), bankFee({ reference: null })), bankRow({ description: 'Kortköp ICA' })])
+    const storedBefore = db.stored().length
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+    const result = await ingest(db, rows)
+
+    expect(result.imported).toBe(1)
+    expect(db.stored().slice(storedBefore).map((row) => row.description)).toEqual(['Kortköp ICA'])
+    expect(preview.map((row) => row.would_skip)).toEqual(rows.map((row) => row.description !== 'Kortköp ICA'))
+  })
+
   it('compares a bank file row stored without a title by the placeholder, whatever reference it carries', async () => {
     const db = createIngestFakeDb()
     db.seed({ date: '2026-11-15', description: FALLBACK_DESCRIPTION, reference: '4711000000009', amount: -50, import_source: 'csv_swedbank', external_id: 'csv-row-1' })

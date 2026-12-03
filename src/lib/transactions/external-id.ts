@@ -286,7 +286,7 @@ function bankIdKey(externalId: string | null, ref: BankEntryRef): BankIdKey | nu
  */
 function pairByBankId(
   incoming: ReadonlyArray<{ external_id: string; description: string; wasPlaceholderTitled?: boolean } & BankEntryRef>,
-  stored: ReadonlyArray<{ externalId: string | null; desc: string } & BankEntryRef>,
+  stored: ReadonlyArray<{ externalId: string | null; desc: string; originalDesc?: string } & BankEntryRef>,
 ): Map<number, string> {
   const incomingKeys = incoming.map((tx) => bankIdKey(tx.external_id, tx))
   const storedKeys = stored.map((row) => bankIdKey(row.externalId, row))
@@ -344,7 +344,7 @@ function pairByBankId(
       if (gap > BANK_REDATE_MAX_DAYS) continue
       if (
         !descriptionsBridge(incoming[i].description, stored[j].desc) &&
-        !bridgesFormerPlaceholder(incoming[i].wasPlaceholderTitled, stored[j].desc)
+        !bridgesFormerPlaceholder(incoming[i].wasPlaceholderTitled, stored[j].originalDesc ?? stored[j].desc)
       ) continue
       const range = rangeByHead.get(twin.head)
       if (!range || twin.date < range.from || twin.date > range.to) continue
@@ -391,7 +391,7 @@ function pairByBankId(
  */
 export function reconcileStableExternalIds(
   incoming: Array<{ external_id: string; description: string; wasPlaceholderTitled?: boolean } & BankEntryRef>,
-  stored: Array<{ externalId: string | null; desc: string; notBooked?: boolean } & BankEntryRef>
+  stored: Array<{ externalId: string | null; desc: string; originalDesc?: string; notBooked?: boolean } & BankEntryRef>
 ): string[] {
   const ids = incoming.map((tx) => tx.external_id)
   const notBookedStored = new Set(stored.filter((row) => row.notBooked && row.externalId).map((row) => row.externalId))
@@ -400,12 +400,16 @@ export function reconcileStableExternalIds(
   const bankPairedStored = new Set(bankPairs.values())
 
   const storedByFamily = new Map<string, Map<string, string>>()
+  // The stored row's own text, which the former-title bridge compares
+  // (BucketEntry.originalDesc), by its id.
+  const storedOriginal = new Map<string, string>()
   for (const row of stored) {
     const match = row.externalId ? STABLE_EXTERNAL_ID.exec(row.externalId) : null
     if (!match) continue
     const family = storedByFamily.get(match[1]) ?? new Map<string, string>()
     family.set(match[0], row.desc)
     storedByFamily.set(match[1], family)
+    storedOriginal.set(match[0], row.originalDesc ?? row.desc)
   }
   const incomingByFamily = new Map<string, number[]>()
   incoming.forEach((tx, i) => {
@@ -446,7 +450,7 @@ export function reconcileStableExternalIds(
       if (!incoming[i].wasPlaceholderTitled) return null
       const candidates = [ids[i], ...unpaired]
       return candidates.find((storedId) =>
-        unpaired.has(storedId) && bridgesFormerPlaceholder(true, storedDesc.get(storedId))) ?? null
+        unpaired.has(storedId) && bridgesFormerPlaceholder(true, storedOriginal.get(storedId))) ?? null
     }
     let pending = members.filter((i) => !(unpaired.has(ids[i]) && bridges(i, ids[i]) && tryPair(i, ids[i])))
     pending = pending.filter((i) => !tryPair(i, longestBridging(i)))
@@ -531,12 +535,14 @@ export function descriptionsBridge(
  * whose title now comes from the bank's structured remittance was titled
  * FALLBACK_DESCRIPTION before (RawTransaction.was_placeholder_titled), and a
  * copy stored then keeps that placeholder as its original description. Dedup
- * reads a copy that holds the remittance by it (storedDedupText in ingest.ts);
- * this bridge is for a copy stored before the bank sent the remittance. Such a
- * row also bridges what the placeholder bridged, so its re-read still pairs
- * with that copy: exactly the pairing it had under its former title, never a
- * wider one. Callers try it only after descriptionsBridge found no twin, so a
- * stored row that carries the row's own text is always the better match.
+ * reads a copy that holds the remittance by it (storedDedupText in ingest.ts),
+ * so this bridge is for a copy stored before the bank sent the remittance, or
+ * under another one. Such a row also bridges what the placeholder bridged, so
+ * its re-read still pairs with that copy: exactly the pairing it had under its
+ * former title, never a wider one. `storedDesc` is therefore the stored row's
+ * own text (BucketEntry.originalDesc), not the one dedup reads it by. Callers
+ * try it only after descriptionsBridge found no twin, so a stored row that
+ * carries the row's own text is always the better match.
  */
 export function bridgesFormerPlaceholder(
   wasPlaceholderTitled: boolean | null | undefined,
