@@ -324,7 +324,10 @@ function recordedFiscalYears(settings: FiscalCalendar): FiscalYearForDeadlines[]
  *    (BFL 3 kap. 1 and 3 §§), so a first period starting mid-month has no
  *    predecessor. One starting on the 1st may follow years kept elsewhere;
  *    that year's obligations are real and stay, unless the company declared
- *    the period its first räkenskapsår (declaredFirst).
+ *    the period its first räkenskapsår (declaredFirst). A form bound to the
+ *    calendar year (enskild firma, BFL 3 kap. 1 § andra stycket) can only
+ *    follow a calendar year, so only a first period starting 1 January has
+ *    one before it.
  * 3. Where nothing is recorded after a recorded year, the next years chain
  *    from it (nextFiscalYearRange): the years not created yet, and a gap
  *    between two recorded years. One that would run into a recorded period
@@ -358,7 +361,10 @@ export function fiscalYearsEndingIn(
   for (const fy of recorded) add(fy.end, fy.start)
 
   const first = recorded[0]
-  if (first && first.start.endsWith('-01') && !first.declaredFirst) {
+  const mayFollowKeptYear = boundToCalendarYear(settings)
+    ? first?.start.endsWith('-01-01')
+    : first?.start.endsWith('-01')
+  if (first && mayFollowKeptYear && !first.declaredFirst) {
     const end = shiftIsoDate(first.start, -1)
     add(end, twelveMonthStart(end))
   }
@@ -1127,8 +1133,12 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     condition: (s) => s.entity_type === 'enskild_firma',
     priority: 'critical',
     linkedReportType: 'ne-declaration',
-    generateDates: (year) => {
-      // Due May 2nd for previous year's income
+    generateDates: (year, settings) => {
+      // The beskattningsår for the näringsverksamhet is the räkenskapsår
+      // (IL 1 kap. 13 § andra stycket), declared by 2 May the year after it
+      // ends (SFL 32 kap. 1 §): none is due for a calendar year in which no
+      // räkenskapsår ends, such as the start of an extended first year.
+      if (fiscalYearsEndingIn([year - 1], settings).length === 0) return []
       return [
         { day: 2, month: 4, year, period: `${year - 1}`, periodLabel: `${year - 1}` },
       ]

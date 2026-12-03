@@ -34,6 +34,8 @@ import { syncHoldMessage } from '@/lib/bank-sync/sync-hold-message'
 import { bankRefusalMessage } from '@/lib/bank-feed/failure-text'
 // Pure module (no imports): the wording of an AGI refusal's details.
 import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
+// Isomorphic registry: a no-op in client bundles.
+import { noteErrorCause } from '@/lib/observability/request-errors'
 
 export type ErrorContext =
   | 'invoice'
@@ -601,6 +603,15 @@ export function getErrorMessage(
   error: unknown,
   options: GetErrorMessageOptions = {}
 ): string {
+  // Inside a route the wrapper keeps the last error made into a message: a
+  // handler that answers 500 with it and logs nothing still leaves its cause
+  // (lib/observability/request-errors.ts). Elsewhere this does nothing; a
+  // client bundle drops the call (typeof window is a build-time constant).
+  if (typeof window === 'undefined') noteErrorCause(error, getErrorMessage)
+  return mapErrorMessage(error, options)
+}
+
+function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): string {
   const { locale = 'sv' } = options
 
   // 1. If it's a string, check if it's already Swedish or matches a known pattern
@@ -647,7 +658,7 @@ export function getErrorMessage(
         // handling below: Postgres map, known patterns, Swedish check, and
         // finally the status/context/generic fallbacks.
         if (hasErrorEntry(obj.code)) {
-          return getErrorMessage(
+          return mapErrorMessage(
             {
               error: {
                 code: obj.code,

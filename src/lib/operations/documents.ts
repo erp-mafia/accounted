@@ -44,6 +44,8 @@ import {
   attachDocumentToTransaction,
   detachDocumentFromTransaction,
 } from '@/lib/transactions/document-attach'
+import { previewDocumentStrike, strikeDocumentLink, STRIKE_REASON_MAX_LENGTH } from '@/lib/documents/strike-link'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireCompanyWriter } from './access'
 import { defineOperation } from './types'
@@ -758,4 +760,160 @@ export const transactionsDetachDocument = defineOperation({
     stage: { pendingType: 'detach_document_from_transaction', title: () => 'Koppla bort underlag från transaktion' },
   },
   run: (ctx, { transaction_id }, { dryRun }) => detachDocumentFromTransaction(ctx, transaction_id, { dryRun }),
+})
+
+/** "A36", or the id when the verifikat has no number. */
+function verifikatName(v: unknown): string {
+  const row = (v ?? {}) as { journal_entry_id?: string; voucher_series?: string | null; voucher_number?: number | null }
+  const label = formatVoucher(row)
+  return label === '-' ? (row.journal_entry_id ?? '') : label
+}
+
+/**
+ * A wrongly linked underlag on a posted verifikat (lib/documents/strike-link.ts,
+ * enforce_document_link_strike): the link is struck in place with who, when
+ * and why, and the right verifikat gets a byte-identical copy. The dashboard's
+ * POST /api/documents/:id/strike calls the same service.
+ *
+ * Over v1 and MCP it is only staged: the pending type is approvable by a
+ * person in the app alone (WEB_ONLY_APPROVAL_TYPES), so no key, whatever its
+ * scopes, strikes a link; the person who approves makes the rättelse.
+ */
+export const documentsStrikeLink = defineOperation({
+  id: 'documents.strike-link',
+  kind: 'write',
+  scope: 'documents:write',
+  risk: 'high',
+  reversible: false,
+  docs: {
+    summary: 'Strike the link of a document attached to the wrong posted verifikat, and give the right verifikat a copy.',
+    description:
+      'For an underlag linked to the wrong verifikat. The document stays on that verifikat, struck, with when, who and why (a rättelse of the verifikation, BFL 5 kap 9 §; BFNAR 2013:2 punkt 5.15); it no longer counts as its underlag. The verifikat named by journal_entry_id gets a byte-identical copy. Nothing is deleted or moved, and a strike can never be undone. Only for posted verifikat in an open, unlocked period after the lock date. Dry-runnable. Staged only: a person approves it in Accounted, never a key or an agent.',
+    useWhen: 'A document was linked to the wrong posted verifikat and the verifikat it belongs to is known.',
+    doNotUseFor:
+      'A document on an unbooked bank transaction (POST /transactions/{id}/detach-document), the same file on two verifikat (link a copy with POST /documents/{id}/link and copy: true), or a verifikat whose amounts or accounts are wrong (a rättelse of the entry).',
+    pitfalls: [
+      'Send it with ?stage=true: without it the write answers 400 STAGE_REQUIRED and does nothing. The staged strike is approved by a person in Accounted; the approve endpoint and gnubok_approve_pending_operation refuse it.',
+      'The strike is permanent: DOC_STRIKE_ALREADY_STRUCK on a second try.',
+      'The verifikat holding the document must be posted (DOC_STRIKE_NOT_POSTED) and its period open (DOC_STRIKE_PERIOD_LOCKED); past a lock only a storno of the verifikat remains.',
+      'The underlag a bank transaction or a supplier invoice holds as its own cannot be struck: DOC_STRIKE_PINNED_TRANSACTION or DOC_STRIKE_PINNED_SUPPLIER_INVOICE.',
+      'journal_entry_id is the verifikat the document belongs to, never the one it is on now: DOC_STRIKE_SAME_VERIFIKAT.',
+      'A staged strike holds to the verifikat its preview named: approved after a correction carried the document on, it answers DOC_STRIKE_HOLDER_CHANGED and strikes nothing.',
+      'A verifikat left with no other underlag is listed as missing underlag again.',
+    ],
+    example: {
+      request: { journal_entry_id: '7a3d…', reason: 'Kvittot hör till A37, inte A36.' },
+      response: {
+        data: {
+          document: {
+            id: '4f1c…',
+            file_name: 'kvitto.pdf',
+            journal_entry_id: '2b9e…',
+            link_struck_at: '2026-11-30T10:15:00Z',
+            link_struck_by: '9c0d…',
+            link_struck_reason: 'Kvittot hör till A37, inte A36.',
+            link_struck_copy_id: '5e2a…',
+          },
+          copy: { id: '5e2a…', journal_entry_id: '7a3d…', reused: false },
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z.object({
+    document_id: DOCUMENT_ID.describe('The document on the wrong verifikat.'),
+    journal_entry_id: z.string().uuid().describe('The posted verifikat the document belongs to: it gets a byte-identical copy.'),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(STRIKE_REASON_MAX_LENGTH)
+      .describe('Why the link is struck, in the user\'s words. Shown on the verifikat for good.'),
+    holder_journal_entry_id: z
+      .string()
+      .uuid()
+      .optional()
+      .describe('The verifikat the document is on now, as read before. Optional: when given, the strike is refused if the document has moved since.'),
+  }),
+  output: z.object({
+    document: z.object({
+      id: z.string().uuid(),
+      file_name: z.string(),
+      journal_entry_id: z.string().uuid().describe('The verifikat the document stays on, struck.'),
+      link_struck_at: z.string(),
+      link_struck_by: z.string().uuid(),
+      link_struck_reason: z.string(),
+      link_struck_copy_id: z.string().uuid().nullable(),
+    }),
+    copy: z.object({
+      id: z.string().uuid(),
+      journal_entry_id: z.string().uuid(),
+      reused: z.boolean().describe('True when the verifikat already held these exact bytes.'),
+    }),
+  }),
+  errorCodes: [
+    'DOC_NOT_FOUND',
+    'DOC_LINK_ENTRY_NOT_FOUND',
+    'DOC_STRIKE_NOT_LINKED',
+    'DOC_STRIKE_HOLDER_CHANGED',
+    'DOC_STRIKE_ALREADY_STRUCK',
+    'DOC_STRIKE_NOT_CURRENT',
+    'DOC_STRIKE_NOT_POSTED',
+    'DOC_STRIKE_PERIOD_LOCKED',
+    'DOC_STRIKE_PINNED_TRANSACTION',
+    'DOC_STRIKE_PINNED_SUPPLIER_INVOICE',
+    'DOC_STRIKE_SAME_VERIFIKAT',
+    'DOC_STRIKE_TARGET_NOT_POSTED',
+    'DOC_STRIKE_TARGET_PERIOD_LOCKED',
+    'DOC_STRIKE_REASON_REQUIRED',
+    'DOC_STRIKE_ACTOR_REQUIRED',
+    'DOC_STRIKE_COPY_INVALID',
+  ],
+  http: {
+    method: 'POST',
+    path: '/api/v1/companies/:companyId/documents/:id/strike',
+    pathParams: { id: 'document_id' },
+  },
+  mcp: {
+    name: 'gnubok_strike_document_link',
+    title: 'Strike Wrong Document Link',
+    description:
+      'Stage striking the link of an underlag on the wrong posted verifikat: it stays there struck with who, when and why, and the right verifikat gets a byte-identical copy. Nothing is deleted. Permanent; open periods only. Only a person approves it, in Accounted.',
+    keywords: ['fel underlag', 'felkopplat underlag', 'fel verifikation', 'stryk underlag', 'koppla bort underlag', 'fel kvitto på verifikation'],
+    stage: {
+      pendingType: 'strike_document_link',
+      title: (_input, preview) =>
+        preview
+          ? `Stryk underlag på ${verifikatName(preview.struck_on)}, kopia till ${verifikatName(preview.copy_to)}`
+          : 'Stryk felkopplat underlag',
+      // The approval strikes the link on the verifikat the card named, or
+      // nothing: a correction approved meanwhile carries the document on to
+      // the correction (relink_documents_to_correction).
+      pinParams: (input, preview) => ({
+        ...input,
+        holder_journal_entry_id: (preview.struck_on as { journal_entry_id: string }).journal_entry_id,
+      }),
+      // The card names the two verifikat by number, not the dry run's ids.
+      preview: (_input, preview) => ({
+        document_file_name: preview.file_name,
+        struck_on: verifikatName(preview.struck_on),
+        copy_to: verifikatName(preview.copy_to),
+        reason: preview.reason,
+      }),
+    },
+  },
+  run: async (ctx, input, { dryRun }) => {
+    const { supabase: db, companyId, userId } = ctx
+    const outcome = dryRun
+      ? await previewDocumentStrike(db, companyId, input)
+      : await strikeDocumentLink(db, companyId, userId, input)
+    if (!outcome.ok) {
+      if (outcome.code === 'NOT_FOUND') {
+        return { ok: false, code: outcome.resource === 'document' ? 'DOC_NOT_FOUND' : 'DOC_LINK_ENTRY_NOT_FOUND' }
+      }
+      return { ok: false, code: outcome.code }
+    }
+    if ('preview' in outcome) return { ok: true, dryRun: true, preview: { ...outcome.preview } }
+    return { ok: true, data: { document: outcome.document, copy: outcome.copy } }
+  },
 })

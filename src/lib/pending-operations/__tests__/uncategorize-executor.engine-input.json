@@ -10,13 +10,7 @@
         "00000000-0000-4000-8000-00000000e201"
       ]
     ],
-    "transactionUpdates": [
-      {
-        "is_business": null,
-        "category": null,
-        "journal_entry_id": null
-      }
-    ],
+    "transactionUpdates": [],
     "outcome": {
       "status": "committed",
       "data": {

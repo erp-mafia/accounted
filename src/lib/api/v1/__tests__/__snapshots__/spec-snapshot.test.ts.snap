@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `499`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `500`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -324,6 +324,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/dividends/:id/pay",
   "POST /api/v1/companies/:companyId/documents",
   "POST /api/v1/companies/:companyId/documents/:id/link",
+  "POST /api/v1/companies/:companyId/documents/:id/strike",
   "POST /api/v1/companies/:companyId/employees",
   "POST /api/v1/companies/:companyId/employees/:id/benefits",
   "POST /api/v1/companies/:companyId/employees/:id/recurring-lines",
@@ -519,7 +520,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "import": 8,
   "inbox": 14,
   "invoicing": 37,
-  "ledger": 142,
+  "ledger": 143,
   "parties": 1,
   "payments": 20,
   "payroll": 58,

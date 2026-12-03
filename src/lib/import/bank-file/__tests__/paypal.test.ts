@@ -8,6 +8,9 @@
 import { describe, it, expect } from 'vitest'
 import { detectFileFormat, generateExternalId, parseBankFile, unreadRows } from '../parser'
 import { summarizeByCurrency } from '../currency-summary'
+import type { ParsedBankTransaction } from '../types'
+import { roundOre, sumOre } from '@/lib/money'
+import { dayEndBalance } from '@/lib/reconciliation/bank-balance-check'
 
 const EN_HEADER = [
   'Date', 'Time', 'TimeZone', 'Name', 'Type', 'Status', 'Currency', 'Gross', 'Fee', 'Net',
@@ -220,5 +223,107 @@ describe('PayPal: the Swedish activity download', () => {
     const result = parseBankFile('Datum;Belopp\n2026-10-01;100,00', 'fil.csv', 'paypal')
     expect(result.transactions).toEqual([])
     expect(result.unrecognized_columns?.expected.amount).toEqual(['Net', 'Netto'])
+  })
+})
+
+/**
+ * A purchase PayPal first holds and then charges: the hold for the open
+ * authorization (Pending, yet Balance Impact Debit: it takes the amount off
+ * the balance), the payment itself, and the Reversal of General Account Hold
+ * that gives the held amount back, whose Reference Txn ID names the hold.
+ * Balance is PayPal's running balance: the previous balance plus Net, as
+ * PayPal documents the column. The authorization itself is a Memo.
+ */
+const HOLD_ROWS: EnRow[] = [
+  { date: '11/02/2026', name: 'Testkund AB', type: 'General Payment', currency: 'SEK', gross: '500.00', net: '500.00', id: 'TESTHOLD000000001', balance: '500.00', impact: 'Credit' },
+  { date: '11/05/2026', name: 'Testleverantor AB', type: 'General Authorization', status: 'Pending', currency: 'SEK', gross: '-62.50', net: '-62.50', id: 'TESTAUTH000000001', impact: 'Memo' },
+  { date: '11/05/2026', name: 'Testleverantor AB', type: 'Account Hold for Open Authorization', status: 'Pending', currency: 'SEK', gross: '-62.50', net: '-62.50', id: 'TESTHOLD000000002', ref: 'TESTAUTH000000001', balance: '437.50', impact: 'Debit' },
+  { date: '11/05/2026', name: 'Testleverantor AB', type: 'Express Checkout Payment', currency: 'SEK', gross: '-62.50', net: '-62.50', id: 'TESTHOLD000000003', ref: 'TESTAUTH000000001', balance: '375.00', impact: 'Debit' },
+  { date: '11/05/2026', type: 'Reversal of General Account Hold', currency: 'SEK', gross: '62.50', net: '62.50', id: 'TESTHOLD000000004', ref: 'TESTHOLD000000002', balance: '437.50', impact: 'Credit' },
+  { date: '11/09/2026', name: 'Testleverantor AB', type: 'Express Checkout Payment', currency: 'SEK', gross: '-100.00', net: '-100.00', id: 'TESTHOLD000000005', balance: '337.50', impact: 'Debit' },
+]
+
+const HOLD_EN_CSV = [EN_HEADER.map(csvCell).join(','), ...HOLD_ROWS.map(enRow)].join('\r\n')
+
+/** PayPal's own closing balance: the Balance after the file's last row. */
+const PAYPAL_CLOSING_BALANCE = 337.5
+
+/** Every read row's Balance is the read row before it plus its own Net: PayPal's rule for the column. */
+function balanceGaps(transactions: ParsedBankTransaction[]): string[] {
+  return transactions.slice(1).flatMap((row, i) => {
+    const expected = roundOre((transactions[i].balance ?? 0) + row.amount)
+    return row.balance === expected ? [] : [`${row.provider_transaction_id}: ${row.balance} after ${transactions[i].balance}${row.amount >= 0 ? '+' : ''}${row.amount}`]
+  })
+}
+
+describe('PayPal: an account hold for an open authorization and its reversal', () => {
+  it('imports rows that sum to the balance PayPal closes on', () => {
+    const result = parseBankFile(HOLD_EN_CSV, 'Download.CSV')
+
+    // The account was empty before the first row.
+    expect(sumOre(result.transactions.map((t) => t.amount))).toBe(PAYPAL_CLOSING_BALANCE)
+  })
+
+  it('reads the hold and its reversal alike, and still leaves the authorization out', () => {
+    const result = parseBankFile(HOLD_EN_CSV, 'Download.CSV')
+    const amounts = Object.fromEntries(result.transactions.map((t) => [t.provider_transaction_id, t.amount]))
+
+    expect(amounts).toEqual({
+      TESTHOLD000000001: 500,
+      TESTHOLD000000002: -62.5,
+      TESTHOLD000000003: -62.5,
+      TESTHOLD000000004: 62.5,
+      TESTHOLD000000005: -100,
+    })
+    expect(result.issues).toContainEqual(expect.objectContaining({ row: 3, severity: 'info' }))
+    expect(unreadRows(result)).toEqual([])
+  })
+
+  it('keeps every row on PayPal\'s running balance, so the day ends where PayPal says', () => {
+    const transactions = parseBankFile(HOLD_EN_CSV, 'Download.CSV').transactions
+
+    expect(balanceGaps(transactions)).toEqual([])
+    const holdDay = transactions.filter((t) => t.date === '2026-11-05').map((t) => ({ amount: t.amount, balance_after: t.balance }))
+    expect(dayEndBalance(holdDay)).toBe(437.5)
+  })
+
+  it('reads a hold and its reversal in two downloads once each', () => {
+    const header = EN_HEADER.map(csvCell).join(',')
+    const november = parseBankFile([header, ...HOLD_ROWS.slice(0, 3).map(enRow)].join('\n'), 'Download.CSV').transactions
+    const december = parseBankFile([header, ...HOLD_ROWS.slice(3).map(enRow)].join('\n'), 'Download (1).CSV').transactions
+    const ids = [...november, ...december].map((t, i) => generateExternalId(t, 'paypal', i))
+
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(sumOre([...november, ...december].map((t) => t.amount))).toBe(PAYPAL_CLOSING_BALANCE)
+  })
+
+  it('falls back to the status when the Balance Impact is blank or a word it does not know', () => {
+    const rows: EnRow[] = [
+      { ...HOLD_ROWS[2], id: 'TESTBLANK00000001', impact: '' },
+      { ...HOLD_ROWS[2], id: 'TESTBLANK00000002', impact: 'Unknown' },
+      { ...HOLD_ROWS[3], id: 'TESTBLANK00000003', impact: '' },
+    ]
+    const result = parseBankFile([EN_HEADER.map(csvCell).join(','), ...rows.map(enRow)].join('\n'), 'Download.CSV')
+
+    expect(result.transactions.map((t) => t.provider_transaction_id)).toEqual(['TESTBLANK00000003'])
+    expect(result.stats.skipped_rows).toBe(2)
+  })
+
+  it('does the same for a Swedish export', () => {
+    const header = [...SV_HEADER, 'Saldopåverkan']
+    const svHold = [
+      header.map((cell) => `"${cell}"`).join(','),
+      '"02/11/2026","09:00:00","CET","Testkund AB","Allmän betalning","Slutförd","SEK","500,00","0,00","500,00","kund@example.com","saljare@example.com","TESTSVHOLD0000001","","500,00","Kredit"',
+      '"05/11/2026","10:00:00","CET","Testleverantör AB","Allmän auktorisering","Väntande","SEK","-62,50","0,00","-62,50","","","TESTSVAUTH0000001","","","Memo"',
+      '"05/11/2026","10:00:01","CET","Testleverantör AB","Spärr för öppen auktorisering","Väntande","SEK","-62,50","0,00","-62,50","","","TESTSVHOLD0000002","","437,50","Debet"',
+      '"05/11/2026","10:00:02","CET","Testleverantör AB","Betalning via Express Checkout","Slutförd","SEK","-62,50","0,00","-62,50","","","TESTSVHOLD0000003","","375,00","Debet"',
+      '"05/11/2026","10:00:03","CET","","Återföring av allmän spärr","Slutförd","SEK","62,50","0,00","62,50","","","TESTSVHOLD0000004","","437,50","Kredit"',
+    ].join('\n')
+    const result = parseBankFile(svHold, 'Ladda ner.csv')
+
+    expect(result.format).toBe('paypal')
+    expect(result.transactions.map((t) => t.amount)).toEqual([500, -62.5, -62.5, 62.5])
+    expect(sumOre(result.transactions.map((t) => t.amount))).toBe(437.5)
+    expect(balanceGaps(result.transactions)).toEqual([])
   })
 })
