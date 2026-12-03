@@ -19,6 +19,13 @@ vi.mock('@/lib/logger', async (importOriginal) => {
   }
 })
 
+// The fill's pauses advance the faked clock instead of waiting.
+const { sleep } = vi.hoisted(() => ({ sleep: vi.fn() }))
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
+  sleep,
+}))
+
 import { GET } from '../route'
 
 const PATH = '/api/reports/ledger-account-days/build/cron'
@@ -26,13 +33,18 @@ const PATH = '/api/reports/ledger-account-days/build/cron'
 /** A pending company of `entries` verifikat (small unless said). */
 type Pending = string | [string, number]
 
-/** pending (then unfolded) answer the given batches in turn, then nothing. */
+type FillState = 'more' | 'listed' | 'unexplained' | 'unbuilt'
+
+/**
+ * pending (then unfolded) answer the given batches in turn, then nothing. A
+ * fill answers each company's `sums.answers` in turn, then 'listed'.
+ */
 function serve(
   batches: Pending[][],
   errors: Record<string, { code: string; message: string }> = {},
   unfoldedBatches: string[][] = [],
   tagsets: { pending?: string[][]; unfolded?: string[][]; missing?: boolean } = {},
-  sums: { pending?: string[][]; missing?: boolean } = {},
+  sums: { pending?: string[][]; missing?: boolean; answers?: Record<string, FillState[]> } = {},
 ) {
   const pending = batches.map((batch) =>
     batch.map((p) => (typeof p === 'string' ? { company_id: p, entry_count: 100 } : { company_id: p[0], entry_count: p[1] })),
@@ -41,6 +53,7 @@ function serve(
   const tagsetPending = [...(tagsets.pending ?? [])]
   const tagsetUnfolded = [...(tagsets.unfolded ?? [])]
   const sumsPending = [...(sums.pending ?? [])]
+  const fillAnswers = new Map(Object.entries(sums.answers ?? {}).map(([id, states]) => [id, [...states]]))
   rpc.mockImplementation(async (fn: string, args: { p_company_id?: string }) => {
     if (fn === 'ledger_account_days_pending') return { data: pending.shift() ?? [], error: null }
     if (fn === 'ledger_account_days_unfolded') return { data: unfolded.shift() ?? [], error: null }
@@ -57,11 +70,16 @@ function serve(
       fn === 'build_ledger_account_days' ||
       fn === 'compact_ledger_account_days' ||
       fn === 'build_ledger_tagset_days' ||
-      fn === 'compact_ledger_tagset_days' ||
-      fn === 'fill_ledger_entry_sums'
+      fn === 'compact_ledger_tagset_days'
     ) {
       const error = errors[`${fn}:${args.p_company_id ?? ''}`]
       return error ? { data: null, error } : { data: 12, error: null }
+    }
+    if (fn === 'fill_ledger_entry_sums') {
+      const error = errors[`${fn}:${args.p_company_id ?? ''}`]
+      if (error) return { data: null, error }
+      const state = fillAnswers.get(args.p_company_id ?? '')?.shift() ?? 'listed'
+      return { data: { state, rows: state === 'unbuilt' ? 0 : 7 }, error: null }
     }
     return { data: null, error: { message: `unexpected rpc ${fn}` } }
   })
@@ -74,6 +92,9 @@ describe('GET /api/reports/ledger-account-days/build/cron', () => {
     // Midday in Stockholm unless a test says otherwise.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-23T10:00:00Z'))
+    sleep.mockImplementation(async (ms: number) => {
+      vi.setSystemTime(new Date(Date.now() + ms))
+    })
   })
 
   afterEach(() => {
@@ -201,15 +222,79 @@ describe('GET /api/reports/ledger-account-days/build/cron', () => {
     expect(logError).toHaveBeenCalledTimes(1)
   })
 
-  it('fills the locator sums of every listed company at night, one call each', async () => {
+  it('fills the locator sums of every listed company at night, a thousand verifikat a call', async () => {
     vi.setSystemTime(new Date('2026-10-23T00:30:00Z'))
     serve([], {}, [], {}, { pending: [['c1', 'c2'], ['c3']] })
     const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
     expect(await response.json()).toEqual({
       data: { built: 0, compacted: 0, skipped: 0, deferred: 0, tagsets_built: 0, tagsets_compacted: 0, sums_filled: 3 },
     })
+    const calls = rpc.mock.calls.filter(([fn]) => fn === 'fill_ledger_entry_sums').map(([, args]) => args)
+    expect(calls).toEqual([
+      { p_company_id: 'c1', p_limit: 1000 },
+      { p_company_id: 'c2', p_limit: 1000 },
+      { p_company_id: 'c3', p_limit: 1000 },
+    ])
+  })
+
+  it('goes on with a company call by call until it is listed, pausing at least as long as the last call', async () => {
+    vi.setSystemTime(new Date('2026-10-23T00:30:00Z'))
+    serve([], {}, [], {}, { pending: [['c1', 'c2']], answers: { c1: ['more', 'more', 'listed'] } })
+    const served = rpc.getMockImplementation()!
+    let fills = 0
+    rpc.mockImplementation(async (fn: string, args: { p_company_id?: string }) => {
+      // The second call takes 2 s: the pause after it is 2 s, not 0.5.
+      if (fn === 'fill_ledger_entry_sums' && ++fills === 2) vi.setSystemTime(new Date(Date.now() + 2_000))
+      return served(fn, args)
+    })
+    const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
+    expect((await response.json()).data).toMatchObject({ sums_filled: 2, skipped: 0 })
     const calls = rpc.mock.calls.filter(([fn]) => fn === 'fill_ledger_entry_sums').map(([, args]) => args.p_company_id)
-    expect(calls).toEqual(['c1', 'c2', 'c3'])
+    expect(calls).toEqual(['c1', 'c1', 'c1', 'c2'])
+    // A pause before every call but the first.
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([500, 2_000, 500])
+  })
+
+  it('makes at most twenty fill calls a run, whatever is left', async () => {
+    vi.setSystemTime(new Date('2026-10-23T00:30:00Z'))
+    serve([], {}, [], {}, { pending: [['c1', 'c2']], answers: { c1: Array<FillState>(30).fill('more') } })
+    const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
+    expect((await response.json()).data.sums_filled).toBe(0)
+    const calls = rpc.mock.calls.filter(([fn]) => fn === 'fill_ledger_entry_sums').map(([, args]) => args.p_company_id)
+    expect(calls).toEqual(Array(20).fill('c1'))
+  })
+
+  it('starts no fill call after 25 s, the pauses counted', async () => {
+    vi.setSystemTime(new Date('2026-10-23T00:30:00Z'))
+    serve([], {}, [], {}, { pending: [['c1']], answers: { c1: ['more', 'more', 'more'] } })
+    const served = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (fn: string, args: { p_company_id?: string }) => {
+      // Each call takes 9 s and is followed by a 9 s pause: the second call
+      // starts at 18 s, the third would at 36 s.
+      if (fn === 'fill_ledger_entry_sums') vi.setSystemTime(new Date(Date.now() + 9_000))
+      return served(fn, args)
+    })
+    const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
+    expect(response.status).toBe(200)
+    expect(rpc.mock.calls.filter(([fn]) => fn === 'fill_ledger_entry_sums')).toHaveLength(2)
+    // The pause that would end past the budget is not taken.
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([9_000])
+  })
+
+  it('logs a company whose locator holds a row the journal does not explain, and goes on', async () => {
+    vi.setSystemTime(new Date('2026-10-23T00:30:00Z'))
+    serve([], {}, [], {}, { pending: [['c1', 'c2', 'c3'], ['c1']], answers: { c1: ['more', 'unexplained'], c3: ['unbuilt'] } })
+    const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
+    expect((await response.json()).data).toMatchObject({ sums_filled: 1, skipped: 1 })
+    expect(logError).toHaveBeenCalledWith('ledger_account_entries fill failed', {
+      companyId: 'c1',
+      code: null,
+      reason: 'a locator row the journal does not explain (ledger_account_days_drift)',
+    })
+    expect(logError).toHaveBeenCalledTimes(1)
+    // Each company is tried once a run: c1 is not taken up again from the second listing.
+    const calls = rpc.mock.calls.filter(([fn]) => fn === 'fill_ledger_entry_sums').map(([, args]) => args.p_company_id)
+    expect(calls).toEqual(['c1', 'c1', 'c2', 'c3'])
   })
 
   it('fills no locator sums by day: a fill holds the company\'s postings like a build', async () => {

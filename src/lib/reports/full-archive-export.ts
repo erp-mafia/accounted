@@ -1598,6 +1598,7 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   ledger_account_days_companies: 'which companies the derived ledger sums are built for; no accounting content',
   ledger_account_entries: 'which verifikat have lines on which account, with their sums there, derived by triggers from the journal exported here',
   ledger_entry_sums_companies: 'which companies the derived per-verifikat sums are complete for; no accounting content',
+  ledger_entry_sums_fill: 'how far the night fill of those per-verifikat sums has come in the journal; no accounting content',
   ledger_dimension_entries: 'the same per dimension value, derived from the journal lines exported here',
   ledger_tagset_days: 'the same sums per account, day and the lines\' whole dimension tag set, derived by triggers from the journal lines exported here',
   ledger_tagset_days_companies: 'which companies the tag set sums are built for; no accounting content',

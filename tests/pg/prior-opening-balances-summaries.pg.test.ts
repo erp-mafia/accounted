@@ -22,13 +22,21 @@ import { insertAuthUser, insertDraftJournalEntry, insertFiscalPeriod, seedCompan
 //   3. the caller's access: a member reads the rows, an outsider none
 //
 // Migration 20261201170100_prior_opening_balances_reads_entry_sums.sql: for
-// a company whose locator rows carry their sums (ledger_entry_sums_ready),
-// the left-out lines are read as those sums, and the result is still the
-// line path's and the previous body's (20261025120000):
+// a company whose locator rows carry their sums (ledger_entry_sums_ready)
+// and that has at least ledger_entry_sums_min_left_out() left-out entries
+// (lowered for a session through gnubok.entry_sums_min_left_out, since this
+// ledger is small), the left-out lines are read as those sums, and the
+// result is still the line path's and the previous body's (20261025120000):
 //
 //   4. for every start and filter, before the fill (sums NULL, company not
 //      listed), after fill_ledger_entry_sums, and as written by the triggers
 //      for a new company; drift checks the sums
+//   5. with fewer left-out entries than the threshold the lines are read
+//   6. the night fill: a few verifikat a call, resumed from its kept place in
+//      another session, idempotent, and a company with a locator row no
+//      posted line explains is never listed
+//   7. no API role reaches the new tables or the helpers, and the service
+//      role no longer calls the two functions only triggers call
 
 interface Line {
   account: string
@@ -221,13 +229,25 @@ async function world(): Promise<World> {
   return w
 }
 
-/** Runs `fn` as `userId` (authenticated), with the summaries hidden (line path) or not. */
-async function asUser<T>(w: World, userId: string, linePath: boolean, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+/**
+ * Runs `fn` as `userId` (authenticated), with the summaries hidden (line
+ * path) or not, and with the left-out threshold lowered to `sumsMin` if given.
+ */
+async function asUser<T>(
+  w: World,
+  userId: string,
+  linePath: boolean,
+  fn: (c: PoolClient) => Promise<T>,
+  sumsMin?: number,
+): Promise<T> {
   const client = await getPool().connect()
   try {
     await client.query('BEGIN')
     if (linePath) {
       await client.query(`DELETE FROM public.ledger_account_days_companies WHERE company_id = $1`, [w.companyId])
+    }
+    if (sumsMin !== undefined) {
+      await client.query(`SELECT set_config('gnubok.entry_sums_min_left_out', $1, true)`, [String(sumsMin)])
     }
     await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: userId, role: 'authenticated' })])
     await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [userId])
@@ -249,8 +269,11 @@ async function priorIb(client: Pick<PoolClient, 'query'>, w: World, start: strin
   return rows.map((r) => r.row)
 }
 
-/** Every start and filter, on both paths, as the company's owner. */
-async function bothPaths(w: World): Promise<{ summary: Record<string, string[]>; lines: Record<string, string[]> }> {
+/**
+ * Every start and filter, on both paths, as the company's owner; the summary
+ * path with the left-out threshold lowered to `sumsMin` if given.
+ */
+async function bothPaths(w: World, sumsMin?: number): Promise<{ summary: Record<string, string[]>; lines: Record<string, string[]> }> {
   const read = (linePath: boolean) =>
     asUser(w, w.userId, linePath, async (client) => {
       const out: Record<string, string[]> = {}
@@ -260,7 +283,7 @@ async function bothPaths(w: World): Promise<{ summary: Record<string, string[]>;
         }
       }
       return out
-    })
+    }, linePath ? undefined : sumsMin)
   return { summary: await read(false), lines: await read(true) }
 }
 
@@ -300,6 +323,56 @@ async function everyStart(client: Pick<PoolClient, 'query'>, w: World, fn: strin
 async function entrySumsReady(companyId: string): Promise<boolean> {
   const { rows } = await getPool().query<{ r: boolean }>(`SELECT public.ledger_entry_sums_ready($1) AS r`, [companyId])
   return rows[0].r
+}
+
+/** Lowers the left-out threshold for the rest of `client`'s session; undone by `resetSumsMin`. */
+async function lowerSumsMin(client: Pick<PoolClient, 'query'>, sumsMin = 0): Promise<void> {
+  await client.query(`SELECT set_config('gnubok.entry_sums_min_left_out', $1, false)`, [String(sumsMin)])
+}
+
+async function resetSumsMin(client: Pick<PoolClient, 'query'>): Promise<void> {
+  await client.query('RESET gnubok.entry_sums_min_left_out')
+}
+
+interface FillResult {
+  state: 'more' | 'listed' | 'unexplained' | 'unbuilt'
+  rows: number
+}
+
+async function fillOnce(client: Pick<PoolClient, 'query'>, companyId: string, limit: number): Promise<FillResult> {
+  const { rows } = await client.query<{ r: FillResult }>(`SELECT public.fill_ledger_entry_sums($1, $2) AS r`, [companyId, limit])
+  return rows[0].r
+}
+
+/** Calls the fill until it stops asking for more, as the night cron does. */
+async function fillAll(
+  client: Pick<PoolClient, 'query'>,
+  companyId: string,
+  limit: number,
+): Promise<{ calls: number; rows: number; state: FillResult['state'] }> {
+  let calls = 0
+  let rows = 0
+  for (;;) {
+    const r = await fillOnce(client, companyId, limit)
+    calls += 1
+    rows += r.rows
+    if (r.state !== 'more') return { calls, rows, state: r.state }
+    expect(calls).toBeLessThan(1000)
+  }
+}
+
+async function fillPlace(companyId: string): Promise<{ after_date: string; after_id: string } | null> {
+  const { rows } = await getPool().query<{ after_date: string; after_id: string }>(
+    `SELECT after_date::text, after_id::text FROM public.ledger_entry_sums_fill WHERE company_id = $1`,
+    [companyId],
+  )
+  return rows[0] ?? null
+}
+
+/** As a company built before the sums existed: every locator sum NULL, not listed. */
+async function forgetSums(client: Pick<PoolClient, 'query'>, companyId: string): Promise<void> {
+  await client.query(`UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1`, [companyId])
+  await client.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [companyId])
 }
 
 describe('compute_prior_opening_balances on the summaries', () => {
@@ -388,6 +461,40 @@ describe('compute_prior_opening_balances on the summaries', () => {
   })
 })
 
+/** How many entries the derived IB before `start` leaves out (left_out_entries of 20261201170100). */
+async function leftOutCount(companyId: string, start: string): Promise<number> {
+  const { rows } = await getPool().query<{ k: number }>(
+    `SELECT count(*)::int AS k
+     FROM public.journal_entries e
+     WHERE e.company_id = $1
+       AND e.entry_date < $2::date
+       AND (e.status = 'reversed'
+            OR (e.status = 'posted' AND e.source_type = ANY (ARRAY['storno', 'opening_balance'])))
+       AND (e.status <> 'posted'
+            OR e.source_type <> 'opening_balance'
+            OR EXISTS (SELECT 1 FROM public.fiscal_periods fp
+                       WHERE fp.id = e.fiscal_period_id AND fp.period_start = e.entry_date))`,
+    [companyId, start],
+  )
+  return rows[0].k
+}
+
+async function unsummedRows(companyId: string): Promise<number> {
+  const { rows } = await getPool().query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM public.ledger_account_entries WHERE company_id = $1 AND (debit IS NULL OR credit IS NULL)`,
+    [companyId],
+  )
+  return rows[0].n
+}
+
+async function isPending(client: Pick<PoolClient, 'query'>, companyId: string): Promise<boolean> {
+  const { rows } = await client.query<{ pending: boolean }>(
+    `SELECT $1::uuid IN (SELECT public.ledger_entry_sums_pending(100000)) AS pending`,
+    [companyId],
+  )
+  return rows[0].pending
+}
+
 describe('compute_prior_opening_balances on the locator sums', () => {
   it('equals the line path and the previous body before the fill, after it, and as the triggers write them', async () => {
     const w = await world()
@@ -410,25 +517,21 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     // A new company is listed at creation: every locator row it has was
     // written with its sums.
     expect(await entrySumsReady(w.companyId)).toBe(true)
-    const { rows: unsummed } = await getPool().query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM public.ledger_account_entries WHERE company_id = $1 AND (debit IS NULL OR credit IS NULL)`,
-      [w.companyId],
-    )
-    expect(unsummed[0].n).toBe('0')
-    const { summary, lines } = await bothPaths(w)
+    expect(await unsummedRows(w.companyId)).toBe(0)
+    const { summary, lines } = await bothPaths(w, 0)
     expect(summary).toEqual(lines)
     expect(summary['2023-06-02 null'].some((row) => row.startsWith('1250 '))).toBe(false)
     expect(summary['2025-01-01 null']).toContain('1250 80 0')
 
     const client = await getPool().connect()
     try {
+      await lowerSumsMin(client)
       await createPreviousBody(client)
       expect(await everyStart(client, w, 'pg_temp.previous_prior_opening_balances')).toEqual(summary)
       expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(summary)
 
       // A company built before the sums existed: NULL sums, not listed.
-      await client.query(`UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1`, [w.companyId])
-      await client.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [w.companyId])
+      await forgetSums(client, w.companyId)
       expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(summary)
       // A new row written before the fill carries its sums; a write onto a
       // row from before the migration adds to NULL and keeps it NULL.
@@ -461,20 +564,23 @@ describe('compute_prior_opening_balances on the locator sums', () => {
         await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'),
       )
 
-      // The night fill sums every row and lists the company.
-      const { rows: filled } = await client.query<{ n: number }>(`SELECT public.fill_ledger_entry_sums($1) AS n`, [w.companyId])
-      expect(filled[0].n).toBeGreaterThan(0)
+      // The night fill sums every row, five verifikat a call, and lists the company.
+      const filled = await fillAll(client, w.companyId, 5)
+      expect(filled.state).toBe('listed')
+      expect(filled.calls).toBeGreaterThan(2)
+      expect(filled.rows).toBeGreaterThan(0)
       expect(await entrySumsReady(w.companyId)).toBe(true)
+      expect(await unsummedRows(w.companyId)).toBe(0)
       const { rows: drift } = await client.query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
       expect(drift).toEqual([])
       const after = await everyStart(client, w, 'public.compute_prior_opening_balances')
       expect(after).toEqual(await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'))
-      const { rows: again } = await client.query<{ n: number }>(`SELECT public.fill_ledger_entry_sums($1) AS n`, [w.companyId])
-      expect(again[0].n).toBe(0)
+      expect(await fillAll(client, w.companyId, 5)).toEqual({ calls: 1, rows: 0, state: 'listed' })
     } finally {
+      await resetSumsMin(client).catch(() => {})
       client.release()
     }
-    const both = await bothPaths(w)
+    const both = await bothPaths(w, 0)
     expect(both.summary).toEqual(both.lines)
   })
 
@@ -499,14 +605,19 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     expect(await entrySumsReady(w.companyId)).toBe(true)
     const { rows: drift } = await getPool().query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
     expect(drift).toEqual([])
-    const { summary, lines: linePath } = await bothPaths(w)
+    const { summary, lines: linePath } = await bothPaths(w, 0)
     expect(summary).toEqual(linePath)
+    const leftOut = await leftOutCount(w.companyId, '2026-01-01')
+    expect(leftOut).toBeGreaterThan(5)
 
     const client = await getPool().connect()
     try {
       await client.query('BEGIN')
-      // A storno's locator sum nudged by one krona shows on the sums path and
-      // in drift; delisted, the line read is back.
+      // A storno's locator sum nudged by one krona shows in drift, and on the
+      // sums path once the company has as many left-out entries as the
+      // threshold asks for; with one fewer (and at the default of a
+      // thousand) the lines are read and the nudge does not show; delisted,
+      // the line read is back too.
       await client.query(
         `UPDATE public.ledger_account_entries a SET debit = a.debit + 1
          FROM public.journal_entries e
@@ -515,6 +626,10 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       )
       const { rows: seen } = await client.query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
       expect(seen).toHaveLength(1)
+      expect(await priorIb(client, w, '2026-01-01', null)).toEqual(summary['2026-01-01 null'])
+      await client.query(`SELECT set_config('gnubok.entry_sums_min_left_out', $1, true)`, [String(leftOut + 1)])
+      expect(await priorIb(client, w, '2026-01-01', null)).toEqual(summary['2026-01-01 null'])
+      await client.query(`SELECT set_config('gnubok.entry_sums_min_left_out', $1, true)`, [String(leftOut)])
       const nudged = await priorIb(client, w, '2026-01-01', null)
       expect(nudged).not.toEqual(summary['2026-01-01 null'])
       await client.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [w.companyId])
@@ -522,6 +637,215 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     } finally {
       await client.query('ROLLBACK').catch(() => {})
       client.release()
+    }
+  })
+
+  it('fills a few verifikat a call, goes on from its kept place in another session, and changes nothing the second time', async () => {
+    const w = await world()
+    await forgetSums(getPool(), w.companyId)
+    const total = await unsummedRows(w.companyId)
+    expect(total).toBeGreaterThan(20)
+
+    const first = await getPool().connect()
+    try {
+      // Only a company with as many left-out entries as the threshold is
+      // filled: not this small ledger at the default of a thousand.
+      expect(await isPending(first, w.companyId)).toBe(false)
+      const { rows: candidates } = await first.query<{ k: number }>(
+        `SELECT count(*)::int AS k FROM public.journal_entries e
+         WHERE e.company_id = $1
+           AND (e.status = 'reversed' OR (e.status = 'posted' AND e.source_type = ANY (ARRAY['storno', 'opening_balance'])))`,
+        [w.companyId],
+      )
+      await lowerSumsMin(first, candidates[0].k + 1)
+      expect(await isPending(first, w.companyId)).toBe(false)
+      await lowerSumsMin(first, candidates[0].k)
+      expect(await isPending(first, w.companyId)).toBe(true)
+
+      // One call: three verifikat, the place kept, the company not listed.
+      const one = await fillOnce(first, w.companyId, 3)
+      expect(one.state).toBe('more')
+      expect(one.rows).toBeGreaterThan(0)
+      expect(one.rows).toBeLessThan(total)
+      const place = await fillPlace(w.companyId)
+      expect(place).not.toBeNull()
+      expect(await entrySumsReady(w.companyId)).toBe(false)
+      expect(await unsummedRows(w.companyId)).toBe(total - one.rows)
+    } finally {
+      await resetSumsMin(first).catch(() => {})
+      first.release()
+    }
+
+    // Written between two calls, behind and ahead of the place: both rows
+    // carry their sums from the triggers.
+    const behind = await post(w, { date: '2023-01-15', lines: [{ account: '1930', debit: 7 }, { account: '2440', credit: 7 }] })
+    const ahead = await post(w, { date: '2025-02-10', lines: [{ account: '1930', debit: 9 }, { account: '2440', credit: 9 }] })
+    const { rows: written } = await getPool().query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM public.ledger_account_entries
+       WHERE company_id = $1 AND journal_entry_id = ANY ($2::uuid[]) AND debit IS NOT NULL AND credit IS NOT NULL`,
+      [w.companyId, [behind.id, ahead.id]],
+    )
+    expect(written[0].n).toBe(4)
+
+    // The next night, another session: on from the kept place to the end.
+    const second = await getPool().connect()
+    try {
+      const rest = await fillAll(second, w.companyId, 3)
+      expect(rest.state).toBe('listed')
+      expect(rest.calls).toBeGreaterThan(2)
+      expect(await fillPlace(w.companyId)).toBeNull()
+      expect(await entrySumsReady(w.companyId)).toBe(true)
+      expect(await unsummedRows(w.companyId)).toBe(0)
+      expect(await isPending(second, w.companyId)).toBe(false)
+      const { rows: drift } = await second.query(`SELECT * FROM public.ledger_account_days_drift($1)`, [w.companyId])
+      expect(drift).toEqual([])
+
+      await lowerSumsMin(second)
+      await createPreviousBody(second)
+      expect(await everyStart(second, w, 'public.compute_prior_opening_balances')).toEqual(
+        await everyStart(second, w, 'pg_temp.previous_prior_opening_balances'),
+      )
+
+      // Listed: a call is a no-op. Delisted again: a whole pass writes nothing.
+      expect(await fillOnce(second, w.companyId, 3)).toEqual({ state: 'listed', rows: 0 })
+      await second.query(`DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1`, [w.companyId])
+      const again = await fillAll(second, w.companyId, 3)
+      expect(again.state).toBe('listed')
+      expect(again.rows).toBe(0)
+    } finally {
+      await resetSumsMin(second).catch(() => {})
+      second.release()
+    }
+  })
+
+  it('never lists a company with a locator row no posted line explains, until a build replaces it', async () => {
+    const w = await world()
+    await forgetSums(getPool(), w.companyId)
+    // A locator row written past the triggers (as session_replication_role
+    // = replica would leave it): no verifikat behind it.
+    const ghost = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.ledger_account_entries
+         (company_id, fiscal_period_id, account_number, entry_date, voucher_number, journal_entry_id, line_count)
+       VALUES ($1, $2, '1930', '2024-05-05', 99999, $3, 1)`,
+      [w.companyId, w.periods['2024'], ghost],
+    )
+
+    const client = await getPool().connect()
+    try {
+      const pass = await fillAll(client, w.companyId, 10)
+      expect(pass.state).toBe('unexplained')
+      expect(pass.rows).toBeGreaterThan(0)
+      expect(await entrySumsReady(w.companyId)).toBe(false)
+      expect(await unsummedRows(w.companyId)).toBe(1)
+      expect(await fillPlace(w.companyId)).not.toBeNull()
+      // The next call reads no verifikat again and still does not list it.
+      expect(await fillOnce(client, w.companyId, 10)).toEqual({ state: 'unexplained', rows: 0 })
+
+      // Not listed, so the lines are read: still the previous body's rows.
+      await lowerSumsMin(client)
+      await createPreviousBody(client)
+      expect(await everyStart(client, w, 'public.compute_prior_opening_balances')).toEqual(
+        await everyStart(client, w, 'pg_temp.previous_prior_opening_balances'),
+      )
+      const { rows: drift } = await client.query<{ journal_entry_id: string }>(
+        `SELECT journal_entry_id::text FROM public.ledger_account_days_drift($1)`,
+        [w.companyId],
+      )
+      expect(drift.map((d) => d.journal_entry_id)).toEqual([ghost])
+
+      // A build rewrites the company from its journal and lists it.
+      await client.query(`SELECT public.build_ledger_account_days($1)`, [w.companyId])
+      expect(await entrySumsReady(w.companyId)).toBe(true)
+      expect(await fillPlace(w.companyId)).toBeNull()
+      expect(await unsummedRows(w.companyId)).toBe(0)
+      expect(await fillOnce(client, w.companyId, 10)).toEqual({ state: 'listed', rows: 0 })
+    } finally {
+      await resetSumsMin(client).catch(() => {})
+      client.release()
+    }
+  })
+
+  it('never lists a company whose locator lacks a row for a verifikat\'s lines, and stops there', async () => {
+    const w = await world()
+    await forgetSums(getPool(), w.companyId)
+    // The 1930 row of the 2025-07-01 verifikat removed past the triggers.
+    const { rows: gone } = await getPool().query<{ id: string }>(
+      `DELETE FROM public.ledger_account_entries a
+       USING public.journal_entries e
+       WHERE e.id = a.journal_entry_id AND a.company_id = $1 AND e.entry_date = '2025-07-01' AND a.account_number = '1930'
+       RETURNING a.journal_entry_id::text AS id`,
+      [w.companyId],
+    )
+    expect(gone).toHaveLength(1)
+
+    const client = await getPool().connect()
+    try {
+      const pass = await fillAll(client, w.companyId, 4)
+      expect(pass.state).toBe('unexplained')
+      expect(await entrySumsReady(w.companyId)).toBe(false)
+      // The place stays before the verifikat: every later call stops there.
+      const place = await fillPlace(w.companyId)
+      expect(place === null || place.after_date < '2025-07-01').toBe(true)
+      expect((await fillOnce(client, w.companyId, 4)).state).toBe('unexplained')
+      expect(await fillPlace(w.companyId)).toEqual(place)
+      const { rows: drift } = await client.query<{ journal_entry_id: string }>(
+        `SELECT journal_entry_id::text FROM public.ledger_account_days_drift($1)`,
+        [w.companyId],
+      )
+      expect(drift.map((d) => d.journal_entry_id)).toEqual([gone[0].id])
+
+      await client.query(`SELECT public.build_ledger_account_days($1)`, [w.companyId])
+      expect(await entrySumsReady(w.companyId)).toBe(true)
+      expect(await fillPlace(w.companyId)).toBeNull()
+    } finally {
+      client.release()
+    }
+  })
+
+  it('grants no API role the new tables or helpers, and the service role only the cron\'s two functions', async () => {
+    for (const table of ['ledger_entry_sums_companies', 'ledger_entry_sums_fill']) {
+      const { rows: flags } = await getPool().query<{ rls: boolean; policies: number }>(
+        `SELECT c.relrowsecurity AS rls,
+                (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) AS policies
+         FROM pg_class c WHERE c.oid = ('public.' || $1)::regclass`,
+        [table],
+      )
+      expect(flags[0]).toEqual({ rls: true, policies: 0 })
+      for (const role of ['anon', 'authenticated', 'service_role']) {
+        const { rows } = await getPool().query<{ can: boolean }>(
+          `SELECT has_table_privilege($1, ('public.' || $2)::regclass, 'SELECT, INSERT, UPDATE, DELETE') AS can`,
+          [role, table],
+        )
+        expect({ role, table, can: rows[0].can }).toEqual({ role, table, can: false })
+      }
+    }
+
+    const execute = async (role: string, fn: string): Promise<boolean> => {
+      const { rows } = await getPool().query<{ can: boolean }>(
+        `SELECT has_function_privilege($1, $2::regprocedure, 'EXECUTE') AS can`,
+        [role, fn],
+      )
+      return rows[0].can
+    }
+    const expected: Array<[string, { anon: boolean; authenticated: boolean; service_role: boolean }]> = [
+      ['public.fill_ledger_entry_sums(uuid, integer)', { anon: false, authenticated: false, service_role: true }],
+      ['public.ledger_entry_sums_pending(integer)', { anon: false, authenticated: false, service_role: true }],
+      ['public.ledger_entry_sums_ready(uuid)', { anon: false, authenticated: false, service_role: false }],
+      ['public.ledger_entry_sums_min_left_out()', { anon: false, authenticated: false, service_role: false }],
+      ['public.ledger_days_apply_lines(jsonb)', { anon: false, authenticated: false, service_role: false }],
+      ['public.ledger_days_on_company_insert()', { anon: false, authenticated: false, service_role: false }],
+      ['public.build_ledger_account_days(uuid)', { anon: false, authenticated: false, service_role: true }],
+      ['public.ledger_account_days_drift(uuid)', { anon: false, authenticated: false, service_role: true }],
+      ['public.compute_prior_opening_balances(uuid, date, jsonb)', { anon: false, authenticated: true, service_role: true }],
+    ]
+    for (const [fn, roles] of expected) {
+      expect({
+        fn,
+        anon: await execute('anon', fn),
+        authenticated: await execute('authenticated', fn),
+        service_role: await execute('service_role', fn),
+      }).toEqual({ fn, ...roles })
     }
   })
 })
