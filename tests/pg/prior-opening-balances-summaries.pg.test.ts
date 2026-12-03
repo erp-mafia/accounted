@@ -803,6 +803,39 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     }
   })
 
+  it('never lists a company whose locator miscounts a verifikat\'s lines', async () => {
+    const w = await world()
+    await forgetSums(getPool(), w.companyId)
+    // The 2081 row of the 2025-07-01 verifikat says two lines where the
+    // journal has one: the sums path would subtract both.
+    const { rows: miscounted } = await getPool().query<{ id: string }>(
+      `UPDATE public.ledger_account_entries a SET line_count = a.line_count + 1
+       FROM public.journal_entries e
+       WHERE e.id = a.journal_entry_id AND a.company_id = $1 AND e.entry_date = '2025-07-01' AND a.account_number = '2081'
+       RETURNING a.journal_entry_id::text AS id`,
+      [w.companyId],
+    )
+    expect(miscounted).toHaveLength(1)
+
+    const client = await getPool().connect()
+    try {
+      expect((await fillAll(client, w.companyId, 4)).state).toBe('unexplained')
+      expect(await entrySumsReady(w.companyId)).toBe(false)
+      const place = await fillPlace(w.companyId)
+      expect(place === null || place.after_date < '2025-07-01').toBe(true)
+      const { rows: drift } = await client.query<{ journal_entry_id: string }>(
+        `SELECT journal_entry_id::text FROM public.ledger_account_days_drift($1)`,
+        [w.companyId],
+      )
+      expect(drift.map((d) => d.journal_entry_id)).toEqual([miscounted[0].id])
+
+      await client.query(`SELECT public.build_ledger_account_days($1)`, [w.companyId])
+      expect(await entrySumsReady(w.companyId)).toBe(true)
+    } finally {
+      client.release()
+    }
+  })
+
   it('lists a company beside an open posting, while a filling call waits for it', async () => {
     const w = await world()
     await forgetSums(getPool(), w.companyId)

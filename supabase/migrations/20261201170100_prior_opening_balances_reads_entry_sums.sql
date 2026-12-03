@@ -46,12 +46,12 @@
 -- only, and keeps its place in ledger_entry_sums_fill, so the next call (or
 -- the next night) goes on from there and a repeated call writes nothing new.
 -- Once the whole journal is passed the company is listed, but only when every
--- verifikat's lines found their locator rows and no NULL sum is left (that
--- last check reads the company's whole locator range, under the lock held
--- shared, so postings go on beside it): a row the fill could not reach is
--- one the journal does not explain (ledger_account_days_drift shows it), and
--- such a company stays on the lines until build_ledger_account_days
--- rebuilds it.
+-- verifikat's lines found their locator rows, counted right, and no NULL sum
+-- is left (that last check reads the company's whole locator range, under
+-- the lock held shared, so postings go on beside it): a row the fill could
+-- not reach is one the journal does not explain (ledger_account_days_drift
+-- shows it), and such a company stays on the lines until
+-- build_ledger_account_days rebuilds it.
 --
 -- Same rows out: tests/pg/prior-opening-balances-summaries.pg.test.ts holds
 -- the summary path equal to the line path (prior_opening_balance_lines) and
@@ -631,8 +631,9 @@ GRANT EXECUTE ON FUNCTION public.ledger_account_days_drift(uuid) TO service_role
 -- 'unexplained' or 'unbuilt' (left for build_ledger_account_days, which
 -- writes the sums); rows is how many locator rows this call changed.
 -- 'unexplained' means the locator does not hold the journal: a verifikat's
--- lines on an account with no locator row (the place then stays before it),
--- or, the journal passed, a row still NULL that no posted line explains.
+-- lines on an account with no locator row or one that counts them wrong (the
+-- place then stays before it), or, the journal passed, a row still NULL that
+-- no posted line explains.
 -- ledger_account_days_drift shows either and build_ledger_account_days
 -- repairs it; until then the company stays on the lines.
 --
@@ -733,7 +734,8 @@ BEGIN
   sums AS (
     SELECT c.id, c.fiscal_period_id, c.entry_date, c.voucher_number, l.account_number,
            sum(coalesce(l.debit_amount, 0)) AS debit,
-           sum(coalesce(l.credit_amount, 0)) AS credit
+           sum(coalesce(l.credit_amount, 0)) AS credit,
+           count(*)::integer AS line_count
     FROM chunk c
     JOIN public.journal_entry_lines l ON l.journal_entry_id = c.id
     GROUP BY 1, 2, 3, 4, 5
@@ -752,8 +754,9 @@ BEGIN
       AND (a.debit, a.credit) IS DISTINCT FROM (s.debit, s.credit)
     RETURNING 1
   ),
-  -- Lines on an account the locator has no row for: the locator does not
-  -- hold the journal, and the sums path would leave them out.
+  -- Lines on an account the locator has no row for, or a row that counts
+  -- them wrong: the locator does not hold the journal, and the sums path,
+  -- which reads its line counts too, would read it wrong.
   missing AS (
     SELECT count(*) AS n
     FROM sums s
@@ -765,6 +768,7 @@ BEGIN
         AND a.entry_date = s.entry_date
         AND a.voucher_number = s.voucher_number
         AND a.journal_entry_id = s.id
+        AND a.line_count = s.line_count
     )
   ),
   last_entry AS (

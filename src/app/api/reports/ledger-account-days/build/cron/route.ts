@@ -37,6 +37,8 @@ const FILL_CALLS = 20
  * took: the fill keeps the database busy for at most half of its time.
  */
 const FILL_PAUSE_MS = 500
+/** The cron's period: each run starts the fill one company further on. */
+const RUN_PERIOD_MS = 600_000
 
 /** lock_not_available: the company's lock wait gave up after its 2 s lock_timeout. */
 const LOCK_NOT_AVAILABLE = '55P03'
@@ -178,8 +180,10 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
   // the database left alone between calls for at least as long as the last
   // call took, at most FILL_CALLS calls a run, and only at night. The
   // function keeps its place, so the next call (or night) goes on from there.
-  // Until the migration reaches the database the listing RPC is missing and
-  // this part waits for the next run.
+  // Each run starts one company further on in the listing, so a company whose
+  // calls keep failing (a lock never free, a call that outlasts the budget)
+  // never holds up the ones after it. Until the migration reaches the
+  // database the listing RPC is missing and this part waits for the next run.
   let sumsFilled = 0
   let sumsCalls = 0
   if (night) {
@@ -190,15 +194,19 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
         if (isMissingRpcSignature(error)) break sums
         throw error
       }
-      const ids = ((data ?? []) as string[]).filter((id) => !failed.has(id))
-      if (ids.length === 0) break
+      const listed = ((data ?? []) as string[]).filter((id) => !failed.has(id))
+      if (listed.length === 0) break
+      const first = Math.floor(started / RUN_PERIOD_MS) % listed.length
+      const ids = [...listed.slice(first), ...listed.slice(0, first)]
 
       for (const companyId of ids) {
         for (;;) {
           // The next call starts after the pause, and never past the budget:
-          // a pause that would end there is not taken.
+          // a pause that would end there is not taken, and the clock is read
+          // again after it.
           if (sumsCalls >= FILL_CALLS || Date.now() - started + pauseMs >= TIME_BUDGET_MS) break sums
           if (pauseMs > 0) await sleep(pauseMs)
+          if (Date.now() - started >= TIME_BUDGET_MS) break sums
           const callStarted = Date.now()
           const { data: fill, error: fillError } = await supabase.rpc('fill_ledger_entry_sums', {
             p_company_id: companyId,
