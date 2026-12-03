@@ -194,7 +194,7 @@ import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import { hasCapability, capabilityBlockedError } from '@/lib/entitlements/has-capability'
 import { PAID_OPERATION_CAPABILITY_MAP } from '@/lib/entitlements/keys'
 import { isSandboxCompany, SANDBOX_BLOCKED_MESSAGE_SV } from '@/lib/sandbox/guard'
-import { exceedsUnattendedLimit } from './unattended-limit'
+import { exceedsUnattendedLimit, unattendedCeiling } from './unattended-limit'
 import {
   generateInvoiceEmailHtml,
   generateInvoiceEmailText,
@@ -220,6 +220,14 @@ import {
   type TrackedInvoiceEmailInput,
 } from '@/lib/invoices/invoice-deliveries'
 import { linkInvoiceAttachments, loadInvoiceEmailAttachments } from '@/lib/invoices/invoice-attachments'
+import {
+  BULK_SEND_MAX_INVOICES,
+  bulkSendIds,
+  summarizeBulkSend,
+  type BulkSendItemResult,
+} from '@/lib/invoices/bulk-send'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
+import { bulkSendPriceAtDispatch, draftAmountSek } from '@/lib/invoices/bulk-send-price'
 import { createLogger } from '@/lib/logger'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
 import { createArticle, updateArticle } from '@/lib/articles/article-commands'
@@ -339,8 +347,10 @@ export interface CommitResult {
   // The two numbers UNATTENDED_COMMIT_LIMIT_EXCEEDED's remediation refers to,
   // in SEK. Present only on that code. Without them the agent knows it was
   // over the ceiling but not by how much, and cannot tell a human what to
-  // raise the limit to.
-  unattended_limit?: { attempted: number; limit: number }
+  // raise the limit to. attempted is null when the amount cannot be stated
+  // in SEK (a batch send with a foreign draft without a rate), which is over
+  // any ceiling.
+  unattended_limit?: { attempted: number | null; limit: number }
   // Where the pending_operations row landed, independent of `status`:
   // 'pending' means the op was NOT consumed and can be approved again
   // (recoverable refusal: capability, chart accounts, Skatteverket, or an
@@ -431,6 +441,16 @@ export interface CommitOptions {
    * with allow_duplicate.
    */
   duplicateReview?: { expectedJournalEntryId?: string }
+  /**
+   * The approval runs on the person's own session client (the app's single
+   * and bulk approval doors), so the session's active company decides where
+   * it may write, and a switch in another tab moves it mid-run. A batch
+   * executor (bulk_send_invoices) stops at an item that failed because the
+   * session no longer writes in this company (failedForCompanyContext),
+   * instead of failing every item left with the wrong reason. Unset for a
+   * key, an agent or a grant, which have no active company to switch.
+   */
+  stopAtCompanySwitch?: boolean
 }
 
 // ensureFiscalPeriod moved to lib/transactions/categorize-core.ts (imported
@@ -3238,7 +3258,10 @@ async function commitSendInvoice(
   userId: string,
   companyId: string,
   params: Record<string, unknown>,
-  userEmail?: string
+  userEmail?: string,
+  // A batch a key's ceiling priced at dispatch (commitBulkSendInvoices): the
+  // most this invoice may issue, in SEK.
+  priced: { maxAmountSek?: number } = {},
 ): Promise<ExecutorResult> {
   const invoiceId = params.invoice_id as string
 
@@ -3262,6 +3285,21 @@ async function commitSendInvoice(
     .single()
 
   if (invoiceError || !invoice) return { error: 'Invoice not found', status: 404 }
+  // Priced at dispatch for a key's ceiling: the invoice goes out at that SEK
+  // amount or less. One edited since, or whose amount in kronor is no longer
+  // known, is not sent; it stays a draft for a person (403: nothing written).
+  if (priced.maxAmountSek !== undefined) {
+    const amount = draftAmountSek(invoice)
+    if (amount === null || amount > priced.maxAmountSek) {
+      return {
+        error:
+          getErrorEntry('UNATTENDED_COMMIT_LIMIT_EXCEEDED')?.message_sv ??
+          'Beloppet \u00f6verstiger vad den h\u00e4r API-nyckeln f\u00e5r bokf\u00f6ra utan m\u00e4nskligt godk\u00e4nnande.',
+        errorCode: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED',
+        status: 403,
+      }
+    }
+  }
   if (isCreditNoteDocument(invoice)) {
     return commitSendCreditNote(supabase, userId, companyId, invoice, params, emailService, userEmail)
   }
@@ -3550,6 +3588,172 @@ async function commitSendInvoice(
     data: {
       message: `Invoice ${invoice.invoice_number} sent to ${customer.email}`,
       ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
+    },
+  }
+}
+
+/**
+ * bulk_send_invoices (gnubok_bulk_send_invoices): one approval for a batch of
+ * drafts, each sent by email through commitSendInvoice above, every check of
+ * the single send included, one after another in the order staged (the
+ * F-numbers follow it). A failed draft is reported on its own row and never
+ * stops the rest; one already sent is never undone. The approval succeeds
+ * whenever something went out or was posted, as the bulk Bokför does: the
+ * rows say what happened to each draft (lib/invoices/bulk-send.ts).
+ *
+ * When nothing went out and nothing was posted, and every draft failed for
+ * the same reason (no payment account, no mail provider, a booking review
+ * rule, a missing account in the chart), that reason is the approval's own
+ * answer, as for a single send: a refusal the person can fix keeps the
+ * proposal waiting instead of using it up.
+ *
+ * No booking's review is shown for a batch, so a booking a booking review
+ * rule matches is refused here, never stamped as reviewed (accounted#130),
+ * as the Inkorg's bulk booking does.
+ *
+ * In the app the batch runs on the person's own session (stopAtCompanySwitch,
+ * set by the app's approval doors), whose writes the active company admits,
+ * and a switch in another tab moves it mid-batch. A draft that fails because
+ * the session no longer writes in this company (failedForCompanyContext)
+ * stops the batch, as the bulk Bokför does: that draft and the ones after it
+ * are answered not sent with ACTIVE_COMPANY_CHANGED instead of the wrong
+ * reason the other company's rules give each of them ("already sent", "not
+ * found"), and the answer says `stopped`. A draft issued before the switch
+ * (numbered and marked sent, its verifikat posted or not, the email not
+ * delivered) keeps its own row, so the issue is never hidden.
+ *
+ * Under a key's ceiling the dispatcher priced the batch on the drafts as they
+ * were at approval (bulkSendPriceAtDispatch), and each draft is then sent at
+ * no more than its own price (sekAllowance): one edited since is answered
+ * UNATTENDED_COMMIT_LIMIT_EXCEEDED and stays a draft. So a key never sends
+ * more than the ceiling it was checked against.
+ */
+async function commitBulkSendInvoices(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  params: Record<string, unknown>,
+  userEmail?: string,
+  options: { stopAtCompanySwitch?: boolean; sekAllowance?: ReadonlyMap<string, number> } = {},
+): Promise<ExecutorResult> {
+  const ids = bulkSendIds(params.invoice_ids)
+  if (ids.length === 0 || ids.length > BULK_SEND_MAX_INVOICES) {
+    return {
+      error: `Välj mellan 1 och ${BULK_SEND_MAX_INVOICES} fakturautkast att skicka.`,
+      errorCode: 'VALIDATION_ERROR',
+      status: 400,
+    }
+  }
+
+  const results: BulkSendItemResult[] = []
+  // Each failure's cause, to answer with when the whole batch failed alike.
+  const failures: Array<{ key: string; thrown?: unknown; result?: ExecutorResult }> = []
+  // Whether a failed draft failed because the session no longer writes in
+  // this company (options.stopAtCompanySwitch).
+  const companySwitched = async (failure: unknown): Promise<boolean> =>
+    options.stopAtCompanySwitch === true && (await failedForCompanyContext(supabase, userId, companyId, failure))
+  // The index of the first draft the batch did not send because of a switch.
+  let stoppedAt: number | null = null
+  const sendEach = async () => {
+    for (const [index, invoiceId] of ids.entries()) {
+      let sent: ExecutorResult
+      try {
+        sent = await commitSendInvoice(
+          supabase,
+          userId,
+          companyId,
+          { invoice_id: invoiceId },
+          userEmail,
+          options.sekAllowance ? { maxAmountSek: options.sekAllowance.get(invoiceId) ?? 0 } : {},
+        )
+      } catch (err) {
+        if (await companySwitched(err)) {
+          stoppedAt = index
+          return
+        }
+        // The single send throws the engine's own refusal (a locked period, a
+        // required dimension, a booking review rule) with the invoice back in
+        // draft; anything else is logged and said in general terms.
+        log.warn('bulk send: one invoice failed', { companyId, invoiceId, error: err instanceof Error ? err.message : String(err) })
+        const code = isBookkeepingError(err) ? (err as { code?: unknown }).code : undefined
+        failures.push({ key: `thrown:${err instanceof Error ? err.name : 'unknown'}:${String(code ?? '')}`, thrown: err })
+        results.push({
+          invoice_id: invoiceId,
+          status: 'failed',
+          error: getErrorMessage(err, { context: 'invoice' }),
+          ...(typeof code === 'string' ? { error_code: code } : {}),
+        })
+        continue
+      }
+      if (sent.error) {
+        const journalEntryId = sent.partialPostedIds?.journal_entry_id
+        // Issued already: its verifikat posted, or numbered and marked sent
+        // with no verifikat at issue (kontantmetoden) and the draft not
+        // restorable. Its row says so even when a switch came after.
+        const issued = !!journalEntryId || sent.errorCode === 'INVOICE_SEND_ISSUED_NOT_DELIVERED'
+        const switched = await companySwitched(sent)
+        if (switched && !issued) {
+          stoppedAt = index
+          return
+        }
+        failures.push({ key: `refused:${sent.errorCode ?? sent.error}`, result: sent })
+        results.push({
+          invoice_id: invoiceId,
+          status: 'failed',
+          error: sent.error,
+          ...(sent.errorCode ? { error_code: sent.errorCode } : {}),
+          ...(journalEntryId ? { journal_entry_id: journalEntryId } : {}),
+        })
+        if (switched) {
+          stoppedAt = index + 1
+          return
+        }
+        continue
+      }
+      const message = sent.data?.message
+      const warning = sent.data?.warning
+      results.push({
+        invoice_id: invoiceId,
+        status: 'sent',
+        ...(typeof message === 'string' ? { message } : {}),
+        ...(typeof warning === 'string' ? { warning } : {}),
+      })
+    }
+  }
+  const actor = getActor()
+  await (actor ? runWithActor({ ...actor, withoutReview: true }, sendEach) : sendEach())
+
+  // Set inside sendEach: read it as assigned there, not as initialised.
+  const stopped = stoppedAt as number | null
+  if (stopped !== null) {
+    log.warn('bulk send stopped: the session may no longer write in this company', {
+      companyId,
+      sent: results.filter((r) => r.status === 'sent').length,
+      left: ids.length - stopped,
+    })
+    const notSent: ExecutorResult = {
+      error: getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.',
+      errorCode: 'ACTIVE_COMPANY_CHANGED',
+      status: 409,
+    }
+    for (const invoiceId of ids.slice(stopped)) {
+      failures.push({ key: 'refused:ACTIVE_COMPANY_CHANGED', result: notSent })
+      results.push({ invoice_id: invoiceId, status: 'failed', error: notSent.error, error_code: 'ACTIVE_COMPANY_CHANGED' })
+    }
+  }
+
+  const nothingHappened =
+    failures.length === results.length && results.every((r) => !r.journal_entry_id)
+  if (nothingHappened && failures.every((f) => f.key === failures[0].key)) {
+    const first = failures[0]
+    if (first.thrown !== undefined) throw first.thrown
+    if (first.result) return first.result
+  }
+  return {
+    data: {
+      results,
+      summary: summarizeBulkSend(results),
+      ...(stopped !== null ? { stopped: 'ACTIVE_COMPANY_CHANGED' } : {}),
     },
   }
 }
@@ -7056,11 +7260,19 @@ async function commitPendingOperationInner(
       ? await personalAttestCap(supabase, companyId, userId, attestInvoiceId)
       : null
   const keyCeiling = opts.actor?.unattendedCommitLimit ?? null
+  //    A batch send (bulk_send_invoices) sends each draft by id at its total
+  //    when it goes out, which an edit after staging can raise: under a key's
+  //    ceiling it is priced on the drafts as they are now, never below its
+  //    staged price, and the executor sends each draft at no more than that.
+  const bulkSendPrice =
+    pendingOp.operation_type === 'bulk_send_invoices' && unattendedCeiling(opts.actor?.type, keyCeiling) !== null
+      ? await bulkSendPriceAtDispatch(supabase, companyId, pendingOp.params, pendingOp.preview_data)
+      : null
   const unattended = exceedsUnattendedLimit({
     actorType: opts.actor?.type,
     limit: attestCap !== null && (keyCeiling === null || keyCeiling <= 0 || attestCap < keyCeiling) ? attestCap : keyCeiling,
     operationType: pendingOp.operation_type,
-    previewData: pendingOp.preview_data,
+    previewData: bulkSendPrice ? { ...pendingOp.preview_data, total_sek: bulkSendPrice.totalSek } : pendingOp.preview_data,
   })
   if (unattended.exceeded) {
     return {
@@ -7072,7 +7284,7 @@ async function commitPendingOperationInner(
       code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED',
       operation_status: 'pending',
       unattended_limit: {
-        attempted: unattended.attempted as number,
+        attempted: unattended.attempted,
         limit: unattended.limit as number,
       },
     }
@@ -7196,6 +7408,12 @@ async function commitPendingOperationInner(
         break
       case 'send_invoice':
         result = await commitSendInvoice(supabase, userId, companyId, pendingOp.params, opts.userEmail)
+        break
+      case 'bulk_send_invoices':
+        result = await commitBulkSendInvoices(supabase, userId, companyId, pendingOp.params, opts.userEmail, {
+          stopAtCompanySwitch: opts.stopAtCompanySwitch === true,
+          ...(bulkSendPrice ? { sekAllowance: bulkSendPrice.perDraft } : {}),
+        })
         break
       case 'mark_invoice_sent':
         result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params)

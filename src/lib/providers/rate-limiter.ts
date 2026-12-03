@@ -1,20 +1,45 @@
-import { createHash } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
 import type { RateLimitConfig } from './types';
 import { getRedis, upstashRestCredentials } from '@/lib/auth/rate-limit-http';
 import { checkExecutionBudget, currentExecutionBudget, executionBudgetSignal, waitInExecutionBudget, waitForExecutionTurn } from '@/lib/http/execution-budget';
 
+let rateKeySecretCache: { secret: string | undefined; key: Buffer } | undefined;
+
 /**
- * The window key for one provider connection: a digest of the credential that
+ * What the window keys are keyed with: a subkey of the secret that seals the
+ * stored provider tokens (PERSONNUMMER_ENCRYPTION_KEY, see consent-tokens.ts),
+ * so every process holding that secret names a connection's window alike.
+ * Without the secret no provider token can be stored; a process then keys its
+ * windows with a random key of its own.
+ */
+function rateKeySecret(): Buffer {
+  const secret = process.env.PERSONNUMMER_ENCRYPTION_KEY || undefined;
+  if (!rateKeySecretCache || rateKeySecretCache.secret !== secret) {
+    rateKeySecretCache = {
+      secret,
+      key: secret
+        ? Buffer.from(hkdfSync('sha256', secret, '', 'accounted:provider-rate-window/key', 32))
+        : randomBytes(32),
+    };
+  }
+  return rateKeySecretCache.key;
+}
+
+/**
+ * The window key for one provider connection, derived from the credential that
  * identifies the connection at the provider (its access token, or Björn
  * Lundén's per-company user key, since BL's token is shared by every company).
  * The clients get no connection row id, and the credential is what the
  * provider meters. A rotated token starts a fresh window; the raw credential
- * never reaches Redis.
+ * never reaches Redis. The key is a Redis key name, so it is keyed: HKDF-SHA256
+ * under rateKeySecret (its extract step is an HMAC with that key), so reading
+ * Redis gives no test of a guessed credential without the secret. It costs
+ * microseconds, as a key a client asks for on every request must.
  */
 export function connectionRateKey(credential: string): string {
-  return createHash('sha256').update(credential).digest('hex').slice(0, 32);
+  return Buffer.from(hkdfSync('sha256', credential, rateKeySecret(), 'accounted:provider-rate-window', 16)).toString('hex');
 }
 
 interface LocalBucket {

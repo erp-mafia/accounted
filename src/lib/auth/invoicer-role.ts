@@ -16,7 +16,11 @@
  *     company-scoped service client (lib/auth/company-scoped-client.ts): the
  *     writes, sending and the voucher it books. A `session` route keeps the
  *     user's own session, so RLS decides what it returns. These routes rely
- *     on these code checks, not on the database.
+ *     on these code checks, not on the database. A database check that names
+ *     the person a scoped route acts for must admit the role as well: the
+ *     delivery a send or mark-sent records does
+ *     (authorize_invoice_delivery_service_actor,
+ *     20261203161700_invoicer_records_invoice_deliveries).
  *   - Pages (dashboard layout): a page outside INVOICER_PAGES redirects to
  *     INVOICER_HOME, and the menu shows only those pages. Next renders a page
  *     in parallel with its layout, and a client navigation does not render

@@ -40,7 +40,7 @@ import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
+import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { formatDate, formatRowAmount } from '@/lib/utils'
 import { cn } from '@/lib/utils'
@@ -125,7 +125,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { StartCard } from '@/components/dashboard/StartCard'
-import { useCompany } from '@/contexts/CompanyContext'
+import { useCapability, useCompany } from '@/contexts/CompanyContext'
+import { CAPABILITY } from '@/lib/entitlements/keys'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
@@ -289,7 +290,9 @@ export default function InvoicesPage() {
           collectionAttention: collectionAttention.all,
           today,
         })
-  const { company } = useCompany()
+  const { company, isSandbox } = useCompany()
+  // Bokför och skicka emails the customers: never from a sandbox, and only with the plan's email sending.
+  const canEmail = useCapability(CAPABILITY.email_send) && !isSandbox
   // The invoicing-only role reaches the invoice list, not the reminder
   // overview or the Peppol failures (lib/auth/invoicer-role.ts): those reads
   // are left out for it instead of being refused on every visit (for #206).
@@ -320,6 +323,9 @@ export default function InvoicesPage() {
   const shiftHeld = useRef(false)
   const [showBulkBookConfirm, setShowBulkBookConfirm] = useState(false)
   const [isBulkBooking, setIsBulkBooking] = useState(false)
+  const [showBulkSendConfirm, setShowBulkSendConfirm] = useState(false)
+  // Drafts sent so far of the batch, while "Bokför och skicka" runs.
+  const [bulkSendProgress, setBulkSendProgress] = useState<{ done: number; total: number } | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   // The last read failed. With no rows on screen the list says so in place
   // of them; rows already on screen stay, with one line above them.
@@ -1046,6 +1052,113 @@ export default function InvoicesPage() {
     }
   }
 
+  // "Bokför och skicka" for the ticked drafts: each one through the same
+  // send as the invoice page's Skicka (POST /api/invoices/[id]/send), one
+  // after another by invoice date, so their numbers follow the dates. A
+  // draft that fails is named and stays ticked; it never stops the rest.
+  // No booking's review is shown here (review_shown: false), so a booking a
+  // booking review rule matches is refused, not stamped as reviewed.
+  // A send that answers `partial` reached the customer but a follow-up step
+  // failed (periodisering, PDF link, payment link): it counts as sent, so it
+  // is never sent again, and the toast names it, as the single send warns.
+  // A switch of the active company in another tab is not about the draft:
+  // the route's door, or the tab guard before the request leaves the tab,
+  // refuses it (ACTIVE_COMPANY_CHANGED) and would refuse every draft left the
+  // same way. The batch stops there, the tab guard is asked to check which
+  // company is active, and the toast says how many went out before.
+  async function handleBulkSend() {
+    const ids = invoices
+      .filter((inv) => selectedIds.has(inv.id) && inv.status === 'draft')
+      .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.id.localeCompare(b.id))
+      .map((inv) => inv.id)
+    if (ids.length === 0) return
+    setBulkSendProgress({ done: 0, total: ids.length })
+    const sent: string[] = []
+    const followUpFailed: string[] = []
+    const failed: Array<{ id: string; error: string }> = []
+    let companyChanged = false
+    for (const id of ids) {
+      try {
+        const res = await fetch(`/api/invoices/${id}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ review_shown: false }),
+        })
+        if (res.ok) {
+          sent.push(id)
+          const data = (await res.json().catch(() => null)) as { partial?: boolean } | null
+          if (data?.partial) followUpFailed.push(id)
+        } else {
+          const body: unknown = await res.json().catch(() => null)
+          const code = (body as { error?: { code?: unknown } } | null)?.error?.code
+          if (code === ACTIVE_COMPANY_CHANGED) {
+            noteActiveCompanyChanged(code)
+            companyChanged = true
+            break
+          }
+          failed.push({
+            id,
+            error: getErrorMessage(body, { context: 'invoice', statusCode: res.status, locale: locale === 'en' ? 'en' : 'sv' }),
+          })
+        }
+      } catch (err) {
+        failed.push({ id, error: getErrorMessage(err, { context: 'invoice', locale: locale === 'en' ? 'en' : 'sv' }) })
+      }
+      setBulkSendProgress({ done: sent.length + failed.length, total: ids.length })
+    }
+
+    const byId = new Map(invoices.map((inv) => [inv.id, inv]))
+    const customerOf = (id: string) => (byId.get(id)?.customer as { name: string } | null)?.name ?? null
+    const followUpCustomers = [...new Set(followUpFailed.map(customerOf).filter((name): name is string => !!name))]
+    const followUpLines =
+      followUpFailed.length > 0
+        ? [
+            t('bulk_send_followup_failed', { count: followUpFailed.length }),
+            followUpCustomers.length > 0
+              ? t('bulk_send_followup_failed_customers', {
+                  count: followUpFailed.length,
+                  customers: followUpCustomers.join(', '),
+                })
+              : '',
+          ]
+        : []
+
+    if (failed.length > 0 || companyChanged) {
+      const named = failed.slice(0, 3).map((f) => {
+        const inv = byId.get(f.id)
+        const customer = customerOf(f.id)
+        const label = inv?.invoice_number ?? (customer ? t('bulk_book_failed_draft_label', { customer }) : null)
+        return label ? `${label}: ${f.error}` : f.error
+      })
+      toast({
+        title: t('bulk_send_partial_title'),
+        description: [
+          companyChanged ? t('bulk_send_company_changed', { sent: sent.length, total: ids.length }) : '',
+          failed.length > 0 ? t('bulk_send_partial_description', { sent: sent.length, failed: failed.length }) : '',
+          ...named,
+          failed.length > 3 ? t('bulk_book_failed_more', { count: failed.length - 3 }) : '',
+          ...followUpLines,
+        ]
+          .filter(Boolean)
+          .join(' '),
+        variant: 'destructive',
+      })
+      selection.deselect(sent)
+    } else {
+      toast({
+        title: t('bulk_send_success_title'),
+        description:
+          followUpLines.length > 0
+            ? [`${t('bulk_send_success_description', { count: sent.length })}.`, ...followUpLines].filter(Boolean).join(' ')
+            : t('bulk_send_success_description', { count: sent.length }),
+      })
+      selection.clear()
+    }
+    setShowBulkSendConfirm(false)
+    setBulkSendProgress(null)
+    fetchInvoices()
+  }
+
   // No quote at all, in any year: the first-time EmptyState below stands
   // alone, with no toolbar, as there is nothing to filter (design.md
   // convention 17). A view or a search without hits keeps the toolbar, so
@@ -1362,11 +1475,18 @@ export default function InvoicesPage() {
             {tCollections('bulk_send', { count: selectedIds.size })}
           </Button>
         ) : (
-          <Button onClick={() => setShowBulkBookConfirm(true)}>
-            {bulkMode === 'issue'
-              ? t('bulk_book_and_send_action', { count: selectedIds.size })
-              : t('bulk_book_action', { count: selectedIds.size })}
-          </Button>
+          <>
+            <Button onClick={() => setShowBulkBookConfirm(true)}>
+              {bulkMode === 'issue'
+                ? t('bulk_book_and_send_action', { count: selectedIds.size })
+                : t('bulk_book_action', { count: selectedIds.size })}
+            </Button>
+            {bulkMode === 'issue' && canEmail && (
+              <Button variant="outline" onClick={() => setShowBulkSendConfirm(true)}>
+                {t('bulk_send_action', { count: selectedDraftCount })}
+              </Button>
+            )}
+          </>
         )}
       </BulkSelectionBar>
 
@@ -1687,6 +1807,27 @@ export default function InvoicesPage() {
             <p>{t('bulk_book_breakdown_sent', { count: selectedSentCount })}</p>
           )}
         </div>
+      </ConfirmationDialog>
+
+      {/* "Bokför och skicka": emails reach the customers and the verifikat
+          are immutable, so the dialog says both before anything goes out. */}
+      <ConfirmationDialog
+        open={showBulkSendConfirm}
+        onOpenChange={(open) => {
+          if (!bulkSendProgress) setShowBulkSendConfirm(open)
+        }}
+        onConfirm={handleBulkSend}
+        isSubmitting={bulkSendProgress !== null}
+        submittingLabel={
+          bulkSendProgress
+            ? t('bulk_send_progress', { done: bulkSendProgress.done, total: bulkSendProgress.total })
+            : undefined
+        }
+        title={t('bulk_send_confirm_title', { count: selectedDraftCount })}
+        warningText={t('bulk_send_confirm_warning')}
+        confirmLabel={t('bulk_send_confirm_label')}
+      >
+        <p className="text-sm">{t('bulk_send_confirm_body', { count: selectedDraftCount })}</p>
       </ConfirmationDialog>
 
       {/* "Skicka till inkasso (N)": each ticked invoice with its bank check
