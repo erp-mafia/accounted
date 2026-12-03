@@ -59,6 +59,7 @@ import {
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
+  fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   parseArcimDocumentResumeMarker,
   PROVIDER_CONNECTION_REFUSED_CODES,
@@ -4178,9 +4179,12 @@ export default function ArcimMigrationWorkspace({
       const kept = resumableDocumentImport(resumeFrom) ? null : await fetchResumableDocumentImport(currentConsentId)
       if (kept) dispatchDocumentImport({ type: 'import-progress', result: kept })
       // One route call per time-budgeted slice; the helper loops until the
-      // server reports the end and feeds running totals back for the UI.
+      // server reports the end and feeds running totals back for the UI. A
+      // slice whose answer never came (a phone that slept) goes on from the
+      // run the server kept, or ends with it once the server finished it.
       const result = await runArcimDocumentImportToCompletion(currentConsentId, {
         resumeFrom: kept ?? resumeFrom,
+        keptRun: () => fetchKeptDocumentImport(currentConsentId),
         onProgress: (progress) =>
           dispatchDocumentImport({ type: 'import-progress', result: progress }),
       })
