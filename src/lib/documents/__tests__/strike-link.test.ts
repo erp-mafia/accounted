@@ -3,15 +3,17 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 const linkDocumentCopyToVoucher = vi.fn()
+const checkDocumentLink = vi.fn()
 vi.mock('@/lib/documents/link-document', () => ({
   linkDocumentCopyToVoucher: (...args: unknown[]) => linkDocumentCopyToVoucher(...args),
+  checkDocumentLink: (...args: unknown[]) => checkDocumentLink(...args),
 }))
 const resolvePeriodStatusForDate = vi.fn()
 vi.mock('@/lib/core/bookkeeping/period-status', () => ({
   resolvePeriodStatusForDate: (...args: unknown[]) => resolvePeriodStatusForDate(...args),
 }))
 
-import { strikeDocumentLink } from '../strike-link'
+import { previewDocumentStrike, strikeDocumentLink } from '../strike-link'
 
 /**
  * Striking the link of an underlag attached to the wrong verifikat: the rules
@@ -36,6 +38,8 @@ function setup(overrides: {
   txPin?: boolean
   siPin?: boolean
   update?: { data: unknown; error?: unknown }
+  /** The document as a read after the update finds it. */
+  reread?: Record<string, unknown> | null
 } = {}) {
   const doc = overrides.doc === undefined
     ? { id: DOC, journal_entry_id: WRONG, is_current_version: true, link_struck_at: null }
@@ -49,8 +53,15 @@ function setup(overrides: {
     link_struck_reason: 'Hör till A12',
     link_struck_copy_id: COPY,
   }
+  let updated = false
   return createTableMockSupabase({
-    document_attachments: (chain) => (isUpdate(chain) ? overrides.update ?? { data: struck } : { data: doc }),
+    document_attachments: (chain) => {
+      if (isUpdate(chain)) {
+        updated = true
+        return overrides.update ?? { data: struck }
+      }
+      return { data: updated && overrides.reread !== undefined ? overrides.reread : doc }
+    },
     journal_entries: (chain) => {
       const id = eqValue(chain, 'id')
       if (id === WRONG) {
@@ -96,8 +107,9 @@ describe('strikeDocumentLink', () => {
     expect(update).toMatchObject({ link_struck_by: 'user-1', link_struck_reason: 'Hör till A12', link_struck_copy_id: COPY })
     // Nothing moves: the update names only the strike's own columns.
     expect(Object.keys(update).sort()).toEqual(['link_struck_at', 'link_struck_by', 'link_struck_copy_id', 'link_struck_reason'])
-    // Only an unstruck row is struck.
+    // Only an unstruck row is struck, on the verifikat the checks read.
     expect(findCalls('document_attachments', 'is')).toContainEqual(['link_struck_at', null])
+    expect(findCalls('document_attachments', 'eq')).toContainEqual(['journal_entry_id', WRONG])
     // The window is read for the date of the verifikat that holds the document.
     expect(resolvePeriodStatusForDate).toHaveBeenCalledWith(supabase, 'company-1', '2026-09-02')
   })
@@ -193,15 +205,155 @@ describe('strikeDocumentLink', () => {
   })
 
   it('answers already struck when another strike of the same link won', async () => {
-    const { supabase } = setup({ update: { data: null } })
+    const { supabase } = setup({
+      update: { data: null },
+      reread: { journal_entry_id: WRONG },
+    })
     expect(await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', input)).toEqual({
       ok: false,
       code: 'DOC_STRIKE_ALREADY_STRUCK',
     })
   })
 
+  it('answers holder changed when a correction carried the document on while the copy was made', async () => {
+    const { supabase } = setup({
+      update: { data: null },
+      reread: { journal_entry_id: '55555555-5555-4555-8555-555555555555' },
+    })
+    expect(await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', input)).toEqual({
+      ok: false,
+      code: 'DOC_STRIKE_HOLDER_CHANGED',
+    })
+  })
+
   it('throws a database failure that is no rule', async () => {
     const { supabase } = setup({ update: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } } })
     await expect(strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', input)).rejects.toThrow()
+  })
+})
+
+describe('previewDocumentStrike', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvePeriodStatusForDate.mockResolvedValue({ period_id: 'p1', status: 'open', lock_date: null })
+    checkDocumentLink.mockResolvedValue({ ok: true, target: {} })
+  })
+
+  function previewSetup(overrides: Parameters<typeof setup>[0] = {}) {
+    return setup({
+      doc: { id: DOC, file_name: 'kvitto.pdf', journal_entry_id: WRONG, is_current_version: true, link_struck_at: null },
+      right: { id: RIGHT, status: 'posted', voucher_series: 'A', voucher_number: 37 },
+      ...overrides,
+    })
+  }
+
+  it('answers what the strike would do from the same rules, and writes nothing', async () => {
+    const { supabase, findCalls } = previewSetup()
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({
+      ok: true,
+      preview: {
+        document_id: DOC,
+        file_name: 'kvitto.pdf',
+        struck_on: { journal_entry_id: WRONG, voucher_series: null, voucher_number: null },
+        copy_to: { journal_entry_id: RIGHT, voucher_series: 'A', voucher_number: 37 },
+        reason: 'Hör till A12',
+      },
+    })
+    // The copy's own link rules are asked, as a copy, without storing it.
+    expect(checkDocumentLink).toHaveBeenCalledWith(supabase, 'company-1', { document_id: DOC, journal_entry_id: RIGHT }, { asCopy: true })
+    expect(linkDocumentCopyToVoucher).not.toHaveBeenCalled()
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+    expect(resolvePeriodStatusForDate).toHaveBeenCalledWith(supabase, 'company-1', '2026-09-02')
+  })
+
+  it('refuses a right verifikat in a locked period, as the strike would', async () => {
+    checkDocumentLink.mockResolvedValue({ ok: false, code: 'PERIOD_LOCKED', details: {} })
+    const { supabase } = previewSetup()
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({ ok: false, code: 'DOC_STRIKE_TARGET_PERIOD_LOCKED' })
+  })
+
+  it.each([
+    ['the underlag of a bank transaction', { txPin: true }, 'DOC_STRIKE_PINNED_TRANSACTION'],
+    ['a draft verifikat', { wrongStatus: 'draft' }, 'DOC_STRIKE_NOT_POSTED'],
+  ] as const)('refuses %s before the copy is asked about', async (_label, overrides, code) => {
+    const { supabase } = previewSetup(overrides as Parameters<typeof setup>[0])
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({ ok: false, code })
+    expect(checkDocumentLink).not.toHaveBeenCalled()
+  })
+
+  it('refuses a locked period of the verifikat holding the document', async () => {
+    resolvePeriodStatusForDate.mockResolvedValue({ period_id: 'p1', status: 'locked', lock_date: null })
+    const { supabase } = previewSetup()
+
+    const result = await previewDocumentStrike(supabase as unknown as SupabaseClient, 'company-1', input)
+
+    expect(result).toEqual({ ok: false, code: 'DOC_STRIKE_PERIOD_LOCKED' })
+    expect(checkDocumentLink).not.toHaveBeenCalled()
+  })
+})
+
+describe('strikeDocumentLink with the verifikat the caller saw', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvePeriodStatusForDate.mockResolvedValue({ period_id: 'p1', status: 'open', lock_date: null })
+    linkDocumentCopyToVoucher.mockResolvedValue({
+      ok: true,
+      document: { id: COPY, journal_entry_id: RIGHT },
+      source_document_id: DOC,
+      target: {},
+      reused: false,
+    })
+  })
+
+  it('refuses a document that is on another verifikat now, before anything is written', async () => {
+    const { supabase, findCalls } = setup()
+
+    const result = await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      holder_journal_entry_id: '55555555-5555-4555-8555-555555555555',
+    })
+
+    expect(result).toEqual({ ok: false, code: 'DOC_STRIKE_HOLDER_CHANGED' })
+    expect(linkDocumentCopyToVoucher).not.toHaveBeenCalled()
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+  })
+
+  it('strikes when the document is still on that verifikat', async () => {
+    const { supabase } = setup()
+
+    const result = await strikeDocumentLink(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      holder_journal_entry_id: WRONG,
+    })
+
+    expect(result.ok).toBe(true)
+  })
+
+  it('reads a verifikat id the same in either case, as the database does', async () => {
+    // The database answers ids in lower case; a caller may send them upper case.
+    const holder = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'
+    const sameHolder = setup({ doc: { id: DOC, journal_entry_id: holder, is_current_version: true, link_struck_at: null } })
+    const struck = await strikeDocumentLink(sameHolder.supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      holder_journal_entry_id: holder.toUpperCase(),
+    })
+    expect(struck.ok).toBe(true)
+
+    const onItself = setup({ doc: { id: DOC, journal_entry_id: holder, is_current_version: true, link_struck_at: null } })
+    const refused = await strikeDocumentLink(onItself.supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      journal_entry_id: holder.toUpperCase(),
+    })
+    expect(refused).toEqual({ ok: false, code: 'DOC_STRIKE_SAME_VERIFIKAT' })
+    expect(onItself.findCalls('document_attachments', 'update')).toEqual([])
   })
 })

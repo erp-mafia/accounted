@@ -474,6 +474,92 @@ Example response `200`:
 
 ---
 
+### `POST /api/v1/companies/{companyId}/documents/{id}/strike`
+
+**Strike the link of a document attached to the wrong posted verifikat, and give the right verifikat a copy.**
+`scope:documents:write · risk:high · idempotent · dry-run`
+
+For an underlag linked to the wrong verifikat. The document stays on that verifikat, struck, with when, who and why (a rättelse of the verifikation, BFL 5 kap 9 §; BFNAR 2013:2 punkt 5.15); it no longer counts as its underlag. The verifikat named by journal_entry_id gets a byte-identical copy. Nothing is deleted or moved, and a strike can never be undone. Only for posted verifikat in an open, unlocked period after the lock date. Dry-runnable. Staged only: a person approves it in Accounted, never a key or an agent.
+
+**Use when:** A document was linked to the wrong posted verifikat and the verifikat it belongs to is known.
+**Do not use for:** A document on an unbooked bank transaction (POST /transactions/{id}/detach-document), the same file on two verifikat (link a copy with POST /documents/{id}/link and copy: true), or a verifikat whose amounts or accounts are wrong (a rättelse of the entry).
+
+**Pitfalls:**
+- Send it with ?stage=true: without it the write answers 400 STAGE_REQUIRED and does nothing. The staged strike is approved by a person in Accounted; the approve endpoint and accounted_approve_pending_operation refuse it.
+- The strike is permanent: DOC_STRIKE_ALREADY_STRUCK on a second try.
+- The verifikat holding the document must be posted (DOC_STRIKE_NOT_POSTED) and its period open (DOC_STRIKE_PERIOD_LOCKED); past a lock only a storno of the verifikat remains.
+- The underlag a bank transaction or a supplier invoice holds as its own cannot be struck: DOC_STRIKE_PINNED_TRANSACTION or DOC_STRIKE_PINNED_SUPPLIER_INVOICE.
+- journal_entry_id is the verifikat the document belongs to, never the one it is on now: DOC_STRIKE_SAME_VERIFIKAT.
+- A staged strike holds to the verifikat its preview named: approved after a correction carried the document on, it answers DOC_STRIKE_HOLDER_CHANGED and strikes nothing.
+- A verifikat left with no other underlag is listed as missing underlag again.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for a person to approve in Accounted: 202 with the pending operation. Absent or false answers 400 STAGE_REQUIRED and does nothing (a dry run still previews); other values are 400. No key approves it: POST /pending-operations/{id}/approve refuses it. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ journal_entry_id: string, reason: string, holder_journal_entry_id?: string }
+```
+
+Example request:
+```json
+{
+  "journal_entry_id": "7a3d…",
+  "reason": "Kvittot hör till A37, inte A36."
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    document: { id: string, handle?: string, file_name: string, journal_entry_id: string, link_struck_at: string, link_struck_by: string, link_struck_reason: string, link_struck_copy_id: string | null },
+    copy: { id: string, journal_entry_id: string, reused: boolean }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "document": {
+      "id": "4f1c…",
+      "file_name": "kvitto.pdf",
+      "journal_entry_id": "2b9e…",
+      "link_struck_at": "2026-11-30T10:15:00Z",
+      "link_struck_by": "9c0d…",
+      "link_struck_reason": "Kvittot hör till A37, inte A36.",
+      "link_struck_copy_id": "5e2a…"
+    },
+    "copy": {
+      "id": "5e2a…",
+      "journal_entry_id": "7a3d…",
+      "reused": false
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `PUT /api/v1/companies/{companyId}/documents/{id}/type`
 
 **Set what an archived document is (its type in Dokument).**

@@ -7153,6 +7153,11 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Underlaget är inte kopplat till någon verifikation, så det finns ingen koppling att stryka.',
     message_en: 'The document is not linked to any verifikat, so there is no link to strike.',
   },
+  DOC_STRIKE_HOLDER_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Underlaget sitter inte längre på verifikationen förslaget gällde. Föreslå strykningen igen.',
+    message_en: 'The document is no longer on the verifikat the proposal named. Propose the strike again.',
+  },
   DOC_STRIKE_ALREADY_STRUCK: {
     httpStatus: 409,
     message_sv: 'Kopplingen är redan struken. En strykning står kvar som den gjordes.',
