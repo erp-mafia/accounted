@@ -14,6 +14,7 @@ import {
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
+  fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   parseArcimDocumentResumeMarker,
   mergeArcimDocumentImportResults,
@@ -1066,5 +1067,155 @@ describe('a run the server kept, after a reload (crm#1581)', () => {
     await expect(fetchResumableDocumentImport('consent-1', down)).resolves.toBeNull()
     await expect(fetchResumableDocumentImport('consent-1', offline)).resolves.toBeNull()
     await expect(fetchResumableDocumentImport('consent-1', older)).resolves.toBeNull()
+  })
+})
+
+describe('a slice answer this tab never got', () => {
+  // Every file already came in on an earlier run, so a new run finds each one
+  // on its verifikat. The tab is a phone that loses the answer of a slice
+  // (about 45 s) when its screen goes off; the server ran and kept that slice.
+  const earlier: DocumentImportRunStatus = {
+    provider: 'fortnox',
+    startedAt: '2026-11-30T09:12:00Z',
+    updatedAt: '2026-11-30T09:37:00Z',
+    complete: true,
+    total: 640,
+    scanned: 640,
+    linked: 637,
+    skipped: 0,
+    unmatched: 3,
+    failed: 0,
+    locked: 0,
+    lockedPeriods: [],
+    unmatchedSamples: [],
+    unreachableSources: [],
+    nextCursor: null,
+    stalled: false,
+  }
+  const rerun = (overrides: Partial<DocumentImportRunStatus>): DocumentImportRunStatus => ({
+    ...earlier,
+    startedAt: '2026-12-01T18:50:30Z',
+    updatedAt: '2026-12-01T18:50:30Z',
+    complete: false,
+    scanned: 92,
+    linked: 0,
+    skipped: 92,
+    unmatched: 0,
+    nextCursor: 'file-092',
+    ...overrides,
+  })
+  const consents = [{ id: 'consent-1', provider: 'fortnox', createdAt: '2026-11-30T08:50:00Z' }]
+  const latestCompletedSieImport = { imported_at: '2026-11-30T09:01:00Z', created_at: '2026-11-30T09:00:00Z' }
+
+  /**
+   * The status route and the import route. Each import call takes the next
+   * step: `kept` is the run the server keeps once it ran that slice, and a
+   * step without an `answer` is a slice whose answer the tab lost.
+   */
+  function server(
+    keptAtStart: DocumentImportRunStatus | null,
+    steps: { kept?: DocumentImportRunStatus; answer?: ArcimDocumentImportResult }[],
+  ) {
+    let kept = keptAtStart
+    return vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (url === ARCIM_MIGRATION_STATUS_ENDPOINT) {
+        return jsonResponse({ consents, latestCompletedSieImport, latestDocumentImport: kept })
+      }
+      const step = steps.shift()
+      if (!step) throw new Error('the server ran out of slices')
+      if (step.kept) kept = step.kept
+      if (!step.answer) throw new TypeError('Failed to fetch')
+      return jsonResponse({ success: true, result: step.answer })
+    })
+  }
+
+  const importBodies = (fetcher: ReturnType<typeof server>) =>
+    fetcher.mock.calls
+      .filter(([url]) => url === ARCIM_DOCUMENT_IMPORT_ENDPOINT)
+      .map(([, init]) => JSON.parse(init?.body as string))
+
+  const run = (fetcher: ReturnType<typeof server>, onProgress = vi.fn()) =>
+    runArcimDocumentImportToCompletion('consent-1', {
+      fetcher,
+      onProgress,
+      wait: vi.fn().mockResolvedValue(undefined),
+      retryDelaysMs: [1, 2, 3],
+      keptRun: () => fetchKeptDocumentImport('consent-1', fetcher),
+    })
+
+  it('continues the run the server kept from a lost first slice, counting what the server did, instead of starting over', async () => {
+    const fetcher = server(earlier, [
+      { kept: rerun({}) },
+      {
+        kept: rerun({ complete: true, scanned: 640, skipped: 637, unmatched: 3, nextCursor: null }),
+        answer: result({ dryRun: false, scanned: 548, linked: 0, skipped: 545, unmatched: 3, total: 640, run: '2026-12-01T18:50:30Z' }),
+      },
+    ])
+    const onProgress = vi.fn()
+
+    const final = await run(fetcher, onProgress)
+
+    // The retry carries the server's point and run id: no second run from the top.
+    expect(importBodies(fetcher)).toEqual([
+      { consentId: 'consent-1', dryRun: false },
+      { consentId: 'consent-1', dryRun: false, cursor: 'file-092', run: '2026-12-01T18:50:30Z' },
+    ])
+    // The panel counts the slice the server ran, not "0 of 640".
+    expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({ scanned: 92, skipped: 92, total: 640 }))
+    expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false })
+  })
+
+  it('ends with the totals of the run the server finished while the tab was away, without another slice', async () => {
+    const fetcher = server(earlier, [
+      {
+        kept: rerun({}),
+        answer: result({
+          dryRun: false, scanned: 92, linked: 0, skipped: 92, unmatched: 0, total: 640, partial: true,
+          nextCursor: 'file-092', run: '2026-12-01T18:50:30Z',
+        }),
+      },
+      // Lost; the server's continuation then carried the silent run to the end.
+      { kept: rerun({ complete: true, scanned: 640, skipped: 637, unmatched: 3, nextCursor: null, driver: 'server' }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher)).toHaveLength(2)
+    expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false, nextCursor: null })
+  })
+
+  it('never takes a run kept before this import began for its own: the retry starts from the top as before', async () => {
+    // The request never reached the server: what it keeps is the earlier run.
+    const fetcher = server(earlier, [
+      {},
+      { answer: result({ dryRun: false, scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640 }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher)).toEqual([
+      { consentId: 'consent-1', dryRun: false },
+      { consentId: 'consent-1', dryRun: false },
+    ])
+    expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, partial: false })
+  })
+
+  it('never takes the tab back to a point the server kept behind it', async () => {
+    const own = '2026-12-01T18:50:30Z'
+    const fetcher = server(null, [
+      {
+        kept: rerun({ scanned: 30, skipped: 30, nextCursor: 'file-030' }),
+        answer: result({ dryRun: false, scanned: 30, linked: 0, skipped: 30, unmatched: 0, total: 640, partial: true, nextCursor: 'file-030', run: own }),
+      },
+      // Answered, but the server could not store it: its point stays at file-030.
+      { answer: result({ dryRun: false, scanned: 30, linked: 0, skipped: 30, unmatched: 0, total: 640, partial: true, nextCursor: 'file-060', run: own }) },
+      {},
+      { answer: result({ dryRun: false, scanned: 580, linked: 0, skipped: 577, unmatched: 3, total: 640, run: own }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-060', 'file-060'])
+    expect(final).toMatchObject({ scanned: 640, skipped: 637, unmatched: 3, partial: false })
   })
 })
