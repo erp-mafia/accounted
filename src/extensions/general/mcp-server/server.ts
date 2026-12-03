@@ -1060,7 +1060,11 @@ function resolveInvoiceLineFromArticle(
   // a gnubok_get_invoice line passes back verbatim.
   if (item.line_type === 'text') {
     if (item.article_id) {
-      throw new Error(`Item ${lineNo}: a text row cannot carry article_id (drop line_type or article_id)`)
+      throw badArgument(
+        `items.${index}.article_id`,
+        `Item ${lineNo}: a text row cannot carry article_id (drop line_type or article_id)`,
+        'En textrad kan inte ha en artikel.',
+      )
     }
     return {
       ...item,
@@ -1089,10 +1093,17 @@ function resolveInvoiceLineFromArticle(
     throw badArgument(`items.${index}.discount_percent`, `Item ${lineNo}: discount_percent must be a number between 0 and 100`)
   }
   if (item.article_id && !article) {
-    throw new Error(`Item ${lineNo}: article ${item.article_id} not found in this company. Use gnubok_list_articles to find valid IDs.`)
+    throw codedRefusal(
+      'INVOICE_CREATE_ARTICLE_INVALID',
+      `Item ${lineNo}: article ${item.article_id} not found in this company. Use gnubok_list_articles to find valid IDs.`,
+    )
   }
   if (article && !article.active) {
-    throw new Error(`Item ${lineNo}: article "${article.name}" is deactivated. Reactivate it with gnubok_update_article (active: true) or drop article_id.`)
+    throw badArgument(
+      `items.${index}.article_id`,
+      `Item ${lineNo}: article "${article.name}" is deactivated. Reactivate it with gnubok_update_article (active: true) or drop article_id.`,
+      'Artikeln är inaktiverad. Aktivera den eller ta bort den från raden.',
+    )
   }
   // The English benämning for an English-language customer (crm#1084).
   const description = item.description?.trim() || (article ? articleLineName(article, language) : undefined)
@@ -1102,12 +1113,18 @@ function resolveInvoiceLineFromArticle(
   let unitPrice = item.unit_price
   if (unitPrice == null && article) {
     if (article.price_excl_vat == null) {
-      throw new Error(`Item ${lineNo}: article "${article.name}" has no price; pass unit_price explicitly.`)
+      throw badArgument(
+        `items.${index}.unit_price`,
+        `Item ${lineNo}: article "${article.name}" has no price; pass unit_price explicitly.`,
+        'Artikeln har inget pris. Ange priset på raden.',
+      )
     }
     if (article.currency && article.currency !== currency) {
-      throw new Error(
+      throw badArgument(
+        `items.${index}.unit_price`,
         `Item ${lineNo}: article "${article.name}" is priced in ${article.currency} but the invoice is in ${currency}. ` +
-        `Set the invoice currency to ${article.currency} or pass unit_price explicitly.`
+        `Set the invoice currency to ${article.currency} or pass unit_price explicitly.`,
+        `Artikelns pris är i ${article.currency}, fakturan i ${currency}. Ange priset på raden eller byt valuta.`,
       )
     }
     unitPrice = article.price_excl_vat
@@ -16630,7 +16647,8 @@ export const tools: McpTool[] = [
       const notFound = itemIds.filter((id) => !found.has(id)).length
 
       if (bookable.length === 0) {
-        throw new Error(
+        throw codedRefusal(
+          'INBOX_BOOK_NOTHING_BOOKABLE',
           `Inga av de ${itemIds.length} valda underlagen kan bokföras: ${notMatched} saknar matchad banktransaktion, ` +
           `${alreadyBooked} är redan bokförda, ${notFound} hittades inte. Matcha underlagen mot en banktransaktion först ` +
           `(gnubok_match_transaction_to_invoice eller "Matcha mot transaktion" under Dokument → Inkommande).`,
@@ -18255,7 +18273,8 @@ export const tools: McpTool[] = [
 
       const [enriched] = await attachBookingSuggestions(supabase, companyId, [tx])
       if (!enriched.booking_suggestion) {
-        throw new Error(
+        throw codedRefusal(
+          'SKATTEKONTO_ROW_NO_RULE',
           enriched.booking_gate === 'requires_employer'
             ? 'Ingen motkontoregel: raden kräver arbetsgivarregistrering (troligen privat A-skatt). Bokför den manuellt.'
             : 'Ingen motkontoregel matchade raden. Bokför den manuellt med gnubok_create_voucher.',
@@ -18559,7 +18578,7 @@ export const tools: McpTool[] = [
           if (first) throw skattekontoLedgerCoverRefusal([coverSkips[0].skattekonto_transaction_id], first, skipped.length)
         }
         const reasons = [...new Set(skipped.map((s) => s.reason))].join(', ')
-        throw new Error(`Inga bokförbara rader: alla ${ids.length} hoppades över (${reasons}).`)
+        throw codedRefusal('SKATTEKONTO_ROWS_NOTHING_BOOKABLE', `Inga bokförbara rader: alla ${ids.length} hoppades över (${reasons}).`)
       }
 
       const bookableIds = bookable.map((r) => r.id)
@@ -24638,7 +24657,7 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase) {
       const type = args.deduction_type as 'rot' | 'rut' | 'gron_teknik'
       if (type !== 'rot' && type !== 'rut' && type !== 'gron_teknik') {
-        throw new Error('deduction_type must be rot, rut or gron_teknik')
+        throw badArgument('deduction_type', 'deduction_type must be rot, rut or gron_teknik')
       }
       const uploadUrl = type === 'gron_teknik' ? GRON_TEKNIK_SERVICE_URL : 'https://www7.skatteverket.se/portal/rotrut/begar-utbetalning/fil'
 
