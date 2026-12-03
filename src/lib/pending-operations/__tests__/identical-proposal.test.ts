@@ -74,6 +74,31 @@ describe('supersedeIdenticalProposals', () => {
     expect(other.findCalls('pending_operations', 'is')).toContainEqual(['batch_id', null])
   })
 
+  // A link of one verifikat to one invoice can exist once (invoice_payments is
+  // unique on journal_entry_id and invoice_id), and an inbox item is deleted
+  // once: an agent that staged the same links again, had the new ones
+  // approved, and left the old ones in the queue saw every old one fail
+  // ("Invoice is already fully paid") when they were approved days later.
+  it.each([
+    ['link_invoice_voucher', { invoice_id: 'inv-1', journal_entry_id: 'je-1', amount: 811 }],
+    ['delete_inbox_item', { inbox_item_id: 'item-1' }],
+  ])('rejects an older identical %s as superseded', async (operationType, params) => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'op-older', params }], error: null })
+    enqueue({ data: [{ id: 'op-older', status: 'pending', operation_type: operationType, risk_level: 'medium' }], error: null })
+    enqueue({ data: [{ id: 'op-older' }], error: null })
+
+    const ids = await supersedeIdenticalProposals(
+      supabase as never,
+      'company-1',
+      { id: 'op-new', operationType, params, batchId: null },
+      REPLACEMENT,
+    )
+
+    expect(ids).toEqual(['op-older'])
+    expect(findCall('pending_operations', 'eq')).toEqual(['company_id', 'company-1'])
+  })
+
   it('never throws: a failed read leaves the twin pending', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: { message: 'connection reset' } })

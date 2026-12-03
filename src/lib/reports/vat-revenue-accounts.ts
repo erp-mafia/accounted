@@ -157,19 +157,22 @@ const emptyDynamicVatAccounts = (): DynamicVatAccounts => ({
   unconfiguredVatAccounts: new Map(),
 })
 
+/** A chart_of_accounts row as the VAT classification reads it. */
+export interface DynamicVatAccountRow {
+  account_number: string
+  account_name: string
+  account_class: number
+  default_vat_rate: number | string | null
+  default_vat_treatment: string | null
+  vat_box?: string | null
+}
+
 /** Explicit account treatments win; accounts without one keep BAS fallback. */
 export async function fetchDynamicVatAccounts(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<DynamicVatAccounts> {
-  const rows = await fetchAllRows<{
-    account_number: string
-    account_name: string
-    account_class: number
-    default_vat_rate: number | string | null
-    default_vat_treatment: string | null
-    vat_box?: string | null
-  }>(
+  const rows = await fetchAllRows<DynamicVatAccountRow>(
     ({ from, to }) => supabase.from('chart_of_accounts')
       .select('account_number, account_name, account_class, default_vat_rate, default_vat_treatment, vat_box')
       .eq('company_id', companyId)
@@ -179,9 +182,19 @@ export async function fetchDynamicVatAccounts(
       .order('account_number', { ascending: true })
       .range(from, to),
   )
+  return dynamicVatAccountsFromRows(rows)
+}
 
+/**
+ * The company's VAT classification from chart rows already read, for a caller
+ * that holds the whole chart (the kontoplan export): the resolution
+ * fetchDynamicVatAccounts applies to the rows it reads. Rows outside classes 2
+ * to 6 classify nothing, as the read above never selects them.
+ */
+export function dynamicVatAccountsFromRows(rows: readonly DynamicVatAccountRow[]): DynamicVatAccounts {
   const result = emptyDynamicVatAccounts()
   for (const row of rows) {
+    if (row.account_class < 2 || row.account_class > 6) continue
     const account = row.account_number
 
     if (row.account_class === 2) {

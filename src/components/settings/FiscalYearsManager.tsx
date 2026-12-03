@@ -4,7 +4,7 @@ import { useTranslations, useLocale } from 'next-intl'
 import { useState, useCallback, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import {
   DestructiveConfirmDialog,
@@ -215,10 +215,7 @@ export function FiscalYearsManager() {
   return (
     <SettingsGroup label={t('fy_heading')} help={t('fy_help')}>
       {isLoading ? (
-        <div className="space-y-2 px-1 py-3">
-          <Skeleton className="h-4 w-48" />
-          <Skeleton className="h-4 w-40" />
-        </div>
+        <SettingsListSkeleton rows={2} lineClassName="h-7" />
       ) : hasError ? (
         <LoadError title={t('fy_load_error_title')} onRetry={() => void retryPeriods()} />
       ) : sorted.length === 0 ? (

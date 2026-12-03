@@ -216,6 +216,28 @@ export function planScheduledRun(schedule: CloudSchedule, now: Date, selfHosted:
   }
 }
 
+/**
+ * What a cron run writes, as it releases its claim, when the backup was given
+ * up on a request that did not answer in time (the run's request deadline, or
+ * a provider's own time limit). It is what a run the platform ended leaves
+ * (planScheduledRun), recorded by the run itself instead of found by the next
+ * one: the first time tonight it is this night's failure and the schedule
+ * stays due, so the next hourly run tries again; when that retry runs out of
+ * time too, the night is a failed attempt. Recorded as a plain failure, the
+ * backup would wait for tomorrow's slot.
+ */
+export function timedOutAttempt(schedule: CloudSchedule, now: Date): Partial<CloudSchedule> {
+  const at = now.toISOString()
+  if (interruptedSinceSlot(schedule, now)) {
+    return {
+      last_auto_sync_at: at,
+      last_auto_sync_status: 'error',
+      last_auto_sync_error: INTERRUPTED_BACKUP_ERROR,
+    }
+  }
+  return { interrupted_at: at, consecutive_failures: (schedule.consecutive_failures ?? 0) + 1 }
+}
+
 /** Due runs in a row without a turn before it is an error: one spill into the next hour is normal. */
 const LEFT_OVER_RUNS_BEFORE_ERROR = 3
 /** The cron runs hourly (vercel.json): this many due runs without a turn is a day. */

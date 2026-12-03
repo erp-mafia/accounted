@@ -12,6 +12,7 @@ import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { loadMappings } from '@/lib/import/sie-import'
 import { readSIERequestFile } from '@/lib/import/sie-intake'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
+import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 
 export const maxDuration = 300
 
@@ -62,6 +63,11 @@ export const POST = withRouteContext('sie_import.execute', async (request,ctx) =
     // travel with the structured code so the client can name them instead of
     // the registry's generic sentence.
     if (error instanceof SIEJobValidationError) return sieJobValidationResponse(error,log,requestId)
+    // The database refused the session's own write (42501), not the file:
+    // the active company was switched in another tab after the door let the
+    // upload in. The job is created last, so nothing started; the tab is told
+    // as for any write from another company's tab, not that it lacks rights.
+    if (refusedByCompanyContext(error)) return errorResponseFromCode('ACTIVE_COMPANY_CHANGED',log,{requestId})
     return errorResponse(error,log,{requestId})
   }
 },{requireWrite:true})

@@ -34,7 +34,7 @@ const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, listLedgerDividendPayouts } = await import('../dividends')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, listLedgerDividendPayouts, listPayoutsAwaitingRecipients } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -455,6 +455,55 @@ describe('listLedgerDividendPayouts', () => {
     mock.setTable('dividends', { data: [{ id: 'd1', status: 'paid', decision_entry_id: 'je-d1', payout_entry_id: 'je-linked' }] })
     const payouts = await listLedgerDividendPayouts(ctx.supabase, COMPANY, 2026)
     expect(payouts.map((p) => [p.journal_entry_id, p.amount])).toEqual([['je-free', 50_000]])
+  })
+})
+
+describe('listPayoutsAwaitingRecipients (who received, from the aktiebok)', () => {
+  const payout = (amount: string) => ({
+    journal_entry_id: 'je-pay',
+    account_number: '2898',
+    debit_amount: amount,
+    journal_entries: { id: 'je-pay', voucher_series: 'A', voucher_number: 7, entry_date: '2026-04-30', description: 'Utdelning' },
+  })
+
+  beforeEach(() => {
+    mock.setTable('dividends', { data: [] })
+  })
+
+  it('splits the payout over the holders on its day, in whole öre summing to the payout', async () => {
+    vi.mocked(fetchEntryLines)
+      .mockResolvedValueOnce([payout('50000.01')] as never)
+      .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
+    const [awaiting, ...rest] = await listPayoutsAwaitingRecipients(ctx, 2026)
+    expect(rest).toEqual([])
+    expect(awaiting).toMatchObject({ journal_entry_id: 'je-pay', voucher: 'A7', amount: 50_000.01 })
+    expect(awaiting!.suggestion).toEqual({
+      as_of: '2026-04-30',
+      rows: [
+        { party_id: ANNA, name: 'Anna Ek', share_count: 600, amount: 30_000.01 },
+        { party_id: BO, name: 'Bo Ek', share_count: 400, amount: 20_000 },
+      ],
+    })
+    expect(vi.mocked(loadShareRegisterData).mock.calls.map((c) => c[1])).toEqual(['2026-04-30'])
+  })
+
+  it("takes today's holders when the aktiebok has none on the payout's day (set up after it)", async () => {
+    vi.mocked(fetchEntryLines)
+      .mockResolvedValueOnce([payout('10000.00')] as never)
+      .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
+    vi.mocked(loadShareRegisterData).mockResolvedValueOnce(register([]) as never)
+    const [awaiting] = await listPayoutsAwaitingRecipients(ctx, 2026)
+    expect(awaiting!.suggestion.as_of).toBe('2026-10-29')
+    expect(awaiting!.suggestion.rows.map((r) => [r.party_id, r.amount])).toEqual([[ANNA, 6_000], [BO, 4_000]])
+  })
+
+  it('suggests no rows when the aktiebok has no holders at all', async () => {
+    vi.mocked(fetchEntryLines)
+      .mockResolvedValueOnce([payout('10000.00')] as never)
+      .mockResolvedValueOnce([{ journal_entry_id: 'je-pay', account_number: '1930' }] as never)
+    vi.mocked(loadShareRegisterData).mockResolvedValue(register([]) as never)
+    const [awaiting] = await listPayoutsAwaitingRecipients(ctx, 2026)
+    expect(awaiting!.suggestion.rows).toEqual([])
   })
 })
 

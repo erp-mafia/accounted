@@ -42,6 +42,8 @@ export interface ToBookBankRow {
   potential_supplier_invoice_id?: string | null
   potential_rot_rut_payout_request_id?: string | null
   potential_journal_entry_id?: string | null
+  /** The matcher's confidence in its verifikat proposal (0..1); numeric, so it may arrive as text. */
+  potential_match_confidence?: number | string | null
 }
 
 /** Where the next page of open bank rows starts, as the route answers it. */

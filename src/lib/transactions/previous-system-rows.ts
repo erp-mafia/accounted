@@ -24,7 +24,9 @@
  * voucher link or payment row of any kind, and no proposed match to a
  * verifikat (linking it to the imported verifikat is the better answer, and
  * the review list holds those rows). A booked, linked or later row is never
- * touched.
+ * touched. While a completed import's bank sweep has still to run
+ * (lib/bookkeeping/sie-bank-sweep-pending.ts), every row it is about to pair
+ * reads as open, so there are no rows to mark until it has run.
  *
  * Marking them is the ignore flag the one-row door sets
  * (lib/transactions/ignore.ts): no verifikat, nothing deleted, a locked
@@ -37,6 +39,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
+import { hasPendingSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 
 /** Ids per `.in()` filter: keeps the PostgREST URL short. */
 const ID_CHUNK = 100
@@ -56,6 +59,8 @@ export interface PreviousSystemRows {
   ids: string[]
   first_date: string | null
   last_date: string | null
+  /** Set while the bank sweep after an import has still to pair rows: none are offered until it has run. */
+  relink_pending?: true
 }
 
 interface RowFilter {
@@ -126,6 +131,9 @@ async function selectRows(
 export async function findPreviousSystemRows(supabase: SupabaseClient, companyId: string): Promise<PreviousSystemRows> {
   const cutoff = await fetchMigrationCoverageEnd(supabase, companyId)
   if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null }
+  if (await hasPendingSIEBankSweep(supabase, companyId)) {
+    return { cutoff, ids: [], first_date: null, last_date: null, relink_pending: true }
+  }
   const rows = await selectRows(supabase, companyId, cutoff)
   return {
     cutoff,
@@ -137,8 +145,12 @@ export async function findPreviousSystemRows(supabase: SupabaseClient, companyId
 
 export type MarkPreviousSystemRowsOutcome =
   | { ok: true; cutoff: string; transaction_ids: string[] }
-  /** no_import: no completed SIE import any more. cutoff_changed: the imported books now end another day. */
-  | { ok: false; reason: 'no_import' | 'cutoff_changed'; cutoff: string | null }
+  /**
+   * no_import: no completed SIE import any more. cutoff_changed: the imported
+   * books now end another day. relink_pending: the bank sweep after an import
+   * has still to pair the rows with the imported verifikat.
+   */
+  | { ok: false; reason: 'no_import' | 'cutoff_changed' | 'relink_pending'; cutoff: string | null }
 
 /**
  * Mark the rows as booked in the previous system: set the ignore flag on
@@ -152,9 +164,10 @@ export async function markPreviousSystemRows(
   companyId: string,
   seenCutoff: string,
 ): Promise<MarkPreviousSystemRowsOutcome> {
-  const { cutoff, ids } = await findPreviousSystemRows(supabase, companyId)
+  const { cutoff, ids, relink_pending } = await findPreviousSystemRows(supabase, companyId)
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
+  if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
 
   const written: string[] = []
   for (let i = 0; i < ids.length; i += ID_CHUNK) {

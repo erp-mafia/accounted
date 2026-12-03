@@ -540,6 +540,12 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
               ? t('provider_sie_instead_note', { provider: provName })
               : t('provider_sie_instead_note_generic')}
           </p>
+          {/* The login is not at hand: the bank need not wait for it, and the act comes back here after. */}
+          {phase === 'connect' && flags.hasBanking && !ctx.findings?.bank.connected ? (
+            <Button variant="ghost" className="mt-2 text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>
+              {t('bank_first')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {phase === 'loading' ? <Wait text={t('provider_reading', { provider: provName })} /> : null}

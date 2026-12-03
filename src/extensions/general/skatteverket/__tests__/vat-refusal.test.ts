@@ -18,15 +18,42 @@ describe('readVatRefusal: Skatteverket\'s own envelope', () => {
   it('says plainly that Skatteverket gave no reason when both messages are null', async () => {
     const refusal = await readVatRefusal(
       refused(400, { kod: 400, meddelandeTillAnvandare: null, meddelandeTillUtvecklare: null }),
-      'draft',
+      'validate',
     )
 
     expect(refusal.status).toBe(400)
     expect(refusal.message).toBe(
-      `Skatteverket tog inte emot utkastet och angav ingen orsak (svarskod 400). Försök igen om en stund. ${E_SERVICE}`,
+      `Skatteverket tog inte emot deklarationen för kontroll och angav ingen orsak (svarskod 400). Försök igen om en stund. ${E_SERVICE}`,
     )
     expect(refusal.message).not.toContain('{')
+    expect(refusal.details).toEqual({ skv_step: 'validate', skv_status: 400, skv_kod: 400 })
+  })
+
+  // A draft written over one already locked for signing: Skatteverket answers
+  // a bare 400, not a 409, and trying again is refused again.
+  it('a draft refused with a bare 400 says the period\'s draft is likely locked, and to sign or unlock it', async () => {
+    const refusal = await readVatRefusal(
+      refused(400, { kod: 400, meddelandeTillAnvandare: null, meddelandeTillUtvecklare: null }),
+      'draft',
+    )
+
+    expect(refusal.message).toBe(
+      'Skatteverket tog inte emot utkastet och angav ingen orsak (svarskod 400). ' +
+        'Det brukar betyda att utkastet för perioden redan är låst för signering hos Skatteverket. ' +
+        'Signera det där, eller lås upp det under Fler åtgärder på momsdeklarationen och skicka igen.',
+    )
+    expect(refusal.message).not.toContain('Försök igen')
     expect(refusal.details).toEqual({ skv_step: 'draft', skv_status: 400, skv_kod: 400 })
+  })
+
+  it('a draft refused with a 400 that gives a reason keeps the reason and the usual next step', async () => {
+    const refusal = await readVatRefusal(
+      refused(400, { kod: 400, meddelandeTillAnvandare: 'Felaktig formatering av uppgift' }),
+      'draft',
+    )
+
+    expect(refusal.message).not.toContain('låst för signering')
+    expect(refusal.message).toMatch(new RegExp(`Försök igen om en stund\\. ${E_SERVICE}$`))
   })
 
   it('gives both of Skatteverket\'s messages verbatim, and in fields', async () => {
@@ -90,7 +117,8 @@ describe('readVatRefusal: Skatteverket\'s own envelope', () => {
 })
 
 describe('readVatRefusal: what to do next follows the status', () => {
-  it('a missing period or redovisare (404) points at the organisation number and the momsperiod', async () => {
+  // "Period saknas" is also what a period that has not ended yet gets.
+  it('a missing period or redovisare (404) asks whether the period has ended, then points at the organisation number and the momsperiod', async () => {
     const refusal = await readVatRefusal(
       refused(404, {
         kod: 404,
@@ -103,7 +131,7 @@ describe('readVatRefusal: what to do next follows the status', () => {
     expect(refusal.message).toBe(
       'Skatteverket tog inte emot utkastet: Period saknas. ' +
         'Skatteverkets detalj: Ingen redovisningsperiod för [202601] kunde hittas. ' +
-        'Kontrollera att företagets organisationsnummer och momsperiod (månad, kvartal eller år) stämmer med det Skatteverket har registrerat.',
+        'Kontrollera att perioden har tagit slut och att företagets organisationsnummer och momsperiod (månad, kvartal eller år) stämmer med det Skatteverket har registrerat.',
     )
   })
 

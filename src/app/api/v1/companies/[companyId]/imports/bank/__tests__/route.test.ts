@@ -554,3 +554,66 @@ describe('POST /api/v1/companies/:companyId/imports/bank (Excel files and unreco
     expect(ingestMock).not.toHaveBeenCalled()
   })
 })
+
+// A PayPal download is the PayPal balance, never the company's bank account:
+// each currency it holds needs its account named, never a default. Synthetic rows.
+describe('POST /api/v1/companies/:companyId/imports/bank (a PayPal download)', () => {
+  const HEADER = 'Date,Time,TimeZone,Name,Type,Status,Currency,Gross,Fee,Net,Transaction ID,Balance,Balance Impact'
+  const usdRow = (date: string, id: string) =>
+    `${date},10:00:00,PDT,Testkund Inc,Express Checkout Payment,Completed,USD,100.00,-3.50,96.50,${id},96.50,Credit`
+  const sekRow = '10/16/2026,10:00:00,PDT,,General Currency Conversion,Completed,SEK,-500.00,0.00,-500.00,TESTV1000000000S,0.00,Debit'
+
+  const callPayPal = (rows: string[], search = '') =>
+    callRoute({ fileContent: [HEADER, ...rows].join('\n'), filename: 'Download.CSV', search })
+
+  beforeEach(() => {
+    supabase = makeSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      bank_file_imports: { data: { id: 'import-1' }, error: null },
+      chart_of_accounts: { data: { account_number: '1933' }, error: null },
+      cash_accounts: { data: { id: 'ca-1933', currency: 'USD', enabled: true, bank_connection_id: null, invoice_payee: false }, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+  })
+
+  it('returns 400 naming every currency without an account, and imports nothing', async () => {
+    const res = await callPayPal([usdRow('10/15/2026', 'TESTV1000000000U'), sekRow])
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.details).toMatchObject({ field: 'currency_accounts', missing_currencies: ['SEK', 'USD'] })
+    expect(startOperationMock).not.toHaveBeenCalled()
+    expect(ingestMock).not.toHaveBeenCalled()
+
+    const partly = await callPayPal([usdRow('10/15/2026', 'TESTV1000000000U'), sekRow], '?currency_accounts=USD:1933')
+    expect((await partly.json()).error.details.missing_currencies).toEqual(['SEK'])
+  })
+
+  it('returns 400 for currency_accounts that are not CODE:ledger pairs', async () => {
+    for (const search of ['?currency_accounts=usd:1933', '?currency_accounts=USD:2440', '?currency_accounts=USD']) {
+      const res = await callPayPal([usdRow('10/15/2026', 'TESTV1000000000U')], search)
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.details.field).toBe('currency_accounts')
+    }
+    expect(ingestMock).not.toHaveBeenCalled()
+  })
+
+  it('imports each currency onto the account named for it', async () => {
+    const res = await callPayPal([usdRow('10/15/2026', 'TESTV1000000000U')], '?currency_accounts=USD:1933')
+
+    expect(res.status).toBe(202)
+    expect(ingestMock.mock.calls[0][4]).toMatchObject({ settlementAccount: '1933' })
+    expect(ingestedRows()).toEqual([expect.objectContaining({ currency: 'USD', amount: 96.5, external_id: 'paypal_TESTV1000000000U:USD' })])
+    expect(completeOperationMock.mock.calls[0][1].result.warnings).toEqual([])
+  })
+
+  it('returns the warning of dates that read both ways with the result', async () => {
+    const res = await callPayPal([usdRow('03/04/2026', 'TESTV1000000000U')], '?currency_accounts=USD:1933')
+
+    expect(res.status).toBe(202)
+    expect(completeOperationMock.mock.calls[0][1].result.warnings).toEqual([
+      expect.stringContaining('månad/dag'),
+    ])
+  })
+})

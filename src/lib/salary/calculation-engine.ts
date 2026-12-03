@@ -6,7 +6,7 @@ import { avgiftAgeTier } from './avgift-tier'
 import { TAX_FREE_REIMBURSEMENT_TYPES } from './account-mapping'
 import { resolveVacationPayRate } from './vacation-pay-rate'
 import { sammaloneVariablePay, settledWithSalary, variableVacationPaidWithSalary } from './variable-vacation-pay'
-import { roundOre } from '@/lib/money'
+import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import type { SalaryCalculationPolicy } from './calculation-policy'
 import { groupOneOffBasesByRate, oneOffTaxForGroup, validateOneOffTaxLine } from './one-off-tax'
 import { isBenefitItemType, resolveTaxableBenefits } from './benefit-payments'
@@ -750,6 +750,24 @@ export function calculateSalary(
       input: { taxable_income: taxableIncome },
       output: taxWithheld,
     })
+  }
+
+  // ─── Step 6a: Skatteavdrag only from cash pay (SFL 10 kap. 3 §) ───
+  // "Skatteavdrag ska göras från kontant ersättning för arbete." Benefits
+  // count in the underlag (SFL 11 kap. 4 §), but the tax is taken out of the
+  // cash pay: with no cash nothing is withheld, a bilförmån included
+  // (Skatteverket, SKV 401), and never more than the cash in whole kronor.
+  // The rest is the employee's slutlig skatt; AGI ruta 001 reports what was
+  // withheld. A negative tax (a correction run) is left as it is.
+  const cashPay = Math.max(0, truncateToWholeKronor(grossSalary))
+  if (taxWithheld > cashPay) {
+    steps.push({
+      label: 'Skatteavdrag begränsat till kontant lön',
+      formula: 'skatteavdrag görs bara från kontant ersättning (SFL 10 kap. 3 §)',
+      input: { tax: taxWithheld, cash_pay: cashPay },
+      output: cashPay,
+    })
+    taxWithheld = cashPay
   }
 
   // Signed, as the booking and the förmån resolver read the rows: a positive

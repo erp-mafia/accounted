@@ -32,6 +32,7 @@ const leaves = vi.hoisted(() => ({
   assertInvoiceVerifikatReversible: vi.fn(async () => {}),
   assertSalaryRunVerifikatReversible: vi.fn(async () => {}),
   assertExpenseClaimVerifikatReversible: vi.fn(async () => {}),
+  reopenSupplierInvoicesPaidByClaimVerifikat: vi.fn(async () => {}),
 }))
 
 vi.mock('@/lib/bookkeeping/payment-sync', async (importOriginal) => ({
@@ -73,6 +74,7 @@ vi.mock('@/lib/salary/run-verifikat-reversal', () => ({
 }))
 vi.mock('@/lib/expenses/claim-verifikat-reversal', () => ({
   assertExpenseClaimVerifikatReversible: leaves.assertExpenseClaimVerifikatReversible,
+  reopenSupplierInvoicesPaidByClaimVerifikat: leaves.reopenSupplierInvoicesPaidByClaimVerifikat,
 }))
 
 import { REVERSAL_HOOKS } from '../reversal-hooks'
@@ -293,10 +295,17 @@ describe('reversal hook list: each hook wraps its function unchanged', () => {
     expect(leaves.assertSalaryRunVerifikatReversible).not.toHaveBeenCalled()
   })
 
-  it('expense-claim-verifikat: before only, assertExpenseClaimVerifikatReversible(supabase, companyId, entry.id)', async () => {
-    expect(hook('expense-claim-verifikat').afterReversal).toBeUndefined()
+  it('expense-claim-verifikat: assertExpenseClaimVerifikatReversible before, reopenSupplierInvoicesPaidByClaimVerifikat after, both by the voucher id', async () => {
     await hook('expense-claim-verifikat').beforeReversal!(ctx)
     expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
+    expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).not.toHaveBeenCalled()
+    await hook('expense-claim-verifikat').afterReversal!(ctx)
+    expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
+  })
+
+  it('expense-claim-verifikat: the storno of Ta bort reopens the supplier invoice the utlägg paid', async () => {
+    await hook('expense-claim-verifikat').afterReversal!({ ...ctx, expenseClaimRemoval: true })
+    expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
   })
 
   it('expense-claim-verifikat: the storno of Ta bort on the claim passes without the check, and only that one', async () => {
@@ -376,10 +385,12 @@ describe('reversal hook list: the storno of a correction', () => {
     await hook('supplier-invoice-registration').afterReversal!(ctxFor('supplier_invoice_registered'))
     await hook('customer-invoice-verifikat').beforeReversal!(ctxFor('invoice_created'))
     await hook('expense-claim-verifikat').beforeReversal!(ctxFor('expense_claim'))
+    await hook('expense-claim-verifikat').afterReversal!(ctxFor('expense_claim'))
     expect(leaves.assertSupplierInvoiceRegistrationReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
     expect(leaves.releaseSupplierInvoiceRegistrationAfterReversal).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
     expect(leaves.assertInvoiceVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
     expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
+    expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
   })
 })
 

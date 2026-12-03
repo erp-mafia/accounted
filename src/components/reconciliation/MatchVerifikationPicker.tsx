@@ -8,6 +8,7 @@ import { CheckIcon, MagnifyingGlassIcon, XMarkIcon } from '@/components/icons'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { matchesVoucherSearch } from '@/lib/reconciliation/voucher-search'
+import { isStrongMatch } from '@/lib/reconciliation/match-strength'
 
 /**
  * Map the endpoint's 0-1 match confidence (attached only when candidates are
@@ -23,7 +24,7 @@ function confidenceMark(
   confidence: number | undefined,
 ): { label: string; variant: 'secondary' | 'outline' | null } | null {
   if (confidence == null) return null
-  if (confidence >= 0.85) return { label: 'Stark träff', variant: null }
+  if (isStrongMatch(confidence)) return { label: 'Stark träff', variant: null }
   if (confidence >= 0.6) return { label: 'Trolig träff', variant: 'secondary' }
   return { label: 'Svag träff', variant: 'outline' }
 }

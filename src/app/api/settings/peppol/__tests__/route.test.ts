@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createMockRequest, createMockRouteParams, createQueuedMockSupabase } from '@/tests/helpers'
 import { PeppolTransportError, registerPeppolTransport, type PeppolTransport } from '@/lib/invoices/peppol-transport'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
 const service = createQueuedMockSupabase()
@@ -288,7 +289,11 @@ describe('/api/settings/peppol', () => {
     const body = await response.json()
     expect(body.error.code).toBe('PEPPOL_REGISTRATION_REJECTED')
     expect(body.error.details).toEqual({ reason: 'registered by another key', code: 'CONNECTOR_PEPPOL_PARTICIPANT_TAKEN' })
-    expect(body.error.message).toMatch(/avvisades/)
+    // The toast says what was refused, as the status line under the switch
+    // does (the row keeps CONNECTOR_PEPPOL_PARTICIPANT_TAKEN), not only that
+    // the registration was refused.
+    expect(body.error.message).toBe(getErrorEntry('CONNECTOR_PEPPOL_PARTICIPANT_TAKEN')!.message_sv)
+    expect(body.error.message_en).toBe(getErrorEntry('CONNECTOR_PEPPOL_PARTICIPANT_TAKEN')!.message_en)
   })
 
   it('POST maps a transient hosted failure to PEPPOL_REGISTRATION_FAILED (502)', async () => {

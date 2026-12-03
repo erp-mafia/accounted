@@ -42,6 +42,7 @@ import type { Notice } from '@/lib/notices/types'
 import { expiringBankConnectionsFrom } from '@/lib/notices/categories'
 import { RECEIPT_UPLOAD_SOURCES, hasBankFeed, skippedSetupSteps, vatDeadlineLine } from '@/lib/onboarding/checklist'
 import { findUnfinishedConnect } from '@/lib/providers/unfinished-connect'
+import { storedBooksMoveStop, unfinishedMove } from '@/lib/onboarding-books/move-stop'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -222,8 +223,8 @@ export async function HemChecklistSection({
       .limit(1)
       .maybeSingle(),
     // A provider connect that stalled before the token: the books step
-    // offers to retry it or upload a SIE file instead. Service client:
-    // provider_consent_tokens has no user policy.
+    // names it as where the move stopped, when this person's own stop does
+    // not say. Service client: provider_consent_tokens has no user policy.
     ENABLED_EXTENSION_IDS.has('arcim-migration')
       ? findUnfinishedConnect(createServiceClient(), companyId, now)
       : Promise.resolve(null),
@@ -239,7 +240,8 @@ export async function HemChecklistSection({
       .eq('company_id', companyId)
       .in('upload_source', [...RECEIPT_UPLOAD_SOURCES])
       .limit(1),
-    // The Kom igång steps this user skipped for this company.
+    // The Kom igång steps this user skipped for this company, and where
+    // their move of the books stopped.
     supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle(),
     isSkatteverketOmbudEnabled(),
     // Appointed but not yet in Skatteverket's register: the step says it waits.
@@ -285,7 +287,11 @@ export async function HemChecklistSection({
       hasMcpKey={hasMcpKey}
       skippedSteps={skippedSetupSteps(userPreferences?.ui_state as UserUiState | null, companyId)}
       vatLine={vatLine}
-      unfinishedConnect={unfinishedConnect ? { provider: unfinishedConnect.provider } : null}
+      unfinishedMove={unfinishedMove({
+        stop: storedBooksMoveStop(userPreferences?.ui_state as UserUiState | null, companyId),
+        unfinishedConnect: unfinishedConnect ? { provider: unfinishedConnect.provider } : null,
+        migrationAvailable: ENABLED_EXTENSION_IDS.has('arcim-migration'),
+      })}
       sieSweep={
         sieSweep
           ? {

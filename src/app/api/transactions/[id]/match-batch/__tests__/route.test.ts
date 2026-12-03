@@ -103,6 +103,15 @@ vi.mock('@/lib/processing-history/append', () => ({
   appendProcessingHistory: mockAppendProcessingHistory,
 }))
 
+// Skatteverket's ROT/RUT payout in the deposit: its plan has its own suite
+// (lib/invoices/__tests__/batch-rot-rut-payouts.test.ts); mocked so it
+// consumes no slot in the queued Supabase mock. Reached only with rot_rut_payouts.
+const { mockPlanPayouts } = vi.hoisted(() => ({ mockPlanPayouts: vi.fn() }))
+vi.mock('@/lib/invoices/batch-rot-rut-payouts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/invoices/batch-rot-rut-payouts')>()
+  return { ...original, batchRotRutPayoutDoor: { ...original.batchRotRutPayoutDoor, plan: mockPlanPayouts } }
+})
+
 vi.mock('@/lib/company/context', () => ({
   requireCompanyId: vi.fn().mockResolvedValue('company-1'),
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
@@ -1192,5 +1201,119 @@ describe('POST /api/transactions/[id]/match-batch with customer receivable rows'
       }),
     )
     expect(mockSupabase.rpc.mock.calls[0][1]).not.toHaveProperty('p_fee_lines')
+  })
+})
+
+// Skatteverket's ROT/RUT payout in the same Bankgirot deposit as the
+// customers' payments: one row per begäran, booked with the payout's own
+// lines (p_payout_lines), the begäran settled by the same verifikat.
+describe('POST /api/transactions/[id]/match-batch with a ROT/RUT payout row', () => {
+  const REQ_UUID = '55555555-5555-4555-8555-555555555555'
+  const allocations = [{ kind: 'customer_invoice', invoice_id: INV_UUID, amount: 3000 }]
+  const rot_rut_payouts = [{ request_id: REQ_UUID, amount: 1250 }]
+  const payoutLines = [
+    { request_id: REQ_UUID, amount: 1250, lines: [{ account_number: '1513', debit_amount: 0, credit_amount: 1250 }] },
+  ]
+  const post = (body: unknown, query = '') =>
+    POST(
+      createMockRequest(`/api/transactions/${TX_UUID}/match-batch${query}`, { method: 'POST', body }),
+      createMockRouteParams({ id: TX_UUID }),
+    )
+  const invoiceDocs = { data: [{ id: INV_UUID, document_type: 'invoice' }], error: null }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'test@test.se' } } })
+    mockDetectExplaining.mockResolvedValue(null)
+    mockPlanPayouts.mockResolvedValue({ ok: true, payouts: payoutLines, recognisedVatSek: { [REQ_UUID]: 0 } })
+  })
+
+  it('401 without a session', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
+    expect((await post({ allocations, rot_rut_payouts })).status).toBe(401)
+    expect(mockPlanPayouts).not.toHaveBeenCalled()
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('400 for a payout row on a supplier batch, the same begäran twice, more than 10, a bad id or a zero amount', async () => {
+    const supplier = [{ kind: 'supplier_invoice', supplier_invoice_id: SI_UUID, amount: 1000 }]
+    expect((await post({ allocations: supplier, rot_rut_payouts })).status).toBe(400)
+    expect((await post({ allocations, rot_rut_payouts: [...rot_rut_payouts, ...rot_rut_payouts] })).status).toBe(400)
+    const eleven = Array.from({ length: 11 }, (_, i) => ({
+      request_id: `55555555-5555-4555-8555-5555555555${String(i).padStart(2, '0')}`,
+      amount: 1,
+    }))
+    expect((await post({ allocations, rot_rut_payouts: eleven })).status).toBe(400)
+    expect((await post({ allocations, rot_rut_payouts: [{ request_id: 'not-a-uuid', amount: 1250 }] })).status).toBe(400)
+    expect((await post({ allocations, rot_rut_payouts: [{ request_id: REQ_UUID, amount: 0 }] })).status).toBe(400)
+    expect(mockPlanPayouts).not.toHaveBeenCalled()
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('404 BATCH_TX_NOT_FOUND for a row outside the company, before the payout is planned', async () => {
+    enqueue(invoiceDocs)
+    enqueue({ data: null, error: null }) // transactions: the row's date
+    const response = await post({ allocations, rot_rut_payouts }, '?dry_run=true')
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('BATCH_TX_NOT_FOUND')
+    expect(mockPlanPayouts).not.toHaveBeenCalled()
+  })
+
+  it('a refusal of the plan answers with its code, nothing written', async () => {
+    enqueue(invoiceDocs)
+    enqueue({ data: { date: '2026-11-24' }, error: null })
+    mockPlanPayouts.mockResolvedValue({ ok: false, code: 'BATCH_ROT_RUT_REQUEST_NOT_OPEN', details: { request_id: REQ_UUID } })
+    const response = await post({ allocations, rot_rut_payouts })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('BATCH_ROT_RUT_REQUEST_NOT_OPEN')
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('200 books through the RPC with the payout lines as p_payout_lines, and answers what it settled', async () => {
+    enqueue(invoiceDocs)
+    enqueue({ data: { date: '2026-11-24' }, error: null })
+    enqueue({
+      data: {
+        ok: true,
+        journal_entry_id: 'je-rut-1',
+        voucher_series: 'A',
+        voucher_number: 42,
+        tx_id: TX_UUID,
+        allocations: [],
+        total_allocated: 3000,
+        total_fees: 0,
+        total_debts: 0,
+        total_rot_rut_payouts: 1250,
+        rot_rut_payouts: [{ request_id: REQ_UUID, status: 'paid', amount: 1250 }],
+        leftover: 0,
+      },
+      error: null,
+    })
+    enqueue({ data: { id: 'je-rut-1', company_id: 'company-1', status: 'posted', lines: [] }, error: null }) // engine door reload
+    const response = await post({ allocations, rot_rut_payouts })
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(response)
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({
+      journal_entry_id: 'je-rut-1',
+      total_rot_rut_payouts: 1250,
+      rot_rut_payouts: [{ request_id: REQ_UUID, status: 'paid', amount: 1250 }],
+    })
+    expect(mockPlanPayouts).toHaveBeenCalledWith(mockSupabase, 'company-1', {
+      payouts: rot_rut_payouts,
+      paymentDate: '2026-11-24',
+      invoiceIds: [INV_UUID],
+      cashLines: {},
+    })
+    expect(mockSupabase.rpc).toHaveBeenCalledWith(
+      'match_batch_allocate',
+      expect.objectContaining({ p_tx_id: TX_UUID, p_allocations: allocations, p_payout_lines: payoutLines }),
+    )
+    // The begäran is settled: the other rows' hints at it die.
+    expect(mockClearSuggestions).toHaveBeenCalledWith(mockSupabase, 'company-1', 'rot_rut_payout_request', REQ_UUID, {
+      exceptTransactionId: TX_UUID,
+    })
   })
 })
