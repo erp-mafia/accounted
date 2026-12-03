@@ -111,6 +111,16 @@ describe('POST /skattekonto/transaktioner/:id/bokfor', () => {
     expect(res.status).toBe(404)
   })
 
+  // The booking names a lock the engine refused (a locked period, the lock
+  // date) PERIOD_LOCKED: the door answers 423 with the code and its sentence.
+  it('maps PERIOD_LOCKED to 423 with the code and the Swedish sentence', async () => {
+    const sentence = 'Datumet 2026-01-15 ligger i en låst räkenskapsperiod. Lås upp perioden eller hoppa över raden.'
+    vi.mocked(bokforSkattekontoTransaction).mockRejectedValue(new SkattekontoBookingError(sentence, 'PERIOD_LOCKED'))
+    const res = await findRoute().handler(makeRequest(), makeContext())
+    expect(res.status).toBe(423)
+    expect(await res.json()).toEqual({ error: sentence, code: 'PERIOD_LOCKED' })
+  })
+
   it('creates the draft with the guard on when there is no body (the historical call)', async () => {
     vi.mocked(bokforSkattekontoTransaction).mockResolvedValue({ id: 'je-draft-1' } as never)
     const ctx = makeContext()

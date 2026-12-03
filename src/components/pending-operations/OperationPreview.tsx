@@ -23,6 +23,7 @@ import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-in
 import { AttachDocumentPreview } from '@/components/bookkeeping/AttachDocumentPreview'
 import { MatchTransactionInvoicePreview } from '@/components/bookkeeping/MatchTransactionInvoicePreview'
 import { LinkDocumentsPreview } from './LinkDocumentsPreview'
+import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { ProposalDocument } from './ProposalDocument'
@@ -1256,6 +1257,8 @@ export function OperationPreview({
         return template ? <MatchInvoiceFacts data={op.preview_data} /> : <MatchTransactionInvoicePreview data={op.preview_data} />
       case 'link_documents_to_vouchers':
         return <LinkDocumentsPreview data={op.preview_data} />
+      case 'bulk_send_invoices':
+        return <BulkSendInvoicesPreview data={op.preview_data} />
       case 'link_document_to_voucher':
         return (
           <LinkDocumentToVoucherPreview
