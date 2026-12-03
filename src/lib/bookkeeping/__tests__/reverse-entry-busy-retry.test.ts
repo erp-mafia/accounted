@@ -38,7 +38,8 @@ vi.mock('@/lib/core/bookkeeping/storno-target', () => ({
 
 import { cancelOrphanedEntry, reverseEntry } from '../engine'
 import { CASH_ACCOUNT_BUSY_RETRY, isCashAccountBusy } from '../cash-account-busy'
-import { BookkeepingDatabaseError, EntryAlreadyReversedError } from '../errors'
+import { BookkeepingDatabaseError, EntryAlreadyReversedError, bookkeepingErrorResponse } from '../errors'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const BUSY = { code: 'PT409', message: 'CASH_ACCOUNT_OPERATION_BUSY', details: null, hint: null }
 const OK = { data: null, error: null }
@@ -233,6 +234,50 @@ describe('reverseEntry: the storno under the busy company lock', () => {
     expect(failure).toBeInstanceOf(Error)
     expect(isCashAccountBusy(failure)).toBe(false)
     expect(compareAndSets).toHaveLength(1)
+    expect(rpcCalls('cancel_orphaned_entry')).toHaveLength(1)
+  })
+})
+
+// Any error Postgres raises rolls the compare-and-set back, as the busy
+// refusal does: the original stays posted, so "already reversed" told the
+// person it was undone and let callers count it as done.
+describe('reverseEntry: a compare-and-set the database refused for another reason', () => {
+  const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout', details: null, hint: null }
+
+  it('answers a retryable failure, not "already reversed", once its storno is cancelled again', async () => {
+    const { supabase, compareAndSets, rpcCalls } = buildSupabase({ compareAndSets: [{ data: null, error: TIMEOUT }] })
+
+    const failure = await undo(supabase).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(BookkeepingDatabaseError)
+    expect(failure).not.toBeInstanceOf(EntryAlreadyReversedError)
+    expect(failure).toMatchObject({ code: 'BOOKKEEPING_DATABASE_ERROR', operation: 'mark_original_reversed', pgCode: '57014' })
+    expect(getErrorEntry('BOOKKEEPING_DATABASE_ERROR')?.retryable).toBe(true)
+    expect(bookkeepingErrorResponse(failure)?.status).toBe(500)
+    // Sent once: only the busy lock is waited out.
+    expect(compareAndSets).toHaveLength(1)
+    // The original stands: the storno is cancelled and the bank row stays booked.
+    expect(rpcCalls('cancel_orphaned_entry')).toHaveLength(1)
+    expect(rpcCalls('release_reversed_entry_transactions')).toEqual([])
+  })
+
+  it('keeps "already reversed" when the storno could not be cancelled: it stands for the original', async () => {
+    const { supabase } = buildSupabase({
+      compareAndSets: [{ data: null, error: TIMEOUT }],
+      cancels: [{ data: null, error: { code: '55000', message: 'cancel_orphaned_entry: the fiscal period of journal entry is closed or locked' } }],
+    })
+
+    await expect(undo(supabase)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+  })
+
+  it.each([
+    ['a request that never got an answer', { code: '', message: 'TypeError: fetch failed' }],
+    ["a gateway's page", { message: 'Supabase answered HTTP 504 without JSON: 504 Gateway Time-out' }],
+  ])('keeps "already reversed" for %s: the compare-and-set may have landed', async (_failure, error) => {
+    const { supabase, rpcCalls } = buildSupabase({ compareAndSets: [{ data: null, error }] })
+
+    await expect(undo(supabase)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+
     expect(rpcCalls('cancel_orphaned_entry')).toHaveLength(1)
   })
 })
