@@ -26,13 +26,19 @@ export interface SlpComputation {
   base: number
   rate: number
   /** SLP already booked during the period on 7530, 7532 and 7533 (net of
-   *  credits): the tax booked month by month, or the 7533/2514 pair of
-   *  supplier-invoice lines flagged apply_slp. Subtracted from the proposal
-   *  so bokslut never books the same tax twice; a net credit is not
-   *  subtracted (it would raise the proposal) and is said instead. */
+   *  credits) outside the year-end verifikat: the tax booked month by month,
+   *  or the 7533/2514 pair of supplier-invoice lines flagged apply_slp.
+   *  Subtracted from the proposal so bokslut never books the same tax twice;
+   *  a net credit is not subtracted (it would raise the proposal) and is said
+   *  instead. */
   slpAlreadyPosted: number
   /** slpAlreadyPosted per account, for the words that say what was counted. */
   slpAlreadyPostedByAccount: Array<{ accountNumber: string; amount: number }>
+  /** What the year-end verifikat hold on the same accounts: this step's own
+   *  posting (with its storno or rättelse), and in a closed year the
+   *  resultatavslut. Subtracted in full after the credit rule above, so once
+   *  the step has posted its proposal a later run proposes nothing more. */
+  slpPostedAtYearEnd: number
   slpAmount: number
 }
 
@@ -79,7 +85,9 @@ export async function calculateSarskildLoneskatt(
  * A difference within BOOKED_SLP_TOLERANCE_KR is rounding and is not
  * proposed. More booked than the base gives is never proposed back as a
  * negative amount, and a net credit never raises the proposal: the card says
- * either instead.
+ * either instead. What the year-end verifikat hold (this step's own posting)
+ * is counted apart from the credit rule, so a run after the step has posted
+ * proposes nothing more.
  */
 export async function assessSarskildLoneskatt(
   supabase: SupabaseClient,
@@ -91,6 +99,8 @@ export async function assessSarskildLoneskatt(
     account_number: string | null
     debit_amount: number | string | null
     credit_amount: number | string | null
+    journal_entry_id: string
+    journal_entries?: VerifikatLink
   }
   // Two-step entry-lines fetch (see lib/bookkeeping/entry-lines.ts). One
   // query covers both the SLP base (7410-7419) and the SLP already booked
@@ -102,6 +112,7 @@ export async function assessSarskildLoneskatt(
   try {
     data = await fetchEntryLines<Row>({
       supabase,
+      entryColumns: 'id, source_type, reverses_id, correction_of_id',
       lineColumns: 'account_number, debit_amount, credit_amount',
       filterEntries: (q: EntryLinesQuery) =>
         q
@@ -110,7 +121,6 @@ export async function assessSarskildLoneskatt(
           .in('status', ['posted', 'reversed']),
       filterLines: (q: EntryLinesQuery) =>
         q.in('account_number', [...PENSION_ACCOUNTS, ...BOOKED_SLP_ACCOUNTS]),
-      attachEntriesAs: null,
     })
   } catch (err) {
     throw new Error(
@@ -129,17 +139,27 @@ export async function assessSarskildLoneskatt(
   )
   // Double-count guard: the SLP booked during the year sits on these accounts
   // in this same fiscal period, so subtracting it leaves exactly the
-  // unprovisioned remainder.
-  const slpAlreadyPostedByAccount = BOOKED_SLP_ACCOUNTS
+  // unprovisioned remainder. The year-end verifikat are kept apart: this
+  // step's own posting is the year's tax whatever else the accounts hold.
+  const yearEnd = yearEndVerifikat(data.flatMap((row) => (row.journal_entries ? [row.journal_entries] : [])))
+  const slpRows = data.filter((row) => row.account_number != null && isBookedSlpAccount(row.account_number))
+  const byAccount = (rows: Row[]) => BOOKED_SLP_ACCOUNTS
     .map((accountNumber) => ({
       accountNumber,
-      amount: roundOre(netDebit(data.filter((row) => row.account_number === accountNumber))),
+      amount: roundOre(netDebit(rows.filter((row) => row.account_number === accountNumber))),
     }))
     .filter((row) => row.amount !== 0)
+  const slpAlreadyPostedByAccount = byAccount(slpRows.filter((row) => !yearEnd.has(row.journal_entry_id)))
   const slpAlreadyPosted = sumOre(slpAlreadyPostedByAccount.map((row) => row.amount))
+  const postedAtYearEndByAccount = byAccount(slpRows.filter((row) => yearEnd.has(row.journal_entry_id)))
+  const slpPostedAtYearEnd = sumOre(postedAtYearEndByAccount.map((row) => row.amount))
   // A net credit (a correction of last year's tax booked this year, say) is
-  // not this year's tax booked: it never raises the proposal.
-  const counted = Math.max(0, slpAlreadyPosted)
+  // not this year's tax booked: it never raises the proposal. The year-end
+  // verifikat count after that rule, so a credit never eats the step's own
+  // posting and has it proposed again. A closed year's resultatavslut is a
+  // year-end verifikat too: it takes back what the year booked, and a year
+  // closed on tax booked during the year counts nothing, as before.
+  const counted = roundOre(Math.max(0, Math.max(0, slpAlreadyPosted) + slpPostedAtYearEnd))
 
   const manualAdjustment = options.manualAdjustment ?? 0
   const base = roundOre(Math.max(0, pensionCostsBooked + manualAdjustment))
@@ -158,11 +178,26 @@ export async function assessSarskildLoneskatt(
     rate: SLP_RATE,
     slpAlreadyPosted,
     slpAlreadyPostedByAccount,
+    slpPostedAtYearEnd,
     slpAmount,
   }
 
   const baseText = `pensionskostnaderna på konto 7410-7419${manualAdjustment !== 0 ? ` och justeringen på ${kr(manualAdjustment)}` : ''} (${kr(base)})`
-  const countedText = `24,26 % av ${baseText} är ${kr(slpOnBase)}. Bokfört under året: ${bookedText(slpAlreadyPostedByAccount, slpAlreadyPosted)}.`
+  const countedText = `24,26 % av ${baseText} är ${kr(slpOnBase)}.`
+    + (slpAlreadyPostedByAccount.length > 0
+      ? ` Bokfört under året: ${bookedText(slpAlreadyPostedByAccount, slpAlreadyPosted)}.`
+      : '')
+    + (slpPostedAtYearEnd !== 0
+      ? ` Bokfört i bokslutet: ${bookedText(postedAtYearEndByAccount, slpPostedAtYearEnd)}.`
+      : '')
+  // The credit not counted, said wherever the step shows the tax.
+  const creditWarnings = slpAlreadyPosted < 0
+    ? [
+      `Särskild löneskatt bokförd under året är ett kreditsaldo: ${bookedText(slpAlreadyPostedByAccount, slpAlreadyPosted)}, `
+        + 'till exempel en rättelse av förra årets skatt. '
+        + (counted === 0 ? 'Det räknas inte av, så förslaget är 24,26 % av årets pensionskostnader.' : 'Det räknas inte av.'),
+    ]
+    : []
 
   if (slpAmount === 0) {
     if (counted === 0) return { proposal: null, completed: null }
@@ -174,14 +209,17 @@ export async function assessSarskildLoneskatt(
         description: withinRounding && gap !== 0
           ? `${countedText} Skillnaden, ${kr(Math.abs(gap))}, är avrundning och föreslås inte.`
           : countedText,
-        amount: slpAlreadyPosted,
+        amount: counted,
         status: 'booked',
-        warnings: withinRounding
-          ? []
-          : [
-            `Det bokförda är ${kr(-gap)} mer än 24,26 % av pensionskostnaderna, så inget belopp föreslås. `
-              + 'Ingår pensionskostnader från andra konton än 7410-7419 i underlaget kan det stämma, annars behöver den bokförda skatten rättas.',
-          ],
+        warnings: [
+          ...(withinRounding
+            ? []
+            : [
+              `Det bokförda är ${kr(-gap)} mer än 24,26 % av pensionskostnaderna, så inget belopp föreslås. `
+                + 'Ingår pensionskostnader från andra konton än 7410-7419 i underlaget kan det stämma, annars behöver den bokförda skatten rättas.',
+            ]),
+          ...creditWarnings,
+        ],
       },
     }
   }
@@ -211,16 +249,42 @@ export async function assessSarskildLoneskatt(
           line_description: 'Beräknad särskild löneskatt på pensionskostnader',
         },
       ],
-      warnings: slpAlreadyPosted < 0
-        ? [
-          `Kontona för särskild löneskatt har ett kreditsaldo för året: ${bookedText(slpAlreadyPostedByAccount, slpAlreadyPosted)}, `
-            + 'till exempel en rättelse av förra årets skatt. Det räknas inte av, så förslaget är 24,26 % av årets pensionskostnader.',
-        ]
-        : [],
+      warnings: creditWarnings,
       computation: computation as unknown as Record<string, unknown>,
     },
     completed: null,
   }
+}
+
+/** A verifikat as {@link yearEndVerifikat} reads it. */
+interface VerifikatLink {
+  id: string
+  source_type: string | null
+  reverses_id: string | null
+  correction_of_id: string | null
+}
+
+/**
+ * The year-end verifikat among `entries`: source_type 'year_end', which this
+ * step books its disposition as (the year-end close books its resultatavslut
+ * so too) and which no rättelse changes, unlike the verifikat's text; and,
+ * among `entries`, the storno or rättelse of one, link by link, so a stornoed
+ * posting of this step's counts as nothing and is proposed again.
+ */
+function yearEndVerifikat(entries: VerifikatLink[]): Set<string> {
+  const unique = [...new Map(entries.map((entry) => [entry.id, entry])).values()]
+  const chain = new Set(unique.filter((entry) => entry.source_type === 'year_end').map((entry) => entry.id))
+  for (let grew = true; grew;) {
+    grew = false
+    for (const entry of unique) {
+      if (chain.has(entry.id)) continue
+      if ([entry.reverses_id, entry.correction_of_id].some((id) => id != null && chain.has(id))) {
+        chain.add(entry.id)
+        grew = true
+      }
+    }
+  }
+  return chain
 }
 
 /** "3 500 kr (konto 7530: 2 000 kr och konto 7533: 1 500 kr)", or "5 822 kr på konto 7530" for one account. */

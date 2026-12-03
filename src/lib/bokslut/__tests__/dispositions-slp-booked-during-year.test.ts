@@ -76,7 +76,7 @@ function month(n: number, slp: number): { id: string; lines: Line[] } {
 }
 
 /** Supabase over a few tables, applying the filters the real queries use. */
-function supabaseWith(entries: Array<{ id: string; lines: Line[] }>): SupabaseClient {
+function supabaseWith(entries: Array<{ id: string; lines: Line[]; source_type?: string }>): SupabaseClient {
   const tables: Record<string, Row[]> = {
     fiscal_periods: [{
       id: 'period-1',
@@ -89,11 +89,12 @@ function supabaseWith(entries: Array<{ id: string; lines: Line[] }>): SupabaseCl
     }],
     company_settings: [{ company_id: 'company-1', entity_type: 'aktiebolag' }],
     companies: [{ id: 'company-1', entity_type: 'aktiebolag' }],
-    journal_entries: entries.map(({ id }) => ({
+    journal_entries: entries.map(({ id, source_type }) => ({
       id,
       company_id: 'company-1',
       fiscal_period_id: 'period-1',
       status: 'posted',
+      source_type: source_type ?? 'manual',
     })),
     journal_entry_lines: entries.flatMap((entry) =>
       entry.lines.map((line, index) => ({ id: `${entry.id}-${index}`, journal_entry_id: entry.id, ...line })),
@@ -193,5 +194,40 @@ describe('year-end step: särskild löneskatt booked month by month on 7530', ()
       expect.objectContaining({ kind: 'sarskild_loneskatt', resultEffect: -2_911 }),
     ])
     expect(result.completedDispositions?.map((d) => d.kind)).not.toContain('sarskild_loneskatt')
+  })
+
+  it('proposes nothing more once its own särskild löneskatt is posted beside a credit, and takes the booked bolagsskatt', async () => {
+    // A year without the monthly tax, and a 1 000 kr credit on 7530 (last
+    // year's tax corrected, say): the step proposes the year's 5 822 kr.
+    const year = [
+      ...fullYear(0),
+      {
+        id: 'credit',
+        lines: [
+          { account_number: '7530', debit_amount: 0, credit_amount: 1_000 },
+          { account_number: '2943', debit_amount: 1_000, credit_amount: 0 },
+        ],
+      },
+    ]
+    const first = await buildDispositionsProposal(supabaseWith(year), 'company-1', 'period-1')
+    const slp = first.proposals.find((p) => p.kind === 'sarskild_loneskatt')
+    expect(slp?.amount).toBe(5_822)
+
+    // The step posts it as a year_end verifikat, and the tax on the result after it.
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(20_600)
+    const posted = { id: 'disposition', source_type: 'year_end', lines: slp!.lines }
+    const supabase = supabaseWith([...year, posted])
+    const result = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+
+    // Not the 1 000 kr the credit would otherwise leave, pending in the tax.
+    expect(result.proposals.map((p) => p.kind)).not.toContain('sarskild_loneskatt')
+    expect(result.taxBasis?.pending).toEqual([])
+    expect(result.completedDispositions).toContainEqual(
+      expect.objectContaining({ kind: 'sarskild_loneskatt', status: 'booked', amount: 5_822 }),
+    )
+    expect(result.completedDispositions).toContainEqual(
+      expect.objectContaining({ kind: 'bolagsskatt', status: 'booked', amount: 20_600 }),
+    )
+    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
   })
 })

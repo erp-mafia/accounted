@@ -4,6 +4,7 @@ import {
   calculateSarskildLoneskatt,
   SLP_RATE,
 } from '../tax-provision/sarskild-loneskatt-calculator'
+import type { ProposedDisposition } from '../types'
 
 type LineFixture = { account_number: string; debit_amount: number; credit_amount: number }
 type EntryFixture = {
@@ -11,6 +12,10 @@ type EntryFixture = {
   status: 'posted' | 'reversed' | 'draft' | 'cancelled'
   company_id?: string
   fiscal_period_id?: string
+  source_type?: string
+  description?: string
+  reverses_id?: string
+  correction_of_id?: string
   lines: LineFixture[]
 }
 
@@ -441,6 +446,170 @@ describe('särskild löneskatt booked during the year', () => {
   it('proposes nothing from a net credit alone', async () => {
     const entries = [slpEntry('correction', '7530', -1_000)]
     expect(await assessSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')).toEqual({
+      proposal: null,
+      completed: null,
+    })
+  })
+})
+
+/**
+ * The verifikat the year-end step books for `proposal`, as the
+ * bokslutsdispositioner POST books it: source_type year_end, the proposal's
+ * own lines.
+ */
+function postedByTheStep(id: string, proposal: ProposedDisposition): EntryFixture {
+  return {
+    id,
+    status: 'posted',
+    source_type: 'year_end',
+    description: `Bokslutsdisposition: ${proposal.label}`,
+    lines: proposal.lines.map(({ account_number, debit_amount, credit_amount }) => ({
+      account_number, debit_amount, credit_amount,
+    })),
+  }
+}
+
+/** The storno of `original`: its lines with the sides swapped, linked by reverses_id. */
+function stornoOf(original: EntryFixture, id: string): EntryFixture {
+  return {
+    id,
+    status: 'posted',
+    source_type: 'storno',
+    reverses_id: original.id,
+    lines: original.lines.map((line) => ({
+      account_number: line.account_number, debit_amount: line.credit_amount, credit_amount: line.debit_amount,
+    })),
+  }
+}
+
+/** The year-end close's resultatavslut: every result account of `entries` back to zero against 2099. */
+function resultatavslut(id: string, entries: EntryFixture[]): EntryFixture {
+  const net = new Map<string, number>()
+  for (const line of entries.flatMap((entry) => entry.lines)) {
+    if (line.account_number < '3' || line.account_number >= '9') continue
+    net.set(line.account_number, (net.get(line.account_number) ?? 0) + line.debit_amount - line.credit_amount)
+  }
+  const lines: LineFixture[] = [...net]
+    .filter(([, amount]) => amount !== 0)
+    .map(([account_number, amount]) => ({
+      account_number, debit_amount: Math.max(-amount, 0), credit_amount: Math.max(amount, 0),
+    }))
+  const result = lines.reduce((sum, line) => sum + line.credit_amount - line.debit_amount, 0)
+  lines.push({ account_number: '2099', debit_amount: Math.max(-result, 0), credit_amount: Math.max(result, 0) })
+  return { id, status: 'posted', source_type: 'year_end', description: 'Årsbokslut 2025', lines }
+}
+
+describe('after the year-end step has posted its own proposal', () => {
+  it('proposes 2 426 kr beside a 1 000 kr credit, and nothing once that is posted', async () => {
+    // 10 000 kr of premiums and a 1 000 kr credit on 7530 the same year.
+    const before = [pensionEntry('premium', 'posted', 10_000), slpEntry('correction', '7530', -1_000)]
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries(before), 'co', 'fp')
+    // 24,26 % of 10 000 kr; the credit counts as nothing.
+    expect(first.proposal?.amount).toBe(2_426)
+
+    const after = [...before, postedByTheStep('disposition', first.proposal!)]
+    const second = await assessSarskildLoneskatt(makeSupabaseWithEntries(after), 'co', 'fp')
+
+    // Not the 1 000 kr the credit would leave if it ate the step's posting.
+    expect(second.proposal).toBeNull()
+    expect(await calculateSarskildLoneskatt(makeSupabaseWithEntries(after), 'co', 'fp')).toBeNull()
+    expect(second.completed).toMatchObject({ kind: 'sarskild_loneskatt', status: 'booked', amount: 2_426 })
+    // sv-SE writes the minus as U+2212.
+    expect(second.completed!.description).toMatch(/Bokfört under året: [-−]1\s000\skr på konto 7530\./)
+    expect(second.completed!.description).toMatch(/Bokfört i bokslutet: 2\s426\skr på konto 7533\./)
+    // The credit is still said, and still not counted.
+    expect(second.completed!.warnings).toHaveLength(1)
+    expect(second.completed!.warnings[0]).toContain('kreditsaldo')
+    expect(second.completed!.warnings[0]).toContain('Det räknas inte av.')
+    expect(second.completed!.warnings[0]).not.toMatch(/[–—]/)
+  })
+
+  it('proposes only what the monthly tax on 7530 leaves, and nothing once that is posted', async () => {
+    // January to June carry their tax (485,20 kr a month), July to December do not.
+    const months = Array.from({ length: 12 }, (_, i) =>
+      i < 6 ? premiumWithMonthlySlp(`month-${i + 1}`, '7530', 485.2) : pensionEntry(`month-${i + 1}`, 'posted', 2_000))
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries(months), 'co', 'fp')
+    // 5 822,40 for the year less 2 911,20 booked: 2 911,20, in whole kronor.
+    expect(first.proposal).toMatchObject({
+      amount: 2_911,
+      computation: { slpAlreadyPosted: 2_911.2, slpPostedAtYearEnd: 0 },
+    })
+
+    const after = [...months, postedByTheStep('disposition', first.proposal!)]
+    const second = await assessSarskildLoneskatt(makeSupabaseWithEntries(after), 'co', 'fp')
+
+    expect(second.proposal).toBeNull()
+    // 2 911,20 + 2 911 is 0,20 kr short of the year's tax: rounding.
+    expect(second.completed).toMatchObject({ status: 'booked', amount: 5_822.2, warnings: [] })
+    expect(second.completed!.description).toContain('konto 7530')
+    expect(second.completed!.description).toContain('avrundning')
+  })
+
+  it('takes a correction pair within the year as nothing booked', async () => {
+    // 1 000 kr booked on 7530 by mistake and taken back the same year.
+    const entries = [...twelvePremiums(), slpEntry('mistake', '7530', 1_000), slpEntry('taken-back', '7530', -1_000)]
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+    expect(first.proposal).toMatchObject({ amount: 5_822, warnings: [], description: 'Debet 7533, kredit 2514.' })
+
+    const after = [...entries, postedByTheStep('disposition', first.proposal!)]
+    const second = await assessSarskildLoneskatt(makeSupabaseWithEntries(after), 'co', 'fp')
+    expect(second.proposal).toBeNull()
+    expect(second.completed).toMatchObject({ status: 'booked', amount: 5_822, warnings: [] })
+  })
+
+  it('proposes the tax again, once, when the step\'s posting is stornoed', async () => {
+    const before = [pensionEntry('premium', 'posted', 10_000), slpEntry('correction', '7530', -1_000)]
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries(before), 'co', 'fp')
+    const posted = postedByTheStep('disposition', first.proposal!)
+    const entries = [...before, { ...posted, status: 'reversed' as const }, stornoOf(posted, 'storno')]
+
+    const again = await assessSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+
+    expect(again.proposal).toMatchObject({ amount: 2_426, computation: { slpPostedAtYearEnd: 0 } })
+  })
+
+  it('counts a rättelse of the step\'s posting as what it became', async () => {
+    const premium = pensionEntry('premium', 'posted', 10_000)
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries([premium]), 'co', 'fp')
+    const posted = postedByTheStep('disposition', first.proposal!)
+    // Corrected to 2 000 kr: the storno and the corrected verifikat.
+    const corrected: EntryFixture = {
+      id: 'corrected',
+      status: 'posted',
+      source_type: 'correction',
+      correction_of_id: posted.id,
+      lines: [
+        { account_number: '7533', debit_amount: 2_000, credit_amount: 0 },
+        { account_number: '2514', debit_amount: 0, credit_amount: 2_000 },
+      ],
+    }
+    const entries = [
+      premium,
+      slpEntry('credit', '7530', -1_000),
+      { ...posted, status: 'reversed' as const },
+      stornoOf(posted, 'storno'),
+      corrected,
+    ]
+
+    const result = await calculateSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+
+    // 2 426 less the 2 000 kr it was corrected to; the credit still counts as nothing.
+    expect(result).toMatchObject({
+      amount: 426,
+      computation: { slpAlreadyPosted: -1_000, slpPostedAtYearEnd: 2_000 },
+    })
+  })
+
+  it('proposes nothing and shows no card in a closed year, the resultatavslut taking back what the year booked', async () => {
+    // Half the year's tax booked monthly, the rest by the step, then the year closed.
+    const months = twelveMonthsOfSlp('7530').slice(0, 6)
+    const premiums = Array.from({ length: 6 }, (_, i) => pensionEntry(`premium-${i + 7}`, 'posted', 2_000))
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries([...months, ...premiums]), 'co', 'fp')
+    const booked = [...months, ...premiums, postedByTheStep('disposition', first.proposal!)]
+
+    const closed = [...booked, resultatavslut('closing', booked)]
+
+    expect(await assessSarskildLoneskatt(makeSupabaseWithEntries(closed), 'co', 'fp')).toEqual({
       proposal: null,
       completed: null,
     })
