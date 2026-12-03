@@ -17,8 +17,8 @@
  *
  * Branches the fixture reaches (see 'reaches every branch' below): an OCR hit,
  * an end-to-end debit, a Swedbank amount debit, a refused settle that leaves a
- * hint, a refused settle whose hint is refused (the heuristics run), strong,
- * weak and ambiguous supplier matches, a strong match the pool no longer
+ * hint, a refused settle whose hint is refused (the heuristics run), strong
+ * and weak supplier matches and a tie that gets no hint, a strong match the pool no longer
  * holds, ROT/RUT 1:1 and set, a ROT/RUT hint that fails, claims between rows
  * and between the split and the passes, a mapping rule that books and one
  * that wants review, a complete and an incomplete split and one that throws,
@@ -766,10 +766,12 @@ describe('ingestTransactions suggestion passes (characterisation)', () => {
     expect(updated('potential_supplier_invoice_id', 'si-refused')).toBe(true)
     // A refused hint falls through to the heuristics: weak, then the mapping rule books.
     expect(updated('potential_supplier_invoice_id', 'si-kontor')).toBe(true)
-    // Supplier heuristics: strong (once: the pool drains), weak, ambiguous.
+    // Supplier heuristics: strong (once: the pool drains), weak, and a tie
+    // (two invoices of the amount in their windows) that names neither.
     expect(writes.filter((w) => (w.payload as Row)?.potential_supplier_invoice_id === 'si-ocr')).toHaveLength(1)
     expect(updated('potential_supplier_invoice_id', 'si-weak')).toBe(true)
-    expect(updated('potential_supplier_invoice_id', 'si-amb-1')).toBe(true)
+    expect(updated('potential_supplier_invoice_id', 'si-amb-1')).toBe(false)
+    expect(updated('potential_supplier_invoice_id', 'si-amb-2')).toBe(false)
     expect(updated('potential_supplier_invoice_id', 'si-split')).toBe(false)
     expect(updated('potential_supplier_invoice_id', 'si-e2e')).toBe(false)
     // ROT/RUT: 1:1, the set, the hint that fails.

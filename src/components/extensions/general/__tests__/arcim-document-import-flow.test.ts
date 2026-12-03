@@ -11,12 +11,14 @@ import {
   ArcimDocumentImportRequestError,
   arcimDocumentImportReducer,
   arcimDocumentReconnectPlan,
+  discoverArcimDocuments,
   documentImportProgress,
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
   fetchKeptDocumentImport,
   fetchResumableDocumentImport,
+  finishedDocumentImport,
   parseArcimDocumentResumeMarker,
   mergeArcimDocumentImportResults,
   requestArcimDocumentImport,
@@ -1280,5 +1282,183 @@ describe('a slice answer this tab never got', () => {
     })
     expect(importBodies(fetcher)[1]).toEqual({ consentId: 'consent-1', dryRun: false, cursor: 'file-092', run: '2026-12-01T18:50:30Z' })
     expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 92, total: 640 }))
+  })
+})
+
+describe('the offer after a run the server finished on this connection', () => {
+  // Every file came in on an earlier run; the latest run found each one in
+  // place, and the server's continuation carried it to the end.
+  const finished: DocumentImportRunStatus = {
+    provider: 'fortnox',
+    startedAt: '2026-12-01T18:50:30Z',
+    updatedAt: '2026-12-01T19:07:30Z',
+    complete: true,
+    total: 640,
+    scanned: 640,
+    linked: 0,
+    skipped: 637,
+    unmatched: 3,
+    failed: 0,
+    locked: 0,
+    lockedPeriods: [],
+    unmatchedSamples: [],
+    unreachableSources: [],
+    nextCursor: null,
+    driver: 'server',
+    consentId: 'consent-1',
+    stalled: false,
+  }
+  // Connected and migrated before the run.
+  const consents = [{ id: 'consent-1', provider: 'fortnox', createdAt: '2026-11-30T08:50:00Z' }]
+  const latestCompletedSieImport = { imported_at: '2026-11-30T09:01:00Z', created_at: '2026-11-30T09:00:00Z' }
+  const kept = (run: Partial<DocumentImportRunStatus> | null = {}) => ({
+    run: run === null ? null : { ...finished, ...run },
+    provider: 'fortnox',
+    notBefore: [consents[0].createdAt, latestCompletedSieImport.imported_at],
+  })
+
+  /** The status route, and the dry run that looks at the source: every file is still there. */
+  function server(
+    statusBody: unknown = { consents, latestCompletedSieImport, latestDocumentImport: finished },
+    statusCode = 200,
+  ) {
+    return vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      url === ARCIM_MIGRATION_STATUS_ENDPOINT
+        ? jsonResponse(statusBody, statusCode)
+        : jsonResponse({
+            success: true,
+            result: result({ dryRun: true, scanned: 640, linked: 637, unmatched: 3, total: 640 }),
+          }),
+    )
+  }
+
+  /** "Hämta underlag": the look at the source, as the panel's state after it. */
+  const look = async (fetcher: typeof fetch) =>
+    arcimDocumentImportReducer(
+      arcimDocumentImportReducer(INITIAL_ARCIM_DOCUMENT_IMPORT_STATE, {
+        type: 'discovery-started',
+        provider: 'fortnox',
+        migrationSucceeded: true,
+      }),
+      await discoverArcimDocuments('consent-1', fetcher),
+    )
+
+  it('leads with the run: when it finished and how many are on their verifikat, instead of offering every file again', async () => {
+    const fetcher = server()
+
+    const offered = await look(fetcher)
+
+    expect(offered).toMatchObject({
+      phase: 'offered',
+      found: 640,
+      finished: {
+        kind: 'complete',
+        date: '2026-12-01T19:07:30Z',
+        present: 637,
+        total: 640,
+        unmatched: 3,
+        locked: 0,
+        failed: 0,
+        unreachable: false,
+      },
+    })
+    // The look is a dry run beside the status read: nothing is fetched until asked.
+    const importBodies = fetcher.mock.calls
+      .filter(([url]) => url === ARCIM_DOCUMENT_IMPORT_ENDPOINT)
+      .map(([, init]) => JSON.parse(init?.body as string))
+    expect(importBodies).toEqual([{ consentId: 'consent-1', dryRun: true }])
+  })
+
+  it('leads with a finished run that placed no file too: what it left out says why fetching again would not help', () => {
+    expect(finishedDocumentImport(kept({ skipped: 0, unmatched: 640 }), 'consent-1')).toMatchObject({
+      present: 0,
+      total: 640,
+      unmatched: 640,
+    })
+  })
+
+  it("takes a run recorded before runs named their connection as this connection's", () => {
+    const { consentId: _named, ...unnamed } = finished
+
+    expect(finishedDocumentImport({ ...kept(), run: unnamed }, 'consent-1')).toMatchObject({ present: 637, total: 640 })
+  })
+
+  it('offers the files as before when no finished run of this connection holds them', () => {
+    // Stopped part-way: fetching continues it.
+    expect(
+      finishedDocumentImport(kept({ complete: false, scanned: 92, skipped: 92, nextCursor: 'file-092', stalled: true }), 'consent-1'),
+    ).toBeNull()
+    // Finished over an empty list: it says nothing about the files there now.
+    expect(
+      finishedDocumentImport(kept({ total: 0, scanned: 0, skipped: 0, unmatched: 0 }), 'consent-1'),
+    ).toBeNull()
+    // Another provider's, or another connection's.
+    expect(finishedDocumentImport(kept({ provider: 'bokio' }), 'consent-1')).toBeNull()
+    expect(finishedDocumentImport(kept({ consentId: 'consent-2' }), 'consent-1')).toBeNull()
+    // No run recorded, or the server could not say.
+    expect(finishedDocumentImport(kept(null), 'consent-1')).toBeNull()
+    expect(finishedDocumentImport(null, 'consent-1')).toBeNull()
+  })
+
+  it('offers the files as before after a ledger import or a connection made since the run', async () => {
+    // A migration run again since may have replaced the verifikat the files went on.
+    const ledgerSince = server({
+      consents,
+      latestCompletedSieImport: { imported_at: '2026-12-02T10:00:00Z', created_at: '2026-12-02T09:59:00Z' },
+      latestDocumentImport: finished,
+    })
+    expect(await look(ledgerSince)).toMatchObject({ phase: 'offered', found: 640, finished: null })
+    // Connected since: another database may sit behind the connection.
+    expect(
+      finishedDocumentImport({ ...kept({ consentId: undefined }), notBefore: ['2026-12-02T10:00:00Z', null] }, 'consent-1'),
+    ).toBeNull()
+  })
+
+  it('offers the files as before when the server cannot say where the run stands', async () => {
+    expect(await look(server({ error: 'boom' }, 500))).toMatchObject({ phase: 'offered', found: 640, finished: null })
+
+    const offline = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (url === ARCIM_MIGRATION_STATUS_ENDPOINT) throw new TypeError('Failed to fetch')
+      return jsonResponse({ success: true, result: result({ dryRun: true, scanned: 640, total: 640 }) })
+    })
+    expect(await look(offline)).toMatchObject({ phase: 'offered', found: 640, finished: null })
+  })
+
+  it('fails the look as before when the dry run is refused, whatever the server keeps', async () => {
+    const refused = vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      url === ARCIM_MIGRATION_STATUS_ENDPOINT
+        ? jsonResponse({ consents, latestCompletedSieImport, latestDocumentImport: finished })
+        : jsonResponse({ error: { code: PROVIDER_DOCUMENT_SCOPES_REQUIRED } }, 403),
+    )
+
+    await expect(discoverArcimDocuments('consent-1', refused)).rejects.toMatchObject({
+      problem: { code: PROVIDER_DOCUMENT_SCOPES_REQUIRED, reconnectRequired: true },
+    })
+  })
+
+  it('drops the run once the panel moves on: a new look, or an import that finished', async () => {
+    const offered = await look(server())
+
+    const lookingAgain = arcimDocumentImportReducer(offered, {
+      type: 'discovery-started',
+      provider: 'fortnox',
+      migrationSucceeded: true,
+    })
+    expect(lookingAgain.finished).toBeUndefined()
+
+    const importing = arcimDocumentImportReducer(offered, { type: 'import-started' })
+    const done = arcimDocumentImportReducer(importing, {
+      type: 'import-succeeded',
+      result: result({ dryRun: false, scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640 }),
+    })
+    expect(done).toMatchObject({ phase: 'complete', result: { skipped: 637 } })
+    expect(done.finished).toBeUndefined()
+
+    // A reconnect from a note on the offer comes back to it, run and all.
+    const back = arcimDocumentImportReducer(arcimDocumentImportReducer(offered, { type: 'reconnect-started' }), {
+      type: 'reconnect-cancelled',
+      phase: 'offered',
+    })
+    expect(back.finished).toEqual(offered.finished)
   })
 })

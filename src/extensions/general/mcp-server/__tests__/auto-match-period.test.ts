@@ -9,7 +9,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { tools } from '../server'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 
-vi.mock('@/lib/invoices/invoice-matching', () => ({
+// The scorer is a stand-in; which of its matches tie is the real rule.
+vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-matching')>()),
   loadInvoiceMatchPool: vi.fn(),
   matchInvoiceCandidates: vi.fn(),
 }))
@@ -128,6 +130,42 @@ describe('gnubok_auto_match_period: dry run', () => {
     expect(loadInvoiceMatchPool).toHaveBeenCalledWith(supabase, 'company-1')
     expect(matchInvoiceCandidates).toHaveBeenCalledTimes(3)
     for (const call of vi.mocked(matchInvoiceCandidates).mock.calls) expect(call[1]).toBe(pool)
+  })
+
+  // A payment that fits two open invoices equally well names neither, at any
+  // bar an agent sets: which one it paid is the person's call (the bank
+  // feed's own rule, offeredInvoiceMatch). The tool proposed the first.
+  it('never proposes a row that fits two open invoices equally, at any threshold', async () => {
+    const txs = [
+      { id: 't1', date: '2026-03-01', amount: 9500, currency: 'SEK', description: 'Hyra', merchant_name: null, reference: null, journal_entry_id: null, invoice_id: null, cash_account_id: null },
+    ]
+    const supabase = makeTxMock(txs)
+    vi.mocked(loadInvoiceMatchPool).mockResolvedValue({ invoices: [] })
+    vi.mocked(matchInvoiceCandidates).mockReturnValue(found([
+      { invoice: { id: 'i-march', invoice_number: '1003', total: 9500, customer: { name: 'Hyresgäst Ett' } }, confidence: 0.95, matchReason: 'Exakt belopp + kund' },
+      { invoice: { id: 'i-april', invoice_number: '1004', total: 9500, customer: { name: 'Hyresgäst Ett' } }, confidence: 0.95, matchReason: 'Exakt belopp + kund' },
+    ]))
+
+    const tool = tools.find((t) => t.name === 'gnubok_auto_match_period')!
+    const result = (await tool.execute(
+      { date_from: '2026-03-01', date_to: '2026-03-31', confidence_threshold: 0.5, dry_run: true },
+      'company-1',
+      'user-1',
+      supabase,
+    )) as {
+      proposed_matches: number
+      below_threshold: number
+      no_match_found: number
+      proposals: Array<{ decision: string; invoice_id?: string; tied_invoices?: Array<{ invoice_id: string }> }>
+    }
+
+    expect(result.proposed_matches).toBe(0)
+    expect(result.below_threshold).toBe(0)
+    expect(result.no_match_found).toBe(0)
+    expect(result.proposals).toHaveLength(1)
+    expect(result.proposals[0].decision).toBe('tie')
+    expect(result.proposals[0].invoice_id).toBeUndefined()
+    expect(result.proposals[0].tied_invoices?.map((i) => i.invoice_id)).toEqual(['i-march', 'i-april'])
   })
 
   it('truncates when more transactions match than max_transactions', async () => {
