@@ -856,7 +856,7 @@ import { mcpCallShadow, type McpCallShadow } from './permission-shadow'
 import { startPackageForTool } from '@/lib/modules/package-doors'
 import { packageOffToolError, packageStartRefusal } from '@/lib/modules/package-gate'
 import { createHash, randomUUID } from 'node:crypto'
-import { AgentExtractionSchema, fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
+import { AgentExtractionSchema, agentReadingWipes, fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 import { extractAndMirror } from '@/lib/documents/inbox-extraction/extract-and-mirror'
 import { mirrorExtractionToDocument } from '@/lib/documents/inbox-extraction/mirror-extraction'
 import { ARCHIVE_ONLY_SKIP } from '@/lib/documents/archive-only'
@@ -30492,6 +30492,19 @@ export const tools: McpTool[] = [
       }
       if (item.created_supplier_invoice_id) {
         throw new Error('Inbox item is already linked to a supplier invoice and cannot be modified')
+      }
+      // A key left out reads as null (AgentExtractionSchema), but never over a
+      // value the stored reading has: that would wipe it without a word.
+      const wipes = agentReadingWipes(args.extracted_data, item.extracted_data)
+      if (wipes.length > 0) {
+        throw fieldValidationError(
+          'Invalid extracted_data',
+          wipes.map((path) => ({
+            field: `extracted_data.${path}`,
+            en: 'left out, but the stored reading has a value: send it, or null to clear it',
+            sv: 'Saknas, men den sparade tolkningen har ett värde: skicka det, eller null för att tömma fältet.',
+          })),
+        )
       }
       // What a person decided is final: the replacement carries their
       // corrected fields and their purchase category (the schema strips any

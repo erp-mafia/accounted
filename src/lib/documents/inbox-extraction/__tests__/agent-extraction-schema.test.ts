@@ -6,7 +6,7 @@
  * document does not have. A key that may not be null stays required.
  */
 import { describe, it, expect } from 'vitest'
-import { AgentExtractionSchema } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
+import { AgentExtractionSchema, agentReadingWipes } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 
 /** Only what a short receipt shows: no org number, bankgiro, reference, unit price or account. */
 function sparseReading(): Record<string, unknown> {
@@ -79,6 +79,57 @@ describe('AgentExtractionSchema: a key left out that may be null reads as null',
     balanceSheetAccount.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, accountSuggestion: '1930' }]
     expect(pathsOf(balanceSheetAccount)).toEqual(['lineItems.0.accountSuggestion'])
 
-    expect(pathsOf({ ...sparseReading(), supplier: undefined })).toEqual(['supplier'])
+    const { supplier: _supplier, ...noSupplier } = sparseReading()
+    void _supplier
+    expect(pathsOf(noSupplier)).toEqual(['supplier'])
+  })
+
+  it('fills nothing in an object that carries a key of its own: a misspelled key is refused as before', () => {
+    // The schema strips an unknown key, so filling the real one with null
+    // would lose the value without a word.
+    const misspelledOrgNumber = sparseReading()
+    misspelledOrgNumber.supplier = { name: 'Exempel Kafé AB', organizationNumber: '5560125790' }
+    expect(pathsOf(misspelledOrgNumber)).toEqual([
+      'supplier.orgNumber',
+      'supplier.vatNumber',
+      'supplier.address',
+      'supplier.bankgiro',
+      'supplier.plusgiro',
+    ])
+
+    const misspelledVatRate = sparseReading()
+    misspelledVatRate.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, vat_rate: 12 }]
+    expect(pathsOf(misspelledVatRate)).toEqual(['lineItems.0.unitPrice', 'lineItems.0.vatRate', 'lineItems.0.accountSuggestion'])
+  })
+})
+
+describe('agentReadingWipes: a key left out never wipes what the stored reading found', () => {
+  const stored = {
+    supplier: { name: 'Exempel Kafé AB', orgNumber: null, vatNumber: null, address: null, bankgiro: '991-2346', plusgiro: null },
+    invoice: { invoiceNumber: 'F-1', invoiceDate: '2026-11-30', dueDate: '2026-12-30', paymentReference: '4711', currency: 'SEK' },
+    lineItems: [{ description: 'Lunch', quantity: 1, unitPrice: 100, lineTotal: 125, vatRate: 12, accountSuggestion: null }],
+    totals: { subtotal: 100, vatAmount: 25, total: 125 },
+    vatBreakdown: [],
+  }
+
+  it('names each left-out key the stored reading has a value for, and none it has null for', () => {
+    expect(agentReadingWipes(sparseReading(), stored)).toEqual([
+      'supplier.bankgiro',
+      'invoice.dueDate',
+      'invoice.paymentReference',
+      'totals.subtotal',
+      'totals.vatAmount',
+    ])
+  })
+
+  it('names nothing when the agent sends the key, null included, or nothing is stored', () => {
+    const complete = {
+      ...sparseReading(),
+      supplier: { name: 'Exempel Kafé AB', bankgiro: null },
+      invoice: { invoiceNumber: 'F-1', invoiceDate: '2026-11-30', dueDate: '2026-12-30', paymentReference: '4711', currency: 'SEK' },
+      totals: { subtotal: 100, vatAmount: 25, total: 125 },
+    }
+    expect(agentReadingWipes(complete, stored)).toEqual([])
+    expect(agentReadingWipes(sparseReading(), null)).toEqual([])
   })
 })
