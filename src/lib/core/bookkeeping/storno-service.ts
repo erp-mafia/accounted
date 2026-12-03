@@ -14,6 +14,7 @@ import {
   releaseBankRowsOfReversedEntry,
 } from '@/lib/bookkeeping/engine'
 import { linkBusinessEventToDraft, type BusinessEventLink } from '@/lib/bookkeeping/business-event-link'
+import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
 import { storedLineValues } from '@/lib/bookkeeping/line-balance'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
@@ -58,6 +59,7 @@ import {
   TargetPeriodClosedError,
   TargetPeriodLockedError,
   UnattendedCommitLimitExceededError,
+  stornoCompareAndSetRefusal,
 } from '@/lib/bookkeeping/errors'
 
 /**
@@ -643,9 +645,15 @@ export async function correctEntry(
     }
   })
 
-  const { error: reversalLinesError } = await supabase
-    .from('journal_entry_lines')
-    .insert(reversalLineInserts)
+  // Refused with CASH_ACCOUNT_OPERATION_BUSY while another booking of the
+  // company is being numbered; a refused insert writes nothing, so it is
+  // tried again on the shared bounded waits (cash-account-busy.ts). So are
+  // the corrected lines and the compare-and-set below, which come after this
+  // storno holds its number.
+  const { error: reversalLinesError } = await retryWhileCashAccountBusy(
+    async () => await supabase.from('journal_entry_lines').insert(reversalLineInserts),
+    (outcome) => isCashAccountBusy(outcome.error),
+  )
 
   if (reversalLinesError) {
     await cancelEntry(supabase, companyId, userId, reversalEntry.id)
@@ -755,9 +763,10 @@ export async function correctEntry(
       ...line,
     }))
 
-    const { error: correctedLinesError } = await supabase
-      .from('journal_entry_lines')
-      .insert(correctedLineInserts)
+    const { error: correctedLinesError } = await retryWhileCashAccountBusy(
+      async () => await supabase.from('journal_entry_lines').insert(correctedLineInserts),
+      (outcome) => isCashAccountBusy(outcome.error),
+    )
 
     if (correctedLinesError) {
       await cancelEntry(supabase, companyId, userId, correctedEntry.id)
@@ -794,15 +803,19 @@ export async function correctEntry(
   let recordRelinkError: string | undefined
   if (!moved) {
     // ===== Mark original as reversed (CAS guard: only if still 'posted') =====
-    const { data: updatedOriginal, error: casError } = await supabase
-      .from('journal_entries')
-      .update({
-        status: 'reversed',
-        reversed_by_id: reversalEntry.id,
-      })
-      .eq('id', originalEntryId)
-      .eq('status', 'posted')
-      .select('id')
+    const { data: updatedOriginal, error: casError } = await retryWhileCashAccountBusy(
+      async () =>
+        await supabase
+          .from('journal_entries')
+          .update({
+            status: 'reversed',
+            reversed_by_id: reversalEntry.id,
+          })
+          .eq('id', originalEntryId)
+          .eq('status', 'posted')
+          .select('id'),
+      (outcome) => isCashAccountBusy(outcome.error),
+    )
 
     if (casError || !updatedOriginal || updatedOriginal.length === 0) {
       // Concurrent reversal beat us: cancel both our entries, the reversal
@@ -812,7 +825,7 @@ export async function correctEntry(
       const reversalCancelled = await cancelEntry(supabase, companyId, userId, reversalEntry.id)
       if (reversalCancelled) {
         await cancelEntry(supabase, companyId, userId, correctedEntry!.id)
-        throw new EntryAlreadyReversedError()
+        throw stornoCompareAndSetRefusal(casError)
       }
 
       // The cleanup door refuses a reversal the original points at, which is

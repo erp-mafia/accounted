@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
+import { CASH_ACCOUNT_BUSY_RETRY } from '@/lib/bookkeeping/cash-account-busy'
 import { makeJournalEntry, makeJournalEntryLine } from '@/tests/helpers'
 import type { CreateJournalEntryLineInput } from '@/types'
 import {
@@ -763,6 +764,80 @@ describe('correctEntry', () => {
     expect(vi.mocked(cancelOrphanedEntry).mock.calls).toEqual([
       [supabase, 'company-1', 'user-1', 'reversal-1'],
     ])
+  })
+
+  // commit_journal_entry holds the company row until it commits; the line
+  // inserts and the compare-and-set observe it with FOR SHARE NOWAIT and are
+  // refused at once while another booking of the company is being numbered.
+  // A refused statement changes nothing, so it is tried again on the shared
+  // waits (cash-account-busy.ts) instead of cancelling numbered verifikat.
+  describe('under the busy company lock', () => {
+    const BUSY = { data: null, error: { code: 'PT409', message: 'CASH_ACCOUNT_OPERATION_BUSY' } }
+    const realDelays = CASH_ACCOUNT_BUSY_RETRY.delaysMs
+    beforeEach(() => {
+      CASH_ACCOUNT_BUSY_RETRY.delaysMs = [0, 0, 0, 0]
+    })
+    afterEach(() => {
+      CASH_ACCOUNT_BUSY_RETRY.delaysMs = realDelays
+    })
+
+    const lineInserts = () => inserts.filter((i) => i.table === 'journal_entry_lines')
+
+    it('writes the storno\'s lines again and goes on', async () => {
+      setupResults()
+      results.splice(3, 0, BUSY) // 3: the storno's lines, refused once
+
+      const supabase = makeClient()
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+      expect(result.corrected.id).toBe('corrected-1')
+      expect(lineInserts()).toHaveLength(3)
+      expect(lineInserts()[1].payload).toEqual(lineInserts()[0].payload)
+      expect(cancelOrphanedEntry).not.toHaveBeenCalled()
+    })
+
+    it('writes the corrected lines again, keeping the numbered storno', async () => {
+      setupResults()
+      results.splice(6, 0, BUSY) // 6: the corrected lines, refused once
+
+      const supabase = makeClient()
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+      expect(result.corrected.id).toBe('corrected-1')
+      expect(lineInserts()).toHaveLength(3)
+      expect(lineInserts()[2].payload).toEqual(lineInserts()[1].payload)
+      expect(cancelOrphanedEntry).not.toHaveBeenCalled()
+    })
+
+    it('marks the original reversed once the company is free, keeping both numbered verifikat', async () => {
+      setupResults()
+      results.splice(8, 0, BUSY, BUSY) // 8: the compare-and-set, refused twice
+
+      const supabase = makeClient()
+      const result = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines)
+
+      expect(result.reversal.id).toBe('reversal-1')
+      expect(result.corrected.id).toBe('corrected-1')
+      expect(cancelOrphanedEntry).not.toHaveBeenCalled()
+    })
+
+    it('answers the busy refusal, not "already reversed", when the waits run out', async () => {
+      setupResults()
+      results.splice(8, 1, ...Array.from({ length: 1 + CASH_ACCOUNT_BUSY_RETRY.delaysMs.length }, () => BUSY))
+
+      const supabase = makeClient()
+      const failure = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines).catch(
+        (error: unknown) => error,
+      )
+
+      expect(failure).toBeInstanceOf(BookkeepingDatabaseError)
+      expect(failure).not.toBeInstanceOf(EntryAlreadyReversedError)
+      expect((failure as BookkeepingDatabaseError).code).toBe('CASH_ACCOUNT_OPERATION_BUSY')
+      expect(vi.mocked(cancelOrphanedEntry).mock.calls).toEqual([
+        [supabase, 'company-1', 'user-1', 'reversal-1'],
+        [supabase, 'company-1', 'user-1', 'corrected-1'],
+      ])
+    })
   })
 
   it('mirrors original.entry_date on storno + corrected entries (rättelsen stannar i ursprungsperioden)', async () => {

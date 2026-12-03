@@ -29,7 +29,6 @@ import {
   CannotReverseCollectedPaymentError,
   CorrectionChainTooDeepError,
   CutoffCarryReversalDateError,
-  EntryAlreadyReversedError,
   EntryDateOutsideFiscalPeriodError,
   FiscalPeriodNotFoundError,
   KontantmetodCarryHasSettlementsError,
@@ -40,6 +39,7 @@ import {
   UnattendedCommitLimitExceededError,
   AccrualDraftPostedByScheduleError,
   isBankBookingContextRefusal,
+  stornoCompareAndSetRefusal,
   valueAdjustmentBlockFromRpc,
   type BookkeepingOperation,
 } from '@/lib/bookkeeping/errors'
@@ -2757,6 +2757,13 @@ export async function commitCounterpartySetoff(
  * of how the voucher number was used, and every report excludes cancelled
  * entries by status.
  *
+ * A posted orphan's cancel is a status change of a posted verifikat, which
+ * guard_bank_booking_context refuses with CASH_ACCOUNT_OPERATION_BUSY while
+ * another booking of the company is being numbered. The RPC is one
+ * transaction, so a refusal changes nothing, and it is tried again on the
+ * shared bounded waits (cash-account-busy.ts): an orphan left posted stays in
+ * the ledger, a storno beside an original another storno already reversed.
+ *
  * Never throws: every caller is already on an error path whose own response
  * must survive. A failure is logged and returned.
  */
@@ -2768,12 +2775,16 @@ export async function cancelOrphanedEntry(
   options?: { gapExplanation?: string },
 ): Promise<{ error: { message: string; code?: string } | null }> {
   try {
-    const { error } = await supabase.rpc('cancel_orphaned_entry', {
-      p_company_id: companyId,
-      p_entry_id: entryId,
-      p_user_id: userId,
-      p_gap_explanation: options?.gapExplanation ?? null,
-    })
+    const { error } = await retryWhileCashAccountBusy(
+      async () =>
+        await supabase.rpc('cancel_orphaned_entry', {
+          p_company_id: companyId,
+          p_entry_id: entryId,
+          p_user_id: userId,
+          p_gap_explanation: options?.gapExplanation ?? null,
+        }),
+      (outcome) => isCashAccountBusy(outcome.error),
+    )
     if (error) {
       log.error('orphan cleanup refused or failed (entry left as it is)', error, {
         operation: 'cancel_orphaned_entry',
@@ -3290,12 +3301,11 @@ export async function reverseEntry(
     await linkDraftToBusinessEvent(supabase, companyId, reversalEntry.id, options.businessEvent)
   }
 
-  // Insert reversal lines with dimensions
+  // Insert reversal lines with dimensions, tried again while another booking
+  // of the company is being numbered, as for any draft (insertEntryLines).
   const lineInserts = buildLineInserts(reversalEntry.id, reversedLines, accountIdMap)
 
-  const { error: linesError } = await supabase
-    .from('journal_entry_lines')
-    .insert(lineInserts)
+  const { error: linesError } = await insertEntryLines(supabase, lineInserts)
 
   if (linesError) {
     // Keep the reversal header as cancelled bookkeeping evidence. It is still
@@ -3319,16 +3329,26 @@ export async function reverseEntry(
     throw new BookkeepingDatabaseError('post_reversal_entry', postError.message, postError.code)
   }
 
-  // Mark original as reversed with reversed_by_id link (CAS guard: only if still 'posted')
-  const { data: updatedOriginal, error: casError } = await supabase
-    .from('journal_entries')
-    .update({
-      status: 'reversed',
-      reversed_by_id: reversalEntry.id,
-    })
-    .eq('id', entryId)
-    .eq('status', 'posted')
-    .select('id')
+  // Mark original as reversed with reversed_by_id link (CAS guard: only if
+  // still 'posted'). The storno holds its number by now. This status change
+  // of a posted verifikat is refused with CASH_ACCOUNT_OPERATION_BUSY while
+  // another booking of the company is being numbered
+  // (guard_bank_booking_context), as when "Ångra alla" undoes several rows at
+  // once; a refused attempt changes nothing, so it is tried again on the
+  // shared bounded waits.
+  const { data: updatedOriginal, error: casError } = await retryWhileCashAccountBusy(
+    async () =>
+      await supabase
+        .from('journal_entries')
+        .update({
+          status: 'reversed',
+          reversed_by_id: reversalEntry.id,
+        })
+        .eq('id', entryId)
+        .eq('status', 'posted')
+        .select('id'),
+    (outcome) => isCashAccountBusy(outcome.error),
+  )
 
   if (casError || !updatedOriginal || updatedOriginal.length === 0) {
     // Another concurrent reversal already changed the status: mark the orphaned
@@ -3338,7 +3358,7 @@ export async function reverseEntry(
     // refuses if the original in fact points at this reversal (an ambiguous
     // CAS error that did land), which leaves the consistent pair intact.
     await cancelOrphanedEntry(supabase, companyId, userId, reversalEntry.id)
-    throw new EntryAlreadyReversedError()
+    throw stornoCompareAndSetRefusal(casError)
   }
 
   await releaseBankRowsOfReversedEntry(supabase, companyId, entryId)
