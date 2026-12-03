@@ -450,8 +450,10 @@ export function matchInvoiceCandidates(
       })
     }
 
-    // If we found an OCR match, return immediately (highest possible confidence)
+    // If we found an OCR match, return immediately (highest possible confidence),
+    // in the order a tie between them is read in (compareMatches).
     if (matches.length > 0) {
+      matches.sort((a, b) => compareMatches(transaction, a, b))
       return { matches, unconvertedFxCount: 0, unconvertedFxInvoices: [] }
     }
   }

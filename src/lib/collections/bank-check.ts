@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { normalizeOcrReference } from '@/lib/invoices/duplicate-payment-guard'
+import { normalizeCurrencyCode } from '@/lib/invoices/duplicate-guard-currency'
 import { customerNameMatches, descriptionMentionsReference } from '@/lib/invoices/invoice-matching'
 import { distinctiveReferenceKeys, invoiceReferenceKeys } from '@/lib/invoices/ocr-keys'
 
@@ -91,6 +92,8 @@ export interface BankCandidateRow {
   original_description?: string | null
   merchant_name: string | null
   reference: string | null
+  /** The row's currency; NULL is kronor. */
+  currency?: string | null
   potential_invoice_id: string | null
   // The other suggestions a pass may have written: a row that carries one is
   // explained by that pass (unsuggested).
@@ -115,7 +118,8 @@ function unsuggested(row: BankCandidateRow): boolean {
 export function classifyBankCandidates(
   rows: readonly BankCandidateRow[],
   input: {
-    invoice: Pick<BankCheckInvoice, 'id' | 'invoice_number'>
+    /** The invoice; without a currency it is kronor. */
+    invoice: Pick<BankCheckInvoice, 'id' | 'invoice_number'> & Partial<Pick<BankCheckInvoice, 'currency'>>
     customerName: string | null
     remaining: number
     /**
@@ -128,6 +132,7 @@ export function classifyBankCandidates(
   },
 ): BankCheckCandidate[] {
   const owed = (input.owed ?? [input.remaining]).map((figure) => roundOre(figure))
+  const invoiceCurrency = normalizeCurrencyCode(input.invoice.currency)
   const exactKeys = new Set(invoiceReferenceKeys(input.invoice.invoice_number).map((k) => k.key))
   const textKeys = distinctiveReferenceKeys(input.invoice.invoice_number)
   const dismissed = new Set(input.dismissedTransactionIds)
@@ -148,7 +153,11 @@ export function classifyBankCandidates(
       customerNameMatches(input.customerName ?? undefined, text, row.merchant_name)
     ) {
       reason = 'name'
-    } else if (unsuggested(row) && owed.includes(roundOre(amount))) {
+    } else if (
+      unsuggested(row) &&
+      normalizeCurrencyCode(row.currency) === invoiceCurrency &&
+      owed.includes(roundOre(amount))
+    ) {
       // The matcher hints nothing when several open invoices fit the row
       // equally well; this invoice may be the one it pays.
       reason = 'hint'
@@ -264,7 +273,7 @@ export async function loadUnexplainedInboundRows(
   return fetchAllRows<BankCandidateRow>(({ from, to }) =>
     db
       .from('open_bank_rows')
-      .select('id, date, amount, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
+      .select('id, date, amount, currency, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
       .eq('company_id', companyId)
       .gt('amount', 0)
       .is('invoice_id', null)

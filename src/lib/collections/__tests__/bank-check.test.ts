@@ -61,7 +61,10 @@ describe('classifyBankCandidates', () => {
     // A plain bankgiro deposit of an amount several open invoices share gets
     // no hint; this invoice may be the one it pays.
     expect(classify([row({ description: 'BG 123-4567', amount: 1250 })])).toMatchObject([{ reason: 'hint' }])
+    expect(classify([row({ description: 'BG 123-4567', amount: 1250, currency: 'SEK' })])).toMatchObject([{ reason: 'hint' }])
     expect(classify([row({ description: 'BG 123-4567', amount: 1249 })])).toEqual([])
+    // The same figure in another currency is another amount.
+    expect(classify([row({ description: 'Incoming transfer', amount: 1250, currency: 'EUR' })])).toEqual([])
   })
 
   it('leaves a row of that amount alone when another pass explained it', () => {

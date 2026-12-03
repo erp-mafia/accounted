@@ -169,7 +169,7 @@ async function loadGivenInboundRows(
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const { data, error } = await db
       .from('open_bank_rows')
-      .select('id, date, amount, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
+      .select('id, date, amount, currency, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
       .eq('company_id', companyId)
       .in('id', ids.slice(i, i + ID_CHUNK))
       .gt('amount', 0)

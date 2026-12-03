@@ -7,6 +7,7 @@ import {
   bestInvoiceMatch,
   loadInvoiceMatchPool,
   matchInvoiceCandidates,
+  offeredInvoiceMatch,
 } from '../invoice-matching'
 import { generateLengthDigitOcrReference, generateOcrReference } from '@/lib/bankgiro/luhn'
 import type { Transaction, Invoice, Customer } from '@/types'
@@ -702,6 +703,19 @@ describe('bestInvoiceMatch: equal candidates', () => {
     expect(named?.confidence).toBe(0.95)
     // The name alone fits both months the same: the person picks.
     expect(bestInvoiceMatch(deposit({ description: 'BG 123-4567 TESTGATAN' }), pool, 0.5)).toBeNull()
+  })
+
+  it('reads a reference that names several invoices with the same tie-breakers as an amount', () => {
+    const pool = {
+      invoices: [
+        { ...rent('inv-f', 'F-202600425', 'Hyresgäst Ett'), payment_cash_account_id: null },
+        { ...rent('inv-g', 'G-202600425', 'Hyresgäst Två'), payment_cash_account_id: null },
+        { ...rent('inv-h', 'H-202600425', 'Hyresgäst Tre'), payment_cash_account_id: 'ca-1931' },
+      ] as never,
+    }
+
+    expect(bestInvoiceMatch(deposit({ reference: '202600425', cash_account_id: 'ca-1931' }), pool, 0.5)?.invoice.id).toBe('inv-h')
+    expect(offeredInvoiceMatch(deposit({ reference: '202600425', cash_account_id: 'ca-other' }), pool, 0.5)).toBe('tie')
   })
 
   it('offers the invoice the OCR names, whatever other invoices share its amount', () => {
