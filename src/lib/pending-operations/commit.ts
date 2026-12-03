@@ -642,6 +642,8 @@ async function commitRegisteredOperation(
         : {}),
       // A failure after an irreversible step: failed_partial, not rejected.
       ...(partial ? { partialPostedIds: outcome.partialPostedIds } : {}),
+      // A refusal only another approver can answer: the proposal waits for it.
+      ...(outcome.returnToPending && !partial ? { returnToPending: true } : {}),
     }
   }
   if (outcome.dryRun) return { data: outcome.preview }

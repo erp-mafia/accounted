@@ -108,7 +108,10 @@ describe('salary-runs.prepare-bank-payment', () => {
     expect(prepare).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ salaryRunId: RUN_ID, cashAccountId: ACCOUNT_ID, confirmedUnpaid: false, dryRun: true }))
     const stage = salaryRunsPrepareBankPayment.mcp!.stage!
     expect(stage.title(INPUT, { period: '2026-11' })).toBe('Förbered bankbetalning av lönerna för 2026-11')
-    expect(stage.extras!(INPUT, { confirmation_required: { status: 'booked' } }).complianceNote).toMatch(/person approving in Accounted confirms/)
+    // Shown to the person on the proposal, so in Swedish.
+    expect(stage.extras!(INPUT, { confirmation_required: { status: 'booked' } }).complianceNote).toMatch(
+      /den som godkänner förslaget i Accounted bekräftar.*Ingen API-nyckel kan godkänna det/,
+    )
     expect(stage.extras!(INPUT, { confirmation_required: null }).complianceNote).toBeUndefined()
   })
 
@@ -177,13 +180,20 @@ describe('approving a staged salary bank payment', () => {
     expect(prepare.mock.calls.map((call) => (call[1] as { confirmedUnpaid: boolean }).confirmedUnpaid)).toEqual([false, true])
   })
 
-  it('refuses it at every other door, which cannot carry the answer', async () => {
+  it('refuses it at every other door, which cannot carry the answer, and leaves the proposal for the person', async () => {
     prepare.mockResolvedValue({ ok: false, code: SALARY_UNPAID_CONFIRMATION, details: { status: 'booked', payment_file_generated_at: null } })
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
-    enqueue({ data: null, error: null }) // dispatcher's reject update
-    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', stagedOp(), { commitMethod: 'api_key' })
-    expect(result).toMatchObject({ status: 'rejected', code: SALARY_UNPAID_CONFIRMATION })
-    expect(prepare.mock.calls[0]![1]).toMatchObject({ confirmedUnpaid: false })
+    for (const opts of [{ commitMethod: 'api_key' as const }, { commitMethod: 'user_accept' as const, actor: { type: 'user' as const } }]) {
+      // An API key over MCP or v1, and the app's bulk approval (no keepFixableRefusals).
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+      enqueue({ data: null, error: null }) // back to pending
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', stagedOp(), opts)
+      expect(result).toMatchObject({ status: 'failed', code: SALARY_UNPAID_CONFIRMATION, operation_status: 'pending' })
+      expect(findCalls('pending_operations', 'update').map(([row]) => (row as { status?: string }).status)).toEqual([
+        'committing',
+        'pending',
+      ])
+    }
+    expect(prepare.mock.calls.map((call) => (call[1] as { confirmedUnpaid: boolean }).confirmedUnpaid)).toEqual([false, false])
   })
 })

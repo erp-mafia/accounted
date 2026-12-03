@@ -13,7 +13,10 @@
  * SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED, kept pending
  * (fixable-refusals.ts), and sent again with that code confirmed. The
  * confirmation is read from the approval (OperationContext.acknowledgedWarnings),
- * never from the staged params, so no other door can give it.
+ * never from the staged params, so no other door can give it. Any other
+ * approver (an API key, MCP, the bulk approval) is refused the same way and
+ * the proposal stays pending for the person (returnToPending), instead of
+ * being used up by an approval that could never carry the answer.
  *
  * MCP only: the run page has its own route (POST /api/salary/runs/:id/payment/pay-via-bank)
  * over the same service.
@@ -146,10 +149,12 @@ export const salaryRunsPrepareBankPayment = defineOperation({
             'After approval the payments wait as drafts on Betalningar: a person approves them and signs with BankID (gnubok_get_payments_signing_link).',
           tool: 'gnubok_get_payments_signing_link',
         },
+        // Shown to the person on the proposal (compliance_warning), in
+        // Swedish as every note there, and to the agent in the staging answer.
         ...(preview.confirmation_required
           ? {
               complianceNote:
-                'The run is paid or booked, or has a payment file: the person approving in Accounted confirms that the net pay has not already left another way. Approve it there, not by API key.',
+                'Lönekörningen är betald eller bokförd, eller har en betalfil: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.',
             }
           : {}),
       }),
@@ -172,6 +177,9 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       if (outcome.code !== SALARY_UNPAID_CONFIRMATION) return outcome
       return {
         ...outcome,
+        // Refused after reads only, and only a person approving in the app can
+        // answer it: an approval at any other door leaves the proposal for them.
+        returnToPending: true,
         messageSv:
           'Lönekörningen är betald eller bokförd, eller har en betalfil: personen som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt.',
         messageEn:

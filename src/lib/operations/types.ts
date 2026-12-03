@@ -116,6 +116,14 @@ export type OperationOutcome<O> =
        * these ids instead of 'rejected' (issue #842).
        */
       partialPostedIds?: Record<string, string>
+      /**
+       * The refusal is the approver's, not the proposal's: it came before any
+       * write, and only another approver can answer it (a person's
+       * confirmation in the app). The staged-operation commit path then puts
+       * the proposal back to 'pending' for that approver instead of using it
+       * up. Read by that path only.
+       */
+      returnToPending?: boolean
     }
 
 export interface OperationDocs {
