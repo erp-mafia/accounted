@@ -226,21 +226,46 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     expect(preview.map((row) => row.would_skip)).toEqual(rows.map((row) => row.was_placeholder_titled === true))
   })
 
-  it.each(orders)('pairs the fee and a row with no text with a bank file\'s copies by their text, and imports the new row beside them (%s)', async (_order, listed) => {
+  it.each(orders)('imports a new row with no text beside a fee two bank files hold, one copy with its text and one without (%s)', async (_order, listed) => {
     const db = createIngestFakeDb()
-    // The bank file holds the fee with its text and a row with no text: no
-    // copy the feed stored, so neither can be the fee's earlier copy.
-    seedBankFileFee(db)
-    db.seed({ date: '2026-11-15', description: FALLBACK_DESCRIPTION, amount: -50, import_source: 'csv_swedbank', external_id: 'csv-textless' })
+    // Two uploads stored the same fee: a CSV without its text, a camt.053
+    // file with it. Nothing tells that the copy without text is the fee's.
+    db.seed({ date: '2026-11-15', description: FALLBACK_DESCRIPTION, amount: -50, import_source: 'csv_swedbank', external_id: 'csv-fee' })
+    db.seed({ date: '2026-11-15', description: FEE_TEXT, amount: -50, import_source: 'camt053', external_id: 'camt-fee' })
     const rows = read([...listed(bankFee(), bankFee({ reference: null })), bankRow({ description: 'Kortköp ICA' })])
     const storedBefore = db.stored().length
 
     const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
     const result = await ingest(db, rows)
 
+    // The fee reaches the files' copies only as its former title did, so one
+    // of the two pairs with the copy without text and the other is imported,
+    // with the card purchase. Had the fee taken the camt.053 copy by its new
+    // text, the row with no text would have taken the CSV copy and never been
+    // imported.
+    expect(result.imported).toBe(2)
+    expect(db.stored().slice(storedBefore).map((row) => row.description)).toContain('Kortköp ICA')
+    expect(preview.filter((row) => !row.would_skip)).toHaveLength(2)
+  })
+
+  it('leaves a copy the feed stored under the placeholder with another remittance to the row with that remittance, outside the id family too', async () => {
+    const db = createIngestFakeDb()
+    // The interest's copy, stored under the placeholder under an id of
+    // another family, so only the content bridge reads it; a bank file
+    // stored the interest again.
+    const [interestCopy] = readBeforeRemittanceTitle([bankFee({ reference: 'Utlåningsränta' })])
+    expect((await ingest(db, [{ ...interestCopy, external_id: 'eb_OTHERSCOPE_2026-11-15_-5000_0' }])).imported).toBe(1)
+    db.seed({ date: '2026-11-15', description: 'Utlåningsränta', amount: -50, import_source: 'csv_swedbank', external_id: 'csv-interest' })
+    // A new fee, listed before the interest's re-read.
+    const rows = read([bankFee(), bankFee({ reference: 'Utlåningsränta' })])
+    const storedBefore = db.stored().length
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+    const result = await ingest(db, rows)
+
     expect(result.imported).toBe(1)
-    expect(db.stored().slice(storedBefore).map((row) => row.description)).toEqual(['Kortköp ICA'])
-    expect(preview.map((row) => row.would_skip)).toEqual(rows.map((row) => row.description !== 'Kortköp ICA'))
+    expect(db.stored().slice(storedBefore).map((row) => row.description)).toEqual([FEE_TEXT])
+    expect(preview.map((row) => row.would_skip)).toEqual([false, true])
   })
 
   it('compares a bank file row stored without a title by the placeholder, whatever reference it carries', async () => {
