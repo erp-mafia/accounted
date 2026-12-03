@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { roundOre, roundToWholeKronor, sumOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   BOOKED_SLP_ACCOUNTS,
   BOOKED_SLP_TOLERANCE_KR,
@@ -35,9 +36,9 @@ export interface SlpComputation {
   /** slpAlreadyPosted per account, for the words that say what was counted. */
   slpAlreadyPostedByAccount: Array<{ accountNumber: string; amount: number }>
   /** What the year-end verifikat hold on the same accounts: this step's own
-   *  posting (with its storno or rättelse), and in a closed year the
-   *  resultatavslut. Subtracted in full after the credit rule above, so once
-   *  the step has posted its proposal a later run proposes nothing more. */
+   *  posting, with its storno or rättelse. Subtracted in full after the
+   *  credit rule above, so once the step has posted its proposal a later run
+   *  proposes nothing more. */
   slpPostedAtYearEnd: number
   slpAmount: number
 }
@@ -100,19 +101,18 @@ export async function assessSarskildLoneskatt(
     debit_amount: number | string | null
     credit_amount: number | string | null
     journal_entry_id: string
-    journal_entries?: VerifikatLink
   }
   // Two-step entry-lines fetch (see lib/bookkeeping/entry-lines.ts). One
   // query covers both the SLP base (7410-7419) and the SLP already booked
   // during the year (BOOKED_SLP_ACCOUNTS); the rows are partitioned below.
   // Match ledger reports: a reversed original still contributes alongside
   // its posted storno, for both pension costs and previously booked SLP.
+  // Beside it: the verifikat a year-end chain runs through, whatever accounts
+  // they book, and whether the year is closed.
   const PENSION_ACCOUNTS = Array.from({ length: 10 }, (_, i) => `741${i}`)
-  let data: Row[]
-  try {
-    data = await fetchEntryLines<Row>({
+  const [data, chainEntries, closingEntryId] = await Promise.all([
+    fetchEntryLines<Row>({
       supabase,
-      entryColumns: 'id, source_type, reverses_id, correction_of_id',
       lineColumns: 'account_number, debit_amount, credit_amount',
       filterEntries: (q: EntryLinesQuery) =>
         q
@@ -121,12 +121,41 @@ export async function assessSarskildLoneskatt(
           .in('status', ['posted', 'reversed']),
       filterLines: (q: EntryLinesQuery) =>
         q.in('account_number', [...PENSION_ACCOUNTS, ...BOOKED_SLP_ACCOUNTS]),
-    })
-  } catch (err) {
+      attachEntriesAs: null,
+    }),
+    fetchAllRows<VerifikatLink>(
+      ({ from, to }) =>
+        supabase
+          .from('journal_entries')
+          .select('id, source_type, reverses_id, correction_of_id')
+          .eq('company_id', companyId)
+          .eq('fiscal_period_id', fiscalPeriodId)
+          .in('status', ['posted', 'reversed'])
+          .in('source_type', YEAR_END_CHAIN_SOURCE_TYPES)
+          .order('id', { ascending: true })
+          .range(from, to),
+      { dedupeBy: (entry) => entry.id },
+    ),
+    supabase
+      .from('fiscal_periods')
+      .select('closing_entry_id')
+      .eq('id', fiscalPeriodId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+      .then(({ data: period, error }) => {
+        if (error) throw new Error(error.message)
+        return (period as { closing_entry_id: string | null } | null)?.closing_entry_id ?? null
+      }),
+  ]).catch((err: unknown) => {
     throw new Error(
       `Failed to fetch pension costs: ${err instanceof Error ? err.message : String(err)}`,
     )
-  }
+  })
+
+  // A closed year is past this step (the POST refuses it): its resultatavslut
+  // has taken the year's accounts back to zero, so nothing is proposed or
+  // shown, as before.
+  if (closingEntryId) return { proposal: null, completed: null }
 
   // Net = debit − credit (cost accounts have normal debit balance).
   const netDebit = (rows: Row[]) =>
@@ -141,7 +170,7 @@ export async function assessSarskildLoneskatt(
   // in this same fiscal period, so subtracting it leaves exactly the
   // unprovisioned remainder. The year-end verifikat are kept apart: this
   // step's own posting is the year's tax whatever else the accounts hold.
-  const yearEnd = yearEndVerifikat(data.flatMap((row) => (row.journal_entries ? [row.journal_entries] : [])))
+  const yearEnd = yearEndVerifikat(chainEntries)
   const slpRows = data.filter((row) => row.account_number != null && isBookedSlpAccount(row.account_number))
   const byAccount = (rows: Row[]) => BOOKED_SLP_ACCOUNTS
     .map((accountNumber) => ({
@@ -156,9 +185,7 @@ export async function assessSarskildLoneskatt(
   // A net credit (a correction of last year's tax booked this year, say) is
   // not this year's tax booked: it never raises the proposal. The year-end
   // verifikat count after that rule, so a credit never eats the step's own
-  // posting and has it proposed again. A closed year's resultatavslut is a
-  // year-end verifikat too: it takes back what the year booked, and a year
-  // closed on tax booked during the year counts nothing, as before.
+  // posting and has it proposed again.
   const counted = roundOre(Math.max(0, Math.max(0, slpAlreadyPosted) + slpPostedAtYearEnd))
 
   const manualAdjustment = options.manualAdjustment ?? 0
@@ -265,11 +292,19 @@ interface VerifikatLink {
 }
 
 /**
+ * The source types a year-end chain runs through: the year_end verifikat, a
+ * storno ('storno', linked by reverses_id) and a rättelse ('correction',
+ * linked by correction_of_id), as lib/core/bookkeeping/correction-chain.ts
+ * reads a chain.
+ */
+const YEAR_END_CHAIN_SOURCE_TYPES = ['year_end', 'storno', 'correction']
+
+/**
  * The year-end verifikat among `entries`: source_type 'year_end', which this
- * step books its disposition as (the year-end close books its resultatavslut
- * so too) and which no rättelse changes, unlike the verifikat's text; and,
- * among `entries`, the storno or rättelse of one, link by link, so a stornoed
- * posting of this step's counts as nothing and is proposed again.
+ * step books its disposition as and which no rättelse changes, unlike the
+ * verifikat's text; and the storno or rättelse of one, link by link, whatever
+ * accounts each link books. A stornoed posting of this step's counts as
+ * nothing and is proposed again; a corrected one counts as what it became.
  */
 function yearEndVerifikat(entries: VerifikatLink[]): Set<string> {
   const unique = [...new Map(entries.map((entry) => [entry.id, entry])).values()]

@@ -19,8 +19,9 @@ type EntryFixture = {
   lines: LineFixture[]
 }
 
-function makeSupabaseWithEntries(entries: EntryFixture[]) {
+function makeSupabaseWithEntries(entries: EntryFixture[], period: { closingEntryId?: string } = {}) {
   const tables: Record<string, Record<string, unknown>[]> = {
+    fiscal_periods: [{ id: 'fp', company_id: 'co', closing_entry_id: period.closingEntryId ?? null }],
     journal_entries: entries.map(({ lines: _lines, ...entry }) => ({
       company_id: 'co', fiscal_period_id: 'fp', ...entry,
     })),
@@ -51,6 +52,7 @@ function makeSupabaseWithEntries(entries: EntryFixture[]) {
         rows = rows.slice(start, end + 1)
         return builder
       }),
+      maybeSingle: vi.fn(async () => ({ data: rows[0] ?? null, error: null })),
       then: (resolve: (value: { data: typeof rows; error: null }) => void) =>
         resolve({ data: rows, error: null }),
     }
@@ -600,18 +602,74 @@ describe('after the year-end step has posted its own proposal', () => {
     })
   })
 
-  it('proposes nothing and shows no card in a closed year, the resultatavslut taking back what the year booked', async () => {
-    // Half the year's tax booked monthly, the rest by the step, then the year closed.
-    const months = twelveMonthsOfSlp('7530').slice(0, 6)
-    const premiums = Array.from({ length: 6 }, (_, i) => pensionEntry(`premium-${i + 7}`, 'posted', 2_000))
-    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries([...months, ...premiums]), 'co', 'fp')
-    const booked = [...months, ...premiums, postedByTheStep('disposition', first.proposal!)]
+  it('follows a rättelse chain through a link that books none of these accounts', async () => {
+    const premium = pensionEntry('premium', 'posted', 10_000)
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries([premium]), 'co', 'fp')
+    const posted = postedByTheStep('disposition', first.proposal!)
+    // Corrected onto 7531 (read by nothing here), then corrected again to 2 000 kr on 7533.
+    const onOtherAccount: EntryFixture = {
+      id: 'corrected-away',
+      status: 'reversed',
+      source_type: 'correction',
+      correction_of_id: posted.id,
+      lines: [
+        { account_number: '7531', debit_amount: 2_426, credit_amount: 0 },
+        { account_number: '2514', debit_amount: 0, credit_amount: 2_426 },
+      ],
+    }
+    const back: EntryFixture = {
+      id: 'corrected-back',
+      status: 'posted',
+      source_type: 'correction',
+      correction_of_id: onOtherAccount.id,
+      lines: [
+        { account_number: '7533', debit_amount: 2_000, credit_amount: 0 },
+        { account_number: '2514', debit_amount: 0, credit_amount: 2_000 },
+      ],
+    }
+    const entries = [
+      premium,
+      slpEntry('credit', '7530', -1_000),
+      { ...posted, status: 'reversed' as const },
+      stornoOf(posted, 'storno'),
+      onOtherAccount,
+      stornoOf(onOtherAccount, 'storno-2'),
+      back,
+    ]
 
-    const closed = [...booked, resultatavslut('closing', booked)]
+    const result = await calculateSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
 
-    expect(await assessSarskildLoneskatt(makeSupabaseWithEntries(closed), 'co', 'fp')).toEqual({
-      proposal: null,
-      completed: null,
+    // 2 426 less the 2 000 kr the chain ends on; not 1 426 kr with the credit eating it.
+    expect(result).toMatchObject({
+      amount: 426,
+      computation: { slpAlreadyPosted: -1_000, slpPostedAtYearEnd: 2_000 },
     })
+  })
+
+  it.each([
+    {
+      name: 'half the tax booked monthly, the rest by the step',
+      during: () => [
+        ...twelveMonthsOfSlp('7530').slice(0, 6),
+        ...Array.from({ length: 6 }, (_, i) => pensionEntry(`premium-${i + 7}`, 'posted', 2_000)),
+      ],
+    },
+    {
+      // The resultatavslut debits 7530 by the credit: never counted as tax.
+      name: 'a 1 000 kr credit on 7530 beside the step\'s posting',
+      during: () => [pensionEntry('premium', 'posted', 10_000), slpEntry('credit', '7530', -1_000)],
+    },
+  ])('proposes nothing and shows no card in a closed year: $name', async ({ during }) => {
+    const first = await assessSarskildLoneskatt(makeSupabaseWithEntries(during()), 'co', 'fp')
+    const booked = [...during(), postedByTheStep('disposition', first.proposal!)]
+    const closing = resultatavslut('closing', booked)
+
+    const result = await assessSarskildLoneskatt(
+      makeSupabaseWithEntries([...booked, closing], { closingEntryId: closing.id }),
+      'co',
+      'fp',
+    )
+
+    expect(result).toEqual({ proposal: null, completed: null })
   })
 })
