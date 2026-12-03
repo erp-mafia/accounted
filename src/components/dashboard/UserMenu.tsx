@@ -16,6 +16,7 @@ import { useCompanyRowDetails } from '@/components/dashboard/use-company-row-det
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import {
   ArrowRightStartOnRectangleIcon,
+  ArrowUpRightIcon,
   ChevronRightIcon,
   ChevronUpDownIcon,
   Cog6ToothIcon,
@@ -313,23 +314,27 @@ export default function UserMenu({
                     })}
                   </div>
                   {/* Companies homed on another domain (home-domain rule,
-                      WL-01): subtle, non-clickable signpost entries. */}
+                      WL-01): subtle entries that lead to their domain, where
+                      the company is worked in (a new login there). */}
                   {foreignCompanies.length > 0 && (
                     <div className="-mx-1 border-t-hairline px-1 pt-1">
                       <p className="px-2.5 pb-0.5 pt-1 text-xs font-medium text-muted-foreground">
                         {tSwitcher('managed_elsewhere')}
                       </p>
                       {foreignCompanies.map((entry) => (
-                        <div
+                        <a
                           key={entry.id}
-                          className="px-2.5 py-1.5 text-xs leading-snug text-muted-foreground"
-                          aria-disabled="true"
+                          href={`https://${entry.domain}`}
+                          className="group flex items-center gap-2 rounded-sm px-2.5 py-1.5 text-xs leading-snug text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
                         >
-                          <span className="block truncate">{entry.name}</span>
-                          <span className="block truncate text-xs">
-                            {tSwitcher('managed_via', { domain: entry.domain })}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate">{entry.name}</span>
+                            <span className="block truncate text-xs">
+                              {tSwitcher('managed_via', { domain: entry.domain })}
+                            </span>
                           </span>
-                        </div>
+                          <ArrowUpRightIcon className="h-3.5 w-3.5 flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+                        </a>
                       ))}
                     </div>
                   )}

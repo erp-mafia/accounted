@@ -22,6 +22,7 @@ import { TOOLBAR_FIELD_CLASS } from '@/components/ui/toolbar-search'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import DimensionCombobox from '@/components/dimensions/DimensionCombobox'
+import { useCompanySettings } from '@/components/settings/useSettings'
 import { useAccounts, useDimensions } from '@/lib/reference-data/hooks'
 import { useReportData } from '@/lib/hooks/use-report-data'
 import { cn } from '@/lib/utils'
@@ -77,7 +78,8 @@ export function BudgetPage() {
   const { accounts } = useAccounts()
   // A budget covers the resultatkonton (classes 3-8): the chart says which.
   const resultAccounts = useMemo(() => accounts.filter((a) => a.account_class >= 3 && a.account_class <= 8), [accounts])
-  const { dimensions } = useDimensions()
+  const { dimensions, isLoading: dimensionsLoading } = useDimensions()
+  const { settings } = useCompanySettings()
 
   const budgets = useReportData<{ budgets: BudgetSummary[] }>(
     periodId ? `/api/budgets?fiscal_period_id=${periodId}` : null,
@@ -173,7 +175,12 @@ export function BudgetPage() {
   }
 
   const viewValue = shownView?.mode === 'tag' ? `dim:${shownView.dimNo}` : (shownView?.mode ?? 'untagged')
-  const showDimensionPicker = dimensions.length > 0 || data?.has_tagged_lines === true
+  // There while the register is read too, for a company that uses dimensions:
+  // coming later it took a row of its own on a phone and moved the buttons.
+  const showDimensionPicker =
+    dimensions.length > 0 ||
+    data?.has_tagged_lines === true ||
+    (dimensionsLoading && settings?.dimensions_enabled === true)
 
   return (
     <div className="space-y-8">

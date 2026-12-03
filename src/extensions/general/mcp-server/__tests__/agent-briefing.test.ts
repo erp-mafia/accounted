@@ -31,6 +31,15 @@ vi.mock('@/lib/questions/list', () => ({
   listQuestions: vi.fn(),
 }))
 
+// The regelverk read is its own module's (lib/company/accounting-framework.ts);
+// here only its place in the company block.
+vi.mock('@/lib/company/accounting-framework', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/accounting-framework')>()),
+  currentRegelverk: vi.fn(async (_s: unknown, _c: string, entityType: string | null | undefined) =>
+    entityType === 'aktiebolag' ? 'K2' : entityType === 'enskild_firma' ? 'K1' : null,
+  ),
+}))
+
 vi.mock('@/lib/grants/review', () => ({
   loadGrantReview: vi.fn().mockResolvedValue({ postings: [], paused: false, has_active_grants: false }),
 }))
@@ -102,6 +111,8 @@ function mockSupabase(opts: {
   }>
   // company_inboxes.local_part of the active inbox (crm#1174). undefined → no row.
   inboxLocalPart?: string
+  /** The company's active agreements; set, the Arkiv digest's tables answer (unset, they stay unexpected). */
+  arkivAgreements?: Array<{ id: string; title: string }>
   errors?: { profile?: string; memory?: string; atoms?: string; dimensionValues?: string }
 }) {
   const profile = opts.profile === undefined ? null : opts.profile
@@ -253,6 +264,13 @@ function mockSupabase(opts: {
         })
         return chain
       }
+      if (opts.arkivAgreements && ['document_attachments', 'agreements', 'company_facts'].includes(table)) {
+        const rows = table === 'agreements' ? opts.arkivAgreements : []
+        const chain: Record<string, unknown> = {}
+        for (const m of ['select', 'eq', 'is', 'neq', 'order', 'limit']) chain[m] = vi.fn(() => chain)
+        chain.then = (resolve: (v: unknown) => void) => resolve({ data: rows, count: rows.length, error: null })
+        return chain
+      }
       throw new Error(`Unexpected table in test mock: ${table}`)
     }),
   }
@@ -261,6 +279,38 @@ function mockSupabase(opts: {
 describe('gnubok_get_agent_briefing tool', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe('arkiv anchors', () => {
+    const AGREEMENT = { id: '0a9e0000-0000-4000-8000-000000000001', title: 'Hyresavtal lokal' }
+    const anchorsOf = async () => {
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      const result = (await tool.execute({}, 'company-1', 'user-1', mockSupabase({ profile: null, arkivAgreements: [AGREEMENT] }) as never, { type: 'api_key' })) as {
+        arkiv?: { agreements: number; anchors: Array<{ record_ref: string }> }
+      }
+      return result.arkiv
+    }
+    // Stubbed, so the value the run started with comes back after each test.
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('hands a company without the brain no ref that gnubok_get_record refuses there', async () => {
+      vi.stubEnv('ARKIV_BRAIN_COMPANY_IDS', '')
+      const arkiv = await anchorsOf()
+      expect(arkiv?.agreements).toBe(1)
+      expect(arkiv?.anchors).toEqual([])
+      // What the anchor used to hand out: the record tool refuses it without the brain.
+      const getRecord = tools.find((t) => t.name === 'gnubok_get_record')!
+      await expect(getRecord.execute({ record_ref: `agreement:${AGREEMENT.id}` }, 'company-1', 'user-1', {} as never, { type: 'api_key' }))
+        .rejects.toMatchObject({ code: 'ARKIV_NOT_ENABLED' })
+    })
+
+    it('hands a company with the brain its subject and its active agreements', async () => {
+      vi.stubEnv('ARKIV_BRAIN_COMPANY_IDS', 'company-1')
+      const arkiv = await anchorsOf()
+      expect(arkiv?.anchors.map((a) => a.record_ref)).toEqual(['company:company-1', `agreement:${AGREEMENT.id}`])
+    })
   })
 
   it('is registered with readOnly + idempotent annotations', () => {
@@ -343,7 +393,21 @@ describe('gnubok_get_agent_briefing tool', () => {
       org_number: '556677-8899',
       entity_type: 'aktiebolag',
       accounting_method: 'cash',
+      accounting_framework: 'K2',
     })
+  })
+
+  it("says the company's regelverk, null when it cannot be read", async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+    const { currentRegelverk } = await import('@/lib/company/accounting-framework')
+    vi.mocked(currentRegelverk).mockRejectedValueOnce(new Error('fiscal_periods read failed'))
+    const supabase = mockSupabase({ profile: null, company: { name: 'Acme AB', org_number: null, entity_type: 'aktiebolag' } })
+    const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+      company: { accounting_framework: string | null }
+    }
+    expect(result.company.accounting_framework).toBeNull()
+    const schema = tool.outputSchema as { properties: { company: { properties: Record<string, unknown> } } }
+    expect(schema.properties.company.properties.accounting_framework).toBeDefined()
   })
 
   it('names the company as Inställningar does after a rename: feedback seq 580571, 670221', async () => {

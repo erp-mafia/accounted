@@ -6,7 +6,7 @@ import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { usePathname, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { StepBar } from '@/components/ui/step-bar'
+import { StepBar, StepBarSkeleton } from '@/components/ui/step-bar'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -947,6 +947,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           <Skeleton className="rounded-lg h-48" />
           <Skeleton className="rounded-lg h-64 hidden lg:block" />
         </div>
+        <StepBarSkeleton />
       </LateReveal>
     )
   }

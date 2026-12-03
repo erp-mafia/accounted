@@ -548,15 +548,20 @@ describe('commitPendingOperation: credit-note issuance guard', () => {
     expect(result.error).toContain('kreditfakturans sida')
   })
 
-  // crm#2061: an issued credit note cannot be emailed by any door, and the
-  // refusal named a send flow that does not exist.
-  it.each(['send_invoice', 'mark_invoice_sent'] as const)(
-    '%s on an issued credit note says how it reaches the customer',
-    async (type) => {
+  // The refusal once named a send flow that does not exist. Mark-sent
+  // never delivers an issued credit note; the agent's send emails one that
+  // is still at sent (invoice-issue-executors.test.ts) and refuses one past
+  // it, as here.
+  it.each([
+    ['send_invoice', 'paid'],
+    ['mark_invoice_sent', 'sent'],
+  ] as const)(
+    '%s on an issued credit note (%s) says how it reaches the customer',
+    async (type, status) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
       enqueue({
-        data: makeInvoice({ id: 'credit-1', status: 'sent', credited_invoice_id: 'invoice-1' }),
+        data: makeInvoice({ id: 'credit-1', status, credited_invoice_id: 'invoice-1' }),
         error: null,
       })
       enqueue({ data: null, error: null }) // dispatcher's rejected update
@@ -1216,7 +1221,7 @@ describe('commitPendingOperation: import_sie', () => {
         operation_status: 'pending',
         data: { remediation: { tool: 'gnubok_sie_import_status' } },
       })
-      expect(result.error).toMatch(/^En annan SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
     })
 
     it('closes it at any other door, still with the code instead of a server error', async () => {

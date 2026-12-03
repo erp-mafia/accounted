@@ -233,13 +233,14 @@ Example response `200`:
 **Add a role from a date: board member, chair, suppleant, VD, vice VD, firmatecknare, revisor or contact person.**
 `scope:companies:write · risk:low · idempotent · dry-run`
 
-A role is end-dated, never deleted (POST /company-roles/{id}/end). The same person can hold several roles. A board change takes effect when Bolagsverket has the notice (ABL 8:13): registered_at records when. Dry-runnable.
+A role that ends is end-dated and kept (POST /company-roles/{id}/end); one entered wrong is corrected (POST /company-roles/{id}/correct) or removed (DELETE /company-roles/{id}). The same person can hold several roles. A board change takes effect when Bolagsverket has the notice (ABL 8:13): registered_at records when. Dry-runnable.
 
 **Use when:** The stämma elected a board member, the board appointed a VD, or a firmatecknare was added.
 **Do not use for:** Verkliga huvudmän (POST /beneficial-owners/assessments records them with the LRVH 2:1 record).
 
 **Pitfalls:**
-- COMPANY_ROLE_DUPLICATE: the person already holds that role.
+- COMPANY_ROLE_DUPLICATE: the person already holds that role for part of that time.
+- valid_from is the day the person took the role (the stämma or board decision), not today: for a board that already sits, the day it was elected.
 - Filing the change with Bolagsverket is done at verksamt.se.
 
 | Parameter | In | Type | Required | Notes |
@@ -305,6 +306,141 @@ Example response `200`:
 
 ---
 
+### `DELETE /api/v1/companies/{companyId}/company-roles/{id}`
+
+**Remove a role entered by mistake, one that never held.**
+`scope:companies:write · risk:low · idempotent · dry-run`
+
+The row goes; the audit log keeps it. A role that held and ended is ended instead (POST /company-roles/{id}/end), so the history stays. Dry-runnable.
+
+**Use when:** A role was added twice, or for someone who never held it.
+**Do not use for:** A role that really ended (POST /company-roles/{id}/end). A wrong date or person (POST /company-roles/{id}/correct).
+
+**Pitfalls:**
+- COMPANY_ROLE_NOT_CORRECTABLE: a role a signed protocol made or ended, or a verklig huvudman, only ends.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Response `200`:
+```ts
+{
+  data: { company_role_id: string, removed: true },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "company_role_id": "1f3c…",
+    "removed": true
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/company-roles/{id}/correct`
+
+**Correct a role entered wrong: the person, the role, the first or last day, or when Bolagsverket registered it.**
+`scope:companies:write · risk:low · idempotent · dry-run`
+
+Changes the role in place; the audit log keeps what it said. Fields left out stay; valid_to null means the role has not ended. A role seeded from the registry becomes the person's entry. Dry-runnable: the preview shows before and after.
+
+**Use when:** A role was typed in with the wrong date, role or person, or the registry gave a wrong start date.
+**Do not use for:** A role that really ended (POST /company-roles/{id}/end): ending keeps the history. A role that never held (DELETE /company-roles/{id}).
+
+**Pitfalls:**
+- COMPANY_ROLE_NOT_CORRECTABLE: a role a signed protocol made or ended, or a verklig huvudman, only ends.
+- COMPANY_ROLE_DUPLICATE: the person holds that role in another row for part of that time.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{
+  party_id?: string | null,
+  name?: string | null,
+  kind?: "person" | "company" | null,
+  org_number?: string | null,
+  role?: "styrelseledamot" | "styrelseordforande" | "styrelsesuppleant" | "vd" | "vice_vd" | "sarskild_firmatecknare" | "revisor" | "huvudansvarig_revisor" | "revisorssuppleant" | "kontaktperson",
+  valid_from?: string,
+  valid_to?: string | null,
+  registered_at?: string | null
+}
+```
+
+Example request:
+```json
+{
+  "valid_from": "2013-10-27"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    company_role_id: string,
+    party_id: string,
+    role: string,
+    valid_from: string | null,
+    valid_to: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "company_role_id": "1f3c…",
+    "party_id": "9c1e…",
+    "role": "styrelsesuppleant",
+    "valid_from": "2013-10-27",
+    "valid_to": null
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/company-roles/{id}/end`
 
 **End a role on a date (the last day in it). The row is kept.**
@@ -313,7 +449,7 @@ Example response `200`:
 An ended role cannot be ended again; the history stays for the records. Dry-runnable.
 
 **Use when:** A board member left, a VD resigned, a revisor was replaced.
-**Do not use for:** Removing a wrongly entered role: end it on its start date and add the right one.
+**Do not use for:** A role entered wrong (POST /company-roles/{id}/correct) or by mistake (DELETE /company-roles/{id}).
 
 **Pitfalls:**
 - COMPANY_ROLE_ALREADY_ENDED.

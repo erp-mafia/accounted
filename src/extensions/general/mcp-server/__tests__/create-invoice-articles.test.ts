@@ -16,6 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { tools } from '../server'
+import { toToolError } from '../tool-result'
 
 const createInvoice = tools.find((t) => t.name === 'gnubok_create_invoice')!
 
@@ -263,6 +264,42 @@ describe('gnubok_create_invoice: article_id on items', () => {
     ).rejects.toThrow(/priced in EUR/)
   })
 
+  it('answers every article refusal with a code the agent can act on, never UNKNOWN_ERROR', async () => {
+    // The agent reads the envelope toToolError builds; a plain Error here
+    // reached it as UNKNOWN_ERROR, "Försök igen", which no retry fixes.
+    const refusalOf = async (items: Record<string, unknown>[], articleRows: unknown[]) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: CUSTOMER, error: null })
+      enqueue({ data: articleRows, error: null })
+      try {
+        await createInvoice.execute({ customer_id: 'cust-1', items }, 'company-1', 'user-1', supabase as never)
+      } catch (err) {
+        return toToolError(err, { toolName: 'gnubok_create_invoice' }).error
+      }
+      throw new Error('gnubok_create_invoice should have refused')
+    }
+    const articleLine = [{ article_id: ARTICLE_ID, quantity: 1 }]
+
+    expect(await refusalOf([{ article_id: 'art-other-company', quantity: 1 }], []))
+      .toMatchObject({ code: 'INVOICE_CREATE_ARTICLE_INVALID', retryable: false })
+    expect(await refusalOf(articleLine, [{ ...ARTICLE, active: false }])).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message_sv: 'items.0.article_id: Artikeln är inaktiverad. Aktivera den eller ta bort den från raden.',
+    })
+    expect(await refusalOf(articleLine, [{ ...ARTICLE, price_excl_vat: null }])).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message_sv: 'items.0.unit_price: Artikeln har inget pris. Ange priset på raden.',
+    })
+    expect(await refusalOf(articleLine, [{ ...ARTICLE, currency: 'EUR' }])).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message_sv: 'items.0.unit_price: Artikelns pris är i EUR, fakturan i SEK. Ange priset på raden eller byt valuta.',
+    })
+    expect(await refusalOf([{ line_type: 'text', description: 'Not', article_id: ARTICLE_ID, quantity: 0 }], [ARTICLE])).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message_sv: 'items.0.article_id: En textrad kan inte ha en artikel.',
+    })
+  })
+
   it('accepts a foreign-currency article when the line sets unit_price explicitly', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueueHappyPath(enqueue, CUSTOMER, [{ ...ARTICLE, currency: 'EUR' }])
@@ -297,6 +334,34 @@ describe('gnubok_create_invoice: article_id on items', () => {
         supabase as never,
       ),
     ).rejects.toThrow(/description is required/)
+  })
+
+  it('says on its items when description, unit and unit_price are required, and refuses a line without each', async () => {
+    // The line schema requires only quantity; a product line without any of
+    // the three was refused at staging, so the items say when they are
+    // required (an article fills them, a text row has none).
+    const items = (createInvoice.inputSchema.properties as Record<string, unknown>).items as { description?: string }
+    expect(items.description).toMatch(/Product lines need description, unit, unit_price unless article_id fills them/)
+
+    const line = { description: 'Konsulttimme', quantity: 1, unit: 'tim', unit_price: 1200 }
+    for (const [field, refusal] of [
+      ['description', /description is required/],
+      ['unit', /unit is required/],
+      ['unit_price', /unit_price is required/],
+    ] as const) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: CUSTOMER, error: null })
+      const { [field]: _omitted, ...withoutField } = line
+      void _omitted
+      await expect(
+        createInvoice.execute(
+          { customer_id: 'cust-1', items: [withoutField] },
+          'company-1',
+          'user-1',
+          supabase as never,
+        ),
+      ).rejects.toThrow(refusal)
+    }
   })
 })
 

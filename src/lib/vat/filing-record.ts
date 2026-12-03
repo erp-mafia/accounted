@@ -30,6 +30,7 @@
 import { FISCAL_YEAR_RE } from '@/lib/invariants'
 import { hasEnded } from '@/lib/dates/iso'
 import { getFiscalYearLabel } from '@/lib/tax/deadline-config'
+import { compareVatPeriods, nextVatPeriod } from './period-defaults'
 
 export type VatFilingPeriodType = 'monthly' | 'quarterly' | 'yearly'
 
@@ -139,6 +140,61 @@ export function indexVatFilings(records: VatFilingRecord[]): Map<string, VatFili
     if (!existing || existing.filed_on < record.filed_on) byPeriod.set(key, record)
   }
   return byPeriod
+}
+
+/** A period of one cadence, keyed as a filing record keys it. */
+export interface VatPeriodKey {
+  year: number
+  period: number
+}
+
+/**
+ * The periods of one cadence the company's books cover, oldest first, up to
+ * and including `through`. Monthly and quarterly: every calendar period that
+ * overlaps a recorded räkenskapsår, from the one holding its first day to the
+ * one holding its last, so a gap between recorded years yields nothing and an
+ * extended first year counts from its own first month. Yearly: every
+ * recorded räkenskapsår, keyed by the year it ends in. Empty without
+ * recorded years. Whether a period has ended is the caller's question.
+ * Marking earlier periods as filed (filing-record-store.ts) marks from these.
+ */
+export function vatPeriodsOfBooks(
+  periodType: VatFilingPeriodType,
+  fiscalYears: ReadonlyArray<{ period_start: string; period_end: string }>,
+  through: VatPeriodKey,
+): VatPeriodKey[] {
+  if (periodType === 'yearly') {
+    const endYears = new Set(fiscalYears.map((fy) => Number(fy.period_end.slice(0, 4))))
+    return [...endYears]
+      .filter((year) => year <= through.year)
+      .sort((a, b) => a - b)
+      .map((year) => ({ year, period: 1 }))
+  }
+  const holding = (day: string): VatPeriodKey => {
+    const month = Number(day.slice(5, 7))
+    return { year: Number(day.slice(0, 4)), period: periodType === 'monthly' ? month : Math.ceil(month / 3) }
+  }
+  // Adjacent or overlapping years share a period: kept once.
+  const covered = new Map<string, VatPeriodKey>()
+  for (const fy of fiscalYears) {
+    const last = holding(fy.period_end)
+    const stop = compareVatPeriods(last, through) < 0 ? last : through
+    for (let cursor = holding(fy.period_start); compareVatPeriods(cursor, stop) <= 0; cursor = nextVatPeriod(periodType, cursor)) {
+      covered.set(`${cursor.year}:${cursor.period}`, cursor)
+    }
+  }
+  return [...covered.values()].sort(compareVatPeriods)
+}
+
+/**
+ * The Skatteverket connection's key for a period's submission state
+ * (extension_data of the skatteverket extension): the period's last month,
+ * `submission_YYYYMM`. A row means a declaration for the period was started
+ * through the connection: a saved draft, one locked for signing, or a signed
+ * one.
+ */
+export function vatSubmissionStateKey(periodEnd: string): string {
+  return `submission_${periodEnd.slice(0, 4)}${periodEnd.slice(5, 7)}`
 }
 
 function isoDate(date: Date): string {

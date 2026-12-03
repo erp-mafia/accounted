@@ -140,6 +140,7 @@ export function FlowSteps({ controller, session, banks, banksFailed, onRetryBank
           onStart={controller.start}
           onRestart={() => void controller.restart()}
           onSignAsSignatory={controller.signAsSignatory}
+          onOtherSigner={controller.otherSignerOffered ? () => void controller.signAsOtherPerson() : undefined}
           onContinueToBank={controller.continueToBank}
           onCopyReminder={onCopyReminder}
           onImportFile={onImportFile}

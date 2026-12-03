@@ -110,6 +110,7 @@ import { shrinkImageForUpload } from '@/lib/documents/shrink-image'
 import { uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { sendPacedUpload } from '@/lib/documents/upload-pacing'
 import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
+import { inboxErrorText } from '@/lib/documents/inbox-error-text'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { DocumentPreview as DocumentPreviewBody } from '@/components/bookkeeping/DocumentPreview'
@@ -2967,6 +2968,8 @@ function FieldsRail({
     setFieldsExpanded(false)
   }, [item.id])
   const t = useTranslations('inbox_workspace')
+  // A stored error the reader cannot use as written (English, a raw file type) in plain words.
+  const errorText = inboxErrorText(item.error_message)
   // "Vem betalade?": the one question that decides how an unmatched underlag
   // is booked. Company money is matched against the bank line; a person's
   // money books cost + moms against that person's liability account and puts
@@ -3181,8 +3184,8 @@ function FieldsRail({
           <div className="flex items-start gap-2">
             <ExclamationTriangleIcon className="h-3.5 w-3.5 text-destructive shrink-0 mt-0.5" />
             <div>
-              <p className="font-medium">Fel vid bearbetning</p>
-              <p className="text-muted-foreground mt-0.5">{item.error_message}</p>
+              <p className="font-medium">{t('error_heading')}</p>
+              <p className="text-muted-foreground mt-0.5">{errorText ? t(errorText.key, 'values' in errorText ? errorText.values : undefined) : item.error_message}</p>
             </div>
           </div>
           {item.document_id && (

@@ -42,7 +42,7 @@ import {
   VACATION_COMPENSATION_SOURCE,
   VACATION_PAY_SOURCE,
 } from './calculated-line-items'
-import { validateOneOffTaxLine } from './one-off-tax'
+import { OneOffTaxAllocationError, validateOneOffTaxLine } from './one-off-tax'
 import {
   benefitPaymentRefusalDetails,
   collectDescribedLines,
@@ -1285,48 +1285,63 @@ export async function runSalaryCalculation(
       ),
     )
 
-    // 8f. Run the engine for this employee.
-    const result = calculateSalary(
-      {
-        employmentType: emp.employment_type,
-        salaryType: emp.salary_type,
-        monthlySalary: runMonthlySalary || 0,
-        hourlyRate: emp.hourly_rate || undefined,
-        hoursWorked: hourlyPay ? pricedHours || undefined : sre.hours_worked || undefined,
-        employmentDegree: emp.employment_degree,
-        taxTableNumber: emp.tax_table_number,
-        taxColumn: emp.tax_column || 1,
-        isSidoinkomst: emp.is_sidoinkomst,
-        jamkningPercentage: emp.jamkning_percentage,
-        jamkningValidFrom: emp.jamkning_valid_from,
-        jamkningValidTo: emp.jamkning_valid_to,
-        fSkattStatus: emp.f_skatt_status,
-        extraTaxAmount: emp.extra_tax_amount ?? null,
-        extraTaxPercentage: emp.extra_tax_percentage ?? null,
-        personnummer: emp.personnummer,
-        paymentDate: run.payment_date,
-        vacationRule: emp.vacation_rule,
-        vacationDaysPerYear: emp.vacation_days_per_year,
-        semestertillaggRate: emp.semestertillagg_rate,
-        vacationPayRate: emp.vacation_pay_rate ?? null,
-        // Hourly pay's semesterlönegrundande frånvaro (Semesterlagen 16 b §);
-        // absent when there is none, so such an input reads as before.
-        qualifyingAbsenceHours: absenceResult.qualifyingAbsenceHours > 0 ? absenceResult.qualifyingAbsenceHours : undefined,
-        dailyDivisor: dailyDivisor(emp.workdays_per_week),
-        vaxaStodEligible: emp.vaxa_stod_eligible,
-        vaxaStodStart: emp.vaxa_stod_start,
-        vaxaStodEnd: emp.vaxa_stod_end,
-        lineItems,
-        periodStart,
-        periodEnd,
-        employmentStart: emp.employment_start,
-        employmentEnd: emp.employment_end,
-        roundNetToWholeKrona,
-        calculationPolicy,
-      },
-      config,
-      taxRates,
-    )
+    // 8f. Run the engine for this employee. Deductions that reach engångsbelopp
+    //     at more than one percentage cannot be split by any rule
+    //     (one-off-tax.ts splitTaxableIncome): refuse by name rather than a 500.
+    //     Nothing has been written yet.
+    let result: ReturnType<typeof calculateSalary>
+    try {
+      result = calculateSalary(
+        {
+          employmentType: emp.employment_type,
+          salaryType: emp.salary_type,
+          monthlySalary: runMonthlySalary || 0,
+          hourlyRate: emp.hourly_rate || undefined,
+          hoursWorked: hourlyPay ? pricedHours || undefined : sre.hours_worked || undefined,
+          employmentDegree: emp.employment_degree,
+          taxTableNumber: emp.tax_table_number,
+          taxColumn: emp.tax_column || 1,
+          isSidoinkomst: emp.is_sidoinkomst,
+          jamkningPercentage: emp.jamkning_percentage,
+          jamkningValidFrom: emp.jamkning_valid_from,
+          jamkningValidTo: emp.jamkning_valid_to,
+          fSkattStatus: emp.f_skatt_status,
+          extraTaxAmount: emp.extra_tax_amount ?? null,
+          extraTaxPercentage: emp.extra_tax_percentage ?? null,
+          personnummer: emp.personnummer,
+          paymentDate: run.payment_date,
+          vacationRule: emp.vacation_rule,
+          vacationDaysPerYear: emp.vacation_days_per_year,
+          semestertillaggRate: emp.semestertillagg_rate,
+          vacationPayRate: emp.vacation_pay_rate ?? null,
+          // Hourly pay's semesterlönegrundande frånvaro (Semesterlagen 16 b §);
+          // absent when there is none, so such an input reads as before.
+          qualifyingAbsenceHours: absenceResult.qualifyingAbsenceHours > 0 ? absenceResult.qualifyingAbsenceHours : undefined,
+          dailyDivisor: dailyDivisor(emp.workdays_per_week),
+          vaxaStodEligible: emp.vaxa_stod_eligible,
+          vaxaStodStart: emp.vaxa_stod_start,
+          vaxaStodEnd: emp.vaxa_stod_end,
+          lineItems,
+          periodStart,
+          periodEnd,
+          employmentStart: emp.employment_start,
+          employmentEnd: emp.employment_end,
+          roundNetToWholeKrona,
+          calculationPolicy,
+        },
+        config,
+        taxRates,
+      )
+    } catch (err) {
+      if (err instanceof OneOffTaxAllocationError) {
+        return {
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          details: { issues: [`${employeeName}: ${err.message}`], reason: 'one_off_tax_several_rates' },
+        }
+      }
+      throw err
+    }
     if (result.vaxaStodRefund) vaxaStodRefundEmployees.push(employeeName)
     if (lineItems.some((li) => li.isNetDeduction && li.amount > 0)) netRepayments.push(employeeName)
     if (result.personnummerUnreadable) unreadablePersonnummerEmployees.push(employeeName)

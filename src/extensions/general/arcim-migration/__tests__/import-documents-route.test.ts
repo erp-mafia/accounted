@@ -329,6 +329,27 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
     expect(body).toMatchObject({ success: true, result: { linked: 39 } })
   })
 
+  it('answers a slice stopped by a switch of the active company as the tab guard does, and keeps nothing', async () => {
+    ;(importProviderDocuments as Mock).mockResolvedValue({
+      ...realSlice,
+      scanned: 3,
+      linked: 3,
+      unmatched: 0,
+      nextCursor: 'file-3',
+      companyContextRefused: true,
+    })
+    const { ctx, set } = contextWithSettings()
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await handler(request(false), ctx),
+    )
+
+    // A 409 the page does not retry: it stops instead of passing the files by.
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ACTIVE_COMPANY_CHANGED')
+    expect(set).not.toHaveBeenCalled()
+  })
+
   it('records the connection the slice read and the tab as its driver (crm#1581)', async () => {
     ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
     const { ctx, set } = contextWithSettings()
@@ -912,6 +933,35 @@ describe('POST /submit-token Björn Lundén error mapping', () => {
     expect(body.error.code).toBe('BL_COMPANY_KEY_NOT_FOUND')
     expect(body.error.message).toContain('hittade inget företag')
     expect(body.error.message_en).toContain('found no company')
+  })
+})
+
+describe('POST /submit-token WINT error mapping', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+  })
+
+  // What a user who types their WINT login now reads. Prod, 2026-11-19: a
+  // login WINT refused for BankID read "Kontrollera integrationsuppgifterna
+  // och försök igen", which no retry could satisfy.
+  it('answers what is no WINT API key with what the key is and where to find it', async () => {
+    ;(submitProviderToken as Mock).mockRejectedValue(
+      new ProviderTokenInvalidError('WINT API key holds no UUID', 'api-key-invalid'),
+    )
+
+    const response = await submitTokenHandler(submitTokenRequest(), buildContext())
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; message_en?: string }
+    }>(response)
+
+    expect(status).toBe(422)
+    expect(body.error.code).toBe('WINT_API_KEY_INVALID')
+    expect(body.error.message).toContain('under Integrationer i WINT:s inställningar')
+    expect(body.error.message).toContain('Lösenordet')
+    expect(body.error.message).toContain('SIE-fil')
+    expect(body.error.message).not.toContain('avvisade autentiseringen')
+    expect(body.error.message_en).toContain('under Integrations in the WINT settings')
   })
 })
 

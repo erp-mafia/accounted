@@ -11,7 +11,12 @@ import { insertAuthUser, insertCompany, insertCompanyMember } from '@/tests/pg/f
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from '@/tests/tool-pg/client'
 import type { EntityType } from '@/types'
-import { markVatPeriodFiled, unmarkVatPeriodFiled, vatPeriodDeadline } from '../filing-record-store'
+import {
+  markEarlierVatPeriodsFiled,
+  markVatPeriodFiled,
+  unmarkVatPeriodFiled,
+  vatPeriodDeadline,
+} from '../filing-record-store'
 
 const TODAY = '2026-09-17'
 
@@ -103,5 +108,45 @@ describe('the filing record (real PostgREST)', () => {
     })
 
     expect(await deadlinesOf(company.companyId)).toEqual([{ tax_period: '2026-Q2', is_completed: false }])
+  })
+
+  it('marks every earlier unfiled quarter in one step and leaves the filed and later ones', async () => {
+    const supabase = createToolPgClient()
+    const company = await seed('aktiebolag', [
+      ['2025-01-01', '2025-12-31'],
+      ['2026-01-01', '2026-12-31'],
+    ])
+    await getPool().query(`UPDATE public.company_settings SET moms_period = 'quarterly' WHERE company_id = $1`, [
+      company.companyId,
+    ])
+    await insertDeadline(company, 'moms_quarterly', '2025-Q2', '2025-08-17')
+    await insertDeadline(company, 'moms_quarterly', '2026-Q2', '2026-08-17')
+    await expect(
+      markVatPeriodFiled(
+        supabase,
+        company.companyId,
+        { periodType: 'quarterly', year: 2025, period: 1, filedOn: '2025-05-10' },
+        { today: TODAY },
+      ),
+    ).resolves.toMatchObject({ ok: true, created: true })
+
+    const result = await markEarlierVatPeriodsFiled(
+      supabase,
+      company.companyId,
+      { periodType: 'quarterly', year: 2025, period: 4 },
+      { today: TODAY },
+    )
+    expect(result.ok && result.marked.map((record) => [record.tax_period, record.filed_on, record.source])).toEqual([
+      ['2025-Q2', TODAY, 'manual'],
+      ['2025-Q3', TODAY, 'manual'],
+      ['2025-Q4', TODAY, 'manual'],
+    ])
+    expect(await deadlinesOf(company.companyId)).toEqual([
+      { tax_period: '2025-Q1', is_completed: true },
+      { tax_period: '2025-Q2', is_completed: true },
+      { tax_period: '2025-Q3', is_completed: true },
+      { tax_period: '2025-Q4', is_completed: true },
+      { tax_period: '2026-Q2', is_completed: false },
+    ])
   })
 })

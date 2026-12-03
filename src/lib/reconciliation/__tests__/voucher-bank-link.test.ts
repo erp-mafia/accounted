@@ -13,7 +13,12 @@ import { createTableMockSupabase, makeTransaction, type TableMockResolver, type 
 import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { eventBus } from '@/lib/events/bus'
 import type { UnlinkedGLLine } from '../bank-reconciliation'
-import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher, linkOtherAccountRows } from '../voucher-bank-link'
+import {
+  linkOpenBankRowsToCorrectedVoucher,
+  linkOpenBankRowsToVoucher,
+  linkOtherAccountRows,
+  type PostedTypedVoucher,
+} from '../voucher-bank-link'
 
 // The koppla-bort history is read with the service client (most of its rows
 // carry no company_id, which RLS hides from a session): each case's own.
@@ -121,7 +126,7 @@ function makeLog() {
   return { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }
 
-async function run(db: SessionDb, voucher = TYPED_VOUCHER) {
+async function run(db: SessionDb, voucher: PostedTypedVoucher = TYPED_VOUCHER) {
   const log = makeLog()
   const result = await linkOpenBankRowsToVoucher(db.supabase as never, 'company-1', 'user-1', voucher, log as never)
   return { result, log }
@@ -178,6 +183,23 @@ describe('linkOpenBankRowsToVoucher', () => {
     })
     expect(rowWrites(db)[0]).not.toHaveProperty('journal_entry_id')
     expect(wroteRow(db, ROW_ID)).toBe(true)
+  })
+
+  it('only suggests for a verifikat dated on another party\'s day: even a row on its very date is not linked', async () => {
+    const db = makeDb({
+      glLines: { data: [typedLine({ source_type: 'tax_account', entry_description: 'Skattekonto: Inbetalning bokförd' })] },
+      openRows: [openRow()],
+    })
+
+    const { result } = await run(db, { ...TYPED_VOUCHER, suggestOnly: true })
+
+    expect(result).toEqual({ linked: 0, suggested: 1 })
+    expect(rowWrites(db)).toHaveLength(1)
+    expect(rowWrites(db)[0]).toMatchObject({
+      potential_journal_entry_id: VOUCHER_ID,
+      potential_match_method: 'auto_exact',
+    })
+    expect(rowWrites(db)[0]).not.toHaveProperty('journal_entry_id')
   })
 
   it('does not guess between two open rows that fit equally: both stay for a person to pick', async () => {

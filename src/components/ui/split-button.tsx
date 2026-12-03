@@ -12,6 +12,12 @@ import { CheckIcon, ChevronDownIcon, SpinnerIcon, type Icon } from '@/components
 export interface SplitButtonOption {
   key: string
   label: string
+  /**
+   * A short value after the label that arrives later than it (the next voucher
+   * number). Name the key from the first render, null while it is not known:
+   * its room is kept, so the button does not grow when the value lands.
+   */
+  suffix?: string | null
   icon?: Icon
   /** Muted second line in the menu describing what the mode does. */
   description?: string
@@ -129,6 +135,9 @@ export function SplitButton({
       >
         {!active.busy && active.icon && <active.icon className="h-4 w-4" />}
         {active.busy ? (active.busyLabel ?? active.label) : active.label}
+        {active.suffix !== undefined && !active.busy && (
+          <span className="min-w-[6.75ch] text-left tabular-nums">{active.suffix}</span>
+        )}
       </Button>
       {/* Stil v3: the caret is its own 30px rectangle a hairline gap away,
           the pair reading as one control with a seam. */}
@@ -183,7 +192,9 @@ export function SplitButton({
                     )
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] text-foreground">{option.label}</span>
+                    <span className="block text-[13px] text-foreground">
+                      {option.suffix ? `${option.label} ${option.suffix}` : option.label}
+                    </span>
                     {option.description && (
                       <span className="block text-[12px] leading-4 text-muted-foreground">
                         {option.description}

@@ -5,6 +5,7 @@ import type { SIEJob } from '@/lib/import/sie-job-contract'
 import type { RefObject } from 'react'
 import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { failureEndsPolling } from '@/lib/http/failed-request'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { SIEAccount } from '@/lib/import/types'
@@ -172,6 +173,16 @@ export async function providerImportSie(file: Pick<ProviderFileStatus, 'storageP
   return json as SieImportOutcome
 }
 
+/** Waits `ms`, or rejects with the signal's reason once it aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const onAbort = () => { clearTimeout(timer); reject(signal?.reason) }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /** Every resource's imported and total records, summed. */
 function registerCounts(status: ProviderMigrationStatus): { imported: number; total: number } {
   return status.counts.reduce((sum, row) => ({ imported: sum.imported + row.imported, total: sum.total + row.total }),
@@ -201,12 +212,14 @@ function registerResults(status: ProviderMigrationStatus): MigrateResults {
  * active flag, no VAT number, country or terms, so a privatperson became a
  * company (crm#1436). The job reads every record in full however large the
  * register. Waits for the job's outcome so the step keeps its one-call
- * contract, as providerImportSie waits for the SIE job.
+ * contract, as providerImportSie waits for the SIE job. `signal`: the step
+ * left the screen; the wait stops there (the job runs on).
  */
 export async function providerImportRegisters(
   consentId: string,
   resources: MigrationResource[],
   onProgress: (imported: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<MigrateResults> {
   const jobs = `${ARCIM}/migration-jobs`
   const res = await fetch(jobs, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ consentId, resources }) })
@@ -215,10 +228,21 @@ export async function providerImportRegisters(
   const jobId = (json as { data: { jobId: string } }).data.jobId
   let lastNudge = Date.now()
   for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, 2500))
-    const statusRes = await fetch(`${jobs}?jobId=${encodeURIComponent(jobId)}`, { cache: 'no-store' })
-    // A missed poll is no outcome: the job runs on regardless.
-    if (!statusRes.ok) continue
+    await pause(2500, signal)
+    let statusRes: Response
+    try {
+      statusRes = await fetch(`${jobs}?jobId=${encodeURIComponent(jobId)}`, { cache: 'no-store', signal })
+    } catch (failure) {
+      if (signal?.aborted) throw failure
+      // A dropped connection is no outcome: the job runs on regardless.
+      continue
+    }
+    if (!statusRes.ok) {
+      // A refused session or a job the server does not know answers the same again: stop asking.
+      if (failureEndsPolling(statusRes)) throw fail(await statusRes.json().catch(() => ({})), `HTTP ${statusRes.status}`)
+      // A missed poll is no outcome: the job runs on regardless.
+      continue
+    }
     const status = ((await statusRes.json()) as { data: ProviderMigrationStatus }).data
     const { imported, total } = registerCounts(status)
     onProgress(imported, total)

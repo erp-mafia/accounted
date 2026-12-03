@@ -68,6 +68,8 @@ describe('gnubok_list_transactions_without_documents', () => {
       p_since: '2026-01-01',
       p_limit: 20,
       p_offset: 0,
+      // An imported verifikat's underlag is in the earlier system: left out
+      // by the RPC's default, so the parameter is not sent.
     })
     expect(result.count).toBe(1)
     expect(result.total_count).toBe(1)
@@ -128,6 +130,18 @@ describe('gnubok_list_transactions_without_documents', () => {
 
     expect(result.has_more).toBe(true)
     expect(result.next_offset).toBe(20)
+  })
+
+  it('sends include_imported only when true, and refuses one that is not a boolean', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(envelope([], 0))
+    await tool.execute({ include_imported: true }, 'company-1', 'user-1', supabase as never)
+    expect(supabase.rpc.mock.calls[0][1]).toMatchObject({ p_include_imported: true })
+
+    await expect(
+      tool.execute({ include_imported: 'true' }, 'company-1', 'user-1', supabase as never),
+    ).rejects.toThrow('include_imported must be true or false.')
+    expect(supabase.rpc).toHaveBeenCalledTimes(1)
   })
 
   it('throws on an RPC error', async () => {

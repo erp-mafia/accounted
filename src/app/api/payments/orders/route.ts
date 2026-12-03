@@ -4,6 +4,8 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
+import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
+import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
 import { isBankConfirming, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
@@ -27,8 +29,12 @@ const PrepareSchema = z.object({
  * sign_second: the bank waits for another signatory and takes that signature
  * through the API, so they sign here: decided per signing, as Kontrasignera
  * signs the whole basket (second-signature.ts).
+ * possible_duplicates: on a payment to the skattekonto the sign dialog opens
+ * on (approved, sign_again or sign_second), the payments of the same amount
+ * that may already pay what it pays (skattekontoOrdersDuplicates), for the
+ * dialog to name before the BankID starts.
  */
-export const GET = withRouteContext('payment_orders.list', async (request, { supabase, companyId }) => {
+export const GET = withRouteContext('payment_orders.list', async (request, { supabase, companyId, log }) => {
   const url = new URL(request.url)
   const statuses = (url.searchParams.get('status') ?? '')
     .split(',')
@@ -45,7 +51,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   let query = supabase
     .from('payment_orders')
     .select(
-      `id, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
+      `id, purpose, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
     )
     .eq('company_id', companyId)
     .order('created_at', { ascending: false })
@@ -85,16 +91,31 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   }
   const viaApi = await secondSignatureViaApi(supabase, companyId, [...waitingForSecond.values()].flat())
   const secondHere = new Set([...waitingForSecond].filter(([, ids]) => secondSignatureHere(ids, viaApi)).map(([batchId]) => batchId))
+  const listed = rows.map((row) => {
+    const signing = row.batch_id ? signingStatus.get(row.batch_id) : null
+    return {
+      row,
+      bank_confirming: isBankConfirming(row, signing),
+      sign_again: isSignableAgain(row, signing),
+      sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
+    }
+  })
+  // A payment to the skattekonto the sign dialog opens on (Signera, Signera
+  // igen, Kontrasignera): the payments of the same amount that may already
+  // pay what it pays. Advisory: a failed read leaves the line out, never the list.
+  // One read for all of them, however many.
+  const toSign = listed.filter(({ row, sign_again, sign_second }) => row.purpose === 'skattekonto' && (row.status === 'approved' || sign_again || sign_second))
+  let duplicates = new Map<string, SkattekontoPaymentWarning[]>()
+  try {
+    duplicates = await skattekontoOrdersDuplicates(supabase, companyId, toSign.map(({ row }) => row))
+  } catch (err) {
+    log.warn('payment orders list: skattekonto duplicates not read', { reason: (err as { message?: string })?.message })
+  }
   return NextResponse.json({
-    data: rows.map((row) => {
+    data: listed.map(({ row, ...flags }) => {
       const { provider_payment_id: _bankPaymentId, ...r } = row
-      const signing = row.batch_id ? signingStatus.get(row.batch_id) : null
-      return {
-        ...r,
-        bank_confirming: isBankConfirming(row, signing),
-        sign_again: isSignableAgain(row, signing),
-        sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
-      }
+      const possible = duplicates.get(row.id)
+      return { ...r, ...flags, ...(possible ? { possible_duplicates: possible } : {}) }
     }),
   })
 })

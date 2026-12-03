@@ -7,6 +7,7 @@ import {
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getActiveCompanyId } from '@/lib/company/context'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
 
@@ -469,12 +470,15 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       // during bulk approval are tagged distinctly from single-approval ones
       // (BFNAR 2013:2 behandlingshistorik). The actor option attributes the
       // commits to the approving user (migration 20260619120000). The staged
-      // attests' answers go to one batch, mailed once after the loop.
+      // attests' answers go to one batch, mailed once after the loop. The
+      // session's own client runs each, so a batch inside one stops at a
+      // company switch (stopAtCompanySwitch).
       {
         userEmail: 'test@test.se',
         commitMethod: 'bulk_accept',
         actor: { type: 'user', label: 'test@test.se' },
         attestDecisions: attestBatch,
+        stopAtCompanySwitch: true,
       }
     )
     // Each approved item leaves the same approval record as the MCP and API
@@ -688,6 +692,102 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       } finally {
         nowSpy.mockRestore()
       }
+    })
+  })
+
+  // The active company is one per user, shared by every tab. The update
+  // policy on pending_operations admits a row only in the session's active
+  // company, so after a switch in another tab every claim left matches no row
+  // and commitPendingOperation answers it as claimed by another caller.
+  describe('the active company switched in another tab mid-run', () => {
+    const claimRefused = { status: 'failed', error: 'Operation already claimed or resolved by another caller', http_status: 409 }
+    const switchedTo = (companyId: string) => vi.mocked(getActiveCompanyId).mockResolvedValue(companyId)
+    const reason = getErrorEntry('ACTIVE_COMPANY_CHANGED')!.message_sv
+
+    beforeEach(() => {
+      switchedTo('company-1')
+    })
+
+    async function approveThree() {
+      const response = await POST(
+        createMockRequest('/api/pending-operations/bulk-commit', {
+          method: 'POST',
+          body: { ids: [VALID_ID_1, VALID_ID_2, VALID_ID_3] },
+        }),
+        emptyParams,
+      )
+      return parseJsonResponse<{ data: { results: Array<Record<string, unknown>>; summary: Record<string, number> } }>(response)
+    }
+
+    it('stops at the refused claim: that proposal and the rest are not started, with the reason', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      enqueue({ data: { status: 'pending' } }) // the stopped proposal, as stored
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return claimRefused
+      })
+
+      const { status, body } = await approveThree()
+
+      expect(status).toBe(200)
+      expect(mockCommit).toHaveBeenCalledTimes(2)
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'not_started', error: reason },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
+      expect(body.data.summary).toMatchObject({ committed: 1, failed: 0, not_started: 2 })
+      // The page asks the tab guard from this, even when it sends no further request.
+      expect(body.data).toMatchObject({ stopped: 'ACTIVE_COMPANY_CHANGED' })
+    })
+
+    it('keeps the own outcome of a proposal whose refusal was stored before the switch', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      enqueue({ data: { status: 'rejected' } }) // its own refusal was written before the switch
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { status: 'failed', error: 'Transaktionen är redan bokförd.', http_status: 409, operation_status: 'rejected' }
+      })
+
+      const { body } = await approveThree()
+
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'failed', error: 'Transaktionen är redan bokförd.' },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
+    })
+
+    it('answers the proposal the switch met mid-commit as still running: its outcome is settled by the recovery sweep', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      enqueue({ data: { status: 'committing' } }) // its release was refused too
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { status: 'failed', error: 'new row violates row-level security policy for table "journal_entries"', http_status: 500, operation_status: 'rejected' }
+      })
+
+      const { body } = await approveThree()
+
+      expect(mockCommit).toHaveBeenCalledTimes(2)
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'running' },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
+    })
+
+    it('keeps a claim another caller really took a failure of that proposal and goes on', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      mockCommit
+        .mockResolvedValueOnce({ status: 'committed', data: {} })
+        .mockResolvedValueOnce(claimRefused)
+        .mockResolvedValueOnce({ status: 'committed', data: {} })
+
+      const { body } = await approveThree()
+
+      expect(mockCommit).toHaveBeenCalledTimes(3)
+      expect(body.data.results.map((r) => r.status)).toEqual(['committed', 'failed', 'committed'])
+      expect(body.data).not.toHaveProperty('stopped')
     })
   })
 })

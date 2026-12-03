@@ -18,7 +18,9 @@ import { ORE_TOLERANCE } from '@/lib/money'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { findMissingActiveAccounts } from '@/lib/bookkeeping/account-validation'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { mapCustomer, mapSupplier, mapSalesInvoice, mapSupplierInvoice, buildFxRateIndex, proposedExpenseAccount } from './entity-mapper'
+import { nameVoucherRows } from './voucher-row-names'
 import { bokioSupplierSource } from './bokio-supplier-source'
 import { fiscalYearScopeFromImports, invoiceScopeNow, invoiceWithinScope } from './invoice-scope'
 import { adoptExistingCustomers, customerRegisterFacts, salesInvoicePartyFacts, type PartyCandidate } from './customer-match'
@@ -239,11 +241,17 @@ async function prepareRecord(supabase: SupabaseClient, job: ProviderMigrationJob
     return { id: c.id, error: 'MIGRATION_CURRENCY_TOTAL_MISSING' }
   }
   const fx = await withinMigrationDeadline(buildFxRateIndex(supabase, [invoice]), deadline)
+  // A row the provider read off the invoice's own voucher and sent no text
+  // for (Björn Lundén) is named by its account in the company's chart before
+  // it is mapped. A failed read fails the record like any other read here,
+  // for a retry, rather than storing the row without its name.
+  const named = await withinMigrationDeadline(
+    nameVoucherRows(invoice, chartAccountNamesLoader(supabase, job.company_id)), deadline)
   // The RPC resolves the source party and stamps its actual id atomically.
   const placeholder = '00000000-0000-0000-0000-000000000000'
   const mapped = c.resource === 'salesInvoices'
-    ? mapSalesInvoice(invoice as SalesInvoiceDto, job.user_id, job.company_id, placeholder, fx)
-    : mapSupplierInvoice(invoice as SupplierInvoiceDto, job.user_id, job.company_id, placeholder, fx)
+    ? mapSalesInvoice(named as SalesInvoiceDto, job.user_id, job.company_id, placeholder, fx)
+    : mapSupplierInvoice(named as SupplierInvoiceDto, job.user_id, job.company_id, placeholder, fx)
   if (c.resource === 'supplierInvoices' && !invoice.legalMonetaryTotal.payableAmount.value && !invoice.lines.length) {
     return { id: c.id, skip: 'zeroTotal' }
   }

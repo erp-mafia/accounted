@@ -14,6 +14,7 @@
  */
 import { getStructuredError, type StructuredError } from '@/lib/errors/get-structured-error'
 import type { CapabilityBlockedError } from '@/lib/entitlements/has-capability'
+import { OperationError } from '@/lib/operations/errors'
 
 export interface NextActionHint {
   description: string
@@ -27,9 +28,14 @@ export interface AgentToolError {
 }
 
 /**
- * The refusals whose details ARE the agent's next step, so they ride in the
- * envelope as `error.details` (where v1 carries them too). Every other
- * failure keeps the bare structured error. PREVIEW_STALE carries the fresh
+ * An operation's refusal (OperationError) always carries its details, the
+ * same ones v1 and the session routes answer under `error.details`: its
+ * registry remediation names them (BUDGET_ACCOUNT_NOT_FOUND's
+ * details.account_numbers), and an agent on MCP read them nowhere.
+ *
+ * Any other thrown failure carries them only for the refusals below, whose
+ * details ARE the agent's next step. Every other failure keeps the bare
+ * structured error. PREVIEW_STALE carries the fresh
  * preview and its token, which the agent must show the person before it may
  * stage again (lib/operations/preview-token.ts). TRANSACTION_ALREADY_STAGED
  * names the open operations to approve or reject first
@@ -58,8 +64,11 @@ export interface AgentToolError {
  * refusal carries no details: its fields are in message_en already.
  * SI_UNCREDIT_CREDIT_NOTE names the original to undo the credit on instead
  * (details.credited_invoice_id, crm#2171).
+ * AGI_INCOMPLETE_DATA names what the AGI lacks (details.missing_fields, and
+ * details.reason company_data_missing for the company's own data).
  */
 const CODES_WITH_DETAILS = new Set([
+  'AGI_INCOMPLETE_DATA',
   'DOC_ATTACH_OTHER_VERIFIKAT',
   'FORBIDDEN',
   'PREVIEW_STALE',
@@ -87,7 +96,8 @@ export function toToolError(err: unknown, opts: { toolName?: string } = {}): Age
   if (scopeMatch) attemptedScope = scopeMatch[1]
 
   const error = getStructuredError(err, { attemptedScope, toolName: opts.toolName })
-  const details = CODES_WITH_DETAILS.has(error.code) ? ownDetails(err) : undefined
+  const ownCode = err instanceof OperationError && err.code === error.code
+  const details = ownCode || CODES_WITH_DETAILS.has(error.code) ? ownDetails(err) : undefined
   return { error: details ? { ...error, details } : error }
 }
 

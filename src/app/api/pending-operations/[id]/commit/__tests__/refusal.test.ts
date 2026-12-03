@@ -192,6 +192,8 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
     expect(opts.keepFixableRefusals).toBe(true)
     expect(opts.commitMethod).toBe('user_accept')
     expect(opts).not.toHaveProperty('acknowledgedWarnings')
+    // The session's own client runs the approval: a batch stops at a switch.
+    expect(opts.stopAtCompanySwitch).toBe(true)
   })
 
   it('VOUCHER_NEEDS_CONFIRMATION: the proposal stays pending and the warnings reach the client', async () => {

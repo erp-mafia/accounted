@@ -6,7 +6,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
 import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 
-const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
@@ -250,6 +250,54 @@ describe('payment orders before the bank has them', () => {
     expect(findCall('payment_orders', 'select')?.[0]).toContain('provider_payment_id')
     expect(body.data.every((o) => !('provider_payment_id' in o))).toBe(true)
     expect(findCall('payment_order_batches', 'in')).toEqual(['id', [BATCH, STOPPED_BATCH, OTHER_BATCH]])
+  })
+
+  it('names, on a payment to the skattekonto the sign dialog opens on, the payments of its amount that may already pay what it pays', async () => {
+    enqueue({
+      data: [
+        draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
+        draftOrder({ id: 'other-tax', purpose: 'skattekonto', status: 'approved', amount: 12000, created_at: '2026-11-20T08:00:00Z' }),
+        draftOrder({ id: 'draft-tax', purpose: 'skattekonto', status: 'draft', amount: 30568, created_at: '2026-11-23T08:40:00Z' }),
+        draftOrder({ id: 'invoice', purpose: 'supplier_invoice', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' }),
+        draftOrder({ id: 'signed', purpose: 'skattekonto', status: 'accepted', amount: 30568, created_at: '2026-11-23T08:48:12Z' }),
+      ],
+    })
+    // One duplicate read for the two the sign dialog opens on: a draft is approved first, and a supplier payment or one the bank accepted is no signing to name it at.
+    enqueue({
+      data: [
+        { id: 'leftover', status: 'approved', amount: '30568.00', requested_execution_date: '2026-12-14', executed_at: null, created_at: '2026-11-23T08:44:29+00:00', signing: null },
+        { id: 'other-tax', status: 'approved', amount: '12000.00', requested_execution_date: '2026-12-11', executed_at: null, created_at: '2026-11-20T08:00:00+00:00', signing: null },
+        { id: 'signed', status: 'accepted', amount: '30568.00', requested_execution_date: '2026-12-11', executed_at: null, created_at: '2026-11-23T08:48:12+00:00', signing: null },
+      ],
+    })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'leftover')?.possible_duplicates).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'signed', status: 'accepted', requested_execution_date: '2026-12-11', executed_at: null, pays_declaration: true },
+    ])
+    expect(body.data.find((o) => o.id === 'other-tax')?.possible_duplicates).toEqual([])
+    for (const id of ['draft-tax', 'invoice', 'signed']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('possible_duplicates')
+    // The list and one duplicate read, however many payments wait for a signature.
+    expect(findCalls('payment_orders', 'select')).toHaveLength(2)
+    expect(findCalls('payment_orders', 'gte')).toEqual([['created_at', '2026-09-30T22:00:00.000Z']])
+    expect(findCall('payment_orders', 'select')?.[0]).toContain('purpose')
+  })
+
+  it('lists the orders when the skattekonto duplicate read fails, without the line', async () => {
+    enqueue({ data: [draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' })] })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('possible_duplicates')
   })
 
   it('approve answers 404 for an order that is not the company', async () => {
@@ -739,6 +787,34 @@ describe('payments routes with a provider registered', () => {
     expect(body.data).toEqual({ status: 'valid', valid_until: '2027-10-03', state: 'valid', link_expires_at: null, checked_at: expect.any(String) })
     expect(getCompanyVerification).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', companyOrgNumber: '5566778899' }))
     expect(findCall('company_payment_verifications', 'upsert')?.[0]).toMatchObject({ company_id: 'company-1', status: 'valid', valid_until: '2027-10-03' })
+  })
+
+  describe('POST /api/payments/signing/:id/poll', () => {
+    const pollOnce = async () => parseJsonResponse<{ data?: { status: string }; error?: { code: string } }>(await pollSigning(post(`/api/payments/signing/${BATCH}/poll`, {}), params(BATCH)))
+    beforeEach(() => {
+      registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, pollSigning: vi.fn() } as unknown as PaymentInitiationProvider)
+    })
+
+    it('answers 404 for a signing the company does not have', async () => {
+      enqueue({ data: null })
+      const { status, body } = await pollOnce()
+      expect(status).toBe(404)
+      expect(body.error?.code).toBe('PAYMENT_ORDER_NOT_FOUND')
+    })
+
+    it('answers a failed read of the signing as a server error, never as not found', async () => {
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+      const { status } = await pollOnce()
+      expect(status).toBeGreaterThanOrEqual(500)
+    })
+
+    it('answers where a finished signing stands', async () => {
+      enqueue({ data: { id: BATCH, company_id: 'company-1', status: 'signed', provider_authorisation_id: 'auth-1', signer_user_id: 'user-1', order_count: 0 } })
+      enqueue({ data: [] })
+      const { status, body } = await pollOnce()
+      expect(status).toBe(200)
+      expect(body.data?.status).toBe('signed')
+    })
   })
 
   it('refuses to prepare bank payments in a sandbox company', async () => {

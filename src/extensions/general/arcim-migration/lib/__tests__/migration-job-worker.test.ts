@@ -7,6 +7,7 @@ import { FortnoxApiError } from '@/lib/providers/fortnox/client'
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { mapBokioToSalesInvoice, mapBokioToSupplierInvoice } from '@/lib/providers/bokio/mapper'
 import { mapFortnoxToSupplierInvoice } from '@/lib/providers/fortnox/mapper'
+import { mapBLToSalesInvoice, mapBLToSupplierInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { mapVismaToSalesInvoice } from '@/lib/providers/visma/mapper'
 import { enrichBokioSupplierInvoice } from '@/lib/providers/bokio/supplier-evidence'
 import { encryptCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
@@ -1676,5 +1677,70 @@ describe('an invoice-only import into a hand-made customer register (crm#1294)',
     expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_records', expect.objectContaining({
       p_records: [expect.objectContaining({ id: '1002', party_source_id: '2329' })],
     }))
+  })
+})
+
+describe('a row read off a Björn Lundén invoice\'s own voucher', () => {
+  /**
+   * BL's detail forms as they answer in production: `ledgerEntries` with an
+   * account and an amount on each leg, and neither `accountName` nor `text`.
+   * The import names such a row by its account in the company's chart before
+   * it maps the invoice (nameVoucherRows), and never stores it without.
+   */
+  const sales = () => mapBLToSalesInvoice({
+    entityId: 1, invoiceNumber: 1, invoiceDate: '2026-02-11', dueDate: '2026-03-13', currency: 'SEK',
+    amount: 1250, amountInLocalCurrency: 1250, amountPaidInLocalCurrency: 0, paid: false, preliminary: false, status: [0],
+    customerId: '1000', customerName: 'Kund AB',
+    ledgerEntries: [{ entityId: 1, accountId: '1510', amount: 1250 }, { entityId: 2, accountId: '3011', amount: -1000 }, { entityId: 3, accountId: '2610', amount: -250 }],
+  })
+  const purchase = () => mapBLToSupplierInvoice({
+    entityId: 7, invoiceNumber: '5530', invoiceDate: '2026-06-01', dueDate: '2026-06-30', currency: 'SEK',
+    amountInLocalCurrency: 1350, amountPaidInLocalCurrency: 0, amountRemainingInLocalCurrency: 1350,
+    paid: false, preliminary: false, status: [0], supplierId: '1000', supplierName: 'Leverantör AB',
+    ledgerEntries: [{ entityId: 1, accountId: '2441', amount: -1350 }, { entityId: 2, accountId: '2641', amount: 270 }, { entityId: 3, accountId: '6530', amount: 1080 }],
+  })
+  function blJob(resource: 'salesInvoices' | 'supplierInvoices') {
+    const db = database({ phase: 'import', resources: [resource], provider: 'bjornlunden' })
+    mocks.resolve.mockResolvedValue({ accessToken: 'token', consent: { provider: 'bjornlunden', org_number: '556000-0000' } })
+    db.register.chart_of_accounts.push(
+      { company_id: 'company', account_number: '3011', account_name: 'Arvoden, löpande uppdrag' },
+      { company_id: 'company', account_number: '6530', account_name: 'Redovisning och bokslut' },
+      { company_id: 'another-company', account_number: '3011', account_name: 'Another company\'s name' },
+    )
+    const dto = resource === 'salesInvoices' ? sales() : purchase()
+    db.rows.push({ id: dto.id, source_id: dto.id, resource, state: 'pending', ...sealMigrationPayload(dto) })
+    mocks.hydrate.mockResolvedValueOnce({ invoices: [dto], unhydratedIds: new Set(), hydration: {} })
+    return { db, dto }
+  }
+
+  it.each([
+    ['salesInvoices', '3011', 'Arvoden, löpande uppdrag'],
+    ['supplierInvoices', '6530', 'Redovisning och bokslut'],
+  ] as const)('maps %s with the row under the company\'s own name for account %s', async (resource, account, name) => {
+    const { db, dto } = blJob(resource)
+    expect(dto.lines).toMatchObject([{ accountNumber: account, voucherRow: true }])
+    expect(dto.lines[0].description).toBeUndefined()
+
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+
+    const mapper = resource === 'salesInvoices' ? mapSalesInvoice : mapSupplierInvoice
+    expect(vi.mocked(mapper).mock.calls.map(([mapped]) => mapped.lines)).toEqual([[{ ...dto.lines[0], description: name }]])
+    expect(db.rows.find(row => row.id === dto.id)?.state).toBe('done')
+  })
+
+  it.each(['salesInvoices', 'supplierInvoices'] as const)('fails the %s record for a retry when the chart cannot be read, and maps nothing', async resource => {
+    const { db, dto } = blJob(resource)
+    const from = db.supabase.from.bind(db.supabase)
+    db.supabase.from = ((table: string) => table === 'chart_of_accounts'
+      ? { select: () => ({ eq: () => ({ in: async () => ({ data: null, error: { message: 'connection refused' } }) }) }) }
+      : from(table)) as typeof db.supabase.from
+
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+
+    expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_records', expect.objectContaining({
+      p_records: [{ id: dto.id, error: 'MIGRATION_RETRY' }],
+    }))
+    expect(mapSalesInvoice).not.toHaveBeenCalled()
+    expect(mapSupplierInvoice).not.toHaveBeenCalled()
   })
 })

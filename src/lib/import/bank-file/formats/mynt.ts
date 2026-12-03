@@ -42,9 +42,9 @@
 import type { BankFileFormat, BankFileParseIssue, BankFileParseResult, ParsedBankTransaction } from '../types'
 import { prepareContent } from '../../shared/encoding'
 import { normalizeDate } from '../date-utils'
-import { emptyParseResult, headerLikeCells, normalizeHeader, sniffDelimiter, splitCells, type ExpectedColumns } from '../columns'
+import { emptyParseResult, headerLikeCells, normalizeHeader, parsedFileResult, sniffDelimiter, splitCells, type ExpectedColumns } from '../columns'
 import { splitCsvRecords } from '@/lib/csv-records'
-import { inferDecimalMark, parseSwedishAmount, roundOre, sumOre } from '@/lib/money'
+import { inferDecimalMark, parseSwedishAmount, roundOre } from '@/lib/money'
 import { formatAmount, toSingleLine } from '@/lib/utils'
 
 const FORMAT_ID = 'mynt' as const
@@ -235,21 +235,6 @@ export const myntFormat: BankFileFormat = {
       })
     })
 
-    const dates = transactions.map((transaction) => transaction.date).sort()
-    return {
-      format: FORMAT_ID,
-      format_name: FORMAT_NAME,
-      transactions,
-      date_from: dates[0] || null,
-      date_to: dates[dates.length - 1] || null,
-      issues,
-      stats: {
-        total_rows: dataRows.length,
-        parsed_rows: transactions.length,
-        skipped_rows: skippedRows,
-        total_income: sumOre(transactions.filter((t) => t.amount > 0).map((t) => t.amount)),
-        total_expenses: sumOre(transactions.filter((t) => t.amount < 0).map((t) => t.amount)),
-      },
-    }
+    return parsedFileResult(FORMAT_ID, FORMAT_NAME, transactions, issues, { total: dataRows.length, skipped: skippedRows })
   },
 }

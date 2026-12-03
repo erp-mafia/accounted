@@ -59,6 +59,7 @@ import {
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
+  fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   parseArcimDocumentResumeMarker,
   PROVIDER_CONNECTION_REFUSED_CODES,
@@ -196,6 +197,88 @@ function takeConnectAttempt(): ArcimProvider | null {
   }
 }
 
+/** The /connect request that opened the connect step; each provider window repeats it. */
+export interface ArcimConnectRequest {
+  provider: ArcimProvider
+  /** Re-run the provider's auth on the connection it already has (handleReconnect). */
+  reconnect?: boolean
+}
+
+interface ArcimConnectAnswer {
+  consentId: string
+  authType: 'oauth' | 'token'
+  authUrl?: string
+  activationUrl?: string
+  alreadyConnected?: boolean
+}
+
+export type ArcimProviderWindowOutcome =
+  | { kind: 'opened'; answer: ArcimConnectAnswer; popup: Window }
+  /** The popup was blocked: the page itself went to the provider. */
+  | { kind: 'left-page'; answer: ArcimConnectAnswer }
+  | { kind: 'connected'; answer: ArcimConnectAnswer }
+  /** The answer offers no window (no Lundify activation): the key field is the way. */
+  | { kind: 'no-window'; answer: ArcimConnectAnswer }
+  | { kind: 'window-closed'; answer: ArcimConnectAnswer }
+
+/**
+ * Open the provider login, or Lundify's activation for Björn Lundén, for one
+ * click. Its URL carries a one-time state that the callback spends on the
+ * provider's answer and that lapses ten minutes after /connect minted it, so
+ * every click asks /connect for a state of its own. Reopening the URL the
+ * step was entered with sent a retry after a refused callback to a spent
+ * state, which can only end in "ingen giltig migrationssession". The window
+ * opens blank inside the click and is pointed once /connect answers: opened
+ * after the request, the browser blocks it.
+ */
+export async function openArcimProviderWindow(
+  request: ArcimConnectRequest,
+): Promise<ArcimProviderWindowOutcome> {
+  const w = 600
+  const h = 700
+  const left = window.screenX + (window.outerWidth - w) / 2
+  const top = window.screenY + (window.outerHeight - h) / 2
+  const popup = window.open('', 'arcim-oauth', `width=${w},height=${h},left=${left},top=${top}`)
+  let answer: ArcimConnectAnswer
+  try {
+    const res = await fetch('/api/extensions/ext/arcim-migration/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(apiErrorMessage(data, `HTTP ${res.status}`))
+    }
+    answer = await res.json() as ArcimConnectAnswer
+  } catch (error) {
+    popup?.close()
+    throw error
+  }
+  if (answer.alreadyConnected) {
+    popup?.close()
+    return { kind: 'connected', answer }
+  }
+  const url = answer.authType === 'oauth' ? answer.authUrl : answer.activationUrl
+  if (typeof url !== 'string' || !url) {
+    popup?.close()
+    return { kind: 'no-window', answer }
+  }
+  if (!popup) {
+    // Popup blocked: with the return value discarded, a blocked popup looked
+    // exactly like a successful one. Continue as a full-page redirect: with
+    // no window.opener the callback sends the page to
+    // /import?migration=..., which handleOAuthReturn resumes. Same treatment
+    // as SkatteverketConnectPanel.
+    storeConnectAttempt(request.provider)
+    window.location.href = url
+    return { kind: 'left-page', answer }
+  }
+  if (popup.closed) return { kind: 'window-closed', answer }
+  popup.location.href = url
+  return { kind: 'opened', answer, popup }
+}
+
 /**
  * Read the /migrate NDJSON stream: one JSON object per line. `progress`
  * events carry the orchestrator's real step labels and anchors; the stream
@@ -304,8 +387,10 @@ import {
   enrichChangedAccountMappingWithVat,
   enrichAccountMappingsWithVat,
 } from '@/lib/import/account-vat-treatment'
+import { skippedVouchersSentence } from '@/lib/import/skipped-vouchers'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { AccountMapping, ImportResult } from '@/lib/import/types'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import type { AccountVatTreatment } from '@/lib/vat/account-vat-treatment'
 import type { BASAccount } from '@/types'
 
@@ -1197,13 +1282,15 @@ function ConnectStep({
   authType: 'oauth' | 'token' | null
   isLoading: boolean
   error: string | null
+  /** Set when the provider offers a login: each click opens one of its own. */
   authUrl: string | null
-  /** Björn Lundén only: Lundify's activation redirect, when BL issued us a key. */
+  /** Björn Lundén only: set when Lundify's activation is offered (BL issued us a key). */
   activationUrl: string | null
   consentId: string | null
-  /** Opens the provider login (or Lundify activation) popup: the parent owns
-   *  it so the click and its outcome can be counted. */
-  onOpenProviderWindow: (url: string) => void
+  /** Opens the provider login (or Lundify activation) popup with a state of
+   *  its own (openArcimProviderWindow): the parent owns it so the click and
+   *  its outcome can be counted. */
+  onOpenProviderWindow: () => void
   onTokenSubmit: (apiToken: string, companyId: string) => void
   onBack: () => void
 }) {
@@ -1228,19 +1315,19 @@ function ConnectStep({
   const hasLundifyActivation = isClientCredentials && !!activationUrl
   const manualKeyVisible = !hasLundifyActivation || showManualKey
 
-  // WINT has no API keys: the "token" is the user's WINT login (e-post +
-  // lösenord), exchanged server-side for ett tokenpar; lösenordet sparas aldrig.
-  const isWintLogin = provider === 'wint'
+  // WINT: the username and API key of an app the customer creates inside
+  // WINT (why, and not the account's login: submitProviderToken).
+  const isWint = provider === 'wint'
   // The fields come from the catalog rule /submit-token checks. Briox: the
   // account ID is the `clientid` half of the token exchange; WINT reuses the
-  // company field for the login e-mail.
+  // company field for the app's username.
   const { secret: needsApiToken, companyId: needsCompanyId } = tokenCredentials(provider)
   const companyIdLabel = provider === 'briox'
     ? 'Konto-ID'
     : provider === 'bjornlunden'
       ? 'Företagsnyckel (User-Key)'
       : provider === 'wint'
-        ? 'E-postadress'
+        ? t('ext_arcim_wint_username_label')
         : provider === 'bokio'
           ? t('ext_arcim_bokio_company_id_label')
           : 'Företags-ID'
@@ -1249,8 +1336,8 @@ function ConnectStep({
     ? t('ext_arcim_bl_activate_description', { appName: branding.appName })
     : isClientCredentials
     ? t('ext_arcim_bl_token_description', { appName: branding.appName })
-    : isWintLogin
-      ? `Logga in med dina WINT-uppgifter för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata. Lösenordet används en gång för att skapa anslutningen och sparas aldrig.`
+    : isWint
+      ? t('ext_arcim_wint_token_description', { appName: branding.appName.toLowerCase() })
       : provider === 'briox'
         ? `Ange ditt konto-ID och din applikationstoken från Briox för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata.`
         : provider === 'bokio'
@@ -1261,8 +1348,8 @@ function ConnectStep({
 
   const tokenHelpText = isClientCredentials
     ? t('ext_arcim_bl_token_help')
-    : isWintLogin
-      ? `Använd samma e-postadress och lösenord som när du loggar in på app.wint.se. Kräver ditt WINT-konto BankID-inloggning kan anslutningen inte skapas ännu: be i så fall WINT om en SIE-fil och importera den manuellt.`
+    : isWint
+      ? t('ext_arcim_wint_token_help')
       : provider === 'bokio'
       ? t('ext_arcim_bokio_token_help')
       : provider === 'briox'
@@ -1297,7 +1384,7 @@ function ConnectStep({
             Klicka nedan för att logga in i {providerName}.
             Fönstret stängs automatiskt när du är klar.
           </p>
-          <Button onClick={() => onOpenProviderWindow(authUrl)}>
+          <Button onClick={() => onOpenProviderWindow()}>
             Logga in i {providerName}
             <ArrowTopRightOnSquareIcon className="h-4 w-4" />
           </Button>
@@ -1309,7 +1396,7 @@ function ConnectStep({
           providers, so the same listener resumes the wizard. */}
       {authType === 'token' && consentId && !isLoading && hasLundifyActivation && activationUrl && (
         <div className="space-y-4">
-          <Button onClick={() => onOpenProviderWindow(activationUrl)}>
+          <Button onClick={() => onOpenProviderWindow()}>
             {t('ext_arcim_bl_activate_button')}
             <ArrowTopRightOnSquareIcon className="h-4 w-4" />
           </Button>
@@ -1331,20 +1418,18 @@ function ConnectStep({
           <p className="text-sm text-muted-foreground">
             {tokenHelpText}
           </p>
-          {/* WINT is a login form: e-mail reads above password (CSS order;
-              the button keeps its place). Other token providers keep
-              token-first order. */}
-          <div className={cn('space-y-3', isWintLogin && 'flex flex-col gap-3 space-y-0')}>
+          {/* WINT shows the pair the way its own screen does: username above
+              API key (CSS order; the button keeps its place). Other token
+              providers keep token-first order. */}
+          <div className={cn('space-y-3', isWint && 'flex flex-col gap-3 space-y-0')}>
             {needsApiToken && (
-              <div className={cn(isWintLogin && 'order-2')}>
+              <div className={cn(isWint && 'order-2')}>
                 <label htmlFor="apiToken" className="text-sm font-medium">
                   {provider === 'briox'
                     ? 'Applikationstoken'
-                    : isWintLogin
-                      ? 'Lösenord'
-                      : provider === 'bokio'
-                        ? t('ext_arcim_bokio_token_label')
-                        : 'API-nyckel'}
+                    : provider === 'bokio'
+                      ? t('ext_arcim_bokio_token_label')
+                      : 'API-nyckel'}
                 </label>
                 <Input
                   id="apiToken"
@@ -1354,10 +1439,8 @@ function ConnectStep({
                   placeholder={
                     provider === 'briox'
                       ? 'Klistra in din applikationstoken'
-                      : isWintLogin
-                        ? 'Ditt lösenord hos WINT'
-                        : provider === 'bokio'
-                          ? t('ext_arcim_bokio_token_placeholder')
+                      : provider === 'bokio'
+                        ? t('ext_arcim_bokio_token_placeholder')
                         : 'Klistra in din API-nyckel'
                   }
                   value={apiToken}
@@ -1366,22 +1449,22 @@ function ConnectStep({
               </div>
             )}
             {needsCompanyId && (
-              <div className={cn(isWintLogin && 'order-1')}>
+              <div className={cn(isWint && 'order-1')}>
                 <label htmlFor="companyId" className="text-sm font-medium">
                   {companyIdLabel}
                 </label>
                 <Input
                   id="companyId"
                   name="companyId_nocomplete"
-                  type={isWintLogin ? 'email' : 'text'}
+                  type="text"
                   autoComplete="new-password"
                   placeholder={
                     isClientCredentials
                       ? 'Företagsnyckel, t.ex. 1f0e2d3c-4b5a-...'
                       : provider === 'briox'
                         ? 'Det långa numret inom parentes, t.ex. 35649125'
-                        : isWintLogin
-                          ? 'namn@foretaget.se'
+                        : isWint
+                          ? t('ext_arcim_wint_username_placeholder')
                           : 'GUID från URL:en, t.ex. 14ccad83-67f6-49bd-...'
                   }
                   value={companyId}
@@ -1390,7 +1473,7 @@ function ConnectStep({
               </div>
             )}
             <Button
-              className={cn(isWintLogin && 'order-3')}
+              className={cn(isWint && 'order-3')}
               onClick={() => onTokenSubmit(apiToken, companyId)}
               disabled={!canSubmit}
             >
@@ -2281,24 +2364,7 @@ function FiscalYearLine({ result, index }: { result: ImportResult; index: number
     : `Räkenskapsår ${index + 1}`
 
   // The one ochre sentence: vouchers the import could not carry over.
-  let skippedSentence: string | null = null
-  if (d?.skippedVouchers && d.skippedVouchers.total > 0) {
-    const parts: string[] = []
-    if (d.skippedVouchers.empty > 0) parts.push(`${d.skippedVouchers.empty} tomma`)
-    if (d.skippedVouchers.unbalanced > 0) parts.push(`${d.skippedVouchers.unbalanced} obalanserade`)
-    if (d.skippedVouchers.singleLine > 0) parts.push(`${d.skippedVouchers.singleLine} enradiga`)
-    if (d.skippedVouchers.unmapped > 0) {
-      // Name the accounts (issue #2212): a count alone sends the user to diff
-      // the general ledger against the source system by hand.
-      const perAccount = (d.skippedVouchers.unmappedAccounts ?? [])
-        .map((a) => `konto ${a.account}: ${a.vouchers}`)
-        .join(', ')
-      parts.push(
-        `${d.skippedVouchers.unmapped} med ej kopplade konton${perAccount ? ` (${perAccount})` : ''}`
-      )
-    }
-    skippedSentence = `${d.skippedVouchers.total} verifikationer hoppades över (${parts.join(', ')}): saldon har justerats automatiskt via omföringsverifikation.`
-  }
+  const skippedSentence = skippedVouchersSentence(d)
 
   const remarks = remainingWarnings(result)
   const infoLines = fiscalYearInfoLines(result)
@@ -3824,7 +3890,12 @@ export default function ArcimMigrationWorkspace({
     }
   }, [])
 
+  // The /connect request that opened the connect step: its provider window
+  // repeats it, so every window carries a state of its own.
+  const connectRequestRef = useRef<ArcimConnectRequest | null>(null)
+
   const handleSelectProvider = useCallback(async (provider: ArcimProvider) => {
+    connectRequestRef.current = { provider }
     setSelectedProvider(provider)
     setDocumentsOnly(false)
     setStep('connect')
@@ -3906,39 +3977,53 @@ export default function ArcimMigrationWorkspace({
   }, [])
 
   // First connect: the provider login, or Lundify's activation for Björn
-  // Lundén. Both answer through the same popup and postMessage listener.
-  const handleOpenProviderWindow = useCallback((url: string) => {
-    if (selectedProvider) startConnectAttempt(selectedProvider)
-    const w = 600
-    const h = 700
-    const left = window.screenX + (window.outerWidth - w) / 2
-    const top = window.screenY + (window.outerHeight - h) / 2
-    const popup = window.open(url, 'arcim-oauth', `width=${w},height=${h},left=${left},top=${top}`)
-    if (!popup) {
-      // Popup blocked: with the return value discarded, a blocked
-      // popup looked exactly like a successful one (nothing opens,
-      // nothing is said, the user clicks again). Fall back to the
-      // full-page flow instead. The callback already supports it:
-      // with no window.opener it redirects to
-      // /import?migration=connected&consentId=..., which
-      // handleOAuthReturn consumes and resumes the wizard at the
-      // preview step. Same treatment as SkatteverketConnectPanel.
-      if (selectedProvider) storeConnectAttempt(selectedProvider)
-      window.location.href = url
-      return
+  // Lundén. Both answer through the same popup and postMessage listener. The
+  // window gets a fresh state from /connect on every click, so a retry after
+  // a refused callback no longer reopens the state that callback spent.
+  const handleOpenProviderWindow = useCallback(async () => {
+    const request = connectRequestRef.current
+      ?? (selectedProvider ? { provider: selectedProvider } : null)
+    if (!request) return
+    startConnectAttempt(request.provider)
+    setError(null)
+    setIsLoading(true)
+    try {
+      const outcome = await openArcimProviderWindow(request)
+      const { answer } = outcome
+      // The click's /connect may have replaced the step's consent: the key
+      // field and the next click go on with this one.
+      setConsentId(answer.consentId)
+      setAuthType(answer.authType)
+      setAuthUrl(answer.authType === 'oauth' && answer.authUrl ? answer.authUrl : null)
+      setActivationUrl(typeof answer.activationUrl === 'string' ? answer.activationUrl : null)
+      if (outcome.kind === 'connected') {
+        finishConnectAttempt('success')
+        await loadPreview(answer.consentId)
+        return
+      }
+      if (outcome.kind === 'window-closed') {
+        finishConnectAttempt('window_closed')
+        return
+      }
+      if (outcome.kind !== 'opened') return
+      oauthPopupRef.current = outcome.popup
+      // Closing the login window before it answers is an outcome of its own.
+      // The popup posts its result and then closes, but the message can reach
+      // this window after the close is observed. Here the close only records
+      // telemetry, so the watch waits 3 s instead of the default 0.5 s: a late
+      // success or error stops it first and is recorded as what it was.
+      clearOAuthPopupWatch()
+      stopOAuthPopupWatchRef.current = watchArcimOAuthPopup(outcome.popup, () => {
+        stopOAuthPopupWatchRef.current = null
+        finishConnectAttempt('window_closed')
+      }, 500, 3000)
+    } catch (err) {
+      finishConnectAttempt('provider_error')
+      setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutning misslyckades')
+    } finally {
+      setIsLoading(false)
     }
-    oauthPopupRef.current = popup
-    // Closing the login window before it answers is an outcome of its own.
-    // The popup posts its result and then closes, but the message can reach
-    // this window after the close is observed. Here the close only records
-    // telemetry, so the watch waits 3 s instead of the default 0.5 s: a late
-    // success or error stops it first and is recorded as what it was.
-    clearOAuthPopupWatch()
-    stopOAuthPopupWatchRef.current = watchArcimOAuthPopup(popup, () => {
-      stopOAuthPopupWatchRef.current = null
-      finishConnectAttempt('window_closed')
-    }, 500, 3000)
-  }, [selectedProvider, startConnectAttempt, clearOAuthPopupWatch, finishConnectAttempt, oauthPopupRef])
+  }, [selectedProvider, startConnectAttempt, clearOAuthPopupWatch, finishConnectAttempt, loadPreview, oauthPopupRef])
 
   const clearDocumentReconnectFailureCleanup = useCallback(() => {
     if (documentReconnectFailureCleanupRef.current) {
@@ -4034,7 +4119,9 @@ export default function ArcimMigrationWorkspace({
       } else {
         popup?.close()
         if (data.authType === 'token') {
-          // Re-enter credentials for token-based providers
+          // Re-enter credentials for token-based providers. Lundify's
+          // window repeats this reconnect, on the same connection.
+          connectRequestRef.current = { provider, reconnect: true }
           setActivationUrl(typeof data.activationUrl === 'string' ? data.activationUrl : null)
           setStep('connect')
         }
@@ -4088,9 +4175,12 @@ export default function ArcimMigrationWorkspace({
       const kept = resumableDocumentImport(resumeFrom) ? null : await fetchResumableDocumentImport(currentConsentId)
       if (kept) dispatchDocumentImport({ type: 'import-progress', result: kept })
       // One route call per time-budgeted slice; the helper loops until the
-      // server reports the end and feeds running totals back for the UI.
+      // server reports the end and feeds running totals back for the UI. A
+      // slice whose answer never came (a phone that slept) goes on from the
+      // run the server kept, or ends with it once the server finished it.
       const result = await runArcimDocumentImportToCompletion(currentConsentId, {
         resumeFrom: kept ?? resumeFrom,
+        keptRun: () => fetchKeptDocumentImport(currentConsentId),
         onProgress: (progress) =>
           dispatchDocumentImport({ type: 'import-progress', result: progress }),
       })
@@ -4582,6 +4672,10 @@ export default function ArcimMigrationWorkspace({
             // voucher that failed validation, the accounts without a target)
             // and the reference for support: never the fallback text alone.
             const data = await res.json().catch(() => ({}))
+            // A company switch in another tab stopped this year before it
+            // started: the tab guard checks which company is active and
+            // raises its dialog.
+            noteActiveCompanyChanged(data?.error?.code)
             const failure = describeImportResponseFailure({ status: res.status, body: data })
             throw new UserFacingError(`${yearLabel}${formatImportFailure(failure)}`)
           }

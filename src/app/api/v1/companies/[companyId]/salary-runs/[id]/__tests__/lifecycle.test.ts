@@ -1377,6 +1377,39 @@ describe('POST /salary-runs/:id/generate-agi', () => {
     expect(body.error.details.missing_fields).toContain('contactPhone')
   })
 
+  it('names only the missing company data in error.message, not every field an AGI could lack', async () => {
+    mockServiceClient.mockReturnValue(
+      agiClient({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        idempotency_keys: { data: null, error: null },
+      }),
+    )
+    mocks.generateAgiDeclaration.mockResolvedValue({
+      ok: false,
+      code: 'AGI_INCOMPLETE_DATA',
+      details: {
+        missing_fields: ['telefon'],
+        message: 'Telefonnummer till kontaktpersonen saknas.',
+        reason: 'company_data_missing',
+      },
+    })
+
+    const res = await generateAgi(
+      makeRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}/generate-agi`,
+        { method: 'POST' },
+      ),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.details.missing_fields).toEqual(['telefon'])
+    expect(body.error.message).toMatch(/^Telefonnummer till kontaktpersonen saknas\./)
+    expect(body.error.message).not.toMatch(/organisationsnummer|e-post/i)
+    expect(body.error.message_en).toMatch(/^The contact person's phone number is missing\./)
+  })
+
   it('answers 409 AGI_GENERATION_CONFLICT when the declaration changed under the generation (#58)', async () => {
     mockServiceClient.mockReturnValue(
       agiClient({

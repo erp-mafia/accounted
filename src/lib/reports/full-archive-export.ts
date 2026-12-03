@@ -27,6 +27,7 @@ import {
   type TrialBalanceLike,
 } from './archive-csv'
 import { buildArchiveReadme, buildDriveFolderReadme } from './archive-readme'
+import { kontoplanCsv, type KontoplanExportAccount } from './kontoplan-export'
 import {
   ANNUAL_REPORT_RULES,
   ARCHIVE_RULES,
@@ -44,6 +45,9 @@ import type {
   BalanceSheetReport,
   IncomeStatementReport,
 } from '@/types'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('reports/full-archive-export')
 
 export type FullArchiveOptions = (
   | { scope: 'period'; period_id: string; include_documents?: boolean }
@@ -292,7 +296,8 @@ async function buildFullArchive(
   )
 
   const systemDoc = await buildSystemDoc(supabase, companyId, periods, options.scope)
-  revision.file('systemdokumentation.json', JSON.stringify(systemDoc, null, 2))
+  revision.file('systemdokumentation.json', JSON.stringify(systemDoc.doc, null, 2))
+  const kontoplanCsvWritten = await writeKontoplanCsv(revision, companyId, systemDoc.accounts)
   // The snapshot per räkenskapsår (BFNAR 2013:2 kap. 9): the report as it
   // stood when the archive was made, since members, keys and integrations
   // change later and the live report would then differ from the archive.
@@ -309,6 +314,7 @@ async function buildFullArchive(
       scope: options.scope,
       periodLabel: options.scope === 'period' ? periodLabel(periods[0]) : undefined,
       appName: getBranding().appName,
+      kontoplanCsv: kontoplanCsvWritten,
     })
   )
 
@@ -356,7 +362,9 @@ async function buildBaseDataArchive(
   const revision = zip.folder('revision')
   revision.file('behandlingshistorik.json', await fetchAllAuditJson(supabase, companyId))
   const systemDoc = await buildSystemDoc(supabase, companyId, periods, 'all')
-  revision.file('systemdokumentation.json', JSON.stringify(systemDoc, null, 2))
+  revision.file('systemdokumentation.json', JSON.stringify(systemDoc.doc, null, 2))
+  // The Drive folder's LÄSMIG.txt names no single file, so only the log tells.
+  await writeKontoplanCsv(revision, companyId, systemDoc.accounts)
 
   zip.file(
     'LÄSMIG.txt',
@@ -1276,6 +1284,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // A point-of-sale day is the basis of its daily takings voucher: the day
   // model and the provider's answer verbatim (BFL 7 kap) belong in the archive.
   { name: 'pos_sales_days', file: 'pos_sales_days.json', orderBy: 'business_date' },
+  // A provider's payout and its parts (sales, returns, fees, fee VAT) are the
+  // basis of the payout's verifikat: they travel with the bank rows they book.
+  { name: 'webshop_payouts', file: 'webshop_payouts.json', orderBy: 'payout_date' },
   // Kundorder: non-ledger sales documents. Not räkenskapsinformation on
   // their own, but the provenance of invoices created from them
   // (invoices.sales_order_id / invoice_items.sales_order_item_id) points
@@ -1567,7 +1578,7 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
 export const ARCHIVE_COVERED_ELSEWHERE_TABLES: Record<string, string> = {
   journal_entries: 'sie/<period>.se + rapporter/<period>/grundbok.json',
   fiscal_periods: 'revision/systemdokumentation.json + SIE #RAR',
-  chart_of_accounts: 'revision/systemdokumentation.json (kontoplan)',
+  chart_of_accounts: 'revision/systemdokumentation.json (kontoplan) + revision/kontoplan.csv',
   voucher_sequences: 'revision/systemdokumentation.json (verifikationsserier)',
   audit_log: 'revision/behandlingshistorik.json',
   document_attachments: 'dokument/ + dokument/manifest.json',
@@ -2071,12 +2082,36 @@ async function forEachAuditPage(
   }
 }
 
+/**
+ * revision/kontoplan.csv: the kontoplan with each account's moms setting and
+ * the ruta it reports to, the file Kontoplan > Exportera gives. Never fails
+ * the archive: systemdokumentation.json carries the same accounts. Answers
+ * whether the file was written, so LÄSMIG.txt lists it only then; a failure
+ * is logged without the rows.
+ */
+async function writeKontoplanCsv(
+  revision: ArchiveFolder,
+  companyId: string,
+  accounts: KontoplanExportAccount[],
+): Promise<boolean> {
+  try {
+    revision.file('kontoplan.csv', await kontoplanCsv(accounts))
+    return true
+  } catch (err) {
+    log.error('revision/kontoplan.csv could not be built; the archive leaves it out', err, {
+      companyId,
+      accountCount: accounts.length,
+    })
+    return false
+  }
+}
+
 async function buildSystemDoc(
   supabase: SupabaseClient,
   companyId: string,
   periods: FiscalPeriodRow[],
   scope: ArchiveScope
-): Promise<Record<string, unknown>> {
+): Promise<{ doc: Record<string, unknown>; accounts: KontoplanExportAccount[] }> {
   let voucherSeriesQuery = supabase
     .from('voucher_sequences')
     .select('voucher_series, last_number, fiscal_period_id')
@@ -2086,17 +2121,19 @@ async function buildSystemDoc(
     voucherSeriesQuery = voucherSeriesQuery.eq('fiscal_period_id', periods[0].id)
   }
 
+  // The moms columns are each account's momskod, standard moms and momsruta
+  // override: what the momsdeklaration reads besides the account number.
   const [accounts, voucherSeriesResult] = await Promise.all([
-    fetchAllRows(({ from, to }) => supabase
+    fetchAllRows<KontoplanExportAccount>(({ from, to }) => supabase
       .from('chart_of_accounts')
-      .select('account_number, account_name, account_class, account_type, sru_code, description, is_active')
+      .select('account_number, account_name, account_class, account_type, sru_code, description, is_active, default_vat_rate, default_vat_treatment, vat_box')
       .eq('company_id', companyId)
       .order('account_number').range(from, to)),
     voucherSeriesQuery,
   ])
 
   const branding = getBranding()
-  return {
+  const doc = {
     system: {
       name: branding.appName.toLowerCase(),
       description: 'Bokforingssystem for enskild firma och aktiebolag',
@@ -2144,6 +2181,7 @@ async function buildSystemDoc(
       end: p.period_end,
     })),
   }
+  return { doc, accounts }
 }
 
 function periodLabel(period: FiscalPeriodRow): string {

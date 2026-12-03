@@ -16,7 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DataListEmpty, DataListLoading } from '@/components/ui/data-list'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
-import { LateReveal } from '@/components/ui/skeleton'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -43,7 +43,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { createClient } from '@/lib/supabase/client'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
@@ -186,8 +188,8 @@ const REGISTER_BOOKED_BULK_KEYS = {
 // The toast says the refusal's own sentence (it names the numbers) unless
 // noteInToast: Skatteverket's "Sessionen har gått ut. Logga in med BankID
 // igen." names neither Skatteverket nor where to log in, and the unfinished
-// SIE import's registry sentence ends "Starta sedan den här importen igen.",
-// where here the way on is approving the same proposal again.
+// SIE import's registry sentence ends "Försök sedan igen.", where here the
+// way on is approving the same proposal again.
 const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInToast?: boolean }> = {
   SKATTEVERKET_NOT_CONNECTED: { note: 'refusal_fix_skatteverket', link: 'refusal_fix_skatteverket_link', noteInToast: true },
   INVOICE_NUMBER_SERIES_BEHIND: { note: 'refusal_fix_invoice_series', link: 'refusal_fix_invoicing_link' },
@@ -911,11 +913,14 @@ export default function PendingOperationsPage() {
   // walked back to the counts from before the approvals and had to hard-reload
   // (crm#1003). router.refresh() drops those cached renders, the contract the
   // 30 s router cache was introduced under for every mutation flow. This list
-  // reconciles through fetchOperations; the sidebar badges through this
-  // page's realtime channel (refreshWorklistBadges).
+  // reconciles through fetchOperations. The sidebar count is asked for here
+  // too: this page's realtime channel also asks, but while the channel is
+  // down the menu kept the old number until its 60 s poll. With the channel
+  // up this is at most one more read per approval run.
   function afterResolve() {
     router.refresh()
     fetchOperations()
+    refreshWorklistBadges()
   }
   // The queue's last approval calls the current one: the tab or sort order
   // may have changed since the click that started it.
@@ -963,6 +968,10 @@ export default function PendingOperationsPage() {
       })
       const json = await res.json().catch(() => ({}))
       const code = json?.error?.code
+      // A batch a company switch in another tab stopped (bulk_send_invoices),
+      // part-way or before anything went out: the tab guard checks which
+      // company is active and raises its dialog, as for the bulk approval.
+      noteActiveCompanyChanged(json?.data?.stopped ?? code)
       // Already approved (another tab, or a second click), rejected, or being
       // approved right now: nothing ran and nothing failed. Say that, not
       // "Misslyckades", and let the row go.
@@ -989,6 +998,31 @@ export default function PendingOperationsPage() {
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      // A batch send answers per draft (commitBulkSendInvoices): the row
+      // leaving the list says the batch ran, so the drafts that did not go
+      // out are said here, or nobody would know.
+      const sendSummary = op.operation_type === 'bulk_send_invoices' ? json.data?.summary : undefined
+      if (typeof sendSummary?.failed === 'number' && sendSummary.failed > 0) {
+        toast({
+          title: t('bulk_send_partial_title'),
+          description: [
+            t('bulk_send_partial_description', {
+              sent: typeof sendSummary.sent === 'number' ? sendSummary.sent : 0,
+              failed: sendSummary.failed,
+            }),
+            ...bulkSendFailureLines(op.preview_data, json.data?.results, {
+              amount: (total, currency) => formatCurrency(total, currency),
+              reason: (error) => getErrorMessage(error, { context: 'invoice' }),
+            }),
+            sendSummary.failed > BULK_SEND_FAILURES_NAMED
+              ? t('bulk_send_failed_more', { count: sendSummary.failed - BULK_SEND_FAILURES_NAMED })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          variant: 'destructive',
+        })
+      }
       // The row leaving the list is the confirmation: no "Godkänd" toast. One
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row
@@ -1087,6 +1121,9 @@ export default function PendingOperationsPage() {
             }),
           })
           const json = await res.json().catch(() => ({}))
+          // A run a company switch in another tab stopped: the tab guard
+          // checks which company is active and raises its dialog.
+          noteActiveCompanyChanged(json.data?.stopped ?? json.error?.code)
           if (res.ok) return { ok: true, results: (json.data?.results ?? []) as BulkCommitItemResult[] }
           // A 4xx (bar a timeout) turned the request away before any proposal started.
           const refused = res.status >= 400 && res.status < 500 && res.status !== 408
@@ -1119,6 +1156,15 @@ export default function PendingOperationsPage() {
     const committedInvoiceDrafts = operations.some(
       (op) => committedIds.has(op.id) && bulkActionKey(op) === 'create_invoice',
     )
+
+    // What the bulk approval leaves out on purpose (isBulkSelectable: high
+    // risk outside an acknowledged group, a missing field, a closed period)
+    // still waits after it. The note beside the selection is easy to miss,
+    // and a person who approved "all" then reads the rows that stay as an
+    // approval that did not take: the answer says they wait, and leads to
+    // the walk through them one at a time.
+    const waitingApart = operations.filter((op) => op.status === 'pending' && !committedIds.has(op.id) && !isBulkSelectable(op))
+    const waitingApartLine = waitingApart.length > 0 ? t('bulk_waiting_apart', { count: waitingApart.length }) : null
 
     // Why a proposal was left undone. The route's own reason (already mapped
     // to the user's words there) wins; the outcomes a lookup found after a
@@ -1154,7 +1200,7 @@ export default function PendingOperationsPage() {
       // Look-alike titles are told apart by the proposal's number.
       const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), op.title].filter(Boolean).join(' · ')]))
       setBulkOutcome({
-        summary: parts.join(', '),
+        summary: waitingApartLine ? `${parts.join(', ')}. ${waitingApartLine}` : parts.join(', '),
         items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: reasonOf(r) })),
         draftsHint: committedInvoiceDrafts && invoiceDraftsCtaUseful,
       })
@@ -1170,10 +1216,19 @@ export default function PendingOperationsPage() {
               </ToastAction>
             ),
           }
-        : {}
+        : waitingApart.length > 0
+          ? {
+              action: (
+                <ToastAction altText={t('review_one_by_one')} onClick={() => router.push(`/pending/${waitingApart[0]!.id}`)}>
+                  {t('review_one_by_one')}
+                </ToastAction>
+              ),
+            }
+          : {}
+      const done = committedInvoiceDrafts ? `${parts.join(', ')}. ${t('bulk_invoice_drafts_hint')}` : parts.join(', ')
       toast({
         title: 'Godkänt',
-        description: committedInvoiceDrafts ? `${parts.join(', ')}. ${t('bulk_invoice_drafts_hint')}` : parts.join(', '),
+        description: waitingApartLine ? `${done}. ${waitingApartLine}` : done,
         ...draftsCta,
       })
     }
@@ -1761,7 +1816,16 @@ export default function PendingOperationsPage() {
         </section>
       )}
 
-      {!spotCheckOpen && activeTab === 'pending' && !isLoading && loadError !== 'initial' && waitingCount > 0 && (
+      {/* The headline's line while the queue is read, so the toolbar and the
+          list stand where they will stay. */}
+      {!spotCheckOpen && activeTab === 'pending' && isLoading && (pendingCount === null || waitingCount > 0) && (
+        <div className="flex h-7 items-center" aria-hidden="true">
+          <Skeleton className="animate-late h-5 w-64 max-w-full" />
+        </div>
+      )}
+
+      {/* On Historik too: it is still true there, and the tabs stay where they were pressed. */}
+      {!spotCheckOpen && (activeTab !== 'pending' || (!isLoading && loadError !== 'initial')) && waitingCount > 0 && (
         <div>
           <h2 className="text-xl text-strong">{t('rutin_headline', { count: waitingCount })}</h2>
           {/* Why the top bar's number is lower than the headline's. */}
@@ -1807,7 +1871,7 @@ export default function PendingOperationsPage() {
           options={[
             // The headline states the number while Väntar is open; the tab
             // carries it only from Historik, where the headline is not shown.
-            { value: 'pending', label: t('tab_pending'), ...(activeTab === 'pending' ? {} : { count: waitingCount }) },
+            { value: 'pending', label: t('tab_pending'), count: activeTab === 'pending' ? undefined : waitingCount },
             { value: 'history', label: t('tab_history') },
           ]}
         />
@@ -2099,10 +2163,13 @@ export default function PendingOperationsPage() {
                     <span className="min-w-0 truncate font-medium" data-ph-mask="">
                       {runWho(op)}
                     </span>
-                    <span className="date-figures shrink-0 whitespace-pre">
+                    {/* .date-figures sets white-space: nowrap, which drops a
+                        plain space at the start of the span; a no-break space
+                        keeps the gap before the first dot. */}
+                    <span className="date-figures shrink-0">
                       {[stagedDay(op) ? formatDate(stagedDay(op)) : null, t('run_count', { count: run.ops.length })]
                         .filter(Boolean)
-                        .map((part) => ` · ${part}`)
+                        .map((part) => ` · ${part}`)
                         .join('')}
                     </span>
                   </p>

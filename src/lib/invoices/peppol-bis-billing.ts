@@ -12,6 +12,7 @@ import { resolveInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-paymen
 import { computeLineAmounts, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { invoiceOcrReference } from '@/lib/invoices/ocr-reference'
+import { buyerPeppolParticipant, CUSTOMER_PEPPOL_ID_MESSAGES } from '@/lib/invoices/peppol-identifiers'
 import { isPeppolInvoiceLine } from '@/lib/invoices/peppol-lines'
 import { toSingleLine } from '@/lib/utils'
 import { normalizeDeliveryAddress } from '@/lib/invoices/delivery-address'
@@ -20,6 +21,7 @@ import {
   MAX_PEPPOL_ATTACHMENTS_TOTAL_BYTES,
   PEPPOL_ATTACHMENT_MIME_TYPE,
 } from '@/lib/invoices/invoice-attachment-limits'
+import type { PeppolParticipant } from '@/lib/invoices/peppol-transport'
 import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
 
 export const PEPPOL_BIS_BILLING_CUSTOMIZATION_ID =
@@ -90,8 +92,10 @@ export type PeppolInvoiceResult =
       ok: true
       xml: string
       filename: string
-      sender: { scheme: '0007'; identifier: string }
-      recipient: { scheme: '0007'; identifier: string }
+      /** BT-34: the seller's EndpointID, scheme 0007 and its organisationsnummer. */
+      sender: PeppolParticipant
+      /** BT-49: the buyer's EndpointID, the customer's own Peppol ID or 0007 and its organisationsnummer. */
+      recipient: PeppolParticipant
       /** Set when the XML is a draft preview with placeholder number and OCR. */
       preview?: true
     }
@@ -135,6 +139,9 @@ interface PreparedParty {
 interface PreparedInvoice {
   supplier: PreparedParty
   buyer: PreparedParty
+  /** The EndpointIDs (BT-34, BT-49), which the access point also routes by. */
+  sender: PeppolParticipant
+  recipient: PeppolParticipant
   payment: {
     /** BT-84: the giro number's digits, or the IBAN in upper case without spaces. */
     accountId: string
@@ -448,6 +455,18 @@ function prepareInvoice(input: PeppolInvoiceInput):
     email: customer.email,
     phone: customer.phone,
   }, false, issues)
+  // BT-49: the customer's own Peppol ID when the card holds one, else 0007
+  // and the org number (buyerPeppolParticipant). An ID that cannot be read
+  // refuses the export; it never falls back to the org number.
+  const buyerEndpoint = buyer ? buyerPeppolParticipant(customer.peppol_id, buyer.orgNumber) : null
+  if (buyerEndpoint && !buyerEndpoint.ok) {
+    const message = CUSTOMER_PEPPOL_ID_MESSAGES[buyerEndpoint.issue]
+    issues.push(validationIssue(
+      'BUYER_PEPPOL_ID_INVALID', 'customer.peppol_id',
+      `Kundens Peppol-id kan inte användas. ${message.sv}`,
+      `The customer's Peppol id cannot be used. ${message.en}`,
+    ))
+  }
 
   // Same payee the PDF and the email print: the resolver, not the raw legacy
   // columns. Peppol is SEK-only (validated above), so resolve for SEK. The
@@ -624,7 +643,9 @@ function prepareInvoice(input: PeppolInvoiceInput):
     sizeBytes: file.content.byteLength,
   }))))
 
-  if (issues.length > 0 || !supplier || !buyer || !payment) return { prepared: null, issues }
+  if (issues.length > 0 || !supplier || !buyer || !payment || !buyerEndpoint || !buyerEndpoint.ok) {
+    return { prepared: null, issues }
+  }
   // BT-112 from the amounts the XML actually prints (BR-CO-15), BT-114 as the
   // öresavrundning delta plus the per-line/per-category VAT delta, BT-115 as
   // their sum (BR-CO-16). The totals checks above make this equal
@@ -635,6 +656,8 @@ function prepareInvoice(input: PeppolInvoiceInput):
     prepared: {
       supplier,
       buyer,
+      sender: { scheme: '0007', identifier: supplier.orgNumber },
+      recipient: buyerEndpoint.participant,
       payment,
       productItems,
       taxBreakdown,
@@ -673,6 +696,7 @@ function renderContact(party: PreparedParty): string | null {
 function renderParty(
   wrapper: 'AccountingSupplierParty' | 'AccountingCustomerParty',
   party: PreparedParty,
+  endpoint: PeppolParticipant,
   fSkatt: boolean,
 ): string {
   const taxBlocks = [
@@ -697,7 +721,7 @@ function renderParty(
   return [
     `  <cac:${wrapper}>`,
     '    <cac:Party>',
-    `      <cbc:EndpointID schemeID="0007">${party.orgNumber}</cbc:EndpointID>`,
+    `      <cbc:EndpointID schemeID="${escapeXml(endpoint.scheme)}">${escapeXml(endpoint.identifier)}</cbc:EndpointID>`,
     '      <cac:PartyIdentification>',
     `        <cbc:ID schemeID="0007">${party.orgNumber}</cbc:ID>`,
     '      </cac:PartyIdentification>',
@@ -827,8 +851,8 @@ function renderInvoiceXml(input: PeppolInvoiceInput, prepared: PreparedInvoice):
     // BG-24 supporting documents: after the order reference and before the
     // seller, the UBL 2.1 Invoice element order.
     ...renderAttachments(input.attachments ?? []),
-    renderParty('AccountingSupplierParty', prepared.supplier, company.f_skatt),
-    renderParty('AccountingCustomerParty', prepared.buyer, false),
+    renderParty('AccountingSupplierParty', prepared.supplier, prepared.sender, company.f_skatt),
+    renderParty('AccountingCustomerParty', prepared.buyer, prepared.recipient, false),
     // The buyer is a Swedish party (prepareParty refuses any other country).
     renderDelivery(invoice, input.customer.country),
     '  <cac:PaymentMeans>',
@@ -917,8 +941,8 @@ export function generatePeppolBisBillingInvoice(input: PeppolInvoiceInput): Pepp
     ok: true,
     xml: renderInvoiceXml(rendered, validation.prepared),
     filename: preview ? `peppol-invoice-preview-${filenameNumber}.xml` : `peppol-invoice-${filenameNumber}.xml`,
-    sender: { scheme: '0007', identifier: validation.prepared.supplier.orgNumber },
-    recipient: { scheme: '0007', identifier: validation.prepared.buyer.orgNumber },
+    sender: validation.prepared.sender,
+    recipient: validation.prepared.recipient,
     ...(preview ? { preview: true as const } : {}),
   }
 }

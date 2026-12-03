@@ -509,6 +509,8 @@ describe('probeCompanyGrants service-probe fallback', () => {
         companyId: 'company-1',
         orgNumber: ORG,
         createdBy: 'user-1',
+        // The member's own check: it may bring back a row the company disconnected.
+        optIn: true,
         lasombud: expect.objectContaining({ status: 'error' }),
         momsOmbud: expect.objectContaining({ status: 'error' }),
         error: expect.stringContaining('signeringsdag okänd'),

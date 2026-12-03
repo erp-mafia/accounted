@@ -1430,6 +1430,7 @@ Response `200`:
     onboarding_complete: boolean | null,
     contact_person: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+    invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -1503,6 +1504,7 @@ Response `200`:
     self_billing_enabled: boolean | null,
     f_skatt: boolean | null,
     vat_registered: boolean | null,
+    vat_small_business_exemption: boolean | null,
     vat_taxable_base_over_40m: boolean | null,
     vat_has_eu_trade: boolean | null,
     periodisk_sammanstallning_enabled: boolean | null,
@@ -1667,6 +1669,7 @@ Request body:
   invoice_font_family?: "Helvetica" | "Times-Roman" | "Courier" | "Source Sans 3" | "Source Serif 4" | "Custom",
   invoice_header_text?: string | null,
   invoice_footer_text?: string | null,
+  invoice_layout?: "standard" | "letter" | "centered",
   send_invoice_reminders?: boolean,
   reminder_days_level_1?: number,
   reminder_days_level_2?: number,
@@ -1716,6 +1719,7 @@ Response `200`:
     onboarding_complete: boolean | null,
     contact_person: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+    invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -1789,6 +1793,7 @@ Response `200`:
     self_billing_enabled: boolean | null,
     f_skatt: boolean | null,
     vat_registered: boolean | null,
+    vat_small_business_exemption: boolean | null,
     vat_taxable_base_over_40m: boolean | null,
     vat_has_eu_trade: boolean | null,
     periodisk_sammanstallning_enabled: boolean | null,
@@ -1904,6 +1909,7 @@ Response `200`:
     onboarding_complete: boolean | null,
     contact_person: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+    invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -1977,6 +1983,7 @@ Response `200`:
     self_billing_enabled: boolean | null,
     f_skatt: boolean | null,
     vat_registered: boolean | null,
+    vat_small_business_exemption: boolean | null,
     vat_taxable_base_over_40m: boolean | null,
     vat_has_eu_trade: boolean | null,
     periodisk_sammanstallning_enabled: boolean | null,
@@ -2230,7 +2237,7 @@ Patches the settings that decide how the books are kept and declared: VAT regist
 - Saving regenerates the system tax deadlines for this year and next; completed deadlines keep their status.
 - preliminary_tax_first_due_date removes the open F-skatt deadlines due from today until its month; one already past due stays: remove it under Deadlines in the app or with accounted_delete_deadline.
 - vat_registered=true needs vat_number (SE + 12 digits) and moms_period, stored or sent.
-- vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled.
+- vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled; vat_registered=true turns off vat_small_business_exemption.
 - vat_taxable_base_over_40m requires moms_period=monthly; periodisk sammanställning requires VAT registration and EU trade.
 - An enskild firma must keep fiscal_year_start_month=1 (BFL 3 kap.).
 - aktiekapital and antal_aktier are set or cleared together.
@@ -2249,6 +2256,7 @@ Request body:
 {
   f_skatt?: boolean,
   vat_registered?: boolean,
+  vat_small_business_exemption?: boolean,
   vat_number?: string | null,
   moms_period?: "monthly" | "quarterly" | "yearly" | null,
   vat_taxable_base_over_40m?: boolean,
@@ -2297,6 +2305,7 @@ Response `200`:
     onboarding_complete: boolean | null,
     contact_person: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+    invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
     address_line1: string | null,
     address_line2: string | null,
@@ -2370,6 +2379,7 @@ Response `200`:
     self_billing_enabled: boolean | null,
     f_skatt: boolean | null,
     vat_registered: boolean | null,
+    vat_small_business_exemption: boolean | null,
     vat_taxable_base_over_40m: boolean | null,
     vat_has_eu_trade: boolean | null,
     periodisk_sammanstallning_enabled: boolean | null,

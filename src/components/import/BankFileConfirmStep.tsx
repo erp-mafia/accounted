@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { makeNotice, noticesFromParseIssues } from '@/lib/import/notices'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -22,13 +22,27 @@ import {
   SpinnerIcon,
 } from '@/components/icons'
 import { formatCurrency } from '@/lib/utils'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { currenciesWithoutAccount, needsAccountPerCurrency } from '@/lib/import/bank-file/currency-accounts'
 import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
 import type { BankFileParseResult, BankFileDuplicateInfo } from '@/lib/import/bank-file/types'
 import { fileAccountLabel, type FileAccountMatch } from '@/lib/cash-accounts/file-account'
+import AddCurrencyAccountDialog from '@/components/accounts/AddCurrencyAccountDialog'
+
+/** The select value that opens the new account dialog instead of picking a ledger. */
+const NEW_ACCOUNT = 'new'
 
 interface BankAccount {
   account_number: string
   account_name: string
+}
+
+export interface BankFileExecuteOptions {
+  skip_duplicates: boolean
+  auto_categorize: boolean
+  settlement_account?: string
+  /** Each currency's own ledger, for a file with rows in a currency other than SEK. */
+  currency_accounts?: Record<string, string>
 }
 
 interface BankFileConfirmStepProps {
@@ -46,7 +60,7 @@ interface BankFileConfirmStepProps {
   card?: { name: string; ledger_account: string } | null
   /** Why the last import attempt failed, if it did. */
   error?: string | null
-  onExecute: (options: { skip_duplicates: boolean; auto_categorize: boolean; settlement_account?: string }) => void
+  onExecute: (options: BankFileExecuteOptions) => void
   onBack: () => void
   isLoading: boolean
 }
@@ -65,9 +79,6 @@ export default function BankFileConfirmStep({
   const { transactions, stats, date_from, date_to, issues } = parseResult
   const refsCount = transactions.filter((tx) => tx.reference).length
   const warnings = issues.filter((i) => i.severity === 'warning')
-  // Same per-currency grouping as the preview step: parser-level totals sum
-  // across currencies, which misleads on Wise/camt.053 multi-currency files.
-  const currencyTotals = summarizeByCurrency(transactions)
   // Advisory: clamp so a stale preview can never produce a negative CTA
   // count. Execute stays authoritative; the copy says rows are skipped
   // automatically rather than promising an exact final number.
@@ -78,17 +89,57 @@ export default function BankFileConfirmStep({
   // the account select is populated on the first paint. A file whose bank
   // account is already a cash account offers only that account's ledger(s).
   const { accounts } = useAccounts()
+  const chartBankAccounts = useMemo<BankAccount[]>(() => accounts
+    .filter((a) => a.account_number >= '1900' && a.account_number <= '1999')
+    .sort((a, b) => a.account_number.localeCompare(b.account_number))
+    .map((a) => ({ account_number: a.account_number, account_name: a.account_name })), [accounts])
   const bankAccounts = useMemo<BankAccount[]>(() => {
-    const chart = accounts
-      .filter((a) => a.account_number >= '1900' && a.account_number <= '1999')
-      .sort((a, b) => a.account_number.localeCompare(b.account_number))
-      .map((a) => ({ account_number: a.account_number, account_name: a.account_name }))
-    if (!accountMatch) return chart
+    if (!accountMatch) return chartBankAccounts
     return accountMatch.ledger_accounts.map((ledger) => ({
       account_number: ledger,
-      account_name: chart.find((a) => a.account_number === ledger)?.account_name ?? '',
+      account_name: chartBankAccounts.find((a) => a.account_number === ledger)?.account_name ?? '',
     }))
-  }, [accounts, accountMatch])
+  }, [chartBankAccounts, accountMatch])
+
+  // A file with rows in a currency other than SEK (Wise), or a payment
+  // service's own download (PayPal, every currency), and no account of its
+  // own: each currency it states goes to an account the person picks or
+  // creates. Only an account named after the file's service is picked for
+  // them, never the primary or the first: that is usually the bank account,
+  // and one click would book the service's movements there. Rows that state
+  // no currency go to the bank account below.
+  const { cashAccounts } = useCashAccounts({ enabledOnly: true })
+  const statedCurrencies = useMemo(
+    () => [...new Set(transactions.map((tx) => tx.currency?.toUpperCase()).filter((c): c is string => !!c))].sort(),
+    [transactions],
+  )
+  const hasUnstated = transactions.some((tx) => !tx.currency)
+  const perCurrency = !card && !accountMatch && statedCurrencies.length > 0
+    && (needsAccountPerCurrency(parseResult.format) || statedCurrencies.some((currency) => !isLedgerCurrency(currency)))
+  // "PayPal", "Wise": the first word of the format's name.
+  const service = parseResult.format_name.split(' ')[0]
+  const [currencyPicks, setCurrencyPicks] = useState<Record<string, string>>({})
+  // The currency a new account is being created for (AddCurrencyAccountDialog).
+  const [newAccountFor, setNewAccountFor] = useState<string | null>(null)
+  const currencyTarget = (currency: string): string => {
+    if (currencyPicks[currency] !== undefined) return currencyPicks[currency]
+    const named = cashAccounts
+      .filter((a) => a.kind !== 'card' && a.currency.toUpperCase() === currency)
+      .filter((a) => (a.name ?? '').toLowerCase().includes(service.toLowerCase()))
+      .sort((a, b) => a.ledger_account.localeCompare(b.ledger_account))
+    return named[0]?.ledger_account ?? ''
+  }
+  const currencyAccounts = perCurrency
+    ? Object.fromEntries(statedCurrencies.map((currency) => [currency, currencyTarget(currency)]))
+    : undefined
+  const missingTarget = perCurrency && currenciesWithoutAccount(transactions, currencyAccounts).length > 0
+  // Same per-currency grouping as the preview step: parser-level totals sum
+  // across currencies, which misleads on Wise/camt.053 multi-currency files.
+  // Rows that state no currency count in their account's.
+  const unstatedCurrency = card
+    ? undefined
+    : cashAccounts.find((a) => a.ledger_account === selectedAccount)?.currency
+  const currencyTotals = summarizeByCurrency(transactions, unstatedCurrency)
   const matchedAccount = accountMatch
     ? bankAccounts.find((a) => a.account_number === selectedAccount) ?? bankAccounts[0]
     : null
@@ -186,8 +237,56 @@ export default function BankFileConfirmStep({
             </div>
           )}
 
+          {/* One account per currency the file states */}
+          {perCurrency && (
+            <div className="space-y-4">
+              {statedCurrencies.map((currency) => (
+                <div key={currency} className="space-y-2">
+                  <Label className="flex items-center gap-2">
+                    <BuildingLibraryIcon className="h-4 w-4 text-muted-foreground" />
+                    {t('import_currency_target_label', { currency })}
+                  </Label>
+                  <Select
+                    value={currencyTarget(currency)}
+                    onValueChange={(value) => {
+                      if (value === NEW_ACCOUNT) setNewAccountFor(currency)
+                      else setCurrencyPicks((picks) => ({ ...picks, [currency]: value }))
+                    }}
+                  >
+                    <SelectTrigger className="w-full sm:w-72">
+                      <SelectValue placeholder={t('import_currency_target_placeholder')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NEW_ACCOUNT}>{t('import_currency_target_new', { currency })}</SelectItem>
+                      {chartBankAccounts.map((account) => (
+                        <SelectItem key={account.account_number} value={account.account_number}>
+                          <span className="font-mono">{account.account_number}</span>
+                          {' '}
+                          {account.account_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ))}
+              <p className="text-xs text-muted-foreground">{t('import_currency_target_hint')}</p>
+              {/* The same create path as the accounts page: no bank details. */}
+              <AddCurrencyAccountDialog
+                key={newAccountFor ?? ''}
+                open={newAccountFor !== null}
+                onOpenChange={(open) => { if (!open) setNewAccountFor(null) }}
+                service={service}
+                fixedCurrency={newAccountFor ?? undefined}
+                onCreated={(account) => {
+                  setCurrencyPicks((picks) => ({ ...picks, [account.currency.toUpperCase()]: account.ledger_account }))
+                  setNewAccountFor(null)
+                }}
+              />
+            </div>
+          )}
+
           {/* Bank account selector */}
-          {!card && bankAccounts.length > 1 && (
+          {!card && (!perCurrency || hasUnstated) && bankAccounts.length > 1 && (
             <div className="space-y-2">
               <Label className="flex items-center gap-2">
                 <BuildingLibraryIcon className="h-4 w-4 text-muted-foreground" />
@@ -274,9 +373,12 @@ export default function BankFileConfirmStep({
             auto_categorize: false,
             // Always sent, 1930 included: ingest binds the rows to the account
             // named here, and an omitted default imported every row unbound.
+            // With an account per currency it takes the rows that state none.
             settlement_account: card ? card.ledger_account : selectedAccount,
+            ...(currencyAccounts ? { currency_accounts: currencyAccounts } : {}),
           })}
           loading={isLoading}
+          disabled={missingTarget}
         >
           {isLoading ? (
             'Importerar...'

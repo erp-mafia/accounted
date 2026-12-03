@@ -24,6 +24,14 @@
  *     name or address is refused by the verdict issuable gives the approval
  *     (invoicePartiesVerdict); a förenklad faktura without one is staged
  *     with a note.
+ *   - mark paid, the series: the payment names the
+ *     verifikationsserie the engine gives its source type
+ *     (resolveDefaultSeriesForSource over the company's per-type setting),
+ *     so the approver sees it before the verifikat is posted.
+ *   - send by email, the addresses it goes to (the customer's, and the
+ *     company's and the customer's fixed copies): a domain DNS says takes no
+ *     mail (lib/email/recipient-domain.ts) is staged with a note, never
+ *     refused.
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -31,8 +39,11 @@ import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { buildInvoiceCashLines, buildInvoicePaymentLines } from '@/lib/bookkeeping/invoice-entries'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
+import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { dbError } from '@/lib/errors/db-error'
+import { RECIPIENT_DOMAIN_TIMEOUT_MS, checkRecipientDomain, recipientDomainOf } from '@/lib/email/recipient-domain'
+import { resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
 import { resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
 import {
   invoicePartiesVerdict,
@@ -45,7 +56,14 @@ import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoi
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
-import type { CreateJournalEntryLineInput, DeductionType, Invoice, InvoiceItem, VatTreatment } from '@/types'
+import type {
+  CreateJournalEntryLineInput,
+  DeductionType,
+  Invoice,
+  InvoiceItem,
+  JournalEntrySourceType,
+  VatTreatment,
+} from '@/types'
 
 const log = createLogger('mcp-invoice-stage-preview')
 
@@ -95,9 +113,13 @@ export interface MarkPaidPreview {
     lines: PaymentPreviewLine[]
     total_debit: number
     total_credit: number
+    /** The verifikationsserie the payment is numbered in; absent when the settings could not be read. */
+    voucher_series?: string
   } | null
   /** The 19xx account the payment books on; null when it could not be resolved for the preview. */
   payment_account: string | null
+  /** The verifikationsserie the payment is numbered in (stagedVoucherSeries); null when unknown. */
+  voucher_series: string | null
   /** The next.description for the staged operation. */
   next_description: string
 }
@@ -115,6 +137,30 @@ function entryPreviewOf(lines: CreateJournalEntryLineInput[]): NonNullable<MarkP
     total_debit: roundOre(previewLines.reduce((sum, l) => sum + l.debit_amount, 0)),
     total_credit: roundOre(previewLines.reduce((sum, l) => sum + l.credit_amount, 0)),
   }
+}
+
+/**
+ * The verifikationsserie the engine numbers a verifikat of this source type
+ * in when its caller names none, as createDraftEntry resolves it: the
+ * company's per-type setting through resolveDefaultSeriesForSource, 'A'
+ * without one. null when the setting could not be read, so a preview never
+ * states a series the verifikat may not get.
+ */
+export async function stagedVoucherSeries(
+  supabase: SupabaseClient,
+  companyId: string,
+  sourceType: JournalEntrySourceType,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('company_settings')
+    .select('default_voucher_series_per_source_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) return null
+  return resolveDefaultSeriesForSource(
+    data as { default_voucher_series_per_source_type?: VoucherSeriesMap | null } | null,
+    sourceType,
+  )
 }
 
 /** "debit 1930 / credit 3001, 2611": the accounts an entry touches, read off its lines. */
@@ -159,6 +205,8 @@ export async function buildMarkPaidPreview(
   })
   const useCash = sourceType === 'invoice_cash_payment'
   const accountingMethod: 'cash' | 'accrual' = useCash ? 'cash' : 'accrual'
+  // settleInvoicePayment names no series: the engine picks it per source type.
+  const voucherSeries = await stagedVoucherSeries(supabase, companyId, sourceType)
 
   let journalEntryPreview: MarkPaidPreview['journal_entry_preview'] = null
   let paymentAccount: string | null = options.settlementAccount ?? null
@@ -190,7 +238,7 @@ export async function buildMarkPaidPreview(
       const carried_sek = options.saleFirstReceivableSek ?? (await carriedSekOf(supabase, companyId, 'customer', invoice))
       lines = buildInvoicePaymentLines({ ...(invoice as unknown as Invoice), carried_sek }, customerName, settlementAccount).lines
     }
-    journalEntryPreview = entryPreviewOf(lines)
+    journalEntryPreview = { ...entryPreviewOf(lines), ...(voucherSeries ? { voucher_series: voucherSeries } : {}) }
   } catch (err) {
     // A preview is advisory: the executor builds the same entry and refuses
     // with its own error (a foreign invoice without a rate, say).
@@ -205,10 +253,11 @@ export async function buildMarkPaidPreview(
     : options.saleFirstReceivableSek !== undefined
       ? 'against the receivable its sale verifikat books first (preview.sale_entry: the Bokför step, dated on the invoice date)'
       : 'against the receivable booked when the invoice was issued'
+  const series = voucherSeries ? `, as a verifikat in series ${voucherSeries}` : ''
   const next_description = journalEntryPreview
-    ? `Once approved, the payment is booked ${how}: ${describeAccounts(journalEntryPreview.lines)}. ` +
+    ? `Once approved, the payment is booked ${how}${series}: ${describeAccounts(journalEntryPreview.lines)}. ` +
       'preview.journal_entry_preview lists the amounts. Use gnubok_get_ar_ledger to confirm the invoice is settled.'
-    : `Once approved, the payment is booked ${how}. The lines could not be previewed; the approval builds and ` +
+    : `Once approved, the payment is booked ${how}${series}. The lines could not be previewed; the approval builds and ` +
       'checks them. Use gnubok_get_ar_ledger to confirm the invoice is settled.'
 
   return {
@@ -216,6 +265,7 @@ export async function buildMarkPaidPreview(
     source_type: sourceType,
     journal_entry_preview: journalEntryPreview,
     payment_account: paymentAccount,
+    voucher_series: voucherSeries,
     next_description,
   }
 }
@@ -432,6 +482,75 @@ export function simplifiedInvoiceNote(verdict: InvoicePartiesVerdict): string | 
     ? 'Before approval, gnubok_update_customer adds it.'
     : 'The user fills them in under Inställningar > Företagsuppgifter; you cannot.'
   return `${warning.code}: ${warning.message_en} ${fix}`
+}
+
+/** The addresses an invoice email is sent to, as the send's own fields name them. */
+export interface StagedEmailCustomer {
+  email: string | null
+  invoice_email_cc_addresses?: string[] | null
+  invoice_email_bcc_addresses?: string[] | null
+}
+
+/**
+ * The staged note when an address the invoice email goes to is on a domain
+ * that receives no mail by DNS (no MX and no address, NXDOMAIN or the null
+ * MX), or null: every domain does, or DNS did not answer clearly. The
+ * addresses are the ones the approval sends to: the customer's, then the
+ * company's and the customer's CC and BCC, resolved as the approval resolves
+ * them (resolveInvoiceEmailRecipients). Each domain is asked once, all at
+ * the same time, within RECIPIENT_DOMAIN_TIMEOUT_MS in all. A warning for the
+ * approver, never a refusal.
+ */
+export async function recipientDomainNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  customer: StagedEmailCustomer,
+): Promise<string | null> {
+  // The company's fixed copies; a failed read leaves them out of the check.
+  const { data: settings } = await supabase
+    .from('company_settings')
+    .select('invoice_email_cc_addresses, invoice_email_bcc_addresses')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  const copies = (settings ?? null) as { invoice_email_cc_addresses?: string[] | null; invoice_email_bcc_addresses?: string[] | null } | null
+  const recipients = resolveInvoiceEmailRecipients({
+    to: customer.email ?? '',
+    configuredCc: copies?.invoice_email_cc_addresses ?? null,
+    configuredBcc: copies?.invoice_email_bcc_addresses ?? null,
+    customerCc: customer.invoice_email_cc_addresses ?? null,
+    customerBcc: customer.invoice_email_bcc_addresses ?? null,
+  })
+  const domains = [
+    ...new Set(
+      [...recipients.to, ...recipients.cc, ...recipients.bcc]
+        .map(recipientDomainOf)
+        .filter((domain): domain is string => domain !== null),
+    ),
+  ]
+  if (domains.length === 0) return null
+
+  // One budget for all of them: what has answered when it runs out counts.
+  const noMail = new Set<string>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.all(
+      domains.map(async (domain) => {
+        const check = await checkRecipientDomain(domain)
+        if (check.status === 'no_mail') noMail.add(domain)
+      }),
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, RECIPIENT_DOMAIN_TIMEOUT_MS)
+    }),
+  ])
+  clearTimeout(timer)
+
+  const found = domains.filter((domain) => noMail.has(domain))
+  if (found.length === 0) return null
+  const fix = "Check with the user before approval: gnubok_update_customer corrects the customer's address and copies; the company's fixed copies are set under Inställningar > Utskick."
+  return found.length === 1
+    ? `RECIPIENT_DOMAIN_NO_MAIL: the domain ${found[0]} of an address this invoice is emailed to receives no email (DNS has no mail server for it), so the invoice would not arrive there. ${fix}`
+    : `RECIPIENT_DOMAIN_NO_MAIL: the domains ${found.join(', ')} of addresses this invoice is emailed to receive no email (DNS has no mail server for them), so the invoice would not arrive there. ${fix}`
 }
 
 /** " (förväntat nr F-103)" for a title, or "" when the number is unknown or already set. */

@@ -16,6 +16,7 @@ import { balanceSheetFromTrialBalance } from '../balance-sheet'
 import { generateSIEExport } from '../sie-export'
 import { generateJournalRegister } from '../journal-register'
 import { generateSystemdokumentation } from '../systemdokumentation'
+import { vatRutaContributions } from '../vat-declaration'
 import type { AuditLogEntry } from '@/types'
 import { createPagedMockSupabase, manyRows } from '@/tests/helpers'
 
@@ -76,22 +77,38 @@ vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: vi.fn().mockResolvedValu
 vi.mock('@/lib/reconciliation/attachments-store', () => ({
   listAttachmentRowsInRange: vi.fn().mockResolvedValue([]),
 }))
-vi.mock('../vat-declaration', () => ({
-  calculateVatDeclaration: vi.fn().mockResolvedValue({
-    period: { type: 'yearly', year: 2024, period: 1, start: '2024-01-01', end: '2024-12-31' },
-    rutor: {
-      ruta05: 0, ruta06: 0, ruta07: 0,
-      ruta10: 0, ruta11: 0, ruta12: 0,
-      ruta39: 0, ruta40: 0, ruta48: 0, ruta49: 0,
-    },
-    invoiceCount: 0, transactionCount: 0,
-    breakdown: {
-      invoices: { ruta05: 0, ruta06: 0, ruta07: 0, ruta10: 0, ruta11: 0, ruta12: 0, ruta39: 0, ruta40: 0, base25: 0, base12: 0, base6: 0 },
-      transactions: { ruta48: 0 },
-      receipts: { ruta48: 0 },
-    },
-  }),
-}))
+// The real ruta projection stays: revision/kontoplan.csv reads it. It is a
+// spy so a test can make the CSV fail.
+vi.mock('../vat-declaration', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../vat-declaration')>()
+  return {
+    ...actual,
+    vatRutaContributions: vi.fn(actual.vatRutaContributions),
+    calculateVatDeclaration: vi.fn().mockResolvedValue({
+      period: { type: 'yearly', year: 2024, period: 1, start: '2024-01-01', end: '2024-12-31' },
+      rutor: {
+        ruta05: 0, ruta06: 0, ruta07: 0,
+        ruta10: 0, ruta11: 0, ruta12: 0,
+        ruta39: 0, ruta40: 0, ruta48: 0, ruta49: 0,
+      },
+      invoiceCount: 0, transactionCount: 0,
+      breakdown: {
+        invoices: { ruta05: 0, ruta06: 0, ruta07: 0, ruta10: 0, ruta11: 0, ruta12: 0, ruta39: 0, ruta40: 0, base25: 0, base12: 0, base6: 0 },
+        transactions: { ruta48: 0 },
+        receipts: { ruta48: 0 },
+      },
+    }),
+  }
+})
+
+const logRecords = vi.hoisted(() => [] as { level: string; msg: string; [key: string]: unknown }[])
+vi.mock('@/lib/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/logger')>()
+  return {
+    ...actual,
+    createLogger: (module: string, base = {}) => actual.createTestLogger(module, logRecords as never, base),
+  }
+})
 
 vi.mock('@/lib/core/audit/audit-service', () => ({
   getAuditLog: vi.fn().mockResolvedValue({ data: [], count: 0 }),
@@ -168,7 +185,7 @@ describe('generateFullArchive', () => {
 
   it('refuses an archive before reading anything while an import hold exists', async () => {
     supabase.rpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'SIE_IMPORT_HOLD' } })
-    await expect(generateFullArchive(supabase as any, 'company-1', { scope: 'all' })).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(generateFullArchive(supabase as any, 'company-1', { scope: 'all' })).rejects.toMatchObject({ code: 'SIE_IMPORT_UNFINISHED' })
     expect(supabase.from).not.toHaveBeenCalled()
     expect(generateTrialBalance).not.toHaveBeenCalled()
   })
@@ -286,6 +303,60 @@ describe('generateFullArchive', () => {
       await expect(generateFullArchive(supabase as any, 'company-1', {
         scope: 'period', period_id: PERIOD_2024.id, include_documents: false,
       })).rejects.toThrow('statement timeout')
+    })
+
+    it('archives the kontoplan with each account’s moms setting and ruta as revision/kontoplan.csv', async () => {
+      enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }])
+      const chart = createQueuedMockSupabase()
+      chart.enqueueMany([{ data: [
+        { account_number: '1930', account_name: 'Företagskonto', account_class: 1, account_type: 'asset', sru_code: '7281', description: null, is_active: true, default_vat_rate: null, default_vat_treatment: null, vat_box: null },
+        { account_number: '4519', account_name: 'Inköp varor EU', account_class: 4, account_type: 'expense', sru_code: null, description: null, is_active: false, default_vat_rate: 0.25, default_vat_treatment: 'reverse_charge_eu_goods', vat_box: null },
+      ] }])
+      const from = supabase.from.getMockImplementation()!
+      supabase.from.mockImplementation((table: string) => table === 'chart_of_accounts' ? chart.supabase.from(table) : from(table))
+
+      const buffer = await generateFullArchive(supabase as any, 'company-1', {
+        scope: 'period', period_id: PERIOD_2024.id, include_documents: false,
+      })
+      const zip = await JSZip.loadAsync(buffer)
+      const csv = await zip.file('revision/kontoplan.csv')!.async('text')
+      expect(csv.replace(/^﻿/, '').split('\r\n')).toEqual([
+        'Konto;Benämning;Status;Momskod;Standard moms;Momsruta;SRU-kod',
+        '1930;Företagskonto;Aktiv;;;;7281',
+        '4519;Inköp varor EU;Inaktiv;EU-varor (ruta 35/20);25 %;20;',
+        '',
+      ])
+      // The JSON kontoplan carries the same moms columns, read once.
+      const documentation = JSON.parse(await zip.file('revision/systemdokumentation.json')!.async('text'))
+      expect(documentation.kontoplan.accounts[1]).toMatchObject({ default_vat_treatment: 'reverse_charge_eu_goods', default_vat_rate: 0.25, vat_box: null })
+      expect(chart.findCalls('chart_of_accounts', 'select')).toHaveLength(1)
+      expect(chart.findCall('chart_of_accounts', 'select')?.[0]).toContain('default_vat_treatment')
+      expect(await zip.file('LÄSMIG.txt')!.async('text')).toContain('kontoplan.csv')
+    })
+
+    it('leaves revision/kontoplan.csv out of the archive and of LÄSMIG.txt when it cannot be built, and logs it without the rows', async () => {
+      enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }])
+      const chart = createQueuedMockSupabase()
+      chart.enqueueMany([{ data: [
+        { account_number: '4519', account_name: 'Inköp varor EU', account_class: 4, account_type: 'expense', sru_code: null, description: null, is_active: true, default_vat_rate: 0.25, default_vat_treatment: 'reverse_charge_eu_goods', vat_box: null },
+      ] }])
+      const from = supabase.from.getMockImplementation()!
+      supabase.from.mockImplementation((table: string) => table === 'chart_of_accounts' ? chart.supabase.from(table) : from(table))
+      vi.mocked(vatRutaContributions).mockImplementationOnce(() => {
+        throw new Error('projection failed')
+      })
+      logRecords.length = 0
+
+      const buffer = await generateFullArchive(supabase as any, 'company-1', {
+        scope: 'period', period_id: PERIOD_2024.id, include_documents: false,
+      })
+      const zip = await JSZip.loadAsync(buffer)
+      expect(zip.file('revision/kontoplan.csv')).toBeNull()
+      expect(zip.file('revision/systemdokumentation.json')).not.toBeNull()
+      expect(await zip.file('LÄSMIG.txt')!.async('text')).not.toContain('kontoplan.csv')
+      const record = logRecords.find((r) => r.level === 'error' && r.msg.includes('kontoplan.csv'))
+      expect(record).toMatchObject({ companyId: 'company-1', accountCount: 1 })
+      expect(JSON.stringify(record)).not.toContain('Inköp varor EU')
     })
 
     it('generates a ZIP with expected file structure', async () => {

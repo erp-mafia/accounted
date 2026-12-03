@@ -41,7 +41,7 @@ import {
 import { defineOperation, type OperationContext, type OperationOutcome, type OperationWarning } from './types'
 import { filedVatPeriodsReopenedBy } from '@/lib/vat/filed-periods-reopened'
 import { parseEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
-import { INVOICE_QR_MODES } from '@/types'
+import { INVOICE_LAYOUTS, INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
@@ -112,6 +112,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_font_family',
   'invoice_header_text',
   'invoice_footer_text',
+  'invoice_layout',
   'send_invoice_reminders',
   'reminder_days_level_1',
   'reminder_days_level_2',
@@ -141,6 +142,7 @@ export const GENERAL_SETTINGS_FIELDS = [
 export const TAX_PROFILE_FIELDS = [
   'f_skatt',
   'vat_registered',
+  'vat_small_business_exemption',
   'vat_number',
   'moms_period',
   'vat_taxable_base_over_40m',
@@ -233,6 +235,10 @@ const SettingsResource = z.object({
     .enum(INVOICE_QR_MODES)
     .nullable()
     .describe('The one payment QR code invoice PDFs print (auto, bank_app, swish, payment_link, none). invoice_show_payment_qr is superseded by it.'),
+  invoice_layout: z
+    .enum(INVOICE_LAYOUTS)
+    .nullable()
+    .describe('The invoice PDF layout: standard, letter or centered. Null on a database without the column yet, which renders as standard.'),
   ...Object.fromEntries(
     [
       'company_name', 'address_line1', 'address_line2', 'postal_code', 'city', 'registered_office', 'country', 'phone', 'email',
@@ -255,7 +261,7 @@ const SettingsResource = z.object({
       'invoice_show_payment_qr', 'invoice_show_logo', 'invoice_show_article_number', 'invoice_show_company_name', 'invoice_payment_links_enabled', 'send_invoice_reminders',
       'reminder_fee_enabled', 'dimensions_enabled', 'mileage_enabled', 'sales_orders_enabled',
       'quotes_enabled', 'proforma_enabled', 'recurring_invoices_enabled', 'self_billing_enabled', 'f_skatt',
-      'vat_registered', 'vat_taxable_base_over_40m', 'vat_has_eu_trade', 'periodisk_sammanstallning_enabled',
+      'vat_registered', 'vat_small_business_exemption', 'vat_taxable_base_over_40m', 'vat_has_eu_trade', 'periodisk_sammanstallning_enabled',
       'kontrolluppgifter_enabled', 'rot_rut_enabled', 'oss_enabled', 'ioss_enabled', 'intrastat_enabled',
       'punktskatt_enabled', 'fyllnadsinbetalning_enabled', 'pays_salaries', 'employer_registered',
       'employer_seasonal', 'defer_invoice_booking',
@@ -528,7 +534,7 @@ export const settingsUpdateTaxProfile = defineOperation({
       'Saving regenerates the system tax deadlines for this year and next; completed deadlines keep their status.',
       'preliminary_tax_first_due_date removes the open F-skatt deadlines due from today until its month; one already past due stays: remove it under Deadlines in the app or with gnubok_delete_deadline.',
       'vat_registered=true needs vat_number (SE + 12 digits) and moms_period, stored or sent.',
-      'vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled.',
+      'vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled; vat_registered=true turns off vat_small_business_exemption.',
       'vat_taxable_base_over_40m requires moms_period=monthly; periodisk sammanställning requires VAT registration and EU trade.',
       'An enskild firma must keep fiscal_year_start_month=1 (BFL 3 kap.).',
       'aktiekapital and antal_aktier are set or cleared together.',

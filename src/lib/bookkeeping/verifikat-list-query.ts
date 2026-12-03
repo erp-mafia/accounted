@@ -14,6 +14,8 @@
  *   q                     the search text
  *   corrections=all|hide  storno and omförda verifikat (collapse is the default)
  *   missing=true          Visa saknade underlag
+ *   imported=true         with it, also the imported verifikat whose underlag
+ *                         is in the earlier system (underlagInEarlierSystem)
  *   who=person|automatic|corrections  who booked (lib/bookkeeping/voucher-actor.ts)
  *   scope=all|<period id> this visit's own year, in place of the sidebar's
  *   page=3                1-based
@@ -27,7 +29,22 @@
 
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { isUuid } from '@/lib/invariants/uuid'
+import { addMonthsIso, previousMonthEndIso } from '@/lib/dates/iso'
 import { VoucherWhoFilterSchema, type VoucherWhoFilter } from '@/lib/bookkeeping/voucher-actor'
+
+/**
+ * A date bound typed into the list's filter as a bare year or year-month
+ * ("2026", "2026-03"), which the date field itself does not read as a date:
+ * the whole year or month, so its first day as Från and its last as Till.
+ * Null for any other text.
+ */
+export function dateBoundFromShorthand(text: string, bound: 'from' | 'to'): string | null {
+  const match = /^(\d{4})(?:-(\d{1,2}))?$/.exec(text.trim())
+  if (!match) return null
+  const first = `${match[1]}-${(match[2] ?? '1').padStart(2, '0')}-01`
+  if (!isSaneDateString(first)) return null
+  return bound === 'from' ? first : previousMonthEndIso(addMonthsIso(first, match[2] ? 1 : 12))
+}
 
 export type VerifikatListMode = 'committed' | 'drafts'
 export type VerifikatCorrectionView = 'all' | 'collapse' | 'hide'
@@ -47,6 +64,11 @@ export interface VerifikatListQuery {
   /** The "who booked" quick filter; null is every verifikat. */
   who: VoucherWhoFilter | null
   /**
+   * With missingOnly, also the imported verifikat without an underlag here,
+   * whose underlag is kept in the earlier system: left out unless asked for.
+   */
+  includeImported: boolean
+  /**
    * The visit's own year scope: periodId null is all years, a period id that
    * räkenskapsår. null follows the app-wide year in the sidebar.
    */
@@ -63,12 +85,13 @@ export const DEFAULT_VERIFIKAT_LIST_QUERY: Readonly<VerifikatListQuery> = {
   search: '',
   correctionView: 'collapse',
   missingOnly: false,
+  includeImported: false,
   who: null,
   visitScope: null,
   page: 0,
 }
 
-const VIEW_KEYS = ['status', 'series', 'from', 'to', 'q', 'corrections', 'missing', 'who', 'scope', 'page'] as const
+const VIEW_KEYS = ['status', 'series', 'from', 'to', 'q', 'corrections', 'missing', 'imported', 'who', 'scope', 'page'] as const
 const ARRIVAL_KEYS = ['missingUnderlag', 'gaps'] as const
 
 const SERIES_LETTER_RE = /^[A-Z]$/
@@ -108,6 +131,7 @@ export function readVerifikatListQuery(params: QueryReader): VerifikatListQuery 
     correctionView: corrections === 'all' || corrections === 'hide' ? corrections : 'collapse',
     // Posted verifikat only, as the list's own switch to Utkast does.
     missingOnly,
+    includeImported: missingOnly && params.get('imported') === 'true',
     who: mode === 'committed' && !missingOnly && who.success ? who.data : null,
     visitScope,
     page: PAGE_RE.test(page) ? Number(page) - 1 : 0,
@@ -132,6 +156,7 @@ export function writeVerifikatListQuery(
   if (query.search) params.set('q', query.search)
   if (query.correctionView !== 'collapse') params.set('corrections', query.correctionView)
   if (query.missingOnly) params.set('missing', 'true')
+  if (query.missingOnly && query.includeImported) params.set('imported', 'true')
   if (query.who && query.mode === 'committed') params.set('who', query.who)
   if (query.visitScope) params.set('scope', query.visitScope.periodId ?? 'all')
   if (query.page > 0) params.set('page', String(query.page + 1))

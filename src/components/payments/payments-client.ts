@@ -12,9 +12,11 @@ import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
 import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from '@/lib/payments/orders/invoice-document'
+// A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
+import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 
-export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks }
+export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
   id: string
@@ -118,6 +120,13 @@ export interface PaymentOrder {
   sign_again?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
+  /**
+   * A payment to the skattekonto the bank has not accepted yet: the payments of
+   * the same amount that may already pay what it pays, named before it is
+   * signed (lib/payments/orders/skattekonto-day skattekontoOrdersDuplicates).
+   * Absent on other payments and from servers before it.
+   */
+  possible_duplicates?: SkattekontoPaymentWarning[]
   /** The invoice paid, with what its document states (lib/payments/orders/invoice-document). */
   supplier_invoice: (InvoiceDocumentSource & {
     id: string
@@ -449,23 +458,6 @@ export function preparePaymentOrders(input: {
       use_stated_payee_for: input.useStatedPayeeFor,
     }),
   })
-}
-
-/** A warning on a payment in to the skattekonto (lib/payments/orders/prepare-skattekonto). */
-export interface SkattekontoPaymentWarning {
-  code: 'late' | 'date_moved' | 'not_filed' | 'possible_duplicate' | 'same_due_date_parts'
-  due?: string
-  from?: string
-  to?: string
-  payment_order_id?: string
-  executed_at?: string | null
-  /** With several declarations in one payment: the declaration a not_filed or possible_duplicate is about. */
-  source?: 'vat_declaration' | 'agi'
-  period?: string
-  /** same_due_date_parts: the other declarations due the same day, everything due that day, and an unapproved draft replaced. */
-  parts?: SkattekontoDueDatePart[]
-  total?: number
-  replaces_draft?: boolean
 }
 
 /** One declaration in a payment of everything due on a day. */

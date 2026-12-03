@@ -31,8 +31,8 @@ areas: [moms]
 | Gift card för butik som säljer till både SE och EU-konsumenter | **MPV** | Land okänt |
 | Steam Wallet (digitala spel, många länder, olika satser) | **MPV** | Båda okända |
 | iTunes-voucher | **MPV** | Lex specialis: separat hantering av e-tjänster vs spel |
-| ICA-presentkort (matkedja, blandade satser 12 % och 25 %) | **MPV** | Sats okänd |
-| Sommarjobb-bonus i form av butiksvärdesedel (en butik, bara 12 %-livsmedel) | **SPV** | Båda kända |
+| ICA-presentkort (matkedja, blandade satser: livsmedel 6 % 2026-04-01 till 2027-12-31, annars 12 %, och 25 %) | **MPV** | Sats okänd |
+| Sommarjobb-bonus i form av butiksvärdesedel (en butik, bara livsmedel: 6 % 2026-04-01 till 2027-12-31) | **SPV** | Båda kända |
 | Rabattkupong (-100 kr på köp över 500 kr) | **Ingen voucher**: rabattinstrument, ej voucher (2 kap. 27 § ML) |
 
 ## Redovisningsregler

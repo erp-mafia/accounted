@@ -96,3 +96,12 @@ describe('BankPickStep: the office or sparbank picker (for #158)', () => {
     expect(continueDisabled(html)).toBe(false)
   })
 })
+
+describe('BankPickStep: the account type of a switch', () => {
+  it('shows the private agreement a sole trader\'s old connection read under as the chosen account type', () => {
+    const state = openFlow('switch', { bank: { bic: 'SWEDSESS', name: 'Swedbank' }, replaceConnectionId: 'old', context: 'private' })
+    const html = render({ state, soleTrader: true })
+    expect(html).toMatch(new RegExp(`aria-pressed="true"[^>]*>${sv.bank_connect.context_private}<`))
+    expect(html).toMatch(new RegExp(`aria-pressed="false"[^>]*>${sv.bank_connect.context_corporate}<`))
+  })
+})
