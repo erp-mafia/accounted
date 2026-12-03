@@ -14,6 +14,7 @@ import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
@@ -408,17 +409,18 @@ export function PaymentOrdersPage() {
     return (
       <div className="space-y-8">
         {header}
-        <LateReveal>
-          <Skeleton className="mb-3 h-3 w-32" />
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-24" />
-            </div>
-          ))}
-        </LateReveal>
+        <div>
+          <LateReveal><Skeleton className="mb-3 h-3 w-32" /></LateReveal>
+          <TableSkeleton
+            rows={4}
+            columns={[
+              { bar: 'w-48', cell: 'w-full' },
+              { bar: 'w-20' },
+              { bar: 'w-20', right: true },
+              { bar: 'w-24', right: true },
+            ]}
+          />
+        </div>
       </div>
     )
   }

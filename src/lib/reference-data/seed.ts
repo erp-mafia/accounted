@@ -14,9 +14,9 @@
  */
 
 import { unstable_serialize } from 'swr'
-import type { CompanySettings, FiscalPeriod } from '@/types'
+import type { CompanySettings, FiscalPeriod, UserUiState } from '@/types'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
-import { refKeys } from './keys'
+import { refKeys, USER_UI_STATE_KEY } from './keys'
 
 export interface ReferenceSeed {
   /** `undefined` = the read failed (do not seed); `[]` = the company has none. */
@@ -25,6 +25,13 @@ export interface ReferenceSeed {
   cashAccounts?: CashAccountWithBank[]
   /** `undefined` = not fetched (do not seed); `null` = no settings row yet. */
   settings?: CompanySettings | null
+  /**
+   * The person's own ui_state, which the layout reads for the sidebar anyway.
+   * Seeded so a split button opens on its last-used mode at first paint:
+   * fetched after it, the face changed label, and width, under the pointer.
+   * `undefined` = the read failed (do not seed).
+   */
+  uiState?: UserUiState
 }
 
 export function buildReferenceFallback(
@@ -43,6 +50,9 @@ export function buildReferenceFallback(
   }
   if (seed.settings !== undefined) {
     fallback[unstable_serialize(refKeys.companySettings(companyId))] = seed.settings
+  }
+  if (seed.uiState !== undefined) {
+    fallback[unstable_serialize(USER_UI_STATE_KEY)] = seed.uiState
   }
   return fallback
 }

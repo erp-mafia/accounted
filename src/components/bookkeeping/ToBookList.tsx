@@ -10,7 +10,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Badge } from '@/components/ui/badge'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { ChevronRightIcon } from '@/components/icons'
 import { inboxFocusHref } from '@/components/dashboard/StepItems'
@@ -215,13 +215,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
       {failed ? (
         <LoadError title={t('load_error')} onRetry={() => void retry()} />
       ) : loading ? (
-        <LateReveal>
-          <div className="space-y-1">
-            {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-11 w-full" />
-            ))}
-          </div>
-        </LateReveal>
+        <TableSkeleton rows={6} />
       ) : shown.length === 0 ? (
         <EmptyState
           tone={filter === 'all' ? 'done' : 'empty'}

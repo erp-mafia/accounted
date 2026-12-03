@@ -11,7 +11,7 @@ import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { Switch } from '@/components/ui/switch'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import {
@@ -714,11 +714,16 @@ export default function ChartOfAccountsManager() {
       )}
 
       {loading ? (
-        <LateReveal className="space-y-2 py-2">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <Skeleton key={i} className="h-8 w-full" />
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          band
+          rows={10}
+          columns={[
+            { bar: 'w-12' },
+            { bar: 'w-56', cell: 'w-full' },
+            { bar: 'w-12', cell: 'hidden sm:table-cell', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : view === 'my-accounts' ? (
         loadFailed && accounts.length === 0 ? (
           <LoadError title={t('load_failed')} onRetry={() => void fetchAccounts()} />
@@ -936,11 +941,16 @@ export default function ChartOfAccountsManager() {
       ) : (
         <div>
           {referenceLoading && referenceAccounts.length === 0 ? (
-            <LateReveal className="space-y-2 py-2">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <Skeleton key={i} className="h-8 w-full" />
-              ))}
-            </LateReveal>
+            <TableSkeleton
+              band
+              rows={10}
+              columns={[
+                { bar: 'w-12' },
+                { bar: 'w-56', cell: 'w-full' },
+                { bar: 'w-12', cell: 'hidden sm:table-cell', right: true },
+                { bar: 'w-16', right: true },
+              ]}
+            />
           ) : referenceFailed && referenceAccounts.length === 0 ? (
             <LoadError title={t('reference_load_failed')} onRetry={() => void ensureReferenceLoaded()} />
           ) : filteredReference.length === 0 ? (

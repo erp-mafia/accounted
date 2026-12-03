@@ -10,6 +10,7 @@ import {
   type PeppolTransportVerdict,
 } from '@/lib/invoices/peppol-registration'
 import { getPeppolRegistrationStatus, registerPeppolParticipant } from '@/lib/invoices/peppol-settings-service'
+import { isPeppolVerdictCode } from '@/lib/invoices/peppol-refusal-code'
 import {
   getPeppolTransport,
   getPeppolTransportAvailability,
@@ -55,12 +56,8 @@ function verdictContext(details: { reason: string | null; code: string | null },
   }
 }
 
-function isTransportVerdictCode(code: string): boolean {
-  return code === 'PEPPOL_REGISTRATION_REJECTED' || code === 'PEPPOL_REGISTRATION_FAILED'
-}
-
 function isTransportVerdict(result: { ok: false; code: string }): result is PeppolTransportVerdict {
-  return isTransportVerdictCode(result.code)
+  return isPeppolVerdictCode(result.code)
 }
 
 async function resolveTransport(): Promise<{ transport: PeppolTransport; provider: string } | null> {
@@ -100,7 +97,7 @@ export const POST = withRouteContext(
     )
     if (!outcome.ok) {
       if (outcome.error) return privateNoStore(errorResponse(outcome.error, log, { requestId }))
-      if (isTransportVerdictCode(outcome.code)) {
+      if (isPeppolVerdictCode(outcome.code)) {
         const details = outcome.details as { reason: string | null; code: string | null }
         return privateNoStore(errorResponseFromCode(outcome.code, log, verdictContext(details, requestId)))
       }

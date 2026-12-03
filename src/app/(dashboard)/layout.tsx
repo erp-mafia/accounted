@@ -733,6 +733,7 @@ export default async function DashboardLayout({
         fiscalPeriods={seedFiscalPeriodsError ? undefined : (seedFiscalPeriods ?? [])}
         cashAccounts={seedCashAccountsError ? undefined : (seedCashAccounts ?? [])}
         settings={settingsError ? undefined : settings}
+        uiState={userPrefs ? uiState : undefined}
       >
       <SessionTimeoutController />
       <BrowserSessionGuard />

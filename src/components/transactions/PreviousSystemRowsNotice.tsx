@@ -98,11 +98,17 @@ export function usePreviousSystemRowsNotice({
       }
       if (generation !== generationRef.current) return
       const data = payload.data
-      setSummary(
+      const next =
         data?.cutoff && data.count > 0 && data.first_date && data.last_date
           ? { companyId, cutoff: data.cutoff, count: data.count, first_date: data.first_date, last_date: data.last_date }
-          : null,
-      )
+          : null
+      setSummary(next)
+      if (!next) {
+        // Nothing left to confirm: a dialog a refused mark left open closes
+        // with the line, so it never comes back by itself with that refusal.
+        setConfirming(false)
+        setFailure(null)
+      }
     } catch {
       // Advisory: without an answer the line is not shown, and the rows stay
       // in the list as they were.

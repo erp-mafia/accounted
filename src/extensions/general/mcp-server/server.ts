@@ -16,6 +16,13 @@ import {
 } from '@/lib/company/entity-type'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { currentRegelverk } from '@/lib/company/accounting-framework'
+import {
+  REMEMBER_ORIGINS,
+  agentMemoryRequiresApproval,
+  insertAgentFact,
+  readReplacedFact,
+  touchKnownFact,
+} from '@/lib/agent-context/save-fact'
 import { NextResponse, after } from 'next/server'
 import {
   TASKS_EXTENSION_ID,
@@ -311,6 +318,7 @@ import { dataResources, findCompanyScopedResource, findResource, parseResourceQu
 import { buildLedgerContext, buildLedgerDigest } from '@/lib/agent-context/ledger-context'
 import { lastSessionSync, loadRememberedFacts } from '@/lib/agent-context/remembered-facts'
 import { MEMORY_PLACE_IN_APP } from '@/lib/agent-context/wiki-views'
+import { isArkivBrainEnabled } from '@/lib/arkiv/flag'
 import {
   capabilityDigest,
   capabilitySurface,
@@ -4847,37 +4855,7 @@ function classifyYearEndBlockerMessage(message: string): string {
   return 'other'
 }
 
-// ── agent_memory dedup helpers ───────────────────────────────
-// Cheap, embedding-free near-duplicate detection for gnubok_remember_fact.
-// Lowercase, strip punctuation, drop very short / stop-ish words, and
-// compare two memories by Jaccard similarity over their word sets. Good
-// enough to catch the agent re-remembering the same fact in slightly
-// different words; not a substitute for semantic embeddings, but zero-cost.
-const MEMORY_DEDUP_STOPWORDS = new Set([
-  'och', 'att', 'det', 'som', 'en', 'ett', 'är', 'för', 'med', 'på', 'av',
-  'till', 'den', 'de', 'i', 'om', 'har', 'var', 'kan', 'ska', 'samt',
-  'the', 'a', 'an', 'is', 'are', 'for', 'with', 'of', 'to', 'and', 'in',
-])
-
-function tokenizeForDedup(text: string): Set<string> {
-  const tokens = text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3 && !MEMORY_DEDUP_STOPWORDS.has(t))
-  return new Set(tokens)
-}
-
-function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0
-  let intersection = 0
-  for (const t of a) if (b.has(t)) intersection++
-  const union = a.size + b.size - intersection
-  return union === 0 ? 0 : intersection / union
-}
-
-/** How a fact reached gnubok_remember_fact (agent_memory.origin, migration 20261029122000). */
-const REMEMBER_ORIGINS = ['conversation', 'session_sync', 'onboarding_import'] as const
+// The dedup helpers and REMEMBER_ORIGINS live with the save itself (lib/agent-context/save-fact.ts).
 
 /**
  * Where a note about one purchase belongs: on its verifikat, not in memory.
@@ -5994,8 +5972,10 @@ async function approveOneOperation(params: {
     )
   }
   if (operation.risk_level === 'high' && !confirmed) {
-    throw new Error(
-      `Operation "${operation.operation_type}" is risk_level=high: pass confirmed=true to approve. The web UI requires the same positive acknowledgment per BFL 5 kap 5§ (irreversible postings).`
+    throw badArgument(
+      'confirmed',
+      `Operation "${operation.operation_type}" is risk_level=high: pass confirmed=true to approve. The web UI requires the same positive acknowledgment per BFL 5 kap 5§ (irreversible postings).`,
+      'Åtgärden har hög risk: godkänn den med confirmed=true.',
     )
   }
 
@@ -8465,112 +8445,65 @@ export const tools: McpTool[] = [
       // The fact being updated must be an active fact of this company: the
       // agent read its fact_id from the briefing. A foreign or retired id is
       // refused before anything is written.
-      if (replaces) {
-        const { data: target, error: targetErr } = await supabase
-          .from('agent_memory')
-          .select('id')
-          .eq('id', replaces)
-          .eq('company_id', companyId)
-          .eq('is_active', true)
-          .maybeSingle()
-        if (targetErr || !target) {
-          throw badArgument('replaces', 'No active fact with that fact_id in this company. Read the fact_ids in memory from gnubok_get_agent_briefing.')
-        }
+      const replaced = replaces ? await readReplacedFact(supabase, companyId, replaces) : null
+      if (replaces && !replaced) {
+        throw badArgument('replaces', 'No active fact with that fact_id in this company. Read the fact_ids in memory from gnubok_get_agent_briefing.')
       }
 
       // Dedup guard: the agent re-remembers the same fact constantly (e.g.
-      // "Vercel = omvänd skattskyldighet" on every Vercel categorization).
-      // Before inserting, compare against existing active memories by
-      // word-set Jaccard similarity. A near-duplicate (≥0.82) is treated as
-      // already-known: we touch its updated_at + nudge relevance instead of
-      // writing a new row, so agent_memory doesn't fill with paraphrases.
-      // Bounded to the 300 most-recent active rows: dedup-on-write keeps
-      // the working set small enough that this stays cheap. An update
-      // (replaces) skips it: a reworded rent is the point, not a duplicate.
-      const { data: existing } = replaces
-        ? { data: [] }
-        : await supabase
-            .from('agent_memory')
-            .select('id, kind, content, created_at, relevance_score')
-            .eq('company_id', companyId)
-            .eq('is_active', true)
-            .order('created_at', { ascending: false })
-            .limit(300)
+      // "Vercel = omvänd skattskyldighet" on every Vercel categorization). A
+      // near-duplicate of an active fact is treated as already known: its
+      // relevance is nudged instead of writing a new row (touchKnownFact).
+      // An update (replaces) skips it: a reworded rent is the point.
+      const known = replaces ? null : await touchKnownFact(supabase, companyId, content, score)
+      if (known) return { ...known, fact_id: known.id, ...(await answering(known.id)) }
 
-      const incomingTokens = tokenizeForDedup(content)
-      const dupe = (existing ?? []).find(
-        (m: { content: string }) =>
-          jaccardSimilarity(incomingTokens, tokenizeForDedup(m.content)) >= 0.82,
-      ) as { id: string; kind: string; content: string; created_at: string; relevance_score: number } | undefined
+      const fact = {
+        content,
+        kind: kind as 'fact' | 'preference' | 'pattern' | 'correction',
+        relevance_score: score,
+        origin: origin as (typeof REMEMBER_ORIGINS)[number],
+        replaces,
+        source_ref: (args.source_ref as string | undefined) ?? null,
+        client: actor?.client ?? null,
+      }
 
-      if (dupe) {
-        // Already known. Bump relevance toward the new score (max) and
-        // refresh updated_at so recency-ordered recall still surfaces it.
-        await supabase
-          .from('agent_memory')
-          .update({
-            relevance_score: Math.max(dupe.relevance_score ?? 0, score),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', dupe.id)
+      // The company reviews what agents learn about it: the fact is written
+      // inactive (no agent is given it) and waits as a proposal; the approval
+      // makes it active, retires the fact it updates and answers the question
+      // (commitRememberFact). The answer keeps every key the tool has always
+      // returned.
+      if (await agentMemoryRequiresApproval(supabase, companyId)) {
+        const pending = await insertAgentFact(supabase, { companyId, userId, fact, awaitingApproval: true })
+        const staged = await stagePendingOperation(
+          supabase,
+          companyId,
+          userId,
+          'remember_fact',
+          `Minne: ${content.length > 80 ? `${content.slice(0, 79)}…` : content}`,
+          { fact_id: pending.id, replaces, answers_question_id: answersQuestionId, client: actor?.client ?? null },
+          { memory: content, ...(replaced ? { replaces_memory: replaced.content } : {}) },
+          actor,
+        ).catch(async (error: unknown) => {
+          // No proposal, no waiting fact: the inactive row goes with it.
+          const { error: dropErr } = await supabase.from('agent_memory').delete().eq('id', pending.id).eq('company_id', companyId).eq('is_active', false)
+          if (dropErr) log.warn('remember_fact: staging failed and the waiting fact could not be removed', { companyId, factId: pending.id, error: dropErr.message })
+          throw error
+        })
+        // staged, operation_id and message are undeclared in outputSchema
+        // (the tools/list budget): only a company that reviews what agents
+        // learn ever gets them, and the message says what to tell the person.
         return {
-          id: dupe.id,
-          fact_id: dupe.id,
-          kind: dupe.kind,
-          content: dupe.content,
-          created_at: dupe.created_at,
-          ...(await answering(dupe.id)),
+          ...pending,
+          fact_id: pending.id,
+          staged: true,
+          ...(staged.operation_id ? { operation_id: staged.operation_id } : {}),
+          message: 'Saved for review: the company approves what agents learn. The fact is given to agents once a person approves it under Att göra › Att godkänna.',
         }
       }
 
-      const sourceRef = (args.source_ref as string | undefined) ?? null
-      // Literal payloads, twice, so the schema guard (tests/schema) can check them.
-      let { data, error } = await supabase
-        .from('agent_memory')
-        .insert({
-          company_id: companyId,
-          kind,
-          content,
-          source: 'agent_learned',
-          source_ref: sourceRef,
-          relevance_score: score,
-          is_active: true,
-          created_by_user_id: userId,
-          origin,
-          client: actor?.client ?? null,
-        })
-        .select('id, kind, content, created_at')
-        .single()
-      // origin and client arrive with migration 20261029122000, which applies
-      // after the merge deploys: until then the fact is saved without them.
-      if (isMissingColumnError(error)) {
-        ({ data, error } = await supabase
-          .from('agent_memory')
-          .insert({
-            company_id: companyId,
-            kind,
-            content,
-            source: 'agent_learned',
-            source_ref: sourceRef,
-            relevance_score: score,
-            is_active: true,
-            created_by_user_id: userId,
-          })
-          .select('id, kind, content, created_at')
-          .single())
-      }
-      if (error || !data) throw new Error(`Failed to remember fact: ${error?.message ?? 'no row returned'}`)
-
-      if (replaces) {
-        const { error: retireErr } = await supabase
-          .from('agent_memory')
-          .update({ is_active: false, superseded_by: data.id, updated_at: new Date().toISOString() })
-          .eq('id', replaces)
-          .eq('company_id', companyId)
-        if (retireErr) throw new Error(`Saved fact ${data.id} but could not retire ${replaces}: ${retireErr.message}`)
-        return { ...data, fact_id: data.id, replaced_fact_id: replaces, ...(await answering(data.id)) }
-      }
-      return { ...data, fact_id: data.id, ...(await answering(data.id)) }
+      const saved = await insertAgentFact(supabase, { companyId, userId, fact })
+      return { ...saved, fact_id: saved.id, ...(await answering(saved.id)) }
     },
   },
 
@@ -8952,11 +8885,17 @@ export const tools: McpTool[] = [
       // to start from.
       const safeArkivDigest = (async () => {
         try {
+          // The refs to start from are the brain's: outside it gnubok_get_record
+          // refuses an agreement ref and gnubok_get_fact_history every subject
+          // (ARKIV_NOT_ENABLED), so a company without it is handed none.
+          const brain = isArkivBrainEnabled(companyId)
           const [documents, agreements, facts, anchors] = await Promise.all([
             supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted'),
             supabase.from('agreements').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('company_facts').select('id', { count: 'exact', head: true }).eq('company_id', companyId).is('sys_to', null).neq('rank', 'deprecated').eq('status', 'confirmed'),
-            supabase.from('agreements').select('id, title').eq('company_id', companyId).eq('status', 'active').order('ends_on', { ascending: true, nullsFirst: false }).limit(5),
+            brain
+              ? supabase.from('agreements').select('id, title').eq('company_id', companyId).eq('status', 'active').order('ends_on', { ascending: true, nullsFirst: false }).limit(5)
+              : Promise.resolve({ data: [], error: null }),
           ])
           if (documents.error || agreements.error || facts.error || anchors.error) return null
           return {
@@ -8965,10 +8904,12 @@ export const tools: McpTool[] = [
             facts: facts.count ?? 0,
             instructions:
               'Arkiv holds every document the company has sent in, with its type and the text of every page. To gather documents of a kind or period, page through gnubok_list_records (complete; duplicate_of marks a later copy of the same text, count it once); to find what a document says, gnubok_search_records. Read the text with gnubok_read_document (up to 20 pages per call) or gnubok_get_source (one page plus a link to the file). Answer only from text you read and cite file and page: nothing is pre-extracted, dates and amounts are in the text. gnubok_ask_document answers one question about one document with page and a verified quote. Search covers only documents already read: when it reports unread documents, list them and open them with gnubok_read_document. Accounted://arkiv/map gives counts by type and the latest documents. Where the company brain is switched on, the map also lists agreements and registered facts, gnubok_get_fact_history shows when a value held, gnubok_propose_fact stages a correction for a person to approve, and Accounted://arkiv/missing and Accounted://arkiv/graph add what the books expect and how records connect.',
-            anchors: [
-              { record_ref: `company:${companyId}`, title: 'Bolagets fakta (subject_ref för gnubok_get_fact_history)' },
-              ...((anchors.data ?? []) as Array<{ id: string; title: string }>).map((a) => ({ record_ref: `agreement:${a.id}`, title: a.title })),
-            ],
+            anchors: brain
+              ? [
+                  { record_ref: `company:${companyId}`, title: 'Bolagets fakta (subject_ref för gnubok_get_fact_history)' },
+                  ...((anchors.data ?? []) as Array<{ id: string; title: string }>).map((a) => ({ record_ref: `agreement:${a.id}`, title: a.title })),
+                ]
+              : [],
           }
         } catch {
           return null
@@ -11550,8 +11491,9 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (custError || !customer) {
-        throw new Error('Customer not found. Use gnubok_list_customers to find valid IDs.')
+      if (!isLookupMiss(custError)) throw dbError(custError)
+      if (!customer) {
+        throw codedRefusal('CUSTOMER_NOT_FOUND', 'Customer not found. Use gnubok_list_customers to find valid IDs.')
       }
 
       // The DEFAULT set governs article-rate adoption (web parity: the picker
@@ -11942,7 +11884,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .maybeSingle<Customer>()
       if (custError) throw dbError(custError)
-      if (!customer) throw new Error('Customer not found. Use gnubok_list_customers to find valid IDs.')
+      if (!customer) throw codedRefusal('CUSTOMER_NOT_FOUND', 'Customer not found. Use gnubok_list_customers to find valid IDs.')
 
       const currency = ((args.currency as string) || 'SEK') as Currency
       const today = todayIsoStockholm()
@@ -13009,7 +12951,7 @@ export const tools: McpTool[] = [
       // The customer was deleted while the draft pointed at it (crm#263).
       if (invoiceLacksCustomer(invoice)) throw registryError('INVOICE_CUSTOMER_MISSING')
       const customer = invoice.customer as Customer
-      if (!customer.email) throw new Error('Customer has no email address. Update customer details first.')
+      if (!customer.email) throw codedRefusal('INVOICE_SEND_NO_CUSTOMER_EMAIL', 'Customer has no email address. Update customer details first.')
 
       // A missing seller or buyer name or address (crm#2080): refused now by
       // the verdict the approval's issuable gives.
@@ -13436,7 +13378,7 @@ export const tools: McpTool[] = [
       }
 
       const invoice = await fetchInvoiceWithCustomer(supabase, companyId, invoiceId)
-      if (invoice.status !== 'draft') throw new Error('Only draft invoices can be marked as sent')
+      if (invoice.status !== 'draft') throw codedRefusal('INVOICE_MARK_SENT_INVALID_STATUS', 'Only draft invoices can be marked as sent')
 
       // Refused at staging by the rule the approval applies
       // (issueAndBookInvoice), so nobody approves what cannot be booked.
@@ -16869,7 +16811,7 @@ export const tools: McpTool[] = [
         throw registryError('MATCH_INVOICE_NOT_INVOICE_TYPE')
       }
       if (!isMatchableInvoiceStatus(invoice.status)) {
-        throw new Error('Invoice is not in a matchable state (must be sent, overdue, or partially_paid)')
+        throw codedRefusal('MATCH_INVOICE_NOT_OPEN', 'Invoice is not in a matchable state (must be sent, overdue, or partially_paid)')
       }
 
       // A deferring company's unbooked invoice (defer_invoice_booking) gets
@@ -17183,7 +17125,8 @@ export const tools: McpTool[] = [
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
         .single()
-      if (error || !invoice) throw new Error('Supplier invoice not found')
+      if (!isLookupMiss(error)) throw dbError(error)
+      if (!invoice) throw codedRefusal('NOT_FOUND', 'Supplier invoice not found')
 
       if (!isMatchableSupplierInvoiceStatus(invoice.status)) {
         return {
@@ -17251,7 +17194,8 @@ export const tools: McpTool[] = [
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
         .single()
-      if (invErr || !invoice) throw new Error('Supplier invoice not found')
+      if (!isLookupMiss(invErr)) throw dbError(invErr)
+      if (!invoice) throw codedRefusal('NOT_FOUND', 'Supplier invoice not found')
       if (!isMatchableSupplierInvoiceStatus(invoice.status)) {
         throw new Error('Supplier invoice is not in a matchable state (must be registered, approved, overdue, or partially_paid)')
       }
@@ -27077,7 +27021,8 @@ export const tools: McpTool[] = [
       // on. The commit executor re-checks it at approval time (staging is not
       // a lock: the invoice can be sent between staging and approval).
       if (!isEditableInvoiceDraft(invoice)) {
-        throw new Error(
+        throw codedRefusal(
+          'INVOICE_UPDATE_NOT_DRAFT',
           `Invoice ${invoice.invoice_number ?? invoice.id} is not an editable draft ` +
           `(status: ${invoice.status}${invoice.journal_entry_id ? ', has a posted verifikat' : ''}` +
           `${invoice.is_self_billed ? ', self-billed' : ''}${invoice.credited_invoice_id ? ', credit note' : ''}). ` +

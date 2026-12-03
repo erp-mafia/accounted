@@ -20,6 +20,12 @@ vi.mock('@/lib/invoices/match-log', () => ({
   logMatchEvent: (...args: unknown[]) => logMatchEventMock(...args),
 }))
 
+const { getActiveCompanyIdMock } = vi.hoisted(() => ({ getActiveCompanyIdMock: vi.fn() }))
+vi.mock('@/lib/company/context', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/company/context')>()
+  return { ...actual, getActiveCompanyId: (...args: unknown[]) => getActiveCompanyIdMock(...args) }
+})
+
 import {
   confirmJournalEntrySuggestions,
   rejectJournalEntrySuggestions,
@@ -87,6 +93,7 @@ describe('confirmJournalEntrySuggestions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     manualLinkMock.mockResolvedValue({ success: true })
+    getActiveCompanyIdMock.mockResolvedValue('company-1')
   })
 
   it('confirms a valid suggestion via manualLink against the row\'s own settlement account', async () => {
@@ -209,6 +216,72 @@ describe('confirmJournalEntrySuggestions', () => {
     expect(result.skipped).toEqual([
       { transactionId: TX_1, reason: 'link_failed', message: 'Verifikationen är inte bokförd ännu.' },
     ])
+  })
+
+  describe('stopAtCompanySwitch (the dashboard door)', () => {
+    /** The five reads one row makes before its link: the row, the voucher's holders, the cash account, its legs. */
+    const rowReads = (enqueue: (...r: { data?: unknown }[]) => void, id: string, je: string) =>
+      enqueue(
+        { data: suggestionRow({ id, potential_journal_entry_id: je }) },
+        { data: [] },
+        { data: [] },
+        { data: { ledger_account: '1930' } },
+        { data: matchingLegs() },
+      )
+
+    it('stops at a company switch in another tab instead of failing every row left', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      rowReads(enqueue, TX_1, JE_1)
+      rowReads(enqueue, TX_2, 'je-2')
+      manualLinkMock
+        .mockResolvedValueOnce({ success: true })
+        // The person switched company in another tab: transactions_update
+        // hides the row from the session, so the link matches no row and
+        // manualLink reads it as a race.
+        .mockResolvedValueOnce({
+          success: false,
+          code: 'LINK_RACE',
+          error: 'Transaktionen är redan kopplad till en verifikation.',
+        })
+      getActiveCompanyIdMock.mockResolvedValue('company-2')
+
+      const result = await confirmJournalEntrySuggestions(
+        supabase as never,
+        'company-1',
+        'user-1',
+        [TX_1, TX_2, 'tx-3'],
+        { stopAtCompanySwitch: true },
+      )
+
+      expect(result.confirmed).toEqual([TX_1])
+      expect(result.skipped).toEqual([])
+      expect(result.stopped).toBe('ACTIVE_COMPANY_CHANGED')
+      // tx-3 is never tried: it would be refused the same way.
+      expect(manualLinkMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('goes on past a refused link while the company is still the active one', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      rowReads(enqueue, TX_1, JE_1)
+      rowReads(enqueue, TX_2, 'je-2')
+      manualLinkMock
+        .mockResolvedValueOnce({ success: false, error: 'Verifikationen är inte bokförd ännu.' })
+        .mockResolvedValueOnce({ success: true })
+
+      const result = await confirmJournalEntrySuggestions(
+        supabase as never,
+        'company-1',
+        'user-1',
+        [TX_1, TX_2],
+        { stopAtCompanySwitch: true },
+      )
+
+      expect(result.stopped).toBeUndefined()
+      expect(result.confirmed).toEqual([TX_2])
+      expect(result.skipped).toEqual([
+        { transactionId: TX_1, reason: 'link_failed', message: 'Verifikationen är inte bokförd ännu.' },
+      ])
+    })
   })
 
   it('skips a row whose suggestion now names another verifikat than the one reviewed, and confirms the one that does not', async () => {

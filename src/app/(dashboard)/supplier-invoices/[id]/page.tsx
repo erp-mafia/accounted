@@ -675,7 +675,7 @@ export default function SupplierInvoiceDetailPage() {
   }, [creditOnArrival, invoice, params.id, canWrite, router, handleCredit])
 
   if (isLoading) {
-    return <DetailPageSkeleton cards={3} />
+    return <DetailPageSkeleton layout="document" />
   }
 
   // A pager step that failed leaves the previous invoice in state: never show

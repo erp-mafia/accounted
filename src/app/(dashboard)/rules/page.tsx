@@ -1,7 +1,7 @@
 import { getLocale, getTranslations } from 'next-intl/server'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
-import RulesList from '@/components/rules/RulesList'
+import RulesList, { BelowRules } from '@/components/rules/RulesList'
 import BookingBlocks from '@/components/rules/BookingBlocks'
 import HandWrittenRules from '@/components/rules/HandWrittenRules'
 import { isAgentPictureEnabled } from '@/lib/env/agent-picture-switch'
@@ -46,18 +46,13 @@ export default async function RulesPage() {
   return (
     <>
       <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
-      {rules.length > 0 ? (
-        <div className="space-y-8">
-          {list}
-          <HandWrittenRules rules={rules} />
+      <div className="space-y-8">
+        {list}
+        <BelowRules>
+          {rules.length > 0 && <HandWrittenRules rules={rules} />}
           <BookingBlocks />
-        </div>
-      ) : (
-        <div className="space-y-8">
-          {list}
-          <BookingBlocks />
-        </div>
-      )}
+        </BelowRules>
+      </div>
     </>
   )
 }

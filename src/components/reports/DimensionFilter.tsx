@@ -17,6 +17,7 @@ import DimensionCombobox from '@/components/dimensions/DimensionCombobox'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import { useDimensions } from '@/lib/reference-data/hooks'
 import { TOOLBAR_FIELD_CLASS } from '@/components/ui/toolbar-search'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
 export type DimensionFilterValue = {
@@ -50,13 +51,28 @@ export function DimensionFilter({ value, onChange }: Props) {
   const tDimensions = useTranslations('dimensions')
   const { settings } = useCompanySettings()
   // Registry from the session cache (lib/reference-data).
-  const { dimensions: dims } = useDimensions()
+  const { dimensions: dims, isLoading } = useDimensions()
   // Which dimension the picker targets while no value is selected yet;
   // once a value is picked, `value.dimNo` is the source of truth.
   const [pendingDimNo, setPendingDimNo] = useState('6')
   const enabled = settings?.dimensions_enabled === true
 
-  if (!enabled || dims.length === 0) return null
+  if (!enabled) return null
+  // The company uses dimensions but the register is not here yet: the filter's
+  // own row, so the report under it does not move when it is (on a phone the
+  // two fields stack, and it moved by 112px).
+  if (dims.length === 0) {
+    if (!isLoading) return null
+    return (
+      <div className="flex flex-col gap-2" aria-hidden="true">
+        <Label className="field-label text-xs font-medium text-muted-foreground">Dimension</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Skeleton className="animate-late h-8 w-[170px] rounded-lg pointer-coarse:h-10" />
+          <Skeleton className="animate-late h-8 w-[200px] rounded-lg pointer-coarse:h-10" />
+        </div>
+      </div>
+    )
+  }
 
   const activeDimNo = value?.dimNo ?? pendingDimNo
   const activeDim = dims.find((d) => String(d.sie_dim_no) === activeDimNo)
