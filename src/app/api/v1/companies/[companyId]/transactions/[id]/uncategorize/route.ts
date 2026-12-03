@@ -21,6 +21,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
+import { BANK_ROW_NOT_RELEASED, bankRowReleasedAfterStorno } from '@/lib/transactions/bank-row-after-storno'
 
 const UncategorizeResponse = z.object({
   success: z.boolean(),
@@ -141,12 +142,16 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
     }
 
-    const { error: updateErr } = await ctx.supabase
-      .from('transactions')
-      .update({ is_business: null, category: null, journal_entry_id: null })
-      .eq('id', txId)
-      .eq('company_id', ctx.companyId!)
-    if (updateErr) return v1ErrorResponse(updateErr, ctx.log, { requestId: ctx.requestId })
+    // The storno returned the row to Att bokföra itself (reverseEntry releases
+    // every bank row the verifikat anchored): the answer follows the row.
+    if (!(await bankRowReleasedAfterStorno(ctx.supabase, ctx.companyId!, txId, transaction.journal_entry_id, ctx.log))) {
+      return v1ErrorResponseFromCode('INTERNAL_ERROR', ctx.log, {
+        requestId: ctx.requestId,
+        reason: 'the bank row did not come back after its storno',
+        messageSv: BANK_ROW_NOT_RELEASED.sv,
+        messageEn: BANK_ROW_NOT_RELEASED.en,
+      })
+    }
 
     return ok(
       {

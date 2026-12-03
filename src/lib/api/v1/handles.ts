@@ -132,6 +132,8 @@ export const V1_HANDLE_COVERAGE: Readonly<Record<string, HandleDeclaration>> = O
   'documents.upload': DOC,
   'documents.download': DOC,
   'documents.link': DOC,
+  // The struck document; the copy's id is in data.copy.
+  'documents.strike-link': { type: 'document', at: 'document' },
 
   // Pending operations (the staged 202 is stamped in lib/operations/v1.ts)
   'pending-operations.list': POP,

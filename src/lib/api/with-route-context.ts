@@ -13,6 +13,9 @@
  *     errorResponse(); the request id appears in the response body and the
  *     X-Request-Id response header. Unhandled errors are logged ("op failed")
  *     with the resolved { requestId, operation, userId, companyId } context.
+ *   - logs a 500 the handler answered itself without an error line ("op
+ *     answered 500"), with the error it made the person's message from
+ *     (lib/observability/request-errors.ts)
  *
  * Usage:
  *   export const POST = withRouteContext('invoice.send', async (req, ctx) => {
@@ -43,6 +46,8 @@ import type { CompanyRole } from '@/types'
 import { createLogger, type Logger } from '@/lib/logger'
 import { shouldExposeTimingHeaders } from '@/lib/observability/timing-headers'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { toError } from '@/lib/errors/to-error'
+import { newRequestErrorNotes, runNotingErrors } from '@/lib/observability/request-errors-node'
 import { withSIEPeriodRead } from '@/lib/import/sie-period-read'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { traceIdFromRequest } from '@/lib/observability/trace-context'
@@ -395,15 +400,17 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       // The user's id rides along so a write the handler makes through a
       // service-role client (the invoicer role's scoped client, a service
       // client) is audited as theirs, not the row creator's.
+      const errorNotes = newRequestErrorNotes()
       let response = malformedParam
         ? errorResponseFromCode(malformedParam.code, ctx.log, {
             requestId,
             reason: `path parameter ${malformedParam.param} is not a uuid`,
           })
         : await runWithActor({ type: 'user', userId: user.id }, () =>
-            requireCompleteLedger
-              ? withSIEPeriodRead(handlerSupabase, companyId, 'report_export', () => handler(request, ctx, params))
-              : handler(request, ctx, params))
+            runNotingErrors(errorNotes, () =>
+              requireCompleteLedger
+                ? withSIEPeriodRead(handlerSupabase, companyId, 'report_export', () => handler(request, ctx, params))
+                : handler(request, ctx, params)))
       const handlerMs = Date.now() - handlerStart
       // A 403 from the handler is a check of its own after the gates passed.
       recordShadow(
@@ -432,6 +439,16 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
 
       if (response instanceof Response) response = stamp(response)
 
+      // A 500 the handler answered with no error line of its own: the info
+      // line below is all it would leave. Log it, with the last error the
+      // handler made a message from (getErrorMessage) as its cause: name,
+      // message, code and stack, never a database error's row values.
+      if (response?.status === 500 && !errorNotes.errorLogged) {
+        const cause = errorNotes.cause === undefined ? undefined : toError(errorNotes.cause)
+        if (cause && errorNotes.causeFrames) cause.stack = `${cause.name}: ${cause.message}\n${errorNotes.causeFrames}`
+        ctx.log.error('op answered 500', cause, { status: 500 })
+      }
+
       ctx.log.info('op completed', {
         durationMs: Date.now() - start,
         status: response.status,
@@ -452,8 +469,13 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
         )
       }
       const meta = { durationMs: Date.now() - start, status: response.status }
-      if (response.status < 500) errLog.warn('op failed', err as Error, meta)
-      else errLog.error('op failed', err as Error, meta)
+      // errorResponse logged the cause just above, as an Error (toError), at
+      // error level for a 5xx. The 5xx line repeats the outcome only: with the
+      // error again the error tracker got every failure twice. Never the raw
+      // value: a thrown database error object (`if (error) throw error`)
+      // landed in the line as fields, its row values (details) included.
+      if (response.status < 500) errLog.warn('op failed', toError(err), meta)
+      else errLog.error('op failed', meta)
       return response
     }
   }

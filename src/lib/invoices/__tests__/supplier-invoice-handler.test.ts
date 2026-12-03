@@ -39,10 +39,16 @@ function makeRetroMock(opts: {
   invoice: unknown
   linkedCount: number
   candidates: unknown[]
+  /**
+   * The open supplier invoices, read after the invoice itself (every read of
+   * the table after the first); the invoice alone by default.
+   */
+  openInvoices?: unknown[]
   /** What the guarded suggestion write answers; one updated row by default. */
   update?: { data: unknown; error: unknown }
 }) {
   const updates: Record<string, unknown>[] = []
+  let supplierInvoiceReads = 0
   const chain = (result: unknown): unknown =>
     new Proxy(
       {},
@@ -55,7 +61,12 @@ function makeRetroMock(opts: {
     )
   const supabase = {
     from: vi.fn((table: string) => {
-      if (table === 'supplier_invoices') return chain({ data: opts.invoice, error: null })
+      if (table === 'supplier_invoices') {
+        supplierInvoiceReads++
+        return supplierInvoiceReads === 1
+          ? chain({ data: opts.invoice, error: null })
+          : chain({ data: opts.openInvoices ?? [opts.invoice], error: null })
+      }
       if (table === 'open_bank_rows') return chain({ data: opts.candidates, error: null })
       if (table === 'transactions') {
         return {
@@ -248,6 +259,74 @@ describe('Supplier Invoice Core Handler', () => {
       mockServiceClient.mockReturnValue(supabase as never)
       await emitRegistered('si-retro')
       expect(mockLogMatch).not.toHaveBeenCalled()
+    })
+
+    // The row is suggested for the new invoice only when that is what the
+    // bank feed answers for the row against every open invoice: a payment
+    // that fits another open invoice just as well names neither (a tie is the
+    // person's call), one that fits another better was never this invoice's.
+    it('suggests nothing when the payment fits another open invoice of the amount just as well', async () => {
+      const twin = makeSupplierInvoice({
+        id: 'si-twin',
+        supplier_id: 'sup-other',
+        status: 'registered',
+        remaining_amount: 29890,
+        total: 29890,
+        invoice_date: '2026-06-01',
+        due_date: '2026-07-01',
+        transaction_id: null,
+        payment_reference: null,
+      })
+      const { supabase, updates } = makeRetroMock({
+        invoice: baseInvoice(),
+        linkedCount: 0,
+        candidates: [matchingTx()],
+        openInvoices: [twin, baseInvoice()],
+      })
+      mockServiceClient.mockReturnValue(supabase as never)
+
+      await emitRegistered('si-retro')
+
+      expect(updates).toHaveLength(0)
+      expect(mockLogMatch).not.toHaveBeenCalled()
+    })
+
+    it('suggests nothing when the payment fits another open invoice better', async () => {
+      const named = makeSupplierInvoice({
+        id: 'si-named',
+        status: 'registered',
+        remaining_amount: 29890,
+        total: 29890,
+        transaction_id: null,
+        payment_reference: '73100555',
+      })
+      const { supabase, updates } = makeRetroMock({
+        invoice: baseInvoice(),
+        linkedCount: 0,
+        candidates: [{ ...matchingTx(), reference: '73100555' }],
+        openInvoices: [baseInvoice(), named],
+      })
+      mockServiceClient.mockReturnValue(supabase as never)
+
+      await emitRegistered('si-retro')
+
+      expect(updates).toHaveLength(0)
+      expect(mockLogMatch).not.toHaveBeenCalled()
+    })
+
+    it('still suggests the payment when every other open invoice is of another amount', async () => {
+      const other = makeSupplierInvoice({ id: 'si-other', status: 'registered', remaining_amount: 4500, total: 4500 })
+      const { supabase, updates } = makeRetroMock({
+        invoice: baseInvoice(),
+        linkedCount: 0,
+        candidates: [matchingTx()],
+        openInvoices: [other, baseInvoice()],
+      })
+      mockServiceClient.mockReturnValue(supabase as never)
+
+      await emitRegistered('si-retro')
+
+      expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-retro' }])
     })
 
     it('no-ops when no candidate transaction matches', async () => {

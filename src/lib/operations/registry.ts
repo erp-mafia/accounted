@@ -156,6 +156,7 @@ import {
   documentsGet,
   documentsList,
   documentsSetType,
+  documentsStrikeLink,
   transactionsAttachDocument,
   transactionsDetachDocument,
 } from './documents'
@@ -455,6 +456,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   documentsSearch,
   documentsDelete,
   documentsSetType,
+  documentsStrikeLink,
   transactionsAttachDocument,
   transactionsDetachDocument,
   // inbox-items

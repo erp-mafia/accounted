@@ -3,6 +3,7 @@ import { withCronContext } from '@/lib/api/with-cron-context'
 import type { Logger } from '@/lib/logger'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
+import { sleep } from '@/lib/utils'
 
 export const maxDuration = 60
 
@@ -23,6 +24,22 @@ const BATCH = 200
 const LARGE_COMPANY_ENTRIES = 20_000
 const NIGHT_END_HOUR = 5
 
+/**
+ * The night fill of the locator's sums (migration 20261201170100): a call
+ * fills this many of a company's verifikat, so the company's postings wait
+ * for one short call, never for its whole journal.
+ */
+const FILL_ENTRIES = 1_000
+/** Fill calls per run at most: 20 000 verifikat a run, 600 000 a night. */
+const FILL_CALLS = 20
+/**
+ * The pause before the next fill call, and at least as long as the last one
+ * took: the fill keeps the database busy for at most half of its time.
+ */
+const FILL_PAUSE_MS = 500
+/** The cron's period: each run starts the fill one company further on. */
+const RUN_PERIOD_MS = 600_000
+
 /** lock_not_available: the company's lock wait gave up after its 2 s lock_timeout. */
 const LOCK_NOT_AVAILABLE = '55P03'
 
@@ -34,10 +51,10 @@ const LOCK_NOT_AVAILABLE = '55P03'
  */
 function logSkipped(
   log: Logger,
-  step: 'build' | 'compaction',
+  step: 'build' | 'compaction' | 'fill',
   companyId: string,
   error: { code?: string; message?: string },
-  table: 'ledger_account_days' | 'ledger_tagset_days' = 'ledger_account_days',
+  table: 'ledger_account_days' | 'ledger_tagset_days' | 'ledger_account_entries' = 'ledger_account_days',
 ): void {
   if (error.code === LOCK_NOT_AVAILABLE) {
     log.warn(`${table} ${step} skipped`, { companyId, code: error.code })
@@ -52,7 +69,8 @@ function stockholmHour(now: Date): number {
 }
 
 // Keeps ledger_account_days (migration 20261023093900) and ledger_tagset_days
-// (20261101121500) compact and complete.
+// (20261101121500) compact and complete, and fills the locator's sums
+// (20261201170100).
 //
 // Builds the companies that existed before it: until a company is built its
 // reports keep the line-level path, so this only makes them fast, never
@@ -155,10 +173,87 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
     }
   }
 
+  // The locator's per-verifikat sums (migration 20261201170100), which the
+  // derived opening balance reads for a company with many left-out entries:
+  // each such company built before they existed is filled from its journal,
+  // a short call at a time (FILL_ENTRIES verifikat under the company's lock),
+  // the database left alone between calls for at least as long as the last
+  // call took, at most FILL_CALLS calls a run, and only at night. The
+  // function keeps its place, so the next call (or night) goes on from there.
+  // Each run starts one company further on in the listing, so a company whose
+  // calls keep failing (a lock never free, a call that outlasts the budget)
+  // never holds up the ones after it. Until the migration reaches the
+  // database the listing RPC is missing and this part waits for the next run.
+  let sumsFilled = 0
+  let sumsCalls = 0
+  if (night) {
+    let pauseMs = 0
+    sums: while (sumsCalls < FILL_CALLS && Date.now() - started < TIME_BUDGET_MS) {
+      const { data, error } = await supabase.rpc('ledger_entry_sums_pending', { p_limit: BATCH + failed.size })
+      if (error) {
+        if (isMissingRpcSignature(error)) break sums
+        throw error
+      }
+      const listed = ((data ?? []) as string[]).filter((id) => !failed.has(id))
+      if (listed.length === 0) break
+      const first = Math.floor(started / RUN_PERIOD_MS) % listed.length
+      const ids = [...listed.slice(first), ...listed.slice(0, first)]
+
+      for (const companyId of ids) {
+        for (;;) {
+          // The next call starts after the pause, and never past the budget:
+          // a pause that would end there is not taken, and the clock is read
+          // again after it.
+          if (sumsCalls >= FILL_CALLS || Date.now() - started + pauseMs >= TIME_BUDGET_MS) break sums
+          if (pauseMs > 0) await sleep(pauseMs)
+          if (Date.now() - started >= TIME_BUDGET_MS) break sums
+          const callStarted = Date.now()
+          const { data: fill, error: fillError } = await supabase.rpc('fill_ledger_entry_sums', {
+            p_company_id: companyId,
+            p_limit: FILL_ENTRIES,
+          })
+          sumsCalls++
+          pauseMs = Math.max(FILL_PAUSE_MS, Date.now() - callStarted)
+          if (fillError) {
+            failed.add(companyId)
+            skipped++
+            logSkipped(ctx.log, 'fill', companyId, fillError, 'ledger_account_entries')
+            break
+          }
+          const state = (fill as { state?: unknown } | null)?.state
+          if (state === 'more') continue
+          if (state === 'listed') {
+            sumsFilled++
+            break
+          }
+          // Not listed: tried again on the next run, not in this one.
+          failed.add(companyId)
+          if (state !== 'unbuilt') {
+            skipped++
+            // 'unexplained': the locator does not hold the journal (a
+            // verifikat's lines with no locator row, or a row still without
+            // sums once the journal is passed). The company keeps its line
+            // reads; ledger_account_days_drift shows the row and
+            // build_ledger_account_days rebuilds the company.
+            logSkipped(ctx.log, 'fill', companyId, {
+              message: state === 'unexplained'
+                ? 'a locator row the journal does not explain (ledger_account_days_drift)'
+                : `unexpected answer ${JSON.stringify(fill)}`,
+            }, 'ledger_account_entries')
+          }
+          break
+        }
+      }
+    }
+  }
+
   ctx.log.info('ledger_account_days build run', {
-    built, compacted, skipped, deferred, tagsetsBuilt, tagsetsCompacted, durationMs: Date.now() - started,
+    built, compacted, skipped, deferred, tagsetsBuilt, tagsetsCompacted, sumsFilled, sumsCalls, durationMs: Date.now() - started,
   })
   return NextResponse.json({
-    data: { built, compacted, skipped, deferred, tagsets_built: tagsetsBuilt, tagsets_compacted: tagsetsCompacted },
+    data: {
+      built, compacted, skipped, deferred,
+      tagsets_built: tagsetsBuilt, tagsets_compacted: tagsetsCompacted, sums_filled: sumsFilled,
+    },
   })
 })

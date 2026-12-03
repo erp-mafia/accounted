@@ -649,3 +649,53 @@ describe('deadline schedule: a first räkenskapsår declared at creation that st
     expect(result).toContain('moms_quarterly:2026-Q2:2026-08-17')
   })
 })
+
+describe('deadline schedule: enskild firma inkomstdeklaration follows the räkenskapsår', () => {
+  // A sole trader registered in November with the first räkenskapsår extended
+  // to the end of the next year. The beskattningsår for the näringsverksamhet
+  // is the räkenskapsår (IL 1 kap. 13 § andra stycket), and the declaration
+  // is due 2 May the year after it ends (SFL 32 kap. 1 §).
+  const extended = makeSettings({
+    entity_type: 'enskild_firma',
+    fiscal_years: [{ start: '2026-11-02', end: '2027-12-31' }],
+  })
+  const ef = (settings: CompanySettingsForDeadlines, years: number[], from: Date) =>
+    keys(settings, years, from).filter((key) => key.startsWith('inkomstdeklaration_ef:'))
+
+  it('has no NE-bilaga for a calendar year in which no räkenskapsår ends', () => {
+    expect(ef(extended, [2026, 2027], new Date(2026, 11, 3))).toEqual([])
+  })
+
+  it('dates the first NE-bilaga from the end of the extended year', () => {
+    expect(ef(extended, [2027, 2028], new Date(2027, 11, 1))).toEqual(['inkomstdeklaration_ef:2027:2028-05-02'])
+  })
+
+  it('keeps the NE-bilaga of a short first year and of a company with no recorded year', () => {
+    const short = makeSettings({ entity_type: 'enskild_firma', fiscal_years: [{ start: '2026-03-10', end: '2026-12-31' }] })
+    expect(ef(short, [2026, 2027], new Date(2026, 11, 3))).toEqual(['inkomstdeklaration_ef:2026:2027-05-03'])
+
+    const unrecorded = makeSettings({ entity_type: 'enskild_firma', fiscal_years: [] })
+    expect(ef(unrecorded, [2026, 2027], new Date(2026, 11, 3))).toEqual(['inkomstdeklaration_ef:2026:2027-05-03'])
+  })
+
+  it('invents no year before an extended first year that starts on the 1st of a month other than January', () => {
+    // A sole trader can only follow a calendar year (BFL 3 kap. 1 § andra stycket).
+    const fromNovember = makeSettings({ entity_type: 'enskild_firma', fiscal_years: [{ start: '2026-11-01', end: '2027-12-31' }] })
+    expect(ef(fromNovember, [2026, 2027], new Date(2026, 11, 3))).toEqual([])
+
+    // One starting 1 January may follow a year kept elsewhere, as before.
+    const fromJanuary = makeSettings({ entity_type: 'enskild_firma', fiscal_years: [{ start: '2026-01-01', end: '2026-12-31' }] })
+    expect(fiscalYearsEndingIn([2025], fromJanuary)).toEqual([{ endYear: 2025, endMonth: 12, start: '2025-01-01' }])
+  })
+
+  it('flags a stored NE-bilaga row for the start of the extended year, so the nightly repair removes it', () => {
+    const from = new Date(2026, 11, 3)
+    const company = { company_id: 'company-ef', ...extended }
+    const stored = rowsFor('company-ef', ['inkomstdeklaration_ef:2026:2027-05-03'])
+    expect(findSettingsWithStaleUpcomingDeadlines([company], stored, [2025, 2026, 2027], from)).toEqual([company])
+
+    const regenerated = rowsFor('company-ef', getExpectedUpcomingDeadlineKeys(toDeadlineSettings(company), [2025, 2026, 2027], from))
+    expect(findSettingsWithStaleUpcomingDeadlines([company], regenerated, [2025, 2026, 2027], from)).toEqual([])
+    expect(findSettingsMissingUpcomingDeadlines([company], regenerated, [2025, 2026, 2027], from)).toEqual([])
+  })
+})

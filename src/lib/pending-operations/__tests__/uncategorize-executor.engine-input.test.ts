@@ -4,7 +4,8 @@
  * agent's staged operation (commitPendingOperation), recorded call by call and
  * compared with a committed fixture (uncategorize-executor.engine-input.json)
  * taken before the executor went through the port. The executor stornoes the
- * bank line's verifikat with reverseEntry, then resets the bank line.
+ * bank line's verifikat with reverseEntry, which releases the bank line; the
+ * executor writes the line no more (transactionUpdates).
  *
  * Every argument is recorded, an absent one as '<undefined>'; trailing
  * undefined arguments are dropped before the comparison.

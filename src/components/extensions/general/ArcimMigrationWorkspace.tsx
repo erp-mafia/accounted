@@ -55,6 +55,7 @@ import {
   ArcimDocumentImportRequestError,
   arcimDocumentImportReducer,
   arcimDocumentReconnectPlan,
+  discoverArcimDocuments,
   documentImportProgress,
   documentImportRunNote,
   documentOAuthProblemFromReason,
@@ -65,7 +66,6 @@ import {
   PROVIDER_CONNECTION_REFUSED_CODES,
   PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE,
   PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER,
-  requestArcimDocumentImport,
   resumableDocumentImport,
   runArcimDocumentImportToCompletion,
   resolveArcimDocumentFollowUpProvider,
@@ -76,6 +76,7 @@ import {
   type ArcimDocumentImportResult,
   type ArcimDocumentImportState,
   type ArcimUnreachableDocumentSource,
+  type FinishedDocumentImportNote,
 } from './arcim-document-import-flow'
 import { MIGRATION_PROVIDERS, missingTokenCredential, tokenCredentials } from '@/lib/providers/catalog'
 import type { ProviderName } from '@/lib/providers/types'
@@ -853,6 +854,19 @@ function ProviderMark({
   return <img src={logo} alt={alt} className={cn('h-8 w-8 shrink-0 rounded-sm object-contain', className)} />
 }
 
+/** What a finished underlag run left out, named the same under its connection and in the offer. */
+function documentRunLeftOut(
+  note: FinishedDocumentImportNote,
+  t: ReturnType<typeof useTranslations<'extensions'>>,
+): string[] {
+  return [
+    note.unmatched > 0 ? t('ext_arcim_documents_last_run_unmatched', { count: note.unmatched }) : null,
+    note.locked > 0 ? t('ext_arcim_documents_last_run_locked', { count: note.locked, years: note.lockedYears }) : null,
+    note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
+    note.unreachable ? t('ext_arcim_documents_last_run_unreachable') : null,
+  ].filter((item): item is string => item !== null)
+}
+
 /** The latest underlag run under its connection: what came in, and what did not. */
 export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus }) {
   const t = useTranslations('extensions')
@@ -874,12 +888,7 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
       </p>
     )
   }
-  const left = [
-    note.unmatched > 0 ? t('ext_arcim_documents_last_run_unmatched', { count: note.unmatched }) : null,
-    note.locked > 0 ? t('ext_arcim_documents_last_run_locked', { count: note.locked, years: note.lockedYears }) : null,
-    note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
-    note.unreachable ? t('ext_arcim_documents_last_run_unreachable') : null,
-  ].filter((item): item is string => item !== null)
+  const left = documentRunLeftOut(note, t)
   return (
     <>
       <p className={line}>
@@ -2737,9 +2746,44 @@ export function DocumentImportFollowUp({
         : []),
       ...unreachableNotes,
     ]
-    // After a migration, say once that the files can come later on their
-    // own: re-running the migration for them is what this replaces.
-    body = (
+    const finished = state.finished ?? null
+    const leftOut = finished ? documentRunLeftOut(finished, t) : []
+    // A run the server finished on this connection leads: its files are on
+    // their verifikat, and fetching again (for files added in the source
+    // since) is the quiet way on that says it only adds what is missing. An
+    // offer led by "Hämta N underlag" had customers whose files were all in
+    // place fetch every one of them again.
+    // Otherwise, after a migration, say once that the files can come later
+    // on their own: re-running the migration for them is what this replaces.
+    body = finished ? (
+      <DocumentState
+        icon={<CheckCircleIcon className={cn(DOCUMENT_STATE_ICON, 'text-foreground')} aria-hidden="true" />}
+        lead={t('ext_arcim_documents_last_run_complete', {
+          date: formatDate(finished.date),
+          present: finished.present,
+          total: finished.total,
+        })}
+        sub={leftOut.length > 0 ? t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') }) : undefined}
+      >
+        {notes.length > 0 && <ul className="space-y-2">{notes}</ul>}
+        <div className="space-y-2">
+          <p className="text-[13px] leading-5 text-muted-foreground">
+            {t('ext_arcim_documents_fetch_again_hint', { provider })}
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Button variant="outline" onClick={onImport}>
+              <ArrowPathIcon className="h-4 w-4" />
+              {t('ext_arcim_documents_fetch_again')}
+            </Button>
+            {!standalone && (
+              <Button variant="ghost" onClick={onDismiss}>
+                {t('ext_arcim_documents_not_now')}
+              </Button>
+            )}
+          </div>
+        </div>
+      </DocumentState>
+    ) : (
       <DocumentState
         lead={standalone
           ? t('ext_arcim_documents_prompt_standalone', { count: state.found, provider })
@@ -3114,13 +3158,15 @@ export function ResultStep({
           onReconnect={onReconnectDocuments}
         />
         {/* Tillbaka is always there; the way on to the vouchers only once
-            the files are on them, so no state has two primary actions. */}
+            the files are on them (this run, or a finished one the server
+            keeps), so no state has two primary actions. */}
         <div className="flex flex-col-reverse gap-3 border-t-hairline pt-6 sm:flex-row sm:justify-between">
           <Button variant="outline" onClick={onDone}>
             <ArrowLeftIcon className="h-4 w-4" />
             {t('ext_arcim_documents_standalone_back')}
           </Button>
-          {documentImportState.phase === 'complete' && (
+          {(documentImportState.phase === 'complete'
+            || (documentImportState.phase === 'offered' && documentImportState.finished != null)) && (
             <Button asChild>
               <Link href="/bookkeeping">
                 {t('ext_arcim_documents_view_entries')}
@@ -4152,8 +4198,9 @@ export default function ArcimMigrationWorkspace({
     if (!supportsUnderlagImport(provider) || !migrationSucceeded) return
 
     try {
-      const result = await requestArcimDocumentImport(currentConsentId, true)
-      dispatchDocumentImport({ type: 'discovery-succeeded', result })
+      // With the run the server keeps: a finished one on this connection
+      // leads the offer, so files already in place are not fetched as new.
+      dispatchDocumentImport(await discoverArcimDocuments(currentConsentId))
     } catch (documentError) {
       dispatchDocumentImport({
         type: 'discovery-failed',

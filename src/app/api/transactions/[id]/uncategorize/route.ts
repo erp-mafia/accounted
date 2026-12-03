@@ -4,12 +4,14 @@ import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
+import { BANK_ROW_NOT_RELEASED, bankRowReleasedAfterStorno } from '@/lib/transactions/bank-row-after-storno'
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'transaction.uncategorize',
-  async (_request, { supabase, user, companyId }, { params }) => {
+  async (_request, { supabase, user, companyId, log, requestId }, { params }) => {
     const { id } = await params
 
     // Fetch transaction
@@ -65,19 +67,17 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       )
     }
 
-    // Reset transaction categorization
-    const { error: updateError } = await supabase
-      .from('transactions')
-      .update({
-        is_business: null,
-        category: null,
-        journal_entry_id: null,
+    // The storno returned the row to Att bokföra itself (reverseEntry releases
+    // every bank row the verifikat anchored). The answer follows the row: a
+    // storno that went through is never answered as a failure, and a row
+    // still on the reversed verifikat is never answered as a success.
+    if (!(await bankRowReleasedAfterStorno(supabase, companyId, id, transaction.journal_entry_id, log))) {
+      return errorResponseFromCode('INTERNAL_ERROR', log, {
+        requestId,
+        reason: 'the bank row did not come back after its storno',
+        messageSv: BANK_ROW_NOT_RELEASED.sv,
+        messageEn: BANK_ROW_NOT_RELEASED.en,
       })
-      .eq('id', id)
-      .eq('company_id', companyId)
-
-    if (updateError) {
-      return NextResponse.json({ error: 'Failed to reset transaction' }, { status: 500 })
     }
 
     return NextResponse.json({ success: true })
