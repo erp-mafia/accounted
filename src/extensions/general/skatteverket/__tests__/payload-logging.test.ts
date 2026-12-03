@@ -72,13 +72,20 @@ import { asSkvUnavailable } from '../lib/api-client'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { NO_ANSWER } from './skv-no-answer-fixture'
 
-/** The write-role gate reads company_members; this caller is a member. */
+/**
+ * The write-role gate reads company_members; this caller is a member. The
+ * momsdeklaration is read inside the SIE import's read lease, which the
+ * database grants: no import is unfinished.
+ */
 function memberSupabase() {
   const membership = {
     eq: () => membership,
     maybeSingle: async () => ({ data: { role: 'member' }, error: null }),
   }
-  return { from: () => ({ select: () => membership }) }
+  return {
+    from: () => ({ select: () => membership }),
+    rpc: vi.fn(async (fn: string) => ({ data: fn === 'acquire_sie_period_read' ? 'lease-1' : null, error: null })),
+  }
 }
 
 function makeContext(): ExtensionContext {

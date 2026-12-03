@@ -74,6 +74,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
 import { tools } from '../server'
 import { getSkvConnectionHealth } from '../skv-connection-health'
 import { toToolError } from '../tool-result'
+import { withSIEExternalReport } from '@/lib/import/sie-period-read'
 import { SkatteverketAuthError, asSkvUnavailable } from '@/extensions/general/skatteverket/lib/api-client'
 import { NO_ANSWER } from '@/extensions/general/skatteverket/__tests__/skv-no-answer-fixture'
 import {
@@ -606,6 +607,40 @@ describe('gnubok_vat_declaration_submit: completeness gate', () => {
     expect(thrown?.code).toBe('VAT_DECLARATION_INCOMPLETE')
     expect(thrown?.message).toMatch(/RC_BASIS_MISSING/)
     expect(thrown?.remediation?.tool).toBe('gnubok_vat_declaration_validate')
+    expect(mockSkvRequest).not.toHaveBeenCalled()
+    expect(findCalls('pending_operations', 'insert')).toEqual([])
+  })
+})
+
+// An unfinished SIE import holds every read of the books an agent makes: the
+// dispatcher runs each tool inside withSIEExternalReport. Staging reads the
+// same books as gnubok_vat_declaration_validate, sends their figures to
+// Skatteverket's /kontrollera and shows them in the preview the approver
+// reviews.
+describe('gnubok_vat_declaration_submit while an SIE import is unfinished', () => {
+  it('is refused SIE_IMPORT_UNFINISHED before the books are read: no Skatteverket call, nothing staged', async () => {
+    mockBuildMomsuppgift.mockResolvedValue({ redovisare: '165560000000', redovisningsperiod: '202503', momsuppgift: { summaMoms: 100 }, declaration: COMPLETE_VAT_DECLARATION })
+    mockSkvRequest.mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: 'OK' }) })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { moms_period: 'monthly' } })
+    for (let read = 0; read < 4; read++) enqueue({ data: null })
+    enqueue({ data: { id: 'op-1' }, error: null })
+    // acquire_sie_period_read's own refusal (migration 20260913200705).
+    supabase.rpc.mockImplementation(async (fn: string) => fn === 'acquire_sie_period_read'
+      ? { data: null, error: { code: '55000', message: 'SIE_IMPORT_HOLD: importen pågår eller är oavslutad: fortsätt eller ångra den' } }
+      : { data: null, error: null })
+
+    const thrown = await withSIEExternalReport(supabase as never, 'company-1', vatSubmit.name, () =>
+      vatSubmit.execute({ period_type: 'monthly', year: 2025, period: 3 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' }),
+    ).then(() => null, (err: unknown) => err)
+
+    expect(thrown).not.toBeNull()
+    expect(toToolError(thrown, { toolName: vatSubmit.name }).error).toMatchObject({
+      code: 'SIE_IMPORT_UNFINISHED',
+      retryable: false,
+      remediation: { tool: 'gnubok_sie_import_status' },
+    })
+    expect(mockBuildMomsuppgift).not.toHaveBeenCalled()
     expect(mockSkvRequest).not.toHaveBeenCalled()
     expect(findCalls('pending_operations', 'insert')).toEqual([])
   })
