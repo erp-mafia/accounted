@@ -269,7 +269,9 @@ describe('POST /api/salary/runs/[id]/unapprove', () => {
 
     enqueueMany([
       { data: approvedRun },                          // salary_runs lookup
-      { data: [{ id: 'agi-1', status: 'generated' }] }, // agi_declarations lookup
+      // agi_declarations lookup
+      { data: [{ id: 'agi-1', status: 'generated', period_year: 2026, period_month: 11, updated_at: '2026-11-20T08:00:00.123456+00:00' }] },
+      { data: [] },                                   // no Skatteverket submission record for 202611
       { data: { id: 'run-1', status: 'review' } },    // salary_runs update
       { data: [{ id: 'agi-1' }] },                    // agi_declarations delete
     ])
@@ -286,6 +288,47 @@ describe('POST /api/salary/runs/[id]/unapprove', () => {
         payload: expect.objectContaining({ deletedAgiDeclarationId: 'agi-1' }),
       }),
     )
+  })
+
+  it('keeps the declaration while its underlag is with Skatteverket', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    authed(supabase)
+
+    enqueueMany([
+      { data: approvedRun },                          // salary_runs lookup
+      { data: [{ id: 'agi-1', status: 'generated', period_year: 2026, period_month: 11 }] }, // agi_declarations lookup
+      { data: [{ key: 'agi_submission_202611' }] },   // the underlag posted, the row not yet pending_signature
+      { data: { id: 'run-1', status: 'review' } },    // salary_runs update
+    ])
+
+    const request = createMockRequest('/api/salary/runs/run-1/unapprove', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(findCall('agi_declarations', 'delete')).toBeUndefined()
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ deletedAgiDeclarationId: null }) }),
+    )
+  })
+
+  it('refuses with 409 when the declaration was exported: its file may have been filed by hand', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    authed(supabase)
+
+    enqueueMany([
+      { data: approvedRun },                                                                // salary_runs lookup
+      { data: [{ id: 'agi-1', status: 'exported', period_year: 2026, period_month: 11 }] }, // agi_declarations lookup
+    ])
+
+    const request = createMockRequest('/api/salary/runs/run-1/unapprove', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_UNAPPROVE_AGI_FILED')
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(findCall('agi_declarations', 'delete')).toBeUndefined()
   })
 
   it("keeps a correction run's unfiled declaration: it is the period's row, taken over from the original", async () => {
