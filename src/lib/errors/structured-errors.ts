@@ -12439,6 +12439,13 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en:
       'The report holds more than 10,000 sales and returns, more than one upload reads. Download the report for a shorter period from Kustom.',
   },
+  KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS: {
+    httpStatus: 400,
+    message_sv:
+      'Rapporten har fler än 500 utbetalningar, mer än en uppladdning läser in. Ladda ner rapporten för en kortare period från Kustom.',
+    message_en:
+      'The report holds more than 500 payouts, more than one upload reads. Download the report for a shorter period from Kustom.',
+  },
   KUSTOM_SETTLEMENT_IMPORT_FAILED: {
     httpStatus: 500,
     message_sv: 'Det gick inte att spara alla ordrar från rapporten. Försök igen: ordrar som redan sparats läses inte in två gånger.',

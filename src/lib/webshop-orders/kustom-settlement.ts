@@ -72,6 +72,13 @@ const VAT_ROUNDING_PER_RATE = 0.02
  */
 export const KUSTOM_SETTLEMENT_MAX_ROWS = 10_000
 
+/**
+ * Payouts one file may hold. Each is stored on upload, one after another, and
+ * a payout can hold no sale or return, so the row cap does not bound them: a
+ * month of daily payouts in a few currencies is about a hundred.
+ */
+export const KUSTOM_SETTLEMENT_MAX_PAYOUTS = 500
+
 const COUNTRY_SWEDEN = 'SE'
 
 /** Why a row cannot be booked from the Orders page without a person. */
@@ -107,6 +114,8 @@ export type KustomSettlementRefusal =
   | 'KUSTOM_SETTLEMENT_CUT_SHORT'
   /** More sales and returns than KUSTOM_SETTLEMENT_MAX_ROWS. */
   | 'KUSTOM_SETTLEMENT_TOO_MANY_ROWS'
+  /** More payouts than KUSTOM_SETTLEMENT_MAX_PAYOUTS. */
+  | 'KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS'
 
 /** The payout as the summary states it, for booking the bank row by hand. */
 export interface KustomPayout {
@@ -350,6 +359,7 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
   // A payout's block starts at its summary's header and runs to the next one.
   const starts = normalized.flatMap((r, i) => (r.includes('total_settlement_amount') ? [i] : []))
   if (starts.length === 0) return { ok: false, code: 'KUSTOM_SETTLEMENT_NOT_RECOGNIZED' }
+  if (starts.length > KUSTOM_SETTLEMENT_MAX_PAYOUTS) return { ok: false, code: 'KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS' }
   const state: ReadState = { seen: new Set(), rows: 0 }
   const files: KustomSettlementFile[] = []
   for (const [i, start] of starts.entries()) {

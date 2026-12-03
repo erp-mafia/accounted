@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildOrderBooking } from '../booking-lines'
 import {
+  KUSTOM_SETTLEMENT_MAX_PAYOUTS,
   KUSTOM_SETTLEMENT_MAX_ROWS,
   kustomCaptureExternalId,
   kustomImport,
@@ -537,6 +538,15 @@ describe('parseKustomSettlementReport, a report for a date range', () => {
         summary: summaryOf(`${half + 1}.00`, '0.00', `${half + 1}.00`).replace('PAY9', reference),
       })
     expect(refusal([block(0, 'PAY1'), block(half + 1, 'PAY2')].join('\n'))).toBe('KUSTOM_SETTLEMENT_TOO_MANY_ROWS')
+  })
+
+  it('reads a file at the payout cap and refuses one above it, payouts without a sale included', () => {
+    const empty = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        report({ rows: [], summary: summaryOf('0.00', '0.00', '0.00').replace('PAY9', `PAY-E${i}`) }),
+      ).join('\n')
+    expect(readAll(empty(KUSTOM_SETTLEMENT_MAX_PAYOUTS))).toHaveLength(KUSTOM_SETTLEMENT_MAX_PAYOUTS)
+    expect(refusal(empty(KUSTOM_SETTLEMENT_MAX_PAYOUTS + 1))).toBe('KUSTOM_SETTLEMENT_TOO_MANY_PAYOUTS')
   })
 
   it('reads payouts one after another without a range summary', () => {
