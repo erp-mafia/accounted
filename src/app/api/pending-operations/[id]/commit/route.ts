@@ -80,6 +80,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           // A possible duplicate is the person's call, made here: the
           // proposal waits for it instead of being consumed.
           duplicateReview: expectedDuplicate ? { expectedJournalEntryId: expectedDuplicate } : {},
+          // The session's own client runs it: a batch stops at a company
+          // switch in another tab instead of failing every item left.
+          stopAtCompanySwitch: true,
         }
       )
       await recordAppApproval({

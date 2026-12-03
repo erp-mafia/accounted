@@ -1526,6 +1526,13 @@ export const InvoiceEmailOverrideShape = {
 export const SendInvoiceSchema = MarkInvoiceSentSchema.extend({
   additional_cc: invoiceEmailAddressList.optional(),
   additional_bcc: invoiceEmailAddressList.optional(),
+  /**
+   * false: the invoice list's Bokför och skicka, which sends without the
+   * booking's review shown. A booking a booking review rule matches is then
+   * refused, never stamped as reviewed (accounted#130 step 2). The send
+   * dialog shows the lines and leaves it out.
+   */
+  review_shown: z.boolean().optional(),
   ...InvoiceEmailOverrideShape,
 }).refine(
   (data) => (
