@@ -1,13 +1,16 @@
 import type { SpendVatCode } from '@accounted/connect-contract'
+import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 
 /**
  * The VAT codes Accounted publishes to a spend provider, and what each books
  * as when an expense comes back carrying it. This file is the spend family's
- * Swedish VAT knowledge (the codes, their BAS accounts, the representation
- * accounts and the förenklad faktura limit) and sits in SE pack territory
- * (scripts/checks/jurisdiction-welds.mjs): the rest of lib/spend asks here.
+ * Swedish VAT knowledge (the codes, their accounts, the representation
+ * accounts and the förenklad faktura limit): the rest of lib/spend asks
+ * here. The account numbers come from the SE pack (the account roles and the
+ * chart's purchase categories), never spelled here.
  *
  * Accounted has no tax-code table: VAT follows each account's treatment
  * (chart_of_accounts.default_vat_treatment) and the momsdeklaration reads the
@@ -42,14 +45,22 @@ import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-
  */
 
 /** Debiterad ingående moms (ruta 48): Swedish VAT on a receipt. */
-const INPUT_VAT_DOMESTIC = '2641'
+const INPUT_VAT_DOMESTIC = resolveAccountRole(PINNED_JURISDICTION, 'input_vat')
+
+/** The self-assessed pair of a reverse-charge purchase at 25 % (rutor 30 and 48). */
+const REVERSE_CHARGE_INPUT_VAT = resolveAccountRole(PINNED_JURISDICTION, 'input_vat_reverse_charge_foreign')
+const REVERSE_CHARGE_OUTPUT_VAT = resolveAccountRole(PINNED_JURISDICTION, 'output_vat_reverse_charge_25')
 
 /**
  * Representation accounts (BAS 6070-6072 extern, 7630-7632 intern): the VAT
  * base is capped per person and occasion (ML 13 kap 24-25 §§), which the
- * coding alone cannot say.
+ * coding alone cannot say. The chart's two representation purchase
+ * categories name them.
  */
-export const REPRESENTATION_ACCOUNTS: ReadonlySet<string> = new Set(['6070', '6071', '6072', '7630', '7631', '7632'])
+export const REPRESENTATION_ACCOUNTS: ReadonlySet<string> = new Set([
+  ...SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.representation.client'),
+  ...SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.representation.staff'),
+])
 
 /** A förenklad faktura gives no VAT deduction above this amount including VAT (ML 17 kap 26-28 §§). */
 export const SIMPLIFIED_RECEIPT_VAT_LIMIT = 4000
@@ -83,8 +94,8 @@ export const SPEND_VAT_CODES: readonly SpendVatCodeDefinition[] = [
     type: 'reverse',
     rate: 0.25,
     handling: { kind: 'reverse', rate: 0.25, reverseKind: 'eu_services' },
-    inputVatAccount: '2645',
-    outputVatAccount: '2614',
+    inputVatAccount: REVERSE_CHARGE_INPUT_VAT,
+    outputVatAccount: REVERSE_CHARGE_OUTPUT_VAT,
     treatments: ['reverse_charge_eu_services', 'reverse_charge'],
   },
   {
@@ -93,8 +104,8 @@ export const SPEND_VAT_CODES: readonly SpendVatCodeDefinition[] = [
     type: 'reverse',
     rate: 0.25,
     handling: { kind: 'reverse', rate: 0.25, reverseKind: 'non_eu_services' },
-    inputVatAccount: '2645',
-    outputVatAccount: '2614',
+    inputVatAccount: REVERSE_CHARGE_INPUT_VAT,
+    outputVatAccount: REVERSE_CHARGE_OUTPUT_VAT,
     treatments: ['reverse_charge_non_eu_services'],
   },
   {
@@ -103,8 +114,8 @@ export const SPEND_VAT_CODES: readonly SpendVatCodeDefinition[] = [
     type: 'reverse',
     rate: 0.25,
     handling: { kind: 'reverse', rate: 0.25, reverseKind: 'eu_goods' },
-    inputVatAccount: '2645',
-    outputVatAccount: '2614',
+    inputVatAccount: REVERSE_CHARGE_INPUT_VAT,
+    outputVatAccount: REVERSE_CHARGE_OUTPUT_VAT,
     treatments: ['reverse_charge_eu_goods'],
   },
 ]

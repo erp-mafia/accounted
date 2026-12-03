@@ -140,7 +140,7 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
     try {
       const saved = await saveSettings(
         { default_voucher_series_per_source_type: draft as Record<JournalEntrySourceType, string> },
-        { failedTitle: 'Kunde inte spara' },
+        { failedTitle: t('series_save_failed') },
       )
       if (!saved) return
       onSettingsUpdated({

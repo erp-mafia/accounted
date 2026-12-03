@@ -80,6 +80,12 @@ export const ACCOUNT_ROLES = [
    * no supply and no VAT.
    */
   'late_payment_interest_income',
+  /**
+   * Output VAT the buyer self-assesses on a reverse-charge purchase at 25 %:
+   * the credit of the self-assessed pair whose debit is the reverse-charge
+   * input VAT of the same purchase.
+   */
+  'output_vat_reverse_charge_25',
 ] as const
 
 export type AccountRole = (typeof ACCOUNT_ROLES)[number]

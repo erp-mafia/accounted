@@ -5,6 +5,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { isStandardBASAccount } from '@/lib/bookkeeping/bas-reference'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
+import { connectionFailureHealth, type ConnectionFailurePolicy } from '@/lib/connect/instance/failure-health'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import type { SafeFetchDeps } from '@/lib/http/safe-fetch'
@@ -56,13 +57,15 @@ const PAGE_GRACE_MS = 60 * 1000
 const POLL_INTERVAL_MS = 5 * 60 * 1000
 const MASTER_DATA_REFRESH_MS = 24 * 60 * 60 * 1000
 const MAX_PAGES = 4
-const BACKOFF_BASE_MS = 5 * 60 * 1000
-const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000
-const ACTION_REQUIRED_RETRY_MS = 6 * 60 * 60 * 1000
-/** Failures in a row after which a transient problem needs a person. */
-const FAILURES_UNTIL_ACTION = 12
-
-const RATE_LIMITED_CODES = new Set(['CONNECTOR_SPEND_PROVIDER_RATE_LIMITED', 'CONNECTOR_RATE_LIMITED'])
+/** How a failed run backs off, and after how many failures in a row a transient problem needs a person. */
+const FAILURE_POLICY: ConnectionFailurePolicy = {
+  backoffBaseMs: 5 * 60 * 1000,
+  backoffMaxMs: 6 * 60 * 60 * 1000,
+  actionRequiredRetryMs: 6 * 60 * 60 * 1000,
+  failuresUntilAction: 12,
+  actionRequiredCodes: SPEND_ACTION_REQUIRED_CODES,
+  rateLimitedCodes: new Set(['CONNECTOR_SPEND_PROVIDER_RATE_LIMITED', 'CONNECTOR_RATE_LIMITED']),
+}
 
 export type SpendSyncStatus = 'synced' | 'locked' | 'inactive' | 'failed'
 
@@ -452,28 +455,6 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
   return received(itemId)
 }
 
-function failureHealth(connection: SpendConnectionServerRow, err: SpendConnectError, now: Date): Record<string, unknown> {
-  const failures = connection.failures_in_row + 1
-  let health: 'degraded' | 'action_required' = 'degraded'
-  let retryInMs = Math.min(BACKOFF_BASE_MS * 2 ** (failures - 1), BACKOFF_MAX_MS)
-  if (SPEND_ACTION_REQUIRED_CODES.has(err.code) || (!err.retryable && !RATE_LIMITED_CODES.has(err.code))) {
-    health = 'action_required'
-    retryInMs = ACTION_REQUIRED_RETRY_MS
-  } else if (RATE_LIMITED_CODES.has(err.code)) {
-    retryInMs = Math.max((err.retryAfterSec ?? 0) * 1000, BACKOFF_BASE_MS)
-  } else if (failures >= FAILURES_UNTIL_ACTION) {
-    health = 'action_required'
-  }
-  return {
-    health,
-    health_code: err.code,
-    last_error_code: err.code,
-    last_error_at: now.toISOString(),
-    failures_in_row: failures,
-    next_run_at: new Date(now.getTime() + retryInMs).toISOString(),
-  }
-}
-
 async function sendMasterDataIfDue(
   admin: SupabaseClient,
   connection: SpendConnectionServerRow,
@@ -680,7 +661,7 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
   }
 
   // The retry wait starts when the failure came, not when the run started.
-  const failed = failure ? failureHealth(connection, failure, failedAt) : null
+  const failed = failure ? connectionFailureHealth(connection.failures_in_row, failure, failedAt, FAILURE_POLICY) : null
   if (failure) {
     result.status = 'failed'
     result.errorCode = failure.code

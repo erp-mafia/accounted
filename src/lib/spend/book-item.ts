@@ -11,6 +11,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { mappingVersion } from '@/lib/posting/mapping-version'
+import { postedDespiteCommitError } from '@/lib/posting/commit-recovery'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
 import type { CreateJournalEntryInput, JournalEntry } from '@/types'
@@ -330,14 +331,10 @@ export async function bookSpendItem(
   } catch (err) {
     // A commit whose answer was lost may still have posted: a posted verifikat
     // keeps its link (the freeze trigger refuses the unlink anyway).
-    const { data: landed } = await admin
-      .from('journal_entries')
-      .select('id, status, voucher_series, voucher_number')
-      .eq('id', draft.id)
-      .maybeSingle()
-    if ((landed as { status?: string } | null)?.status === 'posted') {
+    const landed = await postedDespiteCommitError(admin, draft.id)
+    if (landed) {
       log.warn('spend item commit answered an error but the verifikat is posted', { itemId: item.id, entryId: draft.id })
-      committed = landed as JournalEntry
+      committed = landed
     } else {
       await unlinkDraft()
       await cancelDraft()

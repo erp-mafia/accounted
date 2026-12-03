@@ -225,7 +225,8 @@ describe('the spend Connect client', () => {
       retryAfterSec: null,
     })
 
-    const busy = respond(429, { error: 'slow down', code: 'CONNECTOR_RATE_LIMITED' }, { 'retry-after': '1.5' })
+    // Delay-seconds are whole seconds (RFC 9110 10.2.3), read by the shared parseRetryAfterSeconds.
+    const busy = respond(429, { error: 'slow down', code: 'CONNECTOR_RATE_LIMITED' }, { 'retry-after': '2' })
     await expect(listSpendProviders(COMPANY, deps(busy))).rejects.toMatchObject({ code: 'CONNECTOR_RATE_LIMITED', retryable: true, retryAfterSec: 2 })
 
     // An HTTP date counts too: the wait until then, in whole seconds.

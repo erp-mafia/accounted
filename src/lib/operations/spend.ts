@@ -8,8 +8,11 @@
  */
 import { z } from 'zod'
 import { SPEND_EXPENSE_KINDS } from '@accounted/connect-contract'
+import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
+import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { accountNumberSchema, saneIsoDateSchema } from '@/lib/invariants/zod'
-import { spendSettingsPatchSchema } from '@/lib/spend/settings'
+import { DEFAULT_SPEND_SETTINGS, spendSettingsPatchSchema } from '@/lib/spend/settings'
 import type { SpendConnectionView } from '@/lib/spend/service'
 import type { SpendItemSummaryRow } from '@/lib/spend/types'
 import { defineOperation } from './types'
@@ -20,6 +23,14 @@ const service = () => import('@/lib/spend/service')
 const booking = () => import('@/lib/spend/book-item')
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
+
+// The examples' accounts come from the SE pack, as a booking's do: the
+// default utlägg liability, an AB owner's utlägg account, an office-supplies
+// cost and input VAT.
+const EXAMPLE_OUT_OF_POCKET_ACCOUNT = DEFAULT_SPEND_SETTINGS.out_of_pocket_account
+const EXAMPLE_OWNER_OUT_OF_POCKET_ACCOUNT = resolveExpenseLiabilityAccount('aktiebolag', 'owner')
+const EXAMPLE_COST_ACCOUNT = SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.office.supplies')[0]
+const EXAMPLE_INPUT_VAT_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'input_vat')
 
 // A real calendar date: 2026-02-30 is a validation error, not a database one.
 const isoDate = saneIsoDateSchema
@@ -178,7 +189,7 @@ export const spendConnectionsList = defineOperation({
               health_code: null,
               last_success_at: '2026-10-14T12:05:02Z',
               next_run_at: '2026-10-14T12:10:00Z',
-              settings: { wallet_account: '1941', out_of_pocket_account: '2820' },
+              settings: { wallet_account: null, out_of_pocket_account: EXAMPLE_OUT_OF_POCKET_ACCOUNT },
               created_at: '2026-10-01T09:00:00Z',
               ended_at: null,
             },
@@ -260,7 +271,7 @@ export const spendUpdateSettings = defineOperation({
       'SPEND_SETTINGS_REEVALUATION_FAILED: the settings were saved but not every waiting expense was checked again; send the same change again.',
     ],
     example: {
-      request: { settings: { wallet_account: '1941' } },
+      request: { settings: { out_of_pocket_account: EXAMPLE_OWNER_OUT_OF_POCKET_ACCOUNT } },
       response: { data: { connection_id: '0b3a…', reevaluated_items: 4 }, meta: META },
     },
   },
@@ -280,7 +291,7 @@ export const spendUpdateSettings = defineOperation({
     title: 'Update Spend Platform Accounts',
     description:
       'Stage changing the wallet (19xx card balance) and utlägg accounts a spend platform\'s expenses book their counter side to. Unbooked expenses are re-evaluated; booked ones never change. Approval saves it.',
-    keywords: ['pleo konto', 'kortkonto', 'utläggskonto', '2820', 'företagskort', 'spend'],
+    keywords: ['pleo konto', 'kortkonto', 'utläggskonto', EXAMPLE_OUT_OF_POCKET_ACCOUNT, 'företagskort', 'spend'],
     stage: {
       pendingType: 'update_spend_settings',
       title: () => 'Ändra konton för utgiftsplattformen',
@@ -353,13 +364,14 @@ export const spendItemGet = defineOperation({
       response: {
         data: {
           ...EXAMPLE_ITEM,
-          description: 'Kortköp Papper & Penna AB (Anna Exempel): Pärmar, Pleo',
+          kind: 'out_of_pocket',
+          description: 'Utlägg Papper & Penna AB (Anna Exempel): Pärmar, Pleo',
           provider_name: 'Pleo',
           proposal: {
             lines: [
-              { account_number: '6110', debit_amount: 500, credit_amount: 0, line_description: 'Kontorsmaterial' },
-              { account_number: '2641', debit_amount: 125, credit_amount: 0, line_description: 'Ingående moms 25 %' },
-              { account_number: '1941', debit_amount: 0, credit_amount: 625, line_description: 'Betalt med företagskort' },
+              { account_number: EXAMPLE_COST_ACCOUNT, debit_amount: 500, credit_amount: 0, line_description: 'Kontorsmaterial' },
+              { account_number: EXAMPLE_INPUT_VAT_ACCOUNT, debit_amount: 125, credit_amount: 0, line_description: 'Ingående moms 25 %' },
+              { account_number: EXAMPLE_OUT_OF_POCKET_ACCOUNT, debit_amount: 0, credit_amount: 625, line_description: 'Att betala till den som la ut' },
             ],
           },
           expense: {},

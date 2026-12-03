@@ -1,10 +1,6 @@
 import {
-  CONNECTOR_HEADERS,
-  CONTRACT_VERSION,
   SPEND_BASE_PATH,
-  SPEND_CONNECTION_HEADER,
   SPEND_OPERATIONS,
-  connectorErrorSchema,
   type SpendAckResult,
   type SpendAcknowledgeResponse,
   type SpendAuthorizeResponse,
@@ -16,9 +12,15 @@ import {
   type SpendProvidersResponse,
   type SpendStatusResponse,
 } from '@accounted/connect-contract'
-import type { z } from 'zod'
 import { getConnectorConfig } from '@/lib/connect/instance/config'
-import { parseRetryAfterSeconds } from '@/lib/connect/instance/connector-fetch'
+import {
+  CONNECTOR_INSECURE_URL_CODE,
+  CONNECTOR_PROTOCOL_ERROR_CODE,
+  CONNECTOR_REQUEST_INVALID_CODE,
+  CONNECTOR_UNREACHABLE_CODE,
+  ConnectorCallError,
+  callConnectorOperation,
+} from '@/lib/connect/instance/connector-fetch'
 
 /**
  * The ledger's one adapter for the spend capability: Accounted Connect's
@@ -27,10 +29,13 @@ import { parseRetryAfterSeconds } from '@/lib/connect/instance/connector-fetch'
  * (GNUBOK_CONNECTOR_KEY) the capability is simply unavailable, which every
  * caller reports as such.
  *
- * Same transport rules as the POS family (lib/pos-sales/connect-client.ts):
- * the key travels as a bearer token, so the origin must be https; the body
- * is read inside the timeout; every answer is validated against the
- * contract before it is used.
+ * The round trip is the shared one, callConnectorOperation
+ * (lib/connect/instance/connector-fetch.ts): the key travels as a bearer
+ * token, so the origin must be https; the request is checked against the
+ * contract before it is sent, the body is read inside the timeout, and
+ * every answer is validated against the contract before it is used. This
+ * adapter adds the family's base path and timeouts, and names a failure in
+ * the family's words.
  */
 
 /** Codes this adapter adds for failures the service envelope cannot carry. */
@@ -38,22 +43,28 @@ export const SPEND_CONNECT_UNCONFIGURED = 'SPEND_CONNECT_UNCONFIGURED'
 export const SPEND_CONNECT_UNREACHABLE = 'SPEND_CONNECT_UNREACHABLE'
 export const SPEND_CONNECT_PROTOCOL_ERROR = 'SPEND_CONNECT_PROTOCOL_ERROR'
 
-export class SpendConnectError extends Error {
-  readonly name = 'SpendConnectError'
-  readonly code: string
-  readonly status: number | null
-  readonly retryable: boolean
-  readonly retryAfterSec: number | null
+/** The shared adapter codes in the family's words; an envelope code passes through. */
+const FAMILY_CODES: Readonly<Record<string, string>> = {
+  [CONNECTOR_UNREACHABLE_CODE]: SPEND_CONNECT_UNREACHABLE,
+  [CONNECTOR_PROTOCOL_ERROR_CODE]: SPEND_CONNECT_PROTOCOL_ERROR,
+  [CONNECTOR_REQUEST_INVALID_CODE]: SPEND_CONNECT_PROTOCOL_ERROR,
+  [CONNECTOR_INSECURE_URL_CODE]: SPEND_CONNECT_UNCONFIGURED,
+}
 
+/** A failed spend call: the shared connector error, with the wait a rate limit named in retryAfterSec. */
+export class SpendConnectError extends ConnectorCallError {
   constructor(
     message: string,
     options: { code: string; status?: number | null; retryable: boolean; retryAfterSec?: number | null; cause?: unknown },
   ) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause })
-    this.code = options.code
-    this.status = options.status ?? null
-    this.retryable = options.retryable
-    this.retryAfterSec = options.retryAfterSec ?? null
+    const { retryAfterSec, ...rest } = options
+    super(message, { ...rest, retryAfterSeconds: retryAfterSec ?? null })
+    this.name = 'SpendConnectError'
+  }
+
+  /** The service's Retry-After in whole seconds; null when it sent none. */
+  get retryAfterSec(): number | null {
+    return this.retryAfterSeconds
   }
 }
 
@@ -80,15 +91,6 @@ export function isSpendConnectConfigured(deps: SpendConnectDeps = {}): boolean {
   return (deps.config !== undefined ? deps.config : getConnectorConfig()) !== null
 }
 
-function retryAfterOf(response: Response): number | null {
-  const header = response.headers.get('retry-after')
-  if (!header) return null
-  const seconds = Number(header)
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds)
-  // An HTTP date (RFC 9110 10.2.3): the wait until then, in whole seconds.
-  return parseRetryAfterSeconds(header)
-}
-
 async function call<T>(
   operation: SpendOperation,
   body: unknown,
@@ -99,73 +101,28 @@ async function call<T>(
   if (!config) {
     throw new SpendConnectError('No connector key on this installation', { code: SPEND_CONNECT_UNCONFIGURED, retryable: false })
   }
-  let url: URL
   try {
-    url = new URL(`${config.baseUrl.replace(/\/+$/, '')}${SPEND_BASE_PATH}${SPEND_OPERATIONS[operation].path}`)
-  } catch (err) {
-    throw new SpendConnectError('Invalid connector URL', { code: SPEND_CONNECT_UNCONFIGURED, retryable: false, cause: err })
-  }
-  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new SpendConnectError('The connector URL must be https', { code: SPEND_CONNECT_UNCONFIGURED, retryable: false })
-  }
-
-  const fetchImpl = deps.fetch ?? globalThis.fetch
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS[operation])
-  try {
-    const response = await fetchImpl(url.toString(), {
-      method: SPEND_OPERATIONS[operation].method,
-      signal: controller.signal,
-      redirect: 'error',
-      cache: 'no-store',
-      headers: {
-        Authorization: `Bearer ${config.key}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        [CONNECTOR_HEADERS.company]: options.companyId,
-        [CONNECTOR_HEADERS.contractVersion]: CONTRACT_VERSION,
-        ...(options.handle ? { [SPEND_CONNECTION_HEADER]: options.handle } : {}),
-      },
-      body: JSON.stringify(body ?? {}),
+    const answer = await callConnectorOperation({
+      upstream: { baseUrl: `${config.baseUrl.replace(/\/+$/, '')}${SPEND_BASE_PATH}`, key: config.key },
+      operation: `spend ${operation}`,
+      def: SPEND_OPERATIONS[operation],
+      body: body ?? {},
+      companyId: options.companyId,
+      connectionHandle: options.handle ?? null,
+      timeoutMs: TIMEOUT_MS[operation],
+      fetch: deps.fetch,
     })
-    const text = await response.text()
-    let json: unknown = null
-    if (text) {
-      try {
-        json = JSON.parse(text)
-      } catch {
-        json = null
-      }
-    }
-    if (!response.ok) {
-      const envelope = connectorErrorSchema.safeParse(json)
-      const code = envelope.success ? envelope.data.code : `HTTP_${response.status}`
-      const retryable = envelope.success && typeof envelope.data.retryable === 'boolean'
-        ? envelope.data.retryable
-        : response.status === 429 || response.status >= 500
-      throw new SpendConnectError(`Connect answered ${response.status} (${code})`, {
-        code,
-        status: response.status,
-        retryable,
-        retryAfterSec: retryAfterOf(response),
-      })
-    }
-    const schema = SPEND_OPERATIONS[operation].response as unknown as z.ZodType<T>
-    const parsed = schema.safeParse(json)
-    if (!parsed.success) {
-      throw new SpendConnectError(`Connect answered ${operation} in an unexpected shape`, {
-        code: SPEND_CONNECT_PROTOCOL_ERROR,
-        status: response.status,
-        retryable: false,
-      })
-    }
-    return parsed.data
+    return answer as T
   } catch (err) {
-    if (err instanceof SpendConnectError) throw err
-    throw new SpendConnectError('Connect could not be reached', { code: SPEND_CONNECT_UNREACHABLE, retryable: true, cause: err })
-  } finally {
-    clearTimeout(timeout)
+    if (!(err instanceof ConnectorCallError)) throw err
+    throw new SpendConnectError(err.message, {
+      code: FAMILY_CODES[err.code] ?? err.code,
+      status: err.status,
+      retryable: err.retryable,
+      retryAfterSec: err.retryAfterSeconds,
+      // The transport's own failure when there was one (a refused or timed-out fetch).
+      cause: err.cause,
+    })
   }
 }
 

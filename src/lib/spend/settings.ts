@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
+import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { accountNumberSchema } from '@/lib/invariants/zod'
 
 /**
@@ -19,9 +21,9 @@ import { accountNumberSchema } from '@/lib/invariants/zod'
  *   sets it here.
  */
 
-/** The wallet is company money at the provider: a 19xx account (kassa och bank). */
+/** The wallet is company money at the provider: a 19xx account (kassa och bank), the cash ledgers of bank-leg.ts. */
 export function isWalletAccount(account: string): boolean {
-  return /^19\d\d$/.test(account)
+  return isCashLedger(account)
 }
 
 const walletAccount = accountNumberSchema.refine(isWalletAccount, 'a 19xx account (kassa och bank)')
@@ -34,7 +36,8 @@ export type SpendSettings = z.infer<typeof spendSettingsSchema>
 
 export const DEFAULT_SPEND_SETTINGS: SpendSettings = {
   wallet_account: null,
-  out_of_pocket_account: '2820',
+  // An employee's utlägg liability (2820), as lib/expenses/payer.ts books it.
+  out_of_pocket_account: resolveExpenseLiabilityAccount(null, 'employee'),
 }
 
 /** What a caller may send to change settings: any subset. */

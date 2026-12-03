@@ -3817,6 +3817,7 @@
     "defer_booking_help": "Gäller faktureringsmetoden. Med separat bokföring kan en person registrera leverantörsfakturor och skicka kundfakturor utan att de bokförs; ekonomi bokför dem i efterhand med knappen Bokför på fakturan.",
     "series_label": "Serie",
     "series_help": "Vilken serie som förväljs vid manuell bokföring. Kan ändras per verifikation.",
+    "series_save_failed": "Kunde inte spara",
     "fy_heading": "Räkenskapsår",
     "fy_help": "Räkenskapsår skapas automatiskt när du bokför eller importerar data utanför befintliga år, men du kan även lägga upp ett nytt år i förväg här. Ett nytt år måste ansluta direkt till ett befintligt år, och föregående år kan behöva låsas först. Ett år som stängts med bokslut i Accounted kan företagets ägare öppna igen här så länge årsredovisningen inte är undertecknad, fastställd eller inskickad; annars bokförs rättelser som nya verifikat i det öppna året.",
     "fy_create": "Skapa nytt räkenskapsår",

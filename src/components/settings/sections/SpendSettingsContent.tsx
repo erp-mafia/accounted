@@ -20,10 +20,10 @@ import {
 } from '@/components/settings/SettingsRows'
 import { useSpendFetchToast, useSpendHealthText, type SpendFetchResultJson } from '@/components/spend/reason-text'
 import type { SpendConnectionJson, SpendProviderJson, SpendSettingsJson } from '@/components/spend/types'
-import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { isAccountNumber } from '@/lib/invariants'
-import { isWalletAccount } from '@/lib/spend/settings'
+import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
@@ -47,7 +47,6 @@ export function SpendSettingsContent() {
   const router = useRouter()
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
-  const healthText = useSpendHealthText()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const [connections, setConnections] = useState<SpendConnectionJson[] | null>(null)
   const [available, setAvailable] = useState(true)
@@ -197,21 +196,17 @@ export function SpendSettingsContent() {
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
         </div>
-      ) : connectionsFailed ? (
+      ) : connectionsFailed || !available ? (
         <SettingsGroup>
           <SettingsRow label={t('unavailable_label')}>
-            <SettingsRowNote>{t('load_failed')}</SettingsRowNote>
-            <SettingsRowEnd>
-              <Button variant="outline" onClick={() => void load()}>
-                {t('retry')}
-              </Button>
-            </SettingsRowEnd>
-          </SettingsRow>
-        </SettingsGroup>
-      ) : !available ? (
-        <SettingsGroup>
-          <SettingsRow label={t('unavailable_label')}>
-            <SettingsRowNote>{t('unavailable')}</SettingsRowNote>
+            <SettingsRowNote>{connectionsFailed ? t('load_failed') : t('unavailable')}</SettingsRowNote>
+            {connectionsFailed ? (
+              <SettingsRowEnd>
+                <Button variant="outline" onClick={() => void load()}>
+                  {t('retry')}
+                </Button>
+              </SettingsRowEnd>
+            ) : null}
           </SettingsRow>
         </SettingsGroup>
       ) : (
@@ -221,7 +216,6 @@ export function SpendSettingsContent() {
               key={connection.id}
               connection={connection}
               canWrite={canWrite}
-              healthText={healthText}
               onDisconnect={() => void disconnect(connection)}
               onSaved={() => void load()}
             />
@@ -333,22 +327,22 @@ function connectionLabel(connection: SpendConnectionJson): string {
 function ConnectionSettings({
   connection,
   canWrite,
-  healthText,
   onDisconnect,
   onSaved,
 }: {
   connection: SpendConnectionJson
   canWrite: boolean
-  healthText: (code: string | null) => string
   onDisconnect: () => void
   onSaved: () => void
 }) {
   const t = useTranslations('spend')
+  const healthText = useSpendHealthText()
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const fetchToast = useSpendFetchToast()
   const { accounts } = useAccounts()
-  const [catalog, setCatalog] = useState<CatalogAccount[]>([])
+  // Every BAS account, deactivated ones too: the accounts are settings, not a booking.
+  const { catalog } = useBasCatalog({ includeDeactivated: true })
   const [draft, setDraft] = useState<SpendSettingsJson>(connection.resolved_settings)
   const [saving, setSaving] = useState(false)
   const [fetching, setFetching] = useState(false)
@@ -361,20 +355,6 @@ function ConnectionSettings({
     savedRef.current = connection.resolved_settings
     setDraft((current) => (JSON.stringify(current) === JSON.stringify(before) ? connection.resolved_settings : current))
   }, [connection.resolved_settings])
-
-  useEffect(() => {
-    let cancelled = false
-    loadBasCatalog()
-      .then((data) => {
-        if (!cancelled) setCatalog(data)
-      })
-      .catch(() => {
-        /* search degrades to the active chart */
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(connection.resolved_settings), [draft, connection.resolved_settings])
 
@@ -411,7 +391,8 @@ function ConnectionSettings({
 
   async function save() {
     const wallet = draft.wallet_account
-    if ((wallet !== null && !isWalletAccount(wallet)) || !isAccountNumber(draft.out_of_pocket_account)) {
+    // The wallet is a 19xx cash ledger, the rule of isWalletAccount (lib/spend/settings.ts).
+    if ((wallet !== null && !isCashLedger(wallet)) || !isAccountNumber(draft.out_of_pocket_account)) {
       toast({ title: t('save_failed'), description: t('save_invalid_account'), variant: 'destructive' })
       return
     }

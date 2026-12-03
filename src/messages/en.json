@@ -3817,6 +3817,7 @@
     "defer_booking_help": "Applies to the accrual method. With separate booking, one person can register supplier invoices and send customer invoices without posting them; finance books them afterwards with the Book button on the invoice.",
     "series_label": "Series",
     "series_help": "Which series is preselected for manual bookkeeping. Can be changed per voucher.",
+    "series_save_failed": "Could not save",
     "fy_heading": "Fiscal years",
     "fy_help": "Fiscal years are created automatically when you book or import data outside existing years, but you can also set up a new year in advance here. A new year must chain directly onto an existing year, and the prior year may need to be locked first. The company owner can reopen a year closed with a year-end closing in Accounted here, as long as its annual report has not been signed, adopted or filed; otherwise, corrections are posted as new vouchers in the open year.",
     "fy_create": "Create fiscal year",
