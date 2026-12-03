@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hkdfSync } from 'node:crypto';
 import { TokenBucketRateLimiter, connectionRateKey } from '../rate-limiter';
 
 /**
@@ -59,9 +60,39 @@ describe('TokenBucketRateLimiter (local fallback)', () => {
 });
 
 describe('connectionRateKey', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('is stable per credential, distinct across credentials and never the raw credential', () => {
     expect(connectionRateKey('token-a')).toBe(connectionRateKey('token-a'));
     expect(connectionRateKey('token-a')).not.toBe(connectionRateKey('token-b'));
     expect(connectionRateKey('token-a')).not.toContain('token-a');
+  });
+
+  // The key is a Redis key name: a plain digest of the credential there would
+  // let whoever reads Redis test a guessed credential against it.
+  it('is keyed with a subkey of the secret that seals provider tokens, alike in every process', async () => {
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', 'sealing-secret');
+    const subkey = Buffer.from(hkdfSync('sha256', 'sealing-secret', '', 'accounted:provider-rate-window/key', 32));
+    const expected = Buffer.from(hkdfSync('sha256', 'token-a', subkey, 'accounted:provider-rate-window', 16)).toString('hex');
+
+    expect(connectionRateKey('token-a')).toBe(expected);
+    vi.resetModules();
+    const otherProcess = (await import('../rate-limiter')).connectionRateKey;
+    expect(otherProcess('token-a')).toBe(expected);
+
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', 'another-secret');
+    expect(connectionRateKey('token-a')).not.toBe(expected);
+  });
+
+  it('keys with a random key of its own in a process without that secret', async () => {
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', '');
+    const key = connectionRateKey('token-a');
+    expect(connectionRateKey('token-a')).toBe(key);
+
+    vi.resetModules();
+    const otherProcess = (await import('../rate-limiter')).connectionRateKey;
+    expect(otherProcess('token-a')).not.toBe(key);
   });
 });
