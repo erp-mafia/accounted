@@ -319,6 +319,33 @@ describe('extractInvoiceFields', () => {
     expect(system).toContain('25-11-2026, 25.11.2026 and 25/11/2026 are all 2026-11-25')
   })
 
+  it('tells the model that a self-billing invoice names the seller as supplier, not the issuing buyer', async () => {
+    // A broker's self-billing invoice printed the broker (the buyer, who
+    // issued it and pays) in the header and the company in a "Seller" block.
+    // The reader took the header as the supplier, so the company's own sale
+    // landed in the inbox as a purchase from its customer. With the seller
+    // read as supplier, stripOwnCompanyAsSupplier makes it the company's own
+    // invoice. Pinned so a prompt edit cannot drop the rule.
+    mockCreate.mockReturnValueOnce(aiResponse(VALID_RESULT))
+    await extractInvoiceFields({
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+      fileName: 'self-billing.pdf',
+    })
+    const call = mockCreate.mock.calls[0][0]
+    const system: string =
+      typeof call.system === 'string'
+        ? call.system
+        : call.system.map((block: { text: string }) => block.text).join('\n')
+    expect(system).toContain('A self-billing invoice is "supplier_invoice" and a self-billing credit note "credit_note"')
+    expect(system).toContain('- Self-billing: only a document that is itself a self-billing invoice or credit note')
+    expect(system).toContain('is issued by the BUYER in the seller\'s name')
+    expect(system).toContain('supplier is the party named as seller')
+    expect(system).toContain('Never the issuing buyer. This rule overrides the supplier rule above.')
+    // A purchase whose terms only mention self-billing keeps its issuer as supplier.
+    expect(system).toContain('A mention of self-billing in terms, a payout clause or a footer does not make a document self-billing')
+  })
+
   describe('the email the document arrived with (crm#1749)', () => {
     // A billing service printed "Date 11/7/26" month first; read day first
     // with nothing to say otherwise, the invoice landed four months early.
