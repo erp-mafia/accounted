@@ -11,11 +11,18 @@ import { bankRowReleasedAfterStorno } from '../bank-row-after-storno'
 
 const release = vi.mocked(releaseBankRowsOfReversedEntry)
 
-/** One bank row: its pointer as the reads see it, which a release can clear. */
-function rowOn(entry: string | null, readError?: { message: string; code: string }) {
-  const row = { journal_entry_id: entry }
+/**
+ * One bank row: its pointer and its voucher links as the reads see them,
+ * which a release can clear.
+ */
+function rowOn(entry: string | null, readError?: { message: string; code: string }, linkedTo: string[] = []) {
+  const row = { journal_entry_id: entry, links: [...linkedTo] }
   const mock = createTableMockSupabase({
     transactions: () => (readError ? { error: readError } : { data: { journal_entry_id: row.journal_entry_id } }),
+    transaction_voucher_links: (chain) => {
+      const entryFilter = chain.find((c) => c.method === 'eq' && c.args[0] === 'journal_entry_id')?.args[1]
+      return { data: row.links.filter((linked) => linked === entryFilter).map((linked) => ({ id: `link-${linked}` })) }
+    },
   })
   return { row, mock }
 }
@@ -95,5 +102,32 @@ describe('bankRowReleasedAfterStorno', () => {
     // One line for the failure, carrying the read's own error.
     expect(errorLines().filter((line) => line.includes('not confirmed back'))).toHaveLength(1)
     expect(errorLines().some((line) => line.includes('canceling statement due to statement timeout'))).toBe(true)
+  })
+
+  it('counts a voucher link to the reversed verifikat as still on it, and releases it once more', async () => {
+    // A bulk booking anchors the row through transaction_voucher_links; the
+    // pointer can be empty while the link still names the verifikat.
+    const { row, mock } = rowOn(null, undefined, ['je-1'])
+    release.mockImplementation(async () => {
+      row.links = []
+    })
+
+    await expect(bankRowReleasedAfterStorno(mock.supabase as never, 'company-1', 'tx-1', 'je-1')).resolves.toBe(true)
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(mock.findCalls('transaction_voucher_links', 'eq')).toContainEqual(['transaction_id', 'tx-1'])
+  })
+
+  it('is false when a voucher link to the reversed verifikat outlives the release', async () => {
+    const { mock } = rowOn(null, undefined, ['je-1'])
+    release.mockResolvedValue(undefined)
+
+    await expect(bankRowReleasedAfterStorno(mock.supabase as never, 'company-1', 'tx-1', 'je-1')).resolves.toBe(false)
+  })
+
+  it('leaves a voucher link to another verifikat alone', async () => {
+    const { mock } = rowOn(null, undefined, ['je-9'])
+
+    await expect(bankRowReleasedAfterStorno(mock.supabase as never, 'company-1', 'tx-1', 'je-1')).resolves.toBe(true)
+    expect(release).not.toHaveBeenCalled()
   })
 })
