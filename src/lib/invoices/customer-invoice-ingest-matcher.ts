@@ -4,6 +4,14 @@
  * hint on the row (potential_invoice_id). One invoice per batch: a claimed
  * invoice is never offered to a second row.
  *
+ * When two open invoices fit the row equally well (offeredInvoiceMatch: tie)
+ * the row gets no hint: which one was paid is the person's call. The row
+ * still counts as a customer payment, so no later pass guesses at it on its
+ * amount alone (a ROT/RUT begäran of the same amount), as when the first of
+ * the tie was hinted. A row whose text names Skatteverket is left to the
+ * ROT/RUT pass: with RUT on labour-only work, Skatteverket's payout can equal
+ * the customers' own share.
+ *
  * A company that switched on auto_book_customer_payments gets the row booked
  * instead when its reference field names that invoice exactly
  * (invoiceNamedExactly, lib/invoices/customer-payment-auto-book.ts), through
@@ -14,7 +22,8 @@
  */
 import type { IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import { autoBookCustomerPayment, invoiceNamedExactly, readCustomerPaymentAutoBook } from './customer-payment-auto-book'
-import { bestInvoiceMatch, CONFIDENCE } from './invoice-matching'
+import { CONFIDENCE, offeredInvoiceMatch } from './invoice-matching'
+import { mentionsSkatteverket } from './rot-rut-payout-matching'
 
 interface CustomerInvoiceIngestState {
   /**
@@ -47,7 +56,9 @@ export const customerInvoiceIngestMatcher: IngestMatcher<CustomerInvoiceIngestSt
   async match(batch, state, { tx, raw, reread }) {
     // OCR/reference matching is part of the scoring (matchInvoiceCandidates)
     const pool = await batch.pools.customerInvoices()
-    const bestMatch = bestInvoiceMatch(tx, pool, 0.50)
+    const offered = offeredInvoiceMatch(tx, pool, 0.50)
+    if (offered === 'tie') return mentionsSkatteverket(tx) ? 'none' : 'explained'
+    const bestMatch = offered
     if (!bestMatch || batch.claims.has('customer_invoice', bestMatch.invoice.id)) return 'none'
 
     // The payer named the invoice by its OCR number: booked, where the

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { normalizeOcrReference } from '@/lib/invoices/duplicate-payment-guard'
+import { normalizeCurrencyCode } from '@/lib/invoices/duplicate-guard-currency'
 import { customerNameMatches, descriptionMentionsReference } from '@/lib/invoices/invoice-matching'
 import { distinctiveReferenceKeys, invoiceReferenceKeys } from '@/lib/invoices/ocr-keys'
 
@@ -19,7 +20,11 @@ import { distinctiveReferenceKeys, invoiceReferenceKeys } from '@/lib/invoices/o
  *   not yet classified), dated from the invoice date to today, that could be
  *   this invoice's payment: the printed OCR or the invoice number in the
  *   reference or text (any amount), the customer's name with an amount up to
- *   what is left to pay (partial payments count), or the matcher's own hint.
+ *   what is left to pay (partial payments count), or the matcher's own
+ *   reading: its hint names this invoice, or no pass suggested anything for
+ *   the row and its amount is exactly what is left (the matcher hints nothing
+ *   when several open invoices fit a row equally, and this invoice may be one
+ *   of them).
  *   A candidate the user marked "not a payment of this invoice" is listed
  *   but does not block.
  * - Freshness: the bank account the invoice tells the customer to pay to is
@@ -87,19 +92,47 @@ export interface BankCandidateRow {
   original_description?: string | null
   merchant_name: string | null
   reference: string | null
+  /** The row's currency; NULL is kronor. */
+  currency?: string | null
   potential_invoice_id: string | null
+  // The other suggestions a pass may have written: a row that carries one is
+  // explained by that pass (unsuggested).
+  potential_supplier_invoice_id?: string | null
+  potential_journal_entry_id?: string | null
+  potential_rot_rut_payout_request_id?: string | null
+  potential_match_method?: string | null
+}
+
+/** No pass suggested anything for the row: no invoice, supplier invoice, verifikat or ROT/RUT begäran, and no split. */
+function unsuggested(row: BankCandidateRow): boolean {
+  return (
+    !row.potential_invoice_id &&
+    !row.potential_supplier_invoice_id &&
+    !row.potential_journal_entry_id &&
+    !row.potential_rot_rut_payout_request_id &&
+    !row.potential_match_method
+  )
 }
 
 /** Which unexplained inbound rows could be this invoice's payment, and why. Pure. */
 export function classifyBankCandidates(
   rows: readonly BankCandidateRow[],
   input: {
-    invoice: Pick<BankCheckInvoice, 'id' | 'invoice_number'>
+    /** The invoice; without a currency it is kronor. */
+    invoice: Pick<BankCheckInvoice, 'id' | 'invoice_number'> & Partial<Pick<BankCheckInvoice, 'currency'>>
     customerName: string | null
     remaining: number
+    /**
+     * Every figure the customer may pay exactly when the books and the
+     * provider disagree on what is left (a part payment one of them has not
+     * heard of). Defaults to `remaining`.
+     */
+    owed?: readonly number[]
     dismissedTransactionIds: readonly string[]
   },
 ): BankCheckCandidate[] {
+  const owed = (input.owed ?? [input.remaining]).map((figure) => roundOre(figure))
+  const invoiceCurrency = normalizeCurrencyCode(input.invoice.currency)
   const exactKeys = new Set(invoiceReferenceKeys(input.invoice.invoice_number).map((k) => k.key))
   const textKeys = distinctiveReferenceKeys(input.invoice.invoice_number)
   const dismissed = new Set(input.dismissedTransactionIds)
@@ -120,6 +153,14 @@ export function classifyBankCandidates(
       customerNameMatches(input.customerName ?? undefined, text, row.merchant_name)
     ) {
       reason = 'name'
+    } else if (
+      unsuggested(row) &&
+      normalizeCurrencyCode(row.currency) === invoiceCurrency &&
+      owed.includes(roundOre(amount))
+    ) {
+      // The matcher hints nothing when several open invoices fit the row
+      // equally well; this invoice may be the one it pays.
+      reason = 'hint'
     }
     if (!reason) continue
     out.push({
@@ -232,7 +273,7 @@ export async function loadUnexplainedInboundRows(
   return fetchAllRows<BankCandidateRow>(({ from, to }) =>
     db
       .from('open_bank_rows')
-      .select('id, date, amount, description, original_description, merchant_name, reference, potential_invoice_id')
+      .select('id, date, amount, currency, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
       .eq('company_id', companyId)
       .gt('amount', 0)
       .is('invoice_id', null)
@@ -273,6 +314,8 @@ export interface RunBankCheckInput {
   customerName: string | null
   /** What is left of the claim (the customer's share). */
   remaining: number
+  /** Every figure the customer may pay exactly (classifyBankCandidates); defaults to `remaining`. */
+  owed?: readonly number[]
   dismissedTransactionIds: readonly string[]
   /** Today in Europe/Stockholm (YYYY-MM-DD). */
   today: string
@@ -289,6 +332,7 @@ export async function runBankCheck(db: Pick<SupabaseClient, 'from'>, input: RunB
     invoice: input.invoice,
     customerName: input.customerName,
     remaining: input.remaining,
+    owed: input.owed,
     dismissedTransactionIds: input.dismissedTransactionIds,
   })
   const allocated = matched.length > 0
