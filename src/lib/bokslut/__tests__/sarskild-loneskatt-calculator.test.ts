@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
+  assessSarskildLoneskatt,
   calculateSarskildLoneskatt,
   SLP_RATE,
 } from '../tax-provision/sarskild-loneskatt-calculator'
@@ -268,5 +269,180 @@ describe('calculateSarskildLoneskatt', () => {
         ],
       })
     }
+  })
+})
+
+/**
+ * A month's tjänstepension premium with its särskild löneskatt booked the
+ * same month, the cost on `slpAccount` against the accrual on 2943: books
+ * kept by someone who books the tax monthly, not at year end.
+ */
+function premiumWithMonthlySlp(id: string, slpAccount: string, slp: number): EntryFixture {
+  return {
+    id,
+    status: 'posted',
+    lines: [
+      { account_number: '7412', debit_amount: 2_000, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 2_000 },
+      { account_number: slpAccount, debit_amount: slp, credit_amount: 0 },
+      { account_number: '2943', debit_amount: 0, credit_amount: slp },
+    ],
+  }
+}
+
+/** 24,26 % of 2 000 kr is 485,20 kr; booked in whole kronor it is 485 or 486. */
+const twelveMonthsOfSlp = (slpAccount: string, slp = 485.2) =>
+  Array.from({ length: 12 }, (_, i) => premiumWithMonthlySlp(`month-${i + 1}`, slpAccount, slp))
+
+const twelvePremiums = () =>
+  Array.from({ length: 12 }, (_, i) => pensionEntry(`premium-${i + 1}`, 'posted', 2_000))
+
+/** Särskild löneskatt booked on its own: the cost on `account` against 2943, a credit when negative. */
+function slpEntry(id: string, account: string, amount: number): EntryFixture {
+  const debit = Math.max(amount, 0)
+  const credit = Math.max(-amount, 0)
+  return {
+    id,
+    status: 'posted',
+    lines: [
+      { account_number: account, debit_amount: debit, credit_amount: credit },
+      { account_number: '2943', debit_amount: credit, credit_amount: debit },
+    ],
+  }
+}
+
+// Twelve premiums of 2 000 kr: 24 000 kr, and 24,26 % of it is 5 822,40 kr.
+describe('särskild löneskatt booked during the year', () => {
+  it.each(['7530', '7532', '7533'])(
+    'counts the tax booked each month on %s and proposes nothing more',
+    async (account) => {
+      const result = await calculateSarskildLoneskatt(
+        makeSupabaseWithEntries(twelveMonthsOfSlp(account)),
+        'co',
+        'fp',
+      )
+      expect(result).toBeNull()
+    },
+  )
+
+  it('proposes only the difference to what 7530, 7532 and 7533 hold, and says what it counted', async () => {
+    const entries = [
+      ...twelvePremiums(),
+      slpEntry('slp-7530', '7530', 2_000),
+      slpEntry('slp-7532', '7532', 1_000),
+      slpEntry('slp-7533', '7533', 500),
+    ]
+    const result = await calculateSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+
+    // 5 822,40 - 3 500 = 2 322,40, proposed in whole kronor as before.
+    expect(result).toMatchObject({
+      amount: 2_322,
+      computation: { base: 24_000, slpAlreadyPosted: 3_500 },
+      lines: [
+        { account_number: '7533', debit_amount: 2_322, credit_amount: 0 },
+        { account_number: '2514', debit_amount: 0, credit_amount: 2_322 },
+      ],
+    })
+    // formatCurrency spaces are non-breaking: \s matches them.
+    const description = result!.description
+    expect(description).toMatch(/24\s000\skr/)
+    expect(description).toMatch(/5\s822,40\skr/)
+    expect(description).toMatch(/3\s500\skr/)
+    expect(description).toMatch(/7530: 2\s000\skr/)
+    expect(description).toMatch(/7532: 1\s000\skr/)
+    expect(description).toMatch(/7533: 500\skr/)
+    expect(description).not.toMatch(/[–—]/)
+  })
+
+  it('does not count 7531, the tax on vissa förvärvsinkomster (lag 1990:659)', async () => {
+    const entries = [...twelvePremiums(), slpEntry('vinstandel', '7531', 1_000)]
+    const result = await calculateSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+    expect(result).toMatchObject({ amount: 5_822, computation: { slpAlreadyPosted: 0 } })
+  })
+
+  it('shows a fully booked year as booked, with what it counted', async () => {
+    const { proposal, completed } = await assessSarskildLoneskatt(
+      makeSupabaseWithEntries(twelveMonthsOfSlp('7530')),
+      'co',
+      'fp',
+    )
+    expect(proposal).toBeNull()
+    expect(completed).toMatchObject({
+      kind: 'sarskild_loneskatt',
+      status: 'booked',
+      amount: 5_822.4,
+      warnings: [],
+    })
+    expect(completed!.description).toMatch(/24\s000\skr/)
+    expect(completed!.description).toContain('konto 7530')
+  })
+
+  it('says so, and proposes nothing, when more is booked than 24,26 % of the premiums', async () => {
+    const entries = [pensionEntry('premium', 'posted', 10_000), slpEntry('slp', '7530', 3_000)]
+    const { proposal, completed } = await assessSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+    expect(proposal).toBeNull()
+    expect(completed).toMatchObject({ kind: 'sarskild_loneskatt', status: 'booked', amount: 3_000 })
+    // 24,26 % of 10 000 kr is 2 426 kr: 574 kr more is booked.
+    expect(completed!.warnings).toHaveLength(1)
+    expect(completed!.warnings[0]).toMatch(/574\skr mer/)
+    expect(completed!.warnings[0]).not.toMatch(/[–—]/)
+  })
+
+  it('shows no booked card while some of the tax is left to book', async () => {
+    const entries = [pensionEntry('premium', 'posted', 10_000), slpEntry('slp', '7530', 1_000)]
+    const { proposal, completed } = await assessSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+    expect(proposal?.amount).toBe(1_426)
+    expect(completed).toBeNull()
+  })
+
+  it('stays silent with neither premiums nor booked tax', async () => {
+    expect(await assessSarskildLoneskatt(makeSupabaseWithEntries([]), 'co', 'fp')).toEqual({
+      proposal: null,
+      completed: null,
+    })
+  })
+
+  it.each([
+    // 12 x 485 = 5 820: 2,40 kr short of 5 822,40.
+    { slp: 485, gap: /2,40\skr/ },
+    // 12 x 486 = 5 832: 9,60 kr over.
+    { slp: 486, gap: /9,60\skr/ },
+  ])('takes the tax booked monthly in whole kronor ($slp kr) as the year\'s tax, rounding and all', async ({ slp, gap }) => {
+    const { proposal, completed } = await assessSarskildLoneskatt(
+      makeSupabaseWithEntries(twelveMonthsOfSlp('7530', slp)),
+      'co',
+      'fp',
+    )
+    expect(proposal).toBeNull()
+    expect(completed).toMatchObject({ status: 'booked', amount: slp * 12, warnings: [] })
+    expect(completed!.description).toMatch(gap)
+    expect(completed!.description).toContain('avrundning')
+  })
+
+  it('proposes a remainder beyond rounding', async () => {
+    // 5 822,40 - 5 800 = 22,40: more than months of rounding can explain.
+    const entries = [...twelvePremiums(), slpEntry('slp', '7530', 5_800)]
+    const result = await calculateSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+    expect(result?.amount).toBe(22)
+  })
+
+  it('never lets a net credit on the tax accounts raise the proposal, and says so', async () => {
+    // A correction of last year's tax booked this year: 7530 ends the year in credit.
+    const entries = [...twelvePremiums(), slpEntry('correction', '7530', -1_000)]
+    const result = await calculateSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')
+    // The year's tax, not the year's tax plus the credit.
+    expect(result).toMatchObject({ amount: 5_822, description: 'Debet 7533, kredit 2514.' })
+    expect(result!.warnings).toHaveLength(1)
+    expect(result!.warnings[0]).toContain('kreditsaldo')
+    expect(result!.warnings[0]).toContain('konto 7530')
+    expect(result!.lines[0].line_description).not.toContain('minus')
+  })
+
+  it('proposes nothing from a net credit alone', async () => {
+    const entries = [slpEntry('correction', '7530', -1_000)]
+    expect(await assessSarskildLoneskatt(makeSupabaseWithEntries(entries), 'co', 'fp')).toEqual({
+      proposal: null,
+      completed: null,
+    })
   })
 })

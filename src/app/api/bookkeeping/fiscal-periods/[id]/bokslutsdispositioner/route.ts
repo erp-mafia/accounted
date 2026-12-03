@@ -409,7 +409,7 @@ async function computeProposal(
     }
     case 'sarskild_loneskatt': {
       // A resumed run or a duplicate POST proposes nothing: the calculator
-      // subtracts what is already on 7533.
+      // subtracts the SLP already booked in the year (7530, 7532 and 7533).
       return calculateSarskildLoneskatt(supabase, companyId, fiscalPeriodId, {
         manualAdjustment: item.manualAdjustment,
       })
