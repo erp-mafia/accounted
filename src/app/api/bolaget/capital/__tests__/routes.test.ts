@@ -15,7 +15,7 @@ vi.mock('@/lib/bolaget/capital/dividends', () => ({
   bookDividend: vi.fn(),
   payDividend: vi.fn(),
   cancelDividend: vi.fn(),
-  listLedgerDividendPayouts: vi.fn(),
+  listPayoutsAwaitingRecipients: vi.fn(),
   recordLedgerDividend: vi.fn(),
   loadDividend: vi.fn(),
   dividendPayoutCandidates: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: v
 import { requireAuth } from '@/lib/auth/require-auth'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
-import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates, listPayoutsAwaitingRecipients, loadDividend, payDividend, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
 import { generateKu31File, loadKu31Status, saveKu31Settings } from '@/lib/bolaget/capital/ku31'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
@@ -35,7 +35,7 @@ import { GET as getCapital } from '../route'
 import { POST as postDividend } from '../dividends/route'
 import { POST as postBook } from '../dividends/[id]/book/route'
 import { POST as postPay } from '../dividends/[id]/pay/route'
-import { POST as postLedger } from '../dividends/ledger/route'
+import { GET as getLedger, POST as postLedger } from '../dividends/ledger/route'
 import { GET as getPayouts } from '../dividends/[id]/payouts/route'
 import { POST as postCancel } from '../dividends/[id]/cancel/route'
 import { GET as getKu31, PUT as putKu31 } from '../ku31/[year]/route'
@@ -238,6 +238,38 @@ describe('/api/bolaget/capital/dividends/ledger', () => {
   it('records the recipients', async () => {
     vi.mocked(recordLedgerDividend).mockResolvedValueOnce({ ok: true, data: { dividend_id: DIVIDEND, status: 'paid', total_amount: 100, record_date: '2026-04-20', payment_date: '2026-04-30', distributions: [] }, created: true })
     expect((await postLedger(req('/api/bolaget/capital/dividends/ledger', valid), noParams)).status).toBe(201)
+  })
+
+  it('GET returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await getLedger(req('/api/bolaget/capital/dividends/ledger?year=2026', undefined, 'GET'), noParams)).status).toBe(401)
+    expect(listPayoutsAwaitingRecipients).not.toHaveBeenCalled()
+  })
+
+  it('GET refuses a missing or odd year', async () => {
+    expect((await getLedger(req('/api/bolaget/capital/dividends/ledger', undefined, 'GET'), noParams)).status).toBe(400)
+    expect((await getLedger(req('/api/bolaget/capital/dividends/ledger?year=26', undefined, 'GET'), noParams)).status).toBe(400)
+  })
+
+  it('GET answers 404 outside the rollout', async () => {
+    vi.mocked(bolagetGate).mockResolvedValueOnce('BOLAGET_DISABLED')
+    expect((await getLedger(req('/api/bolaget/capital/dividends/ledger?year=2026', undefined, 'GET'), noParams)).status).toBe(404)
+  })
+
+  it('GET answers the payouts awaiting recipients of the year, each with the aktiebok split', async () => {
+    const payout = {
+      journal_entry_id: ENTRY,
+      voucher: 'A12',
+      entry_date: '2026-04-30',
+      description: 'Utdelning',
+      amount: 100,
+      suggestion: { as_of: '2026-04-30', rows: [{ party_id: 'p1', name: 'Anna Ek', share_count: 100, amount: 100 }] },
+    }
+    vi.mocked(listPayoutsAwaitingRecipients).mockResolvedValueOnce([payout])
+    const res = await getLedger(req('/api/bolaget/capital/dividends/ledger?year=2026', undefined, 'GET'), noParams)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ data: { payouts: [payout] } })
+    expect(vi.mocked(listPayoutsAwaitingRecipients).mock.calls[0]![1]).toBe(2026)
   })
 })
 

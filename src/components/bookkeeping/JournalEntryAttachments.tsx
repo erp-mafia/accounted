@@ -80,6 +80,8 @@ interface StrikeRecord {
 interface JournalEntryAttachmentsProps {
   journalEntryId: string
   onCountChange?: (count: number) => void
+  /** The underlag are read (or could not be): how tall the list is, is now known. */
+  onRead?: () => void
   /**
    * 'section': embedded under a DetailSection kicker that already names the
    * group and states the empty case (verifikat detail page). Drops the own
@@ -99,6 +101,7 @@ function formatFileSize(bytes: number): string {
 export default function JournalEntryAttachments({
   journalEntryId,
   onCountChange,
+  onRead,
   variant = 'default',
 }: JournalEntryAttachmentsProps) {
   const embedded = variant === 'section'
@@ -139,6 +142,8 @@ export default function JournalEntryAttachments({
 
   const onCountChangeRef = useRef(onCountChange)
   onCountChangeRef.current = onCountChange
+  const onReadRef = useRef(onRead)
+  onReadRef.current = onRead
   // An instance the parent replaced (a list row remounted after a sweep) may
   // still finish a read: its count is stale and must not reach the parent.
   const mountedRef = useRef(true)
@@ -225,6 +230,8 @@ export default function JournalEntryAttachments({
       if (latest()) setLoadFailed(true)
     } finally {
       setLoading(false)
+      // A read a newer one replaced says nothing about the list on screen.
+      if (latest()) onReadRef.current?.()
     }
   }, [journalEntryId])
 
@@ -357,9 +364,16 @@ export default function JournalEntryAttachments({
 
   if (loading) {
     return (
-      <LateReveal className="space-y-2 py-2" aria-label={t('loading')}>
-        <Skeleton className="h-4 w-56" />
-        <Skeleton className="h-4 w-40" />
+      // The button row and one document row: what most verifikat resolve into.
+      <LateReveal className={embedded ? undefined : 'border-t pt-3 mt-3'} aria-label={t('loading')}>
+        <div className={cn('mb-2 flex items-center gap-2', embedded ? 'justify-end' : 'justify-between')}>
+          {!embedded && <Skeleton className="h-4 w-20" />}
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-7 w-36 rounded-md" />
+            <Skeleton className="h-7 w-20 rounded-md" />
+          </div>
+        </div>
+        <Skeleton className="h-10 w-full" />
       </LateReveal>
     )
   }

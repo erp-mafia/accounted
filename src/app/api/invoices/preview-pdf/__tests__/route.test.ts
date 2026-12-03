@@ -9,7 +9,7 @@ import {
   makeInvoice,
 } from '@/tests/helpers'
 import { contentDispositionFilename } from '@/lib/api/content-disposition'
-import { EXPORT_GOODS_NOTICE_SV } from '@/lib/invoices/vat-rules'
+import { EXPORT_GOODS_NOTICE_SV, SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 
 const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 const requireAuthMock = vi.fn()
@@ -428,6 +428,23 @@ describe('POST /api/invoices/preview-pdf', () => {
       const { invoice, items } = lastRenderProps()
       expect(items[0].vat_rate).toBe(0)
       expect(invoice).toMatchObject({ vat_treatment: 'exempt', vat_amount: 0, total: 14000, reverse_charge_text: null })
+    })
+
+    it('names the momsbefriad exemption on a räntefaktura by its lines: interest alone no, a sales line yes', async () => {
+      const momsbefriad = { ...company, vat_registered: false, vat_small_business_exemption: true }
+      const swedish = { ...customer, customer_type: 'swedish_business' as const, country: 'SE' }
+      const interestLine = { ...validBody.items[0], description: 'Dröjsmålsränta', revenue_account: '8313' }
+      const salesLine = { ...validBody.items[0], revenue_account: '3001' }
+
+      enqueue({ data: momsbefriad, error: null })
+      enqueue({ data: swedish, error: null })
+      expect((await previewRequest({ ...validBody, is_late_interest_invoice: true, items: [interestLine] })).status).toBe(200)
+      expect(lastRenderProps().invoice.reverse_charge_text).toBeNull()
+
+      enqueue({ data: momsbefriad, error: null })
+      enqueue({ data: swedish, error: null })
+      expect((await previewRequest({ ...validBody, is_late_interest_invoice: true, items: [interestLine, salesLine] })).status).toBe(200)
+      expect(lastRenderProps().invoice.reverse_charge_text).toBe(SMALL_BUSINESS_EXEMPTION_NOTICE_SV)
     })
 
     it('prints the chosen bank account', async () => {

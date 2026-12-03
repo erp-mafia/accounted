@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useLocale } from 'next-intl'
+import Link from 'next/link'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
@@ -34,7 +35,8 @@ import {
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
-export function INK2DeclarationView({ periodId }: { periodId: string }) {
+export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
+  const t = useTranslations('reports')
   const errorLocale = useLocale() as ErrorLocale
   // Fetch outcome tagged with the key it was requested under: switching
   // fiscal year discards stale responses instead of leaving last year's
@@ -125,8 +127,15 @@ export function INK2DeclarationView({ periodId }: { periodId: string }) {
           "?" with the filing steps (Ink2FilingHelp) live in the top bar, so
           no second title block here; company and org.nr print on paper via
           ReportPrintHeader. A declaration that does not tie to the books has
-          no file: the reasons are the first warnings below. */}
+          no file: the reasons are the first warnings below. The owner's
+          K10 belongs with this declaration, so its underlag is one click
+          away in the same row where the company has it. */}
       <ReportExportMenu>
+        {ownerTaxHref && (
+          <Button variant="ghost" asChild>
+            <Link href={ownerTaxHref}>{t('ink2_k10_link')}</Link>
+          </Button>
+        )}
         <Button
           variant="outline"
           onClick={downloadSRU}

@@ -125,11 +125,42 @@ describe('mapBLToSalesInvoice: the rows of the invoice\'s own voucher (ledgerEnt
       leg('2610', -250, 'Utgående moms 25 %'),
     ]))
     expect(dto.lines).toEqual([
-      { id: '1', description: 'Försäljning tjänster', lineExtensionAmount: { value: 600, currencyCode: 'SEK' }, taxPercent: 25, accountNumber: '3010' },
-      { id: '2', description: 'Försäljning varor', lineExtensionAmount: { value: 400, currencyCode: 'SEK' }, taxPercent: 25, accountNumber: '3012' },
+      { id: '1', description: 'Försäljning tjänster', lineExtensionAmount: { value: 600, currencyCode: 'SEK' }, taxPercent: 25, accountNumber: '3010', voucherRow: true },
+      { id: '2', description: 'Försäljning varor', lineExtensionAmount: { value: 400, currencyCode: 'SEK' }, taxPercent: 25, accountNumber: '3012', voucherRow: true },
     ])
     expect(dto.taxTotal?.taxAmount.value).toBe(250)
     expect(dto.legalMonetaryTotal.lineExtensionAmount?.value).toBe(1000)
+  })
+
+  it('states no description for a row BL names nothing for, and marks it for the importer to name', () => {
+    // BL's detail form as it answers in production: a leg with an account and
+    // an amount, and neither accountName nor text. The mapper has no chart, so
+    // it invents no name: the row says which account it is and that it is one.
+    const dto = mapBLToSalesInvoice(detail([
+      { entityId: 1, accountId: '1510', amount: 1250 },
+      { entityId: 2, accountId: '3011', amount: -1000 },
+      { entityId: 3, accountId: '2610', amount: -250 },
+    ]))
+    expect(dto.lines).toEqual([
+      { id: '1', lineExtensionAmount: { value: 1000, currencyCode: 'SEK' }, taxPercent: 25, accountNumber: '3011', voucherRow: true },
+    ])
+    expect(dto.lines[0].description).toBeUndefined()
+    // Empty strings and nulls are no name either.
+    const blank = mapBLToSalesInvoice(detail([
+      { entityId: 1, accountId: '1510', accountName: null, amount: 1250, text: null },
+      { entityId: 2, accountId: '3011', accountName: ' ', amount: -1000, text: '' },
+      { entityId: 3, accountId: '2610', accountName: '', amount: -250, text: '' },
+    ]))
+    expect(blank.lines[0].description).toBeUndefined()
+  })
+
+  it('names a row by its legs\' text when BL sends no account name', () => {
+    const dto = mapBLToSalesInvoice(detail([
+      { entityId: 1, accountId: '1510', amount: 1250, text: 'Faktura 1' },
+      { entityId: 2, accountId: '3011', amount: -1000, text: 'Konsultarvode mars' },
+      { entityId: 3, accountId: '2610', amount: -250 },
+    ]))
+    expect(dto.lines).toMatchObject([{ description: 'Konsultarvode mars', accountNumber: '3011', voucherRow: true }])
   })
 
   it('leaves the öresavrundning in the total and a debited account as a negative row', () => {
@@ -277,10 +308,24 @@ describe('mapBLToSupplierInvoice: the rows of the invoice\'s own voucher (ledger
     const dto = mapBLToSupplierInvoice(detail([leg('2440', -1250), leg('2641', 250), leg('6530', 1000, 'Redovisningstjänster')]))
     expect(dto.lines).toEqual([{
       id: '1', description: 'Redovisningstjänster', lineExtensionAmount: { value: 1000, currencyCode: 'SEK' },
-      taxPercent: 0.25, taxAmount: { value: 250, currencyCode: 'SEK' }, accountNumber: '6530',
+      taxPercent: 0.25, taxAmount: { value: 250, currencyCode: 'SEK' }, accountNumber: '6530', voucherRow: true,
     }])
     expect(dto.taxTotal?.taxAmount.value).toBe(250)
     expect(dto.legalMonetaryTotal.lineExtensionAmount?.value).toBe(1000)
+  })
+
+  it('states no description for a row BL names nothing for, and marks it for the importer to name', () => {
+    // As on the customer side: a leg with neither accountName nor text.
+    const dto = mapBLToSupplierInvoice(detail([
+      { entityId: 1, accountId: '2440', amount: -1250 },
+      { entityId: 2, accountId: '2641', amount: 250 },
+      { entityId: 3, accountId: '6530', amount: 1000 },
+    ]))
+    expect(dto.lines).toEqual([{
+      id: '1', lineExtensionAmount: { value: 1000, currencyCode: 'SEK' },
+      taxPercent: 0.25, taxAmount: { value: 250, currencyCode: 'SEK' }, accountNumber: '6530', voucherRow: true,
+    }])
+    expect(dto.lines[0].description).toBeUndefined()
   })
 
   it('spreads the VAT booked onto several rows at the highest rate, to the öre', () => {

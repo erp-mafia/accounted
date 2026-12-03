@@ -44,7 +44,7 @@ import type { OperationOutcome } from '@/lib/operations/types'
 import { psuAuthoriserIdFor } from './psu-authoriser'
 
 export interface BankFeedSignerInput {
-  /** Typed in the dialog; used when the person has no personnummer on file. */
+  /** Typed in the dialog: the person has no personnummer on file, or someone else signs. Wins over the one on file. */
   personalNumber: string | null
   ipAddress: string | null
   userAgent: string | null

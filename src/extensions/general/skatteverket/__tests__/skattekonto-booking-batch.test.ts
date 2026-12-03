@@ -69,7 +69,14 @@ vi.mock('@/lib/reconciliation/skattekonto-reconciliation', async (importOriginal
   return { ...actual, getSkattekontoReconciliationStatus: vi.fn(), skattekontoPlannedHolds: vi.fn() }
 })
 
+// The bank matcher a committed verifikat is handed to
+// (lib/reconciliation/voucher-bank-link.ts, tested there).
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToVoucher: vi.fn(async () => ({ linked: 0, suggested: 0 })),
+}))
+
 import { findFiscalPeriod, createDraftEntry, commitEntry } from '@/lib/bookkeeping/engine'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { findOpeningBalanceFloor, sumAccountBalance } from '@/lib/bookkeeping/ledger-balance'
 import {
   getSkattekontoReconciliationStatus,
@@ -552,6 +559,82 @@ describe('bokforSkattekontoTransactionsBatch', () => {
       error_message: 'Bokföringen är låst',
     })
     expect(result.summary).toEqual({ total: 1, succeeded: 0, failed: 1 })
+  })
+
+  it('hands each committed verifikat to the bank matcher, so an inbetalning meets its open bank row', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const payment = makeSkvRow({
+      transaktionstext: 'Inbetalning bokförd 261110',
+      transaktionsdatum: '2026-11-12',
+      belopp_skatteverket: 12500,
+    })
+    const interest = makeSkvRow({ transaktionstext: 'Kostnadsränta', belopp_skatteverket: -100 })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: payment }) // tx fetch
+    enqueue({ data: { ledger_account: '1930', enabled: true, currency: 'SEK' } }) // cash_accounts primary
+    enqueue({ data: [{ id: payment.id }] }) // claim
+    enqueue({ data: interest })
+    enqueue({ data: [{ id: interest.id }] })
+    const paymentLines = [
+      { account_number: '1630', debit_amount: 12500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 12500 },
+    ]
+    vi.mocked(commitEntry)
+      .mockResolvedValueOnce(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        { id: 'je-payment', entry_date: '2026-11-12', voucher_number: 7, voucher_series: 'A', lines: paymentLines } as any,
+      )
+      .mockRejectedValueOnce(new Error('Bokföringen är låst'))
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [payment.id, interest.id],
+    )
+
+    expect(result.results.map((r) => r.ok)).toEqual([true, false])
+    // The inbetalning is booked D 1630 / K 1930: the bank account's line.
+    expect((vi.mocked(createDraftEntry).mock.calls[0][3] as { lines: unknown[] }).lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ account_number: '1930', credit_amount: 12500 })]),
+    )
+    // The posted verifikat meets the open bank rows, for suggestions only (it
+    // carries Skatteverket's date); the failed commit posted nothing.
+    expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      { journalEntryId: 'je-payment', entryDate: '2026-11-12', lines: paymentLines, suggestOnly: true },
+      expect.anything(),
+    )
+  })
+
+  it('reports COMMIT_FAILED for a commit that answers no verifikat, books the next row, and asks the matcher about the posted one only', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row1 = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+    const row2 = makeSkvRow({ transaktionstext: 'Kostnadsränta', belopp_skatteverket: -100 })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: row1 })
+    enqueue({ data: [{ id: row1.id }] })
+    enqueue({ data: row2 })
+    enqueue({ data: [{ id: row2.id }] })
+    // The engine's read after the commit failed: no verifikat comes back.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(commitEntry).mockResolvedValueOnce(null as any)
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [row1.id, row2.id],
+    )
+
+    expect(result.results[0]).toMatchObject({ id: row1.id, ok: false, error_code: 'COMMIT_FAILED', journal_entry_id: 'je-draft-1' })
+    expect(result.results[1]).toMatchObject({ id: row2.id, ok: true })
+    expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
   })
 
   it('reports ALREADY_BOOKED for rows that already carry a journal entry', async () => {

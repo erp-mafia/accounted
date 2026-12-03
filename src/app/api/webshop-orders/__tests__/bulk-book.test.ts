@@ -56,6 +56,8 @@ vi.mock('@/lib/webshop-orders/order-underlag', () => ({
   archiveWebshopOrderUnderlag: (...args: unknown[]) => mockArchiveUnderlag(...args),
 }))
 
+import { getActiveCompanyId } from '@/lib/company/context'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { POST } from '../bulk-book/route'
 
 const PERIOD_UUID = '550e8400-e29b-41d4-a716-446655440000'
@@ -131,6 +133,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     draftCounter = 0
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase })
     requireWriteMock.mockResolvedValue({ ok: true })
+    vi.mocked(getActiveCompanyId).mockResolvedValue('company-1')
     mockEnsureAccounts.mockResolvedValue(undefined)
     mockArchiveUnderlag.mockResolvedValue({ ok: true, documentId: 'doc-1' })
     mockCreateDraftEntry.mockImplementation(() => {
@@ -873,6 +876,74 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         (args) => (args[0] as Record<string, unknown>).journal_entry_id === null,
       ),
     ).toBe(true)
+  })
+
+  /** What the engine throws when journal_entries_insert refuses the session's draft. */
+  const refusedDraft = () =>
+    new BookkeepingDatabaseError(
+      'create_draft_entry',
+      'new row violates row-level security policy for table "journal_entries"',
+      '42501',
+    )
+
+  it('goes on past a refused draft while the company is still the active one', async () => {
+    mockCreateDraftEntry.mockImplementationOnce(() => Promise.reject(refusedDraft()))
+    enqueue({
+      data: [
+        makeOrderRow(),
+        makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' }),
+        makeOrderRow({ id: ORDER_3, order_number: '1003', external_id: 'x3' }),
+      ],
+    })
+    enqueue({ data: [] }) // store settings
+    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue({ data: [{ id: ORDER_3 }] }) // claim order 3
+    const { status, body } = await parseJsonResponse<BulkResponse & { data: { stopped?: string } }>(
+      await postBulk({ order_ids: [ORDER_1, ORDER_2, ORDER_3] }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.stopped).toBeUndefined()
+    expect(body.data.booked_count).toBe(2)
+    expect(body.data.results[0].error?.code).not.toBe('ACTIVE_COMPANY_CHANGED')
+    expect(mockCreateDraftEntry).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops at a company switch in another tab instead of failing every order left', async () => {
+    let activeCompany = 'company-1'
+    vi.mocked(getActiveCompanyId).mockImplementation(() => Promise.resolve(activeCompany))
+    let draftCalls = 0
+    mockCreateDraftEntry.mockImplementation(() => {
+      draftCalls += 1
+      // The person switches company in another tab after order 1 is booked:
+      // the database refuses the session's insert in a company it no longer
+      // has active.
+      if (draftCalls === 2) activeCompany = 'company-2'
+      if (activeCompany !== 'company-1') return Promise.reject(refusedDraft())
+      return Promise.resolve(makeJournalEntry({ id: `draft-${draftCalls}`, status: 'draft' }))
+    })
+    enqueue({
+      data: [
+        makeOrderRow(),
+        makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' }),
+        makeOrderRow({ id: ORDER_3, order_number: '1003', external_id: 'x3' }),
+      ],
+    })
+    enqueue({ data: [] }) // store settings
+    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1
+    const { status, body } = await parseJsonResponse<BulkResponse & { data: { stopped?: string } }>(
+      await postBulk({ order_ids: [ORDER_1, ORDER_2, ORDER_3] }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.stopped).toBe('ACTIVE_COMPANY_CHANGED')
+    expect(body.data.booked_count).toBe(1)
+    expect(body.data.failed_count).toBe(2)
+    expect(body.data.results.map((r) => [r.order_id, r.success, r.error?.code])).toEqual([
+      [ORDER_1, true, undefined],
+      [ORDER_2, false, 'ACTIVE_COMPANY_CHANGED'],
+      [ORDER_3, false, 'ACTIVE_COMPANY_CHANGED'],
+    ])
+    // The batch stopped at order 2: order 3 was never tried.
+    expect(mockCreateDraftEntry).toHaveBeenCalledTimes(2)
   })
 
   it('reports ids that do not exist for the company as per-order failures', async () => {

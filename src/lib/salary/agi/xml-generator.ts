@@ -3,6 +3,7 @@ import { FilingIdentityError, isOrgNumberShaped, toRedovisare12 } from '@/lib/in
 import { truncateToWholeKronor } from '@/lib/money'
 import { escapeXml } from '@/lib/xml/escape'
 import type { EntityType } from '@/types'
+import { AGI_COMPANY_DATA_MISSING, agiCompanyDataMessages, type AgiCompanyField } from './missing-company-data'
 
 /**
  * AGI XML generator: Arbetsgivardeklaration på individnivå.
@@ -241,38 +242,40 @@ export interface AGITotals {
 /**
  * Thrown when required AGI data is missing. Caller should surface the message
  * to the user so they can fill in the missing field (org number, contact info).
+ * `reason` is set on the refusal for missing company data
+ * (AGI_COMPANY_DATA_MISSING), which the doors word field by field.
  */
 export class AGIIncompleteDataError extends Error {
-  constructor(message: string, public readonly missingFields: string[]) {
+  constructor(
+    message: string,
+    public readonly missingFields: string[],
+    public readonly reason?: typeof AGI_COMPANY_DATA_MISSING,
+  ) {
     super(message)
     this.name = 'AGIIncompleteDataError'
+  }
+
+  /** The details an AGI_INCOMPLETE_DATA refusal answers with on every door. */
+  toRefusalDetails(): { missing_fields: string[]; message: string; reason?: typeof AGI_COMPANY_DATA_MISSING } {
+    return {
+      missing_fields: this.missingFields,
+      message: this.message,
+      ...(this.reason ? { reason: this.reason } : {}),
+    }
   }
 }
 
 /**
- * Where each required field is filled in, by the labels the settings pages
- * show. The kontaktperson for skatteärenden (Moms och skatt) is what the AGI
- * files with; telefon and e-post fall back to the company's own (Allmänt).
- */
-const COMPANY_FIELD_PLACES: Readonly<Record<string, string>> = {
-  organisationsnummer: 'organisationsnummer under Inställningar → Företagsuppgifter',
-  'kontaktperson (namn)': 'namn under Inställningar → Moms och skatt → Kontaktperson för skatteärenden',
-  telefon:
-    'telefon under Inställningar → Moms och skatt → Kontaktperson för skatteärenden (eller Telefon under Inställningar → Företagsuppgifter)',
-  'e-post':
-    'e-post under Inställningar → Moms och skatt → Kontaktperson för skatteärenden (eller E-post under Inställningar → Företagsuppgifter)',
-}
-
-/**
  * The company data an AGI cannot be filed without, as the error naming each
- * missing field and where to fill it in; null when nothing is missing.
+ * missing field and where to fill it in (missing-company-data.ts words it);
+ * null when nothing is missing.
  * Generation throws it; the staging doors answer it before anyone is asked
  * to approve a generation that would fail (crm#1435).
  */
 export function findMissingCompanyData(
   company: Pick<AGICompanyData, 'orgNumber' | 'entityType' | 'contactName' | 'contactPhone' | 'contactEmail'>,
 ): AGIIncompleteDataError | null {
-  const missing: string[] = []
+  const missing: AgiCompanyField[] = []
   // Shared rule (lib/invariants/org-number.ts), not a local digit-strip: the
   // previous `replace(/\D/g, '')` also swallowed letters, so a field holding
   // stray text still measured 10 digits and passed.
@@ -282,11 +285,7 @@ export function findMissingCompanyData(
   if (!company.contactEmail.trim()) missing.push('e-post')
 
   if (missing.length === 0) return identitetRefusal(company.orgNumber, company.entityType)
-  return new AGIIncompleteDataError(
-    `AGI kan inte genereras, följande uppgifter saknas: ${missing.join(', ')}. ` +
-      `Fyll i ${missing.map((field) => COMPANY_FIELD_PLACES[field]).join('; ')}.`,
-    missing
-  )
+  return new AGIIncompleteDataError(agiCompanyDataMessages(missing).message_sv, missing, AGI_COMPANY_DATA_MISSING)
 }
 
 function assertRequiredCompanyData(company: AGICompanyData): void {

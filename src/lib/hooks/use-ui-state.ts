@@ -2,6 +2,7 @@
 
 import useSWR from 'swr'
 import { REFERENCE_SWR_OPTIONS } from '@/lib/reference-data/hooks'
+import { USER_UI_STATE_KEY } from '@/lib/reference-data/keys'
 import { createClient } from '@/lib/supabase/client'
 import type { UserUiState } from '@/types'
 
@@ -15,7 +16,7 @@ import type { UserUiState } from '@/types'
  * empty state: the UI falls back to its defaults.
  */
 export function useUiState() {
-  const { data, mutate } = useSWR<UserUiState>('user-ui-state', async () => {
+  const { data, mutate } = useSWR<UserUiState>(USER_UI_STATE_KEY, async () => {
     const supabase = createClient()
     const { data: row } = await supabase
       .from('user_preferences')

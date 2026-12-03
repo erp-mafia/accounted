@@ -212,7 +212,13 @@ interface BankIdKey {
   date: string
   ore: string
   family: string
-  /** Feed, connection, account scope and bank id: one bank entry. */
+  /**
+   * Connection, account scope and bank id: one bank entry. The feed is not
+   * part of it: both aggregators (BOOKING_DATE_ID_SOURCES) write the one
+   * 'eb' key, and a switch hands the Enable Banking rows over to the Open
+   * Payments connection, so an entry the bank re-dates across the switch is
+   * still the row the switch took over.
+   */
   key: string
 }
 
@@ -223,19 +229,20 @@ function bankIdKey(externalId: string | null, ref: BankEntryRef): BankIdKey | nu
   const match = BOOKING_DATE_ID.exec(externalId)
   if (!match) return null
   const [, head, date, ore] = match
-  return { head, date, ore, family: `${head}_${date}_${ore}`, key: JSON.stringify([source, ref.bankConnectionId ?? null, head, bankId]) }
+  return { head, date, ore, family: `${head}_${date}_${ore}`, key: JSON.stringify([ref.bankConnectionId ?? null, head, bankId]) }
 }
 
 /**
  * Incoming bank-feed rows the bank's own id pairs with a stored row: incoming
  * index to the stored row's external_id.
  *
- * A pair needs one bank entry on both sides: the same feed (import_source),
- * bank connection, account scope and bank id, an id that occurs once among
- * the incoming rows and once among the stored ones (a bank that repeats an
- * id in a response, or two stored rows under one id, prove nothing), and the
- * same amount. On the same day that is the pair. On another day it is the
- * same entry re-dated by the bank (crm#2024) only when all of this holds:
+ * A pair needs one bank entry on both sides: a bank-feed row of either
+ * aggregator (see BankIdKey.key), the same bank connection, account scope
+ * and bank id, an id that occurs once among the incoming rows and once among
+ * the stored ones (a bank that repeats an id in a response, or two stored
+ * rows under one id, prove nothing), and the same amount. On the same day
+ * that is the pair. On another day it is the same entry re-dated by the bank
+ * (crm#2024) only when all of this holds:
  * the days are at most BANK_REDATE_MAX_DAYS apart, the descriptions bridge,
  * the read covers the stored row's day, and every incoming row on that day
  * and amount is paired with another stored row. Otherwise a row on the stored
@@ -324,9 +331,10 @@ function pairByBankId(
  * duplicate, while the displaced stored transaction takes the fresh index and
  * is content-bridged to its own stored twin: the new transaction is lost.
  *
- * First, a bank-feed row whose bank id names exactly one stored row of the
- * same feed and amount takes that row's id (pairByBankId): on the same day,
- * or on another day when the bank has re-dated the entry (crm#2024).
+ * First, a bank-feed row whose bank id names exactly one stored bank-feed row
+ * of the same connection and amount takes that row's id (pairByBankId): on
+ * the same day, or on another day when the bank has re-dated the entry
+ * (crm#2024), also across a switch of aggregator.
  * Then, within each id family that already has stored rows, the remaining
  * incoming rows pair with the remaining stored rows by: the same id with a
  * bridging description, then any bridging description (longest stored

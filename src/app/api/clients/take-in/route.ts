@@ -22,7 +22,9 @@ const TakeInSchema = z.object({
  *   GET   the companies the caller can ask about: those they belong to that
  *         are no byrå's clients, each with whether this byrå already asked
  *   POST  `{ company_id }` asks, and mails the company's owners; asking again
- *         while the ask is open changes nothing and mails nobody
+ *         while the ask is open changes nothing and mails nobody. A company
+ *         the caller owns moves at once (`moved: true`): nobody else could
+ *         answer the ask, so nobody is mailed
  *
  * requireAuth() directly (the sanctioned withRouteContext opt-out, MFA still
  * enforced): the byrå cockpit has no active-company context. The byrå's
@@ -60,6 +62,13 @@ export async function POST(request: Request) {
           messageEn: `The owner said no. You can ask again ${TAKE_IN_DECLINE_PAUSE_DAYS} days after the answer.`,
         })
       }
+      if (result.reason === 'refused') {
+        return errorResponseFromCode('CONFLICT', log, {
+          requestId,
+          messageSv: 'Bolaget kunde inte flyttas in. Det har ändrats sedan listan hämtades: ladda om och försök igen.',
+          messageEn: 'The company could not be moved in. It changed after the list was loaded: reload and try again.',
+        })
+      }
       if (result.reason === 'pending_elsewhere') {
         return errorResponseFromCode('CONFLICT', log, {
           requestId,
@@ -83,7 +92,7 @@ export async function POST(request: Request) {
           log,
         })).emailSent
       : false
-    return NextResponse.json({ data: { company: result.candidate, created: result.created, email_sent: emailSent } })
+    return NextResponse.json({ data: { company: result.candidate, created: result.created, moved: result.moved, email_sent: emailSent } })
   } catch (error) {
     return errorResponse(error, log, { requestId })
   }

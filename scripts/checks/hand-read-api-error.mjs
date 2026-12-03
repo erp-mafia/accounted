@@ -37,7 +37,6 @@ import path from 'node:path'
 export const HAND_READ_ERROR_ALLOWED = new Map([
   ['components/ui/support-link.tsx', 'the support SDK result, not an API response'],
   ['components/import/OpeningBalanceResultStep.tsx', 'the import result state, already a user message'],
-  ['components/salary/SalaryCalendar.tsx', "a day's conflict reason in the calendar check, domain data"],
   ['components/onboarding/books/steps/SkvStep.tsx', "ombud-appoint's outcome.error, which the reader produced"],
   [
     'components/reconciliation/AccountOverview.tsx',

@@ -158,6 +158,24 @@ describe('matchFileAccount', () => {
     expect(matchFileAccount(file, rows, 'usd')).toEqual({ ledger_account: '1941', ledger_accounts: ['1941'] })
     expect(matchFileAccount(file, rows, 'SEK')).toBeNull()
   })
+
+  // A Swedish export without a currency column states none.
+  it('takes the kronor pocket for a file that states no currency', () => {
+    const rows = [
+      row({ ledger_account: '1932', iban: SWEDBANK_IBAN, currency: 'EUR', bank_connection_id: 'c' }),
+      row({ ledger_account: '1930', iban: SWEDBANK_IBAN, currency: 'SEK', bank_connection_id: 'c' }),
+    ]
+    expect(matchFileAccount(identity, rows, null)).toEqual({ ledger_account: '1930', ledger_accounts: ['1930'] })
+    expect(matchFileAccount(identity, rows)).toEqual({ ledger_account: '1930', ledger_accounts: ['1930'] })
+  })
+
+  it('takes another currency\'s pocket for a file that states none only when no kronor pocket is its account', () => {
+    const rows = [
+      row({ ledger_account: '1932', iban: SWEDBANK_IBAN, currency: 'EUR' }),
+      row({ ledger_account: '1930', iban: SWEDBANK_OTHER_IBAN, currency: 'SEK' }),
+    ]
+    expect(matchFileAccount(identity, rows, null)).toEqual({ ledger_account: '1932', ledger_accounts: ['1932'] })
+  })
 })
 
 describe('fileAccountLabel', () => {

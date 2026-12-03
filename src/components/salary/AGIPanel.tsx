@@ -31,6 +31,8 @@ import {
   type AgiSubmissionState,
 } from '@/lib/salary/agi-submission-state'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { agiMissingCompanyFields, type AgiCompanyField } from '@/lib/salary/agi/missing-company-data'
+import { AgiCompanyDataFix } from '@/components/salary/AgiCompanyDataFix'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { cn, formatDateTime } from '@/lib/utils'
@@ -125,6 +127,9 @@ interface ChainProgress {
  */
 class ChainFailed extends Error {}
 
+/** The AGI steps a refusal for missing company data can be retried from once it is filled in. */
+type AgiRetryAction = 'chain' | 'submit' | 'download'
+
 /**
  * Extract a human message from either the canonical { error: { message } }
  * envelope (internal routes) or a plain { error: string } (extension routes).
@@ -172,6 +177,19 @@ export function AGIPanel(props: AGIPanelProps) {
   // submit.
   const [underlagRegenerated, setUnderlagRegenerated] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
+  // The company data a refused step named (AGI_INCOMPLETE_DATA for missing
+  // company data), asked for in place under the error; the step that was
+  // refused runs again once it is saved. Tied to the error it came with: it
+  // shows only while that error does, so any other action that clears the
+  // error or sets its own (unlock, kvittens, disconnect, connect) takes the
+  // fields and their retry away with it.
+  const [companyFix, setCompanyFix] = useState<{
+    fields: AgiCompanyField[]
+    action: AgiRetryAction
+    error: string
+  } | null>(null)
+  // The action that is running, for the fix a refusal inside it records.
+  const lastActionRef = useRef<AgiRetryAction | null>(null)
   // True while an OAuth tab opened from this panel is still alive. Disables
   // the connect buttons so a second click cannot start a parallel flow: each
   // /authorize call overwrites the stored oauth_state + PKCE verifier, so a
@@ -577,6 +595,17 @@ export function AGIPanel(props: AGIPanelProps) {
   }
 
   /**
+   * A refused AGI step: its error, and the company data it names as fields
+   * to fill in, recorded with the action that was refused.
+   */
+  function refuseStep(message: string, body: unknown) {
+    setError(message)
+    const fields = agiMissingCompanyFields(body)
+    const action = lastActionRef.current
+    setCompanyFix(fields.length > 0 && action ? { fields, action, error: message } : null)
+  }
+
+  /**
    * The chain's visible "generate" step for a run without XML. The internal
    * xml route both generates and persists it (and stamps agi_generated_at);
    * the response body, the downloadable file itself, is discarded here:
@@ -589,7 +618,7 @@ export function AGIPanel(props: AGIPanelProps) {
     const res = await fetch(`/api/salary/runs/${salaryRunId}/agi/xml`)
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
-      setError(errText(data) || t('xml_generate_failed'))
+      refuseStep(errText(data) || t('xml_generate_failed'), data)
       return false
     }
     onChange?.() // parent refetches the run so agiGeneratedAt flips
@@ -617,7 +646,7 @@ export function AGIPanel(props: AGIPanelProps) {
       | undefined
     if (rapport) setKontroller(findingsFromRapport(rapport))
     if (!res.ok || json.error) {
-      setError(getUserErrorMessage(json, { locale: errorLocale, fallback: t('submit_failed_status', { status: res.status }) }))
+      refuseStep(getUserErrorMessage(json, { locale: errorLocale, fallback: t('submit_failed_status', { status: res.status }) }), json)
       return false
     }
     setUnderlagRegenerated(json.data?.underlag_regenerated === true)
@@ -666,7 +695,7 @@ export function AGIPanel(props: AGIPanelProps) {
     if (!res.ok || json.error) {
       const rapport = json.details?.kontrollrapport as KontrollrapportSummary | undefined
       if (rapport) setKontroller(findingsFromRapport(rapport))
-      setError(getUserErrorMessage(json, { locale: errorLocale, fallback: t('submit_failed_status', { status: res.status }) }))
+      refuseStep(getUserErrorMessage(json, { locale: errorLocale, fallback: t('submit_failed_status', { status: res.status }) }), json)
       return null
     }
     setUnderlagRegenerated(json.data?.underlag_regenerated === true)
@@ -688,6 +717,8 @@ export function AGIPanel(props: AGIPanelProps) {
    * refreshed submission state) is the fallback path.
    */
   const handleSubmitChain = async () => {
+    lastActionRef.current = 'chain'
+    setCompanyFix(null)
     setActionLoading('chain')
     setError(null)
     setSuccess(null)
@@ -739,6 +770,8 @@ export function AGIPanel(props: AGIPanelProps) {
   // in Skatteverket's e-service. AGI is a mandatory statutory filing, so this
   // path must never be paywalled: only the direct API submission is paid.
   const handleDownloadXml = async () => {
+    lastActionRef.current = 'download'
+    setCompanyFix(null)
     setActionLoading('download')
     setError(null)
     try {
@@ -749,10 +782,13 @@ export function AGIPanel(props: AGIPanelProps) {
         errorContext: 'salary',
       })
       if (!result.ok) {
-        setError(failureDescription(result, {
-          timeout: tCommon('download_timeout'),
-          network: tCommon('download_network'),
-        }))
+        refuseStep(
+          failureDescription(result, {
+            timeout: tCommon('download_timeout'),
+            network: tCommon('download_network'),
+          }),
+          result.reason === 'server' ? result.body : null,
+        )
         return
       }
       onChange?.()
@@ -765,6 +801,8 @@ export function AGIPanel(props: AGIPanelProps) {
 
   /** Advanced/recovery variant: submit the underlag without continuing the chain. */
   const handleSubmit = async () => {
+    lastActionRef.current = 'submit'
+    setCompanyFix(null)
     setActionLoading('submit')
     setError(null)
     setSuccess(null)
@@ -883,6 +921,21 @@ export function AGIPanel(props: AGIPanelProps) {
     </div>
   )
 
+  // Shown only beside the error it came with (see companyFix). Once the
+  // company data is saved, the step that was refused for lacking it runs again.
+  const shownCompanyFix = !readOnly && companyFix && error === companyFix.error ? companyFix : null
+  const retryAfterCompanyData = () => {
+    const action = shownCompanyFix?.action
+    setCompanyFix(null)
+    setError(null)
+    if (action === 'chain') void handleSubmitChain()
+    else if (action === 'submit') void handleSubmit()
+    else if (action === 'download') void handleDownloadXml()
+  }
+  const companyDataFix = shownCompanyFix && (
+    <AgiCompanyDataFix fields={shownCompanyFix.fields} onSaved={retryAfterCompanyData} />
+  )
+
   // ── Render branches ─────────────────────────────────────────────
 
   if (extensionDisabled) {
@@ -894,6 +947,7 @@ export function AGIPanel(props: AGIPanelProps) {
           {t('disabled_after')}
         </p>
         {downloadError}
+        {companyDataFix}
         {!readOnly && <div className="mt-3 flex justify-end">{downloadXmlButton}</div>}
       </DetailSection>
     )
@@ -915,6 +969,7 @@ export function AGIPanel(props: AGIPanelProps) {
       <DetailSection kicker={t('title')}>
         <p className="text-sm text-muted-foreground">{t('connect_description')}</p>
         {downloadError}
+        {companyDataFix}
         {!readOnly && (
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             {downloadXmlButton}
@@ -1283,6 +1338,7 @@ export function AGIPanel(props: AGIPanelProps) {
             </div>
           )
         })()}
+        {companyDataFix}
         {success && !error && (
           <div className="text-sm">
             <CheckCircleIcon className="mr-1 inline h-3.5 w-3.5 text-success" />

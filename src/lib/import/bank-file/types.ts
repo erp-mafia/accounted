@@ -12,7 +12,13 @@ export interface ParsedBankTransaction {
   date: string // YYYY-MM-DD
   description: string
   amount: number // Positive = income, negative = expense
-  currency: string
+  /**
+   * The ISO code the file states for the row. Null when it states none (most
+   * Swedish bank exports have no currency column): the import gives the row
+   * the currency of the account it goes to (import-file.ts), so a parser never
+   * guesses SEK.
+   */
+  currency: string | null
   balance?: number | null
   reference?: string | null // OCR number, Bankgiro reference
   counterparty?: string | null
@@ -102,6 +108,7 @@ export type BankFileFormatId =
   | 'wise'
   | 'wise_statement'
   | 'mynt'
+  | 'paypal'
   | 'generic_csv'
   | 'camt053'
 

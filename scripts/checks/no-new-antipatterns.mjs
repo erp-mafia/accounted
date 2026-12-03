@@ -913,6 +913,10 @@ const DIALOG_NOWRAP_ALLOWED = new Set([
   // Betala via banken: the review table (payee, date, amount) sits in its own
   // overflow-x-auto wrapper, the same shape as PaymentFileDialog's.
   'components/payments/PayViaBankDialog.tsx',
+  // Att bokföra's ready-made matches: the review table (date, bank row,
+  // proposal, amount) and the result table sit in their own overflow-x-auto
+  // wrappers, the same shape.
+  'components/bookkeeping/ReadyMatchesDialog.tsx',
 ])
 
 const DIALOG_CONTENT_IMPORT_RE =

@@ -24,6 +24,7 @@ import { formatSigningLinkExpiry } from '@/lib/payments/orders/signing-link-expi
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   createSigningLinkClient,
   forgetSigningLinkPersonalNumber,
@@ -151,6 +152,12 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
         <span className="font-medium text-strong">{t('total')}</span>
         <span className="font-medium tabular-nums text-strong">{formatCurrency(data.total_amount, data.currency)}</span>
       </div>
+      {/* A payment to the skattekonto names the payments that may already pay what it pays, before it is signed; the signer has no login, so no way to Betalningar. */}
+      {signable && stage !== 'done' && (data.possible_duplicates ?? []).length > 0 && (
+        <div className="mt-3 space-y-2">
+          <SkattekontoDuplicateLines warnings={data.possible_duplicates ?? []} paymentsLink={false} />
+        </div>
+      )}
     </>
   )
 

@@ -964,6 +964,31 @@ describe('gnubok_create_employee', () => {
     ).rejects.toThrow(/Invalid employee/)
   })
 
+  it('says in its schema exactly when tax_municipality is required, and refuses it missing then', async () => {
+    // The validation refuses a tax table without the kommun; a schema that
+    // left the field plainly optional cost an agent a refused first call.
+    const props = (createEmployee.inputSchema as { properties: Record<string, { description?: string }> }).properties
+    expect(props.tax_municipality.description).toMatch(/required when tax_table_number is set/)
+
+    const { CreateEmployeeSchema } = await import('@/lib/api/schemas')
+    const withTable = CreateEmployeeSchema.safeParse({ ...validArgs, tax_municipality: undefined })
+    expect(withTable.success).toBe(false)
+    expect(withTable.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['tax_municipality'])
+    // Without a tax table (sidoinkomst: flat tax) the kommun is not required.
+    const withoutTable = CreateEmployeeSchema.safeParse({
+      ...validArgs, tax_table_number: undefined, tax_municipality: undefined, is_sidoinkomst: true,
+    })
+    expect(withoutTable.success).toBe(true)
+
+    const { supabase } = createQueuedMockSupabase()
+    await expect(
+      createEmployee.execute(
+        { ...validArgs, tax_municipality: undefined },
+        'company-1', 'user-1', supabase as never, { type: 'user' },
+      ),
+    ).rejects.toThrow(/tax_municipality/)
+  })
+
   it('rejects a jämkning percentage without an end date (#2058)', async () => {
     const { supabase } = createQueuedMockSupabase()
     await expect(

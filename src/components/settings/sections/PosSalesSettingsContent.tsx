@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
+import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import {
   SettingsBackLink,
   SettingsGroup,
@@ -192,10 +192,7 @@ export function PosSalesSettingsContent() {
           />
         )
       ) : connections === null ? (
-        <div className="space-y-2 pt-8">
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
-        </div>
+        <SettingsLoadingSkeleton groups={[2]} />
       ) : !available ? (
         <SettingsGroup>
           <SettingsRow label={t('unavailable_label')}>

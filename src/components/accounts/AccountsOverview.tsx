@@ -175,7 +175,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_review')}</th>
               <th className={cn(TH_CLASS, 'hidden text-right sm:table-cell')}>{tRec('v2_th_unexplained')}</th>
               <th className={cn(TH_CLASS, 'text-right')}>{t('th_balance')}</th>
-              <th className={cn(TH_CLASS, '!pr-0')} aria-hidden />
+              {/* The row menu's width, before there is a row: without it every
+                  column moved left by a button when the accounts landed. */}
+              <th className={cn(TH_CLASS, '!pr-0')} aria-hidden>
+                {canWrite && <span className="block w-7 pointer-coarse:w-10" />}
+              </th>
             </tr>
           </thead>
           <tbody>

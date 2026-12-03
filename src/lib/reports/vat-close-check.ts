@@ -400,7 +400,7 @@ async function computeVatReportWithRutor(
 }
 
 /** The company's moms_period, as a sentence reads it. */
-const MOMS_PERIOD_SV: Record<MomsPeriod, string> = {
+export const MOMS_PERIOD_SV: Record<MomsPeriod, string> = {
   monthly: 'per månad',
   quarterly: 'per kvartal',
   yearly: 'per helår (räkenskapsår)',
@@ -409,9 +409,10 @@ const MOMS_PERIOD_SV: Record<MomsPeriod, string> = {
 /**
  * The company's moms_period: the cadence it declares VAT in. Null when it is
  * not set or cannot be read; a period is then not called a non-declaration
- * period.
+ * period, and the agent's filing door (gnubok_vat_declaration_submit) has
+ * nothing to hold a period of another cadence against.
  */
-async function readMomsPeriod(supabase: SupabaseClient, companyId: string): Promise<MomsPeriod | null> {
+export async function readMomsPeriod(supabase: SupabaseClient, companyId: string): Promise<MomsPeriod | null> {
   const { data, error } = await supabase
     .from('company_settings')
     .select('moms_period')

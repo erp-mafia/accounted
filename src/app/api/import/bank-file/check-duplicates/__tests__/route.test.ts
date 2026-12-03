@@ -193,4 +193,29 @@ describe('POST /api/import/bank-file/check-duplicates', () => {
       expect(body.data.duplicate_count).toBe(0)
     })
   })
+
+  // A file without a currency column, imported to a EUR account: its rows
+  // are in EUR, so the EUR feed row of the same day and amount is its twin.
+  it('reads rows that state no currency in the settlement account\'s currency', async () => {
+    const eurFeedRow = {
+      id: 'tx-feed', date: TX.date, amount: TX.amount,
+      original_description: TX.description, description: TX.description,
+      import_source: 'enable_banking', bank_connection_id: 'conn-1', currency: 'EUR',
+      external_id: 'eb_1', cash_account_id: 'ca-1932',
+    }
+    enqueue({ data: { currency: 'EUR' } }) // cash_accounts: 1932 is in EUR
+    enqueue({ data: [] }) // booked map
+    enqueue({ data: [eurFeedRow] }) // unbooked map
+    enqueue({ data: [] }) // external_id chunk
+    enqueue({ data: [{ id: 'ca-1932', ledger_account: '1932', iban: 'SE5580000832799876543210', currency: 'EUR', enabled: true, bank_connection_id: 'conn-1' }] })
+
+    const res = await POST(
+      makeRequest({ transactions: [{ ...TX, currency: null }], format: 'seb', settlement_account: '1932' }),
+      { params: Promise.resolve({}) },
+    )
+    const { status, body } = await parseJsonResponse<{ data: DuplicatePreviewResult }>(res)
+
+    expect(status).toBe(200)
+    expect(body.data.duplicate_row_indexes).toEqual([0])
+  })
 })

@@ -2,7 +2,8 @@
  * Räntefördelning, NE R29-R31 (IL 33 kap). Worked examples are Skatteverket's
  * (Räntefördelning, inkomstår 2025: positive 7,96 %, negative 2,96 %) and the
  * swedish-ef-skatteplanering skill (rantefordelning-planning.md: SLR 1,96 %
- * for 2025, 2,55 % for 2026, 2,62 % for 2024).
+ * for 2025, 2,55 % for 2026, 2,62 % for 2024). 2027 takes Riksgälden's
+ * statslåneränta per 30 november 2026, 2,88 % (announced 2026-11-26).
  */
 import { describe, it, expect } from 'vitest'
 import {
@@ -14,6 +15,7 @@ import {
 
 const Y2025 = { periodStart: '2025-01-01', periodEnd: '2025-12-31' }
 const Y2026 = { periodStart: '2026-01-01', periodEnd: '2026-12-31' }
+const Y2027 = { periodStart: '2027-01-01', periodEnd: '2027-12-31' }
 
 function rf(input: Partial<RantefordelningInput> & { kapitalunderlag: number }) {
   return calculateRantefordelning({ resultBeforeRantefordelning: 10_000_000, ...Y2025, ...input })
@@ -43,17 +45,26 @@ describe('calculateRantefordelning: the rate follows the inkomstår', () => {
     expect(rf({ kapitalunderlag: -600_000, ...Y2026 }).r31).toBe(21_300)
   })
 
+  it('uses 8,88 % and 3,88 % for inkomstår 2027 (statslåneräntan 30 november 2026: 2,88 %)', () => {
+    const positive = rf({ kapitalunderlag: 1_000_000, ...Y2027 })
+    expect(positive.r30).toBe(88_800)
+    expect(positive.warnings).toEqual([])
+    expect(positive.items[0].computation).toMatchObject({ incomeYear: 2027, slrPct: 2.88 })
+    // 600 000 x 3,88 % = 23 280.
+    expect(rf({ kapitalunderlag: -600_000, ...Y2027 }).r31).toBe(23_280)
+  })
+
   it('takes the rate of the year the beskattningsår ends in (brutet räkenskapsår)', () => {
     const r = rf({ kapitalunderlag: 1_000_000, periodStart: '2025-07-01', periodEnd: '2026-06-30' })
     expect(r.r30).toBe(85_500)
   })
 
   it('computes nothing for a year whose rate is not known yet, and says so', () => {
-    const r = rf({ kapitalunderlag: 1_000_000, periodStart: '2027-01-01', periodEnd: '2027-12-31' })
+    const r = rf({ kapitalunderlag: 1_000_000, periodStart: '2028-01-01', periodEnd: '2028-12-31' })
     expect(r).toMatchObject({ r30: 0, r31: 0, sparatTillNastaAr: 0, items: [] })
-    expect(r.warnings[0]).toMatch(/inkomstår 2027 är inte känd/)
+    expect(r.warnings[0]).toMatch(/inkomstår 2028 är inte känd/)
     // No räntefördelning applies between -500 000 and 0 kr: nothing to say.
-    expect(rf({ kapitalunderlag: -100_000, periodStart: '2027-01-01', periodEnd: '2027-12-31' }).warnings).toEqual([])
+    expect(rf({ kapitalunderlag: -100_000, periodStart: '2028-01-01', periodEnd: '2028-12-31' }).warnings).toEqual([])
   })
 
   it('drops the öre (SFL 22 kap 1 §)', () => {

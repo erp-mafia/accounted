@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_VERIFIKAT_LIST_QUERY,
+  dateBoundFromShorthand,
   readVerifikatListQuery,
   writeVerifikatListQuery,
   type VerifikatListQuery,
@@ -180,6 +181,28 @@ describe('writeVerifikatListQuery', () => {
     ]
     for (const v of views) {
       expect(read(writeVerifikatListQuery('', v).toString())).toEqual(v)
+    }
+  })
+})
+
+describe('dateBoundFromShorthand', () => {
+  it('reads a year-month as its first day for Från and its last day for Till', () => {
+    expect(dateBoundFromShorthand('2026-03', 'from')).toBe('2026-03-01')
+    expect(dateBoundFromShorthand('2026-03', 'to')).toBe('2026-03-31')
+    expect(dateBoundFromShorthand(' 2026-2 ', 'to')).toBe('2026-02-28')
+    expect(dateBoundFromShorthand('2024-02', 'to')).toBe('2024-02-29')
+    expect(dateBoundFromShorthand('2026-12', 'to')).toBe('2026-12-31')
+  })
+
+  it('reads a bare year as its first and last day', () => {
+    expect(dateBoundFromShorthand('2026', 'from')).toBe('2026-01-01')
+    expect(dateBoundFromShorthand('2026', 'to')).toBe('2026-12-31')
+  })
+
+  it('reads nothing else: a whole date, a month that does not exist, a year out of range, other text', () => {
+    for (const text of ['2026-03-15', '2026-13', '2026-0', '1800', '26-03', 'mars', '']) {
+      expect(dateBoundFromShorthand(text, 'from'), text).toBeNull()
+      expect(dateBoundFromShorthand(text, 'to'), text).toBeNull()
     }
   })
 })

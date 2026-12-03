@@ -182,6 +182,15 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
     return () => { l.left = true; l.popup?.close() }
   }, [])
 
+  // The register job is followed while this step is on screen: leaving it
+  // ends the polling (the job runs on, and the Import page shows it).
+  const onScreen = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    onScreen.current = controller
+    return () => controller.abort()
+  }, [])
+
   async function connect() {
     if (!providerId) return
     setError(null)
@@ -428,7 +437,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
         const results: MigrateResults = resources.length > 0
           ? await providerImportRegisters(consentId, resources, (imported, total) => {
             setRegText(total > 0 ? t('reg_progress', { imported, total }) : t('reg_running'))
-          })
+          }, onScreen.current?.signal)
           : {}
         if (opts.anl) {
           const assets = await providerMigrate(consentId, { importAssets: true }, (step) => { if (step) setRegText(step) })
@@ -531,6 +540,12 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
               ? t('provider_sie_instead_note', { provider: provName })
               : t('provider_sie_instead_note_generic')}
           </p>
+          {/* The login is not at hand: the bank need not wait for it, and the act comes back here after. */}
+          {phase === 'connect' && flags.hasBanking && !ctx.findings?.bank.connected ? (
+            <Button variant="ghost" className="mt-2 text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>
+              {t('bank_first')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {phase === 'loading' ? <Wait text={t('provider_reading', { provider: provName })} /> : null}

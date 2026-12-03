@@ -16,6 +16,7 @@ vi.mock('../migration-job-worker', () => ({
 vi.mock('../provider-client', () => ({ ensureConsentSourceIdentity: ensureIdentity, ProviderCompanyMismatchError: MismatchError }))
 import { migrationJobRoutes } from '../migration-job-routes'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { failureEndsPolling } from '@/lib/http/failed-request'
 import { VismaApiError } from '@/lib/providers/visma/client'
 const id = '5c4da29a-b51a-44ef-9705-fcf437d6c658'
 const route = (method: string, path = '/migration-jobs') => migrationJobRoutes.find(r => r.method === method && r.path === path)!.handler
@@ -90,6 +91,14 @@ describe('migration job API', () => {
   it('returns 404 instead of foreign-job metadata', async () => {
     const { ctx, mockResult } = context(); mockResult({ data: null })
     expect((await route('GET')(new Request(`http://localhost/api/jobs?jobId=${id}`), ctx)).status).toBe(404)
+  })
+  // The progress screens stop polling at that 404 (failureEndsPolling), so it
+  // must mean the job is not there, never that it could not be read.
+  it('answers a job it does not have with the 404 that ends a poll, and a failed read with none', async () => {
+    const missing = context(); missing.mockResult({ data: null })
+    expect(failureEndsPolling(await route('GET')(new Request(`http://localhost/api/jobs?jobId=${id}`), missing.ctx))).toBe(true)
+    const unread = context(); unread.mockResult({ data: null, error: { message: 'canceling statement due to statement timeout' } })
+    await expect(route('GET')(new Request(`http://localhost/api/jobs?jobId=${id}`), unread.ctx)).rejects.toThrow('statement timeout')
   })
 })
 

@@ -9,11 +9,13 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
+import { addMonthsIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { executionDateFor, previousBankDayIso } from '@/lib/payments/bank-days'
 import { SIGNED_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
-import { isSkattekontoPaymentUnderway, type SkattekontoPaymentSigning } from './skattekonto-underway'
+import { isSkattekontoPaymentUnderway, skattekontoDuplicateRank, type SkattekontoPaymentSigning } from './skattekonto-underway'
 import type { PaymentOrderRow } from './types'
+import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 
 /**
  * An open skattekonto order: from the draft until the bank accepted it. The
@@ -203,4 +205,122 @@ export async function skattekontoDayRefusal(
     claimed.set(to, order.id)
   }
   return null
+}
+
+/** A bank payment to the skattekonto that may already pay a declaration (possible_duplicate). */
+export interface SkattekontoPaymentLike {
+  id: string
+  status: PaymentOrderStatus
+  amount: number | string
+  requested_execution_date: string
+  executed_at: string | null
+  created_at: string
+  /** The order's signing, as the signed rule reads it (skattekonto-underway.ts). */
+  signing: SkattekontoPaymentSigning | SkattekontoPaymentSigning[] | null
+  /** Executed or signed: the bank pays it (skattekontoPaymentPaysDeclaration). */
+  pays: boolean
+}
+
+/**
+ * The bank payments to the skattekonto made since `since` for exactly
+ * `amount`: each may already pay the declaration. Executed, or not gone out
+ * yet (from the draft to accepted by the bank): the database holds one open
+ * order per execution day, not one per company (create_skattekonto_payment_order),
+ * so an unsigned order left by a signing that never finished takes a new
+ * payment on its own day as an addition, and on another day stands beside it
+ * as a second payment. Every one is answered, in no particular order: the
+ * warnings are put in order by payingFirst.
+ */
+export async function readSkattekontoPaymentsLike(
+  supabase: SupabaseClient,
+  companyId: string,
+  amount: number,
+  since: string,
+): Promise<SkattekontoPaymentLike[]> {
+  return (await readSkattekontoPaymentsSince(supabase, companyId, since)).filter((row) => roundOre(Number(row.amount)) === amount)
+}
+
+/**
+ * The company's bank payments to the skattekonto made from the Swedish
+ * calendar day `since` on (its midnight in Stockholm, not in UTC) that have
+ * not ended unpaid, each with whether it pays (skattekontoPaymentPaysDeclaration
+ * of its own amount): the one read readSkattekontoPaymentsLike and
+ * skattekontoOrdersDuplicates match amounts in.
+ */
+async function readSkattekontoPaymentsSince(supabase: SupabaseClient, companyId: string, since: string): Promise<SkattekontoPaymentLike[]> {
+  const { data, error } = await supabase
+    .from('payment_orders')
+    .select(
+      'id, status, amount, requested_execution_date, executed_at, created_at, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at)',
+    )
+    .eq('company_id', companyId)
+    .eq('purpose', 'skattekonto')
+    .in('status', [...OPEN_SKATTEKONTO_ORDER_STATUSES, 'executed'])
+    .gte('created_at', stockholmWallTimeToUtc(since, '00:00').toISOString())
+  if (error) throw error
+  const nowMs = Date.now()
+  return ((data ?? []) as Array<Omit<SkattekontoPaymentLike, 'pays'>>).map((row) => ({
+    ...row,
+    pays: skattekontoPaymentPaysDeclaration(row, roundOre(Number(row.amount)), nowMs),
+  }))
+}
+
+/** The order the possible_duplicate warnings are given in (skattekontoDuplicateRank). */
+export function payingFirst(row: SkattekontoPaymentLike): number {
+  return skattekontoDuplicateRank(row)
+}
+
+/** The possible_duplicate warning for a payment of the same amount. */
+export function possibleDuplicateOf(paid: SkattekontoPaymentLike): SkattekontoPaymentWarning {
+  return {
+    code: 'possible_duplicate',
+    payment_order_id: paid.id,
+    executed_at: paid.executed_at,
+    status: paid.status,
+    requested_execution_date: paid.requested_execution_date,
+    pays_declaration: paid.pays,
+  }
+}
+
+/** A skattekonto order about to be signed, as the duplicate check reads it. */
+export interface SkattekontoOrderToSign {
+  id: string
+  amount: number | string
+  created_at: string
+}
+
+/**
+ * The possible_duplicate warnings, by order id, for skattekonto orders about
+ * to be signed (Betalningar, Hem's Signera row, a signing link): the check a
+ * new payment gets (the same read, in payingFirst order) for each order's own
+ * amount, so a payment is named the same way when it is made and when it is
+ * signed. An order does not record the declaration it pays, and one made in
+ * a month pays that month's declaration or the month before's (an AGI is paid
+ * from its own month on, paid_from), so the payments named are those made
+ * from the first day of the month before the order's own. Only the order
+ * itself is left out: another of the same amount signed in the same BankID is
+ * the double payment itself, and is named. One read for all the orders, from
+ * the earliest of their days, whatever their number.
+ */
+export async function skattekontoOrdersDuplicates(
+  supabase: SupabaseClient,
+  companyId: string,
+  orders: readonly SkattekontoOrderToSign[],
+): Promise<Map<string, SkattekontoPaymentWarning[]>> {
+  const named = new Map<string, SkattekontoPaymentWarning[]>()
+  if (orders.length === 0) return named
+  const sinceOf = (order: SkattekontoOrderToSign) => addMonthsIso(`${todayIsoStockholm(new Date(order.created_at)).slice(0, 7)}-01`, -1)
+  const rows = await readSkattekontoPaymentsSince(supabase, companyId, orders.map(sinceOf).sort()[0]!)
+  for (const order of orders) {
+    const amount = roundOre(Number(order.amount))
+    const since = sinceOf(order)
+    named.set(
+      order.id,
+      rows
+        .filter((row) => row.id !== order.id && roundOre(Number(row.amount)) === amount && todayIsoStockholm(new Date(row.created_at)) >= since)
+        .sort((a, b) => payingFirst(a) - payingFirst(b))
+        .map(possibleDuplicateOf),
+    )
+  }
+  return named
 }

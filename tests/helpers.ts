@@ -439,6 +439,7 @@ export function makeCompanySettings(
     // (ML 17 kap. 24 §). Tests exercising the missing-number state override
     // vat_number to null explicitly.
     vat_registered: true,
+    vat_small_business_exemption: false,
     vat_number: 'SE556012579001',
     moms_period: 'quarterly',
     periodisk_sammanstallning_period: 'quarterly',

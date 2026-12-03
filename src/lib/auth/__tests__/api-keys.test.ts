@@ -338,6 +338,58 @@ describe('validateApiKey', () => {
     expect(result).toEqual({ error: 'Invalid API key', status: 401 })
   })
 
+  // The MCP handshake is authenticated without counting (migration
+  // 20261201214500): count false sends p_count false, and the default keeps
+  // the one-argument call every other door makes.
+  describe('the per-minute count', () => {
+    const ROW = { user_id: 'u1', company_id: 'c1', api_key_id: 'key-1', scopes: null, rate_limited: false }
+
+    it('counts by default: the key hash only', async () => {
+      const mockRpc = vi.fn().mockResolvedValue({ data: [ROW], error: null })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+
+      await validateApiKey('gnubok_sk_test-key-value')
+      expect(mockRpc).toHaveBeenCalledTimes(1)
+      expect(mockRpc.mock.calls[0][1]).toEqual({ p_key_hash: hashApiKey('gnubok_sk_test-key-value') })
+    })
+
+    it('count false authenticates with p_count false', async () => {
+      const mockRpc = vi.fn().mockResolvedValue({ data: [ROW], error: null })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+
+      const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
+      expect(mockRpc).toHaveBeenCalledTimes(1)
+      expect(mockRpc.mock.calls[0][1]).toEqual({ p_key_hash: hashApiKey('gnubok_sk_test-key-value'), p_count: false })
+      expect(result).toMatchObject({ userId: 'u1', companyId: 'c1', apiKeyId: 'key-1' })
+    })
+
+    it('asks again, counted, on a database without p_count', async () => {
+      const mockRpc = vi
+        .fn()
+        .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
+        .mockResolvedValueOnce({ data: [ROW], error: null })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+
+      const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
+      expect(mockRpc).toHaveBeenCalledTimes(2)
+      expect(mockRpc.mock.calls[1][1]).toEqual({ p_key_hash: hashApiKey('gnubok_sk_test-key-value') })
+      expect(result).toMatchObject({ userId: 'u1', apiKeyId: 'key-1' })
+    })
+
+    it('does not ask again on any other failure: the key is refused', async () => {
+      const mockRpc = vi.fn().mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockCreateClient.mockReturnValue({ rpc: mockRpc } as any)
+
+      const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
+      expect(mockRpc).toHaveBeenCalledTimes(1)
+      expect(result).toEqual({ error: 'Invalid API key', status: 401 })
+    })
+  })
+
   it('rejects when RPC returns empty data array', async () => {
     setupMockRpc({ data: [], error: null })
 

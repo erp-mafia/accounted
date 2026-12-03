@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { Skeleton } from '@/components/ui/skeleton'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -136,11 +136,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
         </div>
 
         {isLoading ? (
-          <div aria-busy className="space-y-3 py-3">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-4 w-full" />
-            ))}
-          </div>
+          <SettingsListSkeleton lineClassName="h-7" />
         ) : clients.length === 0 ? (
           <EmptyState
             icon={GlobeAltIcon}

@@ -176,7 +176,7 @@ export const lunarFormat: BankFileFormat = {
         date: normalizedDate,
         description: (description || 'Unknown').trim(),
         amount,
-        currency: 'SEK',
+        currency: null,
         balance: isNaN(balance as number) ? null : balance,
         reference: null,
         counterparty: null,

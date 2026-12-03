@@ -5,13 +5,13 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { Button } from '@/components/ui/button'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { StartCard } from '@/components/dashboard/StartCard'
-import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { BanknotesIcon, PlusIcon, UsersIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -162,7 +162,8 @@ export default function SalaryPage() {
     return {
       key,
       // Same YYYY-MM the new run gets in the table below and in its own title.
-      label: extra ? t('start_extra_run_for_period', { period: key }) : t('start_run_for_period', { period: key }),
+      label: extra ? t('start_extra_run_for_period', { period: key }) : t('start_run'),
+      suffix: extra ? undefined : key,
       icon: PlusIcon,
       description: extra
         ? t('start_extra_run_choice')
@@ -189,19 +190,26 @@ export default function SalaryPage() {
   const header = (
     <div className="page-header page-header-wrap flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <h1 className="page-header-title">{tNav('v2_salary_runs')}</h1>
+      {/* One primary in the top bar; Anställda is the sidebar row beside
+          Lönekörningar (and in the phone's Mer sheet). */}
       <PageHeaderActions className="flex items-center gap-4">
-        <Link href="/salary/employees" className={QUIET_LINK_CLASS}>
-          {t('employees')}
-        </Link>
         {canWrite &&
           !firstTime &&
           (choices ? (
             <SplitButton
+              key="choices"
               options={startOptions}
               initialModeKey={defaultChoice ? formatRunPeriod(defaultChoice) : undefined}
             />
+          ) : loading ? (
+            // The months are not known yet: the same button with its period's
+            // room kept, so the title beside it keeps its width on a phone.
+            <SplitButton
+              key="loading"
+              options={[{ key: 'loading', label: t('start_run'), suffix: null, icon: PlusIcon, disabled: true, onSelect: () => {} }]}
+            />
           ) : (
-            <Button size="toolbar" onClick={() => startRun(null)} disabled={loading} loading={startingKey !== null}>
+            <Button size="toolbar" onClick={() => startRun(null)} loading={startingKey !== null}>
               {startingKey === null && <PlusIcon className="h-4 w-4" />}
               {t('start_run')}
             </Button>
@@ -214,16 +222,15 @@ export default function SalaryPage() {
     return (
       <div className="space-y-8">
         {header}
-        <LateReveal>
-          {[1, 2, 3].map(i => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-28" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-20" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { bar: 'w-28', cell: 'w-full' },
+            { bar: 'w-20' },
+            { bar: 'w-20', right: true },
+            { bar: 'w-20', right: true },
+          ]}
+        />
       </div>
     )
   }

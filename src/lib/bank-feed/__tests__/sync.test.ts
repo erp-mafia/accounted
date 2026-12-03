@@ -263,6 +263,32 @@ describe('syncOpenPaymentsAccount', () => {
     expect(plain).not.toHaveProperty('otherCurrency')
   })
 
+  it('takes the available balance when the bank reports no booked one, as Enable Banking does, and keeps the old figure when it reports neither', async () => {
+    const now = Date.parse('2026-12-01T15:31:00Z')
+    const run = (connect: BankFeedConnect, acc: BankFeedAccount) => syncOpenPaymentsAccount({} as never, {
+      companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: acc, fromDate: '2026-11-25', toDate: '2026-12-01', bankRoute: ROUTE, party: PARTY, connect, now,
+    })
+    const stale = () => ({ ...account(), balance: 100, available_balance: 100, balance_updated_at: '2026-11-26T09:41:03.637Z' })
+
+    const onlyAvailable = stale()
+    await run(fakeConnect({ balances: vi.fn().mockResolvedValue({ booked: null, available: 2500.5 }) }), onlyAvailable)
+    expect(onlyAvailable).toMatchObject({ balance: 2500.5, available_balance: 2500.5, balance_updated_at: '2026-12-01T15:31:00.000Z' })
+
+    const neither = stale()
+    await run(fakeConnect({ balances: vi.fn().mockResolvedValue({ booked: null, available: null }) }), neither)
+    expect(neither).toMatchObject({ balance: 100, available_balance: 100, balance_updated_at: '2026-11-26T09:41:03.637Z' })
+
+    // A booked balance of zero is a balance: the available figure never replaces it.
+    const empty = stale()
+    await run(fakeConnect({ balances: vi.fn().mockResolvedValue({ booked: 0, available: 500 }) }), empty)
+    expect(empty).toMatchObject({ balance: 0, available_balance: 500, balance_updated_at: '2026-12-01T15:31:00.000Z' })
+
+    const onlyBooked = { ...account(), balance_updated_at: '2026-11-26T09:41:03.637Z' }
+    await run(fakeConnect({ balances: vi.fn().mockResolvedValue({ booked: 750, available: null }) }), onlyBooked)
+    expect(onlyBooked).toMatchObject({ balance: 750, balance_updated_at: '2026-12-01T15:31:00.000Z' })
+    expect(onlyBooked.available_balance).toBeUndefined()
+  })
+
   it('lets a consent that is over fail the sync even from the balance read, and swallows any other balance failure', async () => {
     const over = fakeConnect({ balances: vi.fn().mockRejectedValue(new ConsentOverError('over')) })
     await expect(syncOpenPaymentsAccount({} as never, { companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: account(), fromDate: '2026-09-01', toDate: '2026-10-12', bankRoute: ROUTE, party: PARTY, connect: over }))

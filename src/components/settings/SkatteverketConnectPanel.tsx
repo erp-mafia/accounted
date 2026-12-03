@@ -64,6 +64,8 @@ interface SystemConnectionState {
   cert?: { notAfter: string; daysUntilExpiry: number; expiresSoon: boolean } | null
   /** Where the appointment stands (lib/skatteverket/ombud-appointment.ts). */
   appointment?: OmbudAppointment
+  /** The company's connection row, null before any opt-in. */
+  connection?: { status: string } | null
 }
 
 /** Live warning inside a settings group: one warning-tone line, no banner. */
@@ -148,12 +150,13 @@ export function SkatteverketConnectPanel({
       {system === null ? (
         <SettingsGroup>
           <SettingsRow label={t('title')} borderless>
-            <SettingsRowNote>{t('loading_status')}</SettingsRowNote>
+            <SettingsRowNote className="flex min-h-7 items-center pointer-coarse:min-h-10">{t('loading_status')}</SettingsRowNote>
           </SettingsRow>
         </SettingsGroup>
       ) : (
         <>
           {ombudAvailable && <OmbudStep state={system} reload={loadSystem} />}
+          {!ombudAvailable && hasLiveConnection(system) && <LeftoverOmbudStep reload={loadSystem} />}
           <SkatteverketPersonalConnectionCard
             secondary={ombudAvailable}
             readsCovered={ombudAvailable && readsRunOnOmbud(system.appointment)}
@@ -169,6 +172,77 @@ const NOT_APPOINTED: OmbudAppointment = { state: 'none', predatesOptIn: false }
 /** The background reads run on läsombud: with it granted, the BankID login is only for submitting. */
 function readsRunOnOmbud(appointment: OmbudAppointment | undefined): boolean {
   return appointment !== undefined && 'roles' in appointment && appointment.roles.lasombud === 'granted'
+}
+
+/**
+ * Every row but a revoked one keeps the ombud in use (waiting, partial or
+ * appointed) and blocks the migration reset as an active integration, so the
+ * company can end it here. Skatteverket keeps the appointment until it is
+ * withdrawn there.
+ */
+function hasLiveConnection(state: SystemConnectionState): boolean {
+  return state.connection != null && state.connection.status !== 'revoked'
+}
+
+/** Koppla från: marks the company's ombud row revoked, then reloads the card. */
+function useOmbudDisconnect(reload: () => Promise<void>) {
+  const t = useTranslations('settings_skatteverket_connect')
+  const { appName } = useBranding()
+  const { toast } = useToast()
+  const [disconnecting, setDisconnecting] = useState(false)
+
+  async function disconnect() {
+    setDisconnecting(true)
+    try {
+      const res = await fetch('/api/extensions/ext/skatteverket/system-connection', { method: 'DELETE' })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: unknown }
+        toast({
+          title: t('ombud_disconnect_failed'),
+          description: body.error ? getUserErrorMessage(body) : undefined,
+          variant: 'destructive',
+        })
+        return
+      }
+      toast({ title: t('ombud_disconnected'), description: t('ombud_disconnected_hint', { appName }) })
+      await reload()
+    } catch {
+      toast({ title: t('ombud_disconnect_failed'), variant: 'destructive' })
+    } finally {
+      setDisconnecting(false)
+    }
+  }
+
+  return { disconnect, disconnecting }
+}
+
+/**
+ * The ombud row of a company that no longer has the ombud step (the
+ * Skatteverket feature ended with its trial): the row it opted into still
+ * counts as live, so Koppla från is offered and nothing else.
+ */
+function LeftoverOmbudStep({ reload }: { reload: () => Promise<void> }) {
+  const { canWrite, lockedTitle } = useViewerLock()
+  const t = useTranslations('settings_skatteverket_connect')
+  const { disconnect, disconnecting } = useOmbudDisconnect(reload)
+  return (
+    <SettingsGroup label={t('system_title')}>
+      <SettingsRow label={t('system_status_label')}>
+        <SettingsRowNote>{t('ombud_still_connected')}</SettingsRowNote>
+        <SettingsRowEnd>
+          <Button
+            variant="outline"
+            onClick={() => void disconnect()}
+            loading={disconnecting}
+            disabled={!canWrite}
+            title={lockedTitle ?? undefined}
+          >
+            {t('disconnect')}
+          </Button>
+        </SettingsRowEnd>
+      </SettingsRow>
+    </SettingsGroup>
+  )
 }
 
 /**
@@ -191,6 +265,8 @@ function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: ()
   const { appoint, linking, checking } = useOmbudAppointWithToasts(() => {
     void reload()
   })
+  const { disconnect, disconnecting } = useOmbudDisconnect(reload)
+  const canDisconnect = hasLiveConnection(state)
 
   const appointment = state.appointment ?? NOT_APPOINTED
   const roles = 'roles' in appointment ? appointment.roles : null
@@ -261,26 +337,59 @@ function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: ()
     </div>
   )
 
-  const busy = linking || checking
+  const busy = linking || checking || disconnecting
 
   return (
     <SettingsGroup label={t('system_title')}>
       <SettingsRow label={t('system_status_label')} help={help}>
         {status}
-        {!done && (
+        {(!done || canDisconnect) && (
           <SettingsRowEnd>
             {/* Waiting: the signature may be unfinished, so the same button
                 opens the link again, quieter, as on Hem and Kom igång. */}
-            <Button
-              variant={appointment.state === 'waiting' ? 'outline' : 'default'}
-              onClick={() => void appoint()}
-              loading={busy}
-              disabled={!canWrite}
-              title={lockedTitle ?? t('system_deeplink_hint', { appName })}
-            >
-              {!busy && <ArrowTopRightOnSquareIcon className="h-4 w-4" />}
-              {appointment.state === 'waiting' ? tOmbud('reopen') : t('system_deeplink', { appName })}
-            </Button>
+            {!done && (
+              <Button
+                variant={appointment.state === 'waiting' ? 'outline' : 'default'}
+                onClick={() => void appoint()}
+                loading={linking || checking}
+                disabled={!canWrite || disconnecting}
+                title={lockedTitle ?? t('system_deeplink_hint', { appName })}
+              >
+                {!(linking || checking) && <ArrowTopRightOnSquareIcon className="h-4 w-4" />}
+                {appointment.state === 'waiting' ? tOmbud('reopen') : t('system_deeplink', { appName })}
+              </Button>
+            )}
+            {/* One button per row, as for BankID below: beside the appoint
+                button, Koppla från waits behind "...". */}
+            {canDisconnect && !done && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label={t('more_actions')}
+                    disabled={!canWrite || busy}
+                    title={lockedTitle ?? undefined}
+                  >
+                    <EllipsisHorizontalIcon className="h-[15px] w-[15px]" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => void disconnect()}>{t('disconnect')}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {canDisconnect && done && (
+              <Button
+                variant="outline"
+                onClick={() => void disconnect()}
+                loading={disconnecting}
+                disabled={!canWrite}
+                title={lockedTitle ?? undefined}
+              >
+                {t('disconnect')}
+              </Button>
+            )}
           </SettingsRowEnd>
         )}
       </SettingsRow>
@@ -551,7 +660,7 @@ function SkatteverketPersonalConnectionCard({
     return (
       <SettingsGroup label={groupLabel}>
         <SettingsRow label={rowLabel} help={rowHelp} borderless>
-          <SettingsRowNote>{t('loading_status')}</SettingsRowNote>
+          <SettingsRowNote className="flex min-h-7 items-center pointer-coarse:min-h-10">{t('loading_status')}</SettingsRowNote>
         </SettingsRow>
       </SettingsGroup>
     )

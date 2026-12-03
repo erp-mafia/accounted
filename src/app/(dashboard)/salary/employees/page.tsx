@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
@@ -102,15 +102,14 @@ export default function EmployeesPage() {
       )}
 
       {loading ? (
-        <LateReveal>
-          {[1, 2, 3].map(i => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="hidden h-3.5 w-28 md:block" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-28', cell: 'hidden md:table-cell' },
+            { bar: 'w-20', right: true },
+          ]}
+        />
       ) : loadFailed ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void refreshEmployees()} />
       ) : visibleEmployees.length === 0 ? (
@@ -177,7 +176,7 @@ export default function EmployeesPage() {
                         : emp.monthly_salary ? formatRowAmount(emp.monthly_salary) : '-'}
                     </td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums sm:table-cell')}>
-                      {emp.employment_degree}%
+                      {emp.employment_degree} %
                     </td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums text-muted-foreground md:table-cell')}>
                       {emp.tax_table_number ? t('tax_table_format', { table: emp.tax_table_number, column: emp.tax_column ?? '' }) : '-'}
