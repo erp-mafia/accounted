@@ -18,6 +18,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import { tools, isStagingTool, STAGE_BRIDGE_TARGETS } from '../server'
 import { toToolError } from '../tool-result'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
+import { paymentOrdersList } from '@/lib/operations/payment-orders'
 import {
   registerPaymentInitiationProvider,
   resetPaymentInitiationProviders,
@@ -111,6 +112,20 @@ describe('bank payment tools', () => {
     expect(STAGE_BRIDGE_TARGETS.map((t) => t.name)).toEqual(expect.arrayContaining(['gnubok_prepare_payments', 'gnubok_cancel_payment_order']))
     expect(TOOL_SCOPE_MAP.gnubok_prepare_payments).toBe('suppliers:write')
     expect(TOOL_SCOPE_MAP.gnubok_list_payment_orders).toBe('suppliers:read')
+  })
+
+  it('names open as a value of status, never beside the parameters as if it were one', () => {
+    // "Filter by status, open, or supplier_invoice_id" read as three
+    // parameters: agents sent { open: true }, refused as an unknown parameter.
+    const list = tool('gnubok_list_payment_orders')
+    const properties = (list.inputSchema as { properties: Record<string, { enum?: unknown[] }> }).properties
+    expect(Object.keys(properties)).not.toContain('open')
+    expect(properties.status.enum).toEqual(expect.arrayContaining(['open', 'all']))
+    expect(list.description).toContain('Filter by status (one status, "open" for orders not yet closed, or "all") or by supplier_invoice_id.')
+    expect(list.description.length).toBeLessThanOrEqual(280)
+    expect(paymentOrdersList.docs.description).toContain(
+      'Filter by status (one status, open for everything not yet closed, or all) or by supplier_invoice_id.',
+    )
   })
 
   it('offers no tool that approves, signs or resolves a bank payment', () => {
