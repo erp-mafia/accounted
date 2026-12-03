@@ -83,27 +83,28 @@ describe('supplierInvoiceIngestMatcher', () => {
     expect(updates).toEqual([])
   })
 
-  it('hints the invoice whose supplier the bank text names, and claims it', async () => {
-    const { batch, updates, result, logMatch } = setup([invoice('si-a'), invoice('si-b', { supplier: windows })])
+  it('gives no hint when the text names one of the two suppliers', async () => {
+    // A name word is found inside longer words too, so it does not decide.
+    const { batch, updates } = setup([invoice('si-a'), invoice('si-b', { supplier: windows })])
 
-    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('FÖNSTERPUTSARNA'))).toBe('explained')
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('FÖNSTERPUTSARNA'))).toBe('none')
 
-    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
-    expect(logMatch).toHaveBeenCalledWith('tx-1', 'auto_suggested', {
-      supplierInvoiceId: 'si-b',
-      matchConfidence: 0.85,
-      matchMethod: 'amount_date',
-    })
-    expect(result.auto_matched_invoices).toBe(1)
-    expect(batch.pools.supplierInvoices.map((inv) => inv.id)).toEqual(['si-a'])
+    expect(updates).toEqual([])
   })
 
-  it('hints the one invoice of the amount, as before', async () => {
-    const { batch, updates } = setup([invoice('si-a'), invoice('si-other', { total: 641, remaining_amount: 641 })])
+  it('hints the one invoice of the amount, and claims it, as before', async () => {
+    const { batch, updates, result, logMatch } = setup([invoice('si-a'), invoice('si-other', { total: 641, remaining_amount: 641 })])
 
     expect(await supplierInvoiceIngestMatcher.match(batch, undefined, row('Bg-betalning'))).toBe('explained')
 
     expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-a' }])
+    expect(logMatch).toHaveBeenCalledWith('tx-1', 'auto_suggested', {
+      supplierInvoiceId: 'si-a',
+      matchConfidence: 0.85,
+      matchMethod: 'amount_date',
+    })
+    expect(result.auto_matched_invoices).toBe(1)
+    expect(batch.pools.supplierInvoices.map((inv) => inv.id)).toEqual(['si-other'])
   })
 
   it('leaves the hint a re-read row carries when the new reading is a tie', async () => {

@@ -15,12 +15,13 @@
  * weeks before the due date: still auto-matches.
  *
  * Every open invoice is scored, each at the strongest pass it meets, and the
- * strongest one is the answer. When the runner-up scores the same and nothing
- * else in the row tells the two apart (the payee giro it was paid to, then the
- * supplier the bank text names), there is no answer: which invoice the payment
- * paid is the person's call, as for a customer payment (offeredInvoiceMatch in
- * invoice-matching.ts). The first invoice by id was offered instead, whichever
- * of them the payment paid, sometimes another supplier's.
+ * strongest one is the answer. When the runner-up scores the same and the row
+ * was not paid to a giro that only one of them names, there is no answer:
+ * which invoice the payment paid is the person's call, as for a customer
+ * payment (offeredInvoiceMatch in invoice-matching.ts). The first invoice by id
+ * was offered instead, whichever of them the payment paid, sometimes another
+ * supplier's. The supplier's name in the bank text does not decide a tie: the
+ * name reading (Pass 4) finds a name word inside any longer word.
  *
  * Amounts are only ever compared inside one currency (passes 2-4): same
  * currency → raw magnitudes, different currencies → both sides converted to SEK
@@ -48,8 +49,6 @@ interface ScoredInvoice {
   match: SupplierInvoiceMatch
   /** The row was paid to a giro the invoice or its supplier card names. */
   paidToGiro: boolean
-  /** The bank text names the invoice's supplier. */
-  namesSupplier: boolean
 }
 
 /**
@@ -168,7 +167,6 @@ function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiro
   const scored = (confidence: number, matchMethod: SupplierInvoiceMatch['matchMethod']): ScoredInvoice => ({
     match: { supplierInvoice: invoice, confidence, matchMethod },
     paidToGiro: paidToInvoiceGiro(transaction, invoice, txGiros),
-    namesSupplier: namesInvoiceSupplier(transaction, invoice),
   })
 
   // Pass 1: Payment reference/OCR exact match → 0.98
@@ -206,15 +204,12 @@ function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiro
 
 /**
  * The order of two invoices for one row: the higher confidence first;
- * between equal scores, the one whose giro the row was paid to, then the one
- * whose supplier the bank text names. 0 when nothing tells them apart.
+ * between equal scores, the one whose giro the row was paid to (two suppliers
+ * can print the same OCR number; the payee giro says which of them was paid).
+ * 0 when nothing tells them apart.
  */
 function compareScored(a: ScoredInvoice, b: ScoredInvoice): number {
-  return (
-    b.match.confidence - a.match.confidence ||
-    Number(b.paidToGiro) - Number(a.paidToGiro) ||
-    Number(b.namesSupplier) - Number(a.namesSupplier)
-  )
+  return b.match.confidence - a.match.confidence || Number(b.paidToGiro) - Number(a.paidToGiro)
 }
 
 /**
