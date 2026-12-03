@@ -320,6 +320,15 @@ describe('handleTeamCheckoutCompleted', () => {
     ).resolves.toBeUndefined()
   })
 
+  it('makes the card entered at a new checkout the default, over the card an ended subscription left', async () => {
+    const { db } = world([])
+    const { stripe, retrieve, customersRetrieve, customersUpdate } = stripeMock()
+    customersRetrieve.mockResolvedValue({ invoice_settings: { default_payment_method: 'pm_expired' } })
+    retrieve.mockResolvedValue(subscription({ default_payment_method: 'pm_new' }, 1))
+    await handleTeamCheckoutCompleted(db, stripe, session({ team_id: TEAM, activate_company_id: A }))
+    expect(customersUpdate).toHaveBeenCalledWith('cus_team', { invoice_settings: { default_payment_method: 'pm_new' } })
+  })
+
   it('adds no company that is not the byrå client, and ends the subscription that has nothing to pay for', async () => {
     const { db, writes } = world([])
     const { stripe, retrieve, cancel } = stripeMock()

@@ -336,14 +336,21 @@ export async function handleTeamSubscriptionEvent(db: SupabaseClient, stripe: St
  * Ends every live subscription of the byrå's customer but the oldest: two
  * checkouts completed at the same moment both pass the mirror check before
  * either writes it, and each completion sweeps the same way, so the byrå
- * keeps one whichever finishes first. Returns the one kept, or null when the
- * customer has none live.
+ * keeps one whichever finishes first. The mirror names the kept one before
+ * any other ends, so the others' end events change nothing (they are not the
+ * mirror's). Returns the one kept, or null when the customer has none live.
  */
-async function sweepDuplicates(stripe: Stripe, teamId: string, customerId: string): Promise<Stripe.Subscription | null> {
+async function sweepDuplicates(
+  db: SupabaseClient,
+  stripe: Stripe,
+  teamId: string,
+  customerId: string,
+): Promise<Stripe.Subscription | null> {
   const { data } = await stripe.subscriptions.list({ customer: customerId, limit: 20 })
   const live = data
     .filter((s) => s.metadata?.team_id === teamId && holdsTheByra(s.status))
     .sort((a, b) => a.created - b.created || a.id.localeCompare(b.id))
+  if (live.length > 1) await applyTeamSubscription(db, teamId, live[0]!)
   for (const duplicate of live.slice(1)) {
     log.warn('a second byrå subscription beside the oldest: ended, credited', { teamId, subscriptionId: duplicate.id })
     try {
@@ -403,9 +410,12 @@ export async function handleTeamCheckoutCompleted(
     }
   }
 
+  // The card entered at this checkout is the byrå's newest: it becomes the
+  // customer's default, over a card an ended subscription left there.
+  await moveCardToCustomer(stripe, sub, { newest: true })
   const customerId = idOf(sub.customer as Stripe.Customer | string)
-  const kept = (customerId && (await sweepDuplicates(stripe, teamId, customerId))) || sub
-  await moveCardToCustomer(stripe, kept)
+  const kept = (customerId && (await sweepDuplicates(db, stripe, teamId, customerId))) || sub
+  if (kept.id !== sub.id) await moveCardToCustomer(stripe, kept)
   // The completion is when the first company joins: a subscription still
   // without one (the company left the byrå while its card was entered) has
   // nothing to pay for and ends, credited.
@@ -417,13 +427,16 @@ export async function handleTeamCheckoutCompleted(
  * Checkout keeps the card on the subscription, and a card the byrå changes in
  * the portal (Byt kort) becomes the customer's default only: the
  * subscription's own card would go on being charged. So the subscription's
- * card leaves it, and becomes the customer's default when the customer has
- * none: a default the customer has is the newer card, set in the portal. The
- * subscription then charges the customer's default, whatever card the byrå
- * changes to later. Run on the completion and on every event after, so a
- * move that failed is made again; one already made finds nothing to move.
+ * card leaves it, and the subscription then charges the customer's default,
+ * whatever card the byrå changes to later.
+ *
+ * At a checkout's completion its card is the newest the byrå entered and
+ * becomes the default (`newest`). On every event after, a move that failed
+ * is made again, and the card becomes the default only where the customer
+ * has none: a default it has is the newer card, set in the portal. A move
+ * already made finds nothing to move.
  */
-export async function moveCardToCustomer(stripe: Stripe, sub: Stripe.Subscription): Promise<void> {
+export async function moveCardToCustomer(stripe: Stripe, sub: Stripe.Subscription, options: { newest?: boolean } = {}): Promise<void> {
   const card = idOf(sub.default_payment_method as Stripe.PaymentMethod | string | null)
   const customerId = idOf(sub.customer as Stripe.Customer | string)
   if (!card || !customerId) return
@@ -433,7 +446,9 @@ export async function moveCardToCustomer(stripe: Stripe, sub: Stripe.Subscriptio
       'deleted' in customer && customer.deleted
         ? null
         : idOf((customer as Stripe.Customer).invoice_settings?.default_payment_method as Stripe.PaymentMethod | string | null)
-    if (!customerCard) await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: card } })
+    if (options.newest ? customerCard !== card : !customerCard) {
+      await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: card } })
+    }
     // An empty value clears the subscription's own card; with none, Stripe
     // charges the customer's default.
     await stripe.subscriptions.update(sub.id, { default_payment_method: '' })

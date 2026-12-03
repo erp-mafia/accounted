@@ -13,6 +13,8 @@
 --      'byra': the byrå pays, counted in its subscription. 'company': the byrå
 --      asked the company to start its own subscription; requested_at is when the
 --      last mail went. No row: nothing chosen yet.
+--      A migration reset moves the row to the replacement company with the
+--      company's grants (byra_company_payers_follow_migration_reset).
 --   3. capability_grants.source 'byra': the full access a byrå-paid company holds,
 --      company-scoped, written from the byrå's subscription state
 --      (lib/stripe/team-subscription.ts), as source 'stripe' is from a company's own.
@@ -99,6 +101,32 @@ CREATE TRIGGER set_updated_at_byra_company_payers
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.byra_company_payers TO service_role;
 -- no-grant: authenticated on public.byra_company_payers (service role only: the byrå routes authorize the caller)
+
+-- A migration reset (reset_company_for_migration, from the owner's route or
+-- support's SQL) moves the company's grants, its byrå grants among them, to
+-- the replacement company and records the reset in company_migration_resets
+-- in the same transaction. The byrå's choice moves with them here, or the
+-- replacement would lose that access at the byrå's next subscription event.
+CREATE OR REPLACE FUNCTION public.byra_company_payers_follow_migration_reset()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.byra_company_payers
+     SET company_id = NEW.replacement_company_id
+   WHERE company_id = NEW.source_company_id;
+  RETURN NEW;
+END;
+$$;
+
+COMMENT ON FUNCTION public.byra_company_payers_follow_migration_reset() IS
+  'AFTER INSERT on company_migration_resets: the byrå''s choice of who pays for the company moves to the replacement company, as its grants do.';
+
+CREATE TRIGGER byra_company_payers_follow_migration_reset
+  AFTER INSERT ON public.company_migration_resets
+  FOR EACH ROW
+  EXECUTE FUNCTION public.byra_company_payers_follow_migration_reset();
 
 -- =============================================================================
 -- 3. capability_grants.source 'byra'

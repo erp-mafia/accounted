@@ -245,7 +245,9 @@ export async function stopByraPays(
   let settled: Stripe.Subscription | null
   try {
     const live = await liveTeamSubscription(stripe, teamId, await readTeamSubscription(service, teamId))
-    settled = live && statusGrantsAccess(live.status) ? await syncTeamQuantity(service, stripe, teamId, live, { endWhenEmpty: true, strict: true }) : live
+    // Through a failed payment too (past_due, unpaid): the byrå stops what it
+    // is invoiced for, and its last company ends the subscription.
+    settled = live ? await syncTeamQuantity(service, stripe, teamId, live, { endWhenEmpty: true, strict: true }) : null
   } catch (err) {
     // Stripe still charges for the company: the choice comes back, so the
     // byrå sees it and can stop it again.
@@ -366,21 +368,4 @@ export async function releaseByraPaidCompany(service: SupabaseClient, stripe: ()
     // The choice changed in between: whatever it is now goes with the company.
   }
   throwOnWriteError('byra_company_payers', await service.from('byra_company_payers').delete().eq('company_id', companyId))
-}
-
-/**
- * A migration reset (reset_company_for_migration) archives the company and
- * makes a replacement in its place, and moves its grants there, the byrå's
- * among them: the byrå's choice for the company moves with them, or the
- * replacement would lose that access at the byrå's next subscription event.
- * Throws on a failed write.
- */
-export async function moveByraChoice(service: SupabaseClient, fromCompanyId: string, toCompanyId: string): Promise<void> {
-  throwOnWriteError(
-    'byra_company_payers',
-    await service
-      .from('byra_company_payers')
-      .update({ company_id: toCompanyId, updated_at: new Date().toISOString() })
-      .eq('company_id', fromCompanyId),
-  )
 }

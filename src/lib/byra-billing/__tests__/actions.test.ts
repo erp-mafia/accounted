@@ -7,7 +7,7 @@ import type { Logger } from '@/lib/logger'
 const mailMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/email/send-byra-pay-request', () => ({ sendByraPayRequestMail: (...a: unknown[]) => mailMock(...a) }))
 
-import { activateByraPays, moveByraChoice, readByraPayRequest, releaseByraPaidCompany, requestCompanyPays, stopByraPays } from '../actions'
+import { activateByraPays, readByraPayRequest, releaseByraPaidCompany, requestCompanyPays, stopByraPays } from '../actions'
 
 const TEAM = '7e000000-0000-4000-8000-000000000001'
 const OTHER_TEAM = '7e000000-0000-4000-8000-000000000002'
@@ -262,6 +262,17 @@ describe('stopByraPays', () => {
     expect(writes[1]!.row).toMatchObject({ company_id: B, payer: 'byra', chosen_by: BYRA_OWNER })
   })
 
+  it('stops through a failed payment too, ending an unpaid subscription with its last company', async () => {
+    const { db } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'unpaid' },
+      deletes: B,
+    })
+    const { stripe, cancel } = stripeMock(subscription('unpaid', 1))
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: true })
+    expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
+  })
+
   it('answers for a company the byrå does not pay for', async () => {
     const { db } = world({ payers: [{ company_id: B, team_id: TEAM, payer: 'company', chosen_at: '2026-12-01T00:00:00Z' }] })
     const { stripe } = stripeMock(null)
@@ -379,13 +390,5 @@ describe('releaseByraPaidCompany', () => {
     await releaseByraPaidCompany(db, () => mock.stripe, B)
     expect(writes).toContainEqual(expect.objectContaining({ table: 'byra_company_payers', method: 'delete' }))
     expect(mock.update).toHaveBeenCalledWith('sub_team', { items: [{ id: 'si_byra', quantity: 1 }], proration_behavior: 'create_prorations' })
-  })
-})
-
-describe('moveByraChoice', () => {
-  it("moves the byrå's choice to the replacement company", async () => {
-    const { db, writes } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'byra', chosen_at: '' }] })
-    await moveByraChoice(db, A, B)
-    expect(writes).toEqual([expect.objectContaining({ table: 'byra_company_payers', method: 'update', row: expect.objectContaining({ company_id: B }) })])
   })
 })

@@ -6,9 +6,6 @@ import { CompanyMigrationResetSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { CompanyMigrationResetRpcResult } from '@/types'
 import { httpOnlyCookieOptions } from '@/lib/supabase/cookie-options'
-import { createServiceClient } from '@/lib/supabase/server'
-import { moveByraChoice } from '@/lib/byra-billing/actions'
-import { byraBillingConfigured } from '@/lib/byra-billing/config'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -109,19 +106,6 @@ export const POST = withRouteContext<Params>(
     if (!result.replacement_company_id) {
       log.error('migration reset RPC returned no replacement company id')
       return privateNoStore(errorResponseFromCode('COMPANY_RESET_FAILED', log, { requestId }))
-    }
-
-    // The byrå's choice of who pays for the company follows its grants to the
-    // replacement (lib/byra-billing). The reset is done either way: a failed
-    // move is logged, and the replacement then shows the free plan until the
-    // byrå chooses again.
-    if (byraBillingConfigured() && result.source_company_id) {
-      await moveByraChoice(createServiceClient(), result.source_company_id, result.replacement_company_id).catch((err) => {
-        log.error('moving the pay choice to the replacement company failed', err as Error, {
-          sourceCompanyId: result.source_company_id,
-          replacementCompanyId: result.replacement_company_id,
-        })
-      })
     }
 
     const response = NextResponse.json({

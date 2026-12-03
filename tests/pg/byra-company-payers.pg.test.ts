@@ -117,6 +117,25 @@ describe('byra_company_payers', () => {
   })
 })
 
+describe('a migration reset', () => {
+  it("moves the byrå's choice to the replacement company, as it moves the grants", async () => {
+    const { teamId, companyId, ownerId } = await seed()
+    const replacementId = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.companies (id, name, entity_type, created_by, team_id) VALUES ($1, 'Kund AB', 'aktiebolag', $2, $3)`,
+      [replacementId, ownerId, teamId],
+    )
+    await getPool().query(`INSERT INTO public.byra_company_payers (company_id, team_id, payer) VALUES ($1, $2, 'byra')`, [companyId, teamId])
+    await getPool().query(
+      `INSERT INTO public.company_migration_resets (source_company_id, replacement_company_id, actor_id, reason, confirmation_snapshot, source_counts)
+       VALUES ($1, $2, $3, 'Den första migreringen fick fel periodindelning.', '{}'::jsonb, '{}'::jsonb)`,
+      [companyId, replacementId, ownerId],
+    )
+    const { rows } = await getPool().query(`SELECT company_id, payer FROM public.byra_company_payers WHERE team_id = $1`, [teamId])
+    expect(rows).toEqual([{ company_id: replacementId, payer: 'byra' }])
+  })
+})
+
 describe('team_subscriptions', () => {
   it('holds one row per team and one team per subscription', async () => {
     const a = await seed()
