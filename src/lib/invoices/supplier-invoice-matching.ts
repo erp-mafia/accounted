@@ -35,7 +35,7 @@
 import type { Transaction, SupplierInvoice } from '@/types'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
-import { counterpartyGiroDigits, giroKey } from '@/lib/transactions/giro-counterparty'
+import { counterpartyGiroDigits, giroKey, isOwnGiroSettlement } from '@/lib/transactions/giro-counterparty'
 import { descriptionMentionsReference, normalizeOcrReference } from '@/lib/invariants/reference-number'
 
 export interface SupplierInvoiceMatch {
@@ -115,9 +115,11 @@ function comparableAmounts(
  * giro as the shared reading sees it (the bank's counterparty account or a
  * formatted or padded BG/PG number, which the digit substring misses:
  * "BG 123-4567") against the card's and the invoice's stated giro. Never
- * Bankgirot's own-giro settlement.
+ * Bankgirot's own-giro settlement (`txGiros` null): the number it prints is
+ * the company's own, even when a supplier card wrongly carries it.
  */
-function paidToInvoiceGiro(transaction: Transaction, invoice: SupplierInvoice, txGiros: readonly string[]): boolean {
+function paidToInvoiceGiro(transaction: Transaction, invoice: SupplierInvoice, txGiros: readonly string[] | null): boolean {
+  if (txGiros === null) return false
   const supplierBg = invoice.supplier?.bankgiro
   const supplierPg = invoice.supplier?.plusgiro
   if (descriptionMentionsReference(transaction.description, normalizeOcrReference(supplierBg))) return true
@@ -158,7 +160,7 @@ function paidInCreditPeriod(transaction: Transaction, invoice: SupplierInvoice):
 }
 
 /** The strongest pass one invoice meets for the row, or null when it meets none. */
-function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiros: readonly string[]): ScoredInvoice | null {
+function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiros: readonly string[] | null): ScoredInvoice | null {
   // Only match against invoices that can take a payment, with a remainder
   if (!isMatchableSupplierInvoiceStatus(invoice.status)) return null
   const remaining = invoice.remaining_amount ?? invoice.total
@@ -230,7 +232,9 @@ export function findSupplierInvoiceMatch(
   const txAmount = Math.abs(transaction.amount)
   if (txAmount === 0) return null
 
-  const txGiros = counterpartyGiroDigits(transaction)
+  // The giro numbers the row names its payee by; null for Bankgirot's
+  // settlement through the company's own giro, which names no payee.
+  const txGiros = isOwnGiroSettlement(transaction) ? null : counterpartyGiroDigits(transaction)
   const scored = unpaidInvoices
     .map((invoice) => scoreInvoice(transaction, invoice, txGiros))
     .filter((reading): reading is ScoredInvoice => reading !== null)

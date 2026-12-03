@@ -123,6 +123,15 @@ describe('findSupplierInvoiceMatch', () => {
 
       expect(findSupplierInvoiceMatch(tx, [inv])?.matchMethod).not.toBe('amount_bankgiro')
     })
+
+    it('never matches on that settlement printed without the hyphen either', () => {
+      // "LBE 9990003" is the same settlement; the number standing whole in the
+      // text matched the card's bankgiro directly.
+      const tx = makeTransaction({ amount: -10000, description: 'LBE 9990003', original_description: 'LBE 9990003' })
+      const inv = makeSupplierInvoice({ status: 'approved', remaining_amount: 10000, supplier: giroSupplier })
+
+      expect(findSupplierInvoiceMatch(tx, [inv])?.matchMethod).not.toBe('amount_bankgiro')
+    })
   })
 
   // Pass 3: Amount + date
