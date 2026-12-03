@@ -16,7 +16,10 @@ import { getPool, withUserContext } from '@/tests/pg/setup'
  * SET NULL and the log's immutability trigger refuses the UPDATE the cascade
  * makes. The app refuses such an invoice before it writes anything
  * (SI_DELETE_HAS_MATCH_HISTORY); this suite pins that a refused delete keeps
- * every row, and that an allowed one takes them along.
+ * every row, and that an allowed one takes them along. The last test pins
+ * every key into supplier_invoices, so a new one that would refuse the delete
+ * is met in the app first. tests/tool-pg/supplier-invoice-delete.tool.test.ts
+ * runs the app's delete itself.
  */
 
 async function supplierInvoiceWithRows(companyId: string, userId: string): Promise<string> {
@@ -97,5 +100,88 @@ describe('deleting a supplier invoice', () => {
       [invoiceId],
     )
     expect(rows[0].n).toBe(1)
+  })
+
+  it("takes the Bokio recovery's retry receipt along, and the audit log keeps it", async () => {
+    // 20261203113000: the receipt's key was NO ACTION, which refused the
+    // delete of an invoice the recovery had only tried.
+    const { userId, companyId } = await seedCompany()
+    const invoiceId = await supplierInvoiceWithRows(companyId, userId)
+    await getPool().query(
+      `INSERT INTO public.bokio_supplier_completion_work (company_id, user_id, account_key) VALUES ($1, $2, 'bokio-test')`,
+      [companyId, userId],
+    )
+    const { rows: receipt } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.bokio_supplier_completion_entries (company_id, invoice_id, outcome, run_id, receipt)
+       VALUES ($1, $2, 'unmatched_or_ambiguous', $3, '{"outcome":"unmatched_or_ambiguous","changed":false}'::jsonb)
+       RETURNING id`,
+      [companyId, invoiceId, randomUUID()],
+    )
+
+    const after = await withUserContext(userId, async (client) => {
+      const deleted = await client.query(
+        `DELETE FROM public.supplier_invoices WHERE id = $1 AND company_id = $2 RETURNING id`,
+        [invoiceId, companyId],
+      )
+      expect(deleted.rowCount).toBe(1)
+      const { rows } = await client.query<{ receipts: number }>(
+        `SELECT (SELECT count(*)::int FROM public.bokio_supplier_completion_entries WHERE invoice_id = $1) AS receipts`,
+        [invoiceId],
+      )
+      // The audit log is not readable to the session: read it as the owner,
+      // inside the same transaction, before it rolls back.
+      await client.query('RESET ROLE')
+      const { rows: audit } = await client.query<{ invoice_id: string }>(
+        `SELECT old_state->>'invoice_id' AS invoice_id FROM public.audit_log
+          WHERE table_name = 'bokio_supplier_completion_entries' AND action = 'DELETE' AND record_id = $1`,
+        [receipt[0].id],
+      )
+      return { receipts: rows[0].receipts, audited: audit.map((a) => a.invoice_id) }
+    })
+    expect(after).toEqual({ receipts: 0, audited: [invoiceId] })
+  })
+
+  it('names every foreign key into supplier_invoices and what it does to a delete', async () => {
+    // deleteSupplierInvoice deletes the unsent bank payment drafts before the
+    // invoice, so every key that refuses the invoice's DELETE (RESTRICT or NO
+    // ACTION, or a cascade a trigger on the other table refuses) must be asked
+    // before that first write. A key added or changed here fails this test:
+    // decide what the delete does with it in lib/supplier-invoices/manage.ts,
+    // then add it below.
+    const { rows } = await getPool().query<{ key: string; on_delete: string }>(
+      `SELECT r.relname || '.' || (
+                SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                  FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+              ) AS key,
+              c.confdeltype::text AS on_delete
+         FROM pg_constraint c
+         JOIN pg_class r ON r.oid = c.conrelid
+        WHERE c.contype = 'f' AND c.confrelid = 'public.supplier_invoices'::regclass
+        ORDER BY 1`,
+    )
+    // c cascade, n set null, r restrict, a no action.
+    expect(Object.fromEntries(rows.map((row) => [row.key, row.on_delete]))).toEqual({
+      'accrual_schedules.supplier_invoice_id': 'r', // asked first: SI_DELETE_HAS_BOOKING
+      'bank_transaction_parts.suggested_supplier_invoice_id': 'n',
+      'bokio_supplier_completion_entries.invoice_id': 'c', // a retry receipt, goes along
+      'cash_forecast_rows.supplier_invoice_id': 'n',
+      'counterparty_setoffs.supplier_invoice_id': 'c', // never deleted (guard): asked first
+      'invoice_inbox_items.created_supplier_invoice_id': 'n',
+      'kontantmetod_cutoff_entries.supplier_invoice_id': 'r', // asked first: SI_DELETE_HAS_BOOKING
+      'payment_match_log.supplier_invoice_id': 'n', // immutable (trigger): asked first
+      'payment_orders.supplier_invoice_id,company_id': 'r', // sent ones refuse, unsent drafts go first
+      'peppol_inbound_documents.supplier_invoice_id': 'n',
+      'supplier_invoice_attest_links.supplier_invoice_id': 'c',
+      'supplier_invoice_attest_mail_state.supplier_invoice_id': 'c',
+      'supplier_invoice_attestations.supplier_invoice_id': 'c',
+      'supplier_invoice_items.supplier_invoice_id': 'c',
+      'supplier_invoice_payments.supplier_invoice_id': 'c', // asked first: SI_DELETE_HAS_BOOKING
+      'supplier_invoices.credited_invoice_id': 'n',
+      'supplier_payee_confirmations.source_supplier_invoice_id': 'n',
+      'supplier_payment_batch_items.supplier_invoice_id,company_id': 'r', // asked first: SI_DELETE_IN_PAYMENT_BATCH
+      'transactions.potential_supplier_invoice_id': 'n',
+      'transactions.supplier_invoice_id': 'n',
+    })
   })
 })
