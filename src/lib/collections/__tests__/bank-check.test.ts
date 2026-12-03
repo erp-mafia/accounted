@@ -57,12 +57,34 @@ describe('classifyBankCandidates', () => {
     expect(classify([row({ potential_invoice_id: 'inv-1' })])).toMatchObject([{ reason: 'hint' }])
   })
 
-  it('takes a row the matcher left without a hint when it pays exactly what is left', () => {
+  it('takes a row no pass suggested anything for when it pays exactly what is left', () => {
     // A plain bankgiro deposit of an amount several open invoices share gets
     // no hint; this invoice may be the one it pays.
     expect(classify([row({ description: 'BG 123-4567', amount: 1250 })])).toMatchObject([{ reason: 'hint' }])
-    expect(classify([row({ description: 'BG 123-4567', amount: 1250, potential_invoice_id: 'inv-2' })])).toEqual([])
     expect(classify([row({ description: 'BG 123-4567', amount: 1249 })])).toEqual([])
+  })
+
+  it('leaves a row of that amount alone when another pass explained it', () => {
+    const deposit = { description: 'BG 123-4567', amount: 1250 }
+    expect(classify([row({ ...deposit, potential_invoice_id: 'inv-2' })])).toEqual([])
+    expect(classify([row({ ...deposit, potential_journal_entry_id: 'je-1' })])).toEqual([])
+    expect(classify([row({ ...deposit, potential_rot_rut_payout_request_id: 'rr-1' })])).toEqual([])
+    expect(classify([row({ ...deposit, potential_supplier_invoice_id: 'si-1' })])).toEqual([])
+    expect(classify([row({ ...deposit, potential_match_method: 'bankgiro_split' })])).toEqual([])
+  })
+
+  it('takes either figure when the books and the provider disagree on what is left', () => {
+    const owedEither = (amount: number) =>
+      classifyBankCandidates([row({ description: 'BG 123-4567', amount })], {
+        invoice: INVOICE,
+        customerName: 'Kundbolaget Norr AB',
+        remaining: 1250,
+        owed: [1000, 1250],
+        dismissedTransactionIds: [],
+      })
+    expect(owedEither(1000)).toMatchObject([{ reason: 'hint' }])
+    expect(owedEither(1250)).toMatchObject([{ reason: 'hint' }])
+    expect(owedEither(1100)).toEqual([])
   })
 
   it('ignores outgoing rows and unrelated payments', () => {

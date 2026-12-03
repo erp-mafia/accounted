@@ -169,7 +169,7 @@ async function loadGivenInboundRows(
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const { data, error } = await db
       .from('open_bank_rows')
-      .select('id, date, amount, description, original_description, merchant_name, reference, potential_invoice_id')
+      .select('id, date, amount, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
       .eq('company_id', companyId)
       .in('id', ids.slice(i, i + ID_CHUNK))
       .gt('amount', 0)
@@ -267,6 +267,8 @@ async function sweepCase(
     customerName: typeof customerRow?.name === 'string' ? customerRow.name : null,
     // A name match counts up to the larger of the two: what the customer may still pay either of us.
     remaining: roundOre(Math.max(ledger.ledgerRemaining, row.outstanding_principal ?? row.claim_amount)),
+    // An unsuggested row of exactly either figure may be the payment.
+    owed: [ledger.ledgerRemaining, row.outstanding_principal ?? row.claim_amount],
     dismissedTransactionIds: answered,
   }).filter((c) => !c.dismissed)
   if (matched.length === 0) return

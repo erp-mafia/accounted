@@ -130,6 +130,17 @@ describe('customerInvoiceIngestMatcher with auto_book_customer_payments', () => 
     expect(batch.claims.has('customer_invoice', 'inv-a')).toBe(false)
   })
 
+  it('leaves a tied row whose text names Skatteverket to the ROT/RUT pass', async () => {
+    mockReadSwitch.mockResolvedValue(false)
+    const twin = makeInvoice({ id: 'inv-b', invoice_number: '202600426', status: 'sent', total: 1000, remaining_amount: 1000 }) as MatchableInvoice
+    const { batch, updates } = setup([INVOICE, twin])
+    const state = await customerInvoiceIngestMatcher.prepare!(batch)
+    const payout = { ...row(null), tx: makeTransaction({ id: 'tx-1', amount: 1000, currency: 'SEK', reference: null, description: 'SKATTEVERKET', merchant_name: null }) }
+
+    expect(await customerInvoiceIngestMatcher.match(batch, state, payout)).toBe('none')
+    expect(updates).toEqual([])
+  })
+
   it('reads an unreadable switch as off', async () => {
     mockReadSwitch.mockRejectedValue(new Error('down'))
     const { batch, updates } = setup()

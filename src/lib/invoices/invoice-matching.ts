@@ -596,23 +596,31 @@ function topMatchIsTied(transaction: Transaction, matches: readonly InvoiceMatch
 }
 
 /**
- * True when two open invoices fit the row equally well (topMatchIsTied over
- * matchInvoiceCandidates): what bestInvoiceMatch answers null for although
- * the row pays one of them. Pure.
- */
-export function invoiceMatchIsTied(transaction: Transaction, pool: InvoiceMatchPool): boolean {
-  return topMatchIsTied(transaction, matchInvoiceCandidates(transaction, pool).matches)
-}
-
-/**
- * The match one bank row is offered on its own: the strongest when it meets
- * `minConfidence` and nothing ties it (topMatchIsTied), else null. Pure, like
- * `matchInvoiceCandidates()`, where the candidates of a tie stay.
+ * What one bank row is offered on its own, from one scoring: the strongest
+ * match when it meets `minConfidence` and nothing ties it, 'tie' when two
+ * open invoices fit the row equally well at that level (topMatchIsTied), else
+ * null. Pure, like `matchInvoiceCandidates()`, where the candidates of a tie
+ * stay.
  *
  * A tie is the person's call, as for the Bankgirot split's amount-only part
  * (pickOnlyExact in part-invoice-suggestions.ts) and a ROT/RUT payout that
  * fits two begäran (findRotRutPayoutMatch): offering the first by id would
  * name another customer's invoice as often as the right one.
+ */
+export function offeredInvoiceMatch(
+  transaction: Transaction,
+  pool: InvoiceMatchPool,
+  minConfidence: number = 0.80,
+): InvoiceMatch | 'tie' | null {
+  const { matches } = matchInvoiceCandidates(transaction, pool)
+  const best = matches[0]
+  if (!best || best.confidence < minConfidence) return null
+  return topMatchIsTied(transaction, matches) ? 'tie' : best
+}
+
+/**
+ * The match one bank row is offered on its own (offeredInvoiceMatch), with a
+ * tie answered as null.
  *
  * `InvoiceMatch | null` has nowhere to carry a reason, so an invoice withheld
  * for a missing exchange rate is invisible on this path. Callers that can show
@@ -624,10 +632,8 @@ export function bestInvoiceMatch(
   pool: InvoiceMatchPool,
   minConfidence: number = 0.80,
 ): InvoiceMatch | null {
-  const { matches } = matchInvoiceCandidates(transaction, pool)
-  const best = matches[0]
-  if (!best || best.confidence < minConfidence || topMatchIsTied(transaction, matches)) return null
-  return best
+  const offered = offeredInvoiceMatch(transaction, pool, minConfidence)
+  return offered === 'tie' ? null : offered
 }
 
 export { descriptionMentionsReference }
