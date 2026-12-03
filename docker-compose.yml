@@ -82,7 +82,12 @@ services:
     tmpfs:
       - /tmp
     mem_limit: 64m
-    pids_limit: 30
+    # Every job due in a minute starts at once, and each takes about two
+    # tasks (curl and the supercronic thread waiting on it) on top of
+    # supercronic's own threads. The busiest minutes start more than 20 jobs;
+    # at 30, most of their forks failed. scripts/__tests__/docker-cron-pids.test.ts
+    # holds four tasks per job of the busiest minute.
+    pids_limit: 128
     restart: unless-stopped
     logging:
       driver: json-file
