@@ -52,7 +52,7 @@
 --   traktamente 300 / 150 / 150    maximibelopp 0,5 % of prisbasbeloppet to
 --                                  the nearest ten (IL 12 kap. 11 §), half a
 --                                  maximibelopp for a half day and a night
---                                  (12 kap. 13 and 16 §§)
+--                                  (12 kap. 14 and 13 §§)
 --   kostförmån 310 / 124 / 62      0,52 % of prisbasbeloppet to the nearest
 --                                  five, 40 % for lunch or middag, 20 % for
 --                                  frukost (IL 61 kap. 3 §)

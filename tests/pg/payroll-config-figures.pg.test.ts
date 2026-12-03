@@ -139,7 +139,7 @@ describe('salary_payroll_config follows the statutes', () => {
       const label = `${year}`
       const { prisbasbelopp } = DECIDED[year]
       // IL 12 kap. 11 §: maximibelopp 0,5 % of prisbasbeloppet to the nearest ten;
-      // half of it for a half day (16 §) and a night (13 §).
+      // half of it for a half day (14 §) and a night (13 §).
       const maximibelopp = toNearest(0.005 * prisbasbelopp, 10)
       expect(num(row, 'traktamente_heldag'), label).toBe(maximibelopp)
       expect(num(row, 'traktamente_halvdag'), label).toBe(maximibelopp / 2)
