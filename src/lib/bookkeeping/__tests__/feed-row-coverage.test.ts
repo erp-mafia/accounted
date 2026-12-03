@@ -171,7 +171,7 @@ describe('coveredDayReason', () => {
   it('names the migrated ledger and its last day, so nobody blames a verifikat that did not set it', () => {
     const reason = coveredDayReason(MIGRATED)
     expect(reason.sv).toBe(
-      'Bokföringen du importerade från ditt förra program når till och med 2026-10-15 (dess sista verifikat). Transaktioner som hämtats till konto 1686 räknas som redan bokförda där till och med den dagen.',
+      'Bokföringen du importerade från ditt förra program når till och med 2026-10-15 (dess sista verifikat). Verifikat som det förra programmet daterade efter importen räknas inte. Transaktioner som hämtats till konto 1686 räknas som redan bokförda där till och med den dagen.',
     )
     expect(reason.en).toContain('reaches 2026-10-15 (its last imported verifikat, on any account)')
   })

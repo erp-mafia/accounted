@@ -261,9 +261,10 @@ describe('gnubok_book_skattekonto_row: validation gates', () => {
     )
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { ...ROW } })
+    // Coded, so the agent books it by hand instead of reading UNKNOWN_ERROR, "Försök igen".
     await expect(
       single.execute({ skattekonto_transaction_id: ROW.id }, 'company-1', 'user-1', supabase as never),
-    ).rejects.toThrow(/motkontoregel/)
+    ).rejects.toMatchObject({ code: 'SKATTEKONTO_ROW_NO_RULE', message: expect.stringMatching(/motkontoregel/) })
   })
 })
 
@@ -454,7 +455,7 @@ describe('gnubok_book_skattekonto_rows: batch staging', () => {
         { skattekonto_transaction_ids: ['skv-booked'] },
         'company-1', 'user-1', supabase as never,
       ),
-    ).rejects.toThrow(/ALREADY_BOOKED/)
+    ).rejects.toMatchObject({ code: 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE', message: expect.stringMatching(/ALREADY_BOOKED/) })
   })
 })
 

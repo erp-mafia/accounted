@@ -16,8 +16,11 @@ const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 
-/** The values of min..max one field matches; null when it is not a shape read here. */
-function matches(field: string, min: number, max: number): number[] | null {
+/**
+ * The values of min..max one field matches; null when it is not a shape read
+ * here. Also read by scripts/__tests__/docker-cron-pids.test.ts.
+ */
+export function matches(field: string, min: number, max: number): number[] | null {
   const values: number[] = []
   for (const part of field.split(',')) {
     const [range, stepText] = part.split('/')

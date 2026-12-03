@@ -163,8 +163,8 @@ export function FocusStage({
   ownerAccount?: string | null
   /** Back to the list, the item untouched: an answer that writes nothing. */
   onBack?: () => void
-  /** One click: the page holds the booking a moment (Ångra), then sends it. */
-  onBook?: (booking: OneClickBooking) => void
+  /** One click: the page holds the booking a moment (Ångra), then sends it; registersOnly: it books nothing (one-click-words.ts). */
+  onBook?: (booking: OneClickBooking, registersOnly: boolean) => void
   /** Bumped when a one-click booking came back refused for its date: the editor opens, prefilled. */
   openEditor?: number | null
   /** False for a read-only member: every answer and edit is locked. */
