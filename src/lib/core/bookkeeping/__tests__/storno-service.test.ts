@@ -809,6 +809,23 @@ describe('correctEntry', () => {
       expect(cancelOrphanedEntry).not.toHaveBeenCalled()
     })
 
+    it('does not answer busy when the corrected lines stay refused: the posted storno is cancelled by the catch, unchecked', async () => {
+      setupResults()
+      results.splice(6, 1, ...Array.from({ length: 1 + CASH_ACCOUNT_BUSY_RETRY.delaysMs.length }, () => BUSY))
+
+      const supabase = makeClient()
+      const failure = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines).catch(
+        (error: unknown) => error,
+      )
+
+      expect(failure).toBeInstanceOf(BookkeepingDatabaseError)
+      expect((failure as BookkeepingDatabaseError).code).toBe('BOOKKEEPING_DATABASE_ERROR')
+      expect(vi.mocked(cancelOrphanedEntry).mock.calls).toEqual([
+        [supabase, 'company-1', 'user-1', 'corrected-1'],
+        [supabase, 'company-1', 'user-1', 'reversal-1'],
+      ])
+    })
+
     it('marks the original reversed once the company is free, keeping both numbered verifikat', async () => {
       setupResults()
       results.splice(8, 0, BUSY, BUSY) // 8: the compare-and-set, refused twice

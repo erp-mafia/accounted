@@ -770,7 +770,10 @@ export async function correctEntry(
 
     if (correctedLinesError) {
       await cancelEntry(supabase, companyId, userId, correctedEntry.id)
-      throw new BookkeepingDatabaseError('create_corrected_lines', correctedLinesError.message, correctedLinesError.code)
+      // Without the error code, as before: the storno is posted by now, and
+      // a retryable busy answer would be wrong if the catch below cannot
+      // cancel it (a retry is then refused by the standing storno).
+      throw new BookkeepingDatabaseError('create_corrected_lines', correctedLinesError.message)
     }
 
     // Post the corrected entry: number, status and commit stamp together.
