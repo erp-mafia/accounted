@@ -7428,6 +7428,22 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     retryable: false,
     thrown_message_sv: true,
   },
+  // gnubok_bulk_book_inbox_items when none of the chosen inbox items can be
+  // booked: each lacks a matched bank transaction, is booked already or is
+  // not the company's. The thrown Swedish text counts each kind.
+  INBOX_BOOK_NOTHING_BOOKABLE: {
+    httpStatus: 409,
+    message_sv: 'Inga av de valda underlagen kan bokföras. Matcha dem mot en banktransaktion först.',
+    message_en:
+      'None of the chosen inbox items can be booked: each lacks a matched bank transaction, is booked already or was not found.',
+    remediation: {
+      description:
+        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" under Dokument, Inkommande), then book it again. An item booked already needs nothing more.',
+      tool: 'gnubok_match_transaction_to_invoice',
+    },
+    retryable: false,
+    thrown_message_sv: true,
+  },
 }
 
 // Invoice-inbox manual upload and attach-document (extension REST routes).
@@ -10994,6 +11010,38 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
         'Ignore the row with gnubok_ignore_transaction (transaction_id = the row id), together with the other rows of the month the same verifikat holds, or have the user correct the verifikat to go via the skattekonto account and then link the row. Book anyway (allow_duplicate / allow_duplicate_ids, with the reason the user gives in duplicate_reason) only when the user confirms the event is really missing from the ledger.',
       tool: 'gnubok_ignore_transaction',
     },
+    thrown_message_sv: true,
+  },
+  // gnubok_book_skattekonto_row for a row no counter-account rule matches
+  // (or one that needs an employer registration): it is booked by hand.
+  SKATTEKONTO_ROW_NO_RULE: {
+    httpStatus: 409,
+    message_sv: 'Ingen motkontoregel matchade raden. Bokför den manuellt.',
+    message_en: 'No counter-account rule matches the skattekonto row: it is booked by hand.',
+    remediation: {
+      description:
+        'Book the row by hand with gnubok_create_voucher, the skattekonto account against the account the event belongs to, and link it with gnubok_reconcile_match (account_key "skattekonto"). Do not retry: no rule appears by itself.',
+      tool: 'gnubok_create_voucher',
+    },
+    retryable: false,
+    thrown_message_sv: true,
+  },
+  // gnubok_book_skattekonto_rows when every chosen row is skipped for a
+  // reason the ledger guards above do not cover (not found, booked already,
+  // ignored, not yet settled, no counter-account rule). The thrown Swedish
+  // text names the reasons.
+  SKATTEKONTO_ROWS_NOTHING_BOOKABLE: {
+    httpStatus: 409,
+    message_sv: 'Inga av de valda raderna kan bokföras.',
+    message_en:
+      'None of the chosen skattekonto rows can be booked: each is missing, booked already, ignored, not yet settled or matches no counter-account rule.',
+    remediation: {
+      description:
+        'The message names each reason. TRANSACTION_NOT_FOUND: list the rows with gnubok_list_reconciliation_items (account_key "skattekonto"). ALREADY_BOOKED and ROW_IGNORED need nothing more. NOT_SETTLED: book it once Skatteverket has settled it. NO_COUNTER_ACCOUNT: book it by hand with gnubok_create_voucher.',
+      tool: 'gnubok_list_reconciliation_items',
+      args: { account_key: 'skattekonto' },
+    },
+    retryable: false,
     thrown_message_sv: true,
   },
   SKATTEVERKET_ACCESS_DENIED: {

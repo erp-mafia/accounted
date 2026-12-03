@@ -20,6 +20,7 @@ vi.mock('@/lib/invoices/voucher-matching', async (importOriginal) => ({
 
 import { tools } from '../server'
 import { toToolError } from '../tool-result'
+import { DimensionResolutionError } from '../dimensions'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const tool = (name: string) => {
@@ -395,5 +396,40 @@ describe('state refusals carry their registry code, not UNKNOWN_ERROR', () => {
     expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false })
     expect(error.message_en).toContain('pass confirmed=true')
     expect(error.message_sv).toContain('confirmed')
+  })
+})
+
+describe('the refusals still seen as UNKNOWN_ERROR carry a code', () => {
+  it('generate_rot_rut_file: an unknown deduction_type names the argument', async () => {
+    const from = vi.fn()
+    const error = await refusal('gnubok_generate_rot_rut_file', { deduction_type: 'roth' }, { from })
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_sv: 'deduction_type: Ogiltigt värde.' })
+    expect(error.message_en).toBe('deduction_type must be rot, rut or gron_teknik')
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('a dimension value the register cannot resolve is VALIDATION_ERROR with its Swedish reason', async () => {
+    const message = 'Okänt kostnadsställe: "KVADRAT" (dimension 1). Skapa värdet i registret först.'
+    const error = toToolError(new DimensionResolutionError(message, 1, 'KVADRAT')).error
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_en: message })
+    expect(error.message_sv).toBe(`dimensions: ${message}`)
+  })
+
+  it('bulk_book_inbox_items: nothing bookable is INBOX_BOOK_NOTHING_BOOKABLE with the counts in Swedish', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'inbox-1', matched_transaction_id: null, created_journal_entry_id: null, created_supplier_invoice_id: null }] })
+    const error = await refusal('gnubok_bulk_book_inbox_items', { item_ids: ['inbox-1', 'inbox-2'], category: 'expense_other' }, supabase)
+
+    expect(error).toMatchObject({ code: 'INBOX_BOOK_NOTHING_BOOKABLE', retryable: false })
+    expect(error.message_sv).toContain('Inga av de 2 valda underlagen kan bokföras: 1 saknar matchad banktransaktion, 0 är redan bokförda, 1 hittades inte.')
+    expect(error.remediation?.tool).toBe('gnubok_match_transaction_to_invoice')
+  })
+
+  it('the new codes are registered, permanent, and keep the Swedish text the site composes', () => {
+    for (const code of ['INBOX_BOOK_NOTHING_BOOKABLE', 'SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
+      expect(getErrorEntry(code), code).toMatchObject({ retryable: false, thrown_message_sv: true })
+    }
   })
 })
