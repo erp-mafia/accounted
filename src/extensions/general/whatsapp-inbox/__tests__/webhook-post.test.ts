@@ -725,6 +725,37 @@ describe('POST /webhook', () => {
       expect(reply.body).toContain('Bolaget AB')
     })
 
+    it.each([
+      ['names the words for the question list when the list reaches the person', 'c0000000-0000-4000-8000-000000000001', true],
+      ['leaves the words out when the list is on for none of the person\'s companies', 'c0000000-0000-4000-8000-000000000002', false],
+    ])('welcome: %s', async (_name, rollout, named) => {
+      process.env.COMPANY_QUESTIONS_COMPANY_IDS = rollout
+      const company = 'c0000000-0000-4000-8000-000000000001'
+      const { enqueue } = mockSupabase()
+      enqueue({ data: null }) // no active link
+      enqueue({ data: { ok: true } }) // quota
+      enqueue({
+        data: { id: 'code-1', user_id: 'user-1', expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(), used_at: null },
+      }) // code lookup
+      enqueue({ data: { id: 'code-1' } }) // code claim
+      enqueue({ data: null }) // revoke by phone hash
+      enqueue({ data: null }) // revoke by user
+      enqueue({ data: { id: 'link-9', user_id: 'user-1' } }) // link insert
+      enqueue({ data: { id: 'conv-9' } }) // conversation insert
+      enqueue({ data: null }) // content-free code-message row
+      enqueue({ data: [{ company_id: company }] }) // memberships
+      enqueue({ data: [{ company_id: company, role: 'owner', companies: { name: 'Bolaget AB' } }] }) // memberships with roles: does the list reach the person
+      enqueue({ data: { name: 'Bolaget AB' } }) // company name
+
+      await route.handler(signedRequest(envelope({ messages: [textMessage('ac-7kp4qf')] })))
+
+      expect(sendTextMock).toHaveBeenCalledTimes(1)
+      const reply = sendTextMock.mock.calls[0][1]
+      expect(reply.template).toBe(TEMPLATE.m3Linked)
+      expect(reply.body).toContain('Bolaget AB')
+      expect(reply.body.includes('*inga frågor*')).toBe(named)
+    })
+
     it('replies M2 to an unknown code', async () => {
       const { enqueue } = mockSupabase()
       enqueue({ data: null })

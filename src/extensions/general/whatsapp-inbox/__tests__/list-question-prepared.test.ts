@@ -72,6 +72,7 @@ function makeLink(overrides: Partial<WhatsAppPhoneLink> = {}): WhatsAppPhoneLink
     verified_at: '2026-11-01T09:00:00.000Z',
     revoked_at: null,
     muted_at: null,
+    questions_off_at: null,
     last_message_at: null,
     created_at: '2026-11-01T09:00:00.000Z',
     updated_at: '2026-11-01T09:00:00.000Z',

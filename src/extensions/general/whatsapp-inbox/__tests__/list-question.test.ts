@@ -51,9 +51,11 @@ import {
   applyListQuestionText,
   clearEndedListQuestion,
   conversationTakesListQuestion,
+  dropListQuestionInFlight,
   expireListQuestions,
   listQuestionBody,
   listQuestionReplyMarker,
+  listQuestionsReachPerson,
   listSettledBody,
   offerFiledListQuestion,
   offerListQuestionAfterBurst,
@@ -89,6 +91,8 @@ const OTHER_QUESTION_ID = 'e0000000-0000-4000-8000-000000000002'
 const PHONE = '46701234567'
 const HOUR = 60 * 60 * 1000
 const NOW = new Date('2026-11-20T10:00:00.000Z')
+/** When the person turned the questions off (questions_off_at). */
+const QUESTIONS_OFF = '2026-11-19T00:00:00.000Z'
 
 const SENT = { ok: true, wamid: 'wamid.OUT', errorDetail: null, failure: null } as const
 const SEND_FAILED = { ok: false, wamid: null, errorDetail: 'Send failed (HTTP 500)', failure: 'http_rejected' } as const
@@ -106,6 +110,7 @@ function makeLink(overrides: Partial<WhatsAppPhoneLink> = {}): WhatsAppPhoneLink
     verified_at: '2026-11-01T09:00:00.000Z',
     revoked_at: null,
     muted_at: null,
+    questions_off_at: null,
     last_message_at: null,
     created_at: '2026-11-01T09:00:00.000Z',
     updated_at: '2026-11-01T09:00:00.000Z',
@@ -552,6 +557,7 @@ describe('sendListQuestion: when a question is sent', () => {
     ['the company is archived', () => ({ args: offer(), archived: true })],
     ['the link is revoked', () => ({ args: offer({ link: makeLink({ revoked_at: '2026-11-19T00:00:00.000Z' }) }) })],
     ['the link is paused', () => ({ args: offer({ link: makeLink({ muted_at: '2026-11-19T00:00:00.000Z' }) }) })],
+    ['the person turned the questions off', () => ({ args: offer({ link: makeLink({ questions_off_at: QUESTIONS_OFF }) }) })],
     ['the service window is closed', () => ({ args: offer({ conversation: makeConversation({ service_window_expires_at: new Date(NOW.getTime() - 1000).toISOString() }) }) })],
     ['there has never been a service window', () => ({ args: offer({ conversation: makeConversation({ service_window_expires_at: null }) }) })],
     ['a receipt question is in flight', () => ({
@@ -718,6 +724,12 @@ describe('conversationTakesListQuestion', () => {
     const link = makeLink()
     expect(conversationTakesListQuestion(makeConversation({ context: { list_question_slots: 1 } }), link, { usesBurstSlot: true, now: NOW })).toBe(true)
     expect(conversationTakesListQuestion(makeConversation({ context: { list_question_slots: 0 } }), link, { usesBurstSlot: true, now: NOW })).toBe(false)
+  })
+
+  it('takes none while the person has the questions off, with or without a burst slot', () => {
+    const off = makeLink({ questions_off_at: QUESTIONS_OFF })
+    expect(conversationTakesListQuestion(makeConversation(), off, { usesBurstSlot: false, now: NOW })).toBe(false)
+    expect(conversationTakesListQuestion(makeConversation({ context: { list_question_slots: 2 } }), off, { usesBurstSlot: true, now: NOW })).toBe(false)
   })
 })
 
@@ -891,6 +903,22 @@ describe('after a burst', () => {
     expect(sendButtonsMock).not.toHaveBeenCalled()
   })
 
+  it('sends nothing while the person has the questions off, and reads no question', async () => {
+    listMock.mockResolvedValue(openOf([makeQuestion()]))
+    const { supabase, writes } = db({ link: makeLink({ questions_off_at: QUESTIONS_OFF }) })
+
+    await offerListQuestionAfterBurst(supabase, 'conv-1', burst(0))
+
+    expect(listMock).not.toHaveBeenCalled()
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(sendTextMock).not.toHaveBeenCalled()
+    // Only the burst's slots are recorded, so they hold for the latest burst once the questions are on again.
+    const written = conversationWrites(writes)
+    expect(written).toHaveLength(1)
+    expect(written[0].context?.list_question_slots).toBe(2)
+    expect(written[0].context?.pending_question).toBeUndefined()
+  })
+
   it('names the company after a burst too, for a person who keeps the books of several', async () => {
     listMock.mockResolvedValue(openOf([makeQuestion()]))
     const { supabase } = db({ memberships: [membership(COMPANY, COMPANY_NAME), membership(OTHER_COMPANY, OTHER_COMPANY_NAME)] })
@@ -926,6 +954,20 @@ describe('when the conversation\'s questions are done', () => {
     const { supabase, mock } = db()
     await offerListQuestionWhenDone(supabase, 'conv-1')
     expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing while the person has the questions off, though the burst left a slot', async () => {
+    listMock.mockResolvedValue(openOf([makeQuestion()]))
+    const { supabase, writes } = db({
+      link: makeLink({ questions_off_at: QUESTIONS_OFF }),
+      conversation: makeConversation({ context: { list_question_slots: 1 } }),
+    })
+
+    await offerListQuestionWhenDone(supabase, 'conv-1')
+
+    expect(listMock).not.toHaveBeenCalled()
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
   })
 
   it('sends nothing when the conversation is routed to a company without the list', async () => {
@@ -998,6 +1040,7 @@ describe('a text that would get the fallback reply', () => {
     ['the only open question expired in this conversation', () => ({ conversation: makeConversation({ context: { list_questions_expired: [QUESTION_ID] } }) })],
     ['the link is paused', () => ({ link: makeLink({ muted_at: '2026-11-19T00:00:00.000Z' }) })],
     ['the link is revoked', () => ({ link: makeLink({ revoked_at: '2026-11-19T00:00:00.000Z' }) })],
+    ['the person turned the questions off', () => ({ link: makeLink({ questions_off_at: QUESTIONS_OFF }) })],
     ['the service window is closed', () => ({ conversation: makeConversation({ service_window_expires_at: new Date(NOW.getTime() - 1000).toISOString() }) })],
     ['the person only reads the books', () => ({ role: 'viewer' })],
     ['a receipt question is in flight', () => ({
@@ -1375,6 +1418,18 @@ describe('when a question is filed', () => {
     expect(sendButtonsMock).not.toHaveBeenCalled()
   })
 
+  it('leaves out a link whose questions are off when it reads the links, and reads neither its conversation nor the question', async () => {
+    const { supabase, mock, writes } = db({ link: makeLink({ questions_off_at: QUESTIONS_OFF }) })
+
+    await offerFiledListQuestion(supabase, filed)
+
+    expect(mock.findCalls('whatsapp_phone_links', 'is')).toContainEqual(['questions_off_at', null])
+    expect(mock.findCalls('whatsapp_conversations', 'select')).toEqual([])
+    expect(readRowMock).not.toHaveBeenCalled()
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
   it('a person in two companies gets the question of either company, whatever the conversation is routed to, with the company named', async () => {
     vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '*')
     const twoCompanies = () =>
@@ -1445,6 +1500,7 @@ const nothingFollows: Array<[string, () => { conversation?: WhatsAppConversation
   })],
   ['a burst waits for its ack', () => ({ conversation: makeConversation({ pending_ack: true }) })],
   ['the link is paused', () => ({ link: makeLink({ muted_at: '2026-11-19T00:00:00.000Z' }) })],
+  ['the person turned the questions off', () => ({ link: makeLink({ questions_off_at: QUESTIONS_OFF }) })],
   ['the service window is closed', () => ({
     conversation: makeConversation({ service_window_expires_at: new Date(NOW.getTime() - 1000).toISOString() }),
   })],
@@ -1457,6 +1513,92 @@ function stopWhileAnswerIsSaved(mock: ReturnType<typeof db>['mock']): void {
     return { question: makeQuestion({ status: 'answered' }), fact_id: 'fact-1', fact: 'Kontoret.' }
   })
 }
+
+describe('turning the questions off', () => {
+  it('takes the list question in flight out without a word, and leaves it open on the list', async () => {
+    const conversation = makeConversation({ context: { ...pendingContext(), list_question_slots: 1 } })
+    const { supabase, writes } = db({ conversation })
+
+    expect(await dropListQuestionInFlight(supabase, conversation, NOW)).toBe(true)
+
+    const written = conversationWrites(writes)
+    expect(written).toHaveLength(1)
+    expect(written[0].context?.pending_question).toBeUndefined()
+    expect(written[0].context?.list_question_slots).toBe(1)
+    expect(written[0].context?.list_questions_expired).toBeUndefined()
+    expect(written[0].state).toBeUndefined()
+    // Nothing is sent, nothing is recorded, and the question itself is not touched.
+    expect(writes.every((write) => write.table === 'whatsapp_conversations')).toBe(true)
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(sendTextMock).not.toHaveBeenCalled()
+    expect(answerMock).not.toHaveBeenCalled()
+    expect(closeMock).not.toHaveBeenCalled()
+    expect(historyMock).not.toHaveBeenCalled()
+  })
+
+  it('remembers a question past its 48 hours as expired here, as the expiry pass would', async () => {
+    const conversation = makeConversation({ context: pendingContext(QUESTION_TTL_MS + HOUR) })
+    const { supabase, writes } = db({ conversation })
+
+    expect(await dropListQuestionInFlight(supabase, conversation, NOW)).toBe(true)
+
+    const [written] = conversationWrites(writes)
+    expect(written.context?.pending_question).toBeUndefined()
+    expect(written.context?.list_questions_expired).toEqual([QUESTION_ID])
+  })
+
+  it('leaves a receipt question or the company choice in the slot where it is', async () => {
+    const receipt = makeConversation({
+      state: 'awaiting_context',
+      context: { pending_question: { type: 'context', inbox_item_id: 'item-1', asked_at: NOW.toISOString() } },
+    })
+    const first = db({ conversation: receipt })
+    expect(await dropListQuestionInFlight(first.supabase, receipt, NOW)).toBe(false)
+    expect(first.writes).toEqual([])
+
+    const choice = makeConversation({
+      state: 'awaiting_company',
+      context: {
+        pending_question: { type: 'company', inbox_item_id: null, asked_at: NOW.toISOString() },
+        company_options: [{ id: COMPANY, name: 'A AB' }, { id: OTHER_COMPANY, name: 'B AB' }],
+      },
+    })
+    const second = db({ conversation: choice })
+    expect(await dropListQuestionInFlight(second.supabase, choice, NOW)).toBe(false)
+    expect(second.writes).toEqual([])
+  })
+
+  it('writes nothing when no question is in flight', async () => {
+    const { supabase, writes } = db()
+    expect(await dropListQuestionInFlight(supabase, makeConversation(), NOW)).toBe(false)
+    expect(writes).toEqual([])
+  })
+})
+
+describe('whether the question list reaches a person', () => {
+  it('says no and reads nothing while the list is switched on for nobody', async () => {
+    vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '')
+    const { supabase, mock } = db()
+    expect(await listQuestionsReachPerson(supabase, USER)).toBe(false)
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it.each(['owner', 'admin', 'member'])('says yes for a %s of a company with the list on', async (role) => {
+    const { supabase } = db({ role })
+    expect(await listQuestionsReachPerson(supabase, USER)).toBe(true)
+  })
+
+  it('says no for a person who only reads the books, one in an archived company, or one in a company without the list', async () => {
+    expect(await listQuestionsReachPerson(db({ role: 'viewer' }).supabase, USER)).toBe(false)
+    expect(await listQuestionsReachPerson(db({ archived: true }).supabase, USER)).toBe(false)
+    expect(await listQuestionsReachPerson(db({ memberships: [membership(OTHER_COMPANY, OTHER_COMPANY_NAME)] }).supabase, USER)).toBe(false)
+  })
+
+  it('throws when the memberships cannot be read', async () => {
+    const mock = createTableMockSupabase({ company_members: { error: { message: 'statement timeout' } } })
+    await expect(listQuestionsReachPerson(mock.supabase as unknown as SupabaseClient, USER)).rejects.toThrow()
+  })
+})
 
 describe('a tap on a button', () => {
   const optionTap = { companyId: COMPANY, questionId: QUESTION_ID, kind: 'option', optionId: 'office' } satisfies QuestionTap

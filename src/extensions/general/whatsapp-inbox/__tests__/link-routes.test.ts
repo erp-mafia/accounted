@@ -3,7 +3,7 @@
  * (the in-chat counterpart is the literal text `start`) and the health
  * counters GET /link exposes for the settings panel.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createQueuedMockSupabase, testRoutes } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
 
@@ -144,6 +144,86 @@ describe('GET /link', () => {
         c.args[1] === 'link-1',
     )
     expect(linkScoped.length).toBeGreaterThanOrEqual(4)
+  })
+
+  describe('the questions switch', () => {
+    const LIST_COMPANY = 'c0000000-0000-4000-8000-000000000001'
+    const linkRow = (questionsOffAt: string | null) => ({
+      id: 'link-1',
+      phone_masked: '+46 70 *** ** 67',
+      default_company_id: null,
+      muted_at: null,
+      questions_off_at: questionsOffAt,
+      verified_at: '2026-08-01T09:00:00Z',
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    function serviceReads() {
+      const serviceMock = createQueuedMockSupabase() // last inbound, last outbound and the two counts: empty
+      vi.mocked(createServiceClient).mockReturnValue(serviceMock.supabase as never)
+    }
+
+    it('says the questions are off, and that the list reaches the person through a company they keep the books of', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', LIST_COMPANY)
+      const userMock = createQueuedMockSupabase()
+      userMock.enqueue({ data: linkRow('2026-11-19T00:00:00Z') })
+      userMock.enqueue({ data: [{ company_id: LIST_COMPANY, role: 'owner', companies: { name: 'A AB' } }] }) // memberships
+      serviceReads()
+
+      const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
+      const { data } = (await response.json()) as { data: { questionsOff: boolean; questionListOn: boolean } }
+
+      expect(data.questionsOff).toBe(true)
+      expect(data.questionListOn).toBe(true)
+      expect(userMock.findCall('whatsapp_phone_links', 'select')?.[0]).toContain('questions_off_at')
+      // The memberships read is the caller's own, through the user-scoped client.
+      expect(userMock.findCalls('company_members', 'eq')).toContainEqual(['user_id', 'user-1'])
+    })
+
+    it('says the list does not reach the person, without reading the memberships, while it is on for nobody', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '')
+      const userMock = createQueuedMockSupabase()
+      userMock.enqueue({ data: linkRow(null) })
+      serviceReads()
+
+      const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
+      const { data } = (await response.json()) as { data: { questionsOff: boolean; questionListOn: boolean } }
+
+      expect(data.questionsOff).toBe(false)
+      expect(data.questionListOn).toBe(false)
+      expect(userMock.calls.some((c) => c.table === 'company_members')).toBe(false)
+    })
+
+    it('says the list does not reach a person who only reads the books', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', LIST_COMPANY)
+      const userMock = createQueuedMockSupabase()
+      userMock.enqueue({ data: linkRow(null) })
+      userMock.enqueue({ data: [{ company_id: LIST_COMPANY, role: 'viewer', companies: { name: 'A AB' } }] })
+      serviceReads()
+
+      const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
+      const { data } = (await response.json()) as { data: { questionListOn: boolean } }
+
+      expect(data.questionListOn).toBe(false)
+    })
+
+    it('shows the switch when the memberships cannot be read', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', LIST_COMPANY)
+      const userMock = createQueuedMockSupabase()
+      userMock.enqueue({ data: linkRow(null) })
+      userMock.enqueue({ error: { message: 'statement timeout' } })
+      serviceReads()
+
+      const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
+      const { data } = (await response.json()) as { data: { linked: boolean; questionListOn: boolean } }
+
+      expect(response.status).toBe(200)
+      expect(data.linked).toBe(true)
+      expect(data.questionListOn).toBe(true)
+    })
   })
 
   it('reports linked: false without touching the service client', async () => {

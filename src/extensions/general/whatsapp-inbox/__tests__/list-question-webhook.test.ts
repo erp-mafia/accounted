@@ -535,6 +535,204 @@ describe('POST /webhook: a text that would get the fallback reply', () => {
   })
 })
 
+describe('POST /webhook: the questions turned off and on in the chat', () => {
+  const originalEnv = { ...process.env }
+  const OFF_AT = '2026-11-19T00:00:00.000Z'
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sendTextMock.mockResolvedValue({ ok: true, wamid: 'wamid.OUT', errorDetail: null, failure: null })
+    onTextMock.mockResolvedValue('not_sent')
+    process.env.COMPANY_QUESTIONS_COMPANY_IDS = COMPANY
+    process.env.WHATSAPP_APP_SECRET = SECRET
+    process.env.WHATSAPP_PHONE_HASH_KEY = 'test-pepper'
+    process.env.WHATSAPP_PHONE_ENCRYPTION_KEY = 'a'.repeat(64)
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://test.supabase.co'
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key'
+  })
+
+  afterEach(() => {
+    process.env = { ...originalEnv }
+  })
+
+  function mockSupabase() {
+    const mock = createQueuedMockSupabase()
+    createClientMock.mockReturnValue(mock.supabase as never)
+    return mock
+  }
+
+  /** The reads and writes before a durable effect: link, conversation, the dedupe read and the two touches. */
+  function enqueueDurable(mock: ReturnType<typeof createQueuedMockSupabase>, link: Record<string, unknown>, conversation: Record<string, unknown>) {
+    mock.enqueue({ data: link }) // active link lookup
+    mock.enqueue({ data: conversation }) // conversation lookup
+    mock.enqueue({ data: null }) // wamid dedupe pre-check: not seen yet
+    mock.enqueue({ data: null }) // link last_message_at
+    mock.enqueue({ data: null }) // conversation window
+  }
+
+  const idle = () => ({ id: 'conv-1', phone_link_id: 'link-1', state: 'idle', context: {}, company_id: null, updated_at: '2026-11-20T09:00:00.000Z' })
+
+  /** The link updates that set or clear questions_off_at, with their filters. */
+  function questionsWrites(mock: ReturnType<typeof createQueuedMockSupabase>) {
+    return mock.calls
+      .filter((c) => c.table === 'whatsapp_phone_links' && c.method === 'update')
+      .map((c) => c.args[0] as Record<string, unknown>)
+      .filter((patch) => 'questions_off_at' in patch)
+  }
+
+  it.each(['inga frågor', 'Inga frågor', '  INGA   FRÅGOR ', 'inga fragor', 'stoppa frågor', 'Stop questions'])(
+    'turns the questions off on "%s" and confirms with one message',
+    async (words) => {
+      const mock = mockSupabase()
+      enqueueDurable(mock, makeLink(), idle())
+
+      await route.handler(signedRequest(textMessage(words)))
+
+      const [patch] = questionsWrites(mock)
+      expect(typeof patch.questions_off_at).toBe('string')
+      // Scoped to this link, keeping the first time on a link already off.
+      expect(mock.findCalls('whatsapp_phone_links', 'eq')).toContainEqual(['id', 'link-1'])
+      expect(mock.findCalls('whatsapp_phone_links', 'is')).toContainEqual(['questions_off_at', null])
+      // The channel is not paused.
+      expect(mock.findCalls('whatsapp_phone_links', 'update').some(([p]) => 'muted_at' in (p as Record<string, unknown>))).toBe(false)
+      expect(sendTextMock).toHaveBeenCalledTimes(1)
+      expect(sendTextMock.mock.calls[0][1]).toMatchObject({ to: PHONE, template: TEMPLATE.m32QuestionsOff, phoneLinkId: 'link-1' })
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row).toMatchObject({ processing_status: 'done', error_message: null })
+      expect(onTextMock).not.toHaveBeenCalled()
+      expect(kickMock).toHaveBeenCalledWith([])
+    },
+  )
+
+  it.each(['frågor', 'Frågor', ' start frågor ', 'fragor', 'questions', 'Start questions'])(
+    'turns the questions on again on "%s" with one confirmation, and sends no question by itself',
+    async (words) => {
+      const mock = mockSupabase()
+      enqueueDurable(mock, makeLink({ questions_off_at: OFF_AT }), idle())
+
+      await route.handler(signedRequest(textMessage(words)))
+
+      expect(questionsWrites(mock)).toEqual([{ questions_off_at: null }])
+      expect(mock.findCalls('whatsapp_phone_links', 'eq')).toContainEqual(['id', 'link-1'])
+      expect(sendTextMock).toHaveBeenCalledTimes(1)
+      expect(sendTextMock.mock.calls[0][1].template).toBe(TEMPLATE.m33QuestionsOn)
+      expect(onTextMock).not.toHaveBeenCalled()
+      expect(filedMock).not.toHaveBeenCalled()
+      expect(mock.findCalls('whatsapp_conversations', 'update')).toHaveLength(1) // the window touch only
+      expect(kickMock).toHaveBeenCalledWith([])
+    },
+  )
+
+  it('reads "inga frågor" as the words, not as the answer to the list question in flight: the question leaves the chat without a word', async () => {
+    const mock = mockSupabase()
+    enqueueDurable(mock, makeLink(), conversationWithListQuestion())
+
+    await route.handler(signedRequest(textMessage('Inga frågor')))
+
+    // Not handed to the worker, and no row marked as a reply to the question.
+    expect(kickMock).toHaveBeenCalledWith([])
+    const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+    expect(row.processing_status).toBe('done')
+    expect(row.error_message).toBeNull()
+    expect(tapMock).not.toHaveBeenCalled()
+    expect(mock.findCalls('company_questions', 'update')).toEqual([])
+    // The question in flight is taken out of the conversation; only the confirmation goes out.
+    const contexts = mock
+      .findCalls('whatsapp_conversations', 'update')
+      .map(([patch]) => (patch as { context?: Record<string, unknown> }).context)
+      .filter((context) => context !== undefined)
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.pending_question).toBeUndefined()
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m32QuestionsOff])
+  })
+
+  it('reads "frågor" as the words, not as the answer, while a list question waits: the question stays', async () => {
+    const mock = mockSupabase()
+    enqueueDurable(mock, makeLink(), conversationWithListQuestion())
+
+    await route.handler(signedRequest(textMessage('frågor')))
+
+    expect(kickMock).toHaveBeenCalledWith([])
+    const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+    expect(row.error_message).toBeNull()
+    expect(mock.findCalls('whatsapp_conversations', 'update')).toHaveLength(1) // the window touch only
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m33QuestionsOn])
+  })
+
+  it('leaves a receipt question in flight where it is when the questions are turned off', async () => {
+    const mock = mockSupabase()
+    enqueueDurable(mock, makeLink(), {
+      ...idle(),
+      state: 'awaiting_context',
+      context: { pending_question: { type: 'context', inbox_item_id: 'item-1', asked_at: new Date().toISOString() } },
+    })
+
+    await route.handler(signedRequest(textMessage('inga frågor')))
+
+    expect(kickMock).toHaveBeenCalledWith([])
+    expect(mock.findCalls('whatsapp_conversations', 'update')).toHaveLength(1) // the window touch only
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m32QuestionsOff])
+  })
+
+  it.each(['inga frågor tack', 'frågor?', 'inga frågor nu'])(
+    'reads "%s" as a written answer: only the whole message is the words',
+    async (words) => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: conversationWithListQuestion() })
+      mock.enqueue({ data: { id: 'msg-row-1' } }) // message insert
+
+      await route.handler(signedRequest(textMessage(words)))
+
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row.error_message).toBe(`list_question_reply:${COMPANY}:${QUESTION_ID}`)
+      expect(questionsWrites(mock)).toEqual([])
+      expect(kickMock).toHaveBeenCalledWith(['msg-row-1'])
+    },
+  )
+
+  it('keeps a paused link silent as before: the words are not read there', async () => {
+    const mock = mockSupabase()
+    mock.enqueue({ data: makeLink({ muted_at: OFF_AT }) })
+    mock.enqueue({ data: idle() })
+    mock.enqueue({ data: { id: 'msg-row-1' } }) // message insert
+
+    await route.handler(signedRequest(textMessage('inga frågor')))
+
+    expect(questionsWrites(mock)).toEqual([])
+    expect(sendTextMock).not.toHaveBeenCalled()
+    const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+    expect(row.processing_status).toBe('skipped')
+  })
+
+  it.each([
+    ['stopp', TEMPLATE.m11Stop],
+    ['start', TEMPLATE.m12Start],
+  ])('keeps "%s" as before on a link whose questions are off, and leaves the questions as they are', async (keyword, template) => {
+    const mock = mockSupabase()
+    enqueueDurable(mock, makeLink({ questions_off_at: OFF_AT }), idle())
+
+    await route.handler(signedRequest(textMessage(keyword)))
+
+    expect(questionsWrites(mock)).toEqual([])
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([template])
+  })
+
+  it('confirms nothing when the choice could not be saved: asks for the message again and says so on the row', async () => {
+    const mock = mockSupabase()
+    enqueueDurable(mock, makeLink(), conversationWithListQuestion())
+    mock.enqueue({ error: { message: 'connection reset' } }) // questions_off_at update
+
+    await route.handler(signedRequest(textMessage('inga frågor')))
+
+    expect(sendTextMock.mock.calls.map((call) => call[1].template)).toEqual([TEMPLATE.m22LookupRetry])
+    // The question in flight stays: nothing was turned off.
+    expect(mock.findCalls('whatsapp_conversations', 'update')).toHaveLength(1) // the window touch only
+    const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+    expect(row).toMatchObject({ processing_status: 'error', error_message: 'Questions setting not saved' })
+  })
+})
+
 describe('the question list event handlers', () => {
   const handlerFor = (eventType: string) => {
     const registration = (whatsappInboxExtension.eventHandlers ?? []).find((entry) => entry.eventType === eventType)

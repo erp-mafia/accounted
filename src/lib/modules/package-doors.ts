@@ -519,6 +519,7 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
     'POST /api/inkorg/items/restore',
     'DELETE /api/extensions/ext/mail/connections',
     'POST /api/extensions/ext/whatsapp-inbox/link/default-company',
+    'POST /api/extensions/ext/whatsapp-inbox/link/questions',
     'POST /api/extensions/ext/whatsapp-inbox/link/revoke',
     'POST /api/extensions/ext/whatsapp-inbox/link/start',
     'POST /api/extensions/ext/whatsapp-inbox/link/unmute',

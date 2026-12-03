@@ -10,7 +10,10 @@
  * *start* in the chat); no proactive confirmation is possible afterwards
  * (24h service window, v1 sends no templates), so the hint says to just
  * send the next receipt. A nonzero 7-day failure count from the health
- * object renders as one attention line.
+ * object renders as one attention line. The questions from the company's
+ * question list have their own switch (the chat words are *inga frågor* and
+ * *frågor*), shown where the list can reach the person or their questions
+ * are off; turning them off pauses nothing else.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -25,6 +28,7 @@ import {
 import { WhatsAppMark } from '@/components/extensions/general/WhatsAppMark'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -57,6 +61,10 @@ interface LinkStatus {
   phoneMasked?: string
   defaultCompanyId?: string | null
   muted?: boolean
+  /** The questions from the company's question list are off for this number. */
+  questionsOff?: boolean
+  /** The question list is on for a company the person keeps the books of. */
+  questionListOn?: boolean
   lastInboundAt?: string | null
   lastInboundEvent?: string | null
   lastReplyFailed?: boolean
@@ -176,6 +184,23 @@ export function WhatsAppLinkPanel() {
     }
   }
 
+  const saveQuestions = async (questionsOff: boolean) => {
+    setIsSaving(true)
+    try {
+      const response = await fetch(`${BASE}/link/questions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionsOff }),
+      })
+      if (!response.ok) throw new Error('save failed')
+      setStatus((prev) => (prev ? { ...prev, questionsOff } : prev))
+    } catch {
+      toast({ title: t('questions_save_failed'), variant: 'destructive' })
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
   const unmute = async () => {
     setIsSaving(true)
     try {
@@ -274,6 +299,18 @@ export function WhatsAppLinkPanel() {
             ))}
           </SettingsSelect>
         </SettingsRow>
+
+        {status.questionListOn || status.questionsOff ? (
+          <SettingsRow label={t('questions_label')} help={t('questions_help')}>
+            <Switch
+              checked={!status.questionsOff}
+              disabled={!canWrite || isSaving}
+              title={lockedTitle}
+              aria-label={t('questions_label')}
+              onCheckedChange={(on) => void saveQuestions(!on)}
+            />
+          </SettingsRow>
+        ) : null}
 
         <SettingsRow label={t('disconnect_label')} borderless>
           <Button type="button" variant="outline" disabled={isSaving} onClick={() => void revoke()}>
