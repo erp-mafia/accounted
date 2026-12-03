@@ -479,12 +479,13 @@ Example response `200`:
 **Strike the link of a document attached to the wrong posted verifikat, and give the right verifikat a copy.**
 `scope:documents:write · risk:high · idempotent · dry-run`
 
-For an underlag linked to the wrong verifikat. The document stays on that verifikat, struck, with when, who and why (a rättelse of the verifikation, BFL 5 kap 9 §; BFNAR 2013:2 punkt 5.15); it no longer counts as its underlag. The verifikat named by journal_entry_id gets a byte-identical copy. Nothing is deleted or moved, and a strike can never be undone. Only for posted verifikat in an open, unlocked period after the lock date. Dry-runnable.
+For an underlag linked to the wrong verifikat. The document stays on that verifikat, struck, with when, who and why (a rättelse of the verifikation, BFL 5 kap 9 §; BFNAR 2013:2 punkt 5.15); it no longer counts as its underlag. The verifikat named by journal_entry_id gets a byte-identical copy. Nothing is deleted or moved, and a strike can never be undone. Only for posted verifikat in an open, unlocked period after the lock date. Dry-runnable. Staged only: a person approves it in Accounted, never a key or an agent.
 
 **Use when:** A document was linked to the wrong posted verifikat and the verifikat it belongs to is known.
 **Do not use for:** A document on an unbooked bank transaction (POST /transactions/{id}/detach-document), the same file on two verifikat (link a copy with POST /documents/{id}/link and copy: true), or a verifikat whose amounts or accounts are wrong (a rättelse of the entry).
 
 **Pitfalls:**
+- Send it with ?stage=true: without it the write answers 400 STAGE_REQUIRED and does nothing. The staged strike is approved by a person in Accounted; the approve endpoint and accounted_approve_pending_operation refuse it.
 - The strike is permanent: DOC_STRIKE_ALREADY_STRUCK on a second try.
 - The verifikat holding the document must be posted (DOC_STRIKE_NOT_POSTED) and its period open (DOC_STRIKE_PERIOD_LOCKED); past a lock only a storno of the verifikat remains.
 - The underlag a bank transaction or a supplier invoice holds as its own cannot be struck: DOC_STRIKE_PINNED_TRANSACTION or DOC_STRIKE_PINNED_SUPPLIER_INVOICE.
