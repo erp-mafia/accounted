@@ -18946,6 +18946,10 @@
     "picker_trades_places": "Förvalt {to}: byter plats med {other}, som enligt bokföringen hör till {from}."
   },
   "bank_ledger_change": {
+    "change_title": "Byt bokföringskonto",
+    "change_lead": "{account} bokförs på {from}.",
+    "change_label": "Nytt bokföringskonto",
+    "ledger_range": "Ange ett konto i 1920-1999.",
     "row_help": "Bokföringskontot är kontot i kontoplanen som bankkontots transaktioner bokförs på. Byt det här om kontot hamnade fel när banken kopplades.",
     "select_label": "Bokföringskonto för {account}",
     "account_generic": "Bankkonto",

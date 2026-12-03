@@ -18946,6 +18946,10 @@
     "picker_trades_places": "Preselected {to}: trades places with {other}, which belongs on {from} according to the books."
   },
   "bank_ledger_change": {
+    "change_title": "Change ledger account",
+    "change_lead": "{account} is booked on {from}.",
+    "change_label": "New ledger account",
+    "ledger_range": "Enter an account in 1920-1999.",
     "row_help": "The ledger account is the account in the chart of accounts that this bank account's transactions are booked on. Change it here if it ended up wrong when the bank was connected.",
     "select_label": "Ledger account for {account}",
     "account_generic": "Bank account",
