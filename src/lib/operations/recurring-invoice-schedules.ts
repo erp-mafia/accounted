@@ -8,7 +8,8 @@
  * The writes stage over MCP, and over v1 with ?stage=true: a key that may not
  * approve proposes the schedule or the change, and a person approves it in the
  * app. A schedule with auto_send emails every invoice it creates without any
- * further approval, so its proposal stages at high risk (risk-tiers.ts).
+ * further approval, so a proposal that sets auto_send true stages at high risk
+ * (paramEscalatedRisk in risk-tiers.ts); any other proposal stages at medium.
  *
  * The field rules are the dashboard's (lib/api/schemas.ts); this module adds
  * what an agent and an API client read about each field. Over MCP a dimension
@@ -322,7 +323,7 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
     pitfalls: [
       'An unknown schedule_id answers 404 RECURRING_SCHEDULE_NOT_FOUND.',
       'next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.',
-      'Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer\'s email address (400, details.field auto_send); the proposal is then high risk.',
+      'Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer\'s email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.',
       'items replaces every line: send the ones to keep too, each with its article_id.',
     ],
     example: {

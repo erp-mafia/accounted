@@ -2747,7 +2747,7 @@ Changes only the fields given; items replaces every line. status paused stops th
 **Pitfalls:**
 - An unknown schedule_id answers 404 RECURRING_SCHEDULE_NOT_FOUND.
 - next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.
-- Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send); the proposal is then high risk.
+- Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
 - items replaces every line: send the ones to keep too, each with its article_id.
 
 | Parameter | In | Type | Required | Notes |

@@ -85,6 +85,10 @@ describe('risk-tiers', () => {
     // not escalate: the staged param is a boolean by schema, and anything
     // else must fail closed at validation, not silently change tiers here.
     expect(getRiskLevel('update_recurring_schedule', { auto_send: 'true' })).toBe('medium')
+    // Moving a schedule to another customer without sending auto_send stays
+    // medium, as the update operation's pitfall says, even when the schedule
+    // already sends automatically.
+    expect(getRiskLevel('update_recurring_schedule', { schedule_id: 's1', customer_id: 'c2' })).toBe('medium')
     // auto_send on an unrelated op neither raises nor lowers its tier.
     expect(getRiskLevel('create_customer', { auto_send: true })).toBe('low')
     expect(getRiskLevel('send_invoice', { auto_send: false })).toBe('high')
