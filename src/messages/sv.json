@@ -21035,7 +21035,10 @@
     "description": "Ett konto i en valuta, till exempel PayPal i USD. Inga bankuppgifter behövs: transaktionerna kommer med tjänstens fil.",
     "name_label": "Namn",
     "currency_label": "Valuta",
-    "ledger_hint": "Kontot bokförs på valutans eget 19xx-konto, till exempel 1933 för USD, eller nästa lediga.",
+    "ledger_label": "Bokföringskonto",
+    "ledger_placeholder": "Väljs automatiskt",
+    "ledger_hint": "Lämna tomt eller ange ett konto i 1920-1999.",
+    "ledger_invalid": "Ange ett konto i 1920-1999.",
     "submit": "Lägg till konto",
     "created_toast": "{name} har lagts till på {ledger}"
   },
