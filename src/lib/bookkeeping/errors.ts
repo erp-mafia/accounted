@@ -1280,24 +1280,39 @@ export class BookkeepingDatabaseError extends Error {
 
 /**
  * What a storno answers when the compare-and-set that marks its original
- * reversed did not land (reverseEntry, correctEntry). Still refused by the
- * busy bank-account lock when the shared waits ran out (cash-account-busy.ts),
- * nothing reversed the original. When every verifikat the attempt posted is
- * cancelled again, a retry can go through, so the answer is that retryable
- * refusal, 409 CASH_ACCOUNT_OPERATION_BUSY, never "already reversed", which
- * the person reads as undone and several callers count as done. A storno or
- * replacement left posted stands, and a retry would be refused by it or post
- * a second one: that answer, like every other failure here, is the one it
- * always was.
+ * reversed did not land (reverseEntry, correctEntry). A compare-and-set the
+ * database refused changed nothing, so nothing reversed the original: the
+ * busy bank-account lock still held when the shared waits ran out
+ * (cash-account-busy.ts), or any other error Postgres raised, a statement
+ * timeout for one. When every verifikat the attempt posted is cancelled
+ * again, a retry can go through, so the answer is that refusal, retryable
+ * (409 CASH_ACCOUNT_OPERATION_BUSY for the lock, 500
+ * BOOKKEEPING_DATABASE_ERROR for a timeout), never "already reversed",
+ * which the person reads as undone and several callers count as done. A
+ * compare-and-set that matched no row met an original already reversed. A
+ * storno or replacement left posted stands, and a retry would be refused by
+ * it or post a second one; a failure with no SQLSTATE (the request never
+ * answered, or a gateway's page) may have landed: those answers, like every
+ * other failure here, are the ones they always were.
  */
 export function stornoCompareAndSetRefusal(
   casError: { message: string; code?: string } | null,
   postedVerifikatCancelled: boolean,
 ): BookkeepingDatabaseError | EntryAlreadyReversedError {
-  if (postedVerifikatCancelled && casError && isCashAccountBusy(casError)) {
+  if (postedVerifikatCancelled && casError && refusedByDatabase(casError)) {
     return new BookkeepingDatabaseError('mark_original_reversed', casError.message, casError.code)
   }
   return new EntryAlreadyReversedError()
+}
+
+/**
+ * The database refused the statement: PostgREST answered with the SQLSTATE
+ * Postgres raised (five characters, at least one digit: 57014, PT409), and
+ * rolled its transaction back. postgrest-js gives a request that never got
+ * an answer an empty code, and a gateway's page carries none.
+ */
+function refusedByDatabase(error: { message: string; code?: string }): boolean {
+  return isCashAccountBusy(error) || /^(?=.*\d)[0-9A-Z]{5}$/.test(error.code ?? '')
 }
 
 /**
