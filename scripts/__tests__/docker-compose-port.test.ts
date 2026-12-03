@@ -27,7 +27,8 @@ function envValue(service: Service, key: string): string | undefined {
   const env = service.environment
   if (!env) return undefined
   if (Array.isArray(env)) {
-    const entry = env.find((line) => line.split('=')[0] === key)
+    // Compose keeps the last entry of a key listed twice.
+    const entry = env.findLast((line) => line.split('=')[0] === key)
     return entry === undefined ? undefined : entry.slice(key.length + 1)
   }
   return env[key] === undefined ? undefined : String(env[key])
@@ -39,9 +40,10 @@ describe('docker-compose.yml: the port the app listens on inside the container',
     expect(envValue(app, 'PORT')).toBe('3000')
   })
 
-  it('maps the host port onto 3000 and health-checks 3000', () => {
+  it('maps the host port from PORT onto 3000 and health-checks 3000', () => {
     expect(app.ports?.length).toBeGreaterThan(0)
-    expect(app.ports?.every((mapping) => mapping.endsWith(':3000'))).toBe(true)
+    // The host side stays PORT's, so .env still chooses the host port.
+    expect(app.ports?.every((mapping) => /^(?:[\d.]+:)?\$\{PORT(?::-\d+)?\}:3000$/.test(mapping))).toBe(true)
     expect(app.healthcheck?.test?.join(' ')).toContain('http://127.0.0.1:3000/')
   })
 
