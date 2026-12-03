@@ -7,6 +7,7 @@ import {
   INITIAL_ARCIM_DOCUMENT_IMPORT_STATE,
   PROVIDER_DOCUMENT_SCOPES_REQUIRED,
   PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE,
+  PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER,
   ArcimDocumentImportRequestError,
   arcimDocumentImportReducer,
   arcimDocumentReconnectPlan,
@@ -1110,20 +1111,32 @@ describe('a slice answer this tab never got', () => {
   /**
    * The status route and the import route. Each import call takes the next
    * step: `kept` is the run the server keeps once it ran that slice, and a
-   * step without an `answer` is a slice whose answer the tab lost.
+   * step without an `answer` is a slice whose answer the tab lost. `refuse`
+   * answers with the route's refusal instead; `statusDown` fails every
+   * status read from that step on.
    */
   function server(
     keptAtStart: DocumentImportRunStatus | null,
-    steps: { kept?: DocumentImportRunStatus; answer?: ArcimDocumentImportResult }[],
+    steps: {
+      kept?: DocumentImportRunStatus
+      answer?: ArcimDocumentImportResult
+      refuse?: string
+      statusDown?: boolean
+    }[],
   ) {
     let kept = keptAtStart
+    let statusDown = false
     return vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
       if (url === ARCIM_MIGRATION_STATUS_ENDPOINT) {
-        return jsonResponse({ consents, latestCompletedSieImport, latestDocumentImport: kept })
+        return statusDown
+          ? jsonResponse({ error: 'boom' }, 500)
+          : jsonResponse({ consents, latestCompletedSieImport, latestDocumentImport: kept })
       }
       const step = steps.shift()
       if (!step) throw new Error('the server ran out of slices')
       if (step.kept) kept = step.kept
+      if (step.statusDown) statusDown = true
+      if (step.refuse) return jsonResponse({ error: { code: step.refuse } }, 409)
       if (!step.answer) throw new TypeError('Failed to fetch')
       return jsonResponse({ success: true, result: step.answer })
     })
@@ -1217,5 +1230,55 @@ describe('a slice answer this tab never got', () => {
 
     expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-060', 'file-060'])
     expect(final).toMatchObject({ scanned: 640, skipped: 637, unmatched: 3, partial: false })
+  })
+
+  it('never ends with a finished run the start read may have missed: the status says "no run" when it cannot read one', async () => {
+    // The start read saw no run (the route answers so when its read fails);
+    // the first slice never reached the server; the next read sees the earlier run.
+    const fetcher = server(null, [
+      { kept: earlier },
+      { answer: result({ dryRun: false, scanned: 640, linked: 4, skipped: 633, unmatched: 3, total: 640 }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher)).toEqual([
+      { consentId: 'consent-1', dryRun: false },
+      { consentId: 'consent-1', dryRun: false },
+    ])
+    expect(final).toMatchObject({ scanned: 640, linked: 4, skipped: 633, partial: false })
+  })
+
+  it('retries as before when the run the server keeps cannot be read', async () => {
+    const own = '2026-12-01T18:50:30Z'
+    const fetcher = server(null, [
+      {
+        kept: rerun({ scanned: 30, skipped: 30, nextCursor: 'file-030' }),
+        answer: result({ dryRun: false, scanned: 30, linked: 0, skipped: 30, unmatched: 0, total: 640, partial: true, nextCursor: 'file-030', run: own }),
+      },
+      { kept: rerun({ scanned: 60, skipped: 60, nextCursor: 'file-060' }), statusDown: true },
+      { answer: result({ dryRun: false, scanned: 610, linked: 0, skipped: 607, unmatched: 3, total: 640, run: own }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-030'])
+    expect(final).toMatchObject({ scanned: 640, skipped: 637, partial: false })
+  })
+
+  it('continues the kept run, and stops on the refusal when the server holds that run', async () => {
+    const fetcher = server(earlier, [
+      { kept: rerun({}) },
+      // The tab was away past the stall mark: the server's continuation holds the run.
+      { kept: rerun({ scanned: 400, skipped: 400, nextCursor: 'file-400', driver: 'server' }), refuse: PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER },
+    ])
+    const onProgress = vi.fn()
+
+    await expect(run(fetcher, onProgress)).rejects.toMatchObject({
+      status: 409,
+      problem: { code: PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER },
+    })
+    expect(importBodies(fetcher)[1]).toEqual({ consentId: 'consent-1', dryRun: false, cursor: 'file-092', run: '2026-12-01T18:50:30Z' })
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 92, total: 640 }))
   })
 })

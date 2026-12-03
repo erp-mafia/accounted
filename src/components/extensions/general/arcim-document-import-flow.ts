@@ -585,6 +585,13 @@ export async function fetchResumableDocumentImport(
  * tab's cursor is continued from its cursor, with its totals; one behind it
  * (a slice whose summary the server could not store) is not, or files would
  * run twice. Null leaves the retry as it was.
+ *
+ * The status route also answers "no run" when it could not read the run, so
+ * a null `keptBefore` may hide an older one. An unfinished run is continued
+ * on it all the same: the resume at the import's start would have continued
+ * it too. A finished one is taken on a run id or a start read that saw a
+ * run only, or an older finished run would end the import before it
+ * fetched anything.
  */
 export function documentImportAfterLostAnswer(
   kept: KeptDocumentImport | null,
@@ -593,7 +600,9 @@ export function documentImportAfterLostAnswer(
 ): ArcimDocumentImportResult | null {
   const run = kept?.run
   if (!kept || !run || run.provider !== kept.provider) return null
-  const thisImports = run.startedAt === at.run || (keptBefore !== undefined && run.startedAt !== keptBefore)
+  const startedLater =
+    keptBefore !== undefined && run.startedAt !== keptBefore && (keptBefore !== null || !run.complete)
+  const thisImports = run.startedAt === at.run || startedLater
   if (!thisImports || !documentImportRunStartedAfter(run, kept.notBefore)) return null
   if (run.complete) return keptRunTotals(run)
   const resumable = resumableDocumentImportRun(run, kept.provider, kept.notBefore)
