@@ -3,7 +3,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VatDeclaration, VatPeriodType } from '@/types'
 import { calculateVatDeclaration, resolvePeriodDates } from '@/lib/reports/vat-declaration'
 import { generateAgiDeclaration } from '@/lib/salary/agi/generate-declaration'
+import { AGIIncompleteDataError } from '@/lib/salary/agi/xml-generator'
+import { AGI_COMPANY_DATA_MISSING, agiCompanyDataMessages } from '@/lib/salary/agi/missing-company-data'
 import { agiFiledForRun } from '@/lib/salary/agi-submission-state'
+import { codedRefusal } from '@/lib/errors/refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createLogger } from '@/lib/logger'
 import { companyRedovisare } from '@/lib/company/org-number'
@@ -46,9 +49,9 @@ export interface AgiUnderlagPrep {
 }
 
 /**
- * A company's 12-digit "redovisare" string. Shared by the VAT and AGI paths
- * and by the status tools that only need the identifier (no momsuppgift / XML
- * compute).
+ * A company's 12-digit "redovisare" string. Shared by the VAT paths and by the
+ * status tools that only need the identifier (no momsuppgift / XML compute);
+ * the AGI paths read the same identifier through resolveArbetsgivare.
  */
 export async function resolveRedovisare(
   supabase: SupabaseClient,
@@ -57,6 +60,26 @@ export async function resolveRedovisare(
   const redovisare = await companyRedovisare(supabase, companyId)
   if (!redovisare) throw new Error('Organisationsnummer saknas i företagsinställningar')
   return redovisare
+}
+
+/**
+ * The arbetsgivare an AGI is filed and read under: the company's redovisare.
+ * A company without an organisationsnummer gets the refusal AGI generation
+ * gives for the same gap (AGI_INCOMPLETE_DATA naming organisationsnummer),
+ * which every door words as what is missing and where it is filled in
+ * (lib/salary/agi/missing-company-data.ts). The bare Error resolveRedovisare
+ * throws reached an agent asking gnubok_agi_status as UNKNOWN_ERROR.
+ */
+export async function resolveArbetsgivare(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<string> {
+  const arbetsgivare = await companyRedovisare(supabase, companyId)
+  if (arbetsgivare) return arbetsgivare
+  const missing = ['organisationsnummer']
+  const { message_sv, message_en } = agiCompanyDataMessages(missing)
+  const gap = new AGIIncompleteDataError(message_sv, missing, AGI_COMPANY_DATA_MISSING)
+  throw Object.assign(codedRefusal('AGI_INCOMPLETE_DATA', message_en), { details: gap.toRefusalDetails() })
 }
 
 /** YYYYMM, the only shape Skatteverket accepts as a redovisningsperiod. */
@@ -284,7 +307,7 @@ export async function buildAgiUnderlag(
     throw new Error('AGI kan bara skickas till Skatteverket efter granskning')
   }
 
-  const arbetsgivare = await resolveRedovisare(supabase, companyId)
+  const arbetsgivare = await resolveArbetsgivare(supabase, companyId)
 
   // Use the most recent agi_declarations row for this salary run: covers
   // both new declarations and corrections (which overwrite xml_content
