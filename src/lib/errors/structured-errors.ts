@@ -11037,7 +11037,7 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
       'None of the chosen skattekonto rows can be booked: each is missing, booked already, ignored, not yet settled or matches no counter-account rule.',
     remediation: {
       description:
-        'The message names each reason. TRANSACTION_NOT_FOUND: list the rows with gnubok_list_reconciliation_items (account_key "skattekonto"). ALREADY_BOOKED and ROW_IGNORED need nothing more. NOT_SETTLED: book it once Skatteverket has settled it. NO_COUNTER_ACCOUNT: book it by hand with gnubok_create_voucher.',
+        'The message names each reason. TRANSACTION_NOT_FOUND: list the rows with gnubok_list_reconciliation_items (account_key "skattekonto"). ALREADY_BOOKED and ROW_IGNORED need nothing more. NOT_SETTLED: book it once Skatteverket has settled it. NO_COUNTER_ACCOUNT: book it by hand with gnubok_create_voucher, then link the row to that verifikat with gnubok_reconcile_match (account_key "skattekonto").',
       tool: 'gnubok_list_reconciliation_items',
       args: { account_key: 'skattekonto' },
     },

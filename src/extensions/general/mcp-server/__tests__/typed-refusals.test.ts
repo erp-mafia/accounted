@@ -431,5 +431,9 @@ describe('the refusals still seen as UNKNOWN_ERROR carry a code', () => {
     for (const code of ['INBOX_BOOK_NOTHING_BOOKABLE', 'SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
       expect(getErrorEntry(code), code).toMatchObject({ retryable: false, thrown_message_sv: true })
     }
+    // A row booked by hand stays open until it is linked: both hints say so.
+    for (const code of ['SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
+      expect(getErrorEntry(code)?.remediation?.description, code).toMatch(/gnubok_create_voucher.*gnubok_reconcile_match/)
+    }
   })
 })
