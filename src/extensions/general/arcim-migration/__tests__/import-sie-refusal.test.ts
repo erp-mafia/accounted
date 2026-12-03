@@ -173,7 +173,7 @@ describe('POST /import-sie: job refusals', () => {
     const { status, body } = await parseJsonResponse<Envelope>(await post(BODY))
     expect(status).toBe(409)
     expect(body.error.code).toBe('SIE_IMPORT_UNFINISHED')
-    expect(body.error.message).toMatch(/^En annan SIE-import för företaget är inte klar än\./)
+    expect(body.error.message).toMatch(/^En SIE-import för företaget är inte klar än\./)
   })
 
   it('503 TRANSIENT_ERROR for a lock that is not available: a retry, not an existing import', async () => {
