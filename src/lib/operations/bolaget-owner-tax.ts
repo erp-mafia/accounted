@@ -115,7 +115,7 @@ const K10YearOut = z.object({
   ),
   unlinked_dividend_payouts: z
     .array(z.object({ journal_entry_id: z.string(), voucher: z.string(), entry_date: z.string(), description: z.string(), amount: z.number() }))
-    .describe('Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr in K10 until they are entered in Accounted (Kapital och utdelning, a dividend already booked).'),
+    .describe('Payouts on 2898 in the year with no dividend in the register: their recipients count 0 kr in K10 until they are entered in Accounted (Kapital, a dividend already booked).'),
   company_holders: z.array(z.object({ party_id: z.string(), name: z.string(), shares: z.number().int() })),
 })
 

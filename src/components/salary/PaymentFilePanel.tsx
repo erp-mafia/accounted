@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
+import { mutate } from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -19,13 +20,16 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { PaymentBankList } from '@/components/salary/PaymentBankList'
+import { PaymentDetailsFix } from '@/components/salary/PaymentDetailsFix'
 import { ArrowDownTrayIcon, ChevronDownIcon, ChevronRightIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { cn, formatDate, formatDateTime } from '@/lib/utils'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
-import { parseSalaryPaymentFormat, type SalaryPaymentFileFormat } from '@/lib/salary/payment/payment-format'
+import { parseSalaryPaymentFormat, salaryBankListUrl, type SalaryPaymentFileFormat } from '@/lib/salary/payment/payment-format'
+import { payingAccountFix } from '@/lib/salary/payment/missing-bank-details'
+import { revalidatePaymentFileAccounts } from '@/lib/hooks/use-payment-file-account'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
 import { payingAccountDisplay, payingAccountName } from '@/lib/payments/paying-account-label'
 
@@ -146,6 +150,13 @@ export function PaymentFilePanel({
   // the precondition here, before the download 400s on it.
   const accountMissing = format === 'pain001' ? (fileAccount?.missing ?? null) : null
   const senderMissing = (format === 'bg_lb' && senderBankgiro === null) || accountMissing !== null
+  // The IBAN or BIC the paying account lacks, asked for under the sentence
+  // that says so; once saved, the account and the bank list are read again.
+  const accountFix = format === 'pain001' ? payingAccountFix(fileAccount) : null
+  const refreshAfterFix = () => {
+    void revalidatePaymentFileAccounts()
+    void mutate(salaryBankListUrl(salaryRunId, format))
+  }
 
   // fileFormat: the format to download; the settled line's "download again"
   // passes the one the run's file was made in, not the select's.
@@ -311,6 +322,7 @@ export function PaymentFilePanel({
                     })
                   : t('missing_bankgiro_warning')}
               </AttnLine>
+              {accountFix && <PaymentDetailsFix fix={accountFix} onSaved={refreshAfterFix} />}
               {format === 'bg_lb' && (
                 <p className="text-xs text-muted-foreground">
                   {t('sunset_warning')}{' '}

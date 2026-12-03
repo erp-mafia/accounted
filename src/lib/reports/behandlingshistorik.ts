@@ -440,6 +440,7 @@ const SETTINGS_FIELDS: Record<string, string> = {
   accounting_method: 'Redovisningsmetod',
   moms_period: 'Momsperiod',
   vat_registered: 'Momsregistrerad',
+  vat_small_business_exemption: 'Momsbefriad (ML 18 kap.)',
   vat_filing_method: 'Momsdeklaration, inlämningssätt',
   vat_has_eu_trade: 'EU-handel',
   vat_taxable_base_over_40m: 'Beskattningsunderlag över 40 mkr',

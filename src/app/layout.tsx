@@ -59,20 +59,25 @@ void RootErrorBoundary;
 
 // Stil v3 (product decision 2026-10-29): Inter is the one face for text,
 // Geist Mono stays for account numbers and code, Hedvig for headline numbers.
+// `optional` on these three: they are preloaded, and one that still is not
+// there at first paint is used from the next page load on. With `swap` it
+// replaced the fallback on a page already in use, and buttons moved 3 to 5px.
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
+  display: "optional",
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  display: "optional",
 });
 
 const hedvigSerif = Hedvig_Letters_Serif({
   variable: "--font-hedvig-serif",
   subsets: ["latin"],
-  display: "swap",
+  display: "optional",
   // Hedvig Letters Serif on Google Fonts only ships 400; the brand wordmark
   // requests 700, which browsers synthesize from this file. Keep the load
   // single-file to stay within the existing display-font budget.

@@ -35,7 +35,7 @@ vi.mock('@/components/ui/help-popover', () => ({ HelpPopover: () => null }))
 vi.mock('@/components/wiki/WikiViews', () => ({ WikiViews: () => null }))
 vi.mock('@/components/skills/SkillsPage', () => ({ SkillsPage: () => null }))
 vi.mock('@/components/skills/InstructionDetail', () => ({ InstructionDetail: () => null }))
-vi.mock('@/components/rules/RulesList', () => ({ default: () => null }))
+vi.mock('@/components/rules/RulesList', () => ({ default: () => null, BelowRules: () => null }))
 vi.mock('@/components/rules/BookingBlocks', () => ({ default: () => null }))
 vi.mock('@/lib/agent-context/profile-line', () => ({ readProfileFacts: async () => ({ method: null, vatPeriod: null, series: [] }), profileLine: () => null }))
 

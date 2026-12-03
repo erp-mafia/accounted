@@ -13,6 +13,9 @@ import type { Logger } from '@/lib/logger'
 import type { ProviderPaymentState } from '@/lib/payments/initiation/provider'
 import { canMovePaymentOrder, type PaymentOrderStatus } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
+import { FAILED_PAYMENT_ORDER_STATUSES } from './failed-payments'
+
+const ENDS_REFUSED: ReadonlySet<PaymentOrderStatus> = new Set(FAILED_PAYMENT_ORDER_STATUSES)
 
 export async function applyProviderState(
   writer: SupabaseClient,
@@ -41,7 +44,9 @@ export async function applyProviderState(
       executed_at: moves && next === 'executed' ? now : undefined,
       // The bank's reason for a refusal is kept on the order, as a refused
       // create's is (failOrder): Betalningar, Att göra and the mail read it there.
-      provider_error_code: moves ? state.refusalCode : undefined,
+      // A refusal that names none keeps the reason already held (a failed
+      // BankID's, endFailedSigning); any other move ends what held the order.
+      provider_error_code: moves ? (state.refusalCode ?? (ENDS_REFUSED.has(next) ? undefined : null)) : undefined,
     })
     .eq('id', order.id)
     .eq('company_id', order.company_id)

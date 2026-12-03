@@ -178,6 +178,10 @@ export default function KpiPage() {
   }
 
   const isLoadingPrefs = preferences === null && prefsError === null
+  // From the first paint, not from the first request: the fiscal year is read
+  // before the report is asked for, and the line below was missing until then.
+  const awaitingReport =
+    !fyReady || isLoadingReport || (Boolean(selectedPeriod) && report === null && !error && !refusal)
 
   return (
     <div className="space-y-8">
@@ -258,9 +262,12 @@ export default function KpiPage() {
 
         {/* Shown with the figures it describes, so it never speaks for a
             report that is still loading or failed. Prints with the page. */}
-        {!isLoadingReport && !error && report && dataStatus && (
+        {!isLoadingReport && !error && report && dataStatus ? (
           <KPIFreshness status={dataStatus} quiet={prefsError !== null} className="mt-3" />
-        )}
+        ) : awaitingReport ? (
+          // Its line, kept while the report loads (leading-5, like the line).
+          <div className="mt-3 h-5" aria-hidden="true" />
+        ) : null}
       </div>
 
       {/* Renders nothing unless the company uses dimensions; when a value is
@@ -275,7 +282,7 @@ export default function KpiPage() {
         <LoadError title={error} onRetry={() => void fetchReport(selectedPeriod)} />
       )}
 
-      {(isLoadingReport || (!error && report !== null && isLoadingPrefs)) && (
+      {(awaitingReport || (!error && report !== null && isLoadingPrefs)) && (
         <LoadingSkeleton />
       )}
 
@@ -305,10 +312,29 @@ export default function KpiPage() {
 
 function LoadingSkeleton() {
   return (
-    <LateReveal className="grid gap-4 sm:grid-cols-2">
-      {[1, 2, 3, 4].map((i) => (
-        <Skeleton key={i} className="h-40 w-full rounded-lg" />
-      ))}
+    // The figures row and the result bars, in KPIPanes' own boxes.
+    <LateReveal className="space-y-8">
+      <div className="flex flex-wrap gap-x-12 gap-y-5 border-b-hairline pb-6">
+        {[1, 2, 3, 4].map((i) => (
+          <div key={i} className="min-w-[180px]">
+            <div className="flex h-4 items-center">
+              <Skeleton className="h-3 w-24" />
+            </div>
+            <div className="mt-2 flex h-8 items-center">
+              <Skeleton className="h-6 w-36" />
+            </div>
+            <div className="mt-2 flex h-5 items-center">
+              <Skeleton className="h-3 w-16" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div>
+        <div className="flex h-4 items-center">
+          <Skeleton className="h-3 w-28" />
+        </div>
+        <Skeleton className="mt-3 aspect-[5/1] w-full rounded-lg" />
+      </div>
     </LateReveal>
   )
 }

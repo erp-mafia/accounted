@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { PlusIcon } from '@/components/icons'
 import { ContextPicker } from '@/components/common/ContextPicker'
-import { NAME_LINK_CLASS, ROW_ACTIONS_TD } from './register-table'
+import { NAME_LINK_CLASS, PREVIEW_LABEL_CLASS, ROW_ACTIONS_TD } from './register-table'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -28,6 +28,7 @@ import type { Ku20Status } from '@/lib/bolaget/owner-tax/ku20'
 import type { BoardLoansNote } from '@/lib/bolaget/owner-tax/arl-note'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ownerTaxOpeningYear } from '@/lib/bolaget/capital/filing-year'
+import { filingGapList, filingGaps, KU20_ANSWERED_UNDER_KAPITAL, KU20_GAP_KEYS } from './filing-gaps'
 
 type FormState = Record<string, string>
 type Preview = Record<string, unknown>
@@ -92,6 +93,7 @@ export function loanBody(form: FormState): Record<string, unknown> {
 export function OwnerTax() {
   const t = useTranslations('bolaget_owner_tax')
   const tCommon = useTranslations('common')
+  const tNav = useTranslations('nav')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -174,14 +176,14 @@ export function OwnerTax() {
     if (!preview) return null
     const ban = (preview.loan_ban ?? null) as { status?: string } | null
     return (
-      <div className="space-y-2 rounded-lg p-4 text-[13px] bg-control shadow-raised">
-        <div className="text-xs font-medium text-muted-foreground">{t('preview_heading')}</div>
-        {ban?.status ? <div>{t(`ban_${ban.status}` as 'ban_prohibited')}</div> : null}
+      <section className="space-y-2 text-[13px]">
+        <h3 className={PREVIEW_LABEL_CLASS}>{t('preview_heading')}</h3>
+        {ban?.status ? <p>{t(`ban_${ban.status}` as 'ban_prohibited')}</p> : null}
         {warningsOf(preview).map((w) => (
           <AttnLine key={w}>{w}</AttnLine>
         ))}
-        {warningsOf(preview).length === 0 && !ban?.status ? <div className="text-muted-foreground">{t('preview_ok')}</div> : null}
-      </div>
+        {warningsOf(preview).length === 0 && !ban?.status ? <p className="text-muted-foreground">{t('preview_ok')}</p> : null}
+      </section>
     )
   }
 
@@ -362,15 +364,21 @@ export function OwnerTax() {
     void load()
   }
 
+  /** What keeps the KU20 file from being made, or what to check before it is filed, as one sentence (convention 6). */
+  function ku20Attention(status: Ku20Status): string {
+    const blocking = filingGaps(status.blockers, KU20_GAP_KEYS, status.income_year)
+    const gaps = [...blocking, ...filingGaps(status.warnings, KU20_GAP_KEYS, status.income_year)]
+    return t(blocking.length > 0 ? 'ku20_blocked' : 'ku20_check', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
+  }
+
   // ── Render ─────────────────────────────────────────────────────────
 
   const header = (
     <>
       <BolagetHeader
-        title={t('title')}
-        subtitle={t('subtitle')}
+        title={tNav('v3_owner_tax')}
         help={t('help')}
-        toolbar={
+        toolbarEnd={
           <ContextPicker
             ariaLabel={t('year')}
             triggerLabel={`${t('year')} ${year}`}
@@ -681,11 +689,11 @@ export function OwnerTax() {
 </div>
         )}
         {ku20.blockers.length > 0 || ku20.warnings.length > 0 ? (
-          <ul className="max-w-[760px] space-y-1 text-[13px] text-muted-foreground">
-            {[...ku20.blockers, ...ku20.warnings].map((b) => (
-              <li key={`${b.code}-${b.party_id ?? ''}`}>{b.message_sv}</li>
-            ))}
-          </ul>
+          <AttnLine
+            action={[...ku20.blockers, ...ku20.warnings].some((b) => KU20_ANSWERED_UNDER_KAPITAL.has(b.code)) ? { label: tNav('v3_capital'), href: '/bolaget/kapital' } : undefined}
+          >
+            {ku20Attention(ku20)}
+          </AttnLine>
         ) : null}
         {data.can_download_ku20 && ku20.ready ? (
           <Button variant="outline" asChild>
@@ -757,7 +765,8 @@ export function OwnerTax() {
                 {(['saved_dividend_space', 'cost_basis_override', 'payroll_base_override', 'own_pay_override'] as const).map((key) => (
                   <div key={key} className="space-y-1">
                     <Label htmlFor={`k10-${key}`}>{t(`field_${key}`)}</Label>
-                    <Input {...field(inputs.form, (form) => { setPreview(null); setInputs({ ...inputs, form }) }, key, `k10-${key}`)} inputMode="decimal" className="tabular-nums" />
+                    <Input {...field(inputs.form, (form) => { setPreview(null); setInputs({ ...inputs, form }) }, key, `k10-${key}`)} inputMode="decimal" className="tabular-nums" aria-describedby={`k10-${key}-help`} />
+                    <p id={`k10-${key}-help`} className="text-xs text-muted-foreground">{t(`field_${key}_help`)}</p>
                   </div>
                 ))}
               </div>
@@ -821,7 +830,12 @@ export function OwnerTax() {
                 ) : null}
               </div>
               <p className="text-xs text-muted-foreground">{t('other_holdings_rule')}</p>
-              {preview ? <div className="rounded-lg p-4 text-[13px] text-muted-foreground bg-control shadow-raised">{t('inputs_preview')}</div> : null}
+              {preview ? (
+                <section className="space-y-2">
+                  <h3 className={PREVIEW_LABEL_CLASS}>{t('preview_heading')}</h3>
+                  <p className="text-[13px] text-muted-foreground">{t('inputs_preview')}</p>
+                </section>
+              ) : null}
             </div>
           ) : null}
           {footer(() => setInputs(null), () => void submitInputs(true), () => void submitInputs(false), t('save'))}

@@ -106,6 +106,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/user/analytics-consent': uiOnly(CONSENT),
   'POST /api/legal/accept': uiOnly(CONSENT),
   'PATCH /api/settings/data-sharing': uiOnly(CONSENT),
+  'PATCH /api/settings/agent-memory': uiOnly('whether what agents learn waits for a person is decided by an owner or admin in person; an agent never switches off its own review'),
   'POST /api/notices/dismiss': uiOnly(PREFS),
   'PUT /api/kpi/preferences': uiOnly(PREFS),
   'PATCH /api/onboarding/state': uiOnly('onboarding wizard UI state'),
@@ -340,6 +341,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/bolaget/share-classes/:id': covered([`PATCH ${V}/share-classes/:id`, 'gnubok_update_share_class']),
   'POST /api/bolaget/roles': covered([`POST ${V}/company-roles`, 'gnubok_add_company_role']),
   'POST /api/bolaget/roles/:id/end': covered([`POST ${V}/company-roles/:id/end`, 'gnubok_end_company_role']),
+  'POST /api/bolaget/roles/:id/correct': covered([`POST ${V}/company-roles/:id/correct`, 'gnubok_correct_company_role']),
+  'DELETE /api/bolaget/roles/:id': covered([`DELETE ${V}/company-roles/:id`, 'gnubok_remove_company_role']),
   'POST /api/bolaget/signatory-rules': covered([`POST ${V}/signatory-rules`, 'gnubok_set_signatory_rule']),
   'POST /api/bolaget/beneficial-owners/assessments': covered([`POST ${V}/beneficial-owners/assessments`, 'gnubok_confirm_beneficial_owners']),
   'PATCH /api/bolaget/people/:partyId': uiOnly(
@@ -464,6 +467,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/documents/:id': covered([`DELETE ${V}/documents/:id`, 'gnubok_delete_document']),
   'POST /api/documents/:id/link': covered([`POST ${V}/documents/:id/link`, 'gnubok_link_document_to_voucher']),
   'POST /api/documents/:id/detach': gap('P3', 'detach a duplicate underlag from a posted verifikat'),
+  'POST /api/documents/:id/strike': gap('P2', 'strike the link of an underlag attached to the wrong verifikat and give the right one a copy'),
   'POST /api/documents/:id/versions': gap('P3', 'new version of a document'),
   'POST /api/documents/:id/admission': gap('P3', 'admit or discard a held document'),
   'POST /api/documents/:id/classification': covered([`PUT ${V}/documents/:id/type`, 'gnubok_set_document_type']),
@@ -777,6 +781,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── VAT, tax, ROT/RUT ──────────────────────────────────────────────
   'POST /api/reports/vat-declaration/filings': covered([`POST ${V}/reports/vat-declaration/filings`, 'gnubok_mark_vat_period_filed']),
   'DELETE /api/reports/vat-declaration/filings': covered([`DELETE ${V}/reports/vat-declaration/filings`, 'gnubok_unmark_vat_period_filed']),
+  'POST /api/reports/vat-declaration/filings/earlier': covered([`POST ${V}/reports/vat-declaration/filings`, 'gnubok_mark_vat_period_filed'], 'one period per call; the dashboard marks every earlier unfiled period in one request'),
   'POST /api/reports/vat-declaration/rc-basis-gaps/fix': gap('P3', 'add the missing reverse-charge basbelopp pair'),
   'POST /api/reports/vat-declaration/check-reviews': covered(['gnubok_mark_vat_check_reviewed'], 'staged; a person approves the agent\'s review'),
   'DELETE /api/reports/vat-declaration/check-reviews': uiOnly('taking back a VAT warning review is the reviewer\'s own act in the momsdeklaration view'),
@@ -1218,5 +1223,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 162 -> 163 (2026-11-30): hiding an open webshop order from the Orders page
  * and showing it again (PUT /api/webshop-orders/:id/hidden), dashboard
  * first; the v1 and MCP list report the row as booking_status hidden.
+ * 163 -> 164 (#4097): striking the link of an underlag attached to the
+ * wrong verifikat (POST /api/documents/:id/strike), new and dashboard-only;
+ * an MCP door would be a staged operation of its own.
  */
-export const GAP_CEILING = 163
+export const GAP_CEILING = 164

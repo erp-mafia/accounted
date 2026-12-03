@@ -74,8 +74,9 @@ export const camt053Format: BankFileFormat = {
       })
     }
 
-    // Try to extract currency from statement level
-    const stmtCcy = extractTextContent(prepared, 'Ccy') || 'SEK'
+    // Try to extract currency from statement level. None stated: the import
+    // gives the rows the currency of the account they go to.
+    const stmtCcy = extractTextContent(prepared, 'Ccy') || null
 
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]

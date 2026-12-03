@@ -119,15 +119,23 @@ function isFrozen(
  * values are identical (that bug falsely flagged every booked row as
  * remote-changed on the first re-poll). Array ORDER is preserved by jsonb,
  * so element-by-element field comparison is exact.
+ *
+ * `ignoreNet`: a booked Shopify row compares the rate and tax per bucket
+ * only. Shopify reports no net, the sync works it out from the total and the
+ * tax, so with the total, the total tax and every rate's tax unchanged a
+ * moved net is our reading of the same order changing (the one-rate net
+ * became total less tax), not the store. Platforms that report their own
+ * nets keep comparing them.
  */
 function sameVatBreakdown(
   a: ExistingRow['vat_breakdown'],
   b: WebshopOrderUpsert['vat_breakdown'],
+  { ignoreNet = false }: { ignoreNet?: boolean } = {},
 ): boolean {
   if (a.length !== b.length) return false
   return a.every(
     (bucket, i) =>
-      bucket.rate === b[i].rate && bucket.net === b[i].net && bucket.tax === b[i].tax,
+      bucket.rate === b[i].rate && (ignoreNet || bucket.net === b[i].net) && bucket.tax === b[i].tax,
   )
 }
 
@@ -161,7 +169,8 @@ function isUtcDayOfSameInstant(stored: string | null, incoming: string | null): 
 /**
  * `frozen`: a booked row compares its dates with isUtcDayOfSameInstant, so a
  * row booked on the UTC day is not flagged as changed in the store after
- * booking. Its verifikat keeps the date it was booked with.
+ * booking. Its verifikat keeps the date it was booked with. A Shopify row's
+ * VAT buckets are compared without their nets (sameVatBreakdown).
  */
 function financialsDiffer(
   existing: ExistingRow,
@@ -181,7 +190,9 @@ function financialsDiffer(
     }
     return true
   }
-  return !sameVatBreakdown(existing.vat_breakdown, incoming.vat_breakdown)
+  return !sameVatBreakdown(existing.vat_breakdown, incoming.vat_breakdown, {
+    ignoreNet: frozen && incoming.platform === 'shopify',
+  })
 }
 
 /** Non-financial fields that keep syncing on every row, frozen or not. */

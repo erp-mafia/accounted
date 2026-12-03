@@ -159,7 +159,7 @@ Outbound payment file uses TK 11/14/16/17/25/26/27/29/49 records, supports Girer
 
 ## VAT (moms) rates and category encoding
 
-Swedish rates: **25% standard, 12% (food, hotel, restaurant), 6% (books, transport, culture, sport), 0%**.
+Swedish rates: **25% standard, 12% (hotel, restaurant; food outside 2026-04-01 to 2027-12-31), 6% (books, transport, culture, sport; food 2026-04-01 to 2027-12-31), 0%**.
 
 Standard 25% line example:
 

@@ -126,12 +126,12 @@ export async function loadKu20Status(ctx: OperationContext, year: number): Promi
     }
   }
   if (famans.famansforetag === null && recipients.length > 0) {
-    blockers.push({ code: 'KU20_FAMANS_UNKNOWN', message_sv: `Aktieboken visar inga aktier ${year}, så det går inte att se vilka mottagare som är delägare i ett fåmansföretag (fält 061). Lägg in aktieboken under Bolaget, Aktiebok, eller svara under Kapital och utdelning, KU31.` })
+    blockers.push({ code: 'KU20_FAMANS_UNKNOWN', message_sv: `Aktieboken visar inga aktier ${year}, så det går inte att se vilka mottagare som är delägare i ett fåmansföretag (fält 061). Lägg in aktieboken under Bolaget, Aktiebok, eller svara under Kapital, KU31.` })
   } else if (!famans.confirmed) {
-    warnings.push({ code: 'KU20_FAMANS_UNCONFIRMED', message_sv: `Om bolaget är ett fåmansföretag ${year} är inte bekräftat; aktieboken tyder på att det ${famans.famansforetag ? 'är' : 'inte är'} det. Svara under Kapital och utdelning, KU31.` })
+    warnings.push({ code: 'KU20_FAMANS_UNCONFIRMED', message_sv: `Om bolaget är ett fåmansföretag ${year} är inte bekräftat; aktieboken tyder på att det ${famans.famansforetag ? 'är' : 'inte är'} det. Svara under Kapital, KU31.` })
   }
   if (!settings?.contact_name || !settings.contact_phone || !settings.contact_email) {
-    blockers.push({ code: 'KU20_CONTACT_MISSING', message_sv: 'Ange kontaktperson med namn, telefon och e-post under Kapital och utdelning, KU31 (samma kontaktperson gäller KU20).' })
+    blockers.push({ code: 'KU20_CONTACT_MISSING', message_sv: 'Ange kontaktperson med namn, telefon och e-post under Kapital, KU31 (samma kontaktperson gäller KU20).' })
   }
   const company = await companyIdentity(ctx)
   if (!company.org_number) blockers.push({ code: 'KU20_PAYER_ORG_NUMBER', message_sv: 'Bolagets organisationsnummer saknas. Ange det under Inställningar → Företaget → Företagsuppgifter.' })

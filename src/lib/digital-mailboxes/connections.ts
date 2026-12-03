@@ -100,6 +100,61 @@ export async function updateConnection(
   if (error) throw new Error(`digital mailbox connection update failed: ${error.message}`)
 }
 
+/**
+ * How long a run of a mailbox holds it. A run lives at most as long as the
+ * function it runs in (the sync route's maxDuration of 120 s, the cron
+ * route's 300 s), however long its scan of the mailbox takes, so the lease
+ * outlasts the longest of them by a minute and a run ends before its lease
+ * does. Where nothing stops the function (self-hosted), the run itself starts
+ * no document past half its lease (receive.ts, readMailbox). A run that dies
+ * keeps the mailbox no longer than this.
+ */
+export const RECEIVE_SYNC_LEASE_MS = 6 * 60 * 1000
+
+/** receive_sync_lease_until of a mailbox no run holds. */
+const RECEIVE_SYNC_FREE = '1970-01-01T00:00:00.000Z'
+
+/**
+ * Claim the next run of a connection's mailbox: one conditional UPDATE
+ * (migration 20261202021500), so of runs that start together exactly one
+ * wins. A run files every listed document no arrival records yet and records
+ * the arrival after filing, so two runs side by side each filed the same
+ * documents (seen 2026-11-30: a Kivra mailbox read three times within seconds
+ * of its activation, every document in the Inkorg three times). Answers the
+ * lease this run holds, or null while another run holds the mailbox.
+ */
+export async function claimReceiveSync(
+  service: SupabaseClient,
+  connection: Pick<DigitalMailboxConnection, 'id' | 'company_id'>,
+  now: number = Date.now(),
+): Promise<string | null> {
+  const until = new Date(now + RECEIVE_SYNC_LEASE_MS).toISOString()
+  const { data, error } = await service
+    .from('digital_mailbox_connections')
+    .update({ receive_sync_lease_until: until })
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+    .lte('receive_sync_lease_until', new Date(now).toISOString())
+    .select('id')
+  if (error) throw new Error(`digital mailbox run claim failed: ${error.message}`)
+  return ((data as Array<{ id: string }> | null) ?? []).length > 0 ? until : null
+}
+
+/** Give the mailbox back when a run ends, only while it still holds this run's lease. */
+export async function releaseReceiveSync(
+  service: SupabaseClient,
+  connection: Pick<DigitalMailboxConnection, 'id' | 'company_id'>,
+  heldUntil: string,
+): Promise<void> {
+  const { error } = await service
+    .from('digital_mailbox_connections')
+    .update({ receive_sync_lease_until: RECEIVE_SYNC_FREE })
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+    .eq('receive_sync_lease_until', heldUntil)
+  if (error) throw new Error(`digital mailbox run release failed: ${error.message}`)
+}
+
 /** The rows the sync reads: receiving switched on or waiting for the provider's confirmation. */
 export async function listReceivingConnections(
   service: SupabaseClient,

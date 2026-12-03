@@ -284,6 +284,95 @@ describe('upsertWebshopOrders', () => {
     expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
   })
 
+  it('does not flag a booked Shopify row when only our reading of its net moved', async () => {
+    // Same total, same tax per rate: the store did not change the order, the
+    // sync's net for the rate did (tax / rate became total less tax).
+    mock.enqueueMany([
+      {
+        data: [
+          existingRow({
+            journal_entry_id: 'je-1',
+            total: 503.21,
+            total_tax: 100.6,
+            vat_breakdown: [{ rate: 25, net: 402.4, tax: 100.6 }],
+          }),
+        ],
+      },
+      { data: [] },
+    ])
+
+    const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+      makeUpsert({
+        platform: 'shopify',
+        total: 503.21,
+        total_tax: 100.6,
+        vat_breakdown: [{ rate: 25, net: 402.61, tax: 100.6 }],
+      }),
+    ])
+
+    expect(result.frozenFlagged).toBe(0)
+    expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+  })
+
+  it('still flags a booked row whose store-reported net moved', async () => {
+    // WooCommerce reports its own nets: a moved net is the store's change.
+    mock.enqueueMany([
+      { data: [existingRow({ journal_entry_id: 'je-1' })] },
+      { data: [] },
+      { data: null }, // safe-field update
+    ])
+
+    const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+      makeUpsert({ vat_breakdown: [{ rate: 25, net: 410, tax: 100 }] }),
+    ])
+
+    expect(result.frozenFlagged).toBe(1)
+  })
+
+  it('still flags a booked Shopify row whose tax for a rate moved', async () => {
+    mock.enqueueMany([
+      { data: [existingRow({ journal_entry_id: 'je-1' })] },
+      { data: [] },
+      { data: null }, // safe-field update
+    ])
+
+    const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+      makeUpsert({ platform: 'shopify', vat_breakdown: [{ rate: 25, net: 410, tax: 90 }] }),
+    ])
+
+    expect(result.frozenFlagged).toBe(1)
+  })
+
+  it('refreshes an unbooked Shopify row whose net for a rate moved', async () => {
+    mock.enqueueMany([
+      {
+        data: [
+          existingRow({
+            total: 503.21,
+            total_tax: 100.6,
+            total_sek: 503.21,
+            vat_breakdown: [{ rate: 25, net: 402.4, tax: 100.6 }],
+          }),
+        ],
+      },
+      { data: [] },
+      { data: null }, // full refresh
+    ])
+
+    const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+      makeUpsert({
+        platform: 'shopify',
+        total: 503.21,
+        total_tax: 100.6,
+        vat_breakdown: [{ rate: 25, net: 402.61, tax: 100.6 }],
+      }),
+    ])
+
+    expect(result.updated).toBe(1)
+    const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+    expect(update.vat_breakdown).toEqual([{ rate: 25, net: 402.61, tax: 100.6 }])
+  })
+
   it('flags a booked row whose financials drifted instead of updating them', async () => {
     mock.enqueueMany([
       { data: [existingRow({ journal_entry_id: 'je-1' })] },

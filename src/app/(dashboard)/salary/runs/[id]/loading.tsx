@@ -1,4 +1,5 @@
 import { Skeleton } from '@/components/ui/skeleton'
+import { StepBarSkeleton } from '@/components/ui/step-bar'
 
 /** Route-level fallback for a salary run: mirrors the page's own loading state (wide two-column layout). */
 export default function Loading() {
@@ -9,6 +10,7 @@ export default function Loading() {
         <Skeleton className="rounded-lg h-48" />
         <Skeleton className="rounded-lg h-64 hidden lg:block" />
       </div>
+      <StepBarSkeleton />
     </div>
   )
 }

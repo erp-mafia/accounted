@@ -85,3 +85,18 @@ describe('long account names wrap instead of pushing the amounts out', () => {
     for (const cls of amountCells) expect(cls).toContain('whitespace-nowrap')
   })
 })
+
+/*
+ * A Beskrivning head stood over an empty column whenever no line had a text
+ * of its own (most verifikat): the column shows only when a line has one.
+ */
+describe('the text column shows only when a line has a text', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../VoucherLinesTable.tsx'), 'utf8')
+
+  it('gates the head, the cells and the spans on one flag', () => {
+    expect(src).toContain("const showTextColumn = rows.some(({ line, showText }) => showText || Boolean(line.extra))")
+    expect(src).toContain("{showTextColumn && <th className={VTH_CLASS}>{head('description')}</th>}")
+    expect(src).toContain('colSpan={showTextColumn ? 4 : 3}')
+    expect(src).toContain('colSpan={showTextColumn ? 2 : 1}')
+  })
+})

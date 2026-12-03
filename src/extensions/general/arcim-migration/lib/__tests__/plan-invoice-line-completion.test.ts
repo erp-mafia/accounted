@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import type { SalesInvoiceDto } from '@/lib/providers/dto'
+import { mapBLToSalesInvoice } from '@/lib/providers/bjornlunden/mapper'
 import { planInvoiceLineCompletion, type CandidateRow } from '../complete-invoice-lines'
+import { nameVoucherRows } from '../voucher-row-names'
 
 /**
  * The per-invoice planner the hourly completion worker runs on every joined,
@@ -171,5 +173,111 @@ describe('planInvoiceLineCompletion', () => {
 
     expect(plan.items[0]).toMatchObject({ quantity: -10, unit_price: 100, line_total: -1000, vat_amount: -250 })
     expect(plan.header).toMatchObject({ subtotal: -1000, vat_amount: -250 })
+  })
+})
+
+describe('planInvoiceLineCompletion: a Björn Lundén invoice', () => {
+  /**
+   * GET /customerinvoice/{invoiceNumber} as BL's published schema (Customer
+   * invoice) has it: the header, and in `ledgerEntries` the rows of the
+   * invoice's own F-series voucher, signed debit positive. The shape of a paid
+   * invoice the completion pass gave up on as provider_empty: kundfordran
+   * 1510, revenue 3010, utgående moms 2610 and öresavrundning 3740.
+   */
+  const detail = {
+    entityId: 7, invoiceNumber: 42, invoiceDate: '2026-03-14', dueDate: '2026-04-13',
+    currency: 'SEK', amount: 12501, amountInLocalCurrency: 12501, amountPaidInLocalCurrency: 12501,
+    paid: true, preliminary: false, status: [2], journalId: 'F', journalEntryId: 42, journalEntryDate: '2026-03-14',
+    ledgerEntries: [
+      { entityId: 1, accountId: '1510', accountName: 'Kundfordringar', amount: 12501, text: '' },
+      { entityId: 2, accountId: '3010', accountName: 'Försäljning tjänster', amount: -10000.4, text: '' },
+      { entityId: 3, accountId: '2610', accountName: 'Utgående moms 25 %', amount: -2500.1, text: '' },
+      { entityId: 4, accountId: '3740', accountName: 'Öres- och kronutjämning', amount: -0.5, text: '' },
+    ],
+  }
+  /** As the import stored it: the gross, no VAT established, no rows. */
+  const stored = storedRow({ invoice_number: '42', total: 12501, subtotal: 12501, vat_amount: 0, vat_rate: null })
+
+  it('completes from the rows of its own voucher', () => {
+    const plan = planned(stored, mapBLToSalesInvoice(detail))
+
+    expect(plan.items).toEqual([{
+      sort_order: 1,
+      description: 'Försäljning tjänster',
+      quantity: 1,
+      unit: 'st',
+      unit_price: 10000.4,
+      line_total: 10000.4,
+      vat_rate: 25,
+      vat_amount: 2500.1,
+      line_type: 'product',
+    }])
+    expect(plan.header).toEqual({
+      subtotal: 10000.9,
+      subtotal_sek: 10000.9,
+      vat_amount: 2500.1,
+      vat_amount_sek: 2500.1,
+      vat_rate: 25,
+      vat_treatment: 'standard_25',
+    })
+  })
+
+  /**
+   * The same invoice as BL's detail form answers for it in production: each
+   * leg with its account and its amount, and neither `accountName` nor `text`.
+   * The first invoice the pass filled got a row with an empty description,
+   * and an invoice's rows are written at most once.
+   */
+  const unnamed = { ...detail, ledgerEntries: detail.ledgerEntries.map(({ entityId, accountId, amount }) => ({ entityId, accountId, amount })) }
+
+  it('never plans a row without a text: one BL names nothing for says its account', () => {
+    const plan = planned(stored, mapBLToSalesInvoice(unnamed))
+
+    expect(plan.items).toMatchObject([{ description: '3010', line_total: 10000.4, vat_rate: 25, vat_amount: 2500.1 }])
+  })
+
+  it('plans the row under the company\'s own name for the account, once it is named from the chart', async () => {
+    const chart = async () => new Map([['3010', 'Arvoden, löpande uppdrag']])
+
+    const plan = planned(stored, await nameVoucherRows(mapBLToSalesInvoice(unnamed), chart))
+
+    expect(plan.items).toEqual([{
+      sort_order: 1,
+      description: 'Arvoden, löpande uppdrag',
+      quantity: 1,
+      unit: 'st',
+      unit_price: 10000.4,
+      line_total: 10000.4,
+      vat_rate: 25,
+      vat_amount: 2500.1,
+      line_type: 'product',
+    }])
+  })
+
+  it('keeps the name BL sent when it sends one, whatever the chart says', async () => {
+    const chart = async () => new Map([['3010', 'Arvoden, löpande uppdrag']])
+
+    const plan = planned(stored, await nameVoucherRows(mapBLToSalesInvoice(detail), chart))
+
+    expect(plan.items).toMatchObject([{ description: 'Försäljning tjänster' }])
+  })
+
+  it('names the row of a kreditfaktura the same way, with its amounts reversed', async () => {
+    // BL states a credit invoice with a negative amount and the legs turned around.
+    const credit = mapBLToSalesInvoice({
+      ...detail, amount: -1250, amountInLocalCurrency: -1250, amountPaidInLocalCurrency: 0, paid: false, status: [0],
+      ledgerEntries: [
+        { entityId: 1, accountId: '1510', amount: -1250 },
+        { entityId: 2, accountId: '3010', amount: 1000 },
+        { entityId: 3, accountId: '2610', amount: 250 },
+      ],
+    })
+    expect(credit.invoiceTypeCode).toBe('381')
+    const storedCredit = storedRow({ invoice_number: '42', total: -1250, subtotal: -1250, vat_amount: 0, vat_rate: null })
+
+    expect(planned(storedCredit, credit).items).toMatchObject([{ description: '3010', line_total: -1000, vat_amount: -250 }])
+    const chart = async () => new Map([['3010', 'Arvoden, löpande uppdrag']])
+    expect(planned(storedCredit, await nameVoucherRows(credit, chart)).items)
+      .toMatchObject([{ description: 'Arvoden, löpande uppdrag', quantity: -1, unit_price: 1000, line_total: -1000, vat_rate: 25, vat_amount: -250 }])
   })
 })

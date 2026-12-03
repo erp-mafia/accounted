@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { groupRows } from '@/lib/lists/group-rows'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
@@ -119,16 +119,17 @@ const PayViaBankDialog = dynamic(
 )
 
 // Rough client-side gate for the payment-file bulk selection: the statuses
-// mark-paid accepts, SEK only, something left to pay, not a credit note, not
-// debited by the supplier itself (crm#1463). The preview re-evaluates
-// server-side (payee, OCR, active batches), so this only decides which rows
-// get a checkbox.
-function isBatchSelectable(inv: SupplierInvoice): boolean {
+// mark-paid accepts, SEK only (another currency too where payments abroad
+// are open: Betala via banken pays it, the file skips it), something left to
+// pay, not a credit note, not debited by the supplier itself (crm#1463). The
+// preview re-evaluates server-side (payee, OCR, active batches), so this only
+// decides which rows get a checkbox.
+function isBatchSelectable(inv: SupplierInvoice, abroad = false): boolean {
   return (
     ['registered', 'approved', 'partially_paid', 'overdue'].includes(inv.status) &&
     !inv.is_credit_note &&
     !inv.auto_debit &&
-    inv.currency === 'SEK' &&
+    (inv.currency === 'SEK' || abroad) &&
     inv.remaining_amount > 0.005
   )
 }
@@ -258,7 +259,7 @@ export default function SupplierInvoicesPage() {
   const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
   // The register against 2440, in the top bar: read once the list is on
   // screen, and nothing shows until it has arrived (lib/reports/reskontra-tie.ts).
-  const reskontraTie = useReskontraTie('supplier', {
+  const { tie: reskontraTie, expected: reskontraExpected } = useReskontraTie('supplier', {
     enabled: !isLoading,
     accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
   })
@@ -313,6 +314,8 @@ export default function SupplierInvoicesPage() {
   // false (the default) hides every bank-payment control, so companies outside
   // the pilot see the list exactly as before.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
+  // Payments abroad open for the company (availability cross_border): an invoice in another currency gets a checkbox.
+  const [abroadPaymentsAvailable, setAbroadPaymentsAvailable] = useState(false)
   // The company's verification, when it stands between the company and a
   // bank payment (readiness verification_needed or _pending): one line in
   // the bulk bar beside the payment buttons, with the step that starts it.
@@ -552,7 +555,7 @@ export default function SupplierInvoicesPage() {
 
   // An invoice with an open bank payment takes no new payment: no checkbox
   // (the server refuses it in both channels anyway).
-  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
+  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv, abroadPaymentsAvailable) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
   const selectableInvoices = filteredInvoices.filter(isRowSelectable)
   // The selection is the payable invoices of the current tab, filter and
   // search: a row they hide leaves it (useBulkSelection). Ranges walk the
@@ -586,6 +589,7 @@ export default function SupplierInvoicesPage() {
       .then((data) => {
         if (cancelled) return
         setBankPaymentsAvailable(data.available)
+        setAbroadPaymentsAvailable(data.available && data.cross_border === true)
         const inTheWay = data.readiness === 'verification_needed' || data.readiness === 'verification_pending'
         setVerificationInTheWay(inTheWay && data.verification ? data.verification : null)
       })
@@ -754,9 +758,13 @@ export default function SupplierInvoicesPage() {
           )}
         </PageHeaderActions>
       </div>
-      {reskontraLine && (
+      {/* Kept from the first paint, so the list does not move when it lands. */}
+      {(reskontraLine || reskontraExpected) && (
         <PageHeaderBelow>
-          <p>{reskontraLine}</p>
+          <p className="min-h-5">
+            {reskontraLine}
+            <span aria-hidden="true" />
+          </p>
         </PageHeaderBelow>
       )}
 
@@ -860,17 +868,16 @@ export default function SupplierInvoicesPage() {
       )}
 
       {isLoading || (historyPending && activeTab === 'paid') ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="ml-auto h-3.5 w-16" />
-              <Skeleton className="hidden h-3.5 w-20 sm:block" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-16', right: true },
+            { bar: 'w-20', cell: 'hidden sm:table-cell', right: true },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailed && invoices.length === 0 ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void fetchInvoices()} />
       ) : filteredInvoices.length === 0 && isSearching ? (

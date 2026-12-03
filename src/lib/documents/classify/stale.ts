@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { enqueueDocumentJob } from '@/lib/documents/jobs/queue'
 import { createLogger } from '@/lib/logger'
+import { NO_PAGES_RESULT } from './classify'
 import { CLASSIFY_RULES, isStaleVerdict } from './rules'
 
 const log = createLogger('documents/classify/stale')
@@ -21,7 +22,14 @@ export interface StaleRequeueSummary {
  * queued, running or failed is left alone: the failed one until someone
  * looks at it, so a document the model cannot type never costs a call every
  * run. A document with no pages is left alone too: there is nothing to
- * re-read, and the verdict would stay stale forever.
+ * re-read, and the verdict would stay stale forever. That is a document not
+ * read yet, and one whose last classify job found no page text and that has
+ * not been read since that job was queued: a read that finds no words (an
+ * image without text) stamps it read with no pages, and its verdict was
+ * queued every run. The job runs no earlier than its run_after, and a read
+ * stores its pages before it stamps pages_read_at, so a read stamped before
+ * run_after had stored all it found when the job looked; one stamped later
+ * may have stored pages after it looked, and is queued again.
  */
 export async function requeueStaleVerdicts(supabase: SupabaseClient, limit: number): Promise<StaleRequeueSummary> {
   const summary: StaleRequeueSummary = { candidates: 0, queued: 0, skipped: 0 }
@@ -48,13 +56,22 @@ export async function requeueStaleVerdicts(supabase: SupabaseClient, limit: numb
 
   const ids = rows.map((r) => r.document_id)
   const [jobs, docs] = await Promise.all([
-    supabase.from('document_jobs').select('document_id, status').in('document_id', ids).eq('kind', 'classify'),
+    supabase.from('document_jobs').select('document_id, status, result, run_after').in('document_id', ids).eq('kind', 'classify'),
     supabase.from('document_attachments').select('id, pages_read_at, admission_state').in('id', ids),
   ])
   if (jobs.error) throw new Error(`stale verdicts jobs fetch failed: ${jobs.error.message}`)
   if (docs.error) throw new Error(`stale verdicts documents fetch failed: ${docs.error.message}`)
-  const busy = new Set(((jobs.data ?? []) as Array<{ document_id: string; status: string }>).filter((j) => j.status === 'queued' || j.status === 'running' || j.status === 'failed').map((j) => j.document_id))
-  const readable = new Set(((docs.data ?? []) as Array<{ id: string; pages_read_at: string | null; admission_state: string }>).filter((d) => d.pages_read_at && (d.admission_state === 'admitted' || d.admission_state === 'held')).map((d) => d.id))
+  const docRows = (docs.data ?? []) as Array<{ id: string; pages_read_at: string | null; admission_state: string }>
+  const readAt = new Map(docRows.map((d) => [d.id, d.pages_read_at]))
+  // Its last classify found no page text and it has not been read since that job was queued: asking again would
+  // find none again.
+  const foundNoPages = (j: { document_id: string; status: string; result: string | null; run_after: string }) => {
+    if (j.status !== 'done' || j.result !== NO_PAGES_RESULT) return false
+    const read = readAt.get(j.document_id)
+    return !read || Date.parse(read) <= Date.parse(j.run_after)
+  }
+  const busy = new Set(((jobs.data ?? []) as Array<{ document_id: string; status: string; result: string | null; run_after: string }>).filter((j) => j.status === 'queued' || j.status === 'running' || j.status === 'failed' || foundNoPages(j)).map((j) => j.document_id))
+  const readable = new Set(docRows.filter((d) => d.pages_read_at && (d.admission_state === 'admitted' || d.admission_state === 'held')).map((d) => d.id))
 
   for (const row of rows) {
     if (summary.queued >= limit) break

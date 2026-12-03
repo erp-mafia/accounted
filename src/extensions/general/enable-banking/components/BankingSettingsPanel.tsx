@@ -1028,8 +1028,10 @@ export default function BankingSettingsPanel() {
           nothing is connected yet. Companies without the capability still see
           the group, but the bank list is replaced by an upgrade
           note: the server gate would 403 the connect anyway. The former "Om
-          bankintegration (PSD2)" card lives on as group-level help. */}
-      {ebClosedToNew ? (
+          bankintegration (PSD2)" card lives on as group-level help. Nothing
+          shows here until the switch campaign has answered, so the bank list
+          never flashes up where the campaign has closed it. */}
+      {!switchCampaign.loaded ? null : ebClosedToNew ? (
         <p className="px-1 pt-8 text-xs leading-relaxed text-muted-foreground">
           {openPayments.status === 'available'
             ? t('eb_closed_to_new', { button: t('op_connect_button'), group: t('op_group') })

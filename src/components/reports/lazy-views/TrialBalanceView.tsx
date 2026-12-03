@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
+import { ChartCardSkeleton } from '@/components/reports/ChartCardSkeleton'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { AccountNumber } from '@/components/ui/account-number'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
@@ -30,7 +30,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 // content) renders without waiting for the charting bundle.
 const TrialBalanceChart = dynamic(
   () => import('@/components/reports/TrialBalanceChart').then((m) => m.TrialBalanceChart),
-  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> },
+  { ssr: false, loading: () => <ChartCardSkeleton titleKey="chart_top_accounts" /> },
 )
 
 export default function TrialBalanceView({

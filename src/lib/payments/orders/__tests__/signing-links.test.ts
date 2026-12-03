@@ -257,6 +257,12 @@ describe('resolvePaymentSigningLink', () => {
     expect(db.findCall('payment_signing_links', 'select')?.[0]).not.toContain('token_hash')
   })
 
+  it('throws a failed read instead of calling the link not found', async () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    db.setTable('payment_signing_links', { data: null, error: timeout })
+    await expect(resolvePaymentSigningLink(db.supabase as never, token)).rejects.toMatchObject(timeout)
+  })
+
   it('refuses an expired and a cancelled link', async () => {
     db.setTable('payment_signing_links', { data: linkRow({ expires_at: new Date(Date.now() - 1000).toISOString() }) })
     expect(await resolvePaymentSigningLink(db.supabase as never, token)).toEqual({ ok: false, reason: 'expired' })
@@ -388,6 +394,43 @@ describe('describePaymentSigningLink', () => {
       expect.objectContaining({ payment_order_id: 'o2', payee_label: '3300 1234567', reference_type: 'message', reference: 'F-1001' }),
     ])
     expect(JSON.stringify(page)).not.toContain('SE3550000000054910000003')
+  })
+
+  it('names, for the payments to the skattekonto in the basket, the other payments of their amount, each other among them', async () => {
+    const tax = order('o1', { purpose: 'skattekonto', amount: 30568, created_at: '2026-11-23T08:44:29Z' })
+    const taxAgain = order('o2', { purpose: 'skattekonto', amount: 30568, created_at: '2026-11-23T08:48:12Z', requested_execution_date: '2031-10-20' })
+    db.setTable('payment_orders', (calls: Array<{ method: string; args: unknown[] }>) => {
+      const select = String(calls.find((c) => c.method === 'select')?.args[0] ?? '')
+      // The duplicate read (the check Betalningar names them by), else the basket.
+      if (select.includes('signing:payment_order_batches')) {
+        return {
+          data: [
+            { id: 'o1', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-21', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
+            { id: 'o2', status: 'approved', amount: '30568.00', requested_execution_date: '2031-10-20', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
+            { id: 'signed-elsewhere', status: 'accepted', amount: '30568.00', requested_execution_date: '2031-10-19', executed_at: null, created_at: '2026-11-23T08:50:00+00:00', signing: null },
+          ],
+        }
+      }
+      return { data: [tax, taxAgain] }
+    })
+
+    const page = await describePaymentSigningLink(db.supabase as never, linkRow())
+
+    // Each named once: the payment signed elsewhere, and the basket's two, which pay the same sum twice.
+    expect(page.possible_duplicates).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'signed-elsewhere', status: 'accepted', requested_execution_date: '2031-10-19', executed_at: null, pays_declaration: true },
+      { code: 'possible_duplicate', payment_order_id: 'o2', status: 'approved', requested_execution_date: '2031-10-20', executed_at: null, pays_declaration: false },
+      { code: 'possible_duplicate', payment_order_id: 'o1', status: 'approved', requested_execution_date: '2031-10-21', executed_at: null, pays_declaration: false },
+    ])
+    expect(db.findCalls('payment_orders', 'eq')).toEqual(expect.arrayContaining([['purpose', 'skattekonto']]))
+    // The basket and one duplicate read for both of its payments.
+    expect(db.findCalls('payment_orders', 'select')).toHaveLength(2)
+  })
+
+  it('names nothing for a basket without a payment to the skattekonto', async () => {
+    const page = await describePaymentSigningLink(db.supabase as never, linkRow())
+    expect(page.possible_duplicates).toEqual([])
+    expect(db.findCalls('payment_orders', 'select')).toHaveLength(1)
   })
 
   it('names the sender by name without a byrå, and reads the link\'s signing', async () => {

@@ -13,24 +13,26 @@ Not this skill: booking the bokslut (\`year-end-close\`), the monthly close (\`m
 
 ## Where the numbers come from
 
-Every rate and threshold below comes from Accounted's Swedish tax rule pack, with the year it applies to. **Never use a rate, threshold or percentage that is not in this table or in a tool result.** If you need one that is missing (brytpunkt for statlig skatt, municipal tax, the 8 IBB year in the 2026 3:12 löneavdrag, pension rules, anything for a year not listed), do not estimate it: say it is outside what you can compute and hand over (see Stop conditions). Always cite the year when you quote a figure ("bolagsskatt 20.6 % (2026)").
+Every rate and threshold below comes from Accounted's Swedish tax rule pack, with the year it applies to. **Never use a rate, threshold or percentage that is not in this table or in a tool result.** If you need one that is missing (brytpunkt for statlig skatt, municipal tax, the 8 IBB year in the 2026 3:12 löneavdrag, pension rules, anything for a year not listed, a cell marked pending), do not estimate it: say it is outside what you can compute and hand over (see Stop conditions). Always cite the year when you quote a figure ("bolagsskatt 20.6 % (2026)").
 
-| Parameter | 2025 | 2026 |
-|---|---|---|
-| Bolagsskatt (AB) | 20.6 % | 20.6 % |
-| Inkomstbasbelopp (IBB) | 80 600 | 83 400 |
-| Prisbasbelopp (PBB) | 58 800 | 59 200 |
-| Statslåneränta (SLR, 30 Nov prior year) | 1.96 % | 2.55 % |
-| Arbetsgivaravgifter (standard) | 31.42 % | 31.42 % |
-| Periodiseringsfond max, AB | 25 % of skattemässigt överskott before the avsättning | same |
-| Periodiseringsfond max, EF | 30 % of result | same |
-| Schablonintäkt on periodiseringsfonder (AB) | SLR, floor 0.5 % | same |
-| Egenavgifter, full rate | 28.97 % | 28.97 % |
-| Egenavgifter, pensioners born 1938-1958 | 10.21 % | 10.21 % |
-| Schablonavdrag egenavgifter (active) | 25 % | 25 % |
-| Positiv räntefördelning (SLR + 6) | 7.96 % | 8.55 % |
-| Negativ räntefördelning (SLR + 1), mandatory below kapitalunderlag -500 000 | 2.96 % | 3.55 % |
-| Expansionsfond max / skatt | 125.94 % of kapitalunderlag / 20.6 % | same |
+| Parameter | 2025 | 2026 | 2027 |
+|---|---|---|---|
+| Bolagsskatt (AB) | 20.6 % | 20.6 % | pending |
+| Inkomstbasbelopp (IBB) | 80 600 | 83 400 | 86 600 |
+| Prisbasbelopp (PBB) | 58 800 | 59 200 | 59 600 |
+| Statslåneränta (SLR, 30 Nov prior year) | 1.96 % | 2.55 % | 2.88 % |
+| Arbetsgivaravgifter (standard) | 31.42 % | 31.42 % | pending |
+| Periodiseringsfond max, AB | 25 % of skattemässigt överskott before the avsättning | same | same |
+| Periodiseringsfond max, EF | 30 % of result | same | same |
+| Schablonintäkt on periodiseringsfonder (AB) | SLR, floor 0.5 % | same | same |
+| Egenavgifter, full rate | 28.97 % | 28.97 % | pending |
+| Egenavgifter, pensioners born 1938-1958 | 10.21 % | 10.21 % | pending |
+| Schablonavdrag egenavgifter (active) | 25 % | 25 % | pending |
+| Positiv räntefördelning (SLR + 6) | 7.96 % | 8.55 % | 8.88 % |
+| Negativ räntefördelning (SLR + 1), mandatory below kapitalunderlag -500 000 | 2.96 % | 3.55 % | 3.88 % |
+| Expansionsfond max / skatt | 125.94 % of kapitalunderlag / 20.6 % | same | pending |
+
+2027 holds what is already set: the SLR of 30 November 2026, the IBB and PBB, the rates that follow from the SLR, and the rules marked same. A cell marked pending waits for the riksdag's decision on the budget for 2027. Until then that figure is missing for a fiscal year ending in 2027, also where a step below writes the 2026 rate (20.6 %, 31.42 %): never carry a 2026 figure forward.
 
 Year to use: the year the fiscal period ends (\`period_end\` from \`gnubok_list_fiscal_periods\`). If the company has a brutet räkenskapsår and you are unsure which year's figures apply to a parameter, say so and hand over instead of picking one.
 
@@ -81,7 +83,7 @@ Follow the rule pack's order, because each step changes the base for the next:
 5. **Lön vs utdelning (fåmansföretag).** Only the structure the rule pack gives:
    - Combined company-plus-owner burden (rule pack, approximate): utdelning within gränsbelopp about 36.5 %; lön below brytpunkt about 47-52 % including arbetsgivaravgifter; lön above brytpunkt about 58-63 %; utdelning above gränsbelopp about 52-58 %.
    - Salary is a deductible company cost plus 31.42 % arbetsgivaravgifter (2026), and builds SGI and pension. The rule pack's common pattern: salary up to the pension ceiling, 8.07 x IBB (about 673 000 kr for 2026), then utdelning within gränsbelopp.
-   - Gränsbelopp, inkomstår 2026 (reformed rules): grundbelopp 4 x IBB (2025) = 322 400 kr, plus lönebaserat utrymme 50 % x (ägarandel x löneunderlag - 8 IBB), plus ränta on omkostnadsbelopp above 100 000 kr at SLR + 9 %. The 4 %-spärr and the lönekrav are abolished from 2026; the 50x cap remains. Sparat utdelningsutrymme carries forward without uppräkning.
+   - Gränsbelopp, reformed rules from inkomstår 2026: grundbelopp 4 x the IBB of the year before the inkomstår (IL 57 kap. 9 §), so 4 x 80 600 = 322 400 kr for 2026 and 4 x 83 400 = 333 600 kr for 2027, plus lönebaserat utrymme 50 % x (ägarandel x löneunderlag - 8 IBB), plus ränta on omkostnadsbelopp above 100 000 kr at SLR + 9 % (11.55 % for 2026, 11.88 % for 2027). The 4 %-spärr and the lönekrav are abolished from 2026; the 50x cap remains. Sparat utdelningsutrymme carries forward without uppräkning.
    - 3:12 is the owner's personal tax (K10 with INK1), not the company's. You may show the grundbelopp and the arithmetic of the formula with the owner's figures. You do not decide whether the owner's shares are kvalificerade, compute the full K10, or say what the owner will pay in personal tax: that depends on facts and rates outside this skill. Hand over for that.
 
 ## Step 3: Compute the options (EF)

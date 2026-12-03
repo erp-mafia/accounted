@@ -214,6 +214,12 @@ export function planSupplierBankMatch(args: {
   paymentRate?: number | null
   /** What 244x carries for this invoice (carriedSekOf), null when the ledger cannot say. */
   carriedSek?: number | null
+  /**
+   * A cross-currency row whose fee the payment's own quote states (a bank
+   * payment abroad, payment_orders.fx_fee): that much of the row is the
+   * bank's charge, booked on 6570, and the rest pays the invoice.
+   */
+  quotedFeeSek?: number | null
 }): PlanSupplierBankMatchResult {
   const { invoice, transaction } = args
   const accountingMethod = args.accountingMethod || 'accrual'
@@ -251,14 +257,22 @@ export function planSupplierBankMatch(args: {
         absorbOreRounding: isPureSek,
       })
     : null
-  const bankFeeSek = feeSplit?.feeSek ?? 0
+  // A payment abroad states its own fee: the part of a cross-currency row
+  // that is the bank's charge, never the whole row.
+  const quotedFeeSek =
+    !sameCurrency && bankSekRow !== null && args.quotedFeeSek != null && args.quotedFeeSek > 0 && args.quotedFeeSek < bankSekRow
+      ? roundOre(args.quotedFeeSek)
+      : 0
+  const bankFeeSek = feeSplit?.feeSek ?? quotedFeeSek
+  // SEK that left the bank for the invoice itself: the row net of a quoted fee.
+  const bankSekForInvoice = bankSekRow === null ? null : roundOre(bankSekRow - quotedFeeSek)
 
   // A row in another currency states kronor, so its share of the remainder is
   // read at the payment-day rate. A foreign row with no SEK on file states
   // neither: it settles at the booked SEK with no kursdifferens, as below.
   const invoiceFxRate = invoice.exchange_rate ?? null
   let paymentAmountInvoiceCurrency = feeSplit ? feeSplit.paymentAmount : remaining
-  if (!sameCurrency && bankSekRow !== null) {
+  if (!sameCurrency && bankSekForInvoice !== null) {
     const bandRate = isKronorCurrency(invoice.currency) ? 1 : (args.paymentRate ?? invoiceFxRate)
     if (!bandRate || bandRate <= 0) {
       return {
@@ -267,7 +281,7 @@ export function planSupplierBankMatch(args: {
         details: { transaction_currency: transaction.currency, invoice_currency: invoice.currency },
       }
     }
-    const fx = fxSettlementOutcome(bankSekRow, bandRate, remaining, 'supplier')
+    const fx = fxSettlementOutcome(bankSekForInvoice, bandRate, remaining, 'supplier')
     if (fx.outcome === 'refused') {
       return {
         ok: false,
@@ -307,7 +321,7 @@ export function planSupplierBankMatch(args: {
   // row without amount_sek falls back to the booked SEK (kursdifferens 0).
   // With NEITHER on file there is no SEK figure at all: refuse, the same
   // policy as match_batch_allocate (BATCH_FX_RATE_MISSING) and toSekOrThrow().
-  const bankSekStored = feeSplit ? feeSplit.bankSek : bankSekRow
+  const bankSekStored = feeSplit ? feeSplit.bankSek : bankSekForInvoice
   const actualBankSek = bankSekStored ?? bookedSek
   if (actualBankSek == null) {
     return {

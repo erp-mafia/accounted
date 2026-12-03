@@ -11,7 +11,7 @@ import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { Switch } from '@/components/ui/switch'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import {
@@ -39,7 +39,8 @@ import {
 import { AddAccountDialog } from './AddAccountDialog'
 import { EditAccountDialog } from './EditAccountDialog'
 import { PruneAccountsDialog } from './PruneAccountsDialog'
-import { ChevronRightIcon, FunnelIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/icons'
+import { ArrowDownTrayIcon, ChevronRightIcon, FunnelIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/icons'
+import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { cn } from '@/lib/utils'
 import type { BASAccount } from '@/types'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -143,6 +144,7 @@ export default function ChartOfAccountsManager() {
   // A deactivated account is otherwise invisible everywhere and unrecoverable.
   const [showInactive, setShowInactive] = useState(false)
   const { canWrite, lockedTitle } = useViewerLock()
+  const { pending: exportPending, download: downloadExport } = useExportDownload()
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all')
   // Row selection for the bulk inactivate (#2186) is useBulkSelection below,
   // keyed by account number (the PUT/deactivate routes key on it too).
@@ -605,6 +607,17 @@ export default function ChartOfAccountsManager() {
         {/* Which BAS edition the chart follows: a fact, not a choice, so
             muted text rather than a chip that reads as a picker (conv 8). */}
         <span className="mr-2 text-xs text-muted-foreground">{t('bas_version_chip')}</span>
+        {/* Every account with its momskod, momsruta and SRU code as CSV, so a
+            migrated chart is checked in one sheet. Read-only: viewers too. */}
+        <Button
+          variant="outline"
+          size="toolbar"
+          loading={exportPending}
+          onClick={() => void downloadExport('/api/bookkeeping/accounts/export', 'kontoplan.csv')}
+        >
+          {!exportPending && <ArrowDownTrayIcon className="h-4 w-4" />}
+          {t('export_button')}
+        </Button>
         <Button variant="outline" size="toolbar" onClick={() => setPruneDialogOpen(true)} disabled={!canWrite} title={lockedTitle}>
           <TrashIcon className="h-4 w-4" />
           {t('prune_button')}
@@ -701,11 +714,16 @@ export default function ChartOfAccountsManager() {
       )}
 
       {loading ? (
-        <LateReveal className="space-y-2 py-2">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <Skeleton key={i} className="h-8 w-full" />
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          band
+          rows={10}
+          columns={[
+            { bar: 'w-12' },
+            { bar: 'w-56', cell: 'w-full' },
+            { bar: 'w-12', cell: 'hidden sm:table-cell', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : view === 'my-accounts' ? (
         loadFailed && accounts.length === 0 ? (
           <LoadError title={t('load_failed')} onRetry={() => void fetchAccounts()} />
@@ -923,11 +941,16 @@ export default function ChartOfAccountsManager() {
       ) : (
         <div>
           {referenceLoading && referenceAccounts.length === 0 ? (
-            <LateReveal className="space-y-2 py-2">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <Skeleton key={i} className="h-8 w-full" />
-              ))}
-            </LateReveal>
+            <TableSkeleton
+              band
+              rows={10}
+              columns={[
+                { bar: 'w-12' },
+                { bar: 'w-56', cell: 'w-full' },
+                { bar: 'w-12', cell: 'hidden sm:table-cell', right: true },
+                { bar: 'w-16', right: true },
+              ]}
+            />
           ) : referenceFailed && referenceAccounts.length === 0 ? (
             <LoadError title={t('reference_load_failed')} onRetry={() => void ensureReferenceLoaded()} />
           ) : filteredReference.length === 0 ? (

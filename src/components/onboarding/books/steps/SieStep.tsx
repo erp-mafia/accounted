@@ -27,6 +27,7 @@ import {
   openProviderWindow, pointWindow, providerAccept, providerConnect, providerImportRegisters, providerSubmitToken, useProviderMessage,
 } from '../lib/provider'
 import type { BooksCtx } from '../context'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
@@ -116,6 +117,14 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
   useEffect(() => {
     const list = timers.current
     return () => list.forEach((id) => window.clearTimeout(id))
+  }, [])
+  // The register job is followed while this step is on screen: leaving it
+  // ends the polling (the job runs on, and the Import page shows it).
+  const onScreen = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    onScreen.current = controller
+    return () => controller.abort()
   }, [])
 
   const provName = useMemo(() => BRANCH_PROVIDERS.find((p) => p.id === regProvider)?.name ?? null, [regProvider])
@@ -327,6 +336,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
               apiRef.current?.setFeedCap(Math.min(totalVouchers, writtenSoFar + written))
             })
           : (res.ok ? data.result : data?.error?.details?.result)) as { success?: boolean; journalEntriesCreated?: number; openingBalanceEntryId?: string | null; errors?: string[] } | undefined
+        // A company switch in another tab stopped the import before it
+        // started: the tab guard checks which company is active.
+        if (!res.ok) noteActiveCompanyChanged(data?.error?.code)
         if (!res.ok && !result) throw new Error(getErrorMessage(data))
         if (!result?.success) throw new Error(result?.errors?.length ? result.errors.join(' ') : getErrorMessage(data))
         writtenSoFar += result.journalEntriesCreated ?? 0
@@ -386,7 +398,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
       const results = await providerImportRegisters(cId, ['customers', 'suppliers', 'salesInvoices', 'supplierInvoices'], (imported, total) => {
         const progress = total > 0 ? (imported / total) * 100 : 0
         setRegShown(progress < 20 ? 2 : progress < 40 ? 3 : progress < 90 ? 4 : 5)
-      })
+      }, onScreen.current?.signal)
       const counts = {
         customers: results.customers?.imported ?? 0,
         suppliers: results.suppliers?.imported ?? 0,
@@ -559,6 +571,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => inputRef.current?.click()}>{t('sie_add_file')}</Button>
               </>
+            ) : flags.hasBanking && !ctx.findings?.bank.connected ? (
+              // The file is not at hand: the bank need not wait for it, and the act comes back here after.
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>{t('bank_first')}</Button>
             ) : null}
             {ready.length > 0 && !parsing ? (
               <Button size="lg" disabled={!orgConfirmed} onClick={() => void runImport()}>{t('sie_import', { count: nYears })}</Button>

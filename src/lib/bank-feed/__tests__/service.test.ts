@@ -340,7 +340,7 @@ describe('startBankFeedConsent', () => {
     expect(connect.createConsent).toHaveBeenCalledWith('co-1', expect.objectContaining({ party: expect.objectContaining({ accountContext: 'private' }) }))
   })
 
-  it('renews an Open Payments row: the row fixes the bank, sparbank, name and agreement, no Enable Banking handover is recorded, and finalize supersedes the old row', async () => {
+  it('renews an Open Payments row: the row fixes the bank, sparbank, name and agreement, no Enable Banking handover is recorded, and the valid consent leaves the old row alone', async () => {
     const OLD = '7a6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
     const connect = fakeConnect()
     mocks.door.mockResolvedValue({ ok: true, connect })
@@ -368,13 +368,16 @@ describe('startBankFeedConsent', () => {
     expect(connect.revokeConsent).not.toHaveBeenCalled()
     expect(calls.some((c) => c.table.startsWith('rpc:supersede_enable_banking'))).toBe(false)
 
-    // Once the new consent is valid, finalize supersedes the old row of the same bank (by name), and the feed says so.
+    // Once the new consent is valid the person is at the account step, and the
+    // old row is still the company's feed: it is superseded only when the
+    // accounts are saved (selectBankFeedAccounts), so leaving here keeps it.
     mocks.connect.mockReturnValue(fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-04-10' }) }))
     const stored = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567', name: 'Företagskonto' }]
-    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [{ id: OLD, session_id: 'consent-0' }], already_finalized: false }, error: null })
+    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
     const polled = stub({ bank_connections: [{ data: { ...inserted, authorization_id: 'auth-1' }, error: null }, { data: null, error: null }], ...orgAnswers() })
     expect(await pollBankFeedConsent({ ...ctx, supabase: polled.supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true, data: { state: 'valid', status: 'pending_selection' } })
-    expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: OLD, supersededById: CONNECTION }) }))
+    expect(mocks.serviceRpc.mock.calls.map(([name]) => name)).toEqual(['finalize_open_payments_consent'])
+    expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
 
     // A browser naming another bank for a renewal is refused before anything is created.
     const elsewhere = stub({ ...orgAnswers(), bank_connections: [{ data: { id: OLD, status: 'active', aggregator: 'open_payments', bic: 'SWEDSESS', affiliated_aspsp_id: null, bank_name: 'Swedbank', psu_type: 'business' }, error: null }] })
@@ -569,7 +572,7 @@ describe('pollBankFeedConsent', () => {
       { uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567', name: 'Företagskonto', usage: 'ORGA', dedup_scope: 'eb-legacy' },
       { uid: 'ACC001', currency: 'SEK', enabled: false, iban: 'SE7750000000056990607246', name: 'Privatkonto', usage: 'PRIV' },
     ]
-    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [{ id: 'old-op', session_id: 'c-0' }], already_finalized: false }, error: null })
+    mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: stored, superseded: [], already_finalized: false }, error: null })
     mocks.resolveLedger.mockResolvedValueOnce({ ledgerAccount: '1930', reuseCashAccountId: 'cash-1', source: 'iban' }).mockResolvedValueOnce({ ledgerAccount: '1931', reuseCashAccountId: null, source: 'allocated' })
     const { supabase } = stub({ bank_connections: [{ data: row(), error: null }], ...orgAnswers() })
     const result = await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })
@@ -588,7 +591,9 @@ describe('pollBankFeedConsent', () => {
       },
     })
     expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.consent_granted' }))
-    expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: 'old-op', supersededById: CONNECTION }) }))
+    // An older connection of the bank is still the company's feed at the account step: nothing is superseded yet.
+    expect(mocks.serviceRpc.mock.calls.map(([name]) => name)).toEqual(['finalize_open_payments_consent'])
+    expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
   })
 
   it('answers valid again for a row already awaiting selection, and the consent over as its own code', async () => {
@@ -1198,6 +1203,14 @@ describe('selectBankFeedAccounts', () => {
     { uid: 'ACC001', currency: 'SEK', enabled: false, iban: 'SE7750000000056990607246', name: 'Privatkonto' },
   ]
 
+  // The takeover of the bank's older Open Payments rows answers through the
+  // service role: by default the company has none.
+  beforeEach(() => {
+    mocks.serviceRpc.mockImplementation(async (name: string) => (name === 'supersede_bank_connections'
+      ? { data: { superseded: [], accounts: [], moved_transactions: 0, released_cash_accounts: 0 }, error: null }
+      : { data: null, error: null }))
+  })
+
   it('saves the selection with the IBAN\'s existing cash row reused, hands over the replaced Enable Banking row and runs the first import', async () => {
     mocks.connect.mockReturnValue(fakeConnect())
     mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'pending_selection', session_id: 'consent-1', bank_name: 'Swedbank', accounts_data: stored, aggregator: 'open_payments' } })
@@ -1227,6 +1240,94 @@ describe('selectBankFeedAccounts', () => {
     expect(rpc).toHaveBeenCalledWith('supersede_enable_banking_connection', { p_company_id: 'co-1', p_user_id: 'user-1', p_new: CONNECTION, p_old: EB_ROW })
     expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: EB_ROW }) }))
     expect(mocks.runSync).toHaveBeenCalledWith(supabase, expect.objectContaining({ connectionId: CONNECTION, trigger: 'initial', signer }))
+  })
+
+  // The same bank connected again (Koppla bank, Förnya) while its older
+  // connection still works: the older one is the company's feed until the new
+  // one's accounts are saved, so leaving the account step keeps it.
+  describe('the bank\'s older Open Payments rows', () => {
+    const OLD = '7a6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
+    // finalize took ACC003's dedup scope from an Enable Banking feed of the account.
+    const scoped = [{ ...stored[0], dedup_scope: 'eb-legacy' }, stored[1]]
+    const accounts = [{ uid: 'ACC003', enabled: true, ledgerAccount: '1930' }, { uid: 'ACC001', enabled: false, ledgerAccount: null }]
+
+    function atAccountStep(status: 'pending_selection' | 'active' = 'pending_selection', attemptsAtAccountStep: unknown[] = []) {
+      mocks.connect.mockReturnValue(fakeConnect())
+      mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status, session_id: 'consent-1', bank_name: 'Swedbank', accounts_data: scoped, aggregator: 'open_payments' } })
+      mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: scoped })
+      mocks.runSync.mockResolvedValue({ ok: true, connection_id: CONNECTION, bank: 'Swedbank', imported: 0, duplicates: 40, from_date: '2024-09-12', to_date: '2026-10-12', last_synced_at: 'x' })
+      const picked = row({ status, accounts_data: scoped, consent_attempt: { selection: { extended_history_days: 760, listing_only: false } } })
+      return stub({
+        bank_connections: [
+          { data: picked, error: null },
+          // An active connection saved again first asks whether another of the bank is at its account step.
+          ...(status === 'active' ? [{ data: attemptsAtAccountStep, error: null }] : []),
+          { data: [], error: null },
+          { data: { ...picked, status: 'active' }, error: null },
+          { data: { ...picked, status: 'active' }, error: null },
+        ],
+        cash_accounts: [{ data: [{ id: 'cash-1', iban: 'SE8050000000052131234567', currency: 'SEK', ledger_account: '1930' }], error: null }],
+      }).supabase
+    }
+    /** supersede_bank_connections answers these in turn; every other service call answers nothing. */
+    function takeoverAnswers(...answers: Array<{ data: unknown; error: unknown }>) {
+      mocks.serviceRpc.mockImplementation(async (name: string) => (name === 'supersede_bank_connections'
+        ? answers.shift() ?? { data: { superseded: [] }, error: null }
+        : { data: null, error: null }))
+    }
+    const takeoverCalls = () => mocks.serviceRpc.mock.calls.filter(([name]) => name === 'supersede_bank_connections')
+    const tookOver = { data: { superseded: [{ id: OLD, session_id: 'consent-0' }], accounts: scoped, moved_transactions: 40, released_cash_accounts: 0 }, error: null }
+
+    it('are superseded once the saved selection activates the connection: after the save, before the first import, the scope from Enable Banking kept', async () => {
+      const supabase = atAccountStep()
+      takeoverAnswers(tookOver)
+      expect(await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
+      expect(takeoverCalls()).toEqual([['supersede_bank_connections', {
+        p_company_id: 'co-1', p_user_id: 'user-1', p_connection_id: CONNECTION, p_expected_token: 'tok', p_expected_session_id: 'consent-1', p_preserve_scope_uids: ['ACC003'],
+      }]])
+      expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: OLD, supersededById: CONNECTION, bankName: 'Swedbank' }) }))
+      const takeoverAt = mocks.serviceRpc.mock.invocationCallOrder[mocks.serviceRpc.mock.calls.findIndex(([name]) => name === 'supersede_bank_connections')]
+      expect(mocks.saveSelection.mock.invocationCallOrder[0]).toBeLessThan(takeoverAt)
+      expect(takeoverAt).toBeLessThan(mocks.runSync.mock.invocationCallOrder[0])
+    })
+
+    it('stay as they are when the selection is refused', async () => {
+      const supabase = atAccountStep()
+      takeoverAnswers(tookOver)
+      mocks.saveSelection.mockRejectedValue(Object.assign(new Error('BANK_SELECTION_LEDGER_CONFLICT'), { code: 'BANK_SELECTION_LEDGER_CONFLICT' }))
+      expect(await selectBankFeedAccounts({ ...ctx, supabase }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: false, code: 'BANK_SELECTION_LEDGER_CONFLICT' })
+      expect(takeoverCalls()).toEqual([])
+      expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
+    })
+
+    it('are asked for again by a later save, so a takeover that failed is tried once more, but never while a newer attempt of the bank is at its account step', async () => {
+      takeoverAnswers(tookOver)
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep('active') }, { connectionId: CONNECTION, accounts })).toMatchObject({ ok: true, data: { sync: null } })
+      expect(takeoverCalls()).toHaveLength(1)
+      expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: OLD }) }))
+
+      vi.clearAllMocks()
+      takeoverAnswers(tookOver)
+      const newer = '6b6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep('active', [{ id: newer }]) }, { connectionId: CONNECTION, accounts })).toMatchObject({ ok: true })
+      expect(takeoverCalls()).toEqual([])
+    })
+
+    it('are read once more when the configuration moved before the takeover, and a takeover still refused leaves the selection standing', async () => {
+      const moved = { data: null, error: { message: 'BANK_CONFIGURATION_CHANGED', code: 'PT409' } }
+      takeoverAnswers(moved, tookOver)
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep() }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: true })
+      expect(takeoverCalls()).toHaveLength(2)
+      expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: OLD }) }))
+
+      vi.clearAllMocks()
+      takeoverAnswers(moved, moved)
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: atAccountStep() }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: true, data: { connection: { status: 'active' } } })
+      expect(takeoverCalls()).toHaveLength(2)
+      expect((ctx.log as unknown as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalledWith('older open payments connections not superseded', { connectionId: CONNECTION, message: 'BANK_CONFIGURATION_CHANGED' })
+      expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
+      expect(mocks.runSync).toHaveBeenCalled()
+    })
   })
 
   // 2026-10-27: a two-year first import (3 447 rows, matching passes, the
@@ -1350,6 +1451,8 @@ describe('selectBankFeedAccounts', () => {
     const { supabase, rpc } = stub({
       bank_connections: [
         { data: active, error: null },
+        // No other connection of the bank at its account step: the takeover is asked again.
+        { data: [], error: null },
         { data: [{ id: EB_ROW, aggregator: 'enable_banking', accounts_data: [{ uid: 'eb-1', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567' }] }], error: null },
         { data: active, error: null },
       ],

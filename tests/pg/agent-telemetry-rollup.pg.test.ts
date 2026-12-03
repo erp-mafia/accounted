@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { seedCompany } from './fixtures'
@@ -18,8 +19,12 @@ async function unroll(...days: string[]) {
   await getPool().query(`DELETE FROM public.agent_telemetry_rollup_days WHERE day = ANY ($1::date[])`, [days])
 }
 
+// Every day is counted back from one instant, so a run that crosses midnight
+// UTC names the same days from its first query to its last.
+const startedAt = new Date()
+
 function utcDay(daysAgo: number): string {
-  const d = new Date()
+  const d = new Date(startedAt)
   d.setUTCHours(0, 0, 0, 0)
   d.setUTCDate(d.getUTCDate() - daysAgo)
   return d.toISOString().slice(0, 10)
@@ -37,11 +42,13 @@ async function insertEvent(
   )
 }
 
+async function rollupWith(client: PoolClient, since: string, maxDays = 1): Promise<number> {
+  const { rows } = await client.query<{ n: number }>(`SELECT public.rollup_agent_telemetry($1::timestamptz, $2) AS n`, [since, maxDays])
+  return rows[0].n
+}
+
 async function rollup(since: string, maxDays = 1): Promise<number> {
-  return runAsServiceRole(async (client) => {
-    const { rows } = await client.query<{ n: number }>(`SELECT public.rollup_agent_telemetry($1::timestamptz, $2) AS n`, [since, maxDays])
-    return rows[0].n
-  })
+  return runAsServiceRole((client) => rollupWith(client, since, maxDays))
 }
 
 // Agents send no Mcp-Session-Id in production, so an agent is its API key.
@@ -151,8 +158,17 @@ describe('rollup_agent_telemetry', () => {
     await unroll(day)
     await insertEvent(owner, 'mcp.tools_list_called', { toolCount: 42, actorType: 'api_key', client: 'cursor', sessionId: 'x', latencyMs: 12 }, `${day}T09:00:00Z`)
 
-    expect(await rollup(`${day}T00:00:00Z`)).toBe(1)
-    expect(await rollup(`${day}T00:00:00Z`)).toBe(0)
+    // The second run finds nothing only when every later day up to yesterday
+    // is rolled too. The replayed backfill stops at the day before it ran, so
+    // once midnight UTC has passed since then that day is due as well: roll
+    // the later days first, in one transaction whose now() gives every call
+    // the same yesterday.
+    const [first, second] = await runAsServiceRole(async (client) => {
+      await rollupWith(client, `${utcDay(44)}T00:00:00Z`, 400)
+      return [await rollupWith(client, `${day}T00:00:00Z`), await rollupWith(client, `${day}T00:00:00Z`)]
+    })
+    expect(first).toBe(1)
+    expect(second).toBe(0)
 
     const { rows } = await getPool().query(`SELECT name, client, events FROM public.agent_telemetry_daily WHERE day = $1`, [day])
     expect(rows).toEqual([{ name: '', client: 'cursor', events: 1 }])

@@ -443,7 +443,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // schedule dates and its Viktiga datum sync with the Arkiv pipeline.
     // corporate: the årsredovisning checks the aktiekapital note's share count
     // against the aktiebok, when the company keeps one (bolaget/reconcile.ts).
-    uses: ['import', 'inbox', 'parties', 'payroll', 'transactions', 'corporate'],
+    // deadlines: the årsredovisning warns against the årsstämma limit the
+    // deadline calendar counts (tax/annual-report-deadlines.ts).
+    uses: ['import', 'inbox', 'parties', 'payroll', 'transactions', 'corporate', 'deadlines'],
     // commitments: agreements, ställda säkerheter and eventualförpliktelser,
     // the group structure (Bolaget, behind BOLAGET_COMPANY_IDS).
     libFolders: ['bokslut', 'commitments'],

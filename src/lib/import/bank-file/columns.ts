@@ -5,7 +5,8 @@
  */
 
 import { parseCSVLine } from './formats/nordea'
-import type { BankFileFormatId, BankFileParseIssue, BankFileParseResult } from './types'
+import type { BankFileFormatId, BankFileParseIssue, BankFileParseResult, ParsedBankTransaction } from './types'
+import { sumOre } from '@/lib/money'
 
 const DELIMITERS = [';', '\t', ','] as const
 
@@ -140,5 +141,31 @@ export function emptyParseResult(
     issues: [issue],
     ...(columns ? { unrecognized_columns: columns } : {}),
     stats: { total_rows: 0, parsed_rows: 0, skipped_rows: 0, total_income: 0, total_expenses: 0 },
+  }
+}
+
+/** A parse that read rows: the period and the totals follow from the rows themselves. */
+export function parsedFileResult(
+  format: BankFileFormatId,
+  formatName: string,
+  transactions: ParsedBankTransaction[],
+  issues: BankFileParseIssue[],
+  rows: { total: number; skipped: number },
+): BankFileParseResult {
+  const dates = transactions.map((transaction) => transaction.date).sort()
+  return {
+    format,
+    format_name: formatName,
+    transactions,
+    date_from: dates[0] || null,
+    date_to: dates[dates.length - 1] || null,
+    issues,
+    stats: {
+      total_rows: rows.total,
+      parsed_rows: transactions.length,
+      skipped_rows: rows.skipped,
+      total_income: sumOre(transactions.filter((t) => t.amount > 0).map((t) => t.amount)),
+      total_expenses: sumOre(transactions.filter((t) => t.amount < 0).map((t) => t.amount)),
+    },
   }
 }

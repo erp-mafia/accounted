@@ -39,6 +39,11 @@ describe('resolveWalkKey', () => {
     expect(resolveWalkKey(press('Enter'), { ...open, canApprove: false })).toBeNull()
   })
 
+  it('ignores a held Enter, so its repeats cannot make the second press of a proposal that cannot be undone', () => {
+    expect(resolveWalkKey(press('Enter', { repeat: true }), open)).toBeNull()
+    expect(resolveWalkKey(press('Enter', { repeat: false }), open)).toBe('approve')
+  })
+
   it('leaves Enter to a focused button, link or file', () => {
     expect(resolveWalkKey(press('Enter'), { ...open, onControl: true })).toBeNull()
     // The letter keys still act there: only Enter is the control's own.
@@ -46,7 +51,7 @@ describe('resolveWalkKey', () => {
     expect(resolveWalkKey(press('j'), { ...open, onControl: true })).toBe('next')
   })
 
-  it('opens "Ser fel ut" with x, and with e for a proposal that books', () => {
+  it('opens the reasons with x, and with e for a proposal that books', () => {
     expect(resolveWalkKey(press('x'), open)).toBe('reject')
     expect(resolveWalkKey(press('e'), open)).toBe('wrong_account')
     expect(resolveWalkKey(press('e'), { ...open, books: false })).toBeNull()

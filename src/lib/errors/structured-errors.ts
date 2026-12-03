@@ -3281,6 +3281,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       "The credit note is already issued, and Accounted does not email it afterwards. Download its PDF from the credit note's page and send it to the customer yourself.",
   },
+  // An agent's send of an issued credit note whose issue did not finish
+  // (lib/invoices/credit-note-email.ts): the send books nothing, so the
+  // person completes it first.
+  INVOICE_SEND_CREDIT_NOTE_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv:
+      'Kreditfakturans bokföring är inte klar, så den skickas inte. Välj Slutför bokföring på kreditfakturans sida i Accounted och skicka den sedan.',
+    message_en:
+      "The credit note's bookkeeping is not complete, so it is not sent. Choose Complete bookkeeping on the credit note's page in Accounted, then send it.",
+  },
   INVOICE_SEND_CANCELLED: {
     httpStatus: 400,
     message_sv: 'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
@@ -4646,7 +4656,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_en: 'The fiscal year cannot be removed: only an empty first fiscal year can be removed.',
     remediation: {
       description:
-        'details.blockers lists each reason (code, message_sv): not_first_year, only_year, period_closed, period_locked, company_lock_date, sie_import_hold, opening_balance_review, has_entries (any verifikat or draft), voucher_numbers_issued, sie_import, linked_records (tables), annual_filing.',
+        'details.blockers lists each reason (code, message_sv): not_first_year, only_year, period_closed, period_locked, company_lock_date, sie_import_hold, opening_balance_review, has_entries (any verifikat or draft), voucher_numbers_issued, sie_import, linked_records (tables), annual_filing. ' +
+        'A year with verifikat is first reset (Nollställ) by the company owner or an admin in the app under Inställningar > Bokföring > Räkenskapsår; no tool does that.',
     },
   },
   FISCAL_PERIOD_CREATE_FAILED: {
@@ -5267,6 +5278,18 @@ const VAT_FILING: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden är inte markerad som inlämnad.',
     message_en: 'The period is not recorded as filed.',
   },
+  VAT_FILING_NOTHING_TO_MARK: {
+    httpStatus: 404,
+    message_sv: 'Det finns inga tidigare perioder att markera som inlämnade.',
+    message_en: 'There are no earlier periods to mark as filed.',
+  },
+  VAT_FILING_CADENCE_MISMATCH: {
+    httpStatus: 400,
+    message_sv:
+      'Tidigare perioder kan bara markeras i företagets sparade redovisningsperiod för moms. Byt tillbaka till den, eller markera perioderna en i taget.',
+    message_en:
+      "Earlier periods can only be marked in the company's saved VAT reporting period. Switch back to it, or mark the periods one at a time.",
+  },
   VAT_FILING_CONFIRMED_BY_SKATTEVERKET: {
     httpStatus: 409,
     message_sv:
@@ -5537,7 +5560,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     remediation: {
       description: 'Read gnubok_sie_import_status with the same import_id for the assessment. In the app, open SIE import history and choose Review. No recovery mutation is available for this legacy import yet.',
       tool: 'gnubok_sie_import_status',
-      resource: '/import?mode=sie',
+      resource: '/import?history=sie',
     },
   },
   SIE_IMPORT_HISTORY_RETAINED: {
@@ -5545,7 +5568,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Importhistoriken bevaras. Öppna importen för att granska dess status och tillgängliga åtgärder.',
     message_en: 'Import history is retained. Open the import to review its status and available actions.',
     retryable: false,
-    remediation: { description: 'Read the import status with the same import_id.', tool: 'gnubok_sie_import_status', resource: '/import?mode=sie' },
+    remediation: { description: 'Read the import status with the same import_id.', tool: 'gnubok_sie_import_status', resource: '/import?history=sie' },
   },
   SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS: {
     httpStatus: 400,
@@ -5733,7 +5756,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikationer har lagts till i importen från en annan fil. Ångra de tilläggen först i importhistoriken, och sedan importen.',
     message_en: 'Vouchers were appended to this import from another file. Undo those appends first in import history, then the import.',
     retryable: false,
-    remediation: { description: 'Nothing was queued. Read gnubok_sie_import_status (no import_id) for the appends of this import (base_import_id); each undoes alone.', tool: 'gnubok_sie_import_status', resource: '/import?mode=sie' },
+    remediation: { description: 'Nothing was queued. Read gnubok_sie_import_status (no import_id) for the appends of this import (base_import_id); each undoes alone.', tool: 'gnubok_sie_import_status', resource: '/import?history=sie' },
   },
   SIE_IMPORT_UNMAPPED_ACCOUNTS: {
     httpStatus: 400,
@@ -7107,6 +7130,80 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Bilagan är kopplad till en bokförd verifikation och kan inte tas bort. Storno verifikationen först.',
     message_en: 'The document is the underlag of a journal entry and cannot be detached. Reverse the entry first.',
   },
+  // A wrongly linked underlag: the link is struck in place and the right
+  // verifikat gets a copy (lib/documents/strike-link.ts, migration
+  // 20261127160000). Each refusal names the way forward.
+  DOC_STRIKE_NOT_LINKED: {
+    httpStatus: 409,
+    message_sv: 'Underlaget är inte kopplat till någon verifikation, så det finns ingen koppling att stryka.',
+    message_en: 'The document is not linked to any verifikat, so there is no link to strike.',
+  },
+  DOC_STRIKE_ALREADY_STRUCK: {
+    httpStatus: 409,
+    message_sv: 'Kopplingen är redan struken. En strykning står kvar som den gjordes.',
+    message_en: 'The link is already struck. A strike stays as it was made.',
+  },
+  DOC_STRIKE_NOT_CURRENT: {
+    httpStatus: 409,
+    message_sv: 'Bara den aktuella versionen av ett underlag kan strykas.',
+    message_en: 'Only the current version of a document can be struck.',
+  },
+  DOC_STRIKE_NOT_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Bara underlag på en bokförd verifikation kan strykas. Ett utkast ändras innan det bokförs, och en makulerad verifikation rättas med Rätta.',
+    message_en: 'Only a document on a posted verifikat can be struck. A draft is changed before it is posted, and a reversed verifikat is corrected with Correct.',
+  },
+  DOC_STRIKE_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen ligger i en stängd eller låst period, eller före bokföringens låsdatum, och ändras inte längre. Underlaget står kvar som det är.',
+    message_en: 'The verifikat is in a closed or locked period, or before the books\' lock date, and no longer changes. The document stays as it is.',
+  },
+  DOC_STRIKE_PINNED_TRANSACTION: {
+    httpStatus: 409,
+    message_sv: 'Underlaget är banktransaktionens eget underlag och kan inte strykas.',
+    message_en: 'The document is the bank transaction\'s own underlag and cannot be struck.',
+  },
+  DOC_STRIKE_PINNED_SUPPLIER_INVOICE: {
+    httpStatus: 409,
+    message_sv: 'Underlaget är leverantörsfakturans originalunderlag och kan inte strykas.',
+    message_en: 'The document is the supplier invoice\'s original underlag and cannot be struck.',
+  },
+  DOC_STRIKE_SAME_VERIFIKAT: {
+    httpStatus: 400,
+    message_sv: 'Välj den verifikation underlaget hör till, inte den det redan sitter på.',
+    message_en: 'Choose the verifikat the document belongs to, not the one it is already on.',
+  },
+  DOC_STRIKE_TARGET_NOT_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen som ska få kopian är inte bokförd. Bokför den först.',
+    message_en: 'The verifikat that would get the copy is not posted. Post it first.',
+  },
+  DOC_STRIKE_TARGET_PERIOD_LOCKED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen som ska få kopian ligger i en stängd eller låst period och tar inte emot underlag. Inget ändrades.',
+    message_en: 'The verifikat that would get the copy is in a closed or locked period and takes no documents. Nothing was changed.',
+  },
+  DOC_STRIKE_REASON_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Skriv varför kopplingen stryks.',
+    message_en: 'Say why the link is struck.',
+  },
+  DOC_STRIKE_ACTOR_REQUIRED: {
+    httpStatus: 403,
+    message_sv: 'Bara den som är medlem i bolaget kan stryka en koppling.',
+    message_en: 'Only a member of the company can strike a link.',
+  },
+  DOC_STRIKE_COPY_INVALID: {
+    httpStatus: 409,
+    message_sv: 'Kopian på den rätta verifikationen kunde inte bekräftas, så kopplingen ströks inte. Försök igen.',
+    message_en: 'The copy on the right verifikat could not be confirmed, so the link was not struck. Try again.',
+  },
+  DOC_STRIKE_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kopplingen kunde inte strykas. Försök igen.',
+    message_en: 'The link could not be struck. Try again.',
+    retryable: true,
+  },
   DOC_DETACH_INBOX_UNLINK_FAILED: {
     httpStatus: 500,
     message_sv: 'Inkorgsposten kunde inte släppas, så underlaget är fortfarande kopplat. Försök igen.',
@@ -7623,6 +7720,22 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Leverantören kunde inte tas bort.',
     message_en: 'Failed to delete supplier.',
+  },
+  // The dashboard's hard delete (DELETE /api/suppliers/:id) refused because
+  // supplier invoices still point at the supplier: supplier_invoices.supplier_id
+  // is ON DELETE RESTRICT, and an invoice row keeps no copy of the seller's
+  // name or address. details.invoice_count says how many.
+  SUPPLIER_DELETE_HAS_INVOICES: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantören kan inte tas bort eftersom den har leverantörsfakturor. Fakturorna behöver leverantörens namn och adress.',
+    message_en:
+      "The supplier cannot be deleted because it has supplier invoices. The invoices need the supplier's name and address.",
+    remediation: {
+      description:
+        'Supplier invoices still point at this supplier (details.invoice_count), so it is never deleted; retrying will not help. To take it out of the roster, archive it instead: gnubok_archive_supplier, or DELETE /api/v1/companies/{companyId}/suppliers/{id}, which sets archived_at once none of its invoices is open.',
+      tool: 'gnubok_archive_supplier',
+    },
   },
   // v1 archive refusal: leverantörsfakturor pointing at this supplier still
   // need its name/address for BFL 7 kap audit. Issue credit notes first.
@@ -8673,6 +8786,34 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'En lönekörning för perioden finns redan.',
     message_en: 'A salary run for that period already exists.',
   },
+  // Several runs in one month (SALARY_EXTRA_RUNS_COMPANY_IDS, lib/salary/extra-runs.ts).
+  SALARY_EXTRA_RUN_UNAVAILABLE: {
+    httpStatus: 409,
+    message_sv:
+      'En extra lönekörning i samma månad går inte att skapa för det här företaget: flera lönekörningar i en månad är inte påslaget, eller så räknar företaget med regionalt stöd.',
+    message_en:
+      'An extra salary run in the same month cannot be created for this company: several runs in one month are not switched on, or the company calculates regionalt stöd.',
+    remediation: {
+      description:
+        "details.reason is not_enabled (the company is not in the rollout; create no extra run, put every employee in the period's run) or regional_support (the reduction's monthly cap cannot be shared by several runs yet).",
+    },
+  },
+  SALARY_RUN_EMPLOYEE_IN_OTHER_RUN: {
+    httpStatus: 409,
+    message_sv:
+      'Den anställda finns redan i en annan lönekörning med samma utbetalningsmånad eller period. En anställd kan vara med i en lönekörning per utbetalningsmånad och period.',
+    message_en:
+      'The employee is already on another salary run with the same payout month or period. An employee can be on one salary run per payout month and period.',
+    remediation: {
+      description:
+        'details.other_salary_run_id names the run that has the employee (details.employee_ids). Remove the employee from that run first, or pay the employee in that run. The same person on several runs of one month is not supported.',
+    },
+  },
+  SALARY_RUN_SEVERAL_IN_PERIOD: {
+    httpStatus: 409,
+    message_sv: 'Perioden har flera lönekörningar. Ange vilken med salary_run_id.',
+    message_en: 'The period has several salary runs. Name the one you mean with salary_run_id.',
+  },
   SALARY_RUN_UNDERLAG_NOT_BOOKED: {
     httpStatus: 409,
     message_sv: 'Bokföringsunderlaget skapas när lönekörningen är bokförd.',
@@ -8925,6 +9066,19 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         "details.other_salary_run_id (and details.other_runs) name the other runs paid out in details.period. Do not generate or submit the AGI for one of them alone: it would declare only that run, and a second declaration for the month does not add to the first (an individuppgift with the same specifikationsnummer replaces the earlier one). Tell the user to file the month in Skatteverket's e-service with the runs' combined figures.",
+    },
+  },
+  // A company with several runs in one month (SALARY_EXTRA_RUNS_COMPANY_IDS)
+  // whose month's runs cannot be summed into one declaration.
+  AGI_MONTH_RUNS_NOT_COMBINED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningarna med utbetalning i månaden går inte att summera till en arbetsgivardeklaration som de är: en anställd finns i två av dem, de är beräknade med olika avgiftssatser eller med regionalt stöd, en rättelse av en av dem är inte beräknad, eller månadens deklaration väntar på signering hos Skatteverket.',
+    message_en:
+      "The salary runs paid out in the month cannot be summed into one employer declaration as they are: an employee is on two of them, they were calculated with different rates or with regionalt stöd, a correction of one of them is not calculated, or the month's declaration awaits signing at Skatteverket.",
+    remediation: {
+      description:
+        'details.reason says why: same_employee (one person on two runs of the month: remove them from one), different_rates (recalculate the runs with the same rates), regional_support (not supported with several runs), correction_pending (calculate the correction of a run first) or awaiting_signature (sign the declaration Skatteverket holds, then generate again for a rättelse). details.message is the sentence to show.',
     },
   },
   // The paying side of AGI_PERIOD_CONFLICT (crm#1768): an unfiled declaration
@@ -10398,6 +10552,65 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
     message_sv: 'En tidigare kundfordran kan bara bokas på en inbetalning från kunder, inte på en utbetalning.',
     message_en: 'An earlier customer receivable can only be booked on a payment from customers, not on an outgoing payment.',
   },
+  BATCH_ROT_RUT_CUSTOMER_ONLY: {
+    httpStatus: 400,
+    message_sv: 'En utbetalning från Skatteverket kan bara bokas på en inbetalning från kunder, inte på en utbetalning.',
+    message_en: 'A payout from Skatteverket can only be booked on a payment from customers, not on an outgoing payment.',
+  },
+  BATCH_ROT_RUT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'En rad för utbetalning från Skatteverket är ogiltig. Högst 10 begäran, var och en en gång, med ett belopp över noll i hela ören.',
+    message_en:
+      'A row for a payout from Skatteverket is invalid. At most 10 requests, each once, with an amount above zero in whole öre.',
+  },
+  BATCH_ROT_RUT_REQUEST_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Begäran om utbetalning hittades inte. Ladda om sidan och välj den igen.',
+    message_en: 'The payout request was not found. Reload the page and choose it again.',
+  },
+  BATCH_ROT_RUT_REQUEST_NOT_OPEN: {
+    httpStatus: 409,
+    message_sv:
+      'Begäran är redan bokförd som utbetald, makulerad eller avslagen. Välj en annan begäran eller ta bort raden för utbetalningen.',
+    message_en:
+      'The request is already booked as paid out, cancelled or rejected. Choose another request or remove the payout row.',
+  },
+  BATCH_ROT_RUT_AMOUNT: {
+    httpStatus: 400,
+    message_sv:
+      'Beloppet för utbetalningen stämmer inte med begäran. Skatteverket betalar det beslutade beloppet: registrera beslutet på begäran om det är lägre än det begärda, och ange det beloppet.',
+    message_en:
+      'The payout amount does not match the request. Skatteverket pays the decided amount: record the decision on the request if it is lower than requested, and enter that amount.',
+  },
+  BATCH_ROT_RUT_INVOICE_IN_BATCH: {
+    httpStatus: 400,
+    message_sv:
+      'En faktura i begäran finns också bland fakturorna i fördelningen. Kundens betalning och Skatteverkets utbetalning för samma faktura bokförs var för sig.',
+    message_en:
+      'An invoice in the request is also among the invoices in the allocation. The customer payment and the Skatteverket payout for the same invoice are booked separately.',
+  },
+  BATCH_ROT_RUT_ACCOUNT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen bokförs på 1513 och på konton för försäljning och utgående moms, och de måste vara aktiva i kontoplanen. Aktivera kontot och försök igen.',
+    message_en:
+      'The payout is booked on 1513 and on sales and output VAT accounts, which must be active in the chart of accounts. Activate the account and try again.',
+  },
+  BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen bokförs mot 1513 och kan inte ligga i samma verifikat som kontantbetalningen av en faktura med rot- eller rutavdrag: den fakturans andel skulle då läsas som bokförd på 1513. Bokför bankraden i tre steg i stället: bokför utbetalningen som ett eget verifikat (bankkontot mot 1513) och koppla det till begäran med Koppla befintligt verifikat på sidan Skattereduktion hos Skatteverket, markera fakturorna som betalda och koppla sedan bankraden till de verifikaten.',
+    message_en:
+      'The payout is booked against 1513 and cannot share a voucher with the cash payment of an invoice with a ROT or RUT deduction: that invoice\'s share would then read as booked on 1513. Book the bank row in three steps instead: book the payout as a voucher of its own (the bank account against 1513) and link it to the request with Link existing voucher on the Tax reductions at Skatteverket page, mark the invoices as paid, then link the bank row to those vouchers.',
+  },
+  BATCH_ROT_RUT_TOO_MANY_LINES: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen för en begäran blir fler än 200 rader i verifikatet och ryms inte i samlingsmatchningen. Bokför utbetalningen som ett eget verifikat och koppla det till begäran med Koppla befintligt verifikat på sidan Skattereduktion hos Skatteverket, markera fakturorna som betalda och koppla sedan bankraden till de verifikaten.',
+    message_en:
+      'The payout for one request takes more than 200 lines on the voucher and does not fit the batch match. Book the payout as a voucher of its own and link it to the request with Link existing voucher on the Tax reductions at Skatteverket page, mark the invoices as paid, then link the bank row to those vouchers.',
+  },
   BATCH_MIXED_KINDS_UNSUPPORTED: {
     httpStatus: 400,
     message_sv:
@@ -10699,6 +10912,27 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   },
   // The skattekonto's ledger account (lib/skatteverket/skattekonto-account.ts):
   // 1630 for every form, 2012 (eget kapital, BAS K1) also for an enskild firma.
+  // The company keeps its skattekonto outside the books
+  // (lib/company/skattekonto-in-books.ts): no row is booked, matched or
+  // linked from it.
+  SKATTEKONTO_NOT_IN_BOOKS: {
+    httpStatus: 409,
+    message_sv:
+      'Skattekontot förs inte i bokföringen för det här företaget, så händelser på det bokförs inte härifrån. Bokför betalningarna till och från Skatteverket från banken. Vill du föra skattekontot i bokföringen ändrar du det under Inställningar → Kopplingar → Skatteverket.',
+    message_en:
+      'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings → Connections → Skatteverket.',
+    retryable: false,
+  },
+  // A company whose legal form may not keep the skattekonto outside the books
+  // asked to (only an enskild firma may).
+  SKATTEKONTO_IN_BOOKS_REQUIRED: {
+    httpStatus: 400,
+    message_sv:
+      'Bara en enskild firma kan hålla skattekontot utanför bokföringen. För alla andra företagsformer förs skattekontot i bokföringen.',
+    message_en:
+      'Only an enskild firma can keep the skattekonto outside the books. Every other legal form runs the skattekonto in the books.',
+    retryable: false,
+  },
   SKATTEKONTO_ACCOUNT_NOT_ALLOWED: {
     httpStatus: 400,
     message_sv:
@@ -13283,6 +13517,50 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Banken tar emot färre betalningar per signering. Dela upp betalningarna i mindre omgångar.',
     message_en: 'The bank takes fewer payments per signing. Split the payments into smaller rounds.',
   },
+  // Payments abroad (lib/payments/orders/cross-border.ts): a supplier invoice
+  // in another currency paid from the SEK account under the bank's quote.
+  PAYMENT_ABROAD_UNAVAILABLE: {
+    httpStatus: 409,
+    message_sv: 'Betalningar till utlandet är inte påslagna för företaget. Betala fakturan i bankens internetbank.',
+    message_en: 'Payments abroad are not switched on for the company. Pay the invoice in the online bank.',
+  },
+  PAYMENT_ABROAD_ONE_AT_A_TIME: {
+    httpStatus: 409,
+    message_sv: 'En betalning till utlandet signeras för sig. Välj en betalning i taget.',
+    message_en: 'A payment abroad is signed on its own. Choose one payment at a time.',
+  },
+  PAYMENT_ABROAD_PAYEE_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv: 'Leverantörskortet saknar uppgifter som behövs för en betalning till utlandet: IBAN, BIC, bankens namn eller adress.',
+    message_en: 'The supplier card lacks details a payment abroad needs: IBAN, BIC, the bank name or the address.',
+  },
+  PAYMENT_ABROAD_PAYEE_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Leverantörens kontouppgifter har ändrats sedan betalningen godkändes. Förbered betalningen igen.',
+    message_en: 'The supplier\'s account details changed after the payment was approved. Prepare the payment again.',
+  },
+  PAYMENT_ABROAD_BANK_UNSUPPORTED: {
+    httpStatus: 409,
+    message_sv: 'Banken tar inte emot betalningar till utlandet via Accounted. Betala fakturan i bankens internetbank.',
+    message_en: 'The bank does not take payments abroad through Accounted. Pay the invoice in the online bank.',
+  },
+  PAYMENT_ABROAD_QUOTE_FAILED: {
+    httpStatus: 502,
+    message_sv: 'Banken kunde inte ge en växelkurs för betalningen just nu. Försök igen om en stund.',
+    message_en: 'The bank could not give an exchange rate for the payment right now. Try again in a while.',
+  },
+  // The provider does not pay the invoice's currency to the payee's country,
+  // or does not pay to the country at all: asking again never helps.
+  PAYMENT_ABROAD_CURRENCY_UNSUPPORTED: {
+    httpStatus: 409,
+    message_sv: 'Banken kan inte betala i fakturans valuta till leverantörens land via Accounted. Betala fakturan i bankens internetbank.',
+    message_en: 'The bank cannot pay in the invoice\'s currency to the supplier\'s country through Accounted. Pay the invoice in the online bank.',
+  },
+  PAYMENT_ABROAD_QUOTE_EXPIRED: {
+    httpStatus: 409,
+    message_sv: 'Växelkursen för betalningen har gått ut och banken bekräftade inte att den gamla betalningen avbröts. Avbryt den under Betalningar och signera igen.',
+    message_en: 'The exchange rate for the payment has expired and the bank did not confirm the old payment was cancelled. Cancel it under Payments and sign again.',
+  },
   // The monthly cap on bank payments (lib/payments/allowance.ts). The thrower
   // composes the Swedish text with the numbers and the month; details carry
   // { period, used, included, cap, extra_offered, billed, unit_price_ore,
@@ -13988,8 +14266,8 @@ const BOLAGET_OWNER_TAX: Record<string, StructuredErrorEntry> = {
   },
   K10_DIVIDENDS_UNLINKED: {
     httpStatus: 409,
-    message_sv: 'Utdelning som bokförts på 2898 under året saknar mottagare. Ange vem som fick utdelningen under Kapital och utdelning.',
-    message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital and dividends.',
+    message_sv: 'Utdelning som bokförts på 2898 under året saknar mottagare. Ange vem som fick utdelningen under Kapital.',
+    message_en: 'A dividend booked on 2898 in the year has no recipients. Enter who received it under Capital.',
     thrown_message_sv: true,
   },
   K10_NOT_APPLICABLE: {
@@ -14265,8 +14543,13 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   COMPANY_ROLE_DUPLICATE: {
     httpStatus: 409,
-    message_sv: 'Personen har redan den rollen.',
-    message_en: 'The person already holds that role.',
+    message_sv: 'Personen har redan den rollen under en del av den tiden.',
+    message_en: 'The person already holds that role for part of that time.',
+  },
+  COMPANY_ROLE_NOT_CORRECTABLE: {
+    httpStatus: 409,
+    message_sv: 'Rollen kommer från ett protokoll eller från bedömningen av verkliga huvudmän och kan bara avslutas.',
+    message_en: 'The role comes from a protocol or from the beneficial owner assessment and can only be ended.',
   },
   COMPANY_ROLE_ALREADY_ENDED: {
     httpStatus: 409,
@@ -14275,8 +14558,8 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   COMPANY_ROLE_APPEND_ONLY: {
     httpStatus: 409,
-    message_sv: 'En roll avslutas, den ändras eller tas inte bort.',
-    message_en: 'A role is ended, never changed or deleted.',
+    message_sv: 'Rollen kan bara avslutas.',
+    message_en: 'The role can only be ended.',
   },
   BENEFICIAL_OWNER_INVALID: {
     httpStatus: 400,

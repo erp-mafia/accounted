@@ -28,6 +28,7 @@ import { persistUiState } from '@/lib/ui-state/client'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useAssistantAvailable, useCompanyOptional } from '@/contexts/CompanyContext'
 import { PROVIDER_DISPLAY_NAMES } from '@/lib/providers/unfinished-connect'
+import type { UnfinishedMove } from '@/lib/onboarding-books/move-stop'
 import type { ProviderName } from '@/lib/providers/types'
 import type { InitialSetupPath, InitialSetupState } from '@/types'
 import { useBranding } from '@/lib/branding/brand-context'
@@ -66,10 +67,11 @@ interface NewUserChecklistProps {
    *  errors > 0 was incomplete (a whole account may have been skipped), so it
    *  also says nothing rather than presenting partial numbers as the result. */
   sieSweep?: { auto_linked: number; suggested: number; unmatched: number; errors: number } | null
-  /** The latest provider connect that never got a token (lib/providers/
-   *  unfinished-connect): the books step offers to retry it or upload a SIE
-   *  file instead. Null = say nothing. */
-  unfinishedConnect?: { provider: ProviderName } | null
+  /** A move of the books that waits on its login or SIE file
+   *  (lib/onboarding-books/move-stop unfinishedMove): the books step names
+   *  where it stopped and Fortsätt opens the act there. Null = the step as
+   *  it reads without one. */
+  unfinishedMove?: UnfinishedMove | null
 }
 
 /**
@@ -109,7 +111,7 @@ export default function NewUserChecklist({
   skippedSteps = [],
   vatLine = null,
   sieSweep = null,
-  unfinishedConnect = null,
+  unfinishedMove = null,
 }: NewUserChecklistProps) {
   const t = useTranslations('initial_setup')
   const locale = useLocale()
@@ -287,20 +289,13 @@ export default function NewUserChecklist({
   }
 
   // Recording the chosen path is owner/admin only; the step itself is not.
-  // A member skips the write and goes straight to the step.
-  // `provider` reopens that provider's connect step (the unfinished-connect
-  // retry); without it the wizard starts at the provider list.
-  const goMigration = async (provider?: ProviderName) => {
+  // A member skips the write and goes straight to the step. A move that
+  // stopped part way is resumed in the books act instead (unfinishedMove).
+  const goMigration = async () => {
     const updated = canRecord ? await persist({ path: 'migration' }, 'migration') : state
     if (updated) {
       captureSetup('onboarding_setup_step_started', { step: 'books', path: 'migration' })
-      router.push(
-        !hasMigration
-          ? '/import?mode=sie'
-          : provider
-            ? `/import?mode=migration&provider=${provider}`
-            : '/import?mode=migration',
-      )
+      router.push(!hasMigration ? '/import?mode=sie' : '/import?mode=migration')
     }
   }
   const goFresh = () =>
@@ -366,6 +361,15 @@ export default function NewUserChecklist({
       }
     : undefined
   const skippedNote = <span>{t('step_skipped')}</span>
+  const providerName = (provider: ProviderName) => PROVIDER_DISPLAY_NAMES[provider] ?? provider
+  // Where the move stopped, in one sentence: the login at the old system, or its SIE file.
+  const moveSentence = !unfinishedMove
+    ? null
+    : unfinishedMove.step === 'provider' && unfinishedMove.provider
+      ? t('step_books_move_login', { provider: providerName(unfinishedMove.provider) })
+      : unfinishedMove.provider
+        ? t('step_books_move_file', { provider: providerName(unfinishedMove.provider) })
+        : t('step_books_move_file_any')
   const dismiss = () =>
     void persist({ dismissed: true }, 'dismiss').then((updated) => {
       if (updated) captureSetup('onboarding_setup_dismissed', {})
@@ -396,52 +400,41 @@ export default function NewUserChecklist({
           done={step1Done}
           active={activeStep === 1}
           title={t('step_books_title')}
-          action={(variant) => (
-            <Button
-              variant={variant}
-              disabled={saving !== null}
-              onClick={() => void goMigration()}
-            >
-              {t('step_books_action')}
-            </Button>
-          )}
-          marks={
-            <>
-              <LogoMark src="/logos/fortnox.svg" name="Fortnox" />
-              <LogoMark name="Visma" />
-              <LogoMark src="/logos/bokio.png" name="Bokio" />
-              <span className="text-xs text-muted-foreground">{t('step_books_sie')}</span>
-            </>
-          }
-          footnote={
-            hasMigration && unfinishedConnect ? (
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5">
-                <span>
-                  {t('step_books_unfinished', {
-                    provider: PROVIDER_DISPLAY_NAMES[unfinishedConnect.provider] ?? unfinishedConnect.provider,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  disabled={saving !== null}
-                  onClick={() => void goMigration(unfinishedConnect.provider)}
-                  className="text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
-                >
-                  {t('step_books_unfinished_retry')}
-                </button>
+          action={(variant) =>
+            unfinishedMove ? (
+              // Back into the books act, on the step the move stopped at.
+              <Button variant={variant} asChild>
                 <Link
-                  href="/import?mode=sie"
-                  className="text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
+                  href={unfinishedMove.href}
+                  onClick={() => captureSetup('onboarding_setup_step_started', { step: 'books', path: 'migration', resumed: unfinishedMove.step })}
                 >
-                  {t('step_books_unfinished_sie')}
+                  {t('step_books_resume')}
                 </Link>
-              </div>
-            ) : undefined
+              </Button>
+            ) : (
+              <Button
+                variant={variant}
+                disabled={saving !== null}
+                onClick={() => void goMigration()}
+              >
+                {t('step_books_action')}
+              </Button>
+            )
+          }
+          marks={
+            unfinishedMove ? undefined : (
+              <>
+                <LogoMark src="/logos/fortnox.svg" name="Fortnox" />
+                <LogoMark name="Visma" />
+                <LogoMark src="/logos/bokio.png" name="Bokio" />
+                <span className="text-xs text-muted-foreground">{t('step_books_sie')}</span>
+              </>
+            )
           }
         >
           {canRecord ? (
             <>
-              {t('step_books_description')}{' '}
+              {moveSentence ? `${moveSentence} ${t('step_books_fresh_question')}` : t('step_books_description')}{' '}
               <button
                 type="button"
                 disabled={saving !== null}
@@ -455,7 +448,7 @@ export default function NewUserChecklist({
           ) : (
             // "Starta från början" only records the path, which a member
             // cannot do: say who can, instead of offering a dead link.
-            t('step_books_description_member')
+            moveSentence ?? t('step_books_description_member')
           )}
         </Step>
 

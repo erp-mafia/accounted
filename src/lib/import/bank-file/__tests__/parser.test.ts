@@ -559,7 +559,8 @@ describe('parseBankFile: Nordea format', () => {
     expect(spotify.amount).toBe(-99)
     expect(spotify.description).toBe('SPOTIFY AB')
     expect(spotify.date).toBe('2024-01-15')
-    expect(spotify.currency).toBe('SEK')
+    // The export has no currency column: the import gives the row the account's.
+    expect(spotify.currency).toBeNull()
 
     const ica = result.transactions[1]
     expect(ica.amount).toBe(-432.5)
@@ -771,6 +772,13 @@ describe('parseBankFile: Nordea Business variant B (Bokföringsdatum)', () => {
     expect(result.transactions[0].amount).toBe(-99)
     expect(result.transactions[1].amount).toBe(-432.5)
     expect(result.transactions[2].amount).toBe(25000)
+  })
+
+  // Valutadatum is a date, not a currency: the file states none.
+  it('reads no currency from the Valutadatum column', () => {
+    const result = parseBankFile(NORDEA_BUSINESS_CSV_VARIANT_B, 'nordea_ftg.csv')
+
+    expect(result.transactions.map((tx) => tx.currency)).toEqual([null, null, null])
   })
 
   it('calculates correct stats', () => {

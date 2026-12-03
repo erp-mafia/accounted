@@ -198,6 +198,7 @@ export function MeetingsRegister() {
   const t = useTranslations('bolaget_meetings')
   const tRoles = useTranslations('bolaget_roles')
   const tCommon = useTranslations('common')
+  const tNav = useTranslations('nav')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -506,8 +507,7 @@ export function MeetingsRegister() {
     return (
       <div className="space-y-8">
         <BolagetHeader
-          title={t('title')}
-          subtitle={t('subtitle')}
+          title={tNav('v3_meetings')}
           help={t('help')}
           action={
             canWrite ? (
@@ -653,7 +653,7 @@ export function MeetingsRegister() {
   return (
     <div className="space-y-8">
       <PageHeader
-        parent={{ label: t('title'), href: '/bolaget/moten', onClick: () => select(null) }}
+        parent={{ label: tNav('v3_meetings'), href: '/bolaget/moten', onClick: () => select(null) }}
         title={m ? m.title : ''}
         meta={m ? [m.meeting_time, m.kind === 'per_capsulam' ? null : m.is_digital ? t('digital') : m.place].filter(Boolean).join(' · ') || undefined : undefined}
         help={

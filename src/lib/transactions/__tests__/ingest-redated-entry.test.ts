@@ -43,8 +43,11 @@ interface Entry {
   balanceAfter: number
 }
 
-/** One read of the account as the Open Payments sync maps it (lib/bank-feed/sync.ts). */
-function read(entries: Entry[]): RawTransaction[] {
+/**
+ * One read of the account as the Open Payments sync maps it (lib/bank-feed/sync.ts),
+ * or, with `via`, as the Enable Banking sync did: the same 'eb' key on its own connection.
+ */
+function read(entries: Entry[], via?: { source: 'enable_banking'; connection: string }): RawTransaction[] {
   const ids = buildStableExternalIds('eb', SCOPE, entries.map((e) => ({ date: e.date, amount: e.amount })))
   return entries.map((e, i) => ({
     date: e.date,
@@ -55,8 +58,8 @@ function read(entries: Entry[]): RawTransaction[] {
     external_id: ids[i]!,
     provider_transaction_id: e.bankId,
     balance_after: e.balanceAfter,
-    bank_connection_id: CONNECTION,
-    import_source: 'open_payments',
+    bank_connection_id: via?.connection ?? CONNECTION,
+    import_source: via?.source ?? 'open_payments',
   }))
 }
 
@@ -132,5 +135,54 @@ describe('a bank entry re-dated between two reads (crm#2024)', () => {
 
     expect(result.imported).toBe(1)
     expect(db.stored().filter((row) => row.amount === -1250)).toHaveLength(2)
+  })
+})
+
+describe('an entry re-dated across the switch from Enable Banking to Open Payments', () => {
+  // The last Enable Banking read stored two card purchases on the 28th. The
+  // switch hands the old connection's rows over to the Open Payments one
+  // (supersede_enable_banking_connection), and its first read, which overlaps
+  // the old history by a week, dates one purchase on the 29th under the same
+  // bank id, beside a new purchase of the same amount.
+  const ENABLE_BANKING = { source: 'enable_banking' as const, connection: 'bc-lunar-eb' }
+  const lastEnableBankingRead: Entry[] = [
+    { bankId: 'card-1', date: '2026-11-28', amount: -149, description: 'Kortköp Bokhandeln', balanceAfter: 5000 },
+    { bankId: 'card-2', date: '2026-11-28', amount: -89.5, description: 'Kortköp Kaféet', balanceAfter: 5149 },
+  ]
+  const firstOpenPaymentsRead: Entry[] = [
+    { bankId: 'card-1', date: '2026-11-29', amount: -149, description: 'Kortköp Bokhandeln', balanceAfter: 5000 },
+    { bankId: 'card-2', date: '2026-11-28', amount: -89.5, description: 'Kortköp Kaféet', balanceAfter: 5149 },
+    { bankId: 'card-3', date: '2026-11-29', amount: -149, description: 'Kortköp Bokhandeln', balanceAfter: 4851 },
+  ]
+
+  const switched = async () => {
+    const db = createIngestFakeDb()
+    expect((await ingest(db, read(lastEnableBankingRead, ENABLE_BANKING))).imported).toBe(2)
+    // The handover: the Enable Banking rows now belong to the Open Payments connection.
+    for (const row of db.stored()) row.bank_connection_id = CONNECTION
+    return db
+  }
+
+  it('skips the re-dated purchase as the row the switch took over, booked or not, and imports only the new one', async () => {
+    const db = await switched()
+    const [card1] = db.stored()
+    db.book(String(card1.external_id))
+
+    const result = await ingest(db, read(firstOpenPaymentsRead))
+
+    expect(result.imported).toBe(1)
+    expect(result.duplicates_by_reason).toMatchObject({ external_id_match: 2 })
+    const byBankId = (bankId: string) => db.stored().filter((row) => row.provider_transaction_id === bankId)
+    for (const bankId of ['card-1', 'card-2', 'card-3']) expect(byBankId(bankId)).toHaveLength(1)
+    expect(byBankId('card-1')[0]).toMatchObject({ date: '2026-11-28', import_source: 'enable_banking', journal_entry_id: `je-${String(card1.id)}` })
+    expect(byBankId('card-3')[0]).toMatchObject({ date: '2026-11-29', import_source: 'open_payments' })
+  })
+
+  it('the preview says what the commit does', async () => {
+    const db = await switched()
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, read(firstOpenPaymentsRead))
+
+    expect(preview.map((row) => row.would_skip)).toEqual([true, true, false])
   })
 })

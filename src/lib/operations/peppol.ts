@@ -130,7 +130,7 @@ export const invoicesPeppolReadiness = defineOperation({
   docs: {
     summary: 'Check whether a customer invoice can be sent over Peppol, to which participant, and what is missing.',
     description:
-      'Runs every gate the Peppol send applies, as reads, and lists each failing one: the access point is configured, the company is not the demo company, the company has Peppol access and sends remain, the invoice is a plain invoice in draft/sent/overdue, a draft can be issued (payee account), and the BIS Billing 3 document builds (EN 16931 + Sweden CIUS preflight). Answers the sender and recipient participant ids (0007 + org number). The recipient\'s registration in the Peppol network is not looked up here: the send does that on commit.',
+      'Runs every gate the Peppol send applies, as reads, and lists each failing one: the access point is configured, the company is not the demo company, the company has Peppol access and sends remain, the invoice is a plain invoice in draft/sent/overdue, a draft can be issued (payee account), and the BIS Billing 3 document builds (EN 16931 + Sweden CIUS preflight). Answers the sender and recipient participant ids (0007 + org number; the recipient is the peppol_id on the customer card when it has one). The recipient\'s registration in the Peppol network is not looked up here: the send does that on commit.',
     useWhen:
       'Before POST /invoices/{id}/send-peppol, to fix what is missing (a buyer reference, a Bankgiro, the org number) instead of learning it from a refused send.',
     doNotUseFor:
@@ -604,7 +604,11 @@ export const peppolRegister = defineOperation({
     },
   },
   run: async (ctx, _input, { dryRun }) => {
-    const outcome = await registerPeppolParticipant(ctx, { dryRun, requireAdmin: true })
+    // Approved under Att göra, this runs as the person, whose JWT may read
+    // peppol_access but not write it or peppol_registrations: the choice and
+    // the registration go through a service-role client on every door, as
+    // the send does (crm#1641).
+    const outcome = await registerPeppolParticipant(ctx, { dryRun, requireAdmin: true, service: createServiceClient() })
     if (!outcome.ok || outcome.dryRun) return outcome
     const registration = toRegistration(outcome.data.registration)
     if (!registration) return { ok: false, code: 'INTERNAL_ERROR' }
@@ -677,7 +681,14 @@ export const peppolRequestAccess = defineOperation({
     },
   },
   run: async (ctx, input, { dryRun }) => {
-    const outcome = await requestPeppolAccessForCompany(ctx, input, { dryRun, requireAdminForReceiving: true })
+    // Approved under Att göra, this runs as the person, whose JWT may read
+    // peppol_access but not write it: the request goes through a
+    // service-role client on every door, as the send does (crm#1641).
+    const outcome = await requestPeppolAccessForCompany(ctx, input, {
+      dryRun,
+      requireAdminForReceiving: true,
+      service: createServiceClient(),
+    })
     if (!outcome.ok || outcome.dryRun) return outcome
     return { ...outcome, data: { access: toAccess(outcome.data.access), created: outcome.data.created, plan_required: outcome.data.plan_required } }
   },

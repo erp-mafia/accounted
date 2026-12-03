@@ -52,6 +52,7 @@ function supplierRow(input: SupplierCreateInput) {
     bank_account: setOrNull(input.bank_account),
     iban: setOrNull(input.iban),
     bic: setOrNull(input.bic),
+    bank_name: setOrNull(input.bank_name),
     clearing_number: setOrNull(input.clearing_number),
     account_number: setOrNull(input.account_number),
     default_expense_account: setOrNull(input.default_expense_account),

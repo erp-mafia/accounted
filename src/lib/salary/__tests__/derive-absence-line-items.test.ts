@@ -411,9 +411,10 @@ describe('deriveAbsenceLineItems: VAB', () => {
   it('emits VAB line item with deduction', () => {
     const result = deriveAbsenceLineItems(
       baseInput({
+        // Thursday and Friday: a weekend row on a five-day week deducts nothing.
         periodDays: days([
+          ['2026-04-09', 'vab'],
           ['2026-04-10', 'vab'],
-          ['2026-04-11', 'vab'],
         ]),
       }),
     )
@@ -569,10 +570,11 @@ describe('deriveAbsenceLineItems: parental', () => {
   it('emits parental line item with deduction', () => {
     const result = deriveAbsenceLineItems(
       baseInput({
+        // Wednesday to Friday: a weekend row on a five-day week deducts nothing.
         periodDays: days([
+          ['2026-04-08', 'parental'],
+          ['2026-04-09', 'parental'],
           ['2026-04-10', 'parental'],
-          ['2026-04-11', 'parental'],
-          ['2026-04-12', 'parental'],
         ]),
       }),
     )
@@ -1522,5 +1524,188 @@ describe('återinsjuknande: only sick days count toward the fourteen (SjLL 7 §)
     )
     expect(rowOf(result, 'sick_day2_14')[0].quantity).toBe(12)
     expect(rowOf(result, 'sick_day15_plus')[0].quantity).toBe(1)
+  })
+})
+
+/** Every date from `from` to `to`, inclusive, weekends included. */
+function calendarDays(from: string, to: string): string[] {
+  const out: string[] = []
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86_400_000) {
+    out.push(new Date(t).toISOString().slice(0, 10))
+  }
+  return out
+}
+
+describe('a Saturday or Sunday on a Monday to Friday week costs no pay (SjLL 6 § and 7 §)', () => {
+  // Månadslön 36 000 on the default schedule: daily rate 1 714,29, sjuklön
+  // 1 371,43 a day, karensavdrag 1 329,23. October 2026 holds no public
+  // holiday on a weekday; the 10th and 11th are a Saturday and a Sunday.
+  const monthly = (periodDays: AbsenceDay[], over: Partial<DeriveInput> = {}) =>
+    deriveAbsenceLineItems(baseInput({ monthlySalary: 36000, periodDays, ...over }))
+
+  it('a sick week that ran through the weekend deducts the five working days, nothing for Saturday and Sunday', () => {
+    const throughSunday = monthly(sickRows(calendarDays('2026-10-05', '2026-10-11')))
+    const sjuklon = rowOf(throughSunday, 'sick_day2_14')[0]
+    expect(sjuklon.quantity).toBe(5)
+    expect(sjuklon.amount).toBe(-1714.29)
+    expect(rowOf(throughSunday, 'sick_karens').map(k => k.amount)).toEqual([-1329.23])
+    // The same pay as the week registered Monday to Friday.
+    expect(throughSunday.lineItems).toEqual(monthly(sickRows(weekdays('2026-10-05', '2026-10-09'))).lineItems)
+  })
+
+  it('keeps a spell that ran through Sunday going, so sick again on Thursday is no new karensavdrag', () => {
+    // Sick Monday 5 to Sunday 11 October, back at work Monday to Wednesday,
+    // sick again Thursday 15 and Friday 16: the new sjukperiod begins four
+    // days after the earlier one ended (SjLL 7 § tredje stycket).
+    const result = monthly(sickRows([...calendarDays('2026-10-05', '2026-10-11'), '2026-10-15', '2026-10-16']))
+    expect(rowOf(result, 'sick_karens').map(k => k.description)).toEqual(['Karensavdrag (2026-10-05)'])
+    // The weekend counts toward the fourteen: Thursday is day 8.
+    const [seg] = buildSjukloneperioder(calendarDays('2026-10-05', '2026-10-11').concat('2026-10-15', '2026-10-16'))
+    expect(sjukloneperiodDayIndex(seg, '2026-10-15')).toBe(8)
+    expect(result.flagLakarintyg).toBe(true)
+    // Five working days and Thursday and Friday: seven days of sjuklön.
+    expect(rowOf(result, 'sick_day2_14')[0].quantity).toBe(7)
+    expect(rowOf(result, 'sick_day2_14')[0].amount).toBe(-2400.01)
+  })
+
+  it('an illness over by Saturday ended on Friday: sick again on Thursday is a new sjuklöneperiod, as before', () => {
+    const result = monthly(sickRows([...weekdays('2026-10-05', '2026-10-09'), '2026-10-15', '2026-10-16']))
+    expect(rowOf(result, 'sick_karens').map(k => k.description)).toEqual([
+      'Karensavdrag (2026-10-05)',
+      'Karensavdrag (2026-10-15)',
+    ])
+  })
+
+  it('takes the karensavdrag from the sjuklön of the working days when the illness began on a Saturday', () => {
+    // Sick Saturday 10 to Monday 12 October: Monday alone was a working day.
+    const result = monthly(sickRows(calendarDays('2026-10-10', '2026-10-12')))
+    expect(rowOf(result, 'sick_karens').map(k => k.amount)).toEqual([-1329.23])
+    const sjuklon = rowOf(result, 'sick_day2_14')[0]
+    expect(sjuklon.quantity).toBe(1)
+    expect(sjuklon.amount).toBe(-342.86)
+  })
+
+  it('deducts nothing, karensavdrag included, for an illness on Saturday and Sunday alone', () => {
+    const result = monthly(sickRows(calendarDays('2026-10-10', '2026-10-11')))
+    expect(result.lineItems).toEqual([])
+    expect(result.aggregated.sickDays).toBe(2)
+  })
+
+  describe('a month of 75 % sick leave from day 15, every calendar day registered', () => {
+    // Sick at 75 % (6 of 8 hours) since 1 September, so all of October is day
+    // 15+ (Försäkringskassan). Månadslön 40 000: daily rate 1 904,76.
+    const september = weekdays('2026-09-01', '2026-09-30')
+    const october = calendarDays('2026-10-01', '2026-10-31')
+    const day15Plus = (dates: string[], over: Partial<DeriveInput> = {}) =>
+      deriveAbsenceLineItems(
+        baseInput({
+          monthlySalary: 40000,
+          periodDays: sickRows(dates, 6),
+          lookbackSickDates: september,
+          hoursPerWeek: 40,
+          workdaysPerWeek: 5,
+          periodStart: '2026-10-01',
+          periodEnd: '2026-10-31',
+          ...over,
+        }),
+      ).lineItems.find(l => l.item_type === 'sick_day15_plus')!
+
+    it('deducts the 22 working days at 75 %, below the salary, under the default convention', () => {
+      const line = day15Plus(october)
+      expect(line.quantity).toBe(16.5)
+      expect(line.amount).toBe(-31428.54)
+      expect(line).toEqual(day15Plus(weekdays('2026-10-01', '2026-10-31')))
+    })
+
+    it('still deducts exactly 75 % of the salary per kalenderdag (calendar_after_five_workdays)', () => {
+      const calendar = { calculationPolicy: policy({ long_leave: 'calendar_after_five_workdays' }) }
+      expect(day15Plus(october, calendar).amount).toBe(-30000)
+      expect(day15Plus(weekdays('2026-10-01', '2026-10-31'), calendar).amount).toBe(-30000)
+    })
+  })
+
+  it.each([
+    ['vab', 'vab'],
+    ['parental', 'parental_leave'],
+    ['unpaid_leave', 'unpaid_leave'],
+  ] as const)('deducts %s registered Friday to Monday as the two working days', (absence_type, item_type) => {
+    const rows = (dates: string[]): AbsenceDay[] => dates.map(absence_date => ({ absence_date, absence_type, hours: 8 }))
+    const fridayToMonday = deriveAbsenceLineItems(baseInput({ periodDays: rows(calendarDays('2026-10-09', '2026-10-12')) }))
+    const line = fridayToMonday.lineItems.find(l => l.item_type === item_type)!
+    // 30 000 kr: two days at 1 428,57.
+    expect(line.quantity).toBe(2)
+    expect(line.amount).toBe(-2857.14)
+    expect(fridayToMonday.lineItems).toEqual(
+      deriveAbsenceLineItems(baseInput({ periodDays: rows(['2026-10-09', '2026-10-12']) })).lineItems,
+    )
+  })
+
+  it('leaves the calendar convention pricing a long leave over the calendar days registered, weekends included', () => {
+    // Monday 6 to Sunday 19 July 2037: 14 calendar days at 986,30, where Monday
+    // to Friday 17 July alone is 12 (the unpaid-leave test above).
+    const result = deriveAbsenceLineItems(
+      baseInput({
+        periodDays: calendarDays('2037-07-06', '2037-07-19').map(absence_date => ({ absence_date, absence_type: 'unpaid_leave' as const, hours: 8 })),
+        periodStart: '2037-07-01',
+        periodEnd: '2037-07-31',
+        calculationPolicy: policy({ long_leave: 'calendar_after_five_workdays' }),
+      }),
+    )
+    expect(result.lineItems.map(l => l.amount)).toEqual([-13808.2])
+  })
+
+  it('prices a weekend row as before where the schedule says nothing of weekdays: hourly pay and other weeks', () => {
+    // Hourly pay: the row carries a shift, here 8 h on Saturday and Sunday at 150 kr/h.
+    const hourly = deriveAbsenceLineItems(
+      baseInput({
+        monthlySalary: 0,
+        salaryType: 'hourly',
+        hourlyRate: 150,
+        hoursPerWeek: 40,
+        periodDays: sickRows(calendarDays('2026-10-10', '2026-10-11')),
+      }),
+    )
+    expect(rowOf(hourly, 'sick_day2_14')[0]).toMatchObject({ quantity: 16, amount: 1920 })
+    expect(rowOf(hourly, 'sick_karens')[0].amount).toBe(-960)
+    // Four days a week: which four is not on record.
+    const fourDays = monthly(sickRows(calendarDays('2026-10-09', '2026-10-11')), {
+      hoursPerDay: 8,
+      hoursPerWeek: 32,
+      workdaysPerWeek: 4,
+      dailyDivisor: 17.33,
+    })
+    expect(rowOf(fourDays, 'sick_day2_14')[0].quantity).toBe(3)
+    // Five and a half days a week works some Saturdays.
+    const fiveAndAHalf = monthly(sickRows(calendarDays('2026-10-09', '2026-10-11')), { workdaysPerWeek: 5.5 })
+    expect(rowOf(fiveAndAHalf, 'sick_day2_14')[0].quantity).toBe(3)
+  })
+
+  it('takes the whole karensavdrag next month when the month before held only the Saturday of the spell', () => {
+    // Sick Saturday 31 October to Tuesday 3 November: October's run saw only
+    // the Saturday, which yielded no sjuklön, so nothing of the karensavdrag
+    // was taken there. November takes all of it, from Monday and Tuesday.
+    const result = monthly(sickRows(calendarDays('2026-11-01', '2026-11-03')), {
+      lookbackSickDates: ['2026-10-31'],
+      lookbackSickDays: sickRows(['2026-10-31']),
+    })
+    expect(rowOf(result, 'sick_karens').map(k => [k.description, k.amount])).toEqual([['Karensavdrag (2026-10-31)', -1329.23]])
+    expect(rowOf(result, 'sick_day2_14')[0]).toMatchObject({ quantity: 2, amount: -685.72 })
+  })
+
+  it('prices per hour the same way under sick_rate = annual_hourly', () => {
+    const annualHourly = { calculationPolicy: policy({ sick_rate: 'annual_hourly' }), hoursPerWeek: 40 }
+    expect(monthly(sickRows(calendarDays('2026-10-05', '2026-10-11')), annualHourly).lineItems).toEqual(
+      monthly(sickRows(weekdays('2026-10-05', '2026-10-09')), annualHourly).lineItems,
+    )
+  })
+
+  it('leaves out a 120-date part that holds only a Saturday, instead of a zero line', () => {
+    // 119 VAB dates so far: Friday 9 October is date 120, Saturday 10 date 121.
+    const result = deriveAbsenceLineItems(
+      baseInput({ vabDaysYtd: 119, periodDays: days([['2026-10-09', 'vab'], ['2026-10-10', 'vab']]) }),
+    )
+    expect(result.lineItems).toEqual([
+      expect.objectContaining({ item_type: 'vab', description: 'VAB (1 dagar)', quantity: 1, amount: -1428.57, is_vacation_basis: false }),
+    ])
   })
 })

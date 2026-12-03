@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `491`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `493`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -8,6 +8,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "DELETE /api/v1/companies/:companyId/assets/:id",
   "DELETE /api/v1/companies/:companyId/budgets/:id",
   "DELETE /api/v1/companies/:companyId/byra-tasks/:id",
+  "DELETE /api/v1/companies/:companyId/company-roles/:id",
   "DELETE /api/v1/companies/:companyId/customers/:id",
   "DELETE /api/v1/companies/:companyId/dimensions/:id",
   "DELETE /api/v1/companies/:companyId/dimensions/:id/values/:valueId",
@@ -301,6 +302,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/collections/settlements/:settlementId/book",
   "POST /api/v1/companies/:companyId/company-lookup",
   "POST /api/v1/companies/:companyId/company-roles",
+  "POST /api/v1/companies/:companyId/company-roles/:id/correct",
   "POST /api/v1/companies/:companyId/company-roles/:id/end",
   "POST /api/v1/companies/:companyId/corporate-meetings",
   "POST /api/v1/companies/:companyId/corporate-meetings/:id/decisions",
@@ -505,7 +507,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "byra": 6,
   "capital": 16,
   "collections": 7,
-  "corporate": 17,
+  "corporate": 19,
   "deadlines": 2,
   "expenses": 5,
   "import": 8,

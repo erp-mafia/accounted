@@ -586,6 +586,7 @@ The dividends with a betalningsdag in the year (booked or paid), each recipient 
 - KU31_PERSONNUMMER_MISSING: the person's personnummer is added in Accounted (Aktiebok), never through the API.
 - A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.
 - KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.
+- KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; who received it is recorded in Accounted (Bolaget, Kapital), where the aktiebok's split is offered as the start.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -602,6 +603,7 @@ Response `200`:
     file_supported: boolean,
     dividends: { dividend_id: string, decided_on: string, payment_date: string, status: string, total_amount: number, origin: string }[],
     unbooked_dividends: number,
+    ledger_payouts: { journal_entry_id: string, voucher: string, entry_date: string, description: string, amount: number }[],
     recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "foreign_resident" | "personnummer_missing" | null }[],
     famansforetag: boolean | null,
     famansforetag_derivation: { derived: boolean, top_four_votes_pct: number, holders: number },
