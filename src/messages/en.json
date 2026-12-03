@@ -8776,6 +8776,7 @@
     "recipient_fixed_cc_label": "Fixed CC",
     "recipient_fixed_bcc_label": "Fixed BCC",
     "recipient_none": "None",
+    "email_text_failed": "The email text could not be shown. The email goes with the usual text.",
     "recipient_additional_cc_label": "Additional CC for this invoice",
     "recipient_additional_bcc_label": "Additional BCC for this invoice",
     "recipient_additional_placeholder": "name@company.com",

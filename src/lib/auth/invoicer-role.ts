@@ -150,6 +150,8 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'GET /api/invoices/[id]/pdf': 'scoped',
   'POST /api/invoices/preview-pdf': 'scoped',
   'POST /api/invoices/preview-email': 'scoped',
+  // The send dialog's subject and message of a saved document.
+  'GET /api/invoices/[id]/preview-email': 'scoped',
   'GET /api/invoices/next-number': 'scoped',
   'GET /api/customers': 'session',
   'POST /api/customers': 'scoped',

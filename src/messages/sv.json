@@ -8776,6 +8776,7 @@
     "recipient_fixed_cc_label": "Fast CC",
     "recipient_fixed_bcc_label": "Fast BCC",
     "recipient_none": "Ingen",
+    "email_text_failed": "Mejltexten kunde inte visas. Mejlet skickas med den vanliga texten.",
     "recipient_additional_cc_label": "Extra CC för denna faktura",
     "recipient_additional_bcc_label": "Extra BCC för denna faktura",
     "recipient_additional_placeholder": "namn@foretag.se",
