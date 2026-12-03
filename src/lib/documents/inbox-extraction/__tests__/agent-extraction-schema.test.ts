@@ -1,0 +1,84 @@
+/**
+ * AgentExtractionSchema is what gnubok_set_inbox_extracted_data validates an
+ * agent's own reading of a document with. A key the reading may carry as
+ * null reads as null when the agent leaves it out: the absence says the same
+ * as the null, and refusing it cost the agent a call for a value the
+ * document does not have. A key that may not be null stays required.
+ */
+import { describe, it, expect } from 'vitest'
+import { AgentExtractionSchema } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
+
+/** Only what a short receipt shows: no org number, bankgiro, reference, unit price or account. */
+function sparseReading(): Record<string, unknown> {
+  return {
+    supplier: { name: 'Exempel Kafé AB' },
+    invoice: { invoiceNumber: null, invoiceDate: '2026-11-30', currency: 'SEK' },
+    lineItems: [{ description: 'Lunch', quantity: 1, lineTotal: 125 }],
+    totals: { total: 125 },
+    vatBreakdown: [],
+  }
+}
+
+function pathsOf(input: unknown): string[] {
+  const result = AgentExtractionSchema.safeParse(input)
+  return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'))
+}
+
+describe('AgentExtractionSchema: a key left out that may be null reads as null', () => {
+  it('takes a reading without the keys the document has no value for, and gives each of them null', () => {
+    const parsed = AgentExtractionSchema.parse(sparseReading())
+
+    expect(parsed.supplier).toEqual({
+      name: 'Exempel Kafé AB',
+      orgNumber: null,
+      vatNumber: null,
+      address: null,
+      bankgiro: null,
+      plusgiro: null,
+    })
+    expect(parsed.invoice).toEqual({
+      invoiceNumber: null,
+      invoiceDate: '2026-11-30',
+      dueDate: null,
+      paymentReference: null,
+      currency: 'SEK',
+    })
+    expect(parsed.lineItems).toEqual([
+      { description: 'Lunch', quantity: 1, unitPrice: null, lineTotal: 125, vatRate: null, accountSuggestion: null },
+    ])
+    expect(parsed.totals).toEqual({ subtotal: null, vatAmount: null, total: 125 })
+  })
+
+  it('leaves an optional key out as it was: it is not filled in', () => {
+    const parsed = AgentExtractionSchema.parse(sparseReading())
+    expect(parsed.supplier).not.toHaveProperty('iban')
+    expect(parsed.totals).not.toHaveProperty('prepaidAmount')
+    expect(parsed).not.toHaveProperty('documentKind')
+  })
+
+  it('keeps a value the reading gives, the account included', () => {
+    const reading = sparseReading()
+    reading.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, accountSuggestion: '5831' }]
+    expect(AgentExtractionSchema.parse(reading).lineItems[0].accountSuggestion).toBe('5831')
+  })
+
+  it('still refuses a key that may not be null, a wrong type and an account outside 4xxx-7xxx', () => {
+    const noLineTotal = sparseReading()
+    noLineTotal.lineItems = [{ description: 'Lunch', quantity: 1 }]
+    expect(pathsOf(noLineTotal)).toEqual(['lineItems.0.lineTotal'])
+
+    const noCurrency = sparseReading()
+    noCurrency.invoice = { invoiceDate: '2026-11-30' }
+    expect(pathsOf(noCurrency)).toEqual(['invoice.currency'])
+
+    const numericOrgNumber = sparseReading()
+    numericOrgNumber.supplier = { name: 'Exempel Kafé AB', orgNumber: 5560125790 }
+    expect(pathsOf(numericOrgNumber)).toEqual(['supplier.orgNumber'])
+
+    const balanceSheetAccount = sparseReading()
+    balanceSheetAccount.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, accountSuggestion: '1930' }]
+    expect(pathsOf(balanceSheetAccount)).toEqual(['lineItems.0.accountSuggestion'])
+
+    expect(pathsOf({ ...sparseReading(), supplier: undefined })).toEqual(['supplier'])
+  })
+})

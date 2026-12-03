@@ -395,19 +395,50 @@ export async function fetchOwnCompanyIdentity(
   }
 }
 
+/**
+ * An object schema whose keys that may be null may also be left out: a
+ * missing one reads as null. For an agent's own reading
+ * (gnubok_set_inbox_extracted_data), which sends what the document shows: a
+ * receipt without a bankgiro, or a line without a chosen account, says so by
+ * leaving the key out, and refusing that cost the agent a call for a value
+ * the document does not have. A key that may not be null (a line's
+ * lineTotal, the invoice currency) stays required, and an optional key stays
+ * left out, so the stored reading has the same shape as one that sent the
+ * nulls.
+ */
+function missingAsNull<Shape extends z.ZodRawShape>(schema: z.ZodObject<Shape>) {
+  const nullableKeys = Object.entries(schema.shape)
+    .filter(([, field]) => !field.safeParse(undefined).success && field.safeParse(null).success)
+    .map(([key]) => key)
+  return z.preprocess((value) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
+    const filled: Record<string, unknown> = { ...value }
+    for (const key of nullableKeys) {
+      if (filled[key] === undefined) filled[key] = null
+    }
+    return filled
+  }, schema)
+}
+
 // Agent-supplied extraction: accountSuggestion is preserved instead of forced
 // to null. Agents (unlike AI extractors) can reliably assign a BAS expense
 // account; the regex enforces the class-4-7 range required for cost accounts.
+// A key that may be null may be left out (missingAsNull).
 export const AgentExtractionSchema = ExtractionSchema.omit({ lineItems: true }).extend({
+  supplier: missingAsNull(ExtractionSchema.shape.supplier),
+  invoice: missingAsNull(ExtractionSchema.shape.invoice),
+  totals: missingAsNull(ExtractionSchema.shape.totals),
   lineItems: z.array(
-    z.object({
-      description: z.string(),
-      quantity: z.number(),
-      unitPrice: z.number().nullable(),
-      lineTotal: z.number(),
-      vatRate: z.number().min(0).max(100).nullable(),
-      accountSuggestion: z.string().regex(/^[4-7]\d{3}$/).nullable(),
-    })
+    missingAsNull(
+      z.object({
+        description: z.string(),
+        quantity: z.number(),
+        unitPrice: z.number().nullable(),
+        lineTotal: z.number(),
+        vatRate: z.number().min(0).max(100).nullable(),
+        accountSuggestion: z.string().regex(/^[4-7]\d{3}$/).nullable(),
+      })
+    )
   ),
 })
 
