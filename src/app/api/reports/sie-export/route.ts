@@ -1,6 +1,6 @@
 import { generateSIEExport, encodeSIEToCP437 } from '@/lib/reports/sie-export'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
 
@@ -47,6 +47,11 @@ export const GET = withRouteContext(
         headers: { 'X-Request-Id': requestId },
       })
     } catch (err) {
+      // An unfinished SIE import holds the books (withSIEPeriodRead): the
+      // refusal's own 409 and sentence, not a failed export.
+      if ((err as { code?: unknown } | null)?.code === 'SIE_IMPORT_UNFINISHED') {
+        return errorResponse(err, opLog, { requestId })
+      }
       opLog.error('sie export generation failed', err as Error)
       return errorResponseFromCode('SIE_EXPORT_FAILED', opLog, {
         requestId,

@@ -76,6 +76,7 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
 }))
 
 import { findFiscalPeriod, createDraftEntry, commitEntry } from '@/lib/bookkeeping/engine'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { findOpeningBalanceFloor, sumAccountBalance } from '@/lib/bookkeeping/ledger-balance'
 import {
@@ -743,6 +744,38 @@ describe('bokforSkattekontoTransactionsBatch', () => {
     expect(vi.mocked(commitEntry)).not.toHaveBeenCalled()
   })
 
+  it('maps the company lock date refusing the draft to PERIOD_LOCKED, not UNKNOWN', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: row })
+
+    vi.mocked(createDraftEntry).mockRejectedValueOnce(
+      new BookkeepingDatabaseError(
+        'create_draft_entry',
+        // enforce_company_lock_date's own words (migration 20260401200000).
+        'Bokföringen är låst t.o.m. 2026-03-31. Kan inte skapa verifikation med datum 2026-01-15.',
+        'P0001',
+      ),
+    )
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [row.id],
+    )
+
+    expect(result.results[0]).toMatchObject({
+      id: row.id,
+      ok: false,
+      error_code: 'PERIOD_LOCKED',
+      error_message: 'Bokföringens låsdatum täcker 2026-01-15. Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
+    })
+    expect(vi.mocked(commitEntry)).not.toHaveBeenCalled()
+  })
+
   it('explains a row that predates the first fiscal year instead of "unlock the period"', async () => {
     const { supabase, enqueue } = makeSupabase()
     // Typical EF case: the personal skattekonto carries history from before
@@ -889,6 +922,70 @@ describe('bokforSkattekontoTransaction (single row)', () => {
     expect((err as SkattekontoBookingError).message).toBe('Transaktionen är redan bokförd.')
     // No claim attempted: the row was only read.
     expect(fromCount(supabase, 'skattekonto_transactions')).toBe(1)
+  })
+
+  // A period locked but not closed, or a date behind the company lock date,
+  // passes the precheck (findFiscalPeriod reads only is_closed), and the
+  // engine's lock trigger refuses the draft. The single-row door answered
+  // that as a 500: the booking names the lock itself, as the precheck does.
+  it('throws PERIOD_LOCKED, naming the date, when the lock trigger refuses the draft in a locked period', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+    enqueue({ data: row }) // tx fetch
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+
+    vi.mocked(createDraftEntry).mockRejectedValueOnce(
+      new BookkeepingDatabaseError(
+        'create_draft_entry',
+        'Cannot write to locked/closed fiscal period "2026" (is_closed=f, locked_at=2026-02-01 00:00:00+00)',
+      ),
+    )
+
+    const err = await bokforSkattekontoTransaction(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      row.id,
+    ).catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(SkattekontoBookingError)
+    expect((err as SkattekontoBookingError).code).toBe('PERIOD_LOCKED')
+    expect((err as SkattekontoBookingError).message).toBe(
+      'Datumet 2026-01-15 ligger i en låst räkenskapsperiod. Lås upp perioden eller hoppa över raden.',
+    )
+    // Refused at the draft: the row was only read, never claimed.
+    expect(fromCount(supabase, 'skattekonto_transactions')).toBe(1)
+  })
+
+  it('throws PERIOD_LOCKED, naming the lock date, when the company lock date refuses the draft', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+    enqueue({ data: row }) // tx fetch
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+
+    vi.mocked(createDraftEntry).mockRejectedValueOnce(
+      new BookkeepingDatabaseError(
+        'create_draft_entry',
+        // enforce_company_lock_date's own words (migration 20260401200000).
+        'Bokföringen är låst t.o.m. 2026-03-31. Kan inte skapa verifikation med datum 2026-01-15.',
+        'P0001',
+      ),
+    )
+
+    const err = await bokforSkattekontoTransaction(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      row.id,
+    ).catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(SkattekontoBookingError)
+    expect((err as SkattekontoBookingError).code).toBe('PERIOD_LOCKED')
+    expect((err as SkattekontoBookingError).message).toBe(
+      'Bokföringens låsdatum täcker 2026-01-15. Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
+    )
   })
 })
 

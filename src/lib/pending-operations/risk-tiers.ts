@@ -148,6 +148,7 @@ const RISK_TIERS = {
   commit_k3_transition: 'high',
   redate_entry: 'high',
   mark_no_document_required: 'medium',
+  mark_no_document_required_by_filter: 'medium',
   book_vat_settlement: 'high',
   // Momsdeklaration filing record: completes or reopens the period's moms
   // deadline and nothing else (no verifikat, nothing sent to Skatteverket).
@@ -425,6 +426,9 @@ const RISK_TIERS = {
 
   // ── High: irreversible, compliance-critical, or external side-effects
   send_invoice: 'high',          // emails the customer
+  // Issues and emails up to BULK_SEND_MAX_INVOICES drafts in one approval:
+  // each one is the send_invoice above, so the tier is the same.
+  bulk_send_invoices: 'high',
   mark_invoice_paid: 'high',     // posts payment journal entry
   mark_invoice_sent: 'high',     // assigns invoice number, accrual JE
 
