@@ -286,6 +286,12 @@ export interface ArcimDocumentImportState {
   found: number
   result: ArcimDocumentImportResult | null
   problem: ArcimDocumentImportProblem | null
+  /**
+   * The run the server finished on this connection, read with the look that
+   * made the offer (finishedDocumentImport): the offer then leads with it.
+   * Absent or null when there is none.
+   */
+  finished?: FinishedDocumentImportNote | null
 }
 
 export const INITIAL_ARCIM_DOCUMENT_IMPORT_STATE: ArcimDocumentImportState = {
@@ -303,7 +309,12 @@ export type ArcimDocumentImportAction =
       provider: string | null
       migrationSucceeded: boolean
     }
-  | { type: 'discovery-succeeded'; result: ArcimDocumentImportResult }
+  | {
+      type: 'discovery-succeeded'
+      result: ArcimDocumentImportResult
+      /** The run the server finished on this connection (finishedDocumentImport). */
+      finished?: FinishedDocumentImportNote | null
+    }
   | { type: 'discovery-failed'; problem: ArcimDocumentImportProblem }
   | { type: 'dismissed' }
   /**
@@ -386,6 +397,7 @@ export function arcimDocumentImportReducer(
         found: action.result.scanned,
         result: action.result,
         problem: null,
+        finished: action.finished ?? null,
       }
     case 'discovery-failed':
       return {
@@ -566,6 +578,34 @@ export async function fetchResumableDocumentImport(
 ): Promise<ArcimDocumentImportResult | null> {
   const kept = await fetchKeptDocumentImport(consentId, fetcher)
   return kept ? resumableDocumentImportRun(kept.run, kept.provider, kept.notBefore) : null
+}
+
+/**
+ * The run the server finished on this connection, as the offer after a look
+ * at the source leads with it: the files are on their verifikat, so that is
+ * the news, and fetching again (for files added in the source since) is the
+ * quiet way on. The offer used to lead with "Hämta N underlag" whatever the
+ * server kept: a customer whose every file had come in fetched them all again
+ * and again, each run downloading every file to find it in place.
+ *
+ * The run counts when it reached the end of the provider's list, is this
+ * provider's and this connection's (a run recorded before runs named their
+ * connection is taken as this one's), and started after the connection was
+ * made and after the latest ledger import, the rule a resume follows: a
+ * ledger import since may have replaced the verifikat the files went on, so
+ * the offer leads with the count again. Null otherwise, and when the server
+ * cannot say.
+ */
+export function finishedDocumentImport(
+  kept: KeptDocumentImport | null,
+  consentId: string,
+): FinishedDocumentImportNote | null {
+  const run = kept?.run
+  if (!kept || !run || !run.complete || run.provider !== kept.provider) return null
+  if (run.consentId !== undefined && run.consentId !== consentId) return null
+  if (!documentImportRunStartedAfter(run, kept.notBefore)) return null
+  const note = documentImportRunNote(run)
+  return note?.kind === 'complete' ? note : null
 }
 
 /**
@@ -794,6 +834,24 @@ export async function requestArcimDocumentImport(
   return normalizeDocumentImportResult(result)
 }
 
+/**
+ * A look at the source before an import: the dry run counts what is there,
+ * and the run the server keeps says whether a finished one already put the
+ * files on their verifikat (finishedDocumentImport). Both are read at once;
+ * a status read that fails leaves the offer as it was. Throws as the dry run
+ * does.
+ */
+export async function discoverArcimDocuments(
+  consentId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<Extract<ArcimDocumentImportAction, { type: 'discovery-succeeded' }>> {
+  const [result, kept] = await Promise.all([
+    requestArcimDocumentImport(consentId, true, fetcher),
+    fetchKeptDocumentImport(consentId, fetcher),
+  ])
+  return { type: 'discovery-succeeded', result, finished: finishedDocumentImport(kept, consentId) }
+}
+
 /** Far above any real list: a guard against a server that never completes. */
 const MAX_IMPORT_ROUNDS = 500
 
@@ -925,6 +983,9 @@ export type DocumentImportRunNote =
   | { kind: 'running' | 'resuming' | 'stopped'; date: string; scanned: number; total: number }
   /** The provider refused the connection: nothing moves until it is reconnected (B11). */
   | { kind: 'reconnect'; date: string; provider: string }
+
+/** A run that reached the end of the provider's list, as the page shows it. */
+export type FinishedDocumentImportNote = Extract<DocumentImportRunNote, { kind: 'complete' }>
 
 export function documentImportRunNote(
   run: DocumentImportRunStatus | null | undefined,
