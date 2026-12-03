@@ -1491,7 +1491,15 @@ export async function categorizeTransaction(
   // that writes no verifikat lets go of it below.
   const clearingBooking = clearingBookingFor(input.clearing_ref)
   if (clearingBooking && input.clearing_ref) {
-    const claimed = await clearingBooking.claim(supabase, companyId, input.clearing_ref.ref, txId)
+    // A claim that cannot read its record has written nothing: a refusal,
+    // like every other failure before the verifikat.
+    let claimed: boolean
+    try {
+      claimed = await clearingBooking.claim(supabase, companyId, input.clearing_ref.ref, txId)
+    } catch (err) {
+      txLog.warn('clearing claim failed', { error: err instanceof Error ? err.message : String(err) })
+      return refuseFor('INTERNAL_ERROR', undefined, { cause: err })
+    }
     if (!claimed) return refuseFor('CLEARING_RECORD_TAKEN', { clearing_ref: input.clearing_ref })
   }
   const releaseClearing = async () => {

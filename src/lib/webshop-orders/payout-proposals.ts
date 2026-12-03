@@ -5,6 +5,8 @@ import { accountProposal, clearingReasonSv, type BookingProposal, type WebshopPa
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { equalOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { createServiceClient } from '@/lib/supabase/server'
 import type {
   ClearingBankRow,
@@ -122,9 +124,11 @@ export function pairRowsWithPayouts<R extends Pick<ClearingBankRow, 'id' | 'amou
 async function openPayouts(supabase: SupabaseClient, companyId: string, payouts: readonly PayoutRow[]): Promise<PayoutRow[]> {
   const booked = [...new Set(payouts.map((p) => p.journal_entry_id).filter((id): id is string => !!id))]
   if (booked.length === 0) return [...payouts]
-  const { data, error } = await supabase.from('journal_entries').select('id, status').eq('company_id', companyId).in('id', booked)
+  const { data, error } = await readInSlices<{ id: string; status: string }>(booked, (slice) =>
+    supabase.from('journal_entries').select('id, status').eq('company_id', companyId).in('id', slice),
+  )
   if (error) throw new Error(`payout verifikat read failed: ${error.message}`)
-  const posted = new Set(((data ?? []) as Array<{ id: string; status: string }>).filter((e) => e.status === 'posted').map((e) => e.id))
+  const posted = new Set(data.filter((e) => e.status === 'posted').map((e) => e.id))
   return payouts.filter((p) => !p.journal_entry_id || !posted.has(p.journal_entry_id))
 }
 
@@ -225,14 +229,20 @@ async function propose(
   const out = new Map<string, BookingProposal>()
   if (asked.length === 0) return out
   const dates = asked.map((r) => r.date).sort()
-  const { data, error } = await supabase
-    .from('webshop_payouts')
-    .select(PAYOUT_COLUMNS)
-    .eq('company_id', companyId)
-    .gte('payout_date', addDaysIso(dates[0]!, -DAYS_AFTER))
-    .lte('payout_date', addDaysIso(dates[dates.length - 1]!, DAYS_BEFORE))
-  if (error) throw new Error(`webshop payouts read failed: ${error.message}`)
-  const read = ((data ?? []) as PayoutRow[]).map(normalize)
+  // Every page: PostgREST stops at its row cap without saying so, and a payout
+  // cut off there could be an asked row's own, or the tie that leaves it alone.
+  const read = (
+    await fetchAllRows<PayoutRow>(({ from, to }) =>
+      supabase
+        .from('webshop_payouts')
+        .select(PAYOUT_COLUMNS)
+        .eq('company_id', companyId)
+        .gte('payout_date', addDaysIso(dates[0]!, -DAYS_AFTER))
+        .lte('payout_date', addDaysIso(dates[dates.length - 1]!, DAYS_BEFORE))
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+  ).map(normalize)
   if (read.length === 0) return out
   const payouts = (await openPayouts(supabase, companyId, read)).map(reopened)
   if (payouts.length === 0) return out
