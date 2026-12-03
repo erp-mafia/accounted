@@ -189,6 +189,8 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // no "Radera verifikat" then, only where to go instead (PH 212).
   const [deleteBlock, setDeleteBlock] = useState<SieDeleteBlock | null>(null)
   const [attachmentCount, setAttachmentCount] = useState(0)
+  const [attachmentsRead, setAttachmentsRead] = useState(false)
+  const onAttachmentsRead = useCallback(() => setAttachmentsRead(true), [])
   const [references, setReferences] = useState<UnderlagReference[]>([])
   // The object the verifikat books (an invoice, a periodisering, ...), from
   // the references GET: Vänd and Rätta lead with its own action first.
@@ -425,7 +427,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   }, [fetchData])
 
   if (isLoading) {
-    return <DetailPageSkeleton />
+    return <DetailPageSkeleton layout="voucher" />
   }
 
   if (error || !entry) {
@@ -1023,7 +1025,13 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
       {/* Underlag: linked invoices and lönekörningar as rows, then the
           document list. Each row is the followable half of a link the app
           already stores (BFL 5 kap 7 §, hänvisning till underlag). */}
-      <DetailSection kicker={t('attachments_title')} aside={underlagAside}>
+      <DetailSection
+        kicker={t('attachments_title')}
+        aside={underlagAside}
+        // What stands under it is shown once the list has its length: a
+        // verifikat with no underlag, one or five cannot be reserved for.
+        className={attachmentsRead ? undefined : '[&~*]:invisible'}
+      >
         {references.length > 0 && (
           <DefRow label={t('references_title')} className="items-baseline">
             <ul className="divide-y divide-border">
@@ -1059,6 +1067,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
         <JournalEntryAttachments
           journalEntryId={entry.id}
           onCountChange={setAttachmentCount}
+          onRead={onAttachmentsRead}
           variant="section"
         />
       </DetailSection>

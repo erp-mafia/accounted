@@ -7,7 +7,6 @@ import { useTranslations } from 'next-intl'
 import {
   DataList,
   DataListEmpty,
-  DataListLoading,
 } from '@/components/ui/data-list'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { StatusGlyph } from '@/components/ui/status-glyph'
@@ -32,7 +31,7 @@ import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { effectiveFiscalScope } from '@/lib/reference-data/fiscal-scope'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError } from '@/components/ui/empty-state'
-import { LateReveal } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { OpenInNewTab } from '@/components/ui/open-in-new-tab'
 import { IntentLink } from '@/components/ui/intent-link'
@@ -114,7 +113,6 @@ import { ContextPicker } from '@/components/common/ContextPicker'
 import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
 import { refreshVoucherSeriesLine } from '@/components/bookkeeping/use-voucher-series-line'
 import { useAttribution } from '@/lib/attribution/use-attribution'
-import { useMediaQuery } from '@/lib/hooks/use-media-query'
 import {
   VOUCHER_WHO_FILTERS,
   VoucherWhoFilterSchema,
@@ -348,7 +346,6 @@ export default function JournalEntryList({
   const [reversedBy, setReversedBy] = useState<Record<string, ReversingVoucher>>({})
   const { format: attribute } = useAttribution()
   // On a phone the picker says "Alla", so the view, the picker and Filtrera share a row.
-  const onPhone = useMediaQuery(PHONE_QUERY)
   // Unexplained voucher gaps the VoucherGapNotice attn line is showing. The
   // page has one attn slot (convention 6) and a missing BFNAR 2013:2
   // explanation outranks the SIE import pointer, so that line yields.
@@ -1335,7 +1332,18 @@ export default function JournalEntryList({
               const parsed = VoucherWhoFilterSchema.safeParse(id)
               chooseWho(parsed.success ? parsed.data : null)
             }}
-            triggerLabel={whoFilter ? t(`who_${whoFilter}`) : onPhone ? t('who_all') : t('who_all_trigger')}
+            // The short label below sm, chosen by CSS: decided in JavaScript the
+            // phone got the long one first and the toolbar rewrapped on hydration.
+            triggerLabel={
+              whoFilter ? (
+                t(`who_${whoFilter}`)
+              ) : (
+                <>
+                  <span className="sm:hidden">{t('who_all')}</span>
+                  <span className="hidden sm:inline">{t('who_all_trigger')}</span>
+                </>
+              )
+            }
             ariaLabel={t('who_filter_aria')}
             className="shrink-0"
           />
@@ -1627,11 +1635,17 @@ export default function JournalEntryList({
       )}
 
       {loading && !hasLoaded ? (
-        <LateReveal>
-          <DataList className="stagger-enter">
-            <DataListLoading />
-          </DataList>
-        </LateReveal>
+        // The rows carry the copy button's 24px line.
+        <TableSkeleton
+          rows={8}
+          lineClassName="h-6"
+          columns={[
+            { bar: 'w-10' },
+            { bar: 'w-20', cell: 'hidden sm:table-cell' },
+            { bar: 'w-56', cell: 'w-full' },
+            { bar: 'w-20', right: true },
+          ]}
+        />
       ) : loadFailed && filteredEntries.length === 0 ? (
         // Failed load with nothing on screen: an explicit error state with a
         // retry, never the "empty ledger" card. The toolbar above stays

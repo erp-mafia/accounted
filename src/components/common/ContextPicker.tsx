@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
@@ -21,7 +21,7 @@ interface ContextPickerProps {
   value: string | null
   onChange: (id: string) => void
   /** Chip text, e.g. "Räkenskapsår 2026" or "Alla källor: 24 300 kr" (a colon before an amount: a middle dot there reads as a minus sign). */
-  triggerLabel: string
+  triggerLabel: ReactNode
   disabled?: boolean
   ariaLabel?: string
   /**

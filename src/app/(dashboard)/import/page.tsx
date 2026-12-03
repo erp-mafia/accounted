@@ -1756,7 +1756,12 @@ export default function ImportPage() {
   const [manualIbSieFile, setManualIbSieFile] = useState<File | null>(null)
   const [resumeSieFile, setResumeSieFile] = useState<File | null>(null)
   const clearResumeSieFile = useCallback(() => setResumeSieFile(null), [])
-  const [view, setView] = useState<'import' | 'export'>('import')
+  const searchParams = useSearchParams()
+  // The tab the address names is there from the first paint: set in an effect
+  // the import choices were drawn and then replaced by the export rows.
+  const [view, setView] = useState<'import' | 'export'>(
+    searchParams.get('view') === 'export' && searchParams.get('history') !== 'sie' ? 'export' : 'import'
+  )
   const [sieDialogOpen, setSieDialogOpen] = useState(false)
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false)
   const [cloudOpen, setCloudOpen] = useState(false)
@@ -1780,7 +1785,6 @@ export default function ImportPage() {
 
 
   // Sync mode + view from URL search params (reacts to client-side navigation changes)
-  const searchParams = useSearchParams()
   useEffect(() => {
     // External imports (provider migration, PSD2 bank connection) need live
     // third-party credentials, so their deep links are ignored in the sandbox.

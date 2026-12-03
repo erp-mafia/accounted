@@ -3647,7 +3647,6 @@
     "fp_load_error_periods": "Could not load fiscal years",
     "fp_load_error_entry_count": "Could not load voucher count",
     "fp_load_error_unknown": "Unknown error",
-    "fp_loading": "Loading fiscal year...",
     "fp_none": "No fiscal year found.",
     "fp_warning_title": "Change with care.",
     "fp_warning_body": "The change affects opening balances and reports.",
@@ -12859,6 +12858,8 @@
     "account_shows": "{account} shows {amount}"
   },
   "reports": {
+    "chart_top_accounts": "Top 10 accounts (net balance)",
+    "chart_income_expenses": "Income vs expenses per month",
     "not_applicable_title": "This return does not apply to your company",
     "not_applicable_description": "It is filed by another legal form. The report list shows what applies to you.",
     "not_applicable_back": "Back to reports",
@@ -13413,7 +13414,6 @@
     "empty_runs_title": "No payroll runs yet",
     "empty_runs_description": "Create a payroll run to compute wages, tax, and employer contributions.",
     "start_run": "Start payroll run",
-    "start_run_for_period": "Start payroll run {period}",
     "start_run_choice_payout": "Payout {date} · AGI for {agi_period}",
     "start_run_choice_exists": "This month already has a payroll run",
     "start_extra_run_for_period": "Extra payroll run {period}",
@@ -19116,7 +19116,6 @@
     "discard": "Discard changes"
   },
   "settlements": {
-    "title": "Settlements from {provider}",
     "nav_title": "Settlements",
     "help": "Book what customers paid to {provider} and the settlements from it here. A payment is booked on the day the customer paid, against the account for money {provider} received for you. A settlement is booked as one voucher with {providerOwner} specification as its supporting document.",
     "payments_heading": "Payments through {provider}",

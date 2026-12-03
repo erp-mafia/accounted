@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { EmptyNoFiscalYear, EmptyState } from '@/components/ui/empty-state'
 import { ReportBodyLoading, ReportPageLoading } from '@/components/reports/ReportLoading'
+import { StepBarSkeleton } from '@/components/ui/step-bar'
 import { REPORT_FILTER_SLOT_ID, REPORT_TOOLBAR_SLOT_ID } from '@/components/reports/ReportExportMenu'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
@@ -39,7 +40,14 @@ const ResultatrapportView = dynamic(() => import('./lazy-views/ResultatrapportVi
 const ResultatrapportMonthsView = dynamic(() => import('./lazy-views/ResultatrapportMonthsView'), { loading: ReportBodyLoading })
 const BalansrapportView = dynamic(() => import('./lazy-views/BalansrapportView'), { loading: ReportBodyLoading })
 // Standalone: the view owns its title bar, so the import stage shows one too.
-const VatDeclarationView = dynamic(() => import('./lazy-views/VatDeclarationView'), { loading: ReportPageLoading })
+const VatDeclarationView = dynamic(() => import('./lazy-views/VatDeclarationView'), {
+  loading: () => (
+    <>
+      <ReportPageLoading />
+      <StepBarSkeleton />
+    </>
+  ),
+})
 const SupplierLedgerView = dynamic(() => import('./lazy-views/SupplierLedgerView'), { loading: ReportBodyLoading })
 const GeneralLedgerView = dynamic(() => import('./lazy-views/GeneralLedgerView'), { loading: ReportBodyLoading })
 const JournalRegisterView = dynamic(() => import('./lazy-views/JournalRegisterView'), { loading: ReportBodyLoading })

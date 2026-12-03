@@ -16,7 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DataListEmpty, DataListLoading } from '@/components/ui/data-list'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
-import { LateReveal } from '@/components/ui/skeleton'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -1767,7 +1767,16 @@ export default function PendingOperationsPage() {
         </section>
       )}
 
-      {!spotCheckOpen && activeTab === 'pending' && !isLoading && loadError !== 'initial' && waitingCount > 0 && (
+      {/* The headline's line while the queue is read, so the toolbar and the
+          list stand where they will stay. */}
+      {!spotCheckOpen && activeTab === 'pending' && isLoading && (pendingCount === null || waitingCount > 0) && (
+        <div className="flex h-7 items-center" aria-hidden="true">
+          <Skeleton className="animate-late h-5 w-64 max-w-full" />
+        </div>
+      )}
+
+      {/* On Historik too: it is still true there, and the tabs stay where they were pressed. */}
+      {!spotCheckOpen && (activeTab !== 'pending' || (!isLoading && loadError !== 'initial')) && waitingCount > 0 && (
         <div>
           <h2 className="text-xl text-strong">{t('rutin_headline', { count: waitingCount })}</h2>
           {/* Why the top bar's number is lower than the headline's. */}
@@ -1813,7 +1822,7 @@ export default function PendingOperationsPage() {
           options={[
             // The headline states the number while Väntar is open; the tab
             // carries it only from Historik, where the headline is not shown.
-            { value: 'pending', label: t('tab_pending'), ...(activeTab === 'pending' ? {} : { count: waitingCount }) },
+            { value: 'pending', label: t('tab_pending'), count: activeTab === 'pending' ? undefined : waitingCount },
             { value: 'history', label: t('tab_history') },
           ]}
         />

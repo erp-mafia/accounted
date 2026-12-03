@@ -274,7 +274,8 @@ export function SecuritySettings() {
           }
         >
           {isLoadingMfa ? (
-            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+            // As tall as the button that replaces it, so the rows below stay put.
+            <span className="inline-flex min-h-7 items-center gap-2 text-xs text-muted-foreground pointer-coarse:min-h-10">
               <SpinnerIcon className="h-3.5 w-3.5 animate-spin" />
               {t('loading')}
             </span>

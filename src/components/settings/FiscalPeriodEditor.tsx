@@ -11,7 +11,7 @@ import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
 } from '@/components/ui/destructive-confirm-dialog'
-import { LockClosedIcon, SpinnerIcon } from '@/components/icons'
+import { LockClosedIcon } from '@/components/icons'
 import { parseDateParts } from '@/lib/bookkeeping/validate-period-duration'
 import { validateFirstPeriod } from '@/components/bookkeeping/FiscalPeriodDateFields'
 import {
@@ -212,18 +212,15 @@ export function FiscalPeriodEditor() {
   return (
     <div>
       <SettingsGroup label={t('fp_heading')} help={help}>
-        {isLoading ? (
-          <div className="flex items-center gap-2 px-1 py-3 text-sm text-muted-foreground">
-            <SpinnerIcon className="h-4 w-4 animate-spin" />
-            {t('fp_loading')}
-          </div>
-        ) : loadError ? (
+        {loadError ? (
           <p className="px-1 py-3 text-sm text-destructive">{loadError}</p>
-        ) : !period ? (
+        ) : !isLoading && !period ? (
           <p className="px-1 py-3 text-sm text-muted-foreground">{t('fp_none')}</p>
-        ) : isBlocked ? (
+        ) : isBlocked && period ? (
           <BlockedRow period={period} />
         ) : (
+          // While the period is read the two rows stand there empty: a spinner's
+          // line here was 60px shorter and the years below dropped.
           <>
             <SettingsRow
               label={t('fp_start_date_label')}
@@ -236,6 +233,7 @@ export function FiscalPeriodEditor() {
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
+                disabled={isLoading}
                 className="max-w-44 flex-none tabular-nums"
               />
             </SettingsRow>
@@ -251,6 +249,7 @@ export function FiscalPeriodEditor() {
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
+                disabled={isLoading}
                 className="max-w-44 flex-none tabular-nums"
               />
             </SettingsRow>
@@ -266,7 +265,7 @@ export function FiscalPeriodEditor() {
                 {validation.months !== null && <> · {t('fp_months', { count: validation.months })}</>}
               </p>
             )}
-            {validation.error && (
+            {!isLoading && validation.error && (
               <p className="px-1 pt-1 text-xs text-destructive">{validation.error}</p>
             )}
           </>
