@@ -696,6 +696,26 @@ describe('gnubok_update_invoice: article_id on items (issue #1642)', () => {
       ),
     ).rejects.toThrow(/description is required/)
   })
+
+  it('says on its items when description, unit and unit_price are required, as the refusal applies them', async () => {
+    // The line schema requires only quantity, so its items say when the
+    // other three are required: a line without a unit is refused at staging.
+    const items = (tool().inputSchema.properties as Record<string, unknown>).items as { description?: string }
+    expect(items.description).toMatch(/Product lines need description, unit, unit_price unless article_id fills them/)
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: draftInvoice() })
+    enqueue({ data: CUSTOMER })
+
+    await expect(
+      tool().execute(
+        { invoice_id: INVOICE_ID, items: [{ description: 'Konsulttimme', quantity: 1, unit_price: 100 }] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toThrow(/unit is required/)
+  })
 })
 
 describe('gnubok_update_invoice: free-text rows (round-trip, issue #1642)', () => {
