@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { CASH_ACCOUNT_ARCHIVABLE_REMOVAL_CODES } from '@/lib/cash-accounts/archive-codes'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 
 interface RemovalPreview {
   transactions: number
@@ -136,6 +137,8 @@ function RemoveCashAccountBody({
         })
         return
       }
+      // Every account picker reads the cached list, the caller only its own.
+      void invalidateReferenceData('ref:cash-accounts')
       await onRemoved()
       toast({
         title: t('remove_done_title'),
@@ -169,6 +172,7 @@ function RemoveCashAccountBody({
         })
         return
       }
+      void invalidateReferenceData('ref:cash-accounts')
       await onRemoved()
       toast({ title: t('archive_done_title'), description: t('archive_done_body', { account: account.label }) })
       onClose()

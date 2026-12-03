@@ -215,6 +215,16 @@ export default async function RootLayout({
       }
     >
       <head>
+        {/* iOS Safari's HTML parser turns digits it reads as a phone number
+            (the Skatteverket bankgiro 5050-1055 in a Hem row, OCR numbers)
+            into tel: links while it parses the server HTML. That cuts a text
+            node React rendered in two, so hydration throws error #418 and
+            React renders the tree again in the browser. WebKit honours
+            telephone=no only for text parsed after the tag, so the tag is
+            written here, in the head that is sent before the body, and not
+            through the metadata API: Next streams those tags, and they can
+            land after body text. No page links a phone number on purpose. */}
+        <meta name="format-detection" content="telephone=no" />
         <link rel="apple-touch-icon" href={branding.appleTouchIconPath} />
         {/* Tab icon: the brand's dedicated square favicon when set, else the
             logo (a wide lockup squeezed to 16px, but better than the default

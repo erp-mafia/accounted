@@ -5,6 +5,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { createServiceClient } from '@/lib/supabase/server'
+import { hashPersonalNumber } from '@/lib/auth/bankid'
 import { shouldShowOtherAccountHint } from '../other-account-hint'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -38,7 +39,7 @@ function buildClient(resultsByTable: Record<string, QueryResult | QueryResult[]>
       const configured = (queue.length > 1 ? queue.shift() : queue[0]) ?? {}
       const result = { data: configured.data ?? null, error: configured.error ?? null }
       const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'is', 'limit', 'order', 'range']) {
+      for (const m of ['select', 'eq', 'in', 'is', 'limit', 'order', 'range', 'maybeSingle']) {
         chain[m] = (...args: unknown[]) => {
           calls.push({ table, method: m, args })
           return chain
@@ -57,6 +58,27 @@ function probeFilters(client: ReturnType<typeof buildClient>) {
 
 const USER = 'user-1'
 const OWN_COMPANY = { id: 'own-co', org_number: '5560125790' }
+
+/** The caller's BankID link, confirmed, linked before the register roles below were read. */
+const LINKED_AT = '2026-11-01T10:00:00Z'
+const ROLES_READ_AT = '2026-11-02T10:00:00Z'
+
+/** The service client's BankID reads for a caller whose login lists these register roles. */
+function bankIdTables(roles: Array<{ companyRegistrationNumber: string; positionTypes: string[] }>) {
+  return {
+    bankid_identities: { data: [{ user_id: USER, email_verified_at: LINKED_AT, linked_at: LINKED_AT }] },
+    bankid_enrichment: {
+      data: [{
+        user_id: USER,
+        company_roles: roles.map((r) => ({ ...r, positionEnd: null, companyStatus: 'Aktiv' })),
+        updated_at: ROLES_READ_AT,
+      }],
+    },
+  }
+}
+
+/** The caller is a board member (LE) of OWN_COMPANY's org number, by their own BankID. */
+const SIGNS_FOR_OWN_COMPANY = bankIdTables([{ companyRegistrationNumber: OWN_COMPANY.org_number, positionTypes: ['LE'] }])
 
 /** A company_members row of the caller as the session client returns it: the company embedded. */
 function membership(company: { id: string; org_number: string | null }, archivedAt: string | null = null) {
@@ -110,13 +132,14 @@ describe('shouldShowOtherAccountHint', () => {
     expect(mockCreateServiceClient).not.toHaveBeenCalled()
   })
 
-  it('is true when the account is empty and a same-orgnr company elsewhere has entries', async () => {
+  it('is true when the account is empty, the caller signs for the org number by BankID, and a same-orgnr company elsewhere has entries', async () => {
     const supabase = buildClient({
       company_members: { data: [membership(OWN_COMPANY)] },
       journal_entries: { data: [] },
     })
     mockCreateServiceClient.mockReturnValue(
       buildClient({
+        ...SIGNS_FOR_OWN_COMPANY,
         companies: { data: [{ id: 'own-co' }, { id: 'other-co' }] },
         journal_entries: { data: [{ id: 'je-other' }] },
       }) as never,
@@ -131,6 +154,7 @@ describe('shouldShowOtherAccountHint', () => {
     })
     mockCreateServiceClient.mockReturnValue(
       buildClient({
+        ...SIGNS_FOR_OWN_COMPANY,
         companies: { data: [{ id: 'own-co' }, { id: 'other-co' }] },
         journal_entries: { data: [] },
       }) as never,
@@ -145,11 +169,115 @@ describe('shouldShowOtherAccountHint', () => {
     })
     mockCreateServiceClient.mockReturnValue(
       buildClient({
+        ...SIGNS_FOR_OWN_COMPANY,
         companies: { data: [{ id: 'own-co' }] },
         journal_entries: { data: [{ id: 'je-other' }] },
       }) as never,
     )
     await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+  })
+
+  it('never looks up another account by an org number the caller has not proven', async () => {
+    // Anyone can type any org number into their own empty company. Without a
+    // BankID proof it must not tell them whether another account keeps books
+    // under it, so no other account's company is read at all.
+    const supabase = buildClient({
+      company_members: { data: [membership(OWN_COMPANY)] },
+      journal_entries: { data: [] },
+    })
+    const service = buildClient({
+      bankid_identities: { data: [] },
+      bankid_enrichment: { data: [] },
+      companies: { data: [{ id: 'own-co' }, { id: 'other-co' }] },
+      journal_entries: { data: [{ id: 'je-other' }] },
+    })
+    mockCreateServiceClient.mockReturnValue(service as never)
+
+    await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+    expect(service.calls.some((c) => c.table === 'companies')).toBe(false)
+    expect(probeFilters(service)).toEqual([])
+  })
+
+  it('does not count a BankID login that does not sign for the org number', async () => {
+    const supabase = buildClient({
+      company_members: { data: [membership(OWN_COMPANY)] },
+      journal_entries: { data: [] },
+    })
+    const service = buildClient({
+      // A board member of another company, a deputy (SU) of this one: neither signs for it.
+      ...bankIdTables([
+        { companyRegistrationNumber: '5569999999', positionTypes: ['LE'] },
+        { companyRegistrationNumber: OWN_COMPANY.org_number, positionTypes: ['SU'] },
+      ]),
+      companies: { data: [{ id: 'own-co' }, { id: 'other-co' }] },
+      journal_entries: { data: [{ id: 'je-other' }] },
+    })
+    mockCreateServiceClient.mockReturnValue(service as never)
+
+    await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+    expect(service.calls.some((c) => c.table === 'companies')).toBe(false)
+  })
+
+  it("is true for a sole trader's firm whose org number is the caller's own BankID personnummer", async () => {
+    const ownFirm = { id: 'own-firm', org_number: '8201022343' }
+    const supabase = buildClient({
+      company_members: { data: [membership(ownFirm)] },
+      journal_entries: { data: [] },
+      bankid_identities: {
+        data: { personal_number_hash: hashPersonalNumber('198201022343'), email_verified_at: LINKED_AT },
+      },
+    })
+    const service = buildClient({
+      companies: { data: [{ id: 'own-firm' }, { id: 'other-firm' }] },
+      journal_entries: { data: [{ id: 'je-other' }] },
+    })
+    mockCreateServiceClient.mockReturnValue(service as never)
+
+    await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(true)
+    expect(service.calls.filter((c) => c.table === 'companies' && c.method === 'in').map((c) => c.args)).toEqual([
+      ['org_number', ['8201022343']],
+    ])
+  })
+
+  it("does not look up a sole trader's org number that is someone else's personnummer", async () => {
+    const supabase = buildClient({
+      company_members: { data: [membership({ id: 'typed-firm', org_number: '8201011239' })] },
+      journal_entries: { data: [] },
+      bankid_identities: {
+        data: { personal_number_hash: hashPersonalNumber('198201022343'), email_verified_at: LINKED_AT },
+      },
+    })
+    const service = buildClient({
+      ...bankIdTables([]),
+      companies: { data: [{ id: 'typed-firm' }, { id: 'other-firm' }] },
+      journal_entries: { data: [{ id: 'je-other' }] },
+    })
+    mockCreateServiceClient.mockReturnValue(service as never)
+
+    await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+    expect(service.calls.some((c) => c.table === 'companies')).toBe(false)
+  })
+
+  it('looks up only the proven org numbers when the caller has several companies', async () => {
+    const supabase = buildClient({
+      company_members: {
+        data: [membership(OWN_COMPANY), membership({ id: 'typed-co', org_number: '5568888888' })],
+      },
+      journal_entries: { data: [] },
+    })
+    const service = buildClient({
+      ...SIGNS_FOR_OWN_COMPANY,
+      companies: { data: [{ id: 'own-co' }] },
+      journal_entries: { data: [] },
+    })
+    mockCreateServiceClient.mockReturnValue(service as never)
+
+    await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+    expect(service.calls.filter((c) => c.table === 'companies' && c.method === 'in').map((c) => c.args)).toEqual([
+      ['org_number', [OWN_COMPANY.org_number]],
+    ])
+    // The person's BankID identity and roles are read once for every number.
+    expect(service.from.mock.calls.filter(([table]) => String(table).startsWith('bankid_')).length).toBe(2)
   })
 
   it('is false when the user has no companies', async () => {
@@ -200,6 +328,23 @@ describe('shouldShowOtherAccountHint', () => {
       journal_entries: { data: [] },
     })
     await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+  })
+
+  it('fails soft to false when the BankID proof cannot be read', async () => {
+    const supabase = buildClient({
+      company_members: { data: [membership(OWN_COMPANY)] },
+      journal_entries: { data: [] },
+    })
+    const service = buildClient({
+      bankid_identities: { error: { message: 'boom' } },
+      bankid_enrichment: { data: [] },
+      companies: { data: [{ id: 'own-co' }, { id: 'other-co' }] },
+      journal_entries: { data: [{ id: 'je-other' }] },
+    })
+    mockCreateServiceClient.mockReturnValue(service as never)
+
+    await expect(shouldShowOtherAccountHint(supabase as unknown as SupabaseClient, USER)).resolves.toBe(false)
+    expect(service.calls.some((c) => c.table === 'companies')).toBe(false)
   })
 
   it('fails soft to false when the service client throws', async () => {

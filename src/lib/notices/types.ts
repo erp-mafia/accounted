@@ -116,7 +116,7 @@ export const NOTICE_CATEGORIES = [
   /**
    * The signed-in account looks bookkeeping-empty while a same-orgnr company
    * with real bookkeeping exists in another account (#1231).
-   * Pending:  lib/company/other-account-hint shouldShowOtherAccountHint().
+   * Pending:  lib/notices/other-account-hint shouldShowOtherAccountHint().
    * Done:     the account gets bookkeeping of its own, or the user switches.
    */
   'other_account_hint',

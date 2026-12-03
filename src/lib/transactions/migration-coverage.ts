@@ -5,7 +5,8 @@ import { fetchMigrationCoverageEnd as readMigrationCoverageEnd } from '@/lib/boo
 
 /**
  * End of the company's SIE-migration data coverage: the latest entry_date
- * among posted imported verifikat. The outer bound of the quiet "från
+ * among posted imported verifikat, passing over any dated ahead of its import
+ * (importedVoucherDatedAhead). The outer bound of the quiet "från
  * perioden före din migrering" marker on inbox rows: only a row dated on or
  * before it can carry the marker, and only when the ledger also explains it
  * (fetchOpenPreMigrationRows below, crm#1239).
