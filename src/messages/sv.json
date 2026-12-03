@@ -2035,6 +2035,8 @@
       "exchange_rate_source": "Växelkursens källa",
       "due_date_source": "Förfallodatumets källa",
       "vat_treatment": "Momsbehandling",
+      "prior_email_sends": "Mejlad tidigare (gånger)",
+      "last_emailed_on": "Senast mejlad",
       "line_count": "Antal rader",
       "account_number": "Konto",
       "account_name": "Kontonamn",

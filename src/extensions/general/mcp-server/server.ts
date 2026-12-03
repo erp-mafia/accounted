@@ -186,6 +186,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import {
   buildIssuePreview,
+  priorEmailSendsStaging,
   recipientDomainNote,
   simplifiedInvoiceNote,
   stagedInvoiceParties,
@@ -5107,7 +5108,11 @@ async function stageInvoiceMailboxSend(request: {
   const parties = await stagedInvoiceParties(supabase, companyId, invoice)
   if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
   if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
-  const partiesNote = simplifiedInvoiceNote(parties)
+  // A document already emailed is said, not refused.
+  const priorSends = await priorEmailSendsStaging(supabase, companyId, userId, invoiceId)
+  const complianceNote = [simplifiedInvoiceNote(parties), priorSends?.note ?? null]
+    .filter((note): note is string => note !== null)
+    .join(' ')
   const issue = await buildIssuePreview(supabase, companyId, invoice)
 
   const providerName = provider === 'kivra' ? 'Kivra' : 'Billo'
@@ -5131,9 +5136,10 @@ async function stageInvoiceMailboxSend(request: {
       currency: invoice.currency,
       document_kind: sentDocumentKind(invoice),
       ...issue,
+      ...priorSends?.preview,
     },
     actor,
-    ...(partiesNote ? { complianceNote: partiesNote } : {}),
+    ...(complianceNote ? { complianceNote } : {}),
     next: {
       description: 'After the customer pays, mark the invoice paid via gnubok_mark_invoice_as_paid (or match it to the inbound bank transaction with gnubok_match_transaction_to_invoice).',
       tool: 'gnubok_mark_invoice_as_paid',
@@ -13030,10 +13036,15 @@ export const tools: McpTool[] = [
       const parties = await stagedInvoiceParties(supabase, companyId, invoice)
       if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
       if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
-      // With a note: a förenklad faktura without a party's address, and an
-      // address the email goes to whose domain takes no mail (a warning, not
-      // a refusal).
-      const complianceNote = [simplifiedInvoiceNote(parties), await recipientDomainNote(supabase, companyId, customer)]
+      // With a note: a förenklad faktura without a party's address, an
+      // address the email goes to whose domain takes no mail, and a document
+      // already emailed (a warning, not a refusal).
+      const priorSends = await priorEmailSendsStaging(supabase, companyId, userId, invoiceId)
+      const complianceNote = [
+        simplifiedInvoiceNote(parties),
+        await recipientDomainNote(supabase, companyId, customer),
+        priorSends?.note ?? null,
+      ]
         .filter((note): note is string => note !== null)
         .join(' ')
 
@@ -13080,6 +13091,7 @@ export const tools: McpTool[] = [
             ? { attachments: attachments.value.map((a) => a.file_name) }
             : {}),
           ...issue,
+          ...priorSends?.preview,
         },
         actor,
         ...(complianceNote ? { complianceNote } : {}),

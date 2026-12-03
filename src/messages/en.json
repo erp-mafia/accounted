@@ -2035,6 +2035,8 @@
       "exchange_rate_source": "Exchange rate source",
       "due_date_source": "Due date source",
       "vat_treatment": "VAT treatment",
+      "prior_email_sends": "Emailed before (times)",
+      "last_emailed_on": "Last emailed",
       "line_count": "Number of lines",
       "account_number": "Account",
       "account_name": "Account name",
