@@ -71,6 +71,70 @@ export function groupOneOffBasesByRate(
   return new Map([...byRate].map(([rate, ore]) => [rate, ore / 100]))
 }
 
+export const ONE_OFF_TAX_SEVERAL_RATES_MESSAGE =
+  'Avdragen på lönebeskedet är större än lönen utan engångsbelopp, och engångsbeloppen har olika procentsatser för engångsskatt. Det går inte att avgöra vilket engångsbelopp avdragen ska minska: ge raderna samma procentsats eller sänk engångsbeloppet själv.'
+
+/** Thrown when a payslip's deductions reach engångsbelopp at more than one percentage. */
+export class OneOffTaxAllocationError extends Error {
+  constructor() {
+    super(ONE_OFF_TAX_SEVERAL_RATES_MESSAGE)
+    this.name = 'OneOffTaxAllocationError'
+  }
+}
+
+export interface TaxableIncomeSplit {
+  /** The part taxed by the monthly table. */
+  regular: number
+  /** The engångsbelopp per percentage, after the reduction below. */
+  oneOffByRate: Map<number, number>
+  /** The engångsbelopp before the reduction. */
+  oneOffAmount: number
+  /** What the deductions took off the engångsbelopp because the regular pay could not absorb it. */
+  reduction: number
+}
+
+/**
+ * Split a payslip's taxable income into the part the monthly table taxes and
+ * the engångsbelopp taxed at their percentage. The underlag for skatteavdrag
+ * is the cash pay and benefits actually given out (SFL 11 kap. 4 §), so the
+ * engångsbelopp never exceeds the taxable income: deductions (a
+ * bruttolöneavdrag, a negative correction) come off the regular pay first and
+ * only what it cannot absorb comes off the engångsbelopp (founders' decision
+ * 2026-11-30, where neither SFL 11 kap. 17 § nor 12 kap. 6 § says which part
+ * a deduction reduces). With more than one percentage on the payslip there is
+ * no rule for which engångsbelopp the rest reduces, so the split refuses
+ * rather than guess.
+ */
+export function splitTaxableIncome(taxableIncome: number, oneOffByRate: Map<number, number>): TaxableIncomeSplit {
+  const oneOffOre = [...oneOffByRate.values()].reduce((sum, basis) => sum + Math.round(basis * 100), 0)
+  const incomeOre = Math.round(taxableIncome * 100)
+  if (oneOffByRate.size === 0) {
+    return { regular: taxableIncome, oneOffByRate, oneOffAmount: 0, reduction: 0 }
+  }
+  if (incomeOre >= oneOffOre) {
+    return { regular: (incomeOre - oneOffOre) / 100, oneOffByRate, oneOffAmount: oneOffOre / 100, reduction: 0 }
+  }
+  if (oneOffByRate.size > 1) {
+    // Nothing taxable is left: every engångsbelopp goes to 0 whichever way the
+    // deductions are split, so there is nothing to guess.
+    if (incomeOre > 0) throw new OneOffTaxAllocationError()
+    return {
+      regular: 0,
+      oneOffByRate: new Map([...oneOffByRate.keys()].map((r) => [r, 0])),
+      oneOffAmount: oneOffOre / 100,
+      reduction: oneOffOre / 100,
+    }
+  }
+  const [rate] = [...oneOffByRate.keys()]
+  const leftOre = Math.max(0, incomeOre)
+  return {
+    regular: 0,
+    oneOffByRate: new Map([[rate, leftOre / 100]]),
+    oneOffAmount: oneOffOre / 100,
+    reduction: (oneOffOre - leftOre) / 100,
+  }
+}
+
 /**
  * Tax on one rate group. `truncate` drops the öre (SFL 22 kap. 1 §);
  * `nearest` rounds to the closest krona (compatibility convention).

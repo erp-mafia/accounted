@@ -56,7 +56,7 @@ function matches(row: Row, [op, column, value]: Filter): boolean {
 }
 
 /** In-memory tables behind a PostgREST-shaped builder; records every query. */
-function makeDb(tables: Record<string, Row[]>, opts: { failTables?: string[] } = {}) {
+function makeDb(tables: Record<string, Row[]>, opts: { failTables?: string[]; failWhen?: (table: string, filters: Filter[]) => boolean } = {}) {
   const queries: { table: string; filters: Filter[] }[] = []
   const from = (table: string) => {
     const filters: Filter[] = []
@@ -64,7 +64,7 @@ function makeDb(tables: Record<string, Row[]>, opts: { failTables?: string[] } =
     let range: [number, number] | null = null
     let limit: number | null = null
     const run = () => {
-      if (opts.failTables?.includes(table)) return { data: null, error: { message: 'boom' } }
+      if (opts.failTables?.includes(table) || opts.failWhen?.(table, filters)) return { data: null, error: { message: 'boom' } }
       let rows = (tables[table] ?? []).filter((r) => filters.every((f) => matches(r, f)))
       if (limit !== null) rows = rows.slice(0, limit)
       if (range) rows = rows.slice(range[0], range[1] + 1)
@@ -222,6 +222,15 @@ describe('pickCoveringVoucher', () => {
     expect(pickCoveringVoucher({ amountSek: 49 }, lines, new Map())?.entry.id).toBe('je-a')
   })
 
+  it('holds only a row of one of its ends for a transfer in otherEnds', () => {
+    const lines = [l('je-payout', '2026-11-30', 0, 800)]
+    const ends = new Map([['je-payout', [-800]]])
+    expect(pickCoveringVoucher({ amountSek: -800 }, lines, new Map(), ends)?.entry.id).toBe('je-payout')
+    expect(pickCoveringVoucher({ amountSek: -3.75 }, lines, new Map(), ends)).toBeNull()
+    // Without ends the same verifikat holds any row it has room for.
+    expect(pickCoveringVoucher({ amountSek: -3.75 }, lines, new Map())?.entry.id).toBe('je-payout')
+  })
+
   it('sums several lines of one verifikat on the account', () => {
     const pick = pickCoveringVoucher({ amountSek: 150 }, [l('je-1', '2026-10-17', 100), l('je-1', '2026-10-17', 100)], new Map())
     expect(pick?.facts.booked).toBe(200)
@@ -244,7 +253,8 @@ describe('detectCoveringVoucher', () => {
       covering: { booked: 2785, held: 98, unlinked: 2687 },
     })
     // Scope: the company's posted hand-entered or migrated vouchers from the
-    // row day to the end of the next month, legs on 1686 in the row direction.
+    // row day to the end of the next month, legs on 1686 in both directions
+    // (a transfer is judged by all its lines there).
     const entries = queries.find((q) => q.table === 'journal_entries')!.filters
     expect(entries).toContainEqual(['eq', 'company_id', COMPANY])
     expect(entries).toContainEqual(['eq', 'status', 'posted'])
@@ -253,7 +263,7 @@ describe('detectCoveringVoucher', () => {
     expect(entries).toContainEqual(['lte', 'entry_date', '2026-11-30'])
     const lines = queries.find((q) => q.table === 'journal_entry_lines')!.filters
     expect(lines).toContainEqual(['eq', 'account_number', '1686'])
-    expect(lines).toContainEqual(['gt', 'debit_amount', 0])
+    expect(lines).not.toContainEqual(['gt', 'debit_amount', 0])
   })
 
   it('counts a bank_line slice as held, like a pointer', async () => {
@@ -349,6 +359,189 @@ describe('detectCoveringVoucher', () => {
     const candidate = await detectCoveringVoucher(client, COMPANY, stripeRow({ cash_account_id: STRIPE_CA, settlement_account: '1686' }))
     expect(candidate?.journal_entry_id).toBe('je-a13')
     expect(queries.some((q) => q.table === 'cash_accounts')).toBe(false)
+  })
+})
+
+/**
+ * A Stripe payout booked from its row on 1930 (bulk book create_new, so
+ * source_type 'manual'): Dr 1930 / Cr 1686 for the payout, the 1930 row
+ * linked, the payout's own row on 1686 not linked yet. Its 1686 part is that
+ * one transfer, not a period of sales or fees.
+ */
+/** An unbooked feed row, with the transaction_method the feed marked it with. */
+function feedTx(id: string, amount: number, date: string, method: string | null, cashAccountId = STRIPE_CA): Row {
+  return { id, company_id: COMPANY, journal_entry_id: null, amount, currency: 'SEK', cash_account_id: cashAccountId, date, transaction_method: method }
+}
+
+function payoutDb(extra: Partial<Record<string, Row[]>> = {}, opts: Parameters<typeof makeDb>[1] = {}) {
+  return makeDb(
+    {
+    cash_accounts: cashAccounts,
+    journal_entries: [
+      entry({
+        id: 'je-payout',
+        entry_date: '2026-11-30',
+        description: 'Stripe utbetalning',
+        voucher_number: 874,
+        bank_booking_context: [
+          { transaction_id: 'tx-payout-bank', cash_account_id: BANK_CA, settlement_account: '1930', date: '2026-11-30', amount: 5823.43, currency: 'SEK' },
+        ],
+      }),
+    ],
+    journal_entry_lines: [line('p1', 'je-payout', '1930', 5823.43), line('p2', 'je-payout', '1686', 0, 5823.43)],
+    transactions: [
+      { id: 'tx-payout-bank', company_id: COMPANY, journal_entry_id: 'je-payout', amount: 5823.43, currency: 'SEK', cash_account_id: BANK_CA, date: '2026-11-30' },
+      feedTx('tx-fee', -151.27, '2026-11-29', 'fee'),
+      feedTx('tx-payout-stripe', -5823.43, '2026-11-25', 'transfer'),
+    ],
+    transaction_voucher_links: [],
+    ...extra,
+    },
+    opts,
+  )
+}
+
+describe('detectCoveringVoucher on a transfer booked from its other row', () => {
+  it('does not hold a Stripe fee row: the payout is one movement, not a period', async () => {
+    const fee = stripeRow({ id: 'tx-fee', date: '2026-11-29', amount: -151.27 })
+    const { client, queries } = payoutDb()
+    expect(await detectCoveringVoucher(client, COMPANY, fee)).toBeNull()
+    expect(await detectBookingDuplicate(payoutDb().client, COMPANY, fee)).toBeNull()
+    // What it was booked from is read for the verifikat with room, by id.
+    const contextReads = queries.filter((q) => q.table === 'journal_entries' && q.filters.some(([op, col]) => op === 'in' && col === 'id'))
+    expect(contextReads).toHaveLength(1)
+    expect(contextReads[0].filters).toContainEqual(['in', 'id', ['je-payout']])
+    expect(contextReads[0].filters).toContainEqual(['eq', 'company_id', COMPANY])
+    // And what the feed marked the row as, by id in the company.
+    const methodRead = queries.find((q) => q.table === 'transactions' && q.filters.some(([op, col]) => op === 'eq' && col === 'id'))
+    expect(methodRead?.filters).toContainEqual(['eq', 'id', 'tx-fee'])
+    expect(methodRead?.filters).toContainEqual(['eq', 'company_id', COMPANY])
+  })
+
+  it('does not read what a verifikat was booked from when none has room for the row', async () => {
+    const { client, queries } = payoutDb()
+    expect(await detectCoveringVoucher(client, COMPANY, stripeRow({ id: 'tx-big', date: '2026-11-29', amount: -9000 }))).toBeNull()
+    expect(queries.filter((q) => q.table === 'journal_entries')).toHaveLength(1)
+  })
+
+  it('still holds the payout row on 1686, the other end of the same transfer', async () => {
+    const payout = stripeRow({ id: 'tx-payout-stripe', date: '2026-11-25', amount: -5823.43 })
+    expect(await detectCoveringVoucher(payoutDb().client, COMPANY, payout)).toMatchObject({
+      journal_entry_id: 'je-payout',
+      covering: { booked: 5823.43, held: 0, unlinked: 5823.43 },
+    })
+  })
+
+  it('holds each other end when one verifikat books several payouts', async () => {
+    const { client } = payoutDb({
+      journal_entries: [
+        entry({
+          id: 'je-payout',
+          entry_date: '2026-11-30',
+          bank_booking_context: [
+            { transaction_id: 'tx-b1', settlement_account: '1930', amount: 1000, currency: 'SEK' },
+            { transaction_id: 'tx-b2', settlement_account: '1930', amount: 250.5, currency: 'SEK' },
+          ],
+        }),
+      ],
+      journal_entry_lines: [line('p1', 'je-payout', '1930', 1250.5), line('p2', 'je-payout', '1686', 0, 1250.5)],
+      // Marked as never part of a payout, so only an exact other end holds them.
+      transactions: [-250.5, -1000, -1250.5, -151.27, 250.5].map((a) => feedTx(`tx-${a}`, a, '2026-11-28', 'fee')),
+    })
+    const row = (amount: number) => stripeRow({ id: `tx-${amount}`, date: '2026-11-28', amount })
+    expect((await detectCoveringVoucher(client, COMPANY, row(-250.5)))?.journal_entry_id).toBe('je-payout')
+    expect((await detectCoveringVoucher(client, COMPANY, row(-1000)))?.journal_entry_id).toBe('je-payout')
+    // Or one payout that reached the bank as two rows: its row is the total.
+    expect((await detectCoveringVoucher(client, COMPANY, row(-1250.5)))?.journal_entry_id).toBe('je-payout')
+    expect(await detectCoveringVoucher(client, COMPANY, row(-151.27))).toBeNull()
+  })
+
+  it('holds the other end of money moved onto 1686, and not a sale', async () => {
+    // A negative payout: the bank pays the Stripe balance back.
+    const { client } = payoutDb({
+      journal_entries: [
+        entry({
+          id: 'je-payout',
+          entry_date: '2026-11-30',
+          bank_booking_context: [{ transaction_id: 'tx-payout-bank', settlement_account: '1930', amount: -400, currency: 'SEK' }],
+        }),
+      ],
+      journal_entry_lines: [line('p1', 'je-payout', '1686', 400), line('p2', 'je-payout', '1930', 0, 400)],
+      transactions: [feedTx('tx-back', 400, '2026-11-27', 'adjustment'), feedTx('tx-sale', 49, '2026-11-27', 'card')],
+    })
+    expect((await detectCoveringVoucher(client, COMPANY, stripeRow({ id: 'tx-back', date: '2026-11-27', amount: 400 })))?.journal_entry_id).toBe('je-payout')
+    expect(await detectCoveringVoucher(client, COMPANY, stripeRow({ id: 'tx-sale', date: '2026-11-27', amount: 49 }))).toBeNull()
+  })
+
+  it('on a bank account holds by room, as before: a card row there can be an acquirer payout', async () => {
+    const { client, queries } = makeDb({
+      cash_accounts: cashAccounts,
+      journal_entries: [
+        entry({
+          id: 'je-from-stripe',
+          entry_date: '2026-11-30',
+          bank_booking_context: [{ transaction_id: 'tx-stripe-payout', settlement_account: '1686', amount: -800, currency: 'SEK' }],
+        }),
+      ],
+      journal_entry_lines: [line('s1', 'je-from-stripe', '1930', 800), line('s2', 'je-from-stripe', '1686', 0, 800)],
+      transactions: [feedTx('tx-500', 500, '2026-11-30', 'card', BANK_CA)],
+      transaction_voucher_links: [],
+    })
+    const deposit = (amount: number): BookingTarget => ({ id: `tx-${amount}`, date: '2026-11-30', amount, currency: 'SEK', cash_account_id: BANK_CA })
+    expect((await detectCoveringVoucher(client, COMPANY, deposit(800)))?.journal_entry_id).toBe('je-from-stripe')
+    expect((await detectCoveringVoucher(client, COMPANY, deposit(500)))?.journal_entry_id).toBe('je-from-stripe')
+    // Neither the row's mark nor what the verifikat was booked from is read there.
+    const byId = (table: string, op: Filter[0]) => queries.some((q) => q.table === table && q.filters.some(([o, col]) => o === op && col === 'id'))
+    expect(byId('transactions', 'eq')).toBe(false)
+    expect(byId('journal_entries', 'in')).toBe(false)
+  })
+
+  it('holds by room the payouts one bank row carried, and still not a fee', async () => {
+    // One bank row of 1 000 kr booked as the transfer off 1686, which Stripe
+    // paid as two payouts: neither payout row is the whole other end.
+    const { client } = payoutDb({
+      journal_entries: [
+        entry({
+          id: 'je-payout',
+          entry_date: '2026-11-30',
+          bank_booking_context: [{ transaction_id: 'tx-b1', settlement_account: '1930', amount: 1000, currency: 'SEK' }],
+        }),
+      ],
+      journal_entry_lines: [line('p1', 'je-payout', '1930', 1000), line('p2', 'je-payout', '1686', 0, 1000)],
+      transactions: [
+        feedTx('tx-po-600', -600, '2026-11-28', 'transfer'),
+        feedTx('tx-po-400', -400, '2026-11-28', null),
+        feedTx('tx-fee', -151.27, '2026-11-28', 'fee'),
+      ],
+    })
+    const row = (id: string, amount: number) => stripeRow({ id, date: '2026-11-28', amount })
+    expect((await detectCoveringVoucher(client, COMPANY, row('tx-po-600', -600)))?.journal_entry_id).toBe('je-payout')
+    expect((await detectCoveringVoucher(client, COMPANY, row('tx-po-400', -400)))?.journal_entry_id).toBe('je-payout')
+    // A row whose mark cannot be read counts as a part too.
+    expect((await detectCoveringVoucher(client, COMPANY, row('tx-unread', -400)))?.journal_entry_id).toBe('je-payout')
+    expect(await detectCoveringVoucher(client, COMPANY, row('tx-fee', -151.27))).toBeNull()
+  })
+
+  it('holds a fee row by room when its mark or what the payout was booked from cannot be read', async () => {
+    const fee = stripeRow({ id: 'tx-fee', date: '2026-11-29', amount: -151.27 })
+    const markUnread = payoutDb({}, { failWhen: (table, f) => table === 'transactions' && f.some(([op, col]) => op === 'eq' && col === 'id') })
+    expect((await detectCoveringVoucher(markUnread.client, COMPANY, fee))?.journal_entry_id).toBe('je-payout')
+    const contextUnread = payoutDb({}, { failWhen: (table, f) => table === 'journal_entries' && f.some(([op, col]) => op === 'in' && col === 'id') })
+    expect((await detectCoveringVoucher(contextUnread.client, COMPANY, fee))?.journal_entry_id).toBe('je-payout')
+  })
+
+  it('still counts a payout verifikat that also books the period on 1686', async () => {
+    // The 1686 lines move more than the payout: a period's fees are in it.
+    const { client } = payoutDb({
+      journal_entry_lines: [
+        line('p1', 'je-payout', '1930', 5823.43),
+        line('p2', 'je-payout', '1686', 0, 5823.43),
+        line('p3', 'je-payout', '6570', 300),
+        line('p4', 'je-payout', '1686', 0, 300),
+      ],
+    })
+    const fee = stripeRow({ id: 'tx-fee', date: '2026-11-29', amount: -151.27 })
+    expect((await detectCoveringVoucher(client, COMPANY, fee))?.journal_entry_id).toBe('je-payout')
   })
 })
 

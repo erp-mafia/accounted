@@ -164,6 +164,8 @@ export async function loadEscalationCheck(
     customerName: typeof customerRow?.name === 'string' ? customerRow.name : null,
     // A name match counts up to the larger of the two: what the customer may still pay either of us.
     remaining: roundOre(Math.max(ledgerRemaining, providerOutstanding ?? row.claim_amount)),
+    // An unsuggested row of exactly either figure may be the payment.
+    owed: [ledgerRemaining, providerOutstanding ?? row.claim_amount],
     dismissedTransactionIds: input.dismissedTransactionIds,
     today: todayIsoStockholm(now),
     now,

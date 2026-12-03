@@ -1077,7 +1077,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Delete: an unbooked, unpaid invoice with nothing hanging off it.
   gnubok_delete_supplier_invoice: {
     rows: { supplier_invoices: { status: 'registered', registration_journal_entry_id: null, is_credit_note: false } },
-    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items', 'payment_match_log'],
+    empty: [
+      'supplier_invoice_payments',
+      'accrual_schedules',
+      'kontantmetod_cutoff_entries',
+      'counterparty_setoffs',
+      'supplier_payment_batch_items',
+      'payment_match_log',
+    ],
   },
   // Uncredit: a credited original whose live credit note has a posted
   // verifikat in an open, unlocked 2026; the preview never calls reverseEntry.

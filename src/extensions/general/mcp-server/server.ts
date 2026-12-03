@@ -856,7 +856,7 @@ import { mcpCallShadow, type McpCallShadow } from './permission-shadow'
 import { startPackageForTool } from '@/lib/modules/package-doors'
 import { packageOffToolError, packageStartRefusal } from '@/lib/modules/package-gate'
 import { createHash, randomUUID } from 'node:crypto'
-import { AgentExtractionSchema, fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
+import { AgentExtractionSchema, agentReadingWipes, fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 import { extractAndMirror } from '@/lib/documents/inbox-extraction/extract-and-mirror'
 import { mirrorExtractionToDocument } from '@/lib/documents/inbox-extraction/mirror-extraction'
 import { ARCHIVE_ONLY_SKIP } from '@/lib/documents/archive-only'
@@ -960,6 +960,16 @@ type StagedInvoiceLineInput = {
 }
 
 /**
+ * When resolveInvoiceLineFromArticle refuses a line, said once on the items
+ * of each tool that runs it (gnubok_create_invoice, gnubok_update_invoice,
+ * gnubok_create_sales_order). A product line without description, unit or
+ * unit_price is refused unless its article fills them; a text row needs
+ * none. JSON Schema `required` cannot carry the condition, and one sentence
+ * on the array costs tools/list less than a note on each of the three fields.
+ */
+const PRODUCT_LINE_FIELDS_NOTE = 'Product lines need description, unit, unit_price unless article_id fills them.'
+
+/**
  * gnubok_create_invoice's line schema. The staging refusal of unknown line
  * keys reads its property list plus the deduction and periodisering fields:
  * the top-level arg guard never sees inside items, so a misnamed or
@@ -973,7 +983,7 @@ const CREATE_INVOICE_ITEM_SCHEMA = {
   properties: {
     description: { type: 'string' },
     quantity: { type: 'number' },
-    unit: { type: 'string', description: 'st, tim, dag, mån. Required unless article_id is set or line_type is text' },
+    unit: { type: 'string', description: 'st, tim, dag, mån' },
     unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
     discount_percent: { type: 'number', description: 'Line discount 0-100 (rabatt); line total and VAT computed net of it' },
     vat_rate: { type: 'number', description: 'VAT rate 0-100 (optional override)' },
@@ -1050,7 +1060,11 @@ function resolveInvoiceLineFromArticle(
   // a gnubok_get_invoice line passes back verbatim.
   if (item.line_type === 'text') {
     if (item.article_id) {
-      throw new Error(`Item ${lineNo}: a text row cannot carry article_id (drop line_type or article_id)`)
+      throw badArgument(
+        `items.${index}.article_id`,
+        `Item ${lineNo}: a text row cannot carry article_id (drop line_type or article_id)`,
+        'En textrad kan inte ha en artikel.',
+      )
     }
     return {
       ...item,
@@ -1079,10 +1093,17 @@ function resolveInvoiceLineFromArticle(
     throw badArgument(`items.${index}.discount_percent`, `Item ${lineNo}: discount_percent must be a number between 0 and 100`)
   }
   if (item.article_id && !article) {
-    throw new Error(`Item ${lineNo}: article ${item.article_id} not found in this company. Use gnubok_list_articles to find valid IDs.`)
+    throw codedRefusal(
+      'INVOICE_CREATE_ARTICLE_INVALID',
+      `Item ${lineNo}: article ${item.article_id} not found in this company. Use gnubok_list_articles to find valid IDs.`,
+    )
   }
   if (article && !article.active) {
-    throw new Error(`Item ${lineNo}: article "${article.name}" is deactivated. Reactivate it with gnubok_update_article (active: true) or drop article_id.`)
+    throw badArgument(
+      `items.${index}.article_id`,
+      `Item ${lineNo}: article "${article.name}" is deactivated. Reactivate it with gnubok_update_article (active: true) or drop article_id.`,
+      'Artikeln är inaktiverad. Aktivera den eller ta bort den från raden.',
+    )
   }
   // The English benämning for an English-language customer (crm#1084).
   const description = item.description?.trim() || (article ? articleLineName(article, language) : undefined)
@@ -1092,12 +1113,18 @@ function resolveInvoiceLineFromArticle(
   let unitPrice = item.unit_price
   if (unitPrice == null && article) {
     if (article.price_excl_vat == null) {
-      throw new Error(`Item ${lineNo}: article "${article.name}" has no price; pass unit_price explicitly.`)
+      throw badArgument(
+        `items.${index}.unit_price`,
+        `Item ${lineNo}: article "${article.name}" has no price; pass unit_price explicitly.`,
+        'Artikeln har inget pris. Ange priset på raden.',
+      )
     }
     if (article.currency && article.currency !== currency) {
-      throw new Error(
+      throw badArgument(
+        `items.${index}.unit_price`,
         `Item ${lineNo}: article "${article.name}" is priced in ${article.currency} but the invoice is in ${currency}. ` +
-        `Set the invoice currency to ${article.currency} or pass unit_price explicitly.`
+        `Set the invoice currency to ${article.currency} or pass unit_price explicitly.`,
+        `Artikelns pris är i ${article.currency}, fakturan i ${currency}. Ange priset på raden eller byt valuta.`,
       )
     }
     unitPrice = article.price_excl_vat
@@ -11401,7 +11428,7 @@ export const tools: McpTool[] = [
         items: {
           type: 'array',
           items: CREATE_INVOICE_ITEM_SCHEMA,
-          description: 'ROT/RUT and periodisering line fields as on gnubok_update_invoice.',
+          description: `${PRODUCT_LINE_FIELDS_NOTE} ROT/RUT and periodisering line fields as on gnubok_update_invoice.`,
         },
         default_dimensions: {
           type: 'object',
@@ -11847,7 +11874,7 @@ export const tools: McpTool[] = [
       additionalProperties: false,
       properties: {
         customer_id: { type: 'string', description: 'Customer UUID' },
-        items: { type: 'array', items: SALES_ORDER_LINE_INPUT_SCHEMA, description: 'Order lines' },
+        items: { type: 'array', items: SALES_ORDER_LINE_INPUT_SCHEMA, description: `Order lines. ${PRODUCT_LINE_FIELDS_NOTE}` },
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
@@ -16620,7 +16647,8 @@ export const tools: McpTool[] = [
       const notFound = itemIds.filter((id) => !found.has(id)).length
 
       if (bookable.length === 0) {
-        throw new Error(
+        throw codedRefusal(
+          'INBOX_BOOK_NOTHING_BOOKABLE',
           `Inga av de ${itemIds.length} valda underlagen kan bokföras: ${notMatched} saknar matchad banktransaktion, ` +
           `${alreadyBooked} är redan bokförda, ${notFound} hittades inte. Matcha underlagen mot en banktransaktion först ` +
           `(gnubok_match_transaction_to_invoice eller "Matcha mot transaktion" under Dokument → Inkommande).`,
@@ -18245,7 +18273,8 @@ export const tools: McpTool[] = [
 
       const [enriched] = await attachBookingSuggestions(supabase, companyId, [tx])
       if (!enriched.booking_suggestion) {
-        throw new Error(
+        throw codedRefusal(
+          'SKATTEKONTO_ROW_NO_RULE',
           enriched.booking_gate === 'requires_employer'
             ? 'Ingen motkontoregel: raden kräver arbetsgivarregistrering (troligen privat A-skatt). Bokför den manuellt.'
             : 'Ingen motkontoregel matchade raden. Bokför den manuellt med gnubok_create_voucher.',
@@ -18549,7 +18578,7 @@ export const tools: McpTool[] = [
           if (first) throw skattekontoLedgerCoverRefusal([coverSkips[0].skattekonto_transaction_id], first, skipped.length)
         }
         const reasons = [...new Set(skipped.map((s) => s.reason))].join(', ')
-        throw new Error(`Inga bokförbara rader: alla ${ids.length} hoppades över (${reasons}).`)
+        throw codedRefusal('SKATTEKONTO_ROWS_NOTHING_BOOKABLE', `Inga bokförbara rader: alla ${ids.length} hoppades över (${reasons}).`)
       }
 
       const bookableIds = bookable.map((r) => r.id)
@@ -23472,7 +23501,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_employee',
     keywords: ['anställd', 'ny anställd', 'personal'],
     title: 'Create Employee',
-    description: 'Stage a new employee (salary, tax table, bank, vacation). Personnummer is encrypted at staging. Commit via gnubok_approve_pending_operation, then attach to a salary run.',
+    description: 'Stage a new employee (salary, tax table, bank, vacation). Commit via gnubok_approve_pending_operation, then attach to a salary run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23490,7 +23519,7 @@ export const tools: McpTool[] = [
         hours_per_week: { type: 'number', description: 'Default 40; drives hourly divisor' },
         workdays_per_week: { type: 'number', description: 'Default 5; drives daily divisor and vacation days off' },
         salary_type: { type: 'string', enum: ['monthly', 'hourly'] },
-        monthly_salary: { type: 'number' },
+        monthly_salary: { type: 'number', description: 'Required unless salary_type is hourly, which needs hourly_rate' },
         hourly_rate: { type: 'number' },
         tax_table_number: { type: 'number', description: '29-42; required for A-skatt non-sidoinkomst' },
         tax_column: { type: 'number' },
@@ -24628,7 +24657,7 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase) {
       const type = args.deduction_type as 'rot' | 'rut' | 'gron_teknik'
       if (type !== 'rot' && type !== 'rut' && type !== 'gron_teknik') {
-        throw new Error('deduction_type must be rot, rut or gron_teknik')
+        throw badArgument('deduction_type', 'deduction_type must be rot, rut or gron_teknik')
       }
       const uploadUrl = type === 'gron_teknik' ? GRON_TEKNIK_SERVICE_URL : 'https://www7.skatteverket.se/portal/rotrut/begar-utbetalning/fil'
 
@@ -26943,7 +26972,7 @@ export const tools: McpTool[] = [
             },
             required: ['quantity'],
           },
-          description: 'FULL REPLACE: becomes the whole line set; omit to keep the current lines. Read them with gnubok_call_tool({tool: "gnubok_get_invoice"}) first and pass unchanged lines back verbatim (article, ROT/RUT, accrual and account fields survive only if passed back).',
+          description: `FULL REPLACE: becomes the whole line set; omit to keep the current lines. Read them with gnubok_call_tool({tool: "gnubok_get_invoice"}) first and pass unchanged lines back verbatim (article, ROT/RUT, accrual and account fields survive only if passed back). ${PRODUCT_LINE_FIELDS_NOTE}`,
         },
         default_dimensions: {
           type: 'object',
@@ -30492,6 +30521,19 @@ export const tools: McpTool[] = [
       }
       if (item.created_supplier_invoice_id) {
         throw new Error('Inbox item is already linked to a supplier invoice and cannot be modified')
+      }
+      // A key left out reads as null (AgentExtractionSchema), but never over a
+      // value the stored reading has: that would wipe it without a word.
+      const wipes = agentReadingWipes(args.extracted_data, item.extracted_data)
+      if (wipes.length > 0) {
+        throw fieldValidationError(
+          'Invalid extracted_data',
+          wipes.map((path) => ({
+            field: `extracted_data.${path}`,
+            en: 'left out, but the stored reading has a value: send it, or null to clear it',
+            sv: 'Saknas, men den sparade tolkningen har ett värde: skicka det, eller null för att tömma fältet.',
+          })),
+        )
       }
       // What a person decided is final: the replacement carries their
       // corrected fields and their purchase category (the schema strips any

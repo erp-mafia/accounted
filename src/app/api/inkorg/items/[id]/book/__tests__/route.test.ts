@@ -332,6 +332,19 @@ describe('POST /api/inkorg/items/:id/book', () => {
     expect(body.data).toMatchObject({ supplier_created: false, supplier_id: SUPPLIER_ID })
   })
 
+  // A company that registers first and books in its own Bokför step gets the
+  // invoice and no verifikat from the convert door (inbox-convert-booking-moment.test.ts).
+  // The answer says so, and the page words it as registered (components/inkorg/one-click-words.ts).
+  it('answers a registration that wrote no verifikat with none, for the page to call it registered', async () => {
+    loads({ ...CONSULTING, bank: null }, { ...ITEM, description: 'Konsult AB', reading: CONSULTING.reading })
+    createSupplierMock.mockResolvedValue({ ok: true, data: { id: SUPPLIER_ID }, created: true })
+    convertMock.mockResolvedValue({ ok: true, created: true, data: { invoice: { id: 'si-1', arrival_number: 3 }, items: [], registration_journal_entry_id: null, inbox_item_id: ITEM_ID } })
+    const token = await tokenFor()
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await post({ preview_token: token }))
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ form: 'register', journal_entry_id: null, voucher: null, supplier_invoice_id: 'si-1', supplier_created: true })
+  })
+
   it('registers and settles an invoice paid three weeks after its date', async () => {
     loads(
       { ...CONSULTING, bank: { ...WISPR.bank!, date: '2026-09-22', amountSek: -1250 }, supplier: { id: SUPPLIER_ID, supplierType: 'swedish_business', defaultExpenseAccount: null, paymentTermsDays: 30 } },
