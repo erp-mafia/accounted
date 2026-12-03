@@ -18,6 +18,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { commitArkivProposeFact } from '@/lib/arkiv/facts/propose'
+import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
@@ -145,7 +146,7 @@ import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { describeRefundFailure, refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import type { SaleFirstRefusal } from '@/lib/invoices/sale-first'
-import { CREDIT_NOTE_NOT_DELIVERED, creditInvoice } from '@/lib/invoices/credit-invoice'
+import { CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE, creditInvoice } from '@/lib/invoices/credit-invoice'
 import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { matchTransactionToRotRutPayout } from '@/lib/invoices/rot-rut-match-transaction'
 import { linkRotRutPayoutVoucher } from '@/lib/invoices/rot-rut-link-voucher'
@@ -4900,7 +4901,7 @@ async function commitCreditInvoice(
       journal_entry_id: result.journalEntryId,
       // accounted#45: the deferred original was booked first, on its own date.
       ...(result.originalJournalEntryId ? { original_journal_entry_id: result.originalJournalEntryId } : {}),
-      warning: CREDIT_NOTE_NOT_DELIVERED.message,
+      warning: CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE,
     },
   }
 }
@@ -7157,6 +7158,9 @@ async function commitPendingOperationInner(
         break
       case 'arkiv_propose_fact':
         result = await commitArkivProposeFact(supabase, userId, companyId, pendingOp.params)
+        break
+      case 'remember_fact':
+        result = await commitRememberFact(supabase, userId, companyId, pendingOp.params)
         break
       case 'ignore_transaction':
         result = await commitIgnoreTransaction(supabase, companyId, pendingOp.params, userId)

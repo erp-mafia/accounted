@@ -274,7 +274,7 @@ export default function CustomerDetailPage({
   }
 
   if (isLoading) {
-    return <DetailPageSkeleton />
+    return <DetailPageSkeleton layout="register" />
   }
 
   if (!customer) {
@@ -319,8 +319,11 @@ export default function CustomerDetailPage({
       {/* The invoices fill the left; the facts sit in a capped column on the
           right (V7 register detail: label-value rows do not stretch). Below
           lg the facts come first, as in the markup. */}
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-x-12">
-      <div className="min-w-0 space-y-8 lg:order-2">
+      {/* Contact, then invoices, then the settings whose reads come later: on a
+          phone those stood above the invoices and pushed them down 110px. On a
+          wide screen they keep their place under the contact details. */}
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:grid-rows-[auto_1fr] lg:items-start lg:gap-x-12">
+      <div className="min-w-0 space-y-8 lg:col-start-2 lg:row-start-1">
       {/* Empty optional rows are left out rather than drawn as "–". The
           e-mail row stays: without it an invoice cannot be e-mailed. */}
       <DetailSection kicker={t('section_contact')}>
@@ -449,30 +452,8 @@ export default function CustomerDetailPage({
         )}
       </DetailSection>
 
-      <CustomerCollectionsExclusion
-        customerId={customer.id}
-        excluded={customer.collections_excluded === true}
-        canWrite={canWrite}
-        onSaved={(excluded) => setCustomer((current) => (current ? { ...current, collections_excluded: excluded } : current))}
-      />
-
-      <CustomerRemindersExclusion
-        customerId={customer.id}
-        excluded={customer.reminders_excluded === true}
-        canWrite={canWrite}
-        onSaved={(excluded) => setCustomer((current) => (current ? { ...current, reminders_excluded: excluded } : current))}
-      />
-
-      <CustomerAutogiroSection customerId={customer.id} canWrite={canWrite} />
-
-      {customer.notes && (
-        <DetailSection kicker={t('section_notes')}>
-          <p className="text-sm text-muted-foreground whitespace-pre-wrap">{customer.notes}</p>
-        </DetailSection>
-      )}
-
       </div>
-      <div className="min-w-0 space-y-8 lg:order-1">
+      <div className="min-w-0 space-y-8 lg:col-start-1 lg:row-span-2 lg:row-start-1">
       <DetailSection
         kicker={t('section_invoices')}
         aside={
@@ -533,6 +514,30 @@ export default function CustomerDetailPage({
           <p className="text-sm text-muted-foreground">{t('no_invoices')}</p>
         )}
       </DetailSection>
+      </div>
+
+      <div className="min-w-0 space-y-8 lg:col-start-2 lg:row-start-2">
+      <CustomerCollectionsExclusion
+        customerId={customer.id}
+        excluded={customer.collections_excluded === true}
+        canWrite={canWrite}
+        onSaved={(excluded) => setCustomer((current) => (current ? { ...current, collections_excluded: excluded } : current))}
+      />
+
+      <CustomerRemindersExclusion
+        customerId={customer.id}
+        excluded={customer.reminders_excluded === true}
+        canWrite={canWrite}
+        onSaved={(excluded) => setCustomer((current) => (current ? { ...current, reminders_excluded: excluded } : current))}
+      />
+
+      <CustomerAutogiroSection customerId={customer.id} canWrite={canWrite} />
+
+      {customer.notes && (
+        <DetailSection kicker={t('section_notes')}>
+          <p className="text-sm text-muted-foreground whitespace-pre-wrap">{customer.notes}</p>
+        </DetailSection>
+      )}
       </div>
       </div>
 

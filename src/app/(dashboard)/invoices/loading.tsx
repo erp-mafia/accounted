@@ -1,5 +1,5 @@
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
 
 export default function InvoicesLoading() {
-  return <ListPageSkeleton />
+  return <ListPageSkeleton route={['/invoices', '/quotes']} />
 }
