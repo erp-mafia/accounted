@@ -25,7 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 export type Row = Record<string, unknown>
 
-type Op = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'is' | 'not_is'
+type Op = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'is' | 'not_is' | 'cs'
 
 interface Condition {
   path: string
@@ -152,6 +152,12 @@ function matches(row: Row, condition: Condition): boolean {
         value !== undefined &&
         (condition.value as unknown[]).some((candidate) => compare(value, candidate) === 0)
       )
+    case 'cs':
+      // An array column that contains every listed element (PostgREST cs, @>).
+      return (
+        Array.isArray(value) &&
+        (condition.value as unknown[]).every((wanted) => value.some((held) => compare(held, wanted) === 0))
+      )
     default:
       break
   }
@@ -180,6 +186,7 @@ function parseOr(expression: string): Condition[] {
     const raw = rest.join('.')
     if (op === 'is') return { path, op: 'is', value: raw === 'null' ? null : raw === 'true' }
     if (op === 'in') return { path, op: 'in', value: raw.replace(/^\(|\)$/g, '').split(',') }
+    if (op === 'cs') return { path, op: 'cs', value: raw.replace(/^\{|\}$/g, '').split(',') }
     return { path, op: op as Op, value: raw }
   })
 }
