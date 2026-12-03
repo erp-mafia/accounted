@@ -9,7 +9,7 @@ import type { WebshopOrderLineItem, WebshopVatBreakdownLine } from '@/types'
 import { isRevokedCredentialsError, listPurchasesPage } from './api-client'
 import { encryptCredential, refreshTokenOf } from './credentials'
 import { isRevokedOAuthError, refreshAccessToken } from './oauth'
-import type { ZettleConnection, ZettlePayment, ZettlePurchase } from '../types'
+import type { ZettleConnection, ZettlePayment, ZettleProduct, ZettlePurchase } from '../types'
 
 const defaultLog = createLogger('zettle/order-sync')
 
@@ -209,9 +209,17 @@ function purchaseVat(purchase: ZettlePurchase): number | null {
   return typeof purchase.vatAmount === 'number' ? fromMinor(Math.abs(purchase.vatAmount)) : null
 }
 
-/** One öre of rounding per row, as mapLineItems allows. */
+/** A product row the line snapshot keeps: a quantity that is a number and not zero. */
+function isSoldRow(product: ZettleProduct): boolean {
+  const qty = Number.parseFloat(product.quantity)
+  return Number.isFinite(qty) && qty !== 0
+}
+
+/** One öre of rounding per row, as mapLineItems allows: only the rows it keeps. */
 function rowTolerance(purchase: ZettlePurchase): number {
-  const rows = (purchase.products ?? []).length + (purchase.serviceCharge ? 1 : 0)
+  const rows =
+    (purchase.products ?? []).filter(isSoldRow).length +
+    (purchase.serviceCharge && typeof purchase.serviceCharge.amount === 'number' ? 1 : 0)
   return 0.005 + 0.01 * Math.max(rows, 1)
 }
 
@@ -335,8 +343,8 @@ function grossByRate(purchase: ZettlePurchase): Map<number, number> {
 export function mapLineItems(purchase: ZettlePurchase): WebshopOrderLineItem[] {
   const items: WebshopOrderLineItem[] = []
   for (const product of purchase.products ?? []) {
+    if (!isSoldRow(product)) continue
     const qty = Number.parseFloat(product.quantity)
-    if (!Number.isFinite(qty) || qty === 0) continue
     const netMinor = product.rowTaxableAmount
     if (typeof netMinor !== 'number') return []
     // rowTaxableAmount is the row's net in minor units (signed with refunds).

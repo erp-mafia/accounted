@@ -180,6 +180,24 @@ describe('zettle VAT per rate from the product rows', () => {
     expect(buildVatBreakdown(mixedSale({ vatAmount: 80000 }))).toEqual([])
   })
 
+  it('does not widen the öre tolerance for rows that were not sold (quantity 0)', () => {
+    // Two sold rows allow 2,5 öre; the rows' VAT is 4 öre off vatAmount.
+    // Three zero-quantity rows must not stretch that to 5,5 öre.
+    const unsold = { quantity: '0', type: 'PRODUCT', name: 'Void', vatPercentage: 25, rowTaxableAmount: 0 }
+    const purchase = mixedSale({
+      amount: 4397,
+      vatAmount: 732,
+      products: [
+        { quantity: '1', type: 'PRODUCT', name: 'Bun', vatPercentage: 25, rowTaxableAmount: 2670 },
+        { quantity: '1', type: 'PRODUCT', name: 'Book', vatPercentage: 6, rowTaxableAmount: 1000 },
+        unsold,
+        unsold,
+        unsold,
+      ],
+    })
+    expect(buildVatBreakdown(purchase)).toEqual([])
+  })
+
   it('gives no split when the rows do not make up the gross', () => {
     // A returned 6 % item inside a 25 % sale: 250,00 kr less 10,60 kr.
     const purchase = mixedSale({
