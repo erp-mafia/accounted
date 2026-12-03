@@ -12,7 +12,7 @@
  * connector live in the feed_connector namespace.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowPathIcon, ClockIcon, LinkSlashIcon, type Icon as AppIcon } from '@/components/icons'
@@ -153,6 +153,27 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
     void loadStatus()
   }, [loadStatus])
 
+  // The toast and the URL cleanup read the connector's props through an
+  // effect event, so only a new URL re-runs the effect below. A connector
+  // passes connectErrorMessage as an inline arrow, a new function on every
+  // render, and every toast re-renders the connector (a useToast consumer):
+  // as a dependency it re-ran the effect while router.replace was pending, a
+  // toast per render, and the page froze.
+  const announceBounce = useEffectEvent((connected: string | null, error: string | null) => {
+    if (connected) {
+      toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
+    } else if (error) {
+      // searchParams.get already returns the decoded value; decoding again
+      // throws URIError when the message contains a literal % character.
+      toast({
+        title: tf('connect_failed_title'),
+        description: connectErrorMessage ? connectErrorMessage(error) : error,
+        variant: 'destructive',
+      })
+    }
+    router.replace(`/import?mode=${extensionId}`)
+  })
+
   // Consume the one-shot OAuth bounce-back params (?<id>_connected=true /
   // ?<id>_error=...) off the render path.
   useEffect(() => {
@@ -161,24 +182,12 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
     if (!connected && !error) return
     let cancelled = false
     queueMicrotask(() => {
-      if (cancelled) return
-      if (connected) {
-        toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
-      } else if (error) {
-        // searchParams.get already returns the decoded value; decoding again
-        // throws URIError when the message contains a literal % character.
-        toast({
-          title: tf('connect_failed_title'),
-          description: connectErrorMessage ? connectErrorMessage(error) : error,
-          variant: 'destructive',
-        })
-      }
-      router.replace(`/import?mode=${extensionId}`)
+      if (!cancelled) announceBounce(connected, error)
     })
     return () => {
       cancelled = true
     }
-  }, [searchParams, router, toast, t, tf, extensionId, connectErrorMessage])
+  }, [searchParams, extensionId])
 
   function retryLoadStatus() {
     setLoading(true)
