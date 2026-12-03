@@ -96,12 +96,13 @@ export async function recordVoucherGapExplanation(
  * compensation did. The engine gets the call it always did.
  *
  * A storno refused by the busy bank-account lock (cash-account-busy.ts: its
- * lines insert, or the compare-and-set that marks the original reversed,
- * which the engine reports as EntryAlreadyReversedError after cancelling its
- * own reversal) changed nothing, so it is tried again while the original
- * still stands: posted, with no posted storno pointing at it. Given up on the
- * first refusal, the verifikat stayed posted beside a bank row that still
- * read as unbooked, and the row was then booked a second time.
+ * lines insert, or the compare-and-set that marks the original reversed; the
+ * engine tries each again itself and, when its waits run out, cancels its
+ * own reversal and answers CASH_ACCOUNT_OPERATION_BUSY) changed nothing, so
+ * it is tried again while the original still stands: posted, with no posted
+ * storno pointing at it. Given up on the first refusal, the verifikat stayed
+ * posted beside a bank row that still read as unbooked, and the row was then
+ * booked a second time.
  */
 export async function reverseOrphanedJournalEntry(
   supabase: SupabaseClient,
