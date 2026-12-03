@@ -134,15 +134,18 @@ describe('a storno under the busy company lock', () => {
     const { storno } = await postedOriginalAndStorno(company)
     const cancel = () =>
       alone('SELECT cancel_orphaned_entry($1, $2, $3, NULL)', [company.companyId, storno, company.userId])
+    const before = await state(storno)
+    expect(before).toMatchObject({ status: 'posted', lines: 2 })
+    expect(before.voucher_number).toBeGreaterThan(0)
 
     await whileAnotherBookingIsNumbered(company, async () => {
       await expect(cancel()).rejects.toMatchObject(BUSY)
-      expect((await state(storno)).status).toBe('posted')
+      expect(await state(storno)).toEqual(before)
     })
 
     await cancel()
     // Cancelled with its number and its lines kept: the record of how the number was used.
-    expect(await state(storno)).toMatchObject({ status: 'cancelled', lines: 2 })
+    expect(await state(storno)).toEqual({ ...before, status: 'cancelled' })
   })
 
   it('does not refuse a storno of another company', async () => {
