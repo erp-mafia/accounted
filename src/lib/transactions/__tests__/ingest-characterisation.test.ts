@@ -99,6 +99,8 @@ vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => {
           : null
       return match && match.confidence >= minConfidence ? match : null
     },
+    // The fake scorer above never ties.
+    invoiceMatchIsTied: () => false,
   }
 })
 

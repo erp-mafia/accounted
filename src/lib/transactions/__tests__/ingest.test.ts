@@ -47,6 +47,7 @@ vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => ({
   CONFIDENCE: (await importOriginal<typeof import('@/lib/invoices/invoice-matching')>()).CONFIDENCE,
   loadInvoiceMatchPool: (...args: unknown[]) => mockLoadInvoiceMatchPool(...args),
   bestInvoiceMatch: (...args: unknown[]) => mockBestInvoiceMatch(...args),
+  invoiceMatchIsTied: () => false,
 }))
 // The company's auto-book switch (crm#2226) is off, as for every company
 // that has not turned it on: the passes here hint, they never book. The one

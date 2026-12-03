@@ -692,6 +692,18 @@ describe('bestInvoiceMatch: equal candidates', () => {
     expect(best?.confidence).toBe(0.95)
   })
 
+  it('offers the month the bank text names when one customer has two open invoices of the amount', () => {
+    const pool = {
+      invoices: [rent('inv-a', '202600425', 'Testgatan Fastigheter'), rent('inv-b', '202600426', 'Testgatan Fastigheter')],
+    }
+
+    const named = bestInvoiceMatch(deposit({ description: 'TESTGATAN FAKTURA 202600426' }), pool, 0.5)
+    expect(named?.invoice.id).toBe('inv-b')
+    expect(named?.confidence).toBe(0.95)
+    // The name alone fits both months the same: the person picks.
+    expect(bestInvoiceMatch(deposit({ description: 'BG 123-4567 TESTGATAN' }), pool, 0.5)).toBeNull()
+  })
+
   it('offers the invoice the OCR names, whatever other invoices share its amount', () => {
     const pool = {
       invoices: [rent('inv-a', '101', 'Hyresgäst Ett'), rent('inv-b', '102', 'Hyresgäst Två'), rent('inv-c', '103', 'Hyresgäst Tre')],

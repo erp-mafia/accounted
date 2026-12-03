@@ -19,7 +19,10 @@ import { distinctiveReferenceKeys, invoiceReferenceKeys } from '@/lib/invoices/o
  *   not yet classified), dated from the invoice date to today, that could be
  *   this invoice's payment: the printed OCR or the invoice number in the
  *   reference or text (any amount), the customer's name with an amount up to
- *   what is left to pay (partial payments count), or the matcher's own hint.
+ *   what is left to pay (partial payments count), or the matcher's own
+ *   reading: its hint names this invoice, or it gave the row no hint and the
+ *   amount is exactly what is left (the matcher hints nothing when several
+ *   open invoices fit a row equally, and this invoice may be one of them).
  *   A candidate the user marked "not a payment of this invoice" is listed
  *   but does not block.
  * - Freshness: the bank account the invoice tells the customer to pay to is
@@ -120,6 +123,8 @@ export function classifyBankCandidates(
       customerNameMatches(input.customerName ?? undefined, text, row.merchant_name)
     ) {
       reason = 'name'
+    } else if (!row.potential_invoice_id && roundOre(amount) === roundOre(input.remaining)) {
+      reason = 'hint'
     }
     if (!reason) continue
     out.push({

@@ -121,7 +121,8 @@ describe('customerInvoiceIngestMatcher with auto_book_customer_payments', () => 
     const { batch, updates, result, logMatch } = setup([INVOICE, twin])
     const state = await customerInvoiceIngestMatcher.prepare!(batch)
 
-    expect(await customerInvoiceIngestMatcher.match(batch, state, row(null))).toBe('none')
+    // Still a customer payment: no later pass guesses at the row on its amount.
+    expect(await customerInvoiceIngestMatcher.match(batch, state, row(null))).toBe('explained')
 
     expect(updates).toEqual([])
     expect(logMatch).not.toHaveBeenCalled()

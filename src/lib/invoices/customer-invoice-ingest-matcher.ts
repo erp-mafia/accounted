@@ -1,9 +1,14 @@
 /**
  * Ingest matcher: the open customer invoice an income row pays (OCR or
  * reference first, then amount and customer: matchInvoiceCandidates), as a
- * hint on the row (potential_invoice_id). No hint when two invoices fit the
- * row equally well (bestInvoiceMatch). One invoice per batch: a claimed
+ * hint on the row (potential_invoice_id). One invoice per batch: a claimed
  * invoice is never offered to a second row.
+ *
+ * When two open invoices fit the row equally well (invoiceMatchIsTied) the
+ * row gets no hint: which one was paid is the person's call. The row still
+ * counts as a customer payment, so no later pass guesses at it on its amount
+ * alone (a ROT/RUT payout of the same amount), as when the first of the tie
+ * was hinted.
  *
  * A company that switched on auto_book_customer_payments gets the row booked
  * instead when its reference field names that invoice exactly
@@ -15,7 +20,7 @@
  */
 import type { IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import { autoBookCustomerPayment, invoiceNamedExactly, readCustomerPaymentAutoBook } from './customer-payment-auto-book'
-import { bestInvoiceMatch, CONFIDENCE } from './invoice-matching'
+import { bestInvoiceMatch, CONFIDENCE, invoiceMatchIsTied } from './invoice-matching'
 
 interface CustomerInvoiceIngestState {
   /**
@@ -49,7 +54,8 @@ export const customerInvoiceIngestMatcher: IngestMatcher<CustomerInvoiceIngestSt
     // OCR/reference matching is part of the scoring (matchInvoiceCandidates)
     const pool = await batch.pools.customerInvoices()
     const bestMatch = bestInvoiceMatch(tx, pool, 0.50)
-    if (!bestMatch || batch.claims.has('customer_invoice', bestMatch.invoice.id)) return 'none'
+    if (!bestMatch) return invoiceMatchIsTied(tx, pool) ? 'explained' : 'none'
+    if (batch.claims.has('customer_invoice', bestMatch.invoice.id)) return 'none'
 
     // The payer named the invoice by its OCR number: booked, where the
     // company asked for it and the booking takes it.

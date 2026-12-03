@@ -57,6 +57,14 @@ describe('classifyBankCandidates', () => {
     expect(classify([row({ potential_invoice_id: 'inv-1' })])).toMatchObject([{ reason: 'hint' }])
   })
 
+  it('takes a row the matcher left without a hint when it pays exactly what is left', () => {
+    // A plain bankgiro deposit of an amount several open invoices share gets
+    // no hint; this invoice may be the one it pays.
+    expect(classify([row({ description: 'BG 123-4567', amount: 1250 })])).toMatchObject([{ reason: 'hint' }])
+    expect(classify([row({ description: 'BG 123-4567', amount: 1250, potential_invoice_id: 'inv-2' })])).toEqual([])
+    expect(classify([row({ description: 'BG 123-4567', amount: 1249 })])).toEqual([])
+  })
+
   it('ignores outgoing rows and unrelated payments', () => {
     expect(classify([row({ amount: -500, reference: OCR }), row({ id: 'tx-2', description: 'Lön' })])).toEqual([])
   })

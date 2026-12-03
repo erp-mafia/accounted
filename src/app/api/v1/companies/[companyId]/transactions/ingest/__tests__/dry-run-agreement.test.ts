@@ -36,6 +36,7 @@ vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
 vi.mock('@/lib/invoices/invoice-matching', () => ({
   loadInvoiceMatchPool: vi.fn().mockResolvedValue({ invoices: [] }),
   bestInvoiceMatch: vi.fn().mockReturnValue(null),
+  invoiceMatchIsTied: vi.fn().mockReturnValue(false),
 }))
 vi.mock('@/lib/currency/riksbanken', () => ({
   fetchExchangeRate: vi.fn().mockResolvedValue(null),
