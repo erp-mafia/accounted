@@ -81,4 +81,15 @@ describe('GET /.well-known/oauth-authorization-server', () => {
     const body = await res.json()
     expect(body.token_endpoint_auth_methods_supported).toEqual(['none', 'client_secret_basic', 'client_secret_post'])
   })
+
+  it('advertises the RFC 7009 revocation endpoint with the token endpoint\'s client authentication', async () => {
+    const res = await GET(
+      new Request('https://byra.example.test/.well-known/oauth-authorization-server', {
+        headers: { host: 'byra.example.test' },
+      }),
+    )
+    const body = await res.json()
+    expect(body.revocation_endpoint).toBe('https://byra.example.test/api/mcp-oauth/revoke')
+    expect(body.revocation_endpoint_auth_methods_supported).toEqual(body.token_endpoint_auth_methods_supported)
+  })
 })

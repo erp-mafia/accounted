@@ -158,6 +158,29 @@ export function extractBearerToken(request: Request): string | null {
 }
 
 /**
+ * Revoke one live API key: sets revoked_at, which every door checks on each
+ * call (validate_and_increment_api_key) and which fires the api_keys update
+ * triggers (the audit row, and the revocation of an agent identity left
+ * without a live key). An OAuth key's row also holds its refresh tokens, so
+ * its grant ends with it. With `companyId` the write is narrowed to that
+ * company. `revoked` is false when no row changed: the key is unknown or
+ * already revoked, or the client's row policies refused the write.
+ */
+export async function revokeApiKey(
+  supabase: SupabaseClient,
+  id: string,
+  companyId?: string,
+): Promise<{ revoked: boolean; error: unknown }> {
+  let update = supabase
+    .from('api_keys')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('id', id)
+  if (companyId !== undefined) update = update.eq('company_id', companyId)
+  const { data, error } = await update.is('revoked_at', null).select('id').maybeSingle()
+  return { revoked: !error && data !== null, error }
+}
+
+/**
  * Validate an API key and enforce rate limiting.
  * Uses the DB RPC for atomic check + increment.
  * Returns the user_id, company_id, api_key_id, name, and effective scopes on

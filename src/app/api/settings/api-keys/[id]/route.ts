@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { createServiceClient } from '@/lib/supabase/server'
+import { revokeApiKey } from '@/lib/auth/api-keys'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { listUserCompaniesForPicker, resolveCompanySelection } from '@/lib/company/company-picker'
@@ -94,14 +95,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     // missing or already revoked key always gave.
     if (!key) return NextResponse.json({ success: true })
 
-    const { data: revoked, error } = await supabase
-      .from('api_keys')
-      .update({ revoked_at: new Date().toISOString() })
-      .eq('id', id)
-      .eq('company_id', key.company_id)
-      .is('revoked_at', null)
-      .select('id')
-      .maybeSingle()
+    const { revoked, error } = await revokeApiKey(supabase, id, key.company_id)
 
     if (error) {
       return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })

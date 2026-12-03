@@ -135,6 +135,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/mcp-oauth/authorize': uiOnly('OAuth consent screen'),
   'POST /api/mcp-oauth/register': machine('machine endpoint: OAuth dynamic client registration'),
   'POST /api/mcp-oauth/token': machine('machine endpoint: OAuth token exchange'),
+  'POST /api/mcp-oauth/revoke': machine('machine endpoint: OAuth token revocation'),
   'POST /api/calendar/feed': uiOnly('mints a secret calendar feed URL (credential)'),
   'PUT /api/calendar/feed': uiOnly('calendar feed subscription settings for the secret feed URL'),
   'DELETE /api/calendar/feed': uiOnly('revokes the secret calendar feed URL (credential)'),

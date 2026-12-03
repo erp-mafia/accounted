@@ -47,8 +47,10 @@ const AGENT_PAUSED_DESCRIPTION =
  *   - authorization_code: exchange a PKCE-protected auth code for a fresh
  *     api_key (access_token) plus a refresh_token.
  *   - refresh_token: rotate both the refresh_token and the api_key. The
- *     api_key does not expire server-side until a refresh supersedes it;
- *     expires_in is a hint so clients refresh on a cadence.
+ *     api_key does not expire server-side until a refresh supersedes it or
+ *     the grant is revoked (in Settings, or by the client at
+ *     app/api/mcp-oauth/revoke); expires_in is a hint so clients refresh on
+ *     a cadence.
  *
  * A partner client that holds a secret authenticates on both grants
  * (lib/auth/oauth-client-auth.ts); every other client is public and sends
