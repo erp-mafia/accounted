@@ -155,13 +155,13 @@ describe('gnubok_auto_match_period: dry run', () => {
     )) as {
       proposed_matches: number
       below_threshold: number
-      tied: number
+      no_match_found: number
       proposals: Array<{ decision: string; invoice_id?: string; tied_invoices?: Array<{ invoice_id: string }> }>
     }
 
     expect(result.proposed_matches).toBe(0)
     expect(result.below_threshold).toBe(0)
-    expect(result.tied).toBe(1)
+    expect(result.no_match_found).toBe(0)
     expect(result.proposals).toHaveLength(1)
     expect(result.proposals[0].decision).toBe('tie')
     expect(result.proposals[0].invoice_id).toBeUndefined()

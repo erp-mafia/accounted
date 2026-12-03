@@ -17485,7 +17485,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_auto_match_period',
     keywords: ['automatchning', 'matcha period', 'stäm av månaden'],
     title: 'Auto-Match Period Income',
-    description: "Bulk reconciliation: scan unmatched income in a date range and propose invoice matches with confidence + reasoning. dry_run=true (default) previews; dry_run=false stages matches above confidence_threshold.",
+    description: "Bulk reconciliation: propose invoice matches (confidence + reasoning; never a tie) for unmatched income in a date range. dry_run=true (default) previews; false stages those above confidence_threshold.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -17508,7 +17508,6 @@ export const tools: McpTool[] = [
         proposed_matches: { type: 'number' },
         below_threshold: { type: 'number' },
         no_match_found: { type: 'number' },
-        tied: { type: 'number' },
         truncated: { type: 'boolean' },
         proposals: { type: 'array', items: { type: 'object' } },
         staged_count: { type: 'number' },
@@ -17585,7 +17584,6 @@ export const tools: McpTool[] = [
       >()
       let belowThreshold = 0
       let noMatchFound = 0
-      let tied = 0
 
       // The open invoices are read once for the whole period (on the first
       // transaction), then every transaction is scored against them: nothing
@@ -17626,7 +17624,6 @@ export const tools: McpTool[] = [
             tied_invoices: strongest.slice(0, TIED_INVOICES_LISTED).map(proposedInvoice),
             tied_invoice_count: strongest.length,
           })
-          tied++
           continue
         }
         const baseProposal: Omit<Proposal, 'decision'> = { ...row, ...proposedInvoice(best), ...reading }
@@ -17650,7 +17647,6 @@ export const tools: McpTool[] = [
           proposed_matches: proposed.length,
           below_threshold: belowThreshold,
           no_match_found: noMatchFound,
-          tied,
           truncated,
           proposals,
           staged_count: 0,
@@ -17752,7 +17748,6 @@ export const tools: McpTool[] = [
         proposed_matches: proposed.length,
         below_threshold: belowThreshold,
         no_match_found: noMatchFound,
-        tied,
         truncated,
         proposals,
         staged_count: stagedCount,
