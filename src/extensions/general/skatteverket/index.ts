@@ -77,7 +77,7 @@ import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-re
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { readSkattekontoOpeningDate } from '@/lib/skatteverket/skattekonto-open-rows'
 import { isSkattekontoNotInBooksRefusal, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
-import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getErrorEntry, type StructuredErrorEntry } from '@/lib/errors/structured-errors'
 import { createUtseOmbudDeepLink, OMBUD_COMPANY_GUIDE_URL, OMBUD_ROLE_KEYS, OmbudApiError } from './lib/ombud-client'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
 import type {
@@ -3163,6 +3163,19 @@ async function vatRefusalResponse(response: Response, step: VatRefusalStep): Pro
   return NextResponse.json({ error: refusal.message, skv: refusal.details }, { status: refusal.status })
 }
 
+/**
+ * A momsdeklaration whose read of the books waits for an unfinished SIE
+ * import (withSIEPeriodRead answers SIE_IMPORT_UNFINISHED), refused before
+ * anything went to Skatteverket: the registry's entry, whose sentence says to
+ * wait, or resume or undo the import, and try again. Null for any other
+ * failure.
+ */
+function sieImportHold(err: unknown): StructuredErrorEntry | null {
+  return (err as { code?: unknown } | null)?.code === 'SIE_IMPORT_UNFINISHED'
+    ? (getErrorEntry('SIE_IMPORT_UNFINISHED') ?? null)
+    : null
+}
+
 function handleSkvError(err: unknown): NextResponse {
   if (err instanceof SkatteverketAuthError) {
     // MISSING_SCOPE returns 401: the existing token works, but it doesn't
@@ -3200,6 +3213,13 @@ function handleSkvError(err: unknown): NextResponse {
       { error: entry?.message_sv ?? (err as Error).message, code: 'SKATTEKONTO_NOT_IN_BOOKS' },
       { status: entry?.httpStatus ?? 409 },
     )
+  }
+
+  // An SIE import of the company is unfinished (sieImportHold): a refusal,
+  // in the same shape.
+  const held = sieImportHold(err)
+  if (held) {
+    return NextResponse.json({ error: held.message_sv, code: 'SIE_IMPORT_UNFINISHED' }, { status: held.httpStatus })
   }
 
   // Skatteverket gave no answer: its side, not a fault of ours, so a warning
@@ -3384,6 +3404,13 @@ function mapServiceError(
       cause: err.cause instanceof Error ? err.cause.message : String(err.cause),
     })
     return skvUnavailableSubmitResult()
+  }
+  // An SIE import of the company is unfinished (sieImportHold): nothing was
+  // sent, so the operation is kept and approved again once the import is
+  // completed or undone.
+  const held = sieImportHold(err)
+  if (held) {
+    return { ok: false, code: 'SIE_IMPORT_UNFINISHED', http_status: held.httpStatus, recoverable: true, error: held.message_sv }
   }
   // The thrown text is for the log, and this is its only record: the approver
   // (a person in the app, or an agent) reads a sentence.
