@@ -58,11 +58,13 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // (the invoice is written, then restored).
   INVOICE_NUMBER_SERIES_BEHIND: { operationTypes: ['mark_invoice_sent'], fixHref: '/settings/invoicing' },
   // The company has no payment details for the invoice currency (bankgiro,
-  // plusgiro, Swish, bank account or IBAN). The person adds them.
-  INVOICE_SEND_PAYMENT_ACCOUNT_MISSING: { operationTypes: ['mark_invoice_sent', 'send_invoice'], fixHref: '/settings/invoicing' },
+  // plusgiro, Swish, bank account or IBAN). The person adds them. A batch
+  // send answers with it only when every draft was refused for it
+  // (commitBulkSendInvoices), so nothing had been sent.
+  INVOICE_SEND_PAYMENT_ACCOUNT_MISSING: { operationTypes: ['mark_invoice_sent', 'send_invoice', 'bulk_send_invoices'], fixHref: '/settings/invoicing' },
   // The company is VAT-registered without a VAT number, which the invoice
   // must carry (ML 17 kap. 24 §). The person adds it.
-  INVOICE_SEND_VAT_NUMBER_MISSING: { operationTypes: ['mark_invoice_sent', 'send_invoice'], fixHref: '/settings/tax' },
+  INVOICE_SEND_VAT_NUMBER_MISSING: { operationTypes: ['mark_invoice_sent', 'send_invoice', 'bulk_send_invoices'], fixHref: '/settings/tax' },
   // import_sie: another SIE import of the company is queued, running or
   // stopped mid-way (start_sie_import_job and start_sie_append_job refuse,
   // lib/import/sie-jobs.ts). The job RPC rolled back, so nothing was queued

@@ -20,6 +20,7 @@ vi.mock('@/lib/invoices/voucher-matching', async (importOriginal) => ({
 
 import { tools } from '../server'
 import { toToolError } from '../tool-result'
+import { DimensionResolutionError } from '../dimensions'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const tool = (name: string) => {
@@ -67,6 +68,31 @@ describe('generated operation tools (parseOrThrow)', () => {
     expect(error.code).toBe('VALIDATION_ERROR')
     expect(error.message_sv).toBe('name: Obligatoriskt fält saknas. sie_dim_no: Fel typ: ska vara ett tal.')
     expect(from).not.toHaveBeenCalled()
+  })
+
+  it('match_batch_allocate names each field at fault once, and still applies the rules over the whole body', async () => {
+    // The path id joins MatchBatchSchema's body; its field checks ran there
+    // and again when the body's own refinements were re-run, so every field
+    // refusal reached the agent twice.
+    const from = vi.fn()
+    const rpc = vi.fn()
+    const allocations = [{ kind: 'customer_invoice', invoice_id: '0c1a0000-0000-4000-8000-000000000004', amount: 100 }]
+    const base = { transaction_id: '0b7c0000-0000-4000-8000-000000000005', allocations }
+
+    const fields = await refusal(
+      'gnubok_match_batch_allocate',
+      { ...base, fees: [{ account: '1930', amount: 5 }], customer_receivables: [{ account: '1510', amount: 10, description: 'x'.repeat(101) }] },
+      { from, rpc },
+    )
+    expect(fields.code).toBe('VALIDATION_ERROR')
+    expect(fields.message_en).toBe(
+      'Invalid arguments: fees.0.account: Fee account must be a BAS class 6 cost account, e.g. 6570; customer_receivables.0.description: At most 100 characters',
+    )
+
+    const whole = await refusal('gnubok_match_batch_allocate', { ...base, fees: [{ account: '6570', amount: 100 }] }, { from, rpc })
+    expect(whole.message_en).toBe('Invalid arguments: fees: The fees must be smaller than the invoices they settle')
+    expect(from).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
   })
 })
 
@@ -395,5 +421,44 @@ describe('state refusals carry their registry code, not UNKNOWN_ERROR', () => {
     expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false })
     expect(error.message_en).toContain('pass confirmed=true')
     expect(error.message_sv).toContain('confirmed')
+  })
+})
+
+describe('the refusals still seen as UNKNOWN_ERROR carry a code', () => {
+  it('generate_rot_rut_file: an unknown deduction_type names the argument', async () => {
+    const from = vi.fn()
+    const error = await refusal('gnubok_generate_rot_rut_file', { deduction_type: 'roth' }, { from })
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_sv: 'deduction_type: Ogiltigt värde.' })
+    expect(error.message_en).toBe('deduction_type must be rot, rut or gron_teknik')
+    expect(from).not.toHaveBeenCalled()
+  })
+
+  it('a dimension value the register cannot resolve is VALIDATION_ERROR with its Swedish reason', async () => {
+    const message = 'Okänt kostnadsställe: "KVADRAT" (dimension 1). Skapa värdet i registret först.'
+    const error = toToolError(new DimensionResolutionError(message, 1, 'KVADRAT')).error
+
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_en: message })
+    expect(error.message_sv).toBe(`dimensions: ${message}`)
+  })
+
+  it('bulk_book_inbox_items: nothing bookable is INBOX_BOOK_NOTHING_BOOKABLE with the counts in Swedish', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'inbox-1', matched_transaction_id: null, created_journal_entry_id: null, created_supplier_invoice_id: null }] })
+    const error = await refusal('gnubok_bulk_book_inbox_items', { item_ids: ['inbox-1', 'inbox-2'], category: 'expense_other' }, supabase)
+
+    expect(error).toMatchObject({ code: 'INBOX_BOOK_NOTHING_BOOKABLE', retryable: false })
+    expect(error.message_sv).toContain('Inga av de 2 valda underlagen kan bokföras: 1 saknar matchad banktransaktion, 0 är redan bokförda, 1 hittades inte.')
+    expect(error.remediation?.tool).toBe('gnubok_match_transaction_to_invoice')
+  })
+
+  it('the new codes are registered, permanent, and keep the Swedish text the site composes', () => {
+    for (const code of ['INBOX_BOOK_NOTHING_BOOKABLE', 'SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
+      expect(getErrorEntry(code), code).toMatchObject({ retryable: false, thrown_message_sv: true })
+    }
+    // A row booked by hand stays open until it is linked: both hints say so.
+    for (const code of ['SKATTEKONTO_ROW_NO_RULE', 'SKATTEKONTO_ROWS_NOTHING_BOOKABLE']) {
+      expect(getErrorEntry(code)?.remediation?.description, code).toMatch(/gnubok_create_voucher.*gnubok_reconcile_match/)
+    }
   })
 })

@@ -175,6 +175,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   correct_entry_lines_inline: 'warning_correct_entry_lines_inline',
   redate_entry: 'warning_redate_entry',
   mark_no_document_required: 'warning_mark_no_document_required',
+  mark_no_document_required_by_filter: 'warning_mark_no_document_required_by_filter',
   book_vat_settlement: 'warning_book_vat_settlement',
   mark_not_momsredovisning: 'warning_mark_not_momsredovisning',
   withdraw_not_momsredovisning: 'warning_withdraw_not_momsredovisning',
@@ -210,6 +211,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   attach_document_to_transaction: 'warning_attach_document_to_transaction',
   uncategorize_transaction: 'warning_uncategorize_transaction',
   send_invoice: 'warning_send_invoice',
+  bulk_send_invoices: 'warning_bulk_send_invoices',
   mark_invoice_paid: 'warning_mark_invoice_paid',
   mark_invoice_sent: 'warning_mark_invoice_sent',
   // High risk: period/year-end/voucher edits. These are the ones the reviewer

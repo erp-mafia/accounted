@@ -31,7 +31,7 @@ vi.mock('@/lib/bokslut/tax-provision/tax-adjustment-service', () => ({
   loadTaxAdjustmentSnapshot: vi.fn(),
 }))
 vi.mock('@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator', () => ({
-  calculateSarskildLoneskatt: vi.fn(),
+  assessSarskildLoneskatt: vi.fn(),
 }))
 vi.mock('@/lib/bokslut/reserves/overavskrivningar-calculator', () => ({
   calculateOveravskrivningar: vi.fn(),
@@ -51,7 +51,7 @@ import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { calculateBolagsskatt, getBookedBolagsskatt } from '@/lib/bokslut/tax-provision/bolagsskatt-calculator'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
-import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
+import { assessSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
 import {
   listExistingPeriodiseringsfonder,
@@ -136,7 +136,7 @@ beforeEach(() => {
     targetReserve: 0,
     maximumSignedChange: 0,
   })
-  vi.mocked(calculateSarskildLoneskatt).mockResolvedValue(null)
+  vi.mocked(assessSarskildLoneskatt).mockResolvedValue({ proposal: null, completed: null })
   vi.mocked(calculateBolagsskatt).mockReturnValue(bolagsskattProposal)
 })
 
@@ -404,13 +404,16 @@ describe('buildDispositionsProposal: a 0 kr bolagsskatt the proposals cause', ()
     vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([
       { ...fond2120(1_000), must_return_this_year: true },
     ])
-    vi.mocked(calculateSarskildLoneskatt).mockResolvedValue({
-      kind: 'sarskild_loneskatt',
-      label: 'Särskild löneskatt',
-      description: 'Särskild löneskatt på pensionskostnader.',
-      amount: 500,
-      lines: [],
-      warnings: [],
+    vi.mocked(assessSarskildLoneskatt).mockResolvedValue({
+      proposal: {
+        kind: 'sarskild_loneskatt',
+        label: 'Särskild löneskatt',
+        description: 'Särskild löneskatt på pensionskostnader.',
+        amount: 500,
+        lines: [],
+        warnings: [],
+      },
+      completed: null,
     })
 
     const result = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')
@@ -447,13 +450,16 @@ describe('buildDispositionsProposal: a 0 kr bolagsskatt the proposals cause', ()
       targetReserve: 0,
       maximumSignedChange: 0,
     })
-    vi.mocked(calculateSarskildLoneskatt).mockResolvedValue({
-      kind: 'sarskild_loneskatt',
-      label: 'Särskild löneskatt',
-      description: 'Särskild löneskatt på pensionskostnader.',
-      amount: 9_600,
-      lines: [],
-      warnings: [],
+    vi.mocked(assessSarskildLoneskatt).mockResolvedValue({
+      proposal: {
+        kind: 'sarskild_loneskatt',
+        label: 'Särskild löneskatt',
+        description: 'Särskild löneskatt på pensionskostnader.',
+        amount: 9_600,
+        lines: [],
+        warnings: [],
+      },
+      completed: null,
     })
 
     const result = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')

@@ -32,6 +32,14 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: vi.fn(),
 }))
 
+// gnubok_bulk_send_invoices refuses at staging when no mail provider is
+// configured, which the test environment never is: a configured one lets it
+// reach its staging insert. Nothing is sent: staging never calls the service.
+vi.mock('@/lib/email/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/service')>()),
+  getEmailService: vi.fn(async () => ({ isConfigured: () => true })),
+}))
+
 // The momsredovisning proposal reads its totals through the STABLE RPC
 // get_vat_declaration_totals, whose jsonb payload this generic client cannot
 // shape (it answers every query with rows). The builder is replaced by a
@@ -292,6 +300,9 @@ const READ_ONLY_RPCS = new Set([
   // save_bank_account_selection runs at approval.
   'read_bank_configuration',
   'cash_account_booked_rows',
+  // The verifikat list's missing-underlag filter: STABLE, the dry run of
+  // gnubok_mark_no_document_required_by_filter counts the set it would mark.
+  'list_verifikat_missing_underlag',
 ])
 
 /**
@@ -1020,11 +1031,47 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   },
   // Every synthesized id "belongs" to the company as a posted verifikat.
   gnubok_mark_no_document_required: { args: { reason: 'Avskrivning enligt plan' } },
+  // The list's Markera alla for an agent: the dry run counts the missing set.
+  gnubok_mark_no_document_required_by_filter: {
+    args: { series: 'C', reason: 'Bokslutsposter' },
+    rows: { 'rpc:list_verifikat_missing_underlag': { ok: true, total_count: 3, ids: [SOME_UUID] } },
+  },
   // Deferred Bokför (#967): a sent/registered, unbooked invoice under
   // faktureringsmetoden in an open, unlocked year. The preview builds the
   // real generator's lines, which reads the fiscal period and writes nothing.
   gnubok_book_invoice: { rows: DEFERRED_BOOKING_ROWS },
   gnubok_bulk_book_invoices: { rows: DEFERRED_BOOKING_ROWS },
+  // A draft with a customer who has an email address and both parties'
+  // names and addresses, as the single send requires.
+  gnubok_bulk_send_invoices: {
+    args: { invoice_ids: [SOME_UUID] },
+    rows: {
+      company_settings: {
+        accounting_method: 'accrual',
+        entity_type: 'aktiebolag',
+        company_name: 'Säljare AB',
+        address_line1: 'Testgatan 1',
+        postal_code: '111 22',
+        city: 'Stockholm',
+      },
+      invoices: {
+        id: SOME_UUID,
+        status: 'draft',
+        document_type: 'invoice',
+        credited_invoice_id: null,
+        journal_entry_id: null,
+        invoice_number: null,
+        invoice_date: '2026-01-15',
+        currency: 'SEK',
+        subtotal: 100,
+        vat_amount: 25,
+        total: 125,
+        vat_treatment: 'standard_25',
+        customer: makeCustomer({ name: 'Kund AB', email: 'faktura@kund.example', org_number: '556677-8899' }),
+      },
+      invoice_items: { deduction_type: null, vat_rate: 25, line_type: 'product' },
+    },
+  },
   // No registration verifikat booked from the supplier invoice stands
   // (lib/supplier-invoices/standing-registration.ts), so it is still to book.
   gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS, empty: ['journal_entries'] },
@@ -1077,7 +1124,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Delete: an unbooked, unpaid invoice with nothing hanging off it.
   gnubok_delete_supplier_invoice: {
     rows: { supplier_invoices: { status: 'registered', registration_journal_entry_id: null, is_credit_note: false } },
-    empty: ['supplier_invoice_payments', 'accrual_schedules', 'supplier_payment_batch_items', 'payment_match_log'],
+    empty: [
+      'supplier_invoice_payments',
+      'accrual_schedules',
+      'kontantmetod_cutoff_entries',
+      'counterparty_setoffs',
+      'supplier_payment_batch_items',
+      'payment_match_log',
+    ],
   },
   // Uncredit: a credited original whose live credit note has a posted
   // verifikat in an open, unlocked 2026; the preview never calls reverseEntry.

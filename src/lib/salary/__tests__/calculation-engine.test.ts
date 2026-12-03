@@ -5,6 +5,7 @@ import {
   prorateBaseSalaryForPeriod,
 } from '../calculation-engine'
 import { payslipLineFlags } from '../line-item-roles'
+import { OneOffTaxAllocationError } from '../one-off-tax'
 import { deriveAbsenceLineItems, type AbsenceDay, type DeriveInput } from '../derive-absence-line-items'
 import { dailyDivisor } from '../work-schedule'
 import { roundOre } from '@/lib/money'
@@ -2039,6 +2040,140 @@ describe('calculation policy: engångsskatt (one_off_tax_percent)', () => {
     expect(() =>
       calculateSalary(makeBasicInput({ lineItems: [oneOff({ isTaxable: false })] }), config2026, emptyTaxRates),
     ).toThrow('Engångsskatt')
+  })
+})
+
+describe('engångsskatt when the deductions exceed the regular pay', () => {
+  const grossDeduction = (amount: number) => ({
+    itemType: 'gross_deduction_other' as const,
+    amount: -amount,
+    isTaxable: true,
+    isAvgiftBasis: true,
+    isVacationBasis: false,
+    isGrossDeduction: true,
+    isNetDeduction: false,
+  })
+  const tableStep = (result: ReturnType<typeof calculateSalary>) =>
+    result.steps.find(s => s.label.startsWith('Skatteavdrag (tabell'))!
+
+  it('takes the part of a bruttolöneavdrag the regular pay cannot absorb off the engångsbelopp', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 0,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 10000, oneOffTaxPercent: 30 }), grossDeduction(1000)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxableIncome).toBe(9000)
+    // 30 % of what is left of the bonus, never of more than the taxable income.
+    expect(result.taxWithheld).toBe(2700)
+    expect(result.steps.find(s => s.label === 'Engångsskatt (30 %)')).toMatchObject({ input: { basis: 9000, percent: 30 }, output: 2700 })
+    expect(result.steps.find(s => s.label === 'Engångsbelopp efter avdrag')).toMatchObject({
+      input: { one_off_amount: 10000, reduction: 1000 },
+      output: 9000,
+    })
+    expect(tableStep(result).input.taxable_income).toBe(0)
+  })
+
+  it('lets the regular pay absorb what it can and the engångsbelopp only the rest', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 2000,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 10000, oneOffTaxPercent: 30 }), grossDeduction(3000)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxableIncome).toBe(9000)
+    expect(tableStep(result).input.taxable_income).toBe(0)
+    expect(result.steps.find(s => s.label === 'Engångsskatt (30 %)')).toMatchObject({ input: { basis: 9000 }, output: 2700 })
+  })
+
+  it('leaves the engångsbelopp whole while the regular pay covers the deduction', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 5000,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 10000, oneOffTaxPercent: 30 }), grossDeduction(3000)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(tableStep(result).input.taxable_income).toBe(2000)
+    expect(result.steps.find(s => s.label === 'Engångsskatt (30 %)')).toMatchObject({ input: { basis: 10000 }, output: 3000 })
+    expect(result.steps.some(s => s.label === 'Engångsbelopp efter avdrag')).toBe(false)
+  })
+
+  it('withholds nothing on an engångsbelopp the deductions use up entirely', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 0,
+        taxTableNumber: 33,
+        lineItems: [oneOff({ amount: 1000, oneOffTaxPercent: 30 }), grossDeduction(1500)],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxableIncome).toBe(-500)
+    expect(result.taxWithheld).toBe(0)
+  })
+
+  it('stops when the payslip has several percentages and the deductions reach the engångsbelopp', () => {
+    expect(() =>
+      calculateSalary(
+        makeBasicInput({
+          monthlySalary: 0,
+          taxTableNumber: 33,
+          lineItems: [
+            oneOff({ amount: 5000, oneOffTaxPercent: 30 }),
+            oneOff({ itemType: 'commission', amount: 5000, oneOffTaxPercent: 34 }),
+            grossDeduction(1000),
+          ],
+        }),
+        config2026,
+        zeroIncomeTaxRates,
+      ),
+    ).toThrow(OneOffTaxAllocationError)
+  })
+
+  it('keeps several percentages when the regular pay covers the deductions', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 2000,
+        taxTableNumber: 33,
+        lineItems: [
+          oneOff({ amount: 5000, oneOffTaxPercent: 30 }),
+          oneOff({ itemType: 'commission', amount: 5000, oneOffTaxPercent: 34 }),
+          grossDeduction(1000),
+        ],
+      }),
+      config2026,
+      zeroIncomeTaxRates,
+    )
+    expect(result.taxWithheld).toBe(1500 + 1700)
+  })
+
+  it('does not stop when a jämkning decision governs the whole payslip', () => {
+    const result = calculateSalary(
+      makeBasicInput({
+        monthlySalary: 0,
+        taxTableNumber: 33,
+        jamkningPercentage: 20,
+        jamkningValidFrom: '2026-01-01',
+        jamkningValidTo: '2026-12-31',
+        lineItems: [
+          oneOff({ amount: 5000, oneOffTaxPercent: 30 }),
+          oneOff({ itemType: 'commission', amount: 5000, oneOffTaxPercent: 34 }),
+          grossDeduction(1000),
+        ],
+      }),
+      config2026,
+      emptyTaxRates,
+    )
+    expect(result.taxWithheld).toBe(1800)
   })
 })
 

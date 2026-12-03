@@ -53,6 +53,14 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Något gick fel. Försök igen.',
     message_en: 'An unexpected error occurred.',
   },
+  // Accounted Connect refused a company new to this installation's connector
+  // key: the key covers the companies listed for it, all taken. Raised when a
+  // bank, Skatteverket or Peppol connection starts; Accounted adds the company.
+  CONNECTOR_COMPANY_LIMIT: {
+    httpStatus: 403,
+    message_sv: 'Connector-nyckeln räcker inte till fler bolag. Hör av er till support@accounted.se så lägger vi till bolaget.',
+    message_en: 'The connector key covers no more companies. Contact support@accounted.se and we will add the company.',
+  },
   // An opt-in extension this request needs is not enabled on the deployment
   // (extensions.config.json, or its env flag). Raised for several features
   // (bank sync, the Inkorg, Skatteverket), so the copy names none: details
@@ -5964,17 +5972,20 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
   // lib/import/sie-jobs.ts). As CONFLICT it read "En
   // konflikt uppstod" on the import page and "Ett oväntat serverfel uppstod"
   // on an approval: SIE imports approved one after another while the first
-  // still ran, six refusals in two days (2026-11-16 and 17).
+  // still ran, six refusals in two days (2026-11-16 and 17). Every report and
+  // export of the company's books waits for the same import
+  // (acquire_sie_period_read, mapped in lib/import/sie-period-read.ts), so
+  // the sentences name no particular action.
   SIE_IMPORT_UNFINISHED: {
     httpStatus: 409,
     message_sv:
-      'En annan SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Starta sedan den här importen igen.',
+      'En SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Försök sedan igen.',
     message_en:
-      'Another SIE import of the company is not finished yet. Wait until it completes, or open it under Bokföring > Importera/Exportera > Importhistorik and resume or undo it. Then start this import again.',
+      'An SIE import of the company is not finished yet. Wait until it completes, or open it under Bokföring > Importera/Exportera > Importhistorik and resume or undo it. Then try again.',
     retryable: false,
     remediation: {
       description:
-        "Another SIE import of the company is queued, running or stopped mid-way, or another run holds the fiscal year. Read it with gnubok_sie_import_status: a running import finishes on its own, and resuming or undoing a stopped one is the user's decision. Start this import again once that one is completed or undone.",
+        "An SIE import of the company is queued, running or stopped mid-way, or another run holds the fiscal year; imports, reports and exports wait for it. Read it with gnubok_sie_import_status: a running import finishes on its own, and resuming or undoing a stopped one is the user's decision. Retry once it is completed or undone.",
       tool: 'gnubok_sie_import_status',
     },
   },
@@ -6690,6 +6701,21 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
       'Björn Lundén hittade inget företag för den här företagsnyckeln. Kontrollera att hela nyckeln (GUID) är kopierad från Integrationer → kugghjulet i Lundify och försök igen.',
     message_en:
       'Björn Lundén found no company for this company key. Check that the whole key (GUID) was copied from Integrations → the gear icon in Lundify and try again.',
+  },
+  WINT_API_KEY_INVALID: {
+    // 422, same reasoning as PROVIDER_TOKEN_INVALID. What was pasted as the
+    // WINT API key holds no UUID, so WINT can never accept it and it is not
+    // sent there: a typo, or the password the account logs in with. A login
+    // was the only way in before, and WINT refuses it for an account that
+    // requires BankID (prod, 2026-11-19, where that read as "check the
+    // details and try again"). The names are WINT's own: Inställningar,
+    // Integrationer, Egen app, Användarnamn, API-nyckel (its web app's
+    // texts, read 2026-11-24).
+    httpStatus: 422,
+    message_sv:
+      'API-nyckeln från WINT har fel format. Det är en lång kod med bokstäver, siffror och bindestreck (ett GUID) som står tillsammans med användarnamnet vid din egna app under Integrationer i WINT:s inställningar. Lösenordet du loggar in i WINT med går inte att använda här. Finns det ingen egen app att skapa: ta ut bokföringen som SIE-fil från WINT och importera den.',
+    message_en:
+      'The API key from WINT has the wrong format. It is a long code of letters, digits and hyphens (a GUID) shown together with the username at your own app under Integrations in the WINT settings. The password you sign in to WINT with cannot be used here. If there is no such app to create: export the bookkeeping from WINT as a SIE file and import that.',
   },
   PROVIDER_COMPANY_MISMATCH: {
     // 422, same reasoning as PROVIDER_TOKEN_INVALID: the credentials are valid,
@@ -7439,6 +7465,22 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     retryable: false,
     thrown_message_sv: true,
   },
+  // gnubok_bulk_book_inbox_items when none of the chosen inbox items can be
+  // booked: each lacks a matched bank transaction, is booked already or is
+  // not the company's. The thrown Swedish text counts each kind.
+  INBOX_BOOK_NOTHING_BOOKABLE: {
+    httpStatus: 409,
+    message_sv: 'Inga av de valda underlagen kan bokföras. Matcha dem mot en banktransaktion först.',
+    message_en:
+      'None of the chosen inbox items can be booked: each lacks a matched bank transaction, is booked already or was not found.',
+    remediation: {
+      description:
+        'Match each item to the bank transaction that paid it first (gnubok_match_transaction_to_invoice, or "Matcha mot transaktion" under Dokument, Inkommande), then book it again. An item booked already needs nothing more.',
+      tool: 'gnubok_match_transaction_to_invoice',
+    },
+    retryable: false,
+    thrown_message_sv: true,
+  },
 }
 
 // Invoice-inbox manual upload and attach-document (extension REST routes).
@@ -8009,9 +8051,9 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_DELETE_HAS_BOOKING: {
     httpStatus: 400,
     message_sv:
-      'Leverantörsfakturan är bokförd, har registrerade betalningar eller en periodisering och kan inte tas bort. Skapa en kreditfaktura i stället för att återställa bokföringen.',
+      'Leverantörsfakturan har bokförts (även om verifikationen senare makulerats), har registrerade betalningar eller en periodisering och kan inte tas bort. Skapa en kreditfaktura i stället för att återställa bokföringen.',
     message_en:
-      'The supplier invoice has a posted journal entry, recorded payments, or an accrual schedule and cannot be deleted. Create a credit note instead to reverse the bookkeeping.',
+      'The supplier invoice has been booked (even if that verifikat was later reversed), has recorded payments, or an accrual schedule and cannot be deleted. Create a credit note instead to reverse the bookkeeping.',
   },
   SI_PAID_ALREADY: {
     httpStatus: 409,
@@ -11007,6 +11049,38 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // gnubok_book_skattekonto_row for a row no counter-account rule matches
+  // (or one that needs an employer registration): it is booked by hand.
+  SKATTEKONTO_ROW_NO_RULE: {
+    httpStatus: 409,
+    message_sv: 'Ingen motkontoregel matchade raden. Bokför den manuellt.',
+    message_en: 'No counter-account rule matches the skattekonto row: it is booked by hand.',
+    remediation: {
+      description:
+        'Book the row by hand with gnubok_create_voucher, the skattekonto account against the account the event belongs to, and link it with gnubok_reconcile_match (account_key "skattekonto"). Do not retry: no rule appears by itself.',
+      tool: 'gnubok_create_voucher',
+    },
+    retryable: false,
+    thrown_message_sv: true,
+  },
+  // gnubok_book_skattekonto_rows when every chosen row is skipped for a
+  // reason the ledger guards above do not cover (not found, booked already,
+  // ignored, not yet settled, no counter-account rule). The thrown Swedish
+  // text names the reasons.
+  SKATTEKONTO_ROWS_NOTHING_BOOKABLE: {
+    httpStatus: 409,
+    message_sv: 'Inga av de valda raderna kan bokföras.',
+    message_en:
+      'None of the chosen skattekonto rows can be booked: each is missing, booked already, ignored, not yet settled or matches no counter-account rule.',
+    remediation: {
+      description:
+        'The message names each reason. TRANSACTION_NOT_FOUND: list the rows with gnubok_list_reconciliation_items (account_key "skattekonto"). ALREADY_BOOKED and ROW_IGNORED need nothing more. NOT_SETTLED: book it once Skatteverket has settled it. NO_COUNTER_ACCOUNT: book it by hand with gnubok_create_voucher, then link the row to that verifikat with gnubok_reconcile_match (account_key "skattekonto").',
+      tool: 'gnubok_list_reconciliation_items',
+      args: { account_key: 'skattekonto' },
+    },
+    retryable: false,
+    thrown_message_sv: true,
+  },
   SKATTEVERKET_ACCESS_DENIED: {
     httpStatus: 403,
     message_sv:
@@ -12226,6 +12300,26 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
       'Ordern är avbruten i butiken och bokförs inte automatiskt. Makulera den, eller bokför den enskilt om kunden har betalat.',
     message_en:
       'The order is cancelled in the store and is not booked automatically. Void it, or book it individually if the customer paid.',
+  },
+  WEBSHOP_PAYOUT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Utbetalningen hittades inte.',
+    message_en: 'The payout was not found.',
+  },
+  WEBSHOP_PAYOUT_ROW_MISMATCH: {
+    httpStatus: 409,
+    message_sv: 'Bankraden stämmer inte med utbetalningens belopp och datum.',
+    message_en: "The bank row does not match the payout's amount and date.",
+  },
+  WEBSHOP_PAYOUT_NOT_BOOKABLE: {
+    httpStatus: 422,
+    message_sv: 'Utbetalningen kan inte bokföras automatiskt. Bokför bankraden för hand mot rapporten.',
+    message_en: 'The payout cannot be booked automatically. Book the bank row by hand against the report.',
+  },
+  CLEARING_RECORD_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Utbetalningen är redan bokförd eller bokförs från en annan bankrad.',
+    message_en: 'The payout is already booked, or is being booked from another bank row.',
   },
   WEBSHOP_ORDER_MARK_ENTRY_NOT_FOUND: {
     httpStatus: 404,

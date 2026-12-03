@@ -1526,6 +1526,13 @@ export const InvoiceEmailOverrideShape = {
 export const SendInvoiceSchema = MarkInvoiceSentSchema.extend({
   additional_cc: invoiceEmailAddressList.optional(),
   additional_bcc: invoiceEmailAddressList.optional(),
+  /**
+   * false: the invoice list's Bokför och skicka, which sends without the
+   * booking's review shown. A booking a booking review rule matches is then
+   * refused, never stamped as reviewed (accounted#130 step 2). The send
+   * dialog shows the lines and leaves it out.
+   */
+  review_shown: z.boolean().optional(),
   ...InvoiceEmailOverrideShape,
 }).refine(
   (data) => (
@@ -2896,6 +2903,14 @@ export const CategorizeTransactionSchema = z
     force: z.boolean().optional(),
     expected_duplicate_transaction_id: uuid.optional(),
     expected_duplicate_journal_entry_id: uuid.optional(),
+    // A clearing proposal's record (a payment provider's payout): its
+    // proposer states every line beside the bank leg, and the booking claims
+    // and settles the record (lib/transactions/clearing-proposals.ts). Sent
+    // back as the proposal names it.
+    clearing_ref: z
+      .object({ proposer: z.string().min(1).max(64), ref: uuid })
+      .strict()
+      .optional(),
   })
   .refine((v) => !v.force || !!v.expected_duplicate_transaction_id || !!v.expected_duplicate_journal_entry_id, {
     message: 'expected_duplicate_transaction_id or expected_duplicate_journal_entry_id is required when force=true',
@@ -2904,6 +2919,10 @@ export const CategorizeTransactionSchema = z
   .refine((v) => !v.reverse_charge_kind || v.vat_treatment === 'reverse_charge', {
     message: "reverse_charge_kind is only valid with vat_treatment 'reverse_charge'",
     path: ['reverse_charge_kind'],
+  })
+  .refine((v) => !v.clearing_ref || (!v.template_id && !v.counterparty_template_id && !v.account_override && v.vat_amount === undefined && v.vat_treatment === undefined), {
+    message: 'clearing_ref books its own lines: send it without template_id, counterparty_template_id, account_override, vat_treatment or vat_amount',
+    path: ['clearing_ref'],
   })
 
 /**
@@ -4073,6 +4092,11 @@ export const ChangeBankLedgersSchema = z.object({
     }).strict())
     .min(1)
     .max(50),
+}).strict()
+
+/** PATCH /api/cash-accounts/[id]/ledger: that it is a bank account is the service's rule. */
+export const ChangeCashAccountLedgerSchema = z.object({
+  ledger_account: accountNumber,
 }).strict()
 
 export const ChangeBankLedgersQuerySchema = z.object({

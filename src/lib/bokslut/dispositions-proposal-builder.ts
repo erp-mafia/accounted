@@ -5,7 +5,7 @@ import { calculateBolagsskatt, getBookedBolagsskatt } from './tax-provision/bola
 import { readYearResult, type YearResult } from './tax-provision/result-before-tax'
 import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from './tax-provision/tax-adjustment-service'
 import type { TaxAdjustmentSnapshot } from './types'
-import { calculateSarskildLoneskatt } from './tax-provision/sarskild-loneskatt-calculator'
+import { assessSarskildLoneskatt } from './tax-provision/sarskild-loneskatt-calculator'
 import {
   getPeriodiseringsfondCohortAccount,
   listExistingPeriodiseringsfonder,
@@ -363,8 +363,10 @@ export async function buildDispositionsProposal(
     overavskrivningar.proposal?.signedAmount ?? 0
   )
 
-  // SLP already booked is the calculator's: it proposes the remainder only.
-  const slp = await calculateSarskildLoneskatt(supabase, companyId, fiscalPeriodId)
+  // SLP already booked during the year is the calculator's: it proposes the
+  // remainder only, and when nothing is left it says what it counted.
+  const slpAssessment = await assessSarskildLoneskatt(supabase, companyId, fiscalPeriodId)
+  const slp = slpAssessment.proposal
 
   // An avsättning already booked in this bokslut eats into the 25 % cap;
   // without this, revisiting the page after committing re-proposes the full
@@ -387,6 +389,7 @@ export async function buildDispositionsProposal(
   }
 
   if (slp) proposals.push(slp)
+  if (slpAssessment.completed) completedDispositions.push(slpAssessment.completed)
 
   // Bolagsskatt must be computed on the result AFTER the dispositions above.
   // In preview mode nothing is posted yet, so each proposal's effect on

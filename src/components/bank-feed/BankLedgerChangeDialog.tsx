@@ -5,15 +5,14 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
-import { useToast } from '@/components/ui/use-toast'
 import {
   applyLedgerChange,
   LedgerChangeError,
   previewLedgerChange,
   type LedgerChangeMove,
 } from '@/lib/cash-accounts/ledger-change-client'
-import { forgetLedgerSuggestions, relinkBankTransactions } from '@/lib/cash-accounts/ledger-suggestion-client'
-import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
+import { LedgerChangeFacts } from './LedgerChangeFacts'
+import { useLedgerChangeDone } from './use-ledger-change-done'
 
 /** One bank account's asked change: which account, and the 19xx account it should book on. */
 export interface LedgerChangeAsk {
@@ -56,9 +55,8 @@ export function BankLedgerChangeDialog({ ask, ledgerLabel, onClose }: BankLedger
 
 function BankLedgerChangeBody({ ask, ledgerLabel, onClose }: { ask: LedgerChangeAsk; ledgerLabel: (ledger: string) => string; onClose: () => void }) {
   const t = useTranslations('bank_ledger_change')
-  const tLedger = useTranslations('bank_ledger_suggestion')
   const tCommon = useTranslations('common')
-  const { toast } = useToast()
+  const ledgerChangeDone = useLedgerChangeDone()
   const [state, setState] = useState<PreviewState>({ kind: 'checking' })
   const [saving, setSaving] = useState(false)
   const accounts = [{ uid: ask.uid, ledger_account: ask.toLedger }]
@@ -89,28 +87,12 @@ function BankLedgerChangeBody({ ask, ledgerLabel, onClose }: { ask: LedgerChange
       setSaving(false)
       return
     }
-    // The rows and every account chooser read cash accounts from the session
-    // cache; the suggestions may no longer hold.
-    void invalidateReferenceData('ref:cash-accounts')
-    forgetLedgerSuggestions()
     onClose()
-    // Bank rows the books already hold as verifikat on the new account get
-    // linked to them, as when a suggestion is applied. In the background:
-    // the change itself is done.
-    void relinkBankTransactions(moves.map((move) => move.to_ledger)).then((relinked) => {
-      toast({
-        title: tLedger('applied_title'),
-        description: relinked
-          ? tLedger('applied_description', { linked: relinked.linked, suggested: relinked.suggested })
-          : tLedger('applied_matching_failed'),
-      })
-    })
+    void ledgerChangeDone(moves)
   }
 
   const asked = state.kind === 'ready' ? state.moves.find((move) => move.uid === ask.uid) ?? null : null
   const swaps = state.kind === 'ready' ? state.moves.filter((move) => move.swapped) : []
-  const swapLabel = (move: LedgerChangeMove) =>
-    [move.name ?? t('account_generic'), move.iban_last4 ? `••${move.iban_last4}` : null].filter(Boolean).join(' ')
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
@@ -142,22 +124,7 @@ function BankLedgerChangeBody({ ask, ledgerLabel, onClose }: { ask: LedgerChange
             <Skeleton className="h-4 w-2/3" />
           </LateReveal>
         )}
-        {state.kind === 'ready' && (
-          <ul data-ph-mask="" className="space-y-2 text-[13px] leading-relaxed text-muted-foreground">
-            {asked && asked.unbooked_rows > 0 && <li>{t('unbooked', { count: asked.unbooked_rows, to: ask.toLedger })}</li>}
-            <li>
-              {asked && asked.booked_rows > 0 && asked.from_ledger
-                ? t('booked', { count: asked.booked_rows, from: asked.from_ledger })
-                : t('nothing_booked')}
-            </li>
-            {swaps.map((move) => (
-              <li key={move.uid}>
-                {t('swap', { account: swapLabel(move), from: move.from_ledger ?? '-', to: move.to_ledger })}
-              </li>
-            ))}
-            <li>{t('matching', { to: ask.toLedger })}</li>
-          </ul>
-        )}
+        {state.kind === 'ready' && <LedgerChangeFacts move={asked} toLedger={ask.toLedger} swaps={swaps} />}
         <DialogFooter className="gap-2 sm:gap-2">
           {state.kind === 'refused' ? (
             <Button variant="ghost" onClick={onClose}>

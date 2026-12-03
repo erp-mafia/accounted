@@ -7,6 +7,7 @@ import {
   INITIAL_ARCIM_DOCUMENT_IMPORT_STATE,
   PROVIDER_DOCUMENT_SCOPES_REQUIRED,
   PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE,
+  PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER,
   ArcimDocumentImportRequestError,
   arcimDocumentImportReducer,
   arcimDocumentReconnectPlan,
@@ -14,6 +15,7 @@ import {
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
+  fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   parseArcimDocumentResumeMarker,
   mergeArcimDocumentImportResults,
@@ -1066,5 +1068,217 @@ describe('a run the server kept, after a reload (crm#1581)', () => {
     await expect(fetchResumableDocumentImport('consent-1', down)).resolves.toBeNull()
     await expect(fetchResumableDocumentImport('consent-1', offline)).resolves.toBeNull()
     await expect(fetchResumableDocumentImport('consent-1', older)).resolves.toBeNull()
+  })
+})
+
+describe('a slice answer this tab never got', () => {
+  // Every file already came in on an earlier run, so a new run finds each one
+  // on its verifikat. The tab is a phone that loses the answer of a slice
+  // (about 45 s) when its screen goes off; the server ran and kept that slice.
+  const earlier: DocumentImportRunStatus = {
+    provider: 'fortnox',
+    startedAt: '2026-11-30T09:12:00Z',
+    updatedAt: '2026-11-30T09:37:00Z',
+    complete: true,
+    total: 640,
+    scanned: 640,
+    linked: 637,
+    skipped: 0,
+    unmatched: 3,
+    failed: 0,
+    locked: 0,
+    lockedPeriods: [],
+    unmatchedSamples: [],
+    unreachableSources: [],
+    nextCursor: null,
+    stalled: false,
+  }
+  const rerun = (overrides: Partial<DocumentImportRunStatus>): DocumentImportRunStatus => ({
+    ...earlier,
+    startedAt: '2026-12-01T18:50:30Z',
+    updatedAt: '2026-12-01T18:50:30Z',
+    complete: false,
+    scanned: 92,
+    linked: 0,
+    skipped: 92,
+    unmatched: 0,
+    nextCursor: 'file-092',
+    ...overrides,
+  })
+  const consents = [{ id: 'consent-1', provider: 'fortnox', createdAt: '2026-11-30T08:50:00Z' }]
+  const latestCompletedSieImport = { imported_at: '2026-11-30T09:01:00Z', created_at: '2026-11-30T09:00:00Z' }
+
+  /**
+   * The status route and the import route. Each import call takes the next
+   * step: `kept` is the run the server keeps once it ran that slice, and a
+   * step without an `answer` is a slice whose answer the tab lost. `refuse`
+   * answers with the route's refusal instead; `statusDown` fails every
+   * status read from that step on.
+   */
+  function server(
+    keptAtStart: DocumentImportRunStatus | null,
+    steps: {
+      kept?: DocumentImportRunStatus
+      answer?: ArcimDocumentImportResult
+      refuse?: string
+      statusDown?: boolean
+    }[],
+  ) {
+    let kept = keptAtStart
+    let statusDown = false
+    return vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (url === ARCIM_MIGRATION_STATUS_ENDPOINT) {
+        return statusDown
+          ? jsonResponse({ error: 'boom' }, 500)
+          : jsonResponse({ consents, latestCompletedSieImport, latestDocumentImport: kept })
+      }
+      const step = steps.shift()
+      if (!step) throw new Error('the server ran out of slices')
+      if (step.kept) kept = step.kept
+      if (step.statusDown) statusDown = true
+      if (step.refuse) return jsonResponse({ error: { code: step.refuse } }, 409)
+      if (!step.answer) throw new TypeError('Failed to fetch')
+      return jsonResponse({ success: true, result: step.answer })
+    })
+  }
+
+  const importBodies = (fetcher: ReturnType<typeof server>) =>
+    fetcher.mock.calls
+      .filter(([url]) => url === ARCIM_DOCUMENT_IMPORT_ENDPOINT)
+      .map(([, init]) => JSON.parse(init?.body as string))
+
+  const run = (fetcher: ReturnType<typeof server>, onProgress = vi.fn()) =>
+    runArcimDocumentImportToCompletion('consent-1', {
+      fetcher,
+      onProgress,
+      wait: vi.fn().mockResolvedValue(undefined),
+      retryDelaysMs: [1, 2, 3],
+      keptRun: () => fetchKeptDocumentImport('consent-1', fetcher),
+    })
+
+  it('continues the run the server kept from a lost first slice, counting what the server did, instead of starting over', async () => {
+    const fetcher = server(earlier, [
+      { kept: rerun({}) },
+      {
+        kept: rerun({ complete: true, scanned: 640, skipped: 637, unmatched: 3, nextCursor: null }),
+        answer: result({ dryRun: false, scanned: 548, linked: 0, skipped: 545, unmatched: 3, total: 640, run: '2026-12-01T18:50:30Z' }),
+      },
+    ])
+    const onProgress = vi.fn()
+
+    const final = await run(fetcher, onProgress)
+
+    // The retry carries the server's point and run id: no second run from the top.
+    expect(importBodies(fetcher)).toEqual([
+      { consentId: 'consent-1', dryRun: false },
+      { consentId: 'consent-1', dryRun: false, cursor: 'file-092', run: '2026-12-01T18:50:30Z' },
+    ])
+    // The panel counts the slice the server ran, not "0 of 640".
+    expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({ scanned: 92, skipped: 92, total: 640 }))
+    expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false })
+  })
+
+  it('ends with the totals of the run the server finished while the tab was away, without another slice', async () => {
+    const fetcher = server(earlier, [
+      {
+        kept: rerun({}),
+        answer: result({
+          dryRun: false, scanned: 92, linked: 0, skipped: 92, unmatched: 0, total: 640, partial: true,
+          nextCursor: 'file-092', run: '2026-12-01T18:50:30Z',
+        }),
+      },
+      // Lost; the server's continuation then carried the silent run to the end.
+      { kept: rerun({ complete: true, scanned: 640, skipped: 637, unmatched: 3, nextCursor: null, driver: 'server' }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher)).toHaveLength(2)
+    expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false, nextCursor: null })
+  })
+
+  it('never takes a run kept before this import began for its own: the retry starts from the top as before', async () => {
+    // The request never reached the server: what it keeps is the earlier run.
+    const fetcher = server(earlier, [
+      {},
+      { answer: result({ dryRun: false, scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640 }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher)).toEqual([
+      { consentId: 'consent-1', dryRun: false },
+      { consentId: 'consent-1', dryRun: false },
+    ])
+    expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, partial: false })
+  })
+
+  it('never takes the tab back to a point the server kept behind it', async () => {
+    const own = '2026-12-01T18:50:30Z'
+    const fetcher = server(null, [
+      {
+        kept: rerun({ scanned: 30, skipped: 30, nextCursor: 'file-030' }),
+        answer: result({ dryRun: false, scanned: 30, linked: 0, skipped: 30, unmatched: 0, total: 640, partial: true, nextCursor: 'file-030', run: own }),
+      },
+      // Answered, but the server could not store it: its point stays at file-030.
+      { answer: result({ dryRun: false, scanned: 30, linked: 0, skipped: 30, unmatched: 0, total: 640, partial: true, nextCursor: 'file-060', run: own }) },
+      {},
+      { answer: result({ dryRun: false, scanned: 580, linked: 0, skipped: 577, unmatched: 3, total: 640, run: own }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-060', 'file-060'])
+    expect(final).toMatchObject({ scanned: 640, skipped: 637, unmatched: 3, partial: false })
+  })
+
+  it('never ends with a finished run the start read may have missed: the status says "no run" when it cannot read one', async () => {
+    // The start read saw no run (the route answers so when its read fails);
+    // the first slice never reached the server; the next read sees the earlier run.
+    const fetcher = server(null, [
+      { kept: earlier },
+      { answer: result({ dryRun: false, scanned: 640, linked: 4, skipped: 633, unmatched: 3, total: 640 }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher)).toEqual([
+      { consentId: 'consent-1', dryRun: false },
+      { consentId: 'consent-1', dryRun: false },
+    ])
+    expect(final).toMatchObject({ scanned: 640, linked: 4, skipped: 633, partial: false })
+  })
+
+  it('retries as before when the run the server keeps cannot be read', async () => {
+    const own = '2026-12-01T18:50:30Z'
+    const fetcher = server(null, [
+      {
+        kept: rerun({ scanned: 30, skipped: 30, nextCursor: 'file-030' }),
+        answer: result({ dryRun: false, scanned: 30, linked: 0, skipped: 30, unmatched: 0, total: 640, partial: true, nextCursor: 'file-030', run: own }),
+      },
+      { kept: rerun({ scanned: 60, skipped: 60, nextCursor: 'file-060' }), statusDown: true },
+      { answer: result({ dryRun: false, scanned: 610, linked: 0, skipped: 607, unmatched: 3, total: 640, run: own }) },
+    ])
+
+    const final = await run(fetcher)
+
+    expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-030'])
+    expect(final).toMatchObject({ scanned: 640, skipped: 637, partial: false })
+  })
+
+  it('continues the kept run, and stops on the refusal when the server holds that run', async () => {
+    const fetcher = server(earlier, [
+      { kept: rerun({}) },
+      // The tab was away past the stall mark: the server's continuation holds the run.
+      { kept: rerun({ scanned: 400, skipped: 400, nextCursor: 'file-400', driver: 'server' }), refuse: PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER },
+    ])
+    const onProgress = vi.fn()
+
+    await expect(run(fetcher, onProgress)).rejects.toMatchObject({
+      status: 409,
+      problem: { code: PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER },
+    })
+    expect(importBodies(fetcher)[1]).toEqual({ consentId: 'consent-1', dryRun: false, cursor: 'file-092', run: '2026-12-01T18:50:30Z' })
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 92, total: 640 }))
   })
 })

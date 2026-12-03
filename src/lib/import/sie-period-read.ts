@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { codedRefusal } from '@/lib/errors/refusal'
 
 const EXTERNAL_LEDGER_REPORTS = new Set([
   'gnubok_get_trial_balance','gnubok_get_vat_report','gnubok_vat_review_widget','gnubok_vat_close_check',
@@ -50,11 +51,24 @@ export async function readSIEUndoLockRefusal(supabase: SupabaseClient, companyId
   return typeof data === 'string' && data ? data : null
 }
 
+/**
+ * acquire_sie_period_read refuses every report, export and filing of a
+ * company while one of its SIE imports is queued, running or stopped mid-way
+ * (55000, its sentence prefixed SIE_IMPORT_HOLD, migration 20260913200705).
+ * The import doors answer that state SIE_IMPORT_UNFINISHED
+ * (lib/import/sie-jobs.ts), so a read does too: its registry sentence and the
+ * tool that reads the import, where the generic CONFLICT gave the database's
+ * words and no way on.
+ */
+const READ_HOLD = /^SIE_IMPORT_HOLD\b/
+const READ_HOLD_EN = 'An SIE import of the company is not finished: reports, exports and filings of its books wait until it is completed or undone.'
+
 /** Keep a multi-request export/filing outside unfinished imports. */
 export async function withSIEPeriodRead<T>(supabase: SupabaseClient, companyId: string,
   purpose: 'sie_export' | 'vat_submission' | 'report_export', read: () => Promise<T>,
 ): Promise<T> {
   const {data:token,error} = await supabase.rpc('acquire_sie_period_read',{p_company_id:companyId,p_purpose:purpose})
+  if (error?.code === '55000' && READ_HOLD.test(error.message)) throw codedRefusal('SIE_IMPORT_UNFINISHED', READ_HOLD_EN)
   if (error || !token) throw Object.assign(new Error(error?.message ?? 'Importkontrollen kunde inte genomföras.'), {
     code: error?.code === '55000' ? 'CONFLICT' : error?.code,
   })

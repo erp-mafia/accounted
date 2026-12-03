@@ -862,16 +862,17 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/cash-accounts/change-ledgers`
 
-**Change which 19xx ledger account bank-connected accounts book on from now on.**
+**Change which 19xx ledger account bank accounts book on from now on.**
 `scope:companies:write · risk:medium · idempotent · dry-run · reversible`
 
-Moves one or more accounts that one bank connection syncs (Enable Banking or Open Payments) to other 19xx ledger accounts, as the dashboard does under Inställningar > Kopplingar. Unbooked bank rows follow the account; posted verifikat stay on the old ledger account (move a balance with a voucher if needed). Another account of the connection on a requested ledger account swaps to the mover's old one. Owner/admin only. Dry-run first: the preview lists each move with booked and unbooked row counts.
+Moves one or more accounts that one bank connection syncs (Enable Banking or Open Payments) to other 19xx ledger accounts, as the dashboard does under Inställningar > Kopplingar, or one account no connection holds (a payment service, a currency account, statement files) to another 1920-1999 account, as the dashboard does under Konton. Unbooked bank rows follow the account; posted verifikat stay on the old ledger account (move a balance with a voucher if needed). Another account of the connection on a requested ledger account swaps to the mover's old one. Owner/admin only. Dry-run first: the preview lists each move with booked and unbooked row counts.
 
-**Use when:** A company migrated from another system books its bank on other 19xx accounts than the bank connection chose.
-**Do not use for:** Accounts typed in by hand or from SIE (no bank connection), or rebooking posted verifikat (accounted_correct_entry).
+**Use when:** A company books a bank account, a PayPal balance or a currency account on another 19xx account than the one it got.
+**Do not use for:** Clearing accounts, tills and company cards (outside 1920-1999), or rebooking posted verifikat (accounted_correct_entry).
 
 **Pitfalls:**
-- All accounts must be synced by one active bank connection: 400 VALIDATION_ERROR with details.reason several_connections or not_bank_connected; a connection not active answers BANK_LEDGER_CHANGE_NOT_ACTIVE.
+- Accounts named together must be synced by one active bank connection: 400 VALIDATION_ERROR with details.reason several_connections or not_bank_connected; a connection not active answers BANK_LEDGER_CHANGE_NOT_ACTIVE.
+- An account no bank connection holds is named alone (details.reason unconnected_account_alone) and answers connection_id null; a ledger account another row holds returns CASH_ACCOUNT_LEDGER_TAKEN.
 - A ledger account another bank account holds is refused with a sentence naming it; two moves to the same ledger account return BANK_SELECTION_LEDGER_CONFLICT.
 - Owner or admin only: a member key gets 403 FORBIDDEN.
 
@@ -902,7 +903,7 @@ Response `200`:
 ```ts
 {
   data: {
-    connection_id: string,
+    connection_id: string | null,
     moves: { cash_account_id: string | null, name: string | null, iban_last4: string | null, currency: string, from_ledger: string | null, to_ledger: string, booked_rows: number, unbooked_rows: number, swapped: boolean }[]
   },
   meta: {
@@ -3980,7 +3981,8 @@ Request body:
   confirm_foreign_seller_vat?: boolean,
   force?: boolean,
   expected_duplicate_transaction_id?: string,
-  expected_duplicate_journal_entry_id?: string
+  expected_duplicate_journal_entry_id?: string,
+  clearing_ref?: { proposer: string, ref: string }
 }
 ```
 
@@ -4797,7 +4799,7 @@ Per-item categorization mirroring the single :categorize endpoint. Same `{ resul
 Request body:
 ```ts
 {
-  items: { transaction_id: string, categorization: { is_business: boolean, category?: "income_services" | "income_products" | "income_other" | "expense_equipment" | "expense_software" | "expense_travel" | "expense_office" | "expense_marketing" | "expense_professional_services" | "expense_education" | "expense_representation" | "expense_consumables" | "expense_vehicle" | "expense_telecom" | "expense_bank_fees" | "expense_card_fees" | "expense_currency_exchange" | "expense_other" | "private" | "uncategorized", template_id?: string, vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt", reverse_charge_kind?: "eu_goods" | "eu_services" | "non_eu_services", vat_amount?: number, account_override?: string, counterparty_template_id?: string, dimensions?: Record<string, string>, user_description?: string, inbox_item_id?: string, proposal_id?: string, confirm_no_match?: boolean, confirm_foreign_seller_vat?: boolean, force?: boolean, expected_duplicate_transaction_id?: string, expected_duplicate_journal_entry_id?: string } }[],
+  items: { transaction_id: string, categorization: { is_business: boolean, category?: "income_services" | "income_products" | "income_other" | "expense_equipment" | "expense_software" | "expense_travel" | "expense_office" | "expense_marketing" | "expense_professional_services" | "expense_education" | "expense_representation" | "expense_consumables" | "expense_vehicle" | "expense_telecom" | "expense_bank_fees" | "expense_card_fees" | "expense_currency_exchange" | "expense_other" | "private" | "uncategorized", template_id?: string, vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt", reverse_charge_kind?: "eu_goods" | "eu_services" | "non_eu_services", vat_amount?: number, account_override?: string, counterparty_template_id?: string, dimensions?: Record<string, string>, user_description?: string, inbox_item_id?: string, proposal_id?: string, confirm_no_match?: boolean, confirm_foreign_seller_vat?: boolean, force?: boolean, expected_duplicate_transaction_id?: string, expected_duplicate_journal_entry_id?: string, clearing_ref?: { proposer: string, ref: string } } }[],
   all_or_nothing?: boolean
 }
 ```
