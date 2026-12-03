@@ -1,4 +1,6 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { INVOICE_DELIVERY_HISTORY_START } from '@/lib/invoices/invoice-pdf-source'
+import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import type { Invoice, InvoiceDocumentType } from '@/types'
 
 /**
@@ -29,18 +31,52 @@ export function isInvoiceResendEligible(
   return (RESENDABLE_STATUSES as readonly string[]).includes(invoice.status)
 }
 
+/** A row of the invoice's delivery history, as far as the fresh copy reads it. */
+export interface FreshCopyHistoryRow {
+  status: string
+}
+
 /**
- * Whether a resendable document without an archived email copy (marked sent
- * by hand, or issued without an email from here) may be emailed as a copy of
- * a fresh render, the PDF the download gives: an unpaid faktura only. A
- * kreditfaktura is emailed by its own send, which delivers it as it stands.
+ * Whether a resendable invoice without an archived email copy may be emailed
+ * as a copy of a fresh render, the PDF the download gives ("Mejla fakturan"):
+ * an unpaid faktura that was marked sent by hand and never emailed from here.
+ *
+ *  - Not a kreditfaktura: its own send delivers it as it stands.
+ *  - It has an invoice number, and Accounted's render is the invoice
+ *    (hasOwnInvoicePdf) with rows of its own: a self-billed invoice, one
+ *    registered from the books and one without rows have no render that is
+ *    the invoice.
+ *  - Created after the delivery history began
+ *    (INVOICE_DELIVERY_HISTORY_START): before, it may have been emailed
+ *    without a row.
+ *  - Its history holds a manual mark ('marked_sent') and no send that went
+ *    out or may have ('sent', 'pending'): a pending email holds the file it
+ *    carried, and the copy is never a second guess at it.
+ *
+ * `lines` are the invoice's rows as the caller read them; `deliveries` its
+ * whole delivery history, read without error. Shared by the resend route and
+ * the detail page, so the two can never disagree on who gets the menu item.
  */
 export function isFreshCopyEligible(
   invoice: Pick<Invoice, 'status'> & {
     document_type?: InvoiceDocumentType | null
     credited_invoice_id?: string | null
     total?: number | null
+    invoice_number?: string | null
+    is_self_billed?: boolean | null
+    journal_entry_id?: string | null
+    created_at?: string | null
   },
+  lines: readonly unknown[] | null | undefined,
+  deliveries: readonly FreshCopyHistoryRow[],
 ): boolean {
-  return isInvoiceResendEligible(invoice) && !isCreditNoteDocument(invoice)
+  if (!isInvoiceResendEligible(invoice) || isCreditNoteDocument(invoice)) return false
+  if (!invoice.invoice_number?.trim()) return false
+  if (!Array.isArray(lines) || lines.length === 0 || !hasOwnInvoicePdf(invoice, lines)) return false
+  // An unreadable time claims nothing: no copy.
+  if (!(Date.parse(invoice.created_at ?? '') >= Date.parse(INVOICE_DELIVERY_HISTORY_START))) return false
+  return (
+    deliveries.some((delivery) => delivery.status === 'marked_sent') &&
+    !deliveries.some((delivery) => delivery.status === 'sent' || delivery.status === 'pending')
+  )
 }

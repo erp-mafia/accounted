@@ -186,11 +186,13 @@ describe('resendInvoiceEmail', () => {
     const markedByHand = [
       { id: 'manual', channel: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-10-01T08:00:00Z' },
     ]
+    // Created after the delivery history began, with rows of its own.
+    const handMarkedInvoice = { ...sentInvoice, created_at: '2026-09-30T08:00:00.000Z', items: [{ id: 'line-1' }] }
 
     /** Queue the reads: invoice, history (no archived copy), settings; the render is mocked. */
-    function enqueueMarkedReads(invoice: unknown = sentInvoice) {
+    function enqueueMarkedReads(invoice: unknown = handMarkedInvoice, history: unknown = markedByHand) {
       enqueue({ data: invoice })
-      enqueue({ data: markedByHand })
+      enqueue({ data: history })
       enqueue({ data: company })
     }
 
@@ -217,6 +219,8 @@ describe('resendInvoiceEmail', () => {
       })
       expect(mockRenderStoredInvoicePdf).toHaveBeenCalledWith(supabase, 'company-1', 'inv-1', expect.anything())
       expect(mockDownloadDocumentObject).not.toHaveBeenCalled()
+      // The rows are read with the invoice: they say whether its render is the invoice.
+      expect(calls).toContainEqual({ table: 'invoices', method: 'select', args: ['*, customer:customers(*), items:invoice_items(id)'] })
       const sent = mockSendTrackedInvoiceEmail.mock.calls[0][0]
       expect(sent).toMatchObject({
         deliveryId: 'delivery-2',
@@ -256,12 +260,35 @@ describe('resendInvoiceEmail', () => {
       expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
     })
 
-    it('refuses a credit note, which has its own send', async () => {
-      enqueueMarkedReads({ ...sentInvoice, credited_invoice_id: 'inv-0', total: -1250 })
+    it.each([
+      ['a credit note, which has its own send', { ...handMarkedInvoice, credited_invoice_id: 'inv-0', total: -1250 }],
+      ['a self-billed invoice: the document is the customer\'s', { ...handMarkedInvoice, is_self_billed: true }],
+      ['an invoice registered from the books, without rows', { ...handMarkedInvoice, journal_entry_id: 'je-1', items: [] }],
+      ['an invoice without a number', { ...handMarkedInvoice, invoice_number: null }],
+      ['an invoice from before the delivery history, maybe emailed without a row', { ...handMarkedInvoice, created_at: '2026-06-01T08:00:00.000Z' }],
+    ])('refuses %s', async (_label, invoice) => {
+      enqueueMarkedReads(invoice)
 
       expect(await run()).toEqual({ ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' })
       expect(mockRenderStoredInvoicePdf).not.toHaveBeenCalled()
       expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    })
+
+    it('refuses when an email of it is still pending: that send holds the file it carried', async () => {
+      enqueueMarkedReads(handMarkedInvoice, [
+        { id: 'pending', channel: 'email', status: 'pending', document_attachment_id: 'doc-p', sent_at: null },
+        ...markedByHand,
+      ])
+
+      expect(await run()).toEqual({ ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' })
+      expect(mockRenderStoredInvoicePdf).not.toHaveBeenCalled()
+    })
+
+    it('refuses an issued invoice with no manual mark in its history', async () => {
+      enqueueMarkedReads(handMarkedInvoice, [])
+
+      expect(await run()).toEqual({ ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' })
+      expect(mockRenderStoredInvoicePdf).not.toHaveBeenCalled()
     })
   })
 

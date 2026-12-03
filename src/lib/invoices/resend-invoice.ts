@@ -57,11 +57,14 @@ function fail(code: string, details?: Record<string, unknown>): ResendInvoiceRes
  * (lib/invoices/invoice-pdf-source.ts). An archive that cannot be read is
  * refused, never replaced by a re-render.
  *
- * When it was never emailed from here (marked sent by hand, or issued without
- * an email), there is no such file: an unpaid faktura is then emailed with a
- * fresh render, the PDF the download gives (renderStoredInvoicePdf), and the
- * person is told so before the send. A kreditfaktura without one is refused
- * (isFreshCopyEligible).
+ * When it was marked sent by hand and never emailed from here, there is no
+ * such file: an unpaid faktura whose render is the invoice is then emailed
+ * with a fresh render, the PDF the download gives (renderStoredInvoicePdf),
+ * and the person is told so before the send. Anything else without one is
+ * refused (isFreshCopyEligible): a kreditfaktura, a self-billed or registered
+ * invoice, one that may have been emailed without a row or whose email is
+ * still pending. The fresh copy's delivery never counts as the issued file
+ * (latestSentDeliveryDocumentId).
  *
  * Same recipients as the invoice send (the customer, the company's and the
  * customer's fixed CC and BCC) and the files the invoice carries. The subject
@@ -85,7 +88,8 @@ export async function resendInvoiceEmail(args: {
 
   const { data: invoice, error: invoiceError } = await supabase
     .from('invoices')
-    .select('*, customer:customers(*)')
+    // The rows only say whether the invoice has a render of its own (isFreshCopyEligible).
+    .select('*, customer:customers(*), items:invoice_items(id)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -120,8 +124,12 @@ export async function resendInvoiceEmail(args: {
         document: archive.value.document,
       },
     }
-  } else if (archive.code === 'INVOICE_RESEND_NO_ARCHIVED_COPY' && isFreshCopyEligible(invoice as Invoice)) {
-    // Never emailed from here: the PDF the download gives, rendered now.
+  } else if (
+    archive.code === 'INVOICE_RESEND_NO_ARCHIVED_COPY' &&
+    isFreshCopyEligible(invoice as Invoice, (invoice as Invoice).items, archive.history)
+  ) {
+    // Marked sent by hand, never emailed from here: the PDF the download
+    // gives, rendered now.
     const rendered = await renderStoredInvoicePdf(supabase, companyId, invoiceId, log)
     if (!rendered.ok) {
       return rendered.code === 'DB_ERROR'

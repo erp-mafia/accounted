@@ -195,7 +195,8 @@ describe('POST /api/invoices/[id]/resend', () => {
       filename: 'Faktura-2026-0042.pdf',
       invoice: sentInvoice,
     })
-    enqueue({ data: sentInvoice })
+    // Created after the delivery history began, with rows of its own.
+    enqueue({ data: { ...sentInvoice, created_at: '2026-09-30T08:00:00.000Z', items: [{ id: 'line-1' }] } })
     enqueue({ data: [{ id: 'manual', channel: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-10-01T08:00:00.000Z' }] })
     enqueue({ data: company })
 

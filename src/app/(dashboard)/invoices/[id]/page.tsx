@@ -73,6 +73,7 @@ import {
 } from '@/lib/invoices/invoice-pdf-source'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
@@ -1995,7 +1996,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // (marked sent by hand) with the PDF the download gives; both marked as a
   // copy. The route reads the same rules; an unreadable history offers neither.
   const resendDelivery = deliveriesUnreadable ? null : findArchivedInvoiceDelivery(deliveries)
-  const resendFresh = !deliveriesUnreadable && resendDelivery === null && isFreshCopyEligible(invoice)
+  const resendFresh =
+    !deliveriesUnreadable && resendDelivery === null && isFreshCopyEligible(invoice, invoice.items, deliveries)
   const canResend = isInvoiceResendEligible(invoice) && (resendDelivery !== null || resendFresh)
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
@@ -2079,7 +2081,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Our own render is the invoice only for a document issued here. A
   // self-billed invoice is the counterparty's document and a registration is
   // the previous system's, so neither is offered as a generated PDF.
-  const offersOwnPdf = !isSelfBilled && !registeredFromBooks
+  const offersOwnPdf = hasOwnInvoicePdf(invoice, invoice.items)
   // A draft (no committed verifikat, not sent, not self-billed) can be edited
   // in place (header + lines) via /invoices/{id}/edit. Sent/paid invoices are
   // immutable (BFL); they are corrected with a credit note instead.
