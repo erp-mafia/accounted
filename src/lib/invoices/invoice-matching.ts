@@ -46,6 +46,12 @@ export interface InvoiceMatch {
   invoice: Invoice & { customer?: Customer }
   confidence: number
   matchReason: string
+  /**
+   * The bank text names this invoice by its number or OCR, whichever reason
+   * scored higher: between two invoices of the same score (one customer's two
+   * months of the same rent) it says which one the payer meant.
+   */
+  namedInText?: true
 }
 
 /**
@@ -444,8 +450,10 @@ export function matchInvoiceCandidates(
       })
     }
 
-    // If we found an OCR match, return immediately (highest possible confidence)
+    // If we found an OCR match, return immediately (highest possible confidence),
+    // in the order a tie between them is read in (compareMatches).
     if (matches.length > 0) {
+      matches.sort((a, b) => compareMatches(transaction, a, b))
       return { matches, unconvertedFxCount: 0, unconvertedFxInvoices: [] }
     }
   }
@@ -484,6 +492,7 @@ export function matchInvoiceCandidates(
     invoice,
     confidence: CONFIDENCE.OCR_REFERENCE_IN_TEXT,
     matchReason: `OCR-referens för faktura ${invoice.invoice_number} förekommer i banktexten`,
+    namedInText: true,
   })
 
   for (const invoice of filteredInvoices) {
@@ -540,18 +549,14 @@ export function matchInvoiceCandidates(
     if (referenceInText && CONFIDENCE.OCR_REFERENCE_IN_TEXT > confidence) {
       matches.push(inTextMatch(invoice))
     } else if (confidence >= CONFIDENCE.MIN_THRESHOLD) {
-      matches.push({ invoice, confidence, matchReason })
+      matches.push(referenceInText ? { invoice, confidence, matchReason, namedInText: true } : { invoice, confidence, matchReason })
     }
   }
 
-  // Sort by confidence descending. Ties (two open invoices for the same
-  // amount on the same day) prefer the invoice that asked to be paid to the
-  // account the money landed on. A tie-breaker only: scores are untouched, so
-  // nothing that did not auto-match before starts to.
-  const landedOn = (transaction as { cash_account_id?: string | null }).cash_account_id ?? null
-  const prefers = (m: InvoiceMatch): number =>
-    landedOn && m.invoice.payment_cash_account_id === landedOn ? 1 : 0
-  matches.sort((a, b) => b.confidence - a.confidence || prefers(b) - prefers(a))
+  // Sort by confidence descending, ties by what the evidence still says
+  // (compareMatches). Tie-breakers only: scores are untouched, so nothing
+  // that did not auto-match before starts to.
+  matches.sort((a, b) => compareMatches(transaction, a, b))
 
   return {
     matches,
@@ -560,9 +565,64 @@ export function matchInvoiceCandidates(
   }
 }
 
+/** 1 when the invoice asked to be paid to the account the money landed on. */
+function landingPreference(transaction: Transaction, match: InvoiceMatch): number {
+  const landedOn = (transaction as { cash_account_id?: string | null }).cash_account_id ?? null
+  return landedOn && match.invoice.payment_cash_account_id === landedOn ? 1 : 0
+}
+
 /**
- * The highest-confidence match for one bank row when it meets
- * `minConfidence`, else null. Pure, like `matchInvoiceCandidates()`.
+ * The order of two matches for one bank row: the higher confidence first;
+ * between equal scores, the invoice the bank text names, then the invoice
+ * that asked to be paid to the account the money landed on (two open
+ * invoices for the same amount on the same day). 0 when nothing tells them
+ * apart.
+ */
+function compareMatches(transaction: Transaction, a: InvoiceMatch, b: InvoiceMatch): number {
+  return (
+    b.confidence - a.confidence ||
+    Number(b.namedInText === true) - Number(a.namedInText === true) ||
+    landingPreference(transaction, b) - landingPreference(transaction, a)
+  )
+}
+
+/**
+ * True when the strongest of a row's scored matches shares its place with
+ * the next one: nothing in the evidence says which of the two invoices was
+ * paid. A bankgiro deposit that carries only an amount, and three tenants
+ * sent rent of that amount, is the common case.
+ */
+function topMatchIsTied(transaction: Transaction, matches: readonly InvoiceMatch[]): boolean {
+  const [best, runnerUp] = matches
+  return Boolean(best && runnerUp && compareMatches(transaction, best, runnerUp) === 0)
+}
+
+/**
+ * What one bank row is offered on its own, from one scoring: the strongest
+ * match when it meets `minConfidence` and nothing ties it, 'tie' when two
+ * open invoices fit the row equally well at that level (topMatchIsTied), else
+ * null. Pure, like `matchInvoiceCandidates()`, where the candidates of a tie
+ * stay.
+ *
+ * A tie is the person's call, as for the Bankgirot split's amount-only part
+ * (pickOnlyExact in part-invoice-suggestions.ts) and a ROT/RUT payout that
+ * fits two begäran (findRotRutPayoutMatch): offering the first by id would
+ * name another customer's invoice as often as the right one.
+ */
+export function offeredInvoiceMatch(
+  transaction: Transaction,
+  pool: InvoiceMatchPool,
+  minConfidence: number = 0.80,
+): InvoiceMatch | 'tie' | null {
+  const { matches } = matchInvoiceCandidates(transaction, pool)
+  const best = matches[0]
+  if (!best || best.confidence < minConfidence) return null
+  return topMatchIsTied(transaction, matches) ? 'tie' : best
+}
+
+/**
+ * The match one bank row is offered on its own (offeredInvoiceMatch), with a
+ * tie answered as null.
  *
  * `InvoiceMatch | null` has nowhere to carry a reason, so an invoice withheld
  * for a missing exchange rate is invisible on this path. Callers that can show
@@ -574,11 +634,8 @@ export function bestInvoiceMatch(
   pool: InvoiceMatchPool,
   minConfidence: number = 0.80,
 ): InvoiceMatch | null {
-  const { matches } = matchInvoiceCandidates(transaction, pool)
-  if (matches.length > 0 && matches[0].confidence >= minConfidence) {
-    return matches[0]
-  }
-  return null
+  const offered = offeredInvoiceMatch(transaction, pool, minConfidence)
+  return offered === 'tie' ? null : offered
 }
 
 export { descriptionMentionsReference }

@@ -10,7 +10,7 @@ const ombudReadAccessMock = vi.hoisted(() => vi.fn(async () => false))
 vi.mock('@/lib/extensions/_generated/enabled-extensions', () => ({
   ENABLED_EXTENSION_IDS: new Set(['cloud-backup', 'skatteverket']),
 }))
-vi.mock('@/lib/company/other-account-hint', () => ({
+vi.mock('@/lib/notices/other-account-hint', () => ({
   shouldShowOtherAccountHint: otherAccountHintMock,
 }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({

@@ -34,6 +34,7 @@ import type { DocumentMeta } from './FocusDocumentPreview'
 import type { PayInBankTarget } from './PayInBankDialog'
 import { PayFromDocumentDialog } from './PayFromDocumentDialog'
 import { followCompanion } from './follow-companion'
+import { registersWithoutBooking } from './one-click-words'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
@@ -149,8 +150,11 @@ export function FocusDecision({
   bookingPlan?: BookingPlan | null
   /** What the person answered on the page, sent with the booking. */
   answers?: OneClickAnswers
-  /** One click: hands the booking to the page, which holds it a moment (Ångra) and sends it. */
-  onBook?: (booking: OneClickBooking) => void
+  /**
+   * One click: hands the booking to the page, which holds it a moment (Ångra) and sends it.
+   * registersOnly: it registers a supplier invoice the company books in its own Bokför step.
+   */
+  onBook?: (booking: OneClickBooking, registersOnly: boolean) => void
   /** Bumped when a one-click booking was refused for its date: the editor opens, prefilled. */
   openEditor?: number | null
   /** False for a read-only member: every answer is locked. */
@@ -348,7 +352,11 @@ export function FocusDecision({
 
   function book() {
     if (!bookingPlan || !onBook) return
-    onBook({ preview_token: bookingPlan.preview_token, ...answers, ...(bookingPlan.plan.transactionId ? { transaction_id: bookingPlan.plan.transactionId } : {}) })
+    onBook(
+      { preview_token: bookingPlan.preview_token, ...answers, ...(bookingPlan.plan.transactionId ? { transaction_id: bookingPlan.plan.transactionId } : {}) },
+      // Held as a registration, not a booking, where the company books supplier invoices in its own Bokför step.
+      registersWithoutBooking(bookingPlan.plan, companySettings),
+    )
   }
 
   /** The editor one click would have spared: the plan's verifikat, or the invoice form, prefilled. */

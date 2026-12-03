@@ -15,13 +15,15 @@ const mocks = vi.hoisted(() => ({
   hasSigner: vi.fn(),
   storedPsu: vi.fn(),
   rememberPsu: vi.fn(),
+  /** The service-role client, the same object for every createServiceClient(): its rpc answers through serviceRpc. */
+  service: { rpc: (...a: unknown[]): unknown => mocks.serviceRpc(...a) },
 }))
 vi.mock('../door', () => ({ openBankFeedDoor: (...a: unknown[]) => mocks.door(...a), reachesUncoveredBanks: (...a: unknown[]) => mocks.uncoveredPilot(...a) }))
 vi.mock('../connect', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../connect')>()),
   getBankFeedConnect: () => mocks.connect(),
 }))
-vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => ({ rpc: (...a: unknown[]) => mocks.serviceRpc(...a) }) }))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mocks.service }))
 vi.mock('@/lib/cash-accounts/service', () => ({ resolvePsd2LedgerAccount: (...a: unknown[]) => mocks.resolveLedger(...a) }))
 vi.mock('@/lib/cash-accounts/configuration', () => ({
   readBankConfiguration: (...a: unknown[]) => mocks.readConfig(...a),
@@ -183,6 +185,20 @@ describe('startBankFeedConsent', () => {
     })
     expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: null, now: NOW })).toEqual({ ok: false, code: 'BANK_CONNECTION_IN_PROGRESS' })
     // Nothing the company holds could be freed: no second ask, nothing ended.
+    expect(connect.createConsent).toHaveBeenCalledTimes(1)
+    expect(connect.revokeConsent).not.toHaveBeenCalled()
+  })
+
+  it('says the connector key covers no more companies when Connect refuses a company past the key\'s limit', async () => {
+    const connect = fakeConnect({ createConsent: vi.fn().mockRejectedValue(new BankFeedRefusedError('This connector key covers 21 companies; Accounted adds more on request', { code: 'CONNECTOR_COMPANY_LIMIT', status: 403 })) })
+    mocks.door.mockResolvedValue({ ok: true, connect })
+    const { supabase } = stub({
+      ...orgAnswers(),
+      companies: [{ data: { entity_type: 'aktiebolag' }, error: null }],
+      bank_connections: [{ data: [], error: null }],
+    })
+    expect(await startBankFeedConsent({ ...ctx, supabase }, { bic: 'SWEDSESS', method: 'qr', signer, replaceConnectionId: null, now: NOW })).toEqual({ ok: false, code: 'CONNECTOR_COMPANY_LIMIT' })
+    // Not the per-company quota: nothing is freed and nothing asked again.
     expect(connect.createConsent).toHaveBeenCalledTimes(1)
     expect(connect.revokeConsent).not.toHaveBeenCalled()
   })
@@ -1239,7 +1255,10 @@ describe('selectBankFeedAccounts', () => {
     ])
     expect(rpc).toHaveBeenCalledWith('supersede_enable_banking_connection', { p_company_id: 'co-1', p_user_id: 'user-1', p_new: CONNECTION, p_old: EB_ROW })
     expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded', payload: expect.objectContaining({ connectionId: EB_ROW }) }))
-    expect(mocks.runSync).toHaveBeenCalledWith(supabase, expect.objectContaining({ connectionId: CONNECTION, trigger: 'initial', signer }))
+    // The first import writes through the service role, not the person's
+    // session: a switch to another company mid-import refused every row left.
+    expect(mocks.runSync).toHaveBeenCalledWith(mocks.service, expect.objectContaining({ connectionId: CONNECTION, companyId: 'co-1', userId: 'user-1', trigger: 'initial', signer }))
+    expect(mocks.runSync).not.toHaveBeenCalledWith(supabase, expect.anything())
   })
 
   // The same bank connected again (Koppla bank, Förnya) while its older
@@ -1374,8 +1393,10 @@ describe('selectBankFeedAccounts', () => {
       expect(await answer).toMatchObject({ ok: true, data: { sync: null, sync_pending: true, connection: { status: 'active' } } })
       expect(keepAlive).toHaveBeenCalledTimes(1)
       expect(keepAlive.mock.calls[0][0]).toBe(mocks.runSync.mock.results[0].value)
-      // The import still runs as the person: the extended window needs them present.
-      expect(mocks.runSync).toHaveBeenCalledWith(supabase, expect.objectContaining({ trigger: 'initial', signer }))
+      // The person is still present for the bank (the signer: the extended window
+      // needs them), while the rows are written through the service role, so a
+      // company switch during the background part refuses none of them.
+      expect(mocks.runSync).toHaveBeenCalledWith(mocks.service, expect.objectContaining({ trigger: 'initial', signer }))
       expect(INITIAL_SYNC_ANSWER_MS).toBeLessThanOrEqual(30_000)
     })
 
