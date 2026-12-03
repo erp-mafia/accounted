@@ -21035,7 +21035,10 @@
     "description": "An account in one currency, such as PayPal in USD. No bank details are needed: the transactions come with the service's file.",
     "name_label": "Name",
     "currency_label": "Currency",
-    "ledger_hint": "The account is booked on the currency's own 19xx account, such as 1933 for USD, or the next free one.",
+    "ledger_label": "Ledger account",
+    "ledger_placeholder": "Picked automatically",
+    "ledger_hint": "Leave blank or enter an account in 1920-1999.",
+    "ledger_invalid": "Enter an account in 1920-1999.",
     "submit": "Add account",
     "created_toast": "{name} was added on {ledger}"
   },
