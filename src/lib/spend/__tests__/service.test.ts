@@ -974,6 +974,17 @@ describe('reads', () => {
     expect(await getSpendItem(ctx('company-2'), { item_id: 'item-1' })).toMatchObject({ ok: false, code: 'SPEND_ITEM_NOT_FOUND' })
   })
 
+  it("never hands out the provider's receipt download links: a link is a bearer token and this read needs only transactions:read", async () => {
+    h.db.tables.spend_connections.push(connectionRow())
+    h.db.tables.spend_items.push(itemRow())
+    const read = await getSpendItem(ctx(), { item_id: 'item-1' })
+    if (!read.ok || read.dryRun) throw new Error('expected data')
+    expect(read.data.item.expense.files).toEqual([
+      { fileRef: 'file-1', name: 'kvitto.pdf', contentType: 'application/pdf', size: 2048, sha256: 'b'.repeat(64) },
+    ])
+    expect(JSON.stringify(read.data)).not.toContain('files.connect.example.se')
+  })
+
   it('answers an expense or a connection that cannot be read as a read failure, not as missing', async () => {
     h.db.tables.spend_connections.push(connectionRow())
     h.db.tables.spend_items.push(itemRow())

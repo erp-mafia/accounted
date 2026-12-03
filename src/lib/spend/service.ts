@@ -37,6 +37,7 @@ import {
   normalizeItemSummary,
   type SpendConnectionRow,
   type SpendConnectionServerRow,
+  type SpendExpenseModel,
   type SpendItemRow,
   type SpendItemSummaryRow,
 } from './types'
@@ -763,8 +764,30 @@ export async function listSpendItems(
   }
 }
 
+/** A receipt file as a read returns it: without the provider's download link. */
+export type SpendFileReadModel = Omit<SpendExpenseModel['files'][number], 'downloadUrl' | 'downloadExpiresAt'>
+
+/** The stored expense as a read returns it. */
+export type SpendExpenseReadModel = Omit<SpendExpenseModel, 'files'> & { files: SpendFileReadModel[] }
+
+/**
+ * The expense without the provider's receipt download links. A link is a
+ * bearer token for the receipt (the ledger itself fetches it with no
+ * credentials, lib/spend/receipts.ts), while this read needs only
+ * transactions:read; the receipts reach a reader as documents once stored.
+ */
+function withoutReceiptLinks(expense: SpendExpenseModel): SpendExpenseReadModel {
+  return {
+    ...expense,
+    files: (expense.files ?? []).map((file) => {
+      const { downloadUrl: _url, downloadExpiresAt: _expires, ...rest } = file
+      return rest
+    }),
+  }
+}
+
 export interface SpendItemDetail {
-  item: SpendItemRow
+  item: Omit<SpendItemRow, 'expense'> & { expense: SpendExpenseReadModel }
   connection: Pick<SpendConnectionRow, 'id' | 'provider' | 'provider_name' | 'status'> & { settings: SpendSettings }
   description: string
   /** The verifikat this expense books as now, or would book as; empty while something needs a person or the kind books nothing. */
@@ -835,7 +858,7 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
   return {
     ok: true,
     data: {
-      item: row,
+      item: { ...row, expense: withoutReceiptLinks(row.expense) },
       connection: { id: conn.id, provider: conn.provider, provider_name: conn.provider_name, status: conn.status, settings },
       description: spendItemDescription(row.expense, conn.provider_name),
       proposal: { lines },
