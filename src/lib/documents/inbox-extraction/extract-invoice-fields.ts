@@ -408,7 +408,7 @@ export async function fetchOwnCompanyIdentity(
  */
 function missingAsNull<Shape extends z.ZodRawShape>(schema: z.ZodObject<Shape>) {
   const nullableKeys = Object.entries(schema.shape)
-    .filter(([, field]) => !field.safeParse(undefined).success && field.safeParse(null).success)
+    .filter(([, field]) => !z.safeParse(field, undefined).success && z.safeParse(field, null).success)
     .map(([key]) => key)
   return z.preprocess((value) => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
