@@ -104,6 +104,44 @@ describe('the sync schedule', () => {
 })
 
 describe('runOpenPaymentsCron', () => {
+  it('reads every live connection, past the 1000 rows one PostgREST answer holds', async () => {
+    const dueId = 'conn-1000'
+    const now = nextScheduledTime(dueId, NOW)
+    // In id order, the paging key: a thousand never-synced connections of a
+    // company without bank_sync, then one due in its window.
+    const unpaid = Array.from({ length: 1000 }, (_, i) => connection({ id: `conn-${String(i).padStart(4, '0')}`, company_id: 'co-unpaid', last_synced_at: null }, now))
+    const rows = [...unpaid, connection({ id: dueId }, now)]
+    const { supabase, calls } = stub({
+      bank_connections: [
+        { data: [], error: null },
+        // PostgREST's max-rows: at most 1000 rows per answer, without an error.
+        (chain: Array<{ method: string; args: unknown[] }>) => {
+          const [from, to] = (chain.find((c) => c.method === 'range')?.args ?? [0, rows.length - 1]) as [number, number]
+          return { data: rows.slice(from, Math.min(to + 1, from + 1000)), error: null }
+        },
+      ],
+    })
+    const result = await runOpenPaymentsCron(supabase, log, { now })
+    expect(result.skipped.notEntitled).toBe(1000)
+    expect(result.synced).toBe(1)
+    expect(mocks.run).toHaveBeenCalledWith(supabase, expect.objectContaining({ connectionId: dueId }))
+    expect(calls).toContainEqual({ table: 'bank_connections', method: 'order', args: ['id', { ascending: true }] })
+  })
+
+  it('works through the connections oldest sync first, whatever order the pages arrive in', async () => {
+    const now = NOW
+    // Served in id order, freshest sync first: all waited long enough to be caught up.
+    const rows = Array.from({ length: CATCHUP_PER_RUN + 3 }, (_, i) =>
+      connection({ id: `late-${String(i).padStart(2, '0')}`, last_synced_at: new Date(now - (15 + i) * HOUR).toISOString() }, now),
+    ).filter((row) => !isScheduledNow(row.id, now))
+    expect(rows.length).toBeGreaterThan(CATCHUP_PER_RUN)
+    const { supabase } = stub({ bank_connections: [{ data: [], error: null }, { data: rows, error: null }] })
+    const result = await runOpenPaymentsCron(supabase, log, { now })
+    expect(result.caughtUp).toBe(CATCHUP_PER_RUN)
+    const synced = mocks.run.mock.calls.map(([, input]) => (input as { connectionId: string }).connectionId)
+    expect(synced).toEqual(rows.slice(-CATCHUP_PER_RUN).map((row) => row.id).reverse())
+  })
+
   it('removes attempts abandoned for an hour, keeping one a second signatory still has to sign', async () => {
     const { supabase, calls } = stub({
       bank_connections: [

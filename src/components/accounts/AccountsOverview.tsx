@@ -15,8 +15,10 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EllipsisHorizontalIcon } from '@/components/icons'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
+import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import { reconciliationHref } from '@/lib/reconciliation/account-links'
 import { parseAccountKey, type ReconciliationAccount } from '@/lib/reconciliation/schemas'
 
@@ -46,6 +48,8 @@ const COLUMNS = 7
  *
  * A bank row carries "Ta bort konto" (PH 222): the dialog asks removal's dry
  * run and, when the rows must stay, offers to archive the account instead.
+ * One no bank connection holds also carries "Byt bokföringskonto"; a synced
+ * one has it on its connection under Inställningar > Kopplingar.
  */
 export default function AccountsOverview({ autorun = false }: { autorun?: boolean }) {
   const t = useTranslations('accounts_v2')
@@ -54,10 +58,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tRec = useTranslations('reconciliation')
   const tParm = useTranslations('bokslutsbilagor')
   const tRemove = useTranslations('settings_voucher_series')
+  const tLedger = useTranslations('bank_ledger_change')
   const router = useRouter()
   const { data, isLoading, error, mutate } = useSWR<ReconciliationAccount[]>('/api/reconciliation/accounts', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
+  const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
   const accounts = data ?? []
   // A reconnect duplicate stays listed, muted with its marker: it may still
   // hold rows nobody linked.
@@ -143,6 +149,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {a.source.type !== 'psd2' && isBankCashAccount({ ledger_account: a.account_number }) && (
+                  <DropdownMenuItem onSelect={() => setChanging({ id: cashAccountId, label: a.name, ledger: a.account_number })}>
+                    {tLedger('change_title')}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={() => setRemoving({ id: cashAccountId, label: a.name })}>
                   {tRemove('remove_confirm_action')}
                 </DropdownMenuItem>
@@ -175,7 +186,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_review')}</th>
               <th className={cn(TH_CLASS, 'hidden text-right sm:table-cell')}>{tRec('v2_th_unexplained')}</th>
               <th className={cn(TH_CLASS, 'text-right')}>{t('th_balance')}</th>
-              <th className={cn(TH_CLASS, '!pr-0')} aria-hidden />
+              {/* The row menu's width, before there is a row: without it every
+                  column moved left by a button when the accounts landed. */}
+              <th className={cn(TH_CLASS, '!pr-0')} aria-hidden>
+                {canWrite && <span className="block w-7 pointer-coarse:w-10" />}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -243,6 +258,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
         </table>
       </div>
       <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={() => mutate()} />
+      <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={() => mutate()} />
       {/* The binder the reconciliations feed, the way there the Avstämning list carried. */}
       {!isLoading && !error && accounts.length > 0 && (
         <Link href="/reports/bokslutsbilagor" className={cn(QUIET_LINK_CLASS, 'mt-4 inline-block')}>

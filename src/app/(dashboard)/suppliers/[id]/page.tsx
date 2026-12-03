@@ -212,7 +212,7 @@ export default function SupplierDetailPage() {
   }
 
   if (isLoading) {
-    return <DetailPageSkeleton />
+    return <DetailPageSkeleton layout="register" figures />
   }
 
   if (!supplier) {

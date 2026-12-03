@@ -32,6 +32,9 @@ type Key<K extends ReferenceKind, Rest extends readonly unknown[] = []> =
   | readonly [K, string, ...Rest]
   | null
 
+/** The signed-in person's ui_state (lib/hooks/use-ui-state.ts): per person, so no company id. */
+export const USER_UI_STATE_KEY = 'user-ui-state'
+
 export const refKeys = {
   companySettings: (companyId: string | null): Key<'company_settings'> =>
     companyId ? (['company_settings', companyId] as const) : null,

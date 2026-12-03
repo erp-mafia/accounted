@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { getCompanyRole } from '@/lib/auth/require-write'
-import { BankFileAccountIdentitySchema } from '@/lib/api/schemas'
+import { BankFileAccountIdentitySchema, BankFileCurrencyAccountsSchema } from '@/lib/api/schemas'
 import { accountIdentity } from '@/lib/import/bank-file/account-identity'
-import { chooseBankFileLedger, importBankFile, type BankFileRefusal } from '@/lib/import/bank-file/import-file'
+import { chooseBankFileLedgers, importBankFile, type BankFileRefusal } from '@/lib/import/bank-file/import-file'
+import { currenciesWithoutAccount, needsAccountPerCurrency } from '@/lib/import/bank-file/currency-accounts'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { ParsedBankTransaction, BankFileFormatId, BankFileAccountIdentity } from '@/lib/import/bank-file/types'
@@ -22,6 +23,8 @@ interface ExecuteRequest {
   skip_duplicates: boolean
   auto_categorize: boolean
   settlement_account?: string
+  /** Each currency's own ledger, for a file holding several (PayPal, Wise). */
+  currency_accounts?: Record<string, string>
   /** The statement's own account, as the parse route read it from the file. */
   account?: BankFileAccountIdentity | null
 }
@@ -30,7 +33,8 @@ interface ExecuteRequest {
  * POST /api/import/bank-file/execute
  *
  * Executes the import of confirmed bank transactions: the ledger the person
- * picked is checked first, then importBankFile does what every door does.
+ * picked, and for a file in several currencies each currency's own, is
+ * checked first, then importBankFile does what every door does.
  */
 export const POST = withRouteContext(
   'bank_file.execute',
@@ -78,6 +82,26 @@ export const POST = withRouteContext(
         details: { field: 'account', issues: accountPayload.error.issues },
       })
     }
+    const currencyPayload = BankFileCurrencyAccountsSchema.optional().safeParse(body.currency_accounts)
+    if (!currencyPayload.success) {
+      return errorResponseFromCode('VALIDATION_ERROR', opLog, {
+        requestId,
+        details: { field: 'currency_accounts', issues: currencyPayload.error.issues },
+      })
+    }
+    const currencyAccounts = currencyPayload.data
+    // A payment service's download (PayPal) is never the company's bank
+    // account: every currency it holds needs its account named.
+    const missingCurrencies = needsAccountPerCurrency(format) ? currenciesWithoutAccount(transactions, currencyAccounts) : []
+    if (missingCurrencies.length > 0) {
+      const list = missingCurrencies.join(', ')
+      return errorResponseFromCode('VALIDATION_ERROR', opLog, {
+        requestId,
+        details: { field: 'currency_accounts', missing_currencies: missingCurrencies },
+        messageSv: `Välj ett konto för ${list} innan du importerar. Inget importerades.`,
+        messageEn: `Choose an account for ${list} before importing. Nothing was imported.`,
+      })
+    }
     const refused = (refusal: BankFileRefusal) =>
       errorResponseFromCode(refusal.code, opLog, {
         requestId,
@@ -86,10 +110,11 @@ export const POST = withRouteContext(
       })
     const opCtx = { supabase, companyId, userId: user.id, log: opLog }
 
-    const chosen = await chooseBankFileLedger(opCtx, {
+    const chosen = await chooseBankFileLedgers(opCtx, {
       transactions,
       account: accountPayload.data ? accountIdentity(accountPayload.data) : null,
       settlementAccount: settlement_account,
+      currencyAccounts,
     })
     if (!chosen.ok) return refused(chosen)
 
@@ -98,7 +123,8 @@ export const POST = withRouteContext(
       format,
       filename,
       fileHash: file_hash,
-      settlementAccount: chosen.ledger,
+      settlementAccount: chosen.settlementAccount,
+      ...(currencyAccounts ? { currencyAccounts } : {}),
       rawInsertOnly: role === 'viewer',
       // The session writes: a company switch in another tab stops the import
       // with ACTIVE_COMPANY_CHANGED instead of failing every row left.

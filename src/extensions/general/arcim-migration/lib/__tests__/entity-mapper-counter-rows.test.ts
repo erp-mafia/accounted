@@ -73,6 +73,8 @@ function cashPayment(mapped: ReturnType<typeof map>, paymentAccount = '1930'): C
   }).lines
 }
 
+const named = (items: Record<string, unknown>[]) => items.map((item) => [item.account_number, item.description])
+
 const sides = (lines: CreateJournalEntryLineInput[]) =>
   lines
     .filter((l) => l.debit_amount !== 0 || l.credit_amount !== 0)
@@ -256,7 +258,6 @@ describe('mapSupplierInvoice: a Björn Lundén supplier invoice, from its own vo
 
   // BL's detail form names nothing for the account (no accountName, no text),
   // as `bl` states its legs. The row is its account, and is never stored blank.
-  const named = (items: Record<string, unknown>[]) => items.map((item) => [item.account_number, item.description])
 
   it('names a row BL names nothing for by the company\'s own name for the account, as the import reads it', async () => {
     const dto = bl([['2441', -1350], ['2641', 270], ['5410', 480], ['6530', 600]])
@@ -281,15 +282,47 @@ describe('mapSupplierInvoice: a Björn Lundén supplier invoice, from its own vo
     expect(named(mapped.items)).toEqual([['6530', 'Redovisning och bokslut']])
   })
 
-  it('keeps the rows a Fortnox or Visma voucher sends as they are sent, an empty text included', async () => {
-    // Their rows are the provider's own, each with its own text field: an empty one is not ours to fill.
+})
+
+describe('mapSupplierInvoice: the text of a Fortnox or Visma supplier invoice row', () => {
+  it('names a Fortnox or Visma voucher leg that carries no text by the company\'s own name for the account', async () => {
+    // Their supplier rows are the registration voucher's legs, an account and
+    // an amount each, as `fortnox` and `visma` state them.
     const chart = async () => new Map([['4010', 'Varuinköp']])
     const fortnoxRows = fortnox([[2440, -1250], [4010, 1000], [2641, 250]])
     const vismaRows = visma([[2440, 0, 1250], [4010, 1000, 0], [2641, 250, 0]])
 
+    expect(named(map(await nameVoucherRows(fortnoxRows, chart)).items)).toEqual([['4010', 'Varuinköp'], ['2641', '2641']])
+    expect(named(map(await nameVoucherRows(vismaRows, chart)).items)).toEqual([['4010', 'Varuinköp'], ['2641', '2641']])
+  })
+
+  it('never maps a Fortnox or Visma leg without a text: with no name for it, the row says its account', () => {
+    expect(named(map(fortnox([[2440, -1250], [4010, 1000], [2641, 250]])).items)).toEqual([['4010', '4010'], ['2641', '2641']])
+    expect(named(map(visma([[2440, 0, 1250], [4010, 1000, 0], [2641, 250, 0]])).items)).toEqual([['4010', '4010'], ['2641', '2641']])
+  })
+
+  it('keeps the text a Fortnox or Visma row sends, then the provider\'s name for the account, and reads no chart for them', async () => {
+    const chart = vi.fn(async () => new Map([['4010', 'Ur kontoplanen'], ['2641', 'Ur kontoplanen']]))
+    const fortnoxRows = mapFortnoxToSupplierInvoice({
+      GivenNumber: '311', SupplierName: 'Leverantör AB', InvoiceDate: '2026-06-01', Currency: 'SEK', Booked: true, Balance: 1250, Total: 1250,
+      SupplierInvoiceRows: [
+        { Account: 2440, Total: -1250, AccountDescription: 'Leverantörsskulder' },
+        { Account: 4010, Total: 1000, TransactionInformation: 'Varor juni', AccountDescription: 'Inköp material och varor' },
+        { Account: 2641, Total: 250, AccountDescription: 'Debiterad ingående moms' },
+      ],
+    })
+    const vismaRows = visma([[2440, 0, 1250], [4010, 1000, 0], [2641, 250, 0]], {
+      Rows: [
+        { LineNumber: 1, AccountNumber: 2440, DebetAmount: 0, CreditAmount: 1250, AccountName: 'Leverantörsskulder' },
+        { LineNumber: 2, AccountNumber: 4010, DebetAmount: 1000, CreditAmount: 0, TransactionText: 'Varor juni', AccountName: 'Varuinköp' },
+        { LineNumber: 3, AccountNumber: 2641, DebetAmount: 250, CreditAmount: 0, TransactionText: '  ', AccountName: 'Ingående moms' },
+      ],
+    })
+
     expect(await nameVoucherRows(fortnoxRows, chart)).toBe(fortnoxRows)
     expect(await nameVoucherRows(vismaRows, chart)).toBe(vismaRows)
-    expect(named(map(fortnoxRows).items)).toEqual([['4010', ''], ['2641', '']])
-    expect(named(map(vismaRows).items)).toEqual([['4010', ''], ['2641', '']])
+    expect(chart).not.toHaveBeenCalled()
+    expect(named(map(fortnoxRows).items)).toEqual([['4010', 'Varor juni'], ['2641', 'Debiterad ingående moms']])
+    expect(named(map(vismaRows).items)).toEqual([['4010', 'Varor juni'], ['2641', 'Ingående moms']])
   })
 })

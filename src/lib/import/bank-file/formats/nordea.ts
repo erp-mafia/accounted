@@ -89,7 +89,7 @@ export const nordeaFormat: BankFileFormat = {
         date: normalizedDate,
         description: description?.trim() || 'Unknown',
         amount,
-        currency: 'SEK',
+        currency: null,
         balance: isNaN(balance as number) ? null : balance,
         reference: null,
         counterparty: null,

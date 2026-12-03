@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { bankIdSignatoryProof, holdsSignatoryPosition } from '../signatory'
+import { bankIdSignatoryOrgNumbers, bankIdSignatoryProof, holdsSignatoryPosition } from '../signatory'
 
 // Synthetic identifiers only: the org number used across the test suite and a
 // made-up 55699999xx number for another company.
@@ -82,5 +82,44 @@ describe('bankIdSignatoryProof', () => {
       bankid_enrichment: { data: [] },
     })
     await expect(bankIdSignatoryProof(supabase as unknown as SupabaseClient, ['a'], ORG)).rejects.toThrow('bankid identity read failed')
+  })
+})
+
+describe('bankIdSignatoryOrgNumbers', () => {
+  const identity = { user_id: 'a', email_verified_at: '2026-09-01T10:00:00Z', linked_at: '2026-09-01T10:00:00Z' }
+  const enrichment = (roles: Record<string, unknown>[], updatedAt = '2026-11-01T10:00:00Z') => ({
+    user_id: 'a',
+    updated_at: updatedAt,
+    company_roles: roles,
+  })
+
+  it('keeps the numbers the person signs for, from one read of their roles', async () => {
+    const { supabase } = createRowsMockSupabase({
+      bankid_identities: [identity],
+      bankid_enrichment: [enrichment([role(['LE']), role(['SU'], { companyRegistrationNumber: ELSEWHERE })])],
+    })
+    await expect(
+      bankIdSignatoryOrgNumbers(supabase as unknown as SupabaseClient, ['a'], [ELSEWHERE, ORG]),
+    ).resolves.toEqual([ORG])
+    expect(supabase.from.mock.calls.map(([table]) => table).sort()).toEqual(['bankid_enrichment', 'bankid_identities'])
+  })
+
+  it('keeps none without a proven link, with roles older than the link, or for no numbers', async () => {
+    const svc = (identities: Record<string, unknown>[], updatedAt?: string) =>
+      createRowsMockSupabase({ bankid_identities: identities, bankid_enrichment: [enrichment([role(['LE'])], updatedAt)] })
+        .supabase as unknown as SupabaseClient
+    await expect(bankIdSignatoryOrgNumbers(svc([]), ['a'], [ORG])).resolves.toEqual([])
+    await expect(bankIdSignatoryOrgNumbers(svc([identity], '2026-08-31T10:00:00Z'), ['a'], [ORG])).resolves.toEqual([])
+    await expect(bankIdSignatoryOrgNumbers(svc([identity]), ['a'], [])).resolves.toEqual([])
+  })
+
+  it('throws when a read fails: not knowing is no proof', async () => {
+    const { supabase } = createTableMockSupabase({
+      bankid_identities: { data: [identity] },
+      bankid_enrichment: { data: null, error: { message: 'boom' } },
+    })
+    await expect(bankIdSignatoryOrgNumbers(supabase as unknown as SupabaseClient, ['a'], [ORG])).rejects.toThrow(
+      'bankid enrichment read failed',
+    )
   })
 })

@@ -13,6 +13,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { PageHeader } from '@/components/ui/page-header'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
@@ -149,7 +150,9 @@ export default function SettlementsPage() {
     <div className="space-y-8">
       <PageHeader
         parent={{ label: tNav('v3_invoices'), href: '/invoices' }}
-        title={overview ? tw('title') : t('nav_title')}
+        // The menu's own name (design.md convention 2). It was replaced by one
+        // with the provider in it once that had loaded, which moved the "?".
+        title={t('nav_title')}
         help={<HelpPopover>{tw('help')}</HelpPopover>}
         action={
           canWrite && bookable.length > 0 ? (
@@ -163,18 +166,19 @@ export default function SettlementsPage() {
       {loadFailed && !overview && <LoadError title={t('load_failed')} onRetry={() => void load()} />}
 
       {!overview && !loadFailed && (
-        <LateReveal>
-          <Skeleton className="mb-3 h-3 w-40" />
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <div>
+          <LateReveal><Skeleton className="mb-3 h-3 w-40" /></LateReveal>
+          <TableSkeleton
+            rows={4}
+            columns={[
+              { bar: 'w-20' },
+              { bar: 'w-16' },
+              { bar: 'w-40', cell: 'w-full' },
+              { bar: 'w-20', right: true },
+              { bar: 'w-16', right: true },
+            ]}
+          />
+        </div>
       )}
 
       {/* A failed reload keeps the lists on screen and takes the place of the

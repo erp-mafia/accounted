@@ -35,6 +35,11 @@
  *     the save while the accounts are apart, set aside after it
  *     (lib/cash-accounts/move-twins.ts).
  * A dry run answers the moves with their counts and writes nothing.
+ *
+ * An account no bank connection holds (a payment service, a currency account,
+ * an account fed by statement files) has no selection to save:
+ * changeUnconnectedAccountLedger re-ledgers its row in place by the same
+ * rules, inside the bank accounts' 1920-1999.
  */
 
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -51,6 +56,7 @@ import {
 } from '@/lib/cash-accounts/configuration'
 import { currencyKey, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 import { bankAccountLabel, ibanLast4 } from '@/lib/cash-accounts/selection-refusal'
+import { ensureChartAccount } from '@/lib/cash-accounts/invoice-payee'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import type { LedgerMoveTwinsPlan } from '@/lib/cash-accounts/move-twins'
 import { LEDGER_MOVE_TWINS } from '@/lib/composition/ledger-move-twins'
@@ -82,6 +88,12 @@ export interface LedgerChangeMove {
 export interface LedgerChangeView {
   connection_id: string
   moves: LedgerChangeMove[]
+}
+
+/** The change named by cash account: an account no connection holds has neither a connection nor a uid. */
+export interface CashAccountLedgerChangeView {
+  connection_id: string | null
+  moves: Array<Omit<LedgerChangeMove, 'uid'> & { uid?: string }>
 }
 
 /** The fields of a bank_connections.accounts_data entry read here, for both aggregators. */
@@ -445,21 +457,104 @@ export interface CashAccountLedgerRequest {
   ledger_account: string
 }
 
+type NamedCashRow = CashRow & { name: string | null }
+
+/**
+ * Re-ledger one account that no bank connection holds. The row is the
+ * account, so its unbooked transactions, payee details and primary flag stay
+ * with it and posted verifikat stay where they are, as for a synced account.
+ * Both numbers are bank accounts (1920-1999): a clearing account (Stripe
+ * 1686), a till or a company card is found by its own number and never moves.
+ * A number any other row holds is taken; nothing is merged. The UPDATE carries
+ * what was read, so an account a bank connection took over meanwhile, or one
+ * already moved, is refused. audit_cash_accounts_routing logs the change.
+ */
+async function changeUnconnectedAccountLedger(
+  ctx: OperationContext,
+  account: NamedCashRow,
+  toLedger: string,
+  options: { dryRun?: boolean },
+): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
+  if (!isBankCashAccount(account) || !isBankCashAccount({ ledger_account: toLedger })) {
+    return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
+  }
+  const view: CashAccountLedgerChangeView = { connection_id: null, moves: [] }
+  if (account.ledger_account !== toLedger) {
+    // Its own sentence: the registered one offers the next free number, which only a new account gets.
+    const taken: Failure = {
+      ok: false,
+      code: 'CASH_ACCOUNT_LEDGER_TAKEN',
+      messageSv: `${toLedger} används redan av ett annat bankkonto eller företagskort i företaget. Välj ett annat bokföringskonto.`,
+      details: { ledger_account: toLedger },
+    }
+    const { data: holder, error: holderError } = await ctx.supabase
+      .from('cash_accounts')
+      .select('id')
+      .eq('company_id', ctx.companyId)
+      .eq('ledger_account', toLedger)
+      .maybeSingle()
+    if (holderError) return saveFailure(holderError)
+    if (holder) return taken
+
+    try {
+      const counts = await rowCounts(ctx, account.id)
+      view.moves.push({
+        name: account.name?.trim() || null,
+        iban_last4: ibanLast4(account.iban) ?? null,
+        currency: account.currency.toUpperCase(),
+        cash_account_id: account.id,
+        from_ledger: account.ledger_account,
+        to_ledger: toLedger,
+        booked_rows: counts.booked,
+        unbooked_rows: counts.unbooked,
+        swapped: false,
+      })
+      if (!options.dryRun) {
+        await ensureChartAccount(ctx.supabase, ctx.companyId, ctx.userId, toLedger, `Bankkonto ${account.currency.toUpperCase()}`)
+      }
+    } catch (error) {
+      return saveFailure(error)
+    }
+
+    if (!options.dryRun) {
+      const { data: moved, error } = await retryWhileCashAccountBusy(
+        async () => ctx.supabase
+          .from('cash_accounts')
+          .update({ ledger_account: toLedger })
+          .eq('company_id', ctx.companyId)
+          .eq('id', account.id)
+          .eq('ledger_account', account.ledger_account)
+          .is('bank_connection_id', null)
+          .select('id'),
+        (outcome) => isCashAccountBusy(outcome.error),
+      )
+      // UNIQUE (company_id, ledger_account): another row took it since the read.
+      if (error?.code === '23505') return taken
+      if (error) return saveFailure(error)
+      if ((moved ?? []).length === 0) return { ok: false, code: 'BANK_CONFIGURATION_CHANGED' }
+      ctx.log.info('unconnected account ledger changed', { cashAccountId: account.id, from: account.ledger_account, to: toLedger })
+    }
+  }
+  if (options.dryRun) return { ok: true, dryRun: true, preview: { ...view } }
+  return { ok: true, data: view }
+}
+
 const LEDGER_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan byta bokföringskonto på ett bankkonto.'
 
 /**
  * The same change, named by the cash accounts an agent lists
  * (gnubok_list_cash_accounts) instead of the connection's account uids: the
- * door of operation cash-accounts.change-ledgers (crm#1663). Every named
- * account must be synced by one bank connection; the rest is
- * changeBankAccountLedgers. Owner/admin only, on a dry run too, so a stage is
- * refused up front and the approval checks the approving user.
+ * door of operation cash-accounts.change-ledgers (crm#1663) and of the Konton
+ * list. Either every named account is synced by one bank connection
+ * (changeBankAccountLedgers), or it is one account no connection holds
+ * (changeUnconnectedAccountLedger). Owner/admin only, on a dry run too, so a
+ * stage is refused up front and the approval checks the approving user.
  */
 export async function changeCashAccountLedgers(
   ctx: OperationContext,
   input: { accounts: CashAccountLedgerRequest[] },
   options: { dryRun?: boolean } = {},
-): Promise<OperationOutcome<LedgerChangeView>> {
+): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
   const denied = await requireCompanyAdmin(ctx, LEDGER_ADMIN_MESSAGE)
   if (denied) return denied
   const requests = input.accounts
@@ -470,18 +565,22 @@ export async function changeCashAccountLedgers(
 
   const { data, error } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, bank_connection_id, external_uid')
+    .select('id, name, ledger_account, bank_connection_id, external_uid, iban, currency')
     .eq('company_id', ctx.companyId)
     .in('id', ids)
   if (error) return saveFailure(error)
-  const rows = new Map(
-    ((data ?? []) as Array<{ id: string; bank_connection_id: string | null; external_uid: string | null }>).map((r) => [r.id, r]),
-  )
+  const rows = new Map(((data ?? []) as NamedCashRow[]).map((r) => [r.id, r]))
   const missing = ids.find((id) => !rows.has(id))
   if (missing) return { ok: false, code: 'CASH_ACCOUNT_NOT_FOUND', details: { cash_account_id: missing } }
-  // An account no bank connection syncs has no bank feed to follow it: its
-  // ledger account is not this door's to change.
-  const unsynced = ids.find((id) => !rows.get(id)!.bank_connection_id || !rows.get(id)!.external_uid)
+  // An account no connection holds is its own save, so it is named alone: two
+  // such saves, or one beside a connection's, could not be all or nothing.
+  const unconnected = ids.find((id) => !rows.get(id)!.bank_connection_id)
+  if (unconnected) {
+    if (ids.length > 1) return invalid('unconnected_account_alone', { cash_account_id: unconnected })
+    return changeUnconnectedAccountLedger(ctx, rows.get(unconnected)!, requests[0].ledger_account, options)
+  }
+  // Held by a connection that does not sync it: nothing there to save it on.
+  const unsynced = ids.find((id) => !rows.get(id)!.external_uid)
   if (unsynced) return invalid('not_bank_connected', { cash_account_id: unsynced })
   const connections = new Set(ids.map((id) => rows.get(id)!.bank_connection_id!))
   if (connections.size > 1) return invalid('several_connections')

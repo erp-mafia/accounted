@@ -156,8 +156,9 @@ export interface PeppolChannelInput {
 }
 
 /**
- * The buyer's Peppol id is 0007 plus the organisationsnummer, so the
- * customer must be a Swedish business whose number is a legal person's. The
+ * The buyer's organisationsnummer is in every e-faktura and is its Peppol
+ * id (0007) unless the card holds one of its own (customers.peppol_id), so
+ * the customer must be a Swedish business whose number is a legal person's. The
  * generator refuses anything else (lib/invoices/peppol-bis-billing.ts:
  * BUYER_TYPE_UNSUPPORTED, BUYER_ORG_NUMBER_INVALID,
  * BUYER_PARTICIPANT_IDENTIFIER_UNSUPPORTED).

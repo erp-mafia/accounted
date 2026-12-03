@@ -36,3 +36,23 @@ export function skattekontoRowMatchesHistoryFilter(
 ): boolean {
   return filter === 'all' && row.is_ignored !== true
 }
+
+const HISTORY_FILTERS: readonly HistoryFilter[] = ['all', 'business', 'private', 'ignored']
+
+/**
+ * The address parameter that opens Transaktioner's Alla on one chip
+ * (?view=history&filter=ignored), so a link from another page lands where its
+ * rows are. A link without it, or with an unknown value, opens on Alla.
+ */
+export const HISTORY_FILTER_PARAM = 'filter'
+
+/** The chip an address names, or null when it names none. */
+export function historyFilterFromParam(value: string | null | undefined): HistoryFilter | null {
+  return HISTORY_FILTERS.find((f) => f === value) ?? null
+}
+
+/**
+ * Alla under Ignorerade, where an ignored bank row is restored one by one:
+ * the way to the rows another page marked (Att bokföra's "Visa ignorerade").
+ */
+export const IGNORED_ROWS_HREF = `/transactions?view=history&${HISTORY_FILTER_PARAM}=ignored`

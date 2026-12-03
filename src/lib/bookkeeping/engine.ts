@@ -2443,9 +2443,29 @@ export interface MatchBatchAllocationInput {
    */
   debtLines?: SupplierDebtLine[]
   /**
+   * A customer batch: the ROT/RUT begäran Skatteverket paid in the same
+   * deposit, each with the payout verifikat's lines without the bank leg
+   * (planBatchRotRutPayouts, lib/invoices/batch-rot-rut-payouts.ts), sent as
+   * p_payout_lines (migration 20261201233000). Empty or omitted: the
+   * parameter is not sent. Sent to a database without it, the call answers
+   * PGRST202: a refusal, never a booking without the payout.
+   */
+  payoutLines?: Array<{
+    request_id: string
+    amount: number
+    lines: Array<{
+      account_number: string
+      debit_amount: number
+      credit_amount: number
+      line_description?: string
+      dimensions?: Record<string, string>
+    }>
+  }>
+  /**
    * The posting port's events, one per allocation (sale.payment_received or
-   * purchase.paid), linked to the samlingsverifikat before its number is
-   * drawn. Omitted: the RPC is called as before.
+   * purchase.paid) and one per ROT/RUT payout row (se.rot_rut.payout_received),
+   * linked to the samlingsverifikat before its number is drawn. Omitted: the
+   * RPC is called as before.
    */
   businessEvents?: SqlBusinessEventLink
 }
@@ -2483,6 +2503,7 @@ export async function commitMatchBatchAllocation(
       ...(input.feeLines?.length ? { p_fee_lines: input.feeLines } : {}),
       ...(input.cashLines && Object.keys(input.cashLines).length > 0 ? { p_cash_lines: input.cashLines } : {}),
       ...(input.debtLines?.length ? { p_debt_lines: input.debtLines } : {}),
+      ...(input.payoutLines?.length ? { p_payout_lines: input.payoutLines } : {}),
       ...events,
     }),
   )

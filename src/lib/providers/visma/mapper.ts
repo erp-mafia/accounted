@@ -371,10 +371,14 @@ export function mapVismaToSupplierInvoice(raw: Record<string, unknown>): Supplie
     const rowAmount = roundOre(debit - credit);
     return {
       id: String(row['LineNumber'] ?? idx + 1),
-      description: row['TransactionText'] as string | undefined,
+      // The row's own text, else Visma's name for the account. Neither: the
+      // row, marked `voucherRow`, is named by its account where the company's
+      // chart is at hand (the importer's nameVoucherRows), never stored blank.
+      description: nonEmptyString(row['TransactionText']) ?? nonEmptyString(row['AccountName']),
       quantity: row['Quantity'] as number | undefined,
       lineExtensionAmount: amount(rowAmount, currency),
       accountNumber: row['AccountNumber'] != null ? String(row['AccountNumber']) : undefined,
+      voucherRow: true,
     };
   });
 

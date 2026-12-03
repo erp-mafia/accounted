@@ -87,7 +87,9 @@ vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => {
       if (h.scenario.invoicePoolFails) throw new Error('invoice pool read failed')
       return { invoices: h.scenario.invoices }
     },
-    bestInvoiceMatch: (tx: Transaction, pool: { invoices: FixtureInvoice[] }, minConfidence: number) => {
+    // What the ingest matcher asks. The fake scorer never ties, and the trace
+    // keeps the scorer's earlier name so the recorded passes stay comparable.
+    offeredInvoiceMatch: (tx: Transaction, pool: { invoices: FixtureInvoice[] }, minConfidence: number) => {
       h.trace.push({ call: 'bestInvoiceMatch', tx: tx.id, minConfidence })
       if (tx.description === 'KASTA') throw new Error('scorer failed')
       const byRef = tx.reference ? pool.invoices.find((inv) => inv.ocr === tx.reference) : undefined

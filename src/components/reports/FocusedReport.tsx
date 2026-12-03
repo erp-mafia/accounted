@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { EmptyNoFiscalYear, EmptyState } from '@/components/ui/empty-state'
 import { ReportBodyLoading, ReportPageLoading } from '@/components/reports/ReportLoading'
+import { StepBarSkeleton } from '@/components/ui/step-bar'
 import { REPORT_FILTER_SLOT_ID, REPORT_TOOLBAR_SLOT_ID } from '@/components/reports/ReportExportMenu'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
@@ -39,7 +40,14 @@ const ResultatrapportView = dynamic(() => import('./lazy-views/ResultatrapportVi
 const ResultatrapportMonthsView = dynamic(() => import('./lazy-views/ResultatrapportMonthsView'), { loading: ReportBodyLoading })
 const BalansrapportView = dynamic(() => import('./lazy-views/BalansrapportView'), { loading: ReportBodyLoading })
 // Standalone: the view owns its title bar, so the import stage shows one too.
-const VatDeclarationView = dynamic(() => import('./lazy-views/VatDeclarationView'), { loading: ReportPageLoading })
+const VatDeclarationView = dynamic(() => import('./lazy-views/VatDeclarationView'), {
+  loading: () => (
+    <>
+      <ReportPageLoading />
+      <StepBarSkeleton />
+    </>
+  ),
+})
 const SupplierLedgerView = dynamic(() => import('./lazy-views/SupplierLedgerView'), { loading: ReportBodyLoading })
 const GeneralLedgerView = dynamic(() => import('./lazy-views/GeneralLedgerView'), { loading: ReportBodyLoading })
 const JournalRegisterView = dynamic(() => import('./lazy-views/JournalRegisterView'), { loading: ReportBodyLoading })
@@ -117,10 +125,12 @@ function FocusedReportInner({
   slug,
   initialPeriods,
   initialCompanyId,
+  ownerTaxHref,
 }: {
   slug: string
   initialPeriods: FiscalPeriod[]
   initialCompanyId: string | null
+  ownerTaxHref: string | null
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -353,6 +363,7 @@ function FocusedReportInner({
           filesInk2={filesInk2}
           filesInk3={filesInk3}
           drilldown={accountDrilldown}
+          ownerTaxHref={ownerTaxHref}
         />
       ) : (
         <EmptyNoFiscalYear />
@@ -374,6 +385,7 @@ function FocusedView({
   filesInk3,
   drilldown,
   resultView,
+  ownerTaxHref,
 }: {
   slug: string
   reportName: string
@@ -387,6 +399,8 @@ function FocusedView({
   filesInk3: boolean
   drilldown: AccountDrilldown
   resultView: ResultatrapportViewChoice
+  /** Where the owner's K10 underlag lives (Bolaget › Ägarskatt), when the company has it. */
+  ownerTaxHref: string | null
 }) {
   switch (slug) {
     case 'resultatrapport':
@@ -415,7 +429,7 @@ function FocusedView({
     case 'ne-declaration':
       return isEnskildFirma ? <NEDeclarationView periodId={periodId} /> : <ReportNotApplicable />
     case 'ink2-declaration':
-      return filesInk2 ? <INK2DeclarationView periodId={periodId} /> : <ReportNotApplicable />
+      return filesInk2 ? <INK2DeclarationView periodId={periodId} ownerTaxHref={ownerTaxHref} /> : <ReportNotApplicable />
     case 'ink3-declaration':
       return filesInk3 ? <INK3UnderlagView key={periodId} periodId={periodId} /> : <ReportNotApplicable />
     case 'huvudbok':
@@ -445,10 +459,13 @@ export function FocusedReport({
   slug,
   initialPeriods,
   initialCompanyId,
+  ownerTaxHref = null,
 }: {
   slug: string
   initialPeriods: FiscalPeriod[]
   initialCompanyId: string | null
+  /** The INK2 page's link to the owner's K10 underlag; null where the company has no Ägarskatt. */
+  ownerTaxHref?: string | null
 }) {
   return (
     <Suspense fallback={<div className="space-y-8" />}>
@@ -456,6 +473,7 @@ export function FocusedReport({
         slug={slug}
         initialPeriods={initialPeriods}
         initialCompanyId={initialCompanyId}
+        ownerTaxHref={ownerTaxHref}
       />
     </Suspense>
   )

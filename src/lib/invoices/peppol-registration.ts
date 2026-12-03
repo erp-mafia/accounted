@@ -9,7 +9,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { isLegalPersonOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
-import { getErrorEntry, hasErrorEntry } from '@/lib/errors/structured-errors'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { peppolRefusalCode } from './peppol-refusal-code'
 import {
   PEPPOL_BIS_BILLING_INVOICE_DOCUMENT_TYPE_ID,
   PEPPOL_BIS_BILLING_PROFILE_ID,
@@ -153,6 +154,7 @@ const PERMANENT_TRANSPORT_CODES = new Set([
   'CONNECTOR_PEPPOL_PARTICIPANT_TAKEN',
   'CONNECTOR_PEPPOL_PARTICIPANT_PUBLISHED_ELSEWHERE',
   'CONNECTOR_QUOTA_EXCEEDED',
+  'CONNECTOR_COMPANY_LIMIT',
   'PEPPOL_REGISTRATION_CAP_REACHED',
   'PEPPOL_RECEIVING_UNSUPPORTED',
 ])
@@ -181,20 +183,6 @@ const TRANSIENT_TRANSPORT_CODES: ReadonlySet<string> = new Set([
 
 /** The one transport answer meaning the hosted side does not hold the identifier for this key. */
 const NOT_HELD_TRANSPORT_CODE = 'CONNECTOR_NOT_OWNED'
-
-/**
- * What goes into last_error_code. The transport code is kept only when the
- * registry has text for it AND the code is a verdict of its own:
- * CONNECTOR_UPSTREAM_ERROR and HTTP_<n> are wrappers around whatever the
- * access point said (a permanent Qvalia refusal arrives as UPSTREAM_ERROR),
- * so storing them would show retry advice for a refusal. Everything else
- * stores the verdict itself.
- */
-function persistedErrorCode(transportCode: string | null, verdict: string): string {
-  if (!transportCode) return verdict
-  if (transportCode === 'CONNECTOR_UPSTREAM_ERROR' || /^HTTP_\d+$/.test(transportCode)) return verdict
-  return hasErrorEntry(transportCode) ? transportCode : verdict
-}
 
 /**
  * Whether "try again" can change anything: a failed attempt (failed, or
@@ -431,7 +419,7 @@ export async function registerCompanyForPeppolReceiving(args: {
     const reason = failure.transportCode ?? code
     await service
       .from('peppol_registrations')
-      .update({ status: 'failed', last_error: failure.raw, last_error_code: persistedErrorCode(failure.transportCode, code) })
+      .update({ status: 'failed', last_error: failure.raw, last_error_code: peppolRefusalCode(failure.transportCode, code) })
       .eq('id', rowId)
     if (isPassthroughCode(code)) return { ok: false, code }
     return { ok: false, code, detail: failure.detail, reason }
@@ -498,7 +486,7 @@ export async function deregisterCompanyFromPeppolReceiving(args: {
     const reason = failure.transportCode ?? code
     await service
       .from('peppol_registrations')
-      .update({ last_error: failure.raw, last_error_code: persistedErrorCode(failure.transportCode, code) })
+      .update({ last_error: failure.raw, last_error_code: peppolRefusalCode(failure.transportCode, code) })
       .eq('id', existing.id)
     if (code === 'PEPPOL_RECEIVING_UNSUPPORTED') return { ok: false, code }
     return { ok: false, code, detail: failure.detail, reason }

@@ -178,8 +178,8 @@
         "previous": 112501
       },
       "AretsResultatEgetKapital": {
-        "current": -1509440,
-        "previous": -1358496
+        "current": -1989442,
+        "previous": -1790498
       },
       "Periodiseringsfonder": {
         "current": 64000,
@@ -202,122 +202,122 @@
         "previous": 62100
       },
       "OvrigaAvsattningar": {
-        "current": 70000,
-        "previous": 63000
+        "current": 141001,
+        "previous": 126901
       },
       "Obligationslan": {
-        "current": 71001,
-        "previous": 63901
-      },
-      "CheckrakningskreditLangfristig": {
         "current": 72000,
         "previous": 64800
       },
-      "OvrigaLangfristigaSkulderKreditinstitut": {
+      "CheckrakningskreditLangfristig": {
         "current": 73000,
         "previous": 65700
       },
-      "SkulderKoncernforetagLangfristiga": {
+      "OvrigaLangfristigaSkulderKreditinstitut": {
         "current": 74001,
         "previous": 66601
       },
-      "SkulderIntresseforetagGemensamtStyrdaForetagLangfristiga": {
+      "SkulderKoncernforetagLangfristiga": {
         "current": 75000,
         "previous": 67500
       },
-      "SkulderOvrigaForetagAgarintresseLangfristiga": {
+      "SkulderIntresseforetagGemensamtStyrdaForetagLangfristiga": {
         "current": 76000,
         "previous": 68400
       },
-      "OvrigaLangfristigaSkulder": {
+      "SkulderOvrigaForetagAgarintresseLangfristiga": {
         "current": 77001,
         "previous": 69301
       },
-      "ForskottFranKunder": {
+      "OvrigaLangfristigaSkulder": {
         "current": 78000,
         "previous": 70200
       },
-      "CheckrakningskreditKortfristig": {
+      "ForskottFranKunder": {
         "current": 79000,
         "previous": 71100
       },
-      "OvrigaKortfristigaSkulderKreditinstitut": {
+      "CheckrakningskreditKortfristig": {
         "current": 80001,
         "previous": 72001
       },
-      "PagaendeArbetenAnnansRakningKortfristigaSkulder": {
+      "OvrigaKortfristigaSkulderKreditinstitut": {
         "current": 81000,
         "previous": 72900
       },
-      "FaktureradEjUpparbetadIntakt": {
+      "PagaendeArbetenAnnansRakningKortfristigaSkulder": {
         "current": 82000,
         "previous": 73800
       },
-      "Leverantorsskulder": {
+      "FaktureradEjUpparbetadIntakt": {
         "current": 83001,
         "previous": 74701
       },
-      "Vaxelskulder": {
+      "Leverantorsskulder": {
         "current": 84000,
         "previous": 75600
       },
-      "SkulderKoncernforetagKortfristiga": {
+      "Vaxelskulder": {
         "current": 85000,
         "previous": 76500
       },
+      "SkulderKoncernforetagKortfristiga": {
+        "current": 173001,
+        "previous": 155701
+      },
       "SkulderIntresseforetagGemensamtStyrdaForetagKortfristiga": {
-        "current": 86001,
-        "previous": 77401
+        "current": 177001,
+        "previous": 159301
       },
       "SkulderOvrigaForetagAgarintresseKortfristiga": {
-        "current": 87000,
-        "previous": 78300
+        "current": 181000,
+        "previous": 162900
       },
       "Skatteskulder": {
-        "current": 89235,
-        "previous": 80311
+        "current": 93235,
+        "previous": 83912
       },
       "OvrigaKortfristigaSkulder": {
-        "current": 362002,
-        "previous": 325802
+        "current": 475002,
+        "previous": 427501
       },
       "UpplupnaKostnaderForutbetaldaIntakter": {
-        "current": 93000,
-        "previous": 83700
+        "current": 98001,
+        "previous": 88201
       }
     },
     "totals": {
       "rorelseintakter": {
-        "current": -1508940,
-        "previous": -1357996
+        "current": -1988942,
+        "previous": -1789998
       },
       "rorelsekostnader": {
         "current": 500,
         "previous": 500
       },
       "rorelseresultat": {
-        "current": -1509440,
-        "previous": -1358496
+        "current": -1989442,
+        "previous": -1790498
       },
       "finansiellaPoster": {
         "current": 0,
         "previous": 0
       },
       "resultatEfterFinansiellaPoster": {
-        "current": -1509440,
-        "previous": -1358496
+        "current": -1989442,
+        "previous": -1790498
       },
       "bokslutsdispositioner": {
         "current": 0,
         "previous": 0
       },
       "resultatForeSkatt": {
-        "current": -1509440,
-        "previous": -1358496
+        "current": -1989442,
+        "previous": -1790498
       },
       "aretsResultat": {
-        "current": -1509440,
-        "previous": -1358496
+        "current": -1989442,
+        "previous": -1790498
       },
       "anlaggningstillgangar": {
         "current": 405010,
@@ -364,28 +364,28 @@
         "previous": 359102
       },
       "frittEgetKapital": {
-        "current": -1323439,
-        "previous": -1191095
+        "current": -1803441,
+        "previous": -1623097
       },
       "egetKapital": {
-        "current": -924436,
-        "previous": -831993
+        "current": -1404438,
+        "previous": -1263995
       },
       "obeskattadeReserver": {
         "current": 262001,
         "previous": 235801
       },
       "avsattningar": {
-        "current": 207001,
-        "previous": 186301
+        "current": 278002,
+        "previous": 250202
       },
       "langfristigaSkulder": {
-        "current": 518003,
-        "previous": 466203
+        "current": 525002,
+        "previous": 472502
       },
       "kortfristigaSkulder": {
-        "current": 1369240,
-        "previous": 1232316
+        "current": 1771242,
+        "previous": 1594118
       },
       "egetKapitalSkulder": {
         "current": 1431809,
@@ -827,22 +827,22 @@
         },
         {
           "label": "Årets resultat",
-          "current": -1509440,
-          "previous": -1358496,
+          "current": -1989442,
+          "previous": -1790498,
           "semantic_key": "balance_sheet_current_year_result",
           "indent": 2
         },
         {
           "label": "Summa fritt eget kapital",
-          "current": -1323439,
-          "previous": -1191095,
+          "current": -1803441,
+          "previous": -1623097,
           "is_total": true,
           "indent": 1
         },
         {
           "label": "Summa eget kapital",
-          "current": -924436,
-          "previous": -831993,
+          "current": -1404438,
+          "previous": -1263995,
           "semantic_key": "balance_sheet_equity_total",
           "is_total": true
         },
@@ -898,14 +898,14 @@
         },
         {
           "label": "Övriga avsättningar",
-          "current": 70000,
-          "previous": 63000,
+          "current": 141001,
+          "previous": 126901,
           "indent": 1
         },
         {
           "label": "Summa avsättningar",
-          "current": 207001,
-          "previous": 186301,
+          "current": 278002,
+          "previous": 250202,
           "is_total": true
         },
         {
@@ -917,50 +917,50 @@
         },
         {
           "label": "Obligationslån",
-          "current": 71001,
-          "previous": 63901,
-          "indent": 1
-        },
-        {
-          "label": "Checkräkningskredit",
           "current": 72000,
           "previous": 64800,
           "indent": 1
         },
         {
-          "label": "Övriga skulder till kreditinstitut",
+          "label": "Checkräkningskredit",
           "current": 73000,
           "previous": 65700,
           "indent": 1
         },
         {
-          "label": "Skulder till koncernföretag",
+          "label": "Övriga skulder till kreditinstitut",
           "current": 74001,
           "previous": 66601,
           "indent": 1
         },
         {
-          "label": "Skulder till intresseföretag och gemensamt styrda företag",
+          "label": "Skulder till koncernföretag",
           "current": 75000,
           "previous": 67500,
           "indent": 1
         },
         {
-          "label": "Skulder till övriga företag som det finns ett ägarintresse i",
+          "label": "Skulder till intresseföretag och gemensamt styrda företag",
           "current": 76000,
           "previous": 68400,
           "indent": 1
         },
         {
-          "label": "Övriga skulder",
+          "label": "Skulder till övriga företag som det finns ett ägarintresse i",
           "current": 77001,
           "previous": 69301,
           "indent": 1
         },
         {
+          "label": "Övriga skulder",
+          "current": 78000,
+          "previous": 70200,
+          "indent": 1
+        },
+        {
           "label": "Summa långfristiga skulder",
-          "current": 518003,
-          "previous": 466203,
+          "current": 525002,
+          "previous": 472502,
           "is_total": true
         },
         {
@@ -972,86 +972,86 @@
         },
         {
           "label": "Förskott från kunder",
-          "current": 78000,
-          "previous": 70200,
-          "indent": 1
-        },
-        {
-          "label": "Checkräkningskredit",
           "current": 79000,
           "previous": 71100,
           "indent": 1
         },
         {
-          "label": "Övriga skulder till kreditinstitut",
+          "label": "Checkräkningskredit",
           "current": 80001,
           "previous": 72001,
           "indent": 1
         },
         {
-          "label": "Pågående arbete för annans räkning",
+          "label": "Övriga skulder till kreditinstitut",
           "current": 81000,
           "previous": 72900,
           "indent": 1
         },
         {
-          "label": "Fakturerad men ej upparbetad intäkt",
+          "label": "Pågående arbete för annans räkning",
           "current": 82000,
           "previous": 73800,
           "indent": 1
         },
         {
-          "label": "Leverantörsskulder",
+          "label": "Fakturerad men ej upparbetad intäkt",
           "current": 83001,
           "previous": 74701,
           "indent": 1
         },
         {
-          "label": "Växelskulder",
+          "label": "Leverantörsskulder",
           "current": 84000,
           "previous": 75600,
           "indent": 1
         },
         {
-          "label": "Skulder till koncernföretag",
+          "label": "Växelskulder",
           "current": 85000,
           "previous": 76500,
           "indent": 1
         },
         {
+          "label": "Skulder till koncernföretag",
+          "current": 173001,
+          "previous": 155701,
+          "indent": 1
+        },
+        {
           "label": "Skulder till intresseföretag och gemensamt styrda företag",
-          "current": 86001,
-          "previous": 77401,
+          "current": 177001,
+          "previous": 159301,
           "indent": 1
         },
         {
           "label": "Skulder till övriga företag som det finns ett ägarintresse i",
-          "current": 87000,
-          "previous": 78300,
+          "current": 181000,
+          "previous": 162900,
           "indent": 1
         },
         {
           "label": "Skatteskulder",
-          "current": 89235,
-          "previous": 80311,
+          "current": 93235,
+          "previous": 83912,
           "indent": 1
         },
         {
           "label": "Övriga skulder",
-          "current": 362002,
-          "previous": 325802,
+          "current": 475002,
+          "previous": 427501,
           "indent": 1
         },
         {
           "label": "Upplupna kostnader och förutbetalda intäkter",
-          "current": 93000,
-          "previous": 83700,
+          "current": 98001,
+          "previous": 88201,
           "indent": 1
         },
         {
           "label": "Summa kortfristiga skulder",
-          "current": 1369240,
-          "previous": 1232316,
+          "current": 1771242,
+          "previous": 1594118,
           "is_total": true
         },
         {
@@ -1072,14 +1072,14 @@
       },
       {
         "label": "Nettoomsättning",
-        "current": -1508940,
-        "previous": -1357996,
+        "current": -1988942,
+        "previous": -1789998,
         "indent": 1
       },
       {
         "label": "Summa rörelseintäkter, lagerförändringar m.m.",
-        "current": -1508940,
-        "previous": -1357996,
+        "current": -1988942,
+        "previous": -1789998,
         "is_total": true
       },
       {
@@ -1103,8 +1103,8 @@
       },
       {
         "label": "Rörelseresultat",
-        "current": -1509440,
-        "previous": -1358496,
+        "current": -1989442,
+        "previous": -1790498,
         "is_total": true
       },
       {
@@ -1122,14 +1122,14 @@
       },
       {
         "label": "Resultat efter finansiella poster",
-        "current": -1509440,
-        "previous": -1358496,
+        "current": -1989442,
+        "previous": -1790498,
         "is_total": true
       },
       {
         "label": "Resultat före skatt",
-        "current": -1509440,
-        "previous": -1358496,
+        "current": -1989442,
+        "previous": -1790498,
         "is_total": true
       },
       {
@@ -1141,8 +1141,8 @@
       },
       {
         "label": "Årets resultat",
-        "current": -1509440,
-        "previous": -1358496,
+        "current": -1989442,
+        "previous": -1790498,
         "semantic_key": "income_statement_result",
         "is_total": true
       }
@@ -1319,8 +1319,8 @@
         "previous": 108900
       },
       "AretsResultatEgetKapital": {
-        "current": -1324439,
-        "previous": -1191995
+        "current": -1794441,
+        "previous": -1614997
       },
       "Periodiseringsfonder": {
         "current": 62001,
@@ -1339,126 +1339,126 @@
         "previous": 59400
       },
       "OvrigaAvsattningarPensionerLiknandeForpliktelser": {
-        "current": 67001,
+        "current": 67000,
         "previous": 60300
       },
       "OvrigaAvsattningar": {
-        "current": 68001,
-        "previous": 61201
+        "current": 137001,
+        "previous": 123301
       },
       "Obligationslan": {
-        "current": 69000,
-        "previous": 62100
-      },
-      "CheckrakningskreditLangfristig": {
         "current": 70000,
         "previous": 63000
       },
-      "OvrigaLangfristigaSkulderKreditinstitut": {
+      "CheckrakningskreditLangfristig": {
         "current": 71001,
         "previous": 63901
       },
-      "SkulderKoncernforetagLangfristiga": {
+      "OvrigaLangfristigaSkulderKreditinstitut": {
         "current": 72000,
         "previous": 64800
       },
-      "SkulderIntresseforetagGemensamtStyrdaForetagLangfristiga": {
+      "SkulderKoncernforetagLangfristiga": {
         "current": 73000,
         "previous": 65700
       },
-      "SkulderOvrigaForetagAgarintresseLangfristiga": {
+      "SkulderIntresseforetagGemensamtStyrdaForetagLangfristiga": {
         "current": 74001,
         "previous": 66601
       },
-      "OvrigaLangfristigaSkulder": {
+      "SkulderOvrigaForetagAgarintresseLangfristiga": {
         "current": 75000,
         "previous": 67500
       },
-      "ForskottFranKunder": {
+      "OvrigaLangfristigaSkulder": {
         "current": 76000,
         "previous": 68400
       },
-      "CheckrakningskreditKortfristig": {
+      "ForskottFranKunder": {
         "current": 77001,
         "previous": 69301
       },
-      "OvrigaKortfristigaSkulderKreditinstitut": {
+      "CheckrakningskreditKortfristig": {
         "current": 78000,
         "previous": 70200
       },
-      "PagaendeArbetenAnnansRakningKortfristigaSkulder": {
+      "OvrigaKortfristigaSkulderKreditinstitut": {
         "current": 79000,
         "previous": 71100
       },
-      "FaktureradEjUpparbetadIntakt": {
+      "PagaendeArbetenAnnansRakningKortfristigaSkulder": {
         "current": 80001,
         "previous": 72001
       },
-      "Leverantorsskulder": {
+      "FaktureradEjUpparbetadIntakt": {
         "current": 81000,
         "previous": 72900
       },
-      "Vaxelskulder": {
+      "Leverantorsskulder": {
         "current": 82000,
         "previous": 73800
       },
-      "SkulderKoncernforetagKortfristiga": {
+      "Vaxelskulder": {
         "current": 83001,
         "previous": 74701
       },
+      "SkulderKoncernforetagKortfristiga": {
+        "current": 169000,
+        "previous": 152100
+      },
       "SkulderIntresseforetagGemensamtStyrdaForetagKortfristiga": {
-        "current": 84000,
-        "previous": 75600
+        "current": 173001,
+        "previous": 155701
       },
       "SkulderOvrigaForetagAgarintresseKortfristiga": {
-        "current": 85000,
-        "previous": 76500
+        "current": 177001,
+        "previous": 159301
       },
       "Skatteskulder": {
-        "current": 87235,
-        "previous": 78512
+        "current": 91235,
+        "previous": 82111
       },
       "OvrigaKortfristigaSkulder": {
-        "current": 354001,
-        "previous": 318601
+        "current": 465002,
+        "previous": 418502
       },
       "UpplupnaKostnaderForutbetaldaIntakter": {
-        "current": 91000,
-        "previous": 81900
+        "current": 96000,
+        "previous": 86400
       }
     },
     "totals": {
       "rorelseintakter": {
-        "current": -1323939,
-        "previous": -1191495
+        "current": -1793941,
+        "previous": -1614497
       },
       "rorelsekostnader": {
         "current": 500,
         "previous": 500
       },
       "rorelseresultat": {
-        "current": -1324439,
-        "previous": -1191995
+        "current": -1794441,
+        "previous": -1614997
       },
       "finansiellaPoster": {
         "current": 0,
         "previous": 0
       },
       "resultatEfterFinansiellaPoster": {
-        "current": -1324439,
-        "previous": -1191995
+        "current": -1794441,
+        "previous": -1614997
       },
       "bokslutsdispositioner": {
         "current": 0,
         "previous": 0
       },
       "resultatForeSkatt": {
-        "current": -1324439,
-        "previous": -1191995
+        "current": -1794441,
+        "previous": -1614997
       },
       "aretsResultat": {
-        "current": -1324439,
-        "previous": -1191995
+        "current": -1794441,
+        "previous": -1614997
       },
       "anlaggningstillgangar": {
         "current": 405010,
@@ -1505,28 +1505,28 @@
         "previous": 305102
       },
       "frittEgetKapital": {
-        "current": -1203438,
-        "previous": -1083095
+        "current": -1673440,
+        "previous": -1506097
       },
       "egetKapital": {
-        "current": -864436,
-        "previous": -777993
+        "current": -1334438,
+        "previous": -1200995
       },
       "obeskattadeReserver": {
         "current": 254002,
         "previous": 228602
       },
       "avsattningar": {
-        "current": 201002,
-        "previous": 180901
+        "current": 270001,
+        "previous": 243001
       },
       "langfristigaSkulder": {
-        "current": 504002,
-        "previous": 453602
+        "current": 511002,
+        "previous": 459902
       },
       "kortfristigaSkulder": {
-        "current": 1337239,
-        "previous": 1203516
+        "current": 1731242,
+        "previous": 1558118
       },
       "egetKapitalSkulder": {
         "current": 1431809,
@@ -1955,22 +1955,22 @@
         },
         {
           "label": "Årets resultat",
-          "current": -1324439,
-          "previous": -1191995,
+          "current": -1794441,
+          "previous": -1614997,
           "semantic_key": "balance_sheet_current_year_result",
           "indent": 2
         },
         {
           "label": "Summa fritt eget kapital",
-          "current": -1203438,
-          "previous": -1083095,
+          "current": -1673440,
+          "previous": -1506097,
           "is_total": true,
           "indent": 1
         },
         {
           "label": "Summa eget kapital",
-          "current": -864436,
-          "previous": -777993,
+          "current": -1334438,
+          "previous": -1200995,
           "semantic_key": "balance_sheet_equity_total",
           "is_total": true
         },
@@ -2020,20 +2020,20 @@
         },
         {
           "label": "Övriga avsättningar för pensioner och liknande förpliktelser",
-          "current": 67001,
+          "current": 67000,
           "previous": 60300,
           "indent": 1
         },
         {
           "label": "Övriga avsättningar",
-          "current": 68001,
-          "previous": 61201,
+          "current": 137001,
+          "previous": 123301,
           "indent": 1
         },
         {
           "label": "Summa avsättningar",
-          "current": 201002,
-          "previous": 180901,
+          "current": 270001,
+          "previous": 243001,
           "is_total": true
         },
         {
@@ -2045,50 +2045,50 @@
         },
         {
           "label": "Obligationslån",
-          "current": 69000,
-          "previous": 62100,
-          "indent": 1
-        },
-        {
-          "label": "Checkräkningskredit",
           "current": 70000,
           "previous": 63000,
           "indent": 1
         },
         {
-          "label": "Övriga skulder till kreditinstitut",
+          "label": "Checkräkningskredit",
           "current": 71001,
           "previous": 63901,
           "indent": 1
         },
         {
-          "label": "Skulder till koncernföretag",
+          "label": "Övriga skulder till kreditinstitut",
           "current": 72000,
           "previous": 64800,
           "indent": 1
         },
         {
-          "label": "Skulder till intresseföretag och gemensamt styrda företag",
+          "label": "Skulder till koncernföretag",
           "current": 73000,
           "previous": 65700,
           "indent": 1
         },
         {
-          "label": "Skulder till övriga företag som det finns ett ägarintresse i",
+          "label": "Skulder till intresseföretag och gemensamt styrda företag",
           "current": 74001,
           "previous": 66601,
           "indent": 1
         },
         {
-          "label": "Övriga skulder",
+          "label": "Skulder till övriga företag som det finns ett ägarintresse i",
           "current": 75000,
           "previous": 67500,
           "indent": 1
         },
         {
+          "label": "Övriga skulder",
+          "current": 76000,
+          "previous": 68400,
+          "indent": 1
+        },
+        {
           "label": "Summa långfristiga skulder",
-          "current": 504002,
-          "previous": 453602,
+          "current": 511002,
+          "previous": 459902,
           "is_total": true
         },
         {
@@ -2100,86 +2100,86 @@
         },
         {
           "label": "Förskott från kunder",
-          "current": 76000,
-          "previous": 68400,
-          "indent": 1
-        },
-        {
-          "label": "Checkräkningskredit",
           "current": 77001,
           "previous": 69301,
           "indent": 1
         },
         {
-          "label": "Övriga skulder till kreditinstitut",
+          "label": "Checkräkningskredit",
           "current": 78000,
           "previous": 70200,
           "indent": 1
         },
         {
-          "label": "Pågående arbete för annans räkning",
+          "label": "Övriga skulder till kreditinstitut",
           "current": 79000,
           "previous": 71100,
           "indent": 1
         },
         {
-          "label": "Fakturerad men ej upparbetad intäkt",
+          "label": "Pågående arbete för annans räkning",
           "current": 80001,
           "previous": 72001,
           "indent": 1
         },
         {
-          "label": "Leverantörsskulder",
+          "label": "Fakturerad men ej upparbetad intäkt",
           "current": 81000,
           "previous": 72900,
           "indent": 1
         },
         {
-          "label": "Växelskulder",
+          "label": "Leverantörsskulder",
           "current": 82000,
           "previous": 73800,
           "indent": 1
         },
         {
-          "label": "Skulder till koncernföretag",
+          "label": "Växelskulder",
           "current": 83001,
           "previous": 74701,
           "indent": 1
         },
         {
+          "label": "Skulder till koncernföretag",
+          "current": 169000,
+          "previous": 152100,
+          "indent": 1
+        },
+        {
           "label": "Skulder till intresseföretag och gemensamt styrda företag",
-          "current": 84000,
-          "previous": 75600,
+          "current": 173001,
+          "previous": 155701,
           "indent": 1
         },
         {
           "label": "Skulder till övriga företag som det finns ett ägarintresse i",
-          "current": 85000,
-          "previous": 76500,
+          "current": 177001,
+          "previous": 159301,
           "indent": 1
         },
         {
           "label": "Skatteskulder",
-          "current": 87235,
-          "previous": 78512,
+          "current": 91235,
+          "previous": 82111,
           "indent": 1
         },
         {
           "label": "Övriga skulder",
-          "current": 354001,
-          "previous": 318601,
+          "current": 465002,
+          "previous": 418502,
           "indent": 1
         },
         {
           "label": "Upplupna kostnader och förutbetalda intäkter",
-          "current": 91000,
-          "previous": 81900,
+          "current": 96000,
+          "previous": 86400,
           "indent": 1
         },
         {
           "label": "Summa kortfristiga skulder",
-          "current": 1337239,
-          "previous": 1203516,
+          "current": 1731242,
+          "previous": 1558118,
           "is_total": true
         },
         {
@@ -2200,14 +2200,14 @@
       },
       {
         "label": "Nettoomsättning",
-        "current": -1323939,
-        "previous": -1191495,
+        "current": -1793941,
+        "previous": -1614497,
         "indent": 1
       },
       {
         "label": "Summa rörelseintäkter, lagerförändringar m.m.",
-        "current": -1323939,
-        "previous": -1191495,
+        "current": -1793941,
+        "previous": -1614497,
         "is_total": true
       },
       {
@@ -2231,8 +2231,8 @@
       },
       {
         "label": "Rörelseresultat",
-        "current": -1324439,
-        "previous": -1191995,
+        "current": -1794441,
+        "previous": -1614997,
         "is_total": true
       },
       {
@@ -2250,14 +2250,14 @@
       },
       {
         "label": "Resultat efter finansiella poster",
-        "current": -1324439,
-        "previous": -1191995,
+        "current": -1794441,
+        "previous": -1614997,
         "is_total": true
       },
       {
         "label": "Resultat före skatt",
-        "current": -1324439,
-        "previous": -1191995,
+        "current": -1794441,
+        "previous": -1614997,
         "is_total": true
       },
       {
@@ -2269,8 +2269,8 @@
       },
       {
         "label": "Årets resultat",
-        "current": -1324439,
-        "previous": -1191995,
+        "current": -1794441,
+        "previous": -1614997,
         "semantic_key": "income_statement_result",
         "is_total": true
       }

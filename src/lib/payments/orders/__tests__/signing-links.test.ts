@@ -257,6 +257,12 @@ describe('resolvePaymentSigningLink', () => {
     expect(db.findCall('payment_signing_links', 'select')?.[0]).not.toContain('token_hash')
   })
 
+  it('throws a failed read instead of calling the link not found', async () => {
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    db.setTable('payment_signing_links', { data: null, error: timeout })
+    await expect(resolvePaymentSigningLink(db.supabase as never, token)).rejects.toMatchObject(timeout)
+  })
+
   it('refuses an expired and a cancelled link', async () => {
     db.setTable('payment_signing_links', { data: linkRow({ expires_at: new Date(Date.now() - 1000).toISOString() }) })
     expect(await resolvePaymentSigningLink(db.supabase as never, token)).toEqual({ ok: false, reason: 'expired' })

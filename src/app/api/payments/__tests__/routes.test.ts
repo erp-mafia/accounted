@@ -789,6 +789,34 @@ describe('payments routes with a provider registered', () => {
     expect(findCall('company_payment_verifications', 'upsert')?.[0]).toMatchObject({ company_id: 'company-1', status: 'valid', valid_until: '2027-10-03' })
   })
 
+  describe('POST /api/payments/signing/:id/poll', () => {
+    const pollOnce = async () => parseJsonResponse<{ data?: { status: string }; error?: { code: string } }>(await pollSigning(post(`/api/payments/signing/${BATCH}/poll`, {}), params(BATCH)))
+    beforeEach(() => {
+      registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, pollSigning: vi.fn() } as unknown as PaymentInitiationProvider)
+    })
+
+    it('answers 404 for a signing the company does not have', async () => {
+      enqueue({ data: null })
+      const { status, body } = await pollOnce()
+      expect(status).toBe(404)
+      expect(body.error?.code).toBe('PAYMENT_ORDER_NOT_FOUND')
+    })
+
+    it('answers a failed read of the signing as a server error, never as not found', async () => {
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+      const { status } = await pollOnce()
+      expect(status).toBeGreaterThanOrEqual(500)
+    })
+
+    it('answers where a finished signing stands', async () => {
+      enqueue({ data: { id: BATCH, company_id: 'company-1', status: 'signed', provider_authorisation_id: 'auth-1', signer_user_id: 'user-1', order_count: 0 } })
+      enqueue({ data: [] })
+      const { status, body } = await pollOnce()
+      expect(status).toBe(200)
+      expect(body.data?.status).toBe('signed')
+    })
+  })
+
   it('refuses to prepare bank payments in a sandbox company', async () => {
     registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true } as unknown as PaymentInitiationProvider)
     enqueue({ data: { is_sandbox: true } })
