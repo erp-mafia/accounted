@@ -12,6 +12,7 @@ import {
   invoicerPageRedirect,
   isInvoicerPagePath,
   roleAllowsScope,
+  roleMayIssueInvoicePaid,
 } from '../invoicer-role'
 
 const ID = '7f3c2a10-1b2c-4d5e-8f90-123456789abc'
@@ -277,5 +278,23 @@ describe('isBookkeepingWriterRole', () => {
 describe('isAttestRole', () => {
   it('is those who keep the books and viewer, never invoicer (crm#1569)', () => {
     expect(['owner', 'admin', 'member', 'viewer', 'invoicer', null, undefined].filter(isAttestRole)).toEqual(['owner', 'admin', 'member', 'viewer'])
+  })
+})
+
+describe('roleMayIssueInvoicePaid', () => {
+  it('refuses the invoicer only: issuing paid also registers the payment', () => {
+    expect(['owner', 'admin', 'member', 'viewer', 'invoicer', null, undefined].filter(roleMayIssueInvoicePaid)).toEqual([
+      'owner',
+      'admin',
+      'member',
+      'viewer',
+      null,
+      undefined,
+    ])
+  })
+
+  it('leaves the approval of one staged over MCP outside the role', () => {
+    expect(INVOICER_API_SCOPES.some((scope) => scope.startsWith('pending_operations:'))).toBe(false)
+    expect(Object.keys(INVOICER_ROUTES).some((route) => route.includes('pending-operations'))).toBe(false)
   })
 })
