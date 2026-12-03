@@ -49,6 +49,8 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
   function enqueueNoBlockers() {
     enqueue({ data: null }) // supplier_invoice_payments
     enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null }) // counterparty_setoffs
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
     service.enqueue({ data: null }) // payment_match_log
@@ -171,6 +173,66 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     expect(status).toBe(400)
   })
 
+  it('refuses an invoice once carried over a year end, before anything is deleted', async () => {
+    // Kontantmetoden: the storno of the year-end carry released the invoice's
+    // link and kept the marker, whose key is ON DELETE RESTRICT. The drafts
+    // used to go first and the invoice delete then fail.
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: { journal_entry_id: 'je-carry' } }) // kontantmetod_cutoff_entries
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; details: { reason: string; journalEntryId: string } }
+    }>(await deleteRequest())
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SI_DELETE_HAS_BOOKING')
+    expect(body.error.details).toEqual({ reason: 'kontantmetod_carry', journalEntryId: 'je-carry' })
+    expect(findCalls('kontantmetod_cutoff_entries', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['supplier_invoice_id', 'si-1'],
+    ])
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('refuses an invoice a set-off names, before anything is deleted', async () => {
+    // The set-off row outlives its storno and is never deleted, so the
+    // cascade from the invoice would be refused.
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: { id: 'setoff-1' } }) // counterparty_setoffs
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; details: { reason: string; setoffId: string } }
+    }>(await deleteRequest())
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SI_DELETE_HAS_BOOKING')
+    expect(body.error.details).toEqual({ reason: 'setoff', setoffId: 'setoff-1' })
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
+  it('fails closed when the carry or set-off lookup errors', async () => {
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null, error: { message: 'timeout' } }) // kontantmetod_cutoff_entries
+    expect((await parseJsonResponse(await deleteRequest())).status).toBe(500)
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+
+    reset()
+    enqueue({ data: UNBOOKED })
+    enqueue({ data: null }) // supplier_invoice_payments
+    enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null, error: { message: 'timeout' } }) // counterparty_setoffs
+    expect((await parseJsonResponse(await deleteRequest())).status).toBe(500)
+    expect([...calls, ...service.calls].filter((c) => c.method === 'delete')).toEqual([])
+  })
+
   it('fails closed when the payment lookup errors', async () => {
     // A transient DB/RLS failure must block the delete rather than read as
     // "no payment exists".
@@ -206,6 +268,8 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     enqueue({ data: UNBOOKED })
     enqueue({ data: null }) // supplier_invoice_payments
     enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null }) // counterparty_setoffs
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
     service.enqueue({ data: { id: 'log-1' } }) // payment_match_log
@@ -222,6 +286,8 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     enqueue({ data: UNBOOKED })
     enqueue({ data: null }) // supplier_invoice_payments
     enqueue({ data: null }) // accrual_schedules
+    enqueue({ data: null }) // kontantmetod_cutoff_entries
+    enqueue({ data: null }) // counterparty_setoffs
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
     service.enqueue({ data: null, error: { message: 'timeout' } }) // payment_match_log

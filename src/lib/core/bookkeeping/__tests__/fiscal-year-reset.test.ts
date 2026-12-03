@@ -14,6 +14,9 @@ import {
 } from '@/lib/core/bookkeeping/fiscal-year-reset'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+const log = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
+vi.mock('@/lib/logger', () => ({ createLogger: () => log }))
+
 const bulkRpcMock = vi.fn()
 const bulkClient = { rpc: bulkRpcMock } as unknown as SupabaseClient
 vi.mock('@/lib/supabase/bulk-delete-client', () => ({
@@ -95,12 +98,17 @@ describe('getFiscalYearResetEligibility', () => {
     expect(result).toEqual({ ok: false, code: 'FISCAL_YEAR_RESET_FORBIDDEN' })
   })
 
-  it('fails closed on a transport error', async () => {
-    const supabase = sessionClient({ data: null, error: { message: 'boom' } })
+  it('fails closed on a transport error and logs its cause', async () => {
+    const error = { code: '57014', message: 'canceling statement due to statement timeout' }
+    const supabase = sessionClient({ data: null, error })
 
     const result = await getFiscalYearResetEligibility(supabase, 'company-1', 'period-1')
 
     expect(result).toEqual({ ok: false, code: 'FISCAL_YEAR_RESET_FAILED' })
+    expect(log.error).toHaveBeenCalledWith('reset eligibility RPC failed', error, {
+      companyId: 'company-1',
+      periodId: 'period-1',
+    })
   })
 
   it('fails closed on a null RPC payload', async () => {
@@ -158,12 +166,17 @@ describe('resetFiscalYear', () => {
     })
   })
 
-  it('fails closed on a transport error', async () => {
-    bulkRpcMock.mockResolvedValue({ data: null, error: { message: 'boom' } })
+  it('fails closed on a transport error and logs its cause', async () => {
+    const error = { code: '57014', message: 'canceling statement due to statement timeout' }
+    bulkRpcMock.mockResolvedValue({ data: null, error })
     const supabase = sessionClient({ data: null, error: null })
 
     const result = await resetFiscalYear(supabase, 'company-1', 'period-1', 'user-1', '2026')
 
     expect(result).toEqual({ ok: false, code: 'FISCAL_YEAR_RESET_FAILED' })
+    expect(log.error).toHaveBeenCalledWith('reset RPC failed', error, {
+      companyId: 'company-1',
+      periodId: 'period-1',
+    })
   })
 })

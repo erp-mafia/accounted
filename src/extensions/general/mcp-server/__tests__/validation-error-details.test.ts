@@ -27,12 +27,11 @@ beforeEach(() => {
 })
 
 describe('VALIDATION_ERROR details over MCP', () => {
-  it('a ledger change on a cash account no bank connection syncs names the reason', async () => {
+  it('a ledger change on a cash account its bank connection does not sync names the reason', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    // The owner's role, then the cash account: a payment provider's balance
-    // account the feed created by hand (source manual, no bank connection).
+    // The owner's role, then the cash account: held by a connection, read by none.
     enqueue({ data: { role: 'owner' } })
-    enqueue({ data: [{ id: CASH_ACCOUNT_ID, bank_connection_id: null, external_uid: null }] })
+    enqueue({ data: [{ id: CASH_ACCOUNT_ID, bank_connection_id: 'conn-1', external_uid: null }] })
 
     let thrown: unknown
     try {

@@ -58,15 +58,15 @@ const LEDGER = {
 }
 
 /**
- * The ledger scan is one read, get_unexplained_bank_legs: the legs nothing
+ * The ledger scan is one read, get_unexplained_bank_legs_json: the legs nothing
  * explains yet (A95 is linked to an earlier bank row, so it is not among
  * them; the read's rules are tested against Postgres in
  * tests/pg/bank-reconciliation-facts.pg.test.ts).
  */
 function seedMigratedCompany(rows: ReturnType<typeof openRow>[], ledger = LEDGER) {
   setTable('sie_imports', { data: { id: 'import-1' } })
-  setTable('journal_entries', { data: { entry_date: COVERAGE_END } })
-  setTable('rpc:get_unexplained_bank_legs', {
+  setTable('journal_entries', { data: [{ entry_date: COVERAGE_END }] })
+  setTable('rpc:get_unexplained_bank_legs_json', {
     data: ledger.lines
       .filter((l) => l.journal_entry_id !== 'A95')
       .map((l) => {
@@ -135,12 +135,12 @@ describe('GET /api/transactions/migration-coverage', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual({ coverage_end: COVERAGE_END, explained_ids: ['tx-batch'] })
     // A 1930 row is searched across the whole bank range, not on 1930 alone.
-    expect(findCall('rpc:get_unexplained_bank_legs', 'rpc')?.[0]).toMatchObject({ p_account_number: null })
+    expect(findCall('rpc:get_unexplained_bank_legs_json', 'rpc')?.[0]).toMatchObject({ p_account_number: null })
   })
 
   it('marks nothing when the ledger scan fails: the marker is advisory and fails open', async () => {
     seedMigratedCompany([openRow('tx-batch', '2026-09-30', -7874)])
-    setTable('rpc:get_unexplained_bank_legs', { data: null, error: { message: 'statement timeout' } })
+    setTable('rpc:get_unexplained_bank_legs_json', { data: null, error: { message: 'statement timeout' } })
 
     const response = await GET(createMockRequest('/api/transactions/migration-coverage'), {
       params: Promise.resolve({}),
@@ -161,6 +161,6 @@ describe('GET /api/transactions/migration-coverage', () => {
 
     expect(status).toBe(200)
     expect(body.data).toEqual({ coverage_end: COVERAGE_END, explained_ids: [] })
-    expect(tables()).not.toContain('rpc:get_unexplained_bank_legs')
+    expect(tables()).not.toContain('rpc:get_unexplained_bank_legs_json')
   })
 })

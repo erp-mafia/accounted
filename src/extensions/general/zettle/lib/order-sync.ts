@@ -9,7 +9,7 @@ import type { WebshopOrderLineItem, WebshopVatBreakdownLine } from '@/types'
 import { isRevokedCredentialsError, listPurchasesPage } from './api-client'
 import { encryptCredential, refreshTokenOf } from './credentials'
 import { isRevokedOAuthError, refreshAccessToken } from './oauth'
-import type { ZettleConnection, ZettlePayment, ZettlePurchase } from '../types'
+import type { ZettleConnection, ZettlePayment, ZettleProduct, ZettlePurchase } from '../types'
 
 const defaultLog = createLogger('zettle/order-sync')
 
@@ -23,9 +23,10 @@ const defaultLog = createLogger('zettle/order-sync')
  * Purchases whose only payment type is IZETTLE_INVOICE are skipped (unpaid
  * invoice). Refunds (refund:true) land as separate negative rows.
  *
- * Underlag: per-rate VAT from groupedVatAmounts, line-item snapshot from
- * products (+ serviceCharge). Customer fields stay null (POS rarely has
- * orgnr/email). Currency amounts are minor units from the API.
+ * Underlag: per-rate VAT from groupedVatAmounts, else from the product rows,
+ * and a line-item snapshot from products (+ serviceCharge). Customer fields
+ * stay null (POS rarely has orgnr/email). Currency amounts are minor units
+ * from the API.
  */
 
 const CURSOR_OVERLAP_MS = 24 * 60 * 60 * 1000
@@ -203,13 +204,51 @@ function netByRateFromProducts(purchase: ZettlePurchase): Map<number, number> | 
   return netByRate.size > 0 ? netByRate : null
 }
 
+/** The purchase's own VAT total (vatAmount), as a magnitude; null when absent. */
+function purchaseVat(purchase: ZettlePurchase): number | null {
+  return typeof purchase.vatAmount === 'number' ? fromMinor(Math.abs(purchase.vatAmount)) : null
+}
+
+/** A product row the line snapshot keeps: a quantity that is a number and not zero. */
+function isSoldRow(product: ZettleProduct): boolean {
+  const qty = Number.parseFloat(product.quantity)
+  return Number.isFinite(qty) && qty !== 0
+}
+
+/** One öre of rounding per row, as mapLineItems allows: only the rows it keeps. */
+function rowTolerance(purchase: ZettlePurchase): number {
+  const rows =
+    (purchase.products ?? []).filter(isSoldRow).length +
+    (purchase.serviceCharge && typeof purchase.serviceCharge.amount === 'number' ? 1 : 0)
+  return 0.005 + 0.01 * Math.max(rows, 1)
+}
+
+/** The breakdown's VAT is the purchase's VAT (vatAmount), within the rows' rounding. */
+function agreesWithPurchaseVat(purchase: ZettlePurchase, breakdown: WebshopVatBreakdownLine[]): boolean {
+  const vat = purchaseVat(purchase)
+  if (vat === null) return true
+  const tax = round(breakdown.reduce((sum, b) => sum + b.tax, 0))
+  return Math.abs(tax - vat) <= rowTolerance(purchase)
+}
+
+/**
+ * Per-rate VAT for the purchase: from groupedVatAmounts when that reads as
+ * the VAT per rate, else from the product rows. Empty when neither agrees
+ * with the purchase's own totals, so nothing books on a guessed rate.
+ */
+export function buildVatBreakdown(purchase: ZettlePurchase): WebshopVatBreakdownLine[] {
+  const grouped = vatBreakdownFromGroupedVat(purchase)
+  if (grouped.length > 0 && agreesWithPurchaseVat(purchase, grouped)) return grouped
+  return vatBreakdownFromRows(purchase)
+}
+
 /**
  * Per-rate VAT from groupedVatAmounts (tax in minor units). Net per rate is
  * taken from the product rows when they carry it (matches what Zettle
  * charged to the öre); otherwise derived as tax / rate. Remainder against
  * gross becomes a 0% bucket.
  */
-export function buildVatBreakdown(purchase: ZettlePurchase): WebshopVatBreakdownLine[] {
+function vatBreakdownFromGroupedVat(purchase: ZettlePurchase): WebshopVatBreakdownLine[] {
   const total = fromMinor(Math.abs(purchase.amount))
   if (total === 0) return []
 
@@ -243,12 +282,69 @@ export function buildVatBreakdown(purchase: ZettlePurchase): WebshopVatBreakdown
   return breakdown
 }
 
+/**
+ * Per-rate VAT from the product rows, for a purchase whose groupedVatAmounts
+ * gives none that adds up: absent, or holding the gross per rate (as in every
+ * example in Zettle's Purchase API documentation). Net per rate is the rows'
+ * rowTaxableAmount. VAT per rate is what Zettle charged where it can be read:
+ * the gross per rate less that net when groupedVatAmounts holds it, or
+ * vatAmount when one rate carries VAT; otherwise the VAT on each row's net,
+ * as the line snapshot shows it. Empty when the rows do not make up the
+ * purchase, a row names no rate, or the VAT is not vatAmount within the
+ * rows' öre rounding.
+ */
+function vatBreakdownFromRows(purchase: ZettlePurchase): WebshopVatBreakdownLine[] {
+  const items = mapLineItems(purchase)
+  if (items.length === 0) return []
+  const buckets = new Map<number, { net: number; tax: number }>()
+  for (const item of items) {
+    const rate = item.vat_rate
+    if (rate === null || !Number.isFinite(rate) || rate < 0) return []
+    const bucket = buckets.get(rate) ?? { net: 0, tax: 0 }
+    bucket.net = round(bucket.net + item.total)
+    bucket.tax = round(bucket.tax + item.total_tax)
+    buckets.set(rate, bucket)
+  }
+
+  // Magnitudes, like the groupedVatAmounts reading: the refund path signs
+  // them. mapLineItems already refused rows that run both ways.
+  const breakdown = Array.from(buckets.entries())
+    .filter(([, { net, tax }]) => net !== 0 || tax !== 0)
+    .map(([rate, { net, tax }]) => ({ rate, net: Math.abs(net), tax: Math.abs(tax) }))
+    .sort((a, b) => b.rate - a.rate)
+
+  const tolerance = rowTolerance(purchase)
+  const gross = grossByRate(purchase)
+  for (const bucket of breakdown) {
+    const charged = gross.has(bucket.rate) ? round((gross.get(bucket.rate) as number) - bucket.net) : null
+    if (charged !== null && charged >= 0 && Math.abs(charged - bucket.tax) <= tolerance) bucket.tax = charged
+  }
+  const vat = purchaseVat(purchase)
+  const taxed = breakdown.filter((b) => b.tax !== 0)
+  if (vat !== null && taxed.length === 1 && Math.abs(taxed[0].tax - vat) <= tolerance) {
+    taxed[0].tax = vat
+  }
+  return agreesWithPurchaseVat(purchase, breakdown) ? breakdown : []
+}
+
+/** groupedVatAmounts as magnitudes per rate, for reading it as the gross per rate. */
+function grossByRate(purchase: ZettlePurchase): Map<number, number> {
+  const out = new Map<number, number>()
+  const grouped = purchase.groupedVatAmounts
+  if (!grouped || typeof grouped !== 'object') return out
+  for (const [rateKey, minor] of Object.entries(grouped)) {
+    const rate = Number.parseFloat(rateKey)
+    if (typeof minor === 'number' && Number.isFinite(rate)) out.set(rate, fromMinor(Math.abs(minor)))
+  }
+  return out
+}
+
 /** Line snapshot: products + optional serviceCharge. Dropped if öre sum ≠ |total|. */
 export function mapLineItems(purchase: ZettlePurchase): WebshopOrderLineItem[] {
   const items: WebshopOrderLineItem[] = []
   for (const product of purchase.products ?? []) {
+    if (!isSoldRow(product)) continue
     const qty = Number.parseFloat(product.quantity)
-    if (!Number.isFinite(qty) || qty === 0) continue
     const netMinor = product.rowTaxableAmount
     if (typeof netMinor !== 'number') return []
     // rowTaxableAmount is the row's net in minor units (signed with refunds).
@@ -360,15 +456,17 @@ export function mapPurchaseToWebshopRows(
     const date = ts ? isoDateOf(ts) : isoDateOf(purchase.created || purchase.timestamp || '')
     const payment = paymentMethodOf(purchase.payments)
     const parentUuid = purchase.refundsPurchaseUUID1
-    const vat = buildVatBreakdown(purchase).map((b) => ({
-      rate: b.rate,
-      net: -Math.abs(b.net),
-      tax: -Math.abs(b.tax),
-    }))
-    const totalTax =
+    // Magnitudes, as every platform's refund row: buildOrderBooking books a
+    // refund's buckets on the reversed sides itself, so a negative bucket
+    // would land on the payment side and double back as a gap.
+    const vat = buildVatBreakdown(purchase)
+    // The row's own VAT is signed like its total, whichever source it comes
+    // from: the buckets' sum is a magnitude.
+    const totalTax = -Math.abs(
       typeof purchase.vatAmount === 'number'
-        ? -Math.abs(fromMinor(purchase.vatAmount))
-        : round(vat.reduce((s, b) => s + b.tax, 0))
+        ? fromMinor(purchase.vatAmount)
+        : round(vat.reduce((s, b) => s + b.tax, 0)),
+    )
     return [
       {
         platform: 'zettle',

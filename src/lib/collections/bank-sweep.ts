@@ -27,9 +27,9 @@ const defaultLog = createLogger('collections/bank-sweep')
  * nightly (the sync cron), inbound bank rows the books have not explained
  * are checked against every invoice the provider is pursuing, with the same
  * rules as the handover's bank check (bank-check.ts): the printed OCR or the
- * invoice number in the reference or text, the matcher's own hint, or the
- * customer's name with an amount up to what is left. A row that may pay a
- * case invoice:
+ * invoice number in the reference or text, the matcher's own reading (its
+ * hint, or no hint and exactly what is left), or the customer's name with an
+ * amount up to what is left. A row that may pay a case invoice:
  *
  *   - is recorded once per case (collection_sweep_hits), so a person who
  *     says it pays something else is never asked again;
@@ -169,7 +169,7 @@ async function loadGivenInboundRows(
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const { data, error } = await db
       .from('open_bank_rows')
-      .select('id, date, amount, description, original_description, merchant_name, reference, potential_invoice_id')
+      .select('id, date, amount, currency, description, original_description, merchant_name, reference, potential_invoice_id, potential_supplier_invoice_id, potential_journal_entry_id, potential_rot_rut_payout_request_id, potential_match_method')
       .eq('company_id', companyId)
       .in('id', ids.slice(i, i + ID_CHUNK))
       .gt('amount', 0)
@@ -267,6 +267,8 @@ async function sweepCase(
     customerName: typeof customerRow?.name === 'string' ? customerRow.name : null,
     // A name match counts up to the larger of the two: what the customer may still pay either of us.
     remaining: roundOre(Math.max(ledger.ledgerRemaining, row.outstanding_principal ?? row.claim_amount)),
+    // An unsuggested row of exactly either figure may be the payment.
+    owed: [ledger.ledgerRemaining, row.outstanding_principal ?? row.claim_amount],
     dismissedTransactionIds: answered,
   }).filter((c) => !c.dismissed)
   if (matched.length === 0) return
