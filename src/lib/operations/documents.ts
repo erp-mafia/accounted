@@ -726,7 +726,7 @@ export const transactionsDetachDocument = defineOperation({
       'Clears the transaction\'s document pin and releases the inbox item matched to it, so the next booking does not anchor the detached document. Refused once the document is linked to a verifikat (BFL 5 kap 6 §): only a storno undoes that. A transaction with no document answers success. Answers detached_document_id. Idempotent. Dry-runnable.',
     useWhen: 'The wrong receipt was attached to a transaction that is not yet booked.',
     doNotUseFor:
-      'A booked transaction (reverse or uncategorize it first), a document on the wrong posted verifikat (POST /documents/{id}/strike), deleting the document (DELETE /documents/{id}) or releasing an inbox item\'s match (POST /inbox-items/{id}/unmatch-transaction).',
+      'A booked transaction (reverse or uncategorize it first), deleting the document (DELETE /documents/{id}) or releasing an inbox item\'s match (POST /inbox-items/{id}/unmatch-transaction).',
     pitfalls: [
       'A document linked to a verifikat returns 409 DOC_DETACH_POSTED.',
       'A concurrent attach wins: the detach then answers 409 DOC_DETACH_CONCURRENT and changes nothing.',
@@ -755,7 +755,7 @@ export const transactionsDetachDocument = defineOperation({
     name: 'gnubok_detach_document_from_transaction',
     title: 'Detach Document from Transaction',
     description:
-      'Stage taking the pinned document off an unbooked bank transaction (a wrong receipt). Releases the matched inbox item too. Refused once the document is linked to a verifikat (on the wrong one: gnubok_strike_document_link); the document stays in the archive.',
+      'Stage taking the pinned document off an unbooked bank transaction (a wrong receipt). Releases the matched inbox item too. Refused once the document is linked to a verifikat; the document stays in the archive.',
     keywords: ['ta bort underlag från transaktion', 'koppla bort kvitto', 'fel kvitto', 'lossa underlag'],
     stage: { pendingType: 'detach_document_from_transaction', title: () => 'Koppla bort underlag från transaktion' },
   },

@@ -4042,7 +4042,7 @@ Example response `200`:
 Clears the transaction's document pin and releases the inbox item matched to it, so the next booking does not anchor the detached document. Refused once the document is linked to a verifikat (BFL 5 kap 6 §): only a storno undoes that. A transaction with no document answers success. Answers detached_document_id. Idempotent. Dry-runnable.
 
 **Use when:** The wrong receipt was attached to a transaction that is not yet booked.
-**Do not use for:** A booked transaction (reverse or uncategorize it first), a document on the wrong posted verifikat (POST /documents/{id}/strike), deleting the document (DELETE /documents/{id}) or releasing an inbox item's match (POST /inbox-items/{id}/unmatch-transaction).
+**Do not use for:** A booked transaction (reverse or uncategorize it first), deleting the document (DELETE /documents/{id}) or releasing an inbox item's match (POST /inbox-items/{id}/unmatch-transaction).
 
 **Pitfalls:**
 - A document linked to a verifikat returns 409 DOC_DETACH_POSTED.
