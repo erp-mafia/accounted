@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PosDayResponse } from '@accounted/connect-contract'
+import { connectionFailureHealth } from '@/lib/connect/instance/failure-health'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import { datesBetween, latestClosedBusinessDay, nextMorningRun } from './business-day'
@@ -233,25 +234,14 @@ function failureHealth(
   err: PosConnectError,
   now: Date,
 ): Record<string, unknown> {
-  const failures = connection.failures_in_row + 1
-  let health: 'degraded' | 'action_required' = 'degraded'
-  let retryInMs = Math.min(BACKOFF_BASE_MS * 2 ** (failures - 1), BACKOFF_MAX_MS)
-  if (POS_ACTION_REQUIRED_CODES.has(err.code) || (!err.retryable && !RATE_LIMITED_CODES.has(err.code))) {
-    health = 'action_required'
-    retryInMs = ACTION_REQUIRED_RETRY_MS
-  } else if (RATE_LIMITED_CODES.has(err.code)) {
-    retryInMs = Math.max((err.retryAfterSec ?? 0) * 1000, BACKOFF_BASE_MS)
-  } else if (failures >= FAILURES_UNTIL_ACTION) {
-    health = 'action_required'
-  }
-  return {
-    health,
-    health_code: err.code,
-    last_error_code: err.code,
-    last_error_at: now.toISOString(),
-    failures_in_row: failures,
-    next_run_at: new Date(now.getTime() + retryInMs).toISOString(),
-  }
+  return connectionFailureHealth(connection.failures_in_row, err, now, {
+    backoffBaseMs: BACKOFF_BASE_MS,
+    backoffMaxMs: BACKOFF_MAX_MS,
+    actionRequiredRetryMs: ACTION_REQUIRED_RETRY_MS,
+    failuresUntilAction: FAILURES_UNTIL_ACTION,
+    actionRequiredCodes: POS_ACTION_REQUIRED_CODES,
+    rateLimitedCodes: RATE_LIMITED_CODES,
+  })
 }
 
 export async function syncPosConnection(

@@ -16,6 +16,8 @@ import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { ContextPicker } from '@/components/common/ContextPicker'
+import { ListPager } from '@/components/common/ListPager'
+import { ListStatusFilter } from '@/components/common/ListStatusFilter'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -141,6 +143,11 @@ export default function PosSalesPage() {
     }
   }
 
+  // A new filter starts the list from its first page.
+  const chooseFilter = (next: StatusFilter) => {
+    setFilter(next)
+    setPage(0)
+  }
   const filters: Array<{ id: StatusFilter; label: string }> = [
     { id: 'all', label: t('filter_all') },
     { id: 'ready', label: t('filter_ready') },
@@ -174,14 +181,11 @@ export default function PosSalesPage() {
 
       {!noConnection ? (
         <div className="flex flex-wrap items-center gap-2">
-          <ContextPicker
-            items={filters}
+          <ListStatusFilter
+            filters={filters}
             value={filter}
-            onChange={(id) => {
-              setFilter(id as StatusFilter)
-              setPage(0)
-            }}
-            triggerLabel={filters.find((f) => f.id === filter)?.label ?? t('filter_all')}
+            onChange={chooseFilter}
+            allLabel={t('filter_all')}
             ariaLabel={t('col_status')}
           />
           {clearing ? <ClearingLine balance={clearing} t={t} /> : null}
@@ -311,19 +315,15 @@ export default function PosSalesPage() {
               </tbody>
             </table>
           </div>
-          {total > PAGE_SIZE ? (
-            <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-              <span>{t('pagination', { from: page * PAGE_SIZE + 1, to: Math.min((page + 1) * PAGE_SIZE, total), total })}</span>
-              <div className="flex gap-2">
-                <Button variant="outline" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                  {t('prev')}
-                </Button>
-                <Button variant="outline" disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage((p) => p + 1)}>
-                  {t('next')}
-                </Button>
-              </div>
-            </div>
-          ) : null}
+          <ListPager
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={setPage}
+            rangeLabel={(range) => t('pagination', range)}
+            previousLabel={t('prev')}
+            nextLabel={t('next')}
+          />
         </div>
       )}
 
