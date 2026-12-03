@@ -1,7 +1,8 @@
 /**
  * Ingest matcher: the open customer invoice an income row pays (OCR or
  * reference first, then amount and customer: matchInvoiceCandidates), as a
- * hint on the row (potential_invoice_id). One invoice per batch: a claimed
+ * hint on the row (potential_invoice_id). No hint when two invoices fit the
+ * row equally well (bestInvoiceMatch). One invoice per batch: a claimed
  * invoice is never offered to a second row.
  *
  * A company that switched on auto_book_customer_payments gets the row booked

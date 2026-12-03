@@ -547,11 +547,11 @@ export function matchInvoiceCandidates(
   // Sort by confidence descending. Ties (two open invoices for the same
   // amount on the same day) prefer the invoice that asked to be paid to the
   // account the money landed on. A tie-breaker only: scores are untouched, so
-  // nothing that did not auto-match before starts to.
-  const landedOn = (transaction as { cash_account_id?: string | null }).cash_account_id ?? null
-  const prefers = (m: InvoiceMatch): number =>
-    landedOn && m.invoice.payment_cash_account_id === landedOn ? 1 : 0
-  matches.sort((a, b) => b.confidence - a.confidence || prefers(b) - prefers(a))
+  // nothing that did not auto-match before starts to. A tie it cannot break
+  // is offered to nobody (bestInvoiceMatch).
+  matches.sort(
+    (a, b) => b.confidence - a.confidence || landingPreference(transaction, b) - landingPreference(transaction, a),
+  )
 
   return {
     matches,
@@ -560,9 +560,24 @@ export function matchInvoiceCandidates(
   }
 }
 
+/** 1 when the invoice asked to be paid to the account the money landed on: the tie-breaker. */
+function landingPreference(transaction: Transaction, match: InvoiceMatch): number {
+  const landedOn = (transaction as { cash_account_id?: string | null }).cash_account_id ?? null
+  return landedOn && match.invoice.payment_cash_account_id === landedOn ? 1 : 0
+}
+
 /**
  * The highest-confidence match for one bank row when it meets
- * `minConfidence`, else null. Pure, like `matchInvoiceCandidates()`.
+ * `minConfidence` and no other match is as strong, else null. Pure, like
+ * `matchInvoiceCandidates()`.
+ *
+ * Two matches with the same confidence and the same tie-breaker are two
+ * invoices the evidence cannot tell apart: a bankgiro deposit that carries
+ * only an amount, and three tenants sent rent of that amount. Which of them
+ * paid is the person's call, as for the Bankgirot split's amount-only part
+ * (pickOnlyExact in part-invoice-suggestions.ts); offering the first by id
+ * would name another customer's invoice as often as the right one. The
+ * candidates themselves stay in `matchInvoiceCandidates()`.
  *
  * `InvoiceMatch | null` has nowhere to carry a reason, so an invoice withheld
  * for a missing exchange rate is invisible on this path. Callers that can show
@@ -575,10 +590,16 @@ export function bestInvoiceMatch(
   minConfidence: number = 0.80,
 ): InvoiceMatch | null {
   const { matches } = matchInvoiceCandidates(transaction, pool)
-  if (matches.length > 0 && matches[0].confidence >= minConfidence) {
-    return matches[0]
+  const [best, runnerUp] = matches
+  if (!best || best.confidence < minConfidence) return null
+  if (
+    runnerUp &&
+    runnerUp.confidence === best.confidence &&
+    landingPreference(transaction, runnerUp) === landingPreference(transaction, best)
+  ) {
+    return null
   }
-  return null
+  return best
 }
 
 export { descriptionMentionsReference }

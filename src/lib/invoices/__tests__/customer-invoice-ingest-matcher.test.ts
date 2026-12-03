@@ -115,6 +115,20 @@ describe('customerInvoiceIngestMatcher with auto_book_customer_payments', () => 
     expect(updates).toEqual([{ potential_invoice_id: 'inv-a' }])
   })
 
+  it('gives no hint when the amount fits several open invoices and nothing else tells them apart', async () => {
+    mockReadSwitch.mockResolvedValue(false)
+    const twin = makeInvoice({ id: 'inv-b', invoice_number: '202600426', status: 'sent', total: 1000, remaining_amount: 1000 }) as MatchableInvoice
+    const { batch, updates, result, logMatch } = setup([INVOICE, twin])
+    const state = await customerInvoiceIngestMatcher.prepare!(batch)
+
+    expect(await customerInvoiceIngestMatcher.match(batch, state, row(null))).toBe('none')
+
+    expect(updates).toEqual([])
+    expect(logMatch).not.toHaveBeenCalled()
+    expect(result.auto_matched_invoices).toBe(0)
+    expect(batch.claims.has('customer_invoice', 'inv-a')).toBe(false)
+  })
+
   it('reads an unreadable switch as off', async () => {
     mockReadSwitch.mockRejectedValue(new Error('down'))
     const { batch, updates } = setup()
