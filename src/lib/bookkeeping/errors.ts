@@ -1280,17 +1280,21 @@ export class BookkeepingDatabaseError extends Error {
 
 /**
  * What a storno answers when the compare-and-set that marks its original
- * reversed did not land and the storno was cancelled (reverseEntry,
- * correctEntry). Still refused by the busy bank-account lock when the shared
- * waits ran out (cash-account-busy.ts), nothing reversed the original: the
- * answer is that retryable refusal, 409 CASH_ACCOUNT_OPERATION_BUSY, never
- * "already reversed", which the person reads as undone and several callers
- * count as done. Anything else answers as it always did.
+ * reversed did not land (reverseEntry, correctEntry). Still refused by the
+ * busy bank-account lock when the shared waits ran out (cash-account-busy.ts),
+ * nothing reversed the original. When every verifikat the attempt posted is
+ * cancelled again, a retry can go through, so the answer is that retryable
+ * refusal, 409 CASH_ACCOUNT_OPERATION_BUSY, never "already reversed", which
+ * the person reads as undone and several callers count as done. A storno or
+ * replacement left posted stands, and a retry would be refused by it or post
+ * a second one: that answer, like every other failure here, is the one it
+ * always was.
  */
 export function stornoCompareAndSetRefusal(
   casError: { message: string; code?: string } | null,
+  postedVerifikatCancelled: boolean,
 ): BookkeepingDatabaseError | EntryAlreadyReversedError {
-  if (casError && isCashAccountBusy(casError)) {
+  if (postedVerifikatCancelled && casError && isCashAccountBusy(casError)) {
     return new BookkeepingDatabaseError('mark_original_reversed', casError.message, casError.code)
   }
   return new EntryAlreadyReversedError()

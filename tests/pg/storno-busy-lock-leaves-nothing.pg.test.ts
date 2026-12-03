@@ -13,9 +13,9 @@
  * "already reversed" while its original stood untouched. The engine now
  * tries the statement again (reverseEntry, correctEntry, cancelOrphanedEntry),
  * which is only right if a refused attempt changed nothing. Each statement
- * below runs on the pool without BEGIN, one statement in its own transaction,
- * as a PostgREST request does. The storno's line insert is the same trigger
- * as any draft's (journal-line-insert-busy-leaves-nothing.pg.test.ts).
+ * under test runs alone in its own transaction, as a PostgREST request does.
+ * The storno's line insert is the same trigger as any draft's
+ * (journal-line-insert-busy-leaves-nothing.pg.test.ts).
  */
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
@@ -47,9 +47,30 @@ async function postedOriginalAndStorno(company: Company) {
   return { original, storno }
 }
 
+/**
+ * One statement in its own transaction, as a PostgREST request runs it. The
+ * lock timeout turns a statement that waits for the lock, instead of being
+ * refused at once, into a failure rather than a hang.
+ */
+async function alone(sql: string, params: unknown[]) {
+  const client = await getClient()
+  try {
+    await client.query('BEGIN')
+    await client.query("SET LOCAL lock_timeout = '2s'")
+    const result = await client.query(sql, params)
+    await client.query('COMMIT')
+    return result
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 /** The engine's compare-and-set, as reverseEntry sends it. */
 function markReversed(original: string, storno: string) {
-  return getPool().query(
+  return alone(
     `UPDATE journal_entries SET status = 'reversed', reversed_by_id = $2
       WHERE id = $1 AND status = 'posted' RETURNING id`,
     [original, storno],
@@ -112,7 +133,7 @@ describe('a storno under the busy company lock', () => {
     const company = await seedCompany()
     const { storno } = await postedOriginalAndStorno(company)
     const cancel = () =>
-      getPool().query('SELECT cancel_orphaned_entry($1, $2, $3, NULL)', [company.companyId, storno, company.userId])
+      alone('SELECT cancel_orphaned_entry($1, $2, $3, NULL)', [company.companyId, storno, company.userId])
 
     await whileAnotherBookingIsNumbered(company, async () => {
       await expect(cancel()).rejects.toMatchObject(BUSY)

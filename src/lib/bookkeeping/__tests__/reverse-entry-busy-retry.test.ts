@@ -199,6 +199,19 @@ describe('reverseEntry: the storno under the busy company lock', () => {
     expect(rpcCalls('release_reversed_entry_transactions')).toEqual([])
   })
 
+  it('does not invite a retry when the storno could not be cancelled either: it stands for the original', async () => {
+    const { supabase, rpcCalls } = buildSupabase({
+      compareAndSets: Array.from({ length: 10 }, () => ({ data: null, error: BUSY })),
+      cancels: Array.from({ length: 10 }, () => ({ data: null, error: BUSY })),
+    })
+
+    // A retry would be refused by the posted storno (a standing storno of the
+    // original), so the answer stays the one this case always had.
+    await expect(undo(supabase)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+
+    expect(rpcCalls('cancel_orphaned_entry')).toHaveLength(1 + CASH_ACCOUNT_BUSY_RETRY.delaysMs.length)
+  })
+
   it('still answers "already reversed", without trying again, when another storno got there first', async () => {
     const { supabase, compareAndSets, rpcCalls } = buildSupabase({
       compareAndSets: [{ data: [], error: null }],
@@ -211,13 +224,16 @@ describe('reverseEntry: the storno under the busy company lock', () => {
   })
 
   it('does not try the compare-and-set again for any other refusal', async () => {
-    const { supabase, compareAndSets } = buildSupabase({
+    const { supabase, compareAndSets, rpcCalls } = buildSupabase({
       compareAndSets: [{ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }],
     })
 
-    await expect(undo(supabase)).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+    const failure = await undo(supabase).catch((error: unknown) => error)
 
+    expect(failure).toBeInstanceOf(Error)
+    expect(isCashAccountBusy(failure)).toBe(false)
     expect(compareAndSets).toHaveLength(1)
+    expect(rpcCalls('cancel_orphaned_entry')).toHaveLength(1)
   })
 })
 

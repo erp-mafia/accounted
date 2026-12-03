@@ -3357,8 +3357,18 @@ export async function reverseEntry(
     // posted -> cancelled is only possible through the gated cleanup door; it
     // refuses if the original in fact points at this reversal (an ambiguous
     // CAS error that did land), which leaves the consistent pair intact.
-    await cancelOrphanedEntry(supabase, companyId, userId, reversalEntry.id)
-    throw stornoCompareAndSetRefusal(casError)
+    if (casError) {
+      logWriteFailure('the compare-and-set marking the original reversed failed; its storno is cancelled', casError, {
+        operation: 'mark_original_reversed',
+        companyId,
+        entityType: 'journal_entry',
+        entityId: entryId,
+        stornoId: reversalEntry.id,
+        pgCode: casError.code,
+      })
+    }
+    const cleanup = await cancelOrphanedEntry(supabase, companyId, userId, reversalEntry.id)
+    throw stornoCompareAndSetRefusal(casError, cleanup.error === null)
   }
 
   await releaseBankRowsOfReversedEntry(supabase, companyId, entryId)

@@ -51,8 +51,14 @@ async function companyWithPostedVerifikat() {
  */
 async function numberAnotherBooking(company: Company, other: string, holdMs: number) {
   const holder: PoolClient = await getClient()
-  await holder.query('BEGIN')
-  await holder.query('SELECT * FROM commit_journal_entry($1, $2)', [company.companyId, other])
+  try {
+    await holder.query('BEGIN')
+    await holder.query('SELECT * FROM commit_journal_entry($1, $2)', [company.companyId, other])
+  } catch (error) {
+    await holder.query('ROLLBACK').catch(() => {})
+    holder.release()
+    throw error
+  }
   const released = new Promise<void>((resolve, reject) => {
     setTimeout(() => {
       holder
@@ -64,31 +70,47 @@ async function numberAnotherBooking(company: Company, other: string, holdMs: num
   return { released }
 }
 
+type Write = 'the lines insert' | 'the compare-and-set'
+type Statement = { then: (onfulfilled?: unknown, onrejected?: (reason: unknown) => unknown) => unknown }
+
 /**
- * The tool-pg client, except that its first compare-and-set on a verifikat
- * waits until `beforeFirst` has run: the other booking is then being
- * numbered at the very moment the storno marks its original reversed.
+ * The tool-pg client, except that the first time the storno sends `write`,
+ * the other booking starts being numbered first and holds the company row
+ * for 300 ms: the statement meets the lock whatever the runner's speed.
+ * `released` settles when the other booking has committed.
  */
-function clientArmedAtTheCompareAndSet(beforeFirst: () => Promise<unknown>): SupabaseClient {
+function clientHoldingTheCompanyAt(write: Write, company: Company, other: string) {
   const client = createToolPgClient()
   const from = client.from.bind(client)
   let armed = true
+  let released: Promise<void> = Promise.resolve()
+  const arm = (statement: Statement) => {
+    armed = false
+    const then = statement.then.bind(statement)
+    // A hold that cannot be taken rejects the statement instead of leaving it unanswered.
+    statement.then = (onfulfilled, onrejected) =>
+      numberAnotherBooking(company, other, 300).then((held) => {
+        released = held.released
+        return then(onfulfilled, onrejected)
+      }, onrejected)
+  }
   ;(client as unknown as { from: (table: string) => unknown }).from = (table: string) => {
-    const builder = from(table) as unknown as { update: (...args: unknown[]) => unknown }
-    if (table !== 'journal_entries') return builder
-    const update = builder.update.bind(builder)
-    builder.update = (...args: unknown[]) => {
-      const filter = update(...args) as { then: (...a: unknown[]) => unknown }
-      if (armed && (args[0] as { status?: string } | undefined)?.status === 'reversed') {
-        armed = false
-        const then = filter.then.bind(filter)
-        filter.then = (...a: unknown[]) => beforeFirst().then(() => then(...a))
-      }
-      return filter
+    const builder = from(table) as unknown as Record<'insert' | 'update', (...args: unknown[]) => unknown>
+    const method = table === 'journal_entry_lines' ? 'insert' : table === 'journal_entries' ? 'update' : null
+    if (!method) return builder
+    const send = builder[method].bind(builder)
+    builder[method] = (...args: unknown[]) => {
+      const statement = send(...args) as Statement
+      const matches =
+        write === 'the lines insert'
+          ? method === 'insert'
+          : method === 'update' && (args[0] as { status?: string } | undefined)?.status === 'reversed'
+      if (armed && matches) arm(statement)
+      return statement
     }
     return builder
   }
-  return client
+  return { client: client as SupabaseClient, released: () => released }
 }
 
 async function entriesOf(companyId: string) {
@@ -102,31 +124,30 @@ async function entriesOf(companyId: string) {
 describe('reverseEntry while another booking of the company is being numbered (real PostgREST)', () => {
   it('posts the storno once the other booking is numbered: its lines insert is tried again', async () => {
     const { company, original, other } = await companyWithPostedVerifikat()
+    const { client, released } = clientHoldingTheCompanyAt('the lines insert', company, other)
 
-    const { released } = await numberAnotherBooking(company, other, 300)
-    const storno = await reverseEntry(createToolPgClient(), company.companyId, company.userId, original)
-    await released
+    const storno = await reverseEntry(client, company.companyId, company.userId, original)
+    await released()
 
     expect(storno).toMatchObject({ status: 'posted', reverses_id: original })
     const entries = await entriesOf(company.companyId)
     expect(entries.find((e) => e.id === original)).toMatchObject({ status: 'reversed', reversed_by_id: storno.id })
+    expect(entries.find((e) => e.id === other)).toMatchObject({ status: 'posted' })
     expect(entries.filter((e) => e.status === 'cancelled')).toEqual([])
   })
 
   it('marks the original reversed once the other booking is numbered, and the storno keeps its number', async () => {
     const { company, original, other } = await companyWithPostedVerifikat()
-    let released: Promise<void> = Promise.resolve()
-    const client = clientArmedAtTheCompareAndSet(async () => {
-      ;({ released } = await numberAnotherBooking(company, other, 300))
-    })
+    const { client, released } = clientHoldingTheCompanyAt('the compare-and-set', company, other)
 
     const storno = await reverseEntry(client, company.companyId, company.userId, original)
-    await released
+    await released()
 
     expect(storno).toMatchObject({ status: 'posted', reverses_id: original })
     const entries = await entriesOf(company.companyId)
     expect(entries.find((e) => e.id === original)).toMatchObject({ status: 'reversed', reversed_by_id: storno.id })
     expect(entries.find((e) => e.id === storno.id)).toMatchObject({ status: 'posted', voucher_number: storno.voucher_number })
+    expect(entries.find((e) => e.id === other)).toMatchObject({ status: 'posted' })
     // Nothing cancelled: no voucher number was drawn for a storno that does not stand.
     expect(entries.filter((e) => e.status === 'cancelled')).toEqual([])
   })

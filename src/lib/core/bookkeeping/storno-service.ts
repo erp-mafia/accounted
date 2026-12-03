@@ -657,7 +657,7 @@ export async function correctEntry(
 
   if (reversalLinesError) {
     await cancelEntry(supabase, companyId, userId, reversalEntry.id)
-    throw new BookkeepingDatabaseError('create_reversal_lines', reversalLinesError.message)
+    throw new BookkeepingDatabaseError('create_reversal_lines', reversalLinesError.message, reversalLinesError.code)
   }
 
   // Post the reversal entry: number, status and commit stamp together.
@@ -770,7 +770,7 @@ export async function correctEntry(
 
     if (correctedLinesError) {
       await cancelEntry(supabase, companyId, userId, correctedEntry.id)
-      throw new BookkeepingDatabaseError('create_corrected_lines', correctedLinesError.message)
+      throw new BookkeepingDatabaseError('create_corrected_lines', correctedLinesError.message, correctedLinesError.code)
     }
 
     // Post the corrected entry: number, status and commit stamp together.
@@ -824,8 +824,10 @@ export async function correctEntry(
       // netted to zero with no replacement, erasing the affärshändelse.
       const reversalCancelled = await cancelEntry(supabase, companyId, userId, reversalEntry.id)
       if (reversalCancelled) {
-        await cancelEntry(supabase, companyId, userId, correctedEntry!.id)
-        throw stornoCompareAndSetRefusal(casError)
+        // A replacement left posted (cancelEntry logs it) would be posted a
+        // second time by a retry: busy is answered only when both are gone.
+        const correctedCancelled = await cancelEntry(supabase, companyId, userId, correctedEntry!.id)
+        throw stornoCompareAndSetRefusal(casError, correctedCancelled)
       }
 
       // The cleanup door refuses a reversal the original points at, which is

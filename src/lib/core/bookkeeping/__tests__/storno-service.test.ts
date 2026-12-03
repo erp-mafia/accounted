@@ -838,6 +838,19 @@ describe('correctEntry', () => {
         [supabase, 'company-1', 'user-1', 'corrected-1'],
       ])
     })
+
+    it('does not invite a retry when the replacement could not be cancelled: a retry would post a second one', async () => {
+      setupResults()
+      results.splice(8, 1, ...Array.from({ length: 1 + CASH_ACCOUNT_BUSY_RETRY.delaysMs.length }, () => BUSY))
+      vi.mocked(cancelOrphanedEntry)
+        .mockResolvedValueOnce({ error: null }) // the storno is cancelled
+        .mockResolvedValueOnce({ error: { message: 'CASH_ACCOUNT_OPERATION_BUSY', code: 'PT409' } }) // the replacement is not
+
+      const supabase = makeClient()
+      await expect(
+        correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines),
+      ).rejects.toBeInstanceOf(EntryAlreadyReversedError)
+    })
   })
 
   it('mirrors original.entry_date on storno + corrected entries (rättelsen stannar i ursprungsperioden)', async () => {
