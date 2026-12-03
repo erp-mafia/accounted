@@ -46,22 +46,6 @@ const TRANSACTION_ID = z
   .uuid()
   .describe('The bank transaction id (transaction_id from GET /transactions).')
 
-/**
- * `z.object({ transaction_id, ...schema.shape })` that still runs the
- * schema's cross-field refinements: Zod refuses .extend() on a refined
- * object, and the path id must be a named input field.
- */
-function withTransactionId<S extends z.ZodObject<z.ZodRawShape>>(schema: S) {
-  return z.object({ transaction_id: TRANSACTION_ID, ...schema.shape }).superRefine((value, ctx) => {
-    const { transaction_id: _id, ...rest } = value as Record<string, unknown>
-    const parsed = schema.safeParse(rest)
-    if (parsed.success) return
-    for (const issue of parsed.error.issues) {
-      if (issue.code === 'custom') ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path })
-    }
-  })
-}
-
 // ---------------------------------------------------------------------------
 // transactions.delete
 // ---------------------------------------------------------------------------
@@ -502,7 +486,9 @@ export const transactionsMatchBatch = defineOperation({
       },
     },
   },
-  input: withTransactionId(MatchBatchSchema),
+  // safeExtend keeps the body's refinements and runs each check once (a
+  // re-parse of the body inside a superRefine reported every field twice).
+  input: MatchBatchSchema.safeExtend({ transaction_id: TRANSACTION_ID }),
   output: z.object({
     journal_entry_id: z.string().uuid(),
     voucher_series: z.string(),

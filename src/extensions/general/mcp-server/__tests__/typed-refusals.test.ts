@@ -69,6 +69,31 @@ describe('generated operation tools (parseOrThrow)', () => {
     expect(error.message_sv).toBe('name: Obligatoriskt fält saknas. sie_dim_no: Fel typ: ska vara ett tal.')
     expect(from).not.toHaveBeenCalled()
   })
+
+  it('match_batch_allocate names each field at fault once, and still applies the rules over the whole body', async () => {
+    // The path id joins MatchBatchSchema's body; its field checks ran there
+    // and again when the body's own refinements were re-run, so every field
+    // refusal reached the agent twice.
+    const from = vi.fn()
+    const rpc = vi.fn()
+    const allocations = [{ kind: 'customer_invoice', invoice_id: '0c1a0000-0000-4000-8000-000000000004', amount: 100 }]
+    const base = { transaction_id: '0b7c0000-0000-4000-8000-000000000005', allocations }
+
+    const fields = await refusal(
+      'gnubok_match_batch_allocate',
+      { ...base, fees: [{ account: '1930', amount: 5 }], customer_receivables: [{ account: '1510', amount: 10, description: 'x'.repeat(101) }] },
+      { from, rpc },
+    )
+    expect(fields.code).toBe('VALIDATION_ERROR')
+    expect(fields.message_en).toBe(
+      'Invalid arguments: fees.0.account: Fee account must be a BAS class 6 cost account, e.g. 6570; customer_receivables.0.description: At most 100 characters',
+    )
+
+    const whole = await refusal('gnubok_match_batch_allocate', { ...base, fees: [{ account: '6570', amount: 100 }] }, { from, rpc })
+    expect(whole.message_en).toBe('Invalid arguments: fees: The fees must be smaller than the invoices they settle')
+    expect(from).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
+  })
 })
 
 describe('NOT_FOUND and CONFLICT: pending operations', () => {

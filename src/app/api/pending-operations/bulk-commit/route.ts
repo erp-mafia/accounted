@@ -109,6 +109,9 @@ export const POST = withRouteContext(
           commitMethod: 'bulk_accept',
           actor: { type: 'user', ...(user.email ? { label: user.email } : {}) },
           attestDecisions,
+          // The session's own client runs it: a batch inside one operation
+          // stops at a company switch too, not only the run between them.
+          stopAtCompanySwitch: true,
         })
         await recordAppApproval({
           companyId,

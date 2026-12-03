@@ -186,6 +186,7 @@ export function isConnectorCapability(key: CapabilityKey): boolean {
  */
 export const MCP_TOOL_CAPABILITY_MAP: Readonly<Partial<Record<string, CapabilityKey>>> = {
   gnubok_send_invoice: CAPABILITY.email_send,
+  gnubok_bulk_send_invoices: CAPABILITY.email_send,
   // Emails every employee a payslip link (operation salary-runs.send-payslips).
   gnubok_send_payslips: CAPABILITY.email_send,
   gnubok_vat_declaration_submit: CAPABILITY.skatteverket,
@@ -213,6 +214,7 @@ export const MCP_TOOL_CAPABILITY_MAP: Readonly<Partial<Record<string, Capability
  */
 export const PAID_OPERATION_CAPABILITY_MAP: Readonly<Partial<Record<string, CapabilityKey>>> = {
   send_invoice: CAPABILITY.email_send,
+  bulk_send_invoices: CAPABILITY.email_send,
   send_payslips: CAPABILITY.email_send,
   // The approved reminder batch emails the company's customers, like an invoice send.
   reminder_daily_batch: CAPABILITY.email_send,

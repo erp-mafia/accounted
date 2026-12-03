@@ -70,6 +70,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // Operation registry, wave 2. Dotted paths read a nested preview field.
   book_invoice: ['journal_entry.total_debit'],
   bulk_book_invoices: ['total_debit'],
+  // bulk_send_invoices: PRICED_BY_PREVIEW below.
   book_supplier_invoice: ['journal_entry.total_debit'],
   create_supplier_payment_batch: ['total_amount'],
   create_expense_claim: ['amount_sek'],
@@ -105,6 +106,27 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
  */
 const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown>) => number | null>> = {
   match_batch_allocate: batchAllocationPrice,
+  bulk_send_invoices: bulkSendPrice,
+}
+
+/**
+ * The price of an amount that cannot be stated in SEK, for a type that must
+ * be priced: over any ceiling (fail closed). Unlike null, which leaves an
+ * unpriceable type unchecked.
+ */
+const UNKNOWN_PRICE = Number.POSITIVE_INFINITY
+
+/**
+ * bulk_send_invoices (gnubok_bulk_send_invoices): the drafts' total in SEK,
+ * total_sek, which the staging writes for every batch and leaves null when a
+ * draft's amount in kronor is unknown (a foreign draft without a rate,
+ * lib/invoices/bulk-send-price.ts). A batch that emails customers and issues
+ * invoices is never sent by a key on a guess: an unknown or missing total is
+ * over any ceiling, so a person approves it. At dispatch the batch is priced
+ * again on the drafts as they are then (commit.ts, bulkSendPriceAtDispatch).
+ */
+function bulkSendPrice(record: Record<string, unknown>): number {
+  return readAmount(record, 'total_sek') ?? UNKNOWN_PRICE
 }
 
 /**
@@ -168,7 +190,9 @@ function readAmount(record: Record<string, unknown>, field: string): number | nu
  * before dispatch.
  *
  * Null always means "do not enforce". Every parse failure, missing field and
- * unknown operation type lands here on purpose.
+ * unknown operation type lands here on purpose. The one exception is a type
+ * whose price function fails closed (bulk_send_invoices): its unknown amount
+ * is Infinity, over any ceiling.
  */
 export function priceOperation(
   operationType: string,
@@ -210,7 +234,8 @@ export function unattendedCeiling(
  *
  * Written NULL-first in every clause. Absence of a limit, absence of a price,
  * and any actor that is not a key credential (unattendedCeiling) all return
- * false.
+ * false. An amount a fail-closed type cannot state in SEK is over the
+ * ceiling, answered with attempted null: no number to show.
  */
 export function exceedsUnattendedLimit(params: {
   actorType: string | undefined
@@ -231,5 +256,5 @@ export function exceedsUnattendedLimit(params: {
   const attempted = priceOperation(params.operationType, params.previewData)
   if (attempted === null) return { exceeded: false, attempted: null, limit: ceiling }
 
-  return { exceeded: attempted > ceiling, attempted, limit: ceiling }
+  return { exceeded: attempted > ceiling, attempted: Number.isFinite(attempted) ? attempted : null, limit: ceiling }
 }

@@ -212,6 +212,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   attach_document_to_transaction: 'warning_attach_document_to_transaction',
   uncategorize_transaction: 'warning_uncategorize_transaction',
   send_invoice: 'warning_send_invoice',
+  bulk_send_invoices: 'warning_bulk_send_invoices',
   mark_invoice_paid: 'warning_mark_invoice_paid',
   mark_invoice_sent: 'warning_mark_invoice_sent',
   // High risk: period/year-end/voucher edits. These are the ones the reviewer

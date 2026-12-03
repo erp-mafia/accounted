@@ -467,6 +467,7 @@ export const PENDING_TYPE_DOORS: Readonly<Record<string, DoorSpec>> = Object.fre
   credit_invoice: INVOICING,
   delete_draft_invoice: INVOICING,
   send_invoice: INVOICING,
+  bulk_send_invoices: INVOICING,
   mark_invoice_paid: INVOICING,
   mark_invoice_sent: INVOICING,
   link_invoice_voucher: INVOICING,

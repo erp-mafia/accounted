@@ -32,6 +32,14 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: vi.fn(),
 }))
 
+// gnubok_bulk_send_invoices refuses at staging when no mail provider is
+// configured, which the test environment never is: a configured one lets it
+// reach its staging insert. Nothing is sent: staging never calls the service.
+vi.mock('@/lib/email/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/service')>()),
+  getEmailService: vi.fn(async () => ({ isConfigured: () => true })),
+}))
+
 // The momsredovisning proposal reads its totals through the STABLE RPC
 // get_vat_declaration_totals, whose jsonb payload this generic client cannot
 // shape (it answers every query with rows). The builder is replaced by a
@@ -1033,6 +1041,37 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // real generator's lines, which reads the fiscal period and writes nothing.
   gnubok_book_invoice: { rows: DEFERRED_BOOKING_ROWS },
   gnubok_bulk_book_invoices: { rows: DEFERRED_BOOKING_ROWS },
+  // A draft with a customer who has an email address and both parties'
+  // names and addresses, as the single send requires.
+  gnubok_bulk_send_invoices: {
+    args: { invoice_ids: [SOME_UUID] },
+    rows: {
+      company_settings: {
+        accounting_method: 'accrual',
+        entity_type: 'aktiebolag',
+        company_name: 'Säljare AB',
+        address_line1: 'Testgatan 1',
+        postal_code: '111 22',
+        city: 'Stockholm',
+      },
+      invoices: {
+        id: SOME_UUID,
+        status: 'draft',
+        document_type: 'invoice',
+        credited_invoice_id: null,
+        journal_entry_id: null,
+        invoice_number: null,
+        invoice_date: '2026-01-15',
+        currency: 'SEK',
+        subtotal: 100,
+        vat_amount: 25,
+        total: 125,
+        vat_treatment: 'standard_25',
+        customer: makeCustomer({ name: 'Kund AB', email: 'faktura@kund.example', org_number: '556677-8899' }),
+      },
+      invoice_items: { deduction_type: null, vat_rate: 25, line_type: 'product' },
+    },
+  },
   // No registration verifikat booked from the supplier invoice stands
   // (lib/supplier-invoices/standing-registration.ts), so it is still to book.
   gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS, empty: ['journal_entries'] },

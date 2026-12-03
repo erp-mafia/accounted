@@ -470,12 +470,15 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       // during bulk approval are tagged distinctly from single-approval ones
       // (BFNAR 2013:2 behandlingshistorik). The actor option attributes the
       // commits to the approving user (migration 20260619120000). The staged
-      // attests' answers go to one batch, mailed once after the loop.
+      // attests' answers go to one batch, mailed once after the loop. The
+      // session's own client runs each, so a batch inside one stops at a
+      // company switch (stopAtCompanySwitch).
       {
         userEmail: 'test@test.se',
         commitMethod: 'bulk_accept',
         actor: { type: 'user', label: 'test@test.se' },
         attestDecisions: attestBatch,
+        stopAtCompanySwitch: true,
       }
     )
     // Each approved item leaves the same approval record as the MCP and API

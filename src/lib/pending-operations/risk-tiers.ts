@@ -433,6 +433,9 @@ const RISK_TIERS = {
 
   // ── High: irreversible, compliance-critical, or external side-effects
   send_invoice: 'high',          // emails the customer
+  // Issues and emails up to BULK_SEND_MAX_INVOICES drafts in one approval:
+  // each one is the send_invoice above, so the tier is the same.
+  bulk_send_invoices: 'high',
   mark_invoice_paid: 'high',     // posts payment journal entry
   mark_invoice_sent: 'high',     // assigns invoice number, accrual JE
 

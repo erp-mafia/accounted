@@ -142,8 +142,8 @@ describe('SIE lock refusal', () => {
     const body = await response.json()
     expect(body.error.code).toBe('SIE_IMPORT_UNFINISHED')
     expect(body.error.message).toBe(
-      'En annan SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under ' +
-      'Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Starta sedan den här importen igen.')
+      'En SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under ' +
+      'Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Försök sedan igen.')
   })
 
   // replace_sie_import_job words the same refusal with "first": the import
@@ -155,7 +155,7 @@ describe('SIE lock refusal', () => {
     expect(response.status).toBe(409)
     const body = await response.json()
     expect(body.error.code).toBe('SIE_IMPORT_UNFINISHED')
-    expect(body.error.message).toMatch(/^En annan SIE-import för företaget är inte klar än\./)
+    expect(body.error.message).toMatch(/^En SIE-import för företaget är inte klar än\./)
   })
 
   // The same opening words from other guards are not this refusal: the

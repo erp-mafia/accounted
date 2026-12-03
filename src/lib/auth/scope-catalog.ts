@@ -353,6 +353,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_update_invoice:                  'invoices:draft',
   gnubok_delete_draft_invoice:            'invoices:write',
   gnubok_send_invoice:                    'invoices:write',
+  gnubok_bulk_send_invoices:              'invoices:write',
   gnubok_attach_invoice_underlag:         'invoices:write',
   gnubok_detach_invoice_underlag:         'invoices:write',
   gnubok_mark_invoice_as_paid:            'invoices:write',
