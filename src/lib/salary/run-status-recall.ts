@@ -12,15 +12,16 @@
  * a reverted run is recalculated by the normal calculate step.
  *
  * Unapprove is refused once the AGI is in flight (pending_signature) or filed
- * (submitted/accepted, or the run stamped agi_submitted_at): the period must
- * then be redone via a correction AGI with the same specifikationsnummer.
+ * (submitted/accepted, exported, or the run stamped agi_submitted_at): the
+ * period must then be redone via a correction AGI with the same
+ * specifikationsnummer.
  * A paid or booked run is never unapproved: it is corrected through the
  * correction flow. Nor is one with a bank payment approved, at the bank or
  * executed (SALARY_RUN_IN_BANK_PAYMENT, refused by the database,
  * 20261027100000); the run's bank payment drafts are cancelled with it. On success it clears the approver, the AGI generation
- * stamp and the payment-file tracking, and deletes a generated but unfiled
- * (generated/exported) AGI declaration, which now carries stale amounts
- * (a correction run's is kept: it is the period's row).
+ * stamp and the payment-file tracking, and deletes an AGI declaration that is
+ * only generated, which now carries stale amounts (a correction run's is
+ * kept: it is the period's row).
  *
  * Revert does the same with that declaration, since an AGI can be generated
  * from review: a draft holds none. Its figures are about to be recalculated,
@@ -31,18 +32,33 @@
  * refused the month's own run AGI_PERIOD_CONFLICT. A declaration Skatteverket
  * has or is signing is left as it is.
  *
+ * Only generated means: never filed, exported or signed, no underlag of its
+ * period posted to Skatteverket, and no tax paid from it (isOnlyGenerated,
+ * readAgiSubmissionUnderway). Every other declaration is kept. The dashboard
+ * deletes on the member's session, where the database's delete policy allows
+ * only such a declaration of the active company, to a member who writes there
+ * (20261203162500_agi_declarations_delete_unfiled.sql); v1 and MCP delete on
+ * the service role, held by the same checks here and in the delete itself.
+ *
  * A dry run reads and checks and answers what would change; it writes
  * nothing (it is also the MCP staging preview).
  */
+import { formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/deadlines/agi-reporting-period'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { eventBus } from '@/lib/events'
 import { isSalaryInBankPaymentError } from '@/lib/salary/payment/in-bank-payment'
 
-/** AGI declaration states that mean Skatteverket has (or is about to have) it. */
-const AGI_FILED_STATUSES = ['pending_signature', 'submitted', 'accepted']
-/** AGI declaration states that are local only and go stale on a step back. */
-const AGI_STALE_STATUSES = ['generated', 'exported']
+/**
+ * AGI declaration states that mean Skatteverket has, is about to have, or may
+ * have it. `exported` is the old manual download, which nothing writes any
+ * more: its file may have been uploaded by hand in Skatteverket's e-tjänst,
+ * so it counts as filed, as the unfiled-AGI obligation counts it
+ * (lib/modules/obligations.ts), and is never deleted.
+ */
+const AGI_FILED_STATUSES = ['pending_signature', 'exported', 'submitted', 'accepted']
+/** The one AGI declaration state that is local only and goes stale on a step back. */
+const AGI_UNFILED_STATUS = 'generated'
 
 function isNoRowsError(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'PGRST116'
@@ -56,8 +72,33 @@ function isNoRowsError(error: unknown): boolean {
 interface RunAgiDeclaration {
   id: string
   status: string
+  period_year?: number | null
+  period_month?: number | null
   salary_run_id?: string | null
   salary_run_ids?: string[] | null
+  submitted_at?: string | null
+  kvittensnummer?: string | null
+  tax_payment_file_generated_at?: string | null
+  tax_paid_at?: string | null
+  tax_payment_journal_entry_id?: string | null
+}
+
+/**
+ * Only generated: no receipt on the row and no tax paid from it (a payment
+ * file, a payment marked or a payment voucher). A declaration the tax was
+ * paid from keeps the record of that payment, so it is never deleted: gone,
+ * the month would read as unpaid and be paid again. The delete repeats these
+ * filters, and the database's delete policy holds a member's session to them.
+ */
+function isOnlyGenerated(row: RunAgiDeclaration): boolean {
+  return (
+    row.status === AGI_UNFILED_STATUS &&
+    !row.submitted_at &&
+    !row.kvittensnummer &&
+    !row.tax_payment_file_generated_at &&
+    !row.tax_paid_at &&
+    !row.tax_payment_journal_entry_id
+  )
 }
 
 /**
@@ -75,15 +116,20 @@ async function readRunAgiDeclarations(
   salaryRunId: string,
   severalRuns: boolean,
 ): Promise<{ ok: true; declarations: RunAgiDeclaration[] } | { ok: false; error: unknown }> {
+  // Literal selects, so the column guard can check them.
   const { data, error } = severalRuns
     ? await supabase
         .from('agi_declarations')
-        .select('id, status, salary_run_id, salary_run_ids')
+        .select(
+          'id, status, period_year, period_month, salary_run_id, salary_run_ids, submitted_at, kvittensnummer, tax_payment_file_generated_at, tax_paid_at, tax_payment_journal_entry_id',
+        )
         .eq('company_id', companyId)
         .or(`salary_run_id.eq.${salaryRunId},salary_run_ids.cs.{${salaryRunId}}`)
     : await supabase
         .from('agi_declarations')
-        .select('id, status')
+        .select(
+          'id, status, period_year, period_month, salary_run_ids, submitted_at, kvittensnummer, tax_payment_file_generated_at, tax_paid_at, tax_payment_journal_entry_id',
+        )
         .eq('company_id', companyId)
         .eq('salary_run_id', salaryRunId)
   if (error) return { ok: false, error }
@@ -96,7 +142,12 @@ interface AgiStepBack {
   filed: RunAgiDeclaration | null
   /** The run's one generated but unfiled declaration: its figures go stale. */
   unfiled: RunAgiDeclaration | null
-  /** `unfiled` when it is deleted: a correction run's is the period's row and stays. */
+  /**
+   * `unfiled` when it may be deleted: only generated (isOnlyGenerated), and
+   * not a correction run's, which is the period's row and stays. Whether its
+   * period's underlag is out with Skatteverket is read after the plan
+   * (agiDeclarationToDelete).
+   */
   stale: RunAgiDeclaration | null
   /** The month's declaration of several runs: left covering no run, never deleted. */
   keepMonthDeclaration: boolean
@@ -116,8 +167,13 @@ function planAgiStepBack(
   // the run it corrects (generate-declaration.ts): it carries the period's
   // tax payment tracking and stays. Its XML goes stale like any other, but the
   // cleared agi_generated_at makes the panel and the submit regenerate it.
-  const unfiled = agi && AGI_STALE_STATUSES.includes(agi.status) ? agi : null
-  const stale = unfiled && !isCorrection ? unfiled : null
+  // So does a declaration the tax was paid from, whoever's it is, and one
+  // that lists another run's pay (a month summed over several runs; read
+  // also where the switch is off, so a month summed before it was turned off
+  // is not deleted with one of its runs).
+  const unfiled = agi && agi.status === AGI_UNFILED_STATUS ? agi : null
+  const coversAnotherRun = (unfiled?.salary_run_ids ?? []).some((id) => id !== salaryRunId)
+  const stale = unfiled && !isCorrection && !coversAnotherRun && isOnlyGenerated(unfiled) ? unfiled : null
   // The month's declaration of several runs is not deleted with one of them:
   // it carries the month's tax payment tracking. It is left covering no run
   // instead (salary_run_ids empty): its totals still hold the recalled run's
@@ -152,7 +208,7 @@ async function uncoverMonthDeclaration(
     .update({ salary_run_ids: [] })
     .eq('id', declaration.id)
     .eq('company_id', ctx.companyId)
-    .in('status', AGI_STALE_STATUSES)
+    .eq('status', AGI_UNFILED_STATUS)
     .select('id')
   if (error) {
     ctx.log.error('month AGI declaration uncover failed', error as Error)
@@ -162,14 +218,53 @@ async function uncoverMonthDeclaration(
 }
 
 /**
+ * Whether the declaration's period may have its underlag with Skatteverket:
+ * the Skatteverket extension's submission record for the period
+ * (extension_data agi_submission_YYYYMM) exists. The submit chain writes it
+ * as soon as the underlag is posted, keeps it through the signing link, and
+ * it goes when the kvittens is recorded or the period is unlocked. The
+ * declaration itself turns pending_signature only after the period is locked
+ * for signing, so until then the record is the only sign that its XML is out
+ * and may be signed. Any record counts, whatever its status: a refused or
+ * still processing underlag can lie in Eget utrymme too. A failed read
+ * answers true: a declaration that may be out is not deleted.
+ */
+async function readAgiSubmissionUnderway(ctx: OperationContext, declaration: RunAgiDeclaration): Promise<boolean> {
+  if (!declaration.period_year || !declaration.period_month) return true
+  const period = { periodYear: declaration.period_year, periodMonth: declaration.period_month }
+  const { data, error } = await ctx.supabase
+    .from('extension_data')
+    .select('key')
+    .eq('company_id', ctx.companyId)
+    .eq('extension_id', 'skatteverket')
+    .in('key', [`agi_submission_${formatAgiPeriodCompact(period)}`, `agi_submission_${formatAgiPeriodDashed(period)}`])
+  if (error) {
+    ctx.log.error('AGI submission record read failed; the declaration is kept', error as Error)
+    return true
+  }
+  return (data ?? []).length > 0
+}
+
+/** The planned delete, unless the declaration's period has its underlag with Skatteverket. */
+async function agiDeclarationToDelete(
+  ctx: OperationContext,
+  candidate: RunAgiDeclaration | null,
+): Promise<RunAgiDeclaration | null> {
+  if (!candidate) return null
+  return (await readAgiSubmissionUnderway(ctx, candidate)) ? null : candidate
+}
+
+/**
  * After the status moves: the stale declaration is deleted so its XML can't
  * be exported. Deliberately after the status flip: the reverse order could
  * destroy the declaration and then fail the transition, leaving the run at
  * its old status with its AGI gone. If this delete misses instead,
  * agi_generated_at is already null and regeneration on the forward path
- * upserts over the orphaned row. The status filter makes the delete a no-op
- * if the declaration advanced (e.g. to pending_signature) since the read. A
- * rejected declaration is kept: it documents the rejection. Answers the id
+ * upserts over the orphaned row. The filters repeat isOnlyGenerated, so the
+ * delete is a no-op if the declaration advanced (to pending_signature, say)
+ * or was paid from since the read; on a member's session the delete policy
+ * also asks that its period has no submission record, in the same statement.
+ * A rejected declaration is kept: it documents the rejection. Answers the id
  * deleted, or null.
  */
 async function deleteStaleAgiDeclaration(
@@ -180,7 +275,13 @@ async function deleteStaleAgiDeclaration(
     .from('agi_declarations')
     .delete()
     .eq('id', declaration.id)
-    .in('status', AGI_STALE_STATUSES)
+    .eq('company_id', ctx.companyId)
+    .eq('status', AGI_UNFILED_STATUS)
+    .is('submitted_at', null)
+    .is('kvittensnummer', null)
+    .is('tax_payment_file_generated_at', null)
+    .is('tax_paid_at', null)
+    .is('tax_payment_journal_entry_id', null)
     .select('id')
   if (error) {
     ctx.log.warn('stale AGI declaration delete failed', {
@@ -233,7 +334,10 @@ export async function revertSalaryRunToDraft(
   // What Skatteverket has, or is signing, stays exactly as it is.
   const agiFiled = Boolean(runRow.agi_submitted_at) || agi.filed !== null
   const uncover = !agiFiled && agi.unfiled && agi.keepMonthDeclaration ? agi.unfiled : null
-  const remove = !agiFiled && agi.stale && !agi.keepMonthDeclaration ? agi.stale : null
+  const remove = await agiDeclarationToDelete(
+    ctx,
+    !agiFiled && agi.stale && !agi.keepMonthDeclaration ? agi.stale : null,
+  )
 
   if (options.dryRun) {
     return {
@@ -344,6 +448,10 @@ export async function unapproveSalaryRun(
     }
   }
 
+  // Read before the dry run too, so the preview names only a delete that
+  // would happen.
+  const removeAgi = await agiDeclarationToDelete(ctx, staleAgi && !keepMonthDeclaration ? staleAgi : null)
+
   if (options.dryRun) {
     // Payslips already emailed are not recalled by this; the approver should
     // know they exist. A read only, and only here: the commit path below
@@ -362,7 +470,7 @@ export async function unapproveSalaryRun(
         would_change_status_from: 'approved',
         would_change_status_to: 'review',
         would_clear: ['approved_by', 'approved_at', 'agi_generated_at', 'payment_file_format', 'payment_file_generated_at'],
-        would_delete_agi_declaration_id: keepMonthDeclaration ? null : (staleAgi?.id ?? null),
+        would_delete_agi_declaration_id: removeAgi?.id ?? null,
         payment_file_generated_at: runRow.payment_file_generated_at,
         payslips_already_sent: payslipsSent ?? 0,
         warnings: [
@@ -431,8 +539,7 @@ export async function unapproveSalaryRun(
 
   // A generated-but-unfiled AGI now carries stale amounts: deleted after the
   // status flip (deleteStaleAgiDeclaration).
-  const deletedAgiDeclarationId =
-    staleAgi && !keepMonthDeclaration ? await deleteStaleAgiDeclaration(ctx, staleAgi) : null
+  const deletedAgiDeclarationId = removeAgi ? await deleteStaleAgiDeclaration(ctx, removeAgi) : null
 
   await eventBus.emit({
     type: 'salary_run.approval_reverted',

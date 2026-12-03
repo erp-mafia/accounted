@@ -17,7 +17,7 @@ import { createPayrollFakeDb, type Row } from './payroll-fake-db'
 
 vi.mock('@/lib/events', () => ({ eventBus: { emit: vi.fn().mockResolvedValue(undefined) } }))
 
-import { revertSalaryRunToDraft } from '../run-status-recall'
+import { revertSalaryRunToDraft, unapproveSalaryRun } from '../run-status-recall'
 import { updateDraftSalaryRun } from '../update-run'
 import { decideAgiWrite } from '../agi/generate-declaration'
 
@@ -157,5 +157,209 @@ describe('revertSalaryRunToDraft and the AGI generated in review', () => {
     })
     expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'review' })
     expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it.each([
+    ['submitted', { status: 'submitted', submitted_at: '2026-12-12T08:00:00Z', kvittensnummer: 'kv-1' }],
+    ['accepted', { status: 'accepted', submitted_at: '2026-12-12T08:00:00Z', kvittensnummer: 'kv-1' }],
+    // The old manual download: its file may have been uploaded by hand.
+    ['exported', { status: 'exported' }],
+  ])('leaves a declaration that is %s exactly as it is, stamp included', async (_label, patch) => {
+    const db = createPayrollFakeDb({
+      salary_runs: [run(OCTOBER_RUN)],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN, patch)],
+    })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toEqual([expect.objectContaining({ id: 'agi-november', ...patch })])
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'draft', agi_generated_at: '2026-10-19T13:32:41Z' })
+  })
+
+  it('leaves the declaration of a run stamped with its kvittens, though the row still reads generated', async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [run(OCTOBER_RUN, { agi_submitted_at: '2026-12-12T08:00:00Z' })],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN)],
+    })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'draft', agi_generated_at: '2026-10-19T13:32:41Z' })
+  })
+
+  it("keeps a generated declaration while its period's underlag is with Skatteverket", async () => {
+    // The submit chain posts the underlag and locks the period for signing
+    // while the row is still generated: the record is the only sign it is out.
+    const db = createPayrollFakeDb({
+      salary_runs: [run(OCTOBER_RUN)],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN)],
+      extension_data: [
+        { company_id: C, extension_id: 'skatteverket', key: 'agi_submission_202611', value: '{"status":"underlag_submitted"}' },
+      ],
+    })
+
+    const preview = await revertSalaryRunToDraft(context(db), OCTOBER_RUN, { dryRun: true })
+    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { would_delete_agi_declaration_id: null } })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'draft' })
+  })
+
+  it("is not held by another month's or another company's submission record", async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [run(OCTOBER_RUN)],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN)],
+      extension_data: [
+        { company_id: C, extension_id: 'skatteverket', key: 'agi_submission_202610', value: '{}' },
+        { company_id: 'company-2', extension_id: 'skatteverket', key: 'agi_submission_202611', value: '{}' },
+      ],
+    })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: 'agi-november' },
+    })
+    expect(db.rows('agi_declarations')).toEqual([])
+  })
+
+  it('keeps the declaration when the submission record cannot be read', async () => {
+    const db = createPayrollFakeDb(
+      { salary_runs: [run(OCTOBER_RUN)], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] },
+      { failOn: ({ table }) => table === 'extension_data' },
+    )
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it.each([
+    ['a payment file', { tax_payment_file_generated_at: '2026-12-10T08:00:00Z' }],
+    ['a payment marked', { tax_paid_at: '2026-12-12T08:00:00Z' }],
+    ['a payment voucher', { tax_payment_journal_entry_id: 'voucher-1' }],
+  ])('keeps a declaration the tax was paid from (%s) and clears the generation stamp', async (_label, patch) => {
+    const db = createPayrollFakeDb({
+      salary_runs: [run(OCTOBER_RUN)],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN, patch)],
+    })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toEqual([expect.objectContaining({ id: 'agi-november', ...patch })])
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'draft', agi_generated_at: null })
+  })
+
+  it("keeps a month's declaration that lists another run's pay, though several runs a month are switched off", async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [run(OCTOBER_RUN)],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN, { salary_run_ids: [OCTOBER_RUN, 'run-other'] })],
+    })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it.each([
+    ['moves to signing', { status: 'pending_signature' }],
+    ['is paid from', { tax_paid_at: '2026-12-12T08:00:00Z' }],
+  ])('keeps a declaration that %s between the read and the delete', async (_label, patch) => {
+    const seed = { salary_runs: [run(OCTOBER_RUN)], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] }
+    const db = createPayrollFakeDb(seed, {
+      beforeStatement: ({ table, op }) => {
+        if (table === 'agi_declarations' && op === 'delete') db.edit('agi_declarations', 'agi-november', patch)
+      },
+    })
+
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toEqual([expect.objectContaining({ id: 'agi-november', ...patch })])
+  })
+})
+
+describe('unapproveSalaryRun and a declaration that is not only generated', () => {
+  const approved = (patch: Row = {}) =>
+    run(OCTOBER_RUN, {
+      status: 'approved',
+      approved_by: 'user-1',
+      approved_at: '2026-10-20T08:00:00Z',
+      payment_file_format: null,
+      payment_file_generated_at: null,
+      ...patch,
+    })
+
+  it('keeps a declaration the tax was paid from', async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [approved()],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN, { tax_paid_at: '2026-12-12T08:00:00Z' })],
+    })
+
+    expect(await unapproveSalaryRun(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'review', agi_generated_at: null })
+  })
+
+  it("keeps a declaration while its period's underlag is with Skatteverket", async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [approved()],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN)],
+      extension_data: [{ company_id: C, extension_id: 'skatteverket', key: 'agi_submission_202611', value: '{}' }],
+    })
+
+    const preview = await unapproveSalaryRun(context(db), OCTOBER_RUN, { dryRun: true })
+    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { would_delete_agi_declaration_id: null } })
+    expect(await unapproveSalaryRun(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: null },
+    })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it('refuses an exported declaration like a filed one and writes nothing', async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [approved()],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN, { status: 'exported' })],
+    })
+
+    expect(await unapproveSalaryRun(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_UNAPPROVE_AGI_FILED',
+      details: { agi_status: 'exported' },
+    })
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'approved' })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it('still deletes a declaration that is only generated', async () => {
+    const db = createPayrollFakeDb({
+      salary_runs: [approved()],
+      agi_declarations: [declaration('agi-november', OCTOBER_RUN)],
+    })
+
+    expect(await unapproveSalaryRun(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: true,
+      data: { deletedAgiDeclarationId: 'agi-november' },
+    })
+    expect(db.rows('agi_declarations')).toEqual([])
   })
 })
