@@ -164,8 +164,15 @@ export interface DimensionResolution {
   confidence: number
 }
 
-/** Typed rejection so tests/tools can distinguish resolution failures. */
+/**
+ * Typed rejection so tests/tools can distinguish resolution failures. A
+ * VALIDATION_ERROR, as badArgument's: the agent changes the value it sent
+ * (an exact code, or a value created first), so it never reaches the agent
+ * as UNKNOWN_ERROR, "Försök igen". The Swedish message is the reason.
+ */
 export class DimensionResolutionError extends Error {
+  readonly code = 'VALIDATION_ERROR'
+  readonly issues: Array<{ field: string; message: string }>
   readonly dimension: number
   readonly input: string
   readonly candidates: Array<{ code: string; name: string; confidence: number }>
@@ -178,6 +185,7 @@ export class DimensionResolutionError extends Error {
   ) {
     super(message)
     this.name = 'DimensionResolutionError'
+    this.issues = [{ field: 'dimensions', message }]
     this.dimension = dimension
     this.input = input
     this.candidates = candidates

@@ -8,7 +8,7 @@ import { resolveVacationPayRate } from './vacation-pay-rate'
 import { sammaloneVariablePay, settledWithSalary, variableVacationPaidWithSalary } from './variable-vacation-pay'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import type { SalaryCalculationPolicy } from './calculation-policy'
-import { groupOneOffBasesByRate, oneOffTaxForGroup, validateOneOffTaxLine } from './one-off-tax'
+import { groupOneOffBasesByRate, oneOffTaxForGroup, splitTaxableIncome, validateOneOffTaxLine } from './one-off-tax'
 import { isBenefitItemType, resolveTaxableBenefits } from './benefit-payments'
 import { degreeAdjustedMonthlySalary } from './work-schedule'
 import { isVaxaStodRefundMonth, VAXA_STOD_CONFIGURED_CAP_FROM, VAXA_STOD_REFUND_STEP_LABEL } from './vaxa-stod'
@@ -666,11 +666,7 @@ export function calculateSalary(
     })
     if (oneOffError) throw new Error(oneOffError)
   }
-  const oneOffByRate = groupOneOffBasesByRate(input.lineItems)
-  const oneOffBasis = r([...oneOffByRate.values()].reduce((sum, basis) => sum + basis, 0))
-  // Untouched when no line carries a percentage, so the table path is
-  // byte-for-byte the historical one (including a negative taxable income).
-  const regularTaxableIncome = oneOffByRate.size > 0 ? Math.max(0, r(taxableIncome - oneOffBasis)) : taxableIncome
+  const oneOffBases = groupOneOffBasesByRate(input.lineItems)
 
   let taxWithheld: number
   let taxBranch: StatutoryTaxBranch
@@ -718,7 +714,22 @@ export function calculateSalary(
     })
   } else if (input.taxTableNumber) {
     // Normal tax table lookup on the regular part of the income; one-off
-    // bases are taxed per rate group below.
+    // bases are taxed per rate group below. Without a percentage on any line
+    // the regular part is the whole taxable income, so the table path is
+    // byte-for-byte the historical one (including a negative taxable income).
+    // Deductions the regular part cannot absorb come off the engångsbelopp
+    // (lib/salary/one-off-tax.ts splitTaxableIncome).
+    const split = splitTaxableIncome(taxableIncome, oneOffBases)
+    const regularTaxableIncome = split.regular
+    const oneOffByRate = split.oneOffByRate
+    if (split.reduction > 0) {
+      steps.push({
+        label: 'Engångsbelopp efter avdrag',
+        formula: 'engångsbelopp − den del av avdragen som lönen utan engångsbelopp inte räcker till',
+        input: { one_off_amount: split.oneOffAmount, reduction: split.reduction },
+        output: r(split.oneOffAmount - split.reduction),
+      })
+    }
     taxBranch = 'table'
     taxWithheld = lookupTaxAmount(input.taxTableNumber, input.taxColumn, regularTaxableIncome, taxRates)
     steps.push({

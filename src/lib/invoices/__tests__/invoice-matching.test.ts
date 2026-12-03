@@ -7,6 +7,7 @@ import {
   bestInvoiceMatch,
   loadInvoiceMatchPool,
   matchInvoiceCandidates,
+  offeredInvoiceMatch,
 } from '../invoice-matching'
 import { generateLengthDigitOcrReference, generateOcrReference } from '@/lib/bankgiro/luhn'
 import type { Transaction, Invoice, Customer } from '@/types'
@@ -640,6 +641,91 @@ describe('bestInvoiceMatch', () => {
     // Exact amount only → 0.80, meets default threshold
     const result = await bestFor(supabase, tx)
     expect(result).not.toBeNull()
+  })
+})
+
+// ============================================================
+// bestInvoiceMatch: a tie at the top is the person's call
+// ============================================================
+//
+// A bankgiro deposit arrives from the bank feed as the receiving bankgiro and
+// an amount, with no OCR and no payer. Three tenants were sent rent of the same
+// amount: the amount alone cannot say which of them paid, so no invoice is
+// offered as the match. Offering the first by id suggested another tenant's
+// invoice as often as the right one.
+
+describe('bestInvoiceMatch: equal candidates', () => {
+  const rent = (id: string, number: string, tenant: string, extra: Partial<Invoice> = {}) => ({
+    ...makeInvoice({ id, invoice_number: number, total: 6200, status: 'sent', remaining_amount: 6200, currency: 'SEK', ...extra }),
+    customer: makeCustomer({ name: tenant }),
+  })
+  const deposit = (overrides: Partial<Transaction> = {}) =>
+    makeTransaction({ amount: 6200, description: 'BG 123-4567', merchant_name: null, reference: null, ...overrides })
+
+  it('offers no invoice when the amount fits several open invoices and nothing else tells them apart', () => {
+    const pool = {
+      invoices: [rent('inv-a', '101', 'Hyresgäst Ett'), rent('inv-b', '102', 'Hyresgäst Två'), rent('inv-c', '103', 'Hyresgäst Tre')],
+    }
+
+    expect(bestInvoiceMatch(deposit(), pool, 0.5)).toBeNull()
+    // Every one of them is still a candidate the person can pick.
+    expect(matchInvoiceCandidates(deposit(), pool).matches.map((m) => m.invoice.id)).toEqual(['inv-a', 'inv-b', 'inv-c'])
+  })
+
+  it('offers the invoice the account the money landed on tells apart', () => {
+    const pool = {
+      invoices: [
+        { ...rent('inv-a', '101', 'Hyresgäst Ett'), payment_cash_account_id: null },
+        { ...rent('inv-b', '102', 'Hyresgäst Två'), payment_cash_account_id: 'ca-1931' },
+      ] as never,
+    }
+
+    expect(bestInvoiceMatch(deposit({ cash_account_id: 'ca-1931' }), pool, 0.5)?.invoice.id).toBe('inv-b')
+  })
+
+  it('offers the invoice whose customer the bank text names, above the others of the same amount', () => {
+    const pool = {
+      invoices: [rent('inv-a', '101', 'Hyresgäst Ett'), rent('inv-b', '102', 'Testgatan Fastigheter'), rent('inv-c', '103', 'Hyresgäst Tre')],
+    }
+
+    const best = bestInvoiceMatch(deposit({ description: 'BG 123-4567 TESTGATAN' }), pool, 0.5)
+    expect(best?.invoice.id).toBe('inv-b')
+    expect(best?.confidence).toBe(0.95)
+  })
+
+  it('offers the month the bank text names when one customer has two open invoices of the amount', () => {
+    const pool = {
+      invoices: [rent('inv-a', '202600425', 'Testgatan Fastigheter'), rent('inv-b', '202600426', 'Testgatan Fastigheter')],
+    }
+
+    const named = bestInvoiceMatch(deposit({ description: 'TESTGATAN FAKTURA 202600426' }), pool, 0.5)
+    expect(named?.invoice.id).toBe('inv-b')
+    expect(named?.confidence).toBe(0.95)
+    // The name alone fits both months the same: the person picks.
+    expect(bestInvoiceMatch(deposit({ description: 'BG 123-4567 TESTGATAN' }), pool, 0.5)).toBeNull()
+  })
+
+  it('reads a reference that names several invoices with the same tie-breakers as an amount', () => {
+    const pool = {
+      invoices: [
+        { ...rent('inv-f', 'F-202600425', 'Hyresgäst Ett'), payment_cash_account_id: null },
+        { ...rent('inv-g', 'G-202600425', 'Hyresgäst Två'), payment_cash_account_id: null },
+        { ...rent('inv-h', 'H-202600425', 'Hyresgäst Tre'), payment_cash_account_id: 'ca-1931' },
+      ] as never,
+    }
+
+    expect(bestInvoiceMatch(deposit({ reference: '202600425', cash_account_id: 'ca-1931' }), pool, 0.5)?.invoice.id).toBe('inv-h')
+    expect(offeredInvoiceMatch(deposit({ reference: '202600425', cash_account_id: 'ca-other' }), pool, 0.5)).toBe('tie')
+  })
+
+  it('offers the invoice the OCR names, whatever other invoices share its amount', () => {
+    const pool = {
+      invoices: [rent('inv-a', '101', 'Hyresgäst Ett'), rent('inv-b', '102', 'Hyresgäst Två'), rent('inv-c', '103', 'Hyresgäst Tre')],
+    }
+
+    const best = bestInvoiceMatch(deposit({ reference: generateOcrReference('103') }), pool, 0.5)
+    expect(best?.invoice.id).toBe('inv-c')
+    expect(best?.confidence).toBe(0.99)
   })
 })
 

@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { CURRENCIES, type CashAccount } from '@/types'
 
@@ -26,9 +27,10 @@ import { CURRENCIES, type CashAccount } from '@/types'
  * with no bank details, such as a PayPal balance in USD. Its transactions
  * come with the service's file, so nothing is printed on invoices and no
  * IBAN or clearing number is asked for. It is the same create path as a bank
- * account typed in by hand (POST /api/cash-accounts), so the ledger follows
- * the rule for a currency's bank account: the currency's own 19xx account
- * (1932 EUR, 1933 USD, 1934 GBP) or the next free one (findFreeLedgerAccount).
+ * account typed in by hand (POST /api/cash-accounts): the ledger account is
+ * the one typed here (1920-1999) or, left blank, the currency's own 19xx
+ * account (1932 EUR, 1933 USD, 1934 GBP) or the next free one
+ * (findFreeLedgerAccount).
  */
 
 interface AddCurrencyAccountDialogProps {
@@ -60,6 +62,8 @@ export default function AddCurrencyAccountDialog({
   const [currency, setCurrency] = useState<string>(fixedCurrency ?? 'USD')
   const [name, setName] = useState(`${service} ${fixedCurrency ?? 'USD'}`)
   const [nameEdited, setNameEdited] = useState(false)
+  // Blank: the server picks the ledger account.
+  const [ledger, setLedger] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -72,10 +76,17 @@ export default function AddCurrencyAccountDialog({
     setCurrency(fixedCurrency ?? 'USD')
     setName(`${service} ${fixedCurrency ?? 'USD'}`)
     setNameEdited(false)
+    setLedger('')
     setError(null)
   }
 
-  const canSubmit = name.trim().length > 0 && !submitting
+  // The range only: whether the number is free is the server's answer, shown
+  // in the dialog (a cached account list here could be out of date).
+  const ledgerReady = ledger === '' || isBankCashAccount({ ledger_account: ledger })
+  // Said once the number is whole; until then the hint names the range.
+  const ledgerInvalid = ledger.length === 4 && !ledgerReady
+
+  const canSubmit = name.trim().length > 0 && ledgerReady && !submitting
 
   const submit = async () => {
     if (!canSubmit) return
@@ -86,7 +97,12 @@ export default function AddCurrencyAccountDialog({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // No payee: a payment service balance prints nothing on an invoice.
-        body: JSON.stringify({ name: name.trim(), currency, invoice_payee: false }),
+        body: JSON.stringify({
+          name: name.trim(),
+          currency,
+          ...(ledger ? { ledger_account: ledger } : {}),
+          invoice_payee: false,
+        }),
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
@@ -140,7 +156,23 @@ export default function AddCurrencyAccountDialog({
             </Select>
           </div>
         </div>
-        <div className="text-xs text-muted-foreground">{t('ledger_hint')}</div>
+        <div className="space-y-2">
+          <Label htmlFor="currency-account-ledger">{t('ledger_label')}</Label>
+          <Input
+            id="currency-account-ledger"
+            value={ledger}
+            inputMode="numeric"
+            maxLength={4}
+            placeholder={t('ledger_placeholder')}
+            className="tabular-nums"
+            aria-invalid={ledgerInvalid}
+            aria-describedby="currency-account-ledger-hint"
+            onChange={(e) => setLedger(e.target.value.replace(/\D/g, ''))}
+          />
+          <div id="currency-account-ledger-hint" className="text-xs text-muted-foreground">
+            {ledgerInvalid ? <span className="text-destructive">{t('ledger_invalid')}</span> : t('ledger_hint')}
+          </div>
+        </div>
 
         {error && <div className="text-[13px] text-destructive" role="alert">{error}</div>}
 

@@ -4075,6 +4075,11 @@ export const ChangeBankLedgersSchema = z.object({
     .max(50),
 }).strict()
 
+/** PATCH /api/cash-accounts/[id]/ledger: that it is a bank account is the service's rule. */
+export const ChangeCashAccountLedgerSchema = z.object({
+  ledger_account: accountNumber,
+}).strict()
+
 export const ChangeBankLedgersQuerySchema = z.object({
   dry_run: z.enum(['true', 'false']).optional(),
 }).strict()

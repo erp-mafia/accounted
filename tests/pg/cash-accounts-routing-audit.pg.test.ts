@@ -130,6 +130,22 @@ describe('audit_cash_accounts_routing trigger', () => {
     expect(await routingLog(getPool(), id)).toEqual([])
   })
 
+  // 20261203130000: where the account's transactions are booked from now on.
+  it('logs a changed ledger account with from and to', async () => {
+    const { userId, companyId } = await seedCompany()
+    const id = await insertCashAccount({ companyId, ledgerAccount: '1932' })
+    await withUserContext(userId, async (client) => {
+      await client.query(`UPDATE public.cash_accounts SET ledger_account = '1945' WHERE id = $1`, [id])
+      await client.query('RESET ROLE')
+      const res = await client.query(
+        `SELECT actor_id, old_state->>'ledger_account' AS from_ledger, new_state->>'ledger_account' AS to_ledger
+           FROM public.audit_log WHERE table_name = 'cash_accounts' AND record_id = $1`,
+        [id],
+      )
+      expect(res.rows).toEqual([{ actor_id: userId, from_ledger: '1932', to_ledger: '1945' }])
+    })
+  })
+
   it('logs both rows of a primary swap', async () => {
     const { companyId } = await seedCompany()
     const from = await insertCashAccount({ companyId, ledgerAccount: '1930', isPrimary: true })

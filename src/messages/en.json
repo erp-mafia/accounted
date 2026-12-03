@@ -1086,7 +1086,7 @@
     "backfill_done_title": "Older orders fetched"
   },
   "feed_connector": {
-    "backfill_booked_note": "Days already in the books are not fetched: everything up to the last voucher you imported from your previous system, and up to the last manual voucher on account 1686.",
+    "backfill_booked_note": "Days already in the books are not fetched: everything up to the last voucher you imported from your previous system (leaving out any it dated after the import), and up to the last manual voucher on account 1686.",
     "backfill_booked_through": "The books already hold everything through {date}, so those days were not fetched.",
     "backfill_failed_title": "Fetch failed",
     "backfill_from_label": "From date",
@@ -18952,6 +18952,10 @@
     "picker_trades_places": "Preselected {to}: trades places with {other}, which belongs on {from} according to the books."
   },
   "bank_ledger_change": {
+    "change_title": "Change ledger account",
+    "change_lead": "{account} is booked on {from}.",
+    "change_label": "New ledger account",
+    "ledger_range": "Enter an account in 1920-1999.",
     "row_help": "The ledger account is the account in the chart of accounts that this bank account's transactions are booked on. Change it here if it ended up wrong when the bank was connected.",
     "select_label": "Ledger account for {account}",
     "account_generic": "Bank account",
@@ -18971,7 +18975,7 @@
     "line": "{count, plural, one {# bank row is} other {# bank rows are}} from before {date}, which is already in the books from your previous system.",
     "action": "{count, plural, one {Mark it as booked there} other {Mark them as booked there}}",
     "confirm_title": "{count, plural, one {Mark # bank row as booked in your previous system?} other {Mark # bank rows as booked in your previous system?}}",
-    "confirm_body": "The last voucher from your SIE import is dated {cutoff}. {count, plural, one {The row is dated} other {The rows are dated}} {same, select, yes {{first}} other {{first} to {last}}} and nothing in Accounted is linked to {count, plural, one {it} other {them}}.",
+    "confirm_body": "The last voucher from your SIE import is dated {cutoff} (vouchers your previous system dated after the import do not count). {count, plural, one {The row is dated} other {The rows are dated}} {same, select, yes {{first}} other {{first} to {last}}} and nothing in Accounted is linked to {count, plural, one {it} other {them}}.",
     "confirm_restore": "{count, plural, one {It moves} other {They move}} to All → Ignored, where you can restore each row on its own.",
     "consequence": "No vouchers are created",
     "confirm_cta": "Mark as booked",
@@ -20513,6 +20517,10 @@
     "booking_done_new_supplier": "Booked · {voucher} · new supplier",
     "booking_done_no_voucher": "Booked",
     "booking_done_no_voucher_new_supplier": "Booked · new supplier",
+    "registration_pending": "Registering",
+    "registered_done": "Registered",
+    "registered_done_new_supplier": "Registered · new supplier",
+    "registered_books_on_book_step": "It is booked when you choose Book on the invoice.",
     "booking_registered_not_settled": "The invoice is registered, but the payment was not booked",
     "booking_failed": "Could not book",
     "seller_country_question": "Where is the seller?",
@@ -21041,7 +21049,10 @@
     "description": "An account in one currency, such as PayPal in USD. No bank details are needed: the transactions come with the service's file.",
     "name_label": "Name",
     "currency_label": "Currency",
-    "ledger_hint": "The account is booked on the currency's own 19xx account, such as 1933 for USD, or the next free one.",
+    "ledger_label": "Ledger account",
+    "ledger_placeholder": "Picked automatically",
+    "ledger_hint": "Leave blank or enter an account in 1920-1999.",
+    "ledger_invalid": "Enter an account in 1920-1999.",
     "submit": "Add account",
     "created_toast": "{name} was added on {ledger}"
   },

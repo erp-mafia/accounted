@@ -11,9 +11,11 @@
  *     reversal verifikat; the original's "Ångra kreditering" is the path;
  *   - only unsettled, unpaid states (registered, approved, overdue);
  *   - never an invoice with a registration verifikat, a payment row, an
- *     accrual schedule, a payment-batch row or payment match history (each
- *     lookup fails CLOSED: a read error blocks the delete instead of reading
- *     as "none");
+ *     accrual schedule, a year-end carry or a set-off (even stornoed), a
+ *     payment-batch row or payment match history (each lookup fails CLOSED:
+ *     a read error blocks the delete instead of reading as "none"); every
+ *     table that would refuse the DELETE is asked before the first write, so
+ *     a refusal never leaves the unsent payment drafts deleted;
  *   - one statement removes the invoice, its rows going with it (ON DELETE
  *     CASCADE), so a delete the database refuses leaves the invoice whole;
  *   - a posted verifikat is never deleted here: a booked invoice is withdrawn
@@ -142,6 +144,40 @@ export async function deleteSupplierInvoice(
       code: 'SI_DELETE_HAS_BOOKING',
       details: { reason: 'accrual_schedule', scheduleId: linkedSchedule.id },
     }
+  }
+
+  // A kontantmetod year-end carry booked the invoice at period end; a storno
+  // of the carry releases registration_journal_entry_id but keeps the marker,
+  // ON DELETE RESTRICT: the invoice stays the carry verifikat's underlag.
+  const { data: carryMarker, error: carryLookupError } = await supabase
+    .from('kontantmetod_cutoff_entries')
+    .select('journal_entry_id')
+    .eq('company_id', companyId)
+    .eq('supplier_invoice_id', supplierInvoiceId)
+    .limit(1)
+    .maybeSingle()
+  if (carryLookupError) return failed(carryLookupError)
+  if (carryMarker) {
+    return {
+      ok: false,
+      code: 'SI_DELETE_HAS_BOOKING',
+      details: { reason: 'kontantmetod_carry', journalEntryId: carryMarker.journal_entry_id },
+    }
+  }
+
+  // A set-off (kvittning) row outlives its storno and is never deleted
+  // (counterparty_setoffs_guard), so the cascade from the invoice is refused:
+  // the invoice stays the set-off verifikat's underlag.
+  const { data: setoff, error: setoffLookupError } = await supabase
+    .from('counterparty_setoffs')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('supplier_invoice_id', supplierInvoiceId)
+    .limit(1)
+    .maybeSingle()
+  if (setoffLookupError) return failed(setoffLookupError)
+  if (setoff) {
+    return { ok: false, code: 'SI_DELETE_HAS_BOOKING', details: { reason: 'setoff', setoffId: setoff.id } }
   }
 
   // supplier_payment_batch_items.supplier_invoice_id is ON DELETE RESTRICT:
