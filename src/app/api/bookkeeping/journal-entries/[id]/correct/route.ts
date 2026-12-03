@@ -10,6 +10,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bookkeeping.journal-entry.correct',
@@ -103,6 +104,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         door: 'dashboard_correction',
         log,
       })
+      // The corrected verifikat meets an open bank row it books
+      // (lib/reconciliation/voucher-bank-link.ts).
+      await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, user.id, correctedId, log)
     }
     // The object the verifikat books, if any: the correction is a new
     // verifikat the object does not point at, so the answer names it.

@@ -197,9 +197,10 @@ describe('POST /system-connection/deeplink', () => {
       { companyId: 'company-1', userId: 'user-1' },
       ['lasombud', 'moms_ombud'],
     )
-    // A new link is a new wait: a grant Skatteverket withdrew is awaited again.
+    // A new link is a new wait: a grant Skatteverket withdrew is awaited
+    // again. It is the company's opt-in, also after a Koppla från.
     expect(mockRecordProbeResult).toHaveBeenCalledWith(
-      expect.objectContaining({ companyId: 'company-1', orgNumber: '165560000000', createdBy: 'user-1', error: null, reopened: true })
+      expect.objectContaining({ companyId: 'company-1', orgNumber: '165560000000', createdBy: 'user-1', error: null, reopened: true, optIn: true })
     )
     // No grant state is asserted by minting a link.
     expect(mockRecordProbeResult.mock.calls[0][0]).not.toHaveProperty('lasombud')

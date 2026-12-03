@@ -95,6 +95,82 @@ describe('GET /api/rules/[id]', () => {
     // so a comma or a parenthesis in a name cannot reshape the filter.
     expect(findCalls('transactions', 'or')[0]).toEqual(['description.ilike."%google cloud emea%"'])
   })
+
+  it('returns the rule’s track record from the decision receipts', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { version: 2 } })
+    enqueue({
+      data: [
+        { top: { source_id: `counterparty:${RULE_ID}`, matches_final: true, evidence: { template_version: 2 } } },
+        { top: { source_id: `counterparty:${RULE_ID}`, matches_final: false, evidence: { template_version: 1 } } },
+      ],
+    })
+    const { status, body } = await parseJsonResponse<{ data: { track_record: unknown } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.track_record).toEqual({
+      decided: 2,
+      as_proposed: 1,
+      version: 2,
+      current: { decided: 1, as_proposed: 1 },
+      capped: false,
+    })
+  })
+
+  it('still returns the rule when its track record cannot be read', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { version: 1 } })
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const { status, body } = await parseJsonResponse<{ data: { rule: { id: string }; track_record: unknown } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.rule.id).toBe(RULE_ID)
+    expect(body.data.track_record).toBeNull()
+  })
+
+  it('returns a paused rule with why it was paused', async () => {
+    enqueue({ data: { ...rule, mode: 'paused', paused_at: '2026-11-03T09:00:00Z' } })
+    enqueue({ data: [] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: [] })
+    enqueue({ data: { paused_reason: 'Fel konto efter leverantörsbytet' } })
+    const { status, body } = await parseJsonResponse<{ data: { rule: { mode: string; paused_reason: string | null } } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.rule).toMatchObject({ mode: 'paused', paused_reason: 'Fel konto efter leverantörsbytet' })
+    expect(findCalls('categorization_templates', 'select')).toContainEqual(['paused_reason'])
+  })
+
+  it('reads no reason for a rule that is not paused', async () => {
+    enqueue({ data: rule })
+    const { body } = await parseJsonResponse<{ data: { rule: { paused_reason: string | null } } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(body.data.rule.paused_reason).toBeNull()
+    expect(findCalls('categorization_templates', 'select')).not.toContainEqual(['paused_reason'])
+  })
+
+  it('reads a paused rule as paused without a reason before the column exists', async () => {
+    enqueue({ data: { ...rule, mode: 'paused' } })
+    enqueue({ data: [] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: [] })
+    enqueue({ error: { code: '42703', message: 'column categorization_templates.paused_reason does not exist' } })
+    const { status, body } = await parseJsonResponse<{ data: { rule: { paused_reason: string | null } } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.rule.paused_reason).toBeNull()
+  })
 })
 
 describe('PATCH /api/rules/[id]', () => {
@@ -154,12 +230,51 @@ describe('PATCH /api/rules/[id]', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
-  it('pauses a rule', async () => {
+  it('pauses a rule with why, trimmed', async () => {
     enqueue({ data: { ...rule, mode: 'paused', paused_at: '2026-09-07T10:00:00Z' } })
-    const { status, body } = await parseJsonResponse<{ data: { mode: string } }>(await patch({ mode: 'paused' }))
+    const { status, body } = await parseJsonResponse<{ data: { mode: string } }>(
+      await patch({ mode: 'paused', paused_reason: '  Fel konto efter leverantörsbytet ' }),
+    )
     expect(status).toBe(200)
     expect(body.data.mode).toBe('paused')
-    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ mode: 'paused' }])
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([
+      { mode: 'paused', paused_reason: 'Fel konto efter leverantörsbytet' },
+    ])
+  })
+
+  it('refuses a pause without a reason, with an empty one or with one over 200 characters', async () => {
+    expect((await patch({ mode: 'paused' })).status).toBe(400)
+    expect((await patch({ mode: 'paused', paused_reason: '   ' })).status).toBe(400)
+    expect((await patch({ mode: 'paused', paused_reason: 'x'.repeat(201) })).status).toBe(400)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('takes a reason of exactly 200 characters', async () => {
+    enqueue({ data: { ...rule, mode: 'paused' } })
+    expect((await patch({ mode: 'paused', paused_reason: 'x'.repeat(200) })).status).toBe(200)
+  })
+
+  it('refuses a reason without a pause', async () => {
+    expect((await patch({ mode: 'propose', paused_reason: 'Fel konto' })).status).toBe(400)
+    expect((await patch({ always_review: true, paused_reason: 'Fel konto' })).status).toBe(400)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('still pauses before the reason column exists, without the reason', async () => {
+    enqueue({ error: { code: 'PGRST204', message: "Could not find the 'paused_reason' column" } })
+    enqueue({ data: { ...rule, mode: 'paused' } })
+    const res = await patch({ mode: 'paused', paused_reason: 'Fel konto' })
+    expect(res.status).toBe(200)
+    expect(findCalls('categorization_templates', 'update')).toEqual([
+      [{ mode: 'paused', paused_reason: 'Fel konto' }],
+      [{ mode: 'paused' }],
+    ])
+  })
+
+  it('resumes a rule without a reason', async () => {
+    enqueue({ data: rule })
+    expect((await patch({ mode: 'propose' })).status).toBe(200)
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ mode: 'propose' }])
   })
 
   it('returns 404 when the rule is not the company’s', async () => {

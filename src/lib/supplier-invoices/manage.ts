@@ -11,8 +11,11 @@
  *     reversal verifikat; the original's "Ångra kreditering" is the path;
  *   - only unsettled, unpaid states (registered, approved, overdue);
  *   - never an invoice with a registration verifikat, a payment row, an
- *     accrual schedule or a payment-batch row (each lookup fails CLOSED:
- *     a read error blocks the delete instead of reading as "none");
+ *     accrual schedule, a payment-batch row or payment match history (each
+ *     lookup fails CLOSED: a read error blocks the delete instead of reading
+ *     as "none");
+ *   - one statement removes the invoice, its rows going with it (ON DELETE
+ *     CASCADE), so a delete the database refuses leaves the invoice whole;
  *   - a posted verifikat is never deleted here: a booked invoice is withdrawn
  *     with a credit note (BFL 5 kap 5 §).
  *
@@ -174,6 +177,21 @@ export async function deleteSupplierInvoice(
     return { ok: false, code: 'SI_DELETE_HAS_BANK_PAYMENT', details: { paymentOrderId: sentOrder.id } }
   }
 
+  // payment_match_log is the append-only trail of the bank matcher's
+  // suggestions and matches (räkenskapsinformation, BFL 7 kap). Its
+  // supplier_invoice_id is ON DELETE SET NULL and its trigger refuses that
+  // UPDATE, so the invoice DELETE would fail. Most log rows carry no
+  // company_id, which RLS hides from a session: read with the service
+  // client, by this invoice's id (its company was checked above).
+  const { data: matchLogRow, error: matchLogLookupError } = await createServiceClient()
+    .from('payment_match_log')
+    .select('id')
+    .eq('supplier_invoice_id', supplierInvoiceId)
+    .limit(1)
+    .maybeSingle()
+  if (matchLogLookupError) return failed(matchLogLookupError)
+  if (matchLogRow) return { ok: false, code: 'SI_DELETE_HAS_MATCH_HISTORY' }
+
   if (options.dryRun) {
     return {
       ok: true,
@@ -207,15 +225,18 @@ export async function deleteSupplierInvoice(
     }
   }
 
-  // Items first (the invoice row owns them), then the invoice.
-  await supabase.from('supplier_invoice_items').delete().eq('supplier_invoice_id', supplierInvoiceId)
-
+  // The rows go with the invoice in this one statement (ON DELETE CASCADE):
+  // a refused delete keeps the invoice and its rows.
   const { error } = await supabase
     .from('supplier_invoices')
     .delete()
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
   if (error) {
+    // A match-log row written after the check above.
+    if (/Audit log entries cannot be modified or deleted/i.test((error as { message?: string }).message ?? '')) {
+      return { ok: false, code: 'SI_DELETE_HAS_MATCH_HISTORY' }
+    }
     log.error('supplier invoice delete failed', error as unknown as Error, { supplierInvoiceId })
     return failed(error)
   }

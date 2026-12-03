@@ -39,7 +39,6 @@ import { BriefcaseIcon as BriefcaseSource } from '@heroicons-animated/react/brie
 import { BuildingLibraryIcon as BuildingLibrarySource } from '@heroicons-animated/react/building-library'
 import { BuildingOfficeIcon as BuildingOfficeSource } from '@heroicons-animated/react/building-office'
 import { BuildingStorefrontIcon as BuildingStorefrontSource } from '@heroicons-animated/react/building-storefront'
-import { CakeIcon as CakeSource } from '@heroicons-animated/react/cake'
 import { CalculatorIcon as CalculatorSource } from '@heroicons-animated/react/calculator'
 import { CalendarDateRangeIcon as CalendarDateRangeSource } from '@heroicons-animated/react/calendar-date-range'
 import { CalendarDaysIcon as CalendarDaysSource } from '@heroicons-animated/react/calendar-days'
@@ -81,21 +80,17 @@ import { DocumentTextIcon as DocumentTextSource } from '@heroicons-animated/reac
 import { EllipsisHorizontalIcon as EllipsisHorizontalSource } from '@heroicons-animated/react/ellipsis-horizontal'
 import { EllipsisVerticalIcon as EllipsisVerticalSource } from '@heroicons-animated/react/ellipsis-vertical'
 import { EnvelopeIcon as EnvelopeSource } from '@heroicons-animated/react/envelope'
-import { EnvelopeOpenIcon as EnvelopeOpenSource } from '@heroicons-animated/react/envelope-open'
 import { ExclamationCircleIcon as ExclamationCircleSource } from '@heroicons-animated/react/exclamation-circle'
 import { ExclamationTriangleIcon as ExclamationTriangleSource } from '@heroicons-animated/react/exclamation-triangle'
 import { EyeIcon as EyeSource } from '@heroicons-animated/react/eye'
 import { EyeSlashIcon as EyeSlashSource } from '@heroicons-animated/react/eye-slash'
-import { FaceSmileIcon as FaceSmileSource } from '@heroicons-animated/react/face-smile'
 import { FolderIcon as FolderSource } from '@heroicons-animated/react/folder'
 import { FolderOpenIcon as FolderOpenSource } from '@heroicons-animated/react/folder-open'
 import { FunnelIcon as FunnelSource } from '@heroicons-animated/react/funnel'
 import { GlobeAltIcon as GlobeAltSource } from '@heroicons-animated/react/globe-alt'
-import { HandRaisedIcon as HandRaisedSource } from '@heroicons-animated/react/hand-raised'
 import { HandThumbDownIcon as HandThumbDownSource } from '@heroicons-animated/react/hand-thumb-down'
 import { HandThumbUpIcon as HandThumbUpSource } from '@heroicons-animated/react/hand-thumb-up'
 import { HashtagIcon as HashtagSource } from '@heroicons-animated/react/hashtag'
-import { HeartIcon as HeartSource } from '@heroicons-animated/react/heart'
 import { HomeIcon as HomeSource } from '@heroicons-animated/react/home'
 import { InboxArrowDownIcon as InboxArrowDownSource } from '@heroicons-animated/react/inbox-arrow-down'
 import { InboxIcon as InboxSource } from '@heroicons-animated/react/inbox'
@@ -109,10 +104,9 @@ import { ListBulletIcon as ListBulletSource } from '@heroicons-animated/react/li
 import { LockClosedIcon as LockClosedSource } from '@heroicons-animated/react/lock-closed'
 import { LockOpenIcon as LockOpenSource } from '@heroicons-animated/react/lock-open'
 import { MagnifyingGlassIcon as MagnifyingGlassSource } from '@heroicons-animated/react/magnifying-glass'
+import { MagnifyingGlassMinusIcon as MagnifyingGlassMinusSource } from '@heroicons-animated/react/magnifying-glass-minus'
+import { MagnifyingGlassPlusIcon as MagnifyingGlassPlusSource } from '@heroicons-animated/react/magnifying-glass-plus'
 import { MapIcon as MapSource } from '@heroicons-animated/react/map'
-import { MapPinIcon as MapPinSource } from '@heroicons-animated/react/map-pin'
-import { MegaphoneIcon as MegaphoneSource } from '@heroicons-animated/react/megaphone'
-import { MinusCircleIcon as MinusCircleSource } from '@heroicons-animated/react/minus-circle'
 import { MinusIcon as MinusSource } from '@heroicons-animated/react/minus'
 import { MoonIcon as MoonSource } from '@heroicons-animated/react/moon'
 import { NoSymbolIcon as NoSymbolSource } from '@heroicons-animated/react/no-symbol'
@@ -121,7 +115,6 @@ import { PaperClipIcon as PaperClipSource } from '@heroicons-animated/react/pape
 import { PencilIcon as PencilSource } from '@heroicons-animated/react/pencil'
 import { PencilSquareIcon as PencilSquareSource } from '@heroicons-animated/react/pencil-square'
 import { PercentBadgeIcon as PercentBadgeSource } from '@heroicons-animated/react/percent-badge'
-import { PhoneIcon as PhoneSource } from '@heroicons-animated/react/phone'
 import { PhotoIcon as PhotoSource } from '@heroicons-animated/react/photo'
 import { PlayIcon as PlaySource } from '@heroicons-animated/react/play'
 import { PlusIcon as PlusSource } from '@heroicons-animated/react/plus'
@@ -137,10 +130,8 @@ import { ShieldCheckIcon as ShieldCheckSource } from '@heroicons-animated/react/
 import { ShieldExclamationIcon as ShieldExclamationSource } from '@heroicons-animated/react/shield-exclamation'
 import { ShoppingBagIcon as ShoppingBagSource } from '@heroicons-animated/react/shopping-bag'
 import { ShoppingCartIcon as ShoppingCartSource } from '@heroicons-animated/react/shopping-cart'
-import { SignalIcon as SignalSource } from '@heroicons-animated/react/signal'
 import { SparklesIcon as SparklesSource } from '@heroicons-animated/react/sparkles'
 import { Square2StackIcon as Square2StackSource } from '@heroicons-animated/react/square-2-stack'
-import { Squares2X2Icon as Squares2X2Source } from '@heroicons-animated/react/squares-2x2'
 import { StarIcon as StarSource } from '@heroicons-animated/react/star'
 import { StopIcon as StopSource } from '@heroicons-animated/react/stop'
 import { SunIcon as SunSource } from '@heroicons-animated/react/sun'
@@ -151,12 +142,10 @@ import { TrashIcon as TrashSource } from '@heroicons-animated/react/trash'
 import { TruckIcon as TruckSource } from '@heroicons-animated/react/truck'
 import { UserCircleIcon as UserCircleSource } from '@heroicons-animated/react/user-circle'
 import { UserIcon as UserSource } from '@heroicons-animated/react/user'
-import { UserPlusIcon as UserPlusSource } from '@heroicons-animated/react/user-plus'
 import { UsersIcon as UsersSource } from '@heroicons-animated/react/users'
 import { ViewColumnsIcon as ViewColumnsSource } from '@heroicons-animated/react/view-columns'
 import { WalletIcon as WalletSource } from '@heroicons-animated/react/wallet'
 import { WindowIcon as WindowSource } from '@heroicons-animated/react/window'
-import { WrenchScrewdriverIcon as WrenchScrewdriverSource } from '@heroicons-animated/react/wrench-screwdriver'
 import { XCircleIcon as XCircleSource } from '@heroicons-animated/react/x-circle'
 import { XMarkIcon as XMarkSource } from '@heroicons-animated/react/x-mark'
 import { AnimatedIcon, type IconHandle, type IconProps, type SourceIcon } from './animated-icon'
@@ -224,7 +213,6 @@ export const BriefcaseIcon = icon(BriefcaseSource, 'BriefcaseIcon')
 export const BuildingLibraryIcon = icon(BuildingLibrarySource, 'BuildingLibraryIcon')
 export const BuildingOfficeIcon = icon(BuildingOfficeSource, 'BuildingOfficeIcon')
 export const BuildingStorefrontIcon = icon(BuildingStorefrontSource, 'BuildingStorefrontIcon')
-export const CakeIcon = icon(CakeSource, 'CakeIcon')
 export const CalculatorIcon = icon(CalculatorSource, 'CalculatorIcon')
 export const CalendarDateRangeIcon = icon(CalendarDateRangeSource, 'CalendarDateRangeIcon')
 export const CalendarDaysIcon = icon(CalendarDaysSource, 'CalendarDaysIcon')
@@ -266,21 +254,17 @@ export const DocumentTextIcon = icon(DocumentTextSource, 'DocumentTextIcon')
 export const EllipsisHorizontalIcon = icon(EllipsisHorizontalSource, 'EllipsisHorizontalIcon')
 export const EllipsisVerticalIcon = icon(EllipsisVerticalSource, 'EllipsisVerticalIcon')
 export const EnvelopeIcon = icon(EnvelopeSource, 'EnvelopeIcon')
-export const EnvelopeOpenIcon = icon(EnvelopeOpenSource, 'EnvelopeOpenIcon')
 export const ExclamationCircleIcon = icon(ExclamationCircleSource, 'ExclamationCircleIcon')
 export const ExclamationTriangleIcon = icon(ExclamationTriangleSource, 'ExclamationTriangleIcon')
 export const EyeIcon = icon(EyeSource, 'EyeIcon')
 export const EyeSlashIcon = icon(EyeSlashSource, 'EyeSlashIcon')
-export const FaceSmileIcon = icon(FaceSmileSource, 'FaceSmileIcon')
 export const FolderIcon = icon(FolderSource, 'FolderIcon')
 export const FolderOpenIcon = icon(FolderOpenSource, 'FolderOpenIcon')
 export const FunnelIcon = icon(FunnelSource, 'FunnelIcon')
 export const GlobeAltIcon = icon(GlobeAltSource, 'GlobeAltIcon')
-export const HandRaisedIcon = icon(HandRaisedSource, 'HandRaisedIcon')
 export const HandThumbDownIcon = icon(HandThumbDownSource, 'HandThumbDownIcon')
 export const HandThumbUpIcon = icon(HandThumbUpSource, 'HandThumbUpIcon')
 export const HashtagIcon = icon(HashtagSource, 'HashtagIcon')
-export const HeartIcon = icon(HeartSource, 'HeartIcon')
 export const HomeIcon = icon(HomeSource, 'HomeIcon')
 export const InboxArrowDownIcon = icon(InboxArrowDownSource, 'InboxArrowDownIcon')
 export const InboxIcon = icon(InboxSource, 'InboxIcon')
@@ -294,10 +278,9 @@ export const ListBulletIcon = icon(ListBulletSource, 'ListBulletIcon')
 export const LockClosedIcon = icon(LockClosedSource, 'LockClosedIcon')
 export const LockOpenIcon = icon(LockOpenSource, 'LockOpenIcon')
 export const MagnifyingGlassIcon = icon(MagnifyingGlassSource, 'MagnifyingGlassIcon')
+export const MagnifyingGlassMinusIcon = icon(MagnifyingGlassMinusSource, 'MagnifyingGlassMinusIcon')
+export const MagnifyingGlassPlusIcon = icon(MagnifyingGlassPlusSource, 'MagnifyingGlassPlusIcon')
 export const MapIcon = icon(MapSource, 'MapIcon')
-export const MapPinIcon = icon(MapPinSource, 'MapPinIcon')
-export const MegaphoneIcon = icon(MegaphoneSource, 'MegaphoneIcon')
-export const MinusCircleIcon = icon(MinusCircleSource, 'MinusCircleIcon')
 export const MinusIcon = icon(MinusSource, 'MinusIcon')
 export const MoonIcon = icon(MoonSource, 'MoonIcon')
 export const NoSymbolIcon = icon(NoSymbolSource, 'NoSymbolIcon')
@@ -306,7 +289,6 @@ export const PaperClipIcon = icon(PaperClipSource, 'PaperClipIcon')
 export const PencilIcon = icon(PencilSource, 'PencilIcon')
 export const PencilSquareIcon = icon(PencilSquareSource, 'PencilSquareIcon')
 export const PercentBadgeIcon = icon(PercentBadgeSource, 'PercentBadgeIcon')
-export const PhoneIcon = icon(PhoneSource, 'PhoneIcon')
 export const PhotoIcon = icon(PhotoSource, 'PhotoIcon')
 export const PlayIcon = icon(PlaySource, 'PlayIcon')
 export const PlusIcon = icon(PlusSource, 'PlusIcon')
@@ -322,10 +304,8 @@ export const ShieldCheckIcon = icon(ShieldCheckSource, 'ShieldCheckIcon')
 export const ShieldExclamationIcon = icon(ShieldExclamationSource, 'ShieldExclamationIcon')
 export const ShoppingBagIcon = icon(ShoppingBagSource, 'ShoppingBagIcon')
 export const ShoppingCartIcon = icon(ShoppingCartSource, 'ShoppingCartIcon')
-export const SignalIcon = icon(SignalSource, 'SignalIcon')
 export const SparklesIcon = icon(SparklesSource, 'SparklesIcon')
 export const Square2StackIcon = icon(Square2StackSource, 'Square2StackIcon')
-export const Squares2X2Icon = icon(Squares2X2Source, 'Squares2X2Icon')
 export const StarIcon = icon(StarSource, 'StarIcon')
 export const StopIcon = icon(StopSource, 'StopIcon')
 export const SunIcon = icon(SunSource, 'SunIcon')
@@ -336,12 +316,10 @@ export const TrashIcon = icon(TrashSource, 'TrashIcon')
 export const TruckIcon = icon(TruckSource, 'TruckIcon')
 export const UserCircleIcon = icon(UserCircleSource, 'UserCircleIcon')
 export const UserIcon = icon(UserSource, 'UserIcon')
-export const UserPlusIcon = icon(UserPlusSource, 'UserPlusIcon')
 export const UsersIcon = icon(UsersSource, 'UsersIcon')
 export const ViewColumnsIcon = icon(ViewColumnsSource, 'ViewColumnsIcon')
 export const WalletIcon = icon(WalletSource, 'WalletIcon')
 export const WindowIcon = icon(WindowSource, 'WindowIcon')
-export const WrenchScrewdriverIcon = icon(WrenchScrewdriverSource, 'WrenchScrewdriverIcon')
 export const XCircleIcon = icon(XCircleSource, 'XCircleIcon')
 export const XMarkIcon = icon(XMarkSource, 'XMarkIcon')
 

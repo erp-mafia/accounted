@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **Record a nyemission, fondemission or minskning av aktiekapitalet, with its allotment and its filing deadlines.**
 `scope:companies:write · risk:medium · idempotent · dry-run`
 
-Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission's allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.
+Records the decision and the change of aktiekapital (kvotvärde x shares when omitted). A nyemission's överkurs goes to the fri överkursfond unless premium_bound_amount puts part of it in the bunden (ABL 13:4). A nyemission's allotment goes into the aktiebok genast (ABL 13:18). Raises the deadlines: nyemission 6 months (13:27), fondemission genast (12:10), minskning 4 months (20:19) and the notice to the holders (20:18). Nothing is booked: POST /capital-changes/{id}/book. Dry-runnable.
 
 **Use when:** The stämma (or the board under an authorisation) decided to change the aktiekapital.
 **Do not use for:** A share transfer (POST /share-register/events) or a dividend (POST /dividends).
@@ -20,6 +20,7 @@ Records the decision and the change of aktiekapital (kvotvärde x shares when om
 **Pitfalls:**
 - The allotment must add up to share_count.
 - Fondemission and minskning shares are entered in the aktiebok after registration.
+- CAPITAL_BOARD_APPROVAL_MISSING: a nyemission the board decided enters the aktiebok only with stamma_approved_on (ABL 13:32); record it without allotments until then.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -39,12 +40,14 @@ Request body:
   share_count: number,
   share_capital_amount?: number | null,
   price_per_share?: number | null,
+  premium_bound_amount?: number | null,
   subscription_start?: string | null,
   subscription_end?: string | null,
   source_account?: "2085" | "2086" | "2091" | "2097" | null,
   purpose?: "forlusttackning" | "aterbetalning" | "fri_fond" | null,
   allotments?: { party_id?: string | null, name?: string | null, kind?: "person" | "company" | null, org_number?: string | null, share_count: number }[] | null,
   allotted_on?: string | null,
+  stamma_approved_on?: string | null,
   note?: string | null
 }
 ```
@@ -74,6 +77,7 @@ Response `200`:
     kind: "nyemission" | "fondemission" | "minskning",
     share_capital_amount: number,
     premium_amount: number,
+    premium_bound_amount: number,
     share_register_event_ids: string[]
   },
   meta: {
@@ -81,7 +85,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -111,10 +115,10 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/capital-changes/{id}/book`
 
-**Book a capital change: a nyemission's payment (D bank / K 2082, 2097), or the registration of any change.**
+**Book a capital change: a nyemission's payment (D bank / K 2082, 2087, 2097), or the registration of any change.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.
+step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 2087 Bunden överkursfond (the part the decision put there) and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.
 
 **Use when:** The subscription money came in, or Bolagsverket registered the change.
 **Do not use for:** Recording the decision (POST /capital-changes).
@@ -157,7 +161,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -206,14 +210,14 @@ Response `200`:
   data: {
     dividends: { dividend_id: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma", origin: "register" | "ledger", status: "decided" | "booked" | "paid" | "cancelled", amount_per_share: number | null, total_amount: number, record_date: string, record_date_basis: "decision_date" | "payment_date" | "other", payment_date: string, paid_on: string | null, source_account: string | null, prudence_confirmed: boolean, decision_id: string | null, decision_entry_id: string | null, payout_entry_id: string | null, note: string | null, holders: { party_id: string, name: string, kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, share_count: number, amount: number }[] }[],
     contributions: { shareholder_contribution_id: string, kind: "contribution" | "repayment", party_id: string, name: string, holder_kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, promised_on: string, amount: number, conditional: boolean, repays_contribution_id: string | null, decided_on: string | null, decided_by: string | null, decision_id: string | null, counter_account: string, journal_entry_id: string | null, status: "registered" | "booked" | "cancelled", note: string | null }[],
-    capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
+    capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, premium_bound_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, stamma_approved_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
   },
   meta: {
     request_id: string,
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -263,6 +267,7 @@ Records the decision (amount per share or a total, betalningsdag, which day deci
 **Pitfalls:**
 - DIVIDEND_NO_HOLDERS: the aktiebok has no holders on the decisive day; register the shares first.
 - A warning DIVIDEND_EXCEEDS_FREE_EQUITY means booking will be refused (ABL 17:3).
+- DIVIDEND_ABOVE_BOARD_PROPOSAL: an årsstämma dividend above the board's proposal recorded in the årsredovisning (ABL 18:1).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -315,7 +320,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -353,13 +358,15 @@ Example response `200`:
 **Book a decided dividend: D 2098 (or 2091) / K 2898 on the decision day, and freeze the split per holder.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Posts the decision through the bookkeeping engine on the decision day: debit 2098 Vinst eller förlust från föregående år while it holds the amount, else 2091 Balanserat resultat, credit 2898 Outtagen vinstutdelning. The split is refreshed from the aktiebok once more and then frozen. Refused above the fritt eget kapital (ABL 17:3) and in a locked period. Dry-runnable.
+Posts the decision through the bookkeeping engine on the decision day: debit 2098 Vinst eller förlust från föregående år while it holds the amount, else 2091 Balanserat resultat, credit 2898 Outtagen vinstutdelning. The split is refreshed from the aktiebok once more and then frozen. Refused above the fritt eget kapital on the latest adopted balance sheet (ABL 17:3), with no balance sheet before the decision in the books, and in a locked period. Dry-runnable.
 
 **Use when:** A dividend is recorded with status decided.
 **Do not use for:** The payout (POST /dividends/{id}/pay).
 
 **Pitfalls:**
 - DIVIDEND_EXCEEDS_FREE_EQUITY: lower the dividend; the stämma must decide again.
+- CAPITAL_EQUITY_UNCHECKED: no balance sheet before the decision is in the books; enter the earlier year or its opening balances first.
+- DIVIDEND_FOREIGN_HOLDER: a recipient is resident abroad (a foreign address or a foreign id in the aktiebok); kupongskatt is not handled, so the dividend is not booked in Accounted.
 - A locked or closed period refuses the posting; the decision day decides the period.
 
 | Parameter | In | Type | Required | Notes |
@@ -396,7 +403,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -422,18 +429,82 @@ Example response `200`:
 
 ---
 
+### `POST /api/v1/companies/{companyId}/dividends/{id}/cancel`
+
+**Cancel a dividend: withdraw a decided one, or undo a booked one by storno of its decision verifikat. A paid one is refused while its payout stands.**
+`scope:bookkeeping:write · risk:high · idempotent · dry-run`
+
+A decided dividend is withdrawn. A booked one is undone the one way the law allows (BFL 5 kap. 5 §): its decision verifikat is reversed by storno through the engine, on its own date, and the storno is recorded as the dividend moves to cancelled. A paid one is refused while its payout verifikat stands (the owners repay a paid dividend under ABL 17:6, booked on its own); when the payout was recorded by mistake and its verifikat is reversed first, the cancel takes that storno and reverses the decision. A dividend recorded from the ledger ("who received") posted nothing of its own: its record is withdrawn and the verifikat stay. A cancelled dividend leaves KU31, the K10 underlag and the fritt eget kapital check. Dry-runnable: the preview names the verifikat to reverse.
+
+**Use when:** A dividend was recorded or booked by mistake, or the stämma decision fell away.
+**Do not use for:** Changing the amount of a dividend: cancel it and record the decision again.
+
+**Pitfalls:**
+- A locked or closed period refuses the storno; the verifikat date decides the period.
+- DIVIDEND_CANCEL_CORRECTED: a verifikat was corrected by a rättelse; reverse the rättelse first.
+- DIVIDEND_PAID_NOT_CANCELLABLE: the payout verifikat stands; a paid dividend is repaid (ABL 17:6), or the mistaken payout verifikat is reversed first.
+- Calling again after a failure resumes: a verifikat already reversed is taken with its storno.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Response `200`:
+```ts
+{
+  data: {
+    dividend_id: string,
+    status: "decided" | "booked" | "paid" | "cancelled",
+    decision_reversal_entry_id: string | null,
+    payout_reversal_entry_id: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "dividend_id": "4d1e…",
+    "status": "cancelled",
+    "decision_reversal_entry_id": "9f0a…",
+    "payout_reversal_entry_id": null
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/dividends/{id}/pay`
 
 **Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Posts the payout through the engine on paid_on (the betalningsdag when omitted), or, with journal_entry_id, links a posted verifikat that debits 2898 instead of booking a second one. The KU31 deadline for the year is raised. Dry-runnable.
+With journal_entry_id, links a posted verifikat that debits 2898 (what the bank feed books as Utbetald utdelning) instead of booking a second one; otherwise posts the payout through the engine on paid_on (the betalningsdag when omitted). Booking is refused while an unlinked verifikat already debits 2898 with the dividend's amount, unless book_new is true. A verifikat belongs to one dividend only. The KU31 deadline for the year is raised. Dry-runnable.
 
 **Use when:** The dividend left the bank.
 **Do not use for:** A dividend not yet booked (POST /dividends/{id}/book first).
 
 **Pitfalls:**
+- DIVIDEND_PAYOUT_ALREADY_BOOKED: details.candidates lists the payout verifikat already in the ledger; link one with journal_entry_id.
 - DIVIDEND_PAYOUT_ENTRY_INVALID: the linked verifikat is not posted or does not debit 2898.
+- DIVIDEND_ENTRY_TAKEN: another dividend already names that verifikat.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -444,7 +515,12 @@ Posts the payout through the engine on paid_on (the betalningsdag when omitted),
 
 Request body:
 ```ts
-{ paid_on?: string | null, bank_account?: string | null, journal_entry_id?: string | null }
+{
+  paid_on?: string | null,
+  bank_account?: string | null,
+  journal_entry_id?: string | null,
+  book_new?: boolean | null
+}
 ```
 
 Example request:
@@ -470,7 +546,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -508,6 +584,8 @@ The dividends with a betalningsdag in the year (booked or paid), each recipient 
 
 **Pitfalls:**
 - KU31_PERSONNUMMER_MISSING: the person's personnummer is added in Accounted (Aktiebok), never through the API.
+- A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.
+- KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -524,7 +602,7 @@ Response `200`:
     file_supported: boolean,
     dividends: { dividend_id: string, decided_on: string, payment_date: string, status: string, total_amount: number, origin: string }[],
     unbooked_dividends: number,
-    recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "personnummer_missing" | null }[],
+    recipients: { party_id: string, name: string, kind: "person" | "company", identity: string | null, amount: number, reported_amount: number, reported: boolean, reason: "legal_person" | "foreign_resident" | "personnummer_missing" | null }[],
     famansforetag: boolean | null,
     famansforetag_derivation: { derived: boolean, top_four_votes_pct: number, holders: number },
     contact: { name: string | null, phone: string | null, email: string | null },
@@ -537,7 +615,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }
@@ -572,7 +650,7 @@ Example response `200`:
 **Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) books D 2093 / K bank and warns without a stämma decision or above fritt eget kapital. Name the shareholder by party_id or by name. Dry-runnable.
+A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). Name the shareholder by party_id or by name. Dry-runnable.
 
 **Use when:** A shareholder put money into the company without shares or a loan, or a villkorat tillskott is repaid.
 **Do not use for:** A loan from the owner (a liability on 2393/2893) or a nyemission (POST /capital-changes).
@@ -580,6 +658,8 @@ A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or
 **Pitfalls:**
 - CONTRIBUTION_NOT_CONDITIONAL: only a villkorat tillskott is repaid.
 - CONTRIBUTION_REPAYMENT_EXCEEDS: more than what is left of the tillskott.
+- CONTRIBUTION_REPAYMENT_DECISION_MISSING: a repayment needs the stämma (decided_by arsstamma or extra_stamma) and its decided_on.
+- CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -633,7 +713,7 @@ Response `200`:
     api_version: string,
     next_cursor?: string | null,
     audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
-    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string }[],
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
     partial_expansions?: string[],
     coverage?: Record<string, unknown>
   }

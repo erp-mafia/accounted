@@ -1,6 +1,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 import { evaluateMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { createTransactionJournalEntry } from '@/lib/bookkeeping/transaction-entries'
@@ -1725,6 +1726,10 @@ export async function ingestTransactions(
         counterparty_org_number: raw.counterparty_org_number || null,
         billing_country: raw.billing_country || null,
         card_country: raw.card_country || null,
+        // Named only on a Managed Payments row: every other row takes the
+        // column default (false), so no feed write fails in the minutes the
+        // code runs before migration 20261129163917.
+        ...(raw.stripe_managed_payments === true ? { stripe_managed_payments: true } : {}),
         instructed_amount: foreignPurchase ? raw.instructed_amount : null,
         instructed_currency: foreignPurchase ? instructedCurrency : null,
         balance_after: raw.balance_after ?? null,
@@ -1760,6 +1765,14 @@ export async function ingestTransactions(
           cashAccountId,
         })
         continue
+      }
+      // The database refused the session, not the row: its active company
+      // was switched in another tab. Every row left would be refused the
+      // same way, so the batch stops here instead of counting each as an
+      // error with the database's text (IngestOptions.stopAtCompanySwitch).
+      if (options?.stopAtCompanySwitch && refusedByCompanyContext(insertError)) {
+        result.rows_left_at_company_switch = rawTransactions.length - index
+        break
       }
       result.errors++
       if (!result.first_error && insertError) {

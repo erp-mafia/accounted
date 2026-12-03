@@ -68,12 +68,12 @@ describe('the card beside Godkänn', () => {
   it('a categorised bank row: what the click does, the date, and the rows with names, debit, credit and a Summa that balances', () => {
     expect(read(categorised, 'sv')).toBe(
       'Genom att klicka godkänn så kategoriseras transaktionen och en verifikation skapas. Datum 2026-11-18 Det här bokförs ' +
-        'Konto Beskrivning Debet Kredit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
+        'Konto Debet Kredit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Summa 245 kr 245 kr',
     )
     expect(read(categorised, 'en')).toBe(
       'By clicking approve, the transaction is categorised and a voucher is created. Datum 2026-11-18 This will be posted ' +
-        'Account Description Debit Credit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
+        'Account Debit Credit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Total 245 kr 245 kr',
     )
   })
@@ -108,7 +108,7 @@ describe('the card beside Godkänn', () => {
       },
     }
     expect(read(supplierInvoice, 'sv', undefined, built)).toMatch(
-      /Totalt 4 411 kr Det här bokförs Konto Beskrivning Debet Kredit 6212 Mobiltelefon 3 528,80 kr 2641 Debiterad ingående moms 882,20 kr 2440 Leverantörsskulder 4 411 kr Summa 4 411 kr 4 411 kr$/,
+      /Totalt 4 411 kr Det här bokförs Konto Debet Kredit 6212 Mobiltelefon 3 528,80 kr 2641 Debiterad ingående moms 882,20 kr 2440 Leverantörsskulder 4 411 kr Summa 4 411 kr 4 411 kr$/,
     )
     expect(read(supplierInvoice, 'en', undefined, built)).toMatch(/This will be posted .* Total 4 411 kr 4 411 kr$/)
   })

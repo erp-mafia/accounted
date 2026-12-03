@@ -86,13 +86,13 @@ At year-end, the difference between accounting and tax revenue for T&M projects 
 
 ### Current rules (Lag 2023:747)
 
-Companies employing personnel working on R&D (forskning eller utveckling) receive a 20% reduction in arbetsgivaravgifter.
+Companies employing personnel working on R&D (forskning eller utveckling) deduct 20% of the avgiftsunderlag (the pay) from the arbetsgivaravgifter and allmän löneavgift, but never below the ålderspensionsavgift of 10.21% (8 § Lag 2023:747).
 
 Requirements per employee:
 - ≥50% of working time spent on qualifying R&D activities
 - ≥15 hours per month on R&D
 
-Cap: SEK 3,000,000 per month per group (koncern). At 31.42% arbetsgivaravgifter, this allows deduction on salary costs up to approximately 9.5 MSEK/month.
+Cap: SEK 3,000,000 per month per group (koncern). At 20% of the underlag (staff at the full 31.42% rate), the cap is reached at SEK 15,000,000 of R&D pay per month.
 
 ### Project accounting connection
 

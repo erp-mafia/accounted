@@ -74,3 +74,26 @@ describe('PayslipPDF förhöjt skatteavdrag', () => {
     expect(out).toContain('-8 000,00')
   }, RENDER_TIMEOUT)
 })
+
+describe('PayslipPDF semestersaldo', () => {
+  const balance = { vacation_year_start: '2026-01-01', paid_days: 18, paid_days_off: 18, saved_days: 5, unpaid_days: 0 }
+
+  it('prints the days left of each kind that applies', async () => {
+    const out = await text(payslip({ vacationBalance: balance }))
+    expect(out).toContain('Semester')
+    expect(out).toContain('Betalda semesterdagar kvar')
+    expect(out).toContain('Sparade semesterdagar')
+    expect(out).not.toContain('Obetalda semesterdagar kvar')
+  }, RENDER_TIMEOUT)
+
+  it('prints a balance taken in advance with a sign the standard font has', async () => {
+    const out = await text(payslip({ vacationBalance: { ...balance, paid_days: -2, paid_days_off: -2, saved_days: 0 } }))
+    expect(out).toContain('-2')
+    expect(out).not.toContain('−')
+  }, RENDER_TIMEOUT)
+
+  it('prints no block without a balance', async () => {
+    const out = await text(payslip({ vacationBalance: null }))
+    expect(out).not.toContain('Betalda semesterdagar kvar')
+  }, RENDER_TIMEOUT)
+})

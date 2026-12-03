@@ -86,7 +86,13 @@ export async function requestMoreUsage(
   if (insertError) throw insertError
   const row = inserted as { id: string; created_at: string }
 
-  const payerText = !payer ? 'ingen (provperiod eller utan abonnemang)' : payer.kind === 'byra' ? `byrån ${payer.teamName}, faktureras för hand` : 'eget abonnemang'
+  const payerText = !payer
+    ? 'ingen (provperiod eller utan abonnemang)'
+    : payer.kind === 'byra'
+      ? `byrån ${payer.teamName}, faktureras för hand`
+      : payer.kind === 'agreement'
+        ? 'eget avtal utan abonnemang, faktureras företaget för hand'
+        : 'eget abonnemang'
   const lines: Array<[string, string]> = [
     ['Företag', company?.name ?? '(namn saknas)'],
     ['Organisationsnummer', company?.org_number ?? '(saknas)'],

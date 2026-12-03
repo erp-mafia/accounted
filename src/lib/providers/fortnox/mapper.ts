@@ -444,13 +444,19 @@ export function mapFortnoxToSupplierInvoice(raw: Record<string, unknown>): Suppl
 
     return {
       id: String(row['RowId'] ?? idx + 1),
-      description: row['Description'] as string | undefined,
+      // A supplier invoice row is a leg of its registration voucher (account,
+      // signed total) and has no `Description`: the row's own text, else
+      // Fortnox's name for the account. Neither: the row, marked `voucherRow`,
+      // is named by its account where the company's chart is at hand (the
+      // importer's nameVoucherRows), never stored blank.
+      description: firstText(row, ['TransactionInformation', 'ItemDescription', 'Description', 'AccountDescription']),
       quantity: row['Quantity'] as number | undefined,
       unitPrice: row['Price'] != null ? amount(row['Price'] as number, currency) : undefined,
       lineExtensionAmount: amount(lineNet, currency),
       taxPercent,
       taxAmount: lineVat !== undefined ? amount(lineVat, currency) : undefined,
       accountNumber: row['Account'] != null ? String(row['Account']) : undefined,
+      voucherRow: true,
       articleNumber: row['ArticleNumber'] as string | undefined,
     };
   });
@@ -508,6 +514,15 @@ export function mapFortnoxToSupplierInvoice(raw: Record<string, unknown>): Suppl
     updatedAt: raw['@LastModified'] as string | undefined,
     _raw: raw,
   };
+}
+
+/** The first of `keys` the row holds a non-blank text in, trimmed. */
+function firstText(row: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
 }
 
 /** The booking verifikat a supplier invoice names (see supplier-invoice-voucher.ts). */

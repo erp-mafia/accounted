@@ -20,6 +20,7 @@ import { isTextLikeLine } from '@/lib/invoices/display'
 import { maskedDeductionPersonnummer } from '@/lib/invoices/deduction-personnummer'
 import { GRON_TEKNIK_WORK_TYPES, workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
 import { getCountryName } from '@/lib/vat/country-codes'
+import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { unitLabel } from '@/lib/invoices/unit-labels'
 import { deliveryAddressLines } from '@/lib/invoices/delivery-address'
 import { formatPostalAddress, postalPlaceLine } from '@/lib/invoices/postal-address'
@@ -70,27 +71,24 @@ import {
 // The template's public surface: the render entry point, the routes, the
 // editor and the tests import these from here.
 export { formatPdfCurrency } from '@/lib/invoices/pdf/format'
-export { resolvePdfPaidState, type PdfPaidState } from '@/lib/invoices/pdf/payment-area'
+export { resolvePdfPaidState } from '@/lib/invoices/pdf/payment-area'
 export { GRON_TEKNIK_BASE_NOTICE, localizeVatNotice } from '@/lib/invoices/pdf/labels'
 export {
   DRAFT_WATERMARK_COLOR,
   DRAFT_WATERMARK_FONT_SIZE_PT,
   DRAFT_WATERMARK_OPACITY,
   DRAFT_WATERMARK_ROTATION_DEG,
-  STATUS_STAMP_ROTATION_DEG,
   brandingFromCompanySettings,
   type InvoiceBranding,
 } from '@/lib/invoices/pdf/styles'
 export * from '@/lib/invoices/pdf/text-fit'
 export {
-  FOOTER_BOTTOM_PT,
   PAGE_MARGIN_PT,
   PAGE_PADDING_BOTTOM_PT,
   PAGE_PADDING_TOP_PT,
   PAYMENT_AREA_GAP_PT,
   PAYMENT_AREA_HEIGHT_PT,
   PAYMENT_QR_PT,
-  RUNNING_HEADER_HEIGHT_PT,
   USABLE_PAGE_HEIGHT_PT,
 } from '@/lib/invoices/pdf/geometry'
 
@@ -479,11 +477,18 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
   // actually carries no VAT: a non-registered seller who chose to state VAT
   // (warned at create time per ML 16 kap. 23 §) gets the normal reverse-charge
   // / exempt notices instead, since the "ej momsregistrerad" line would
-  // contradict the VAT shown in the totals block.
+  // contradict the VAT shown in the totals block. The reference to the
+  // small-business exemption (ML 18 kap. 4 §) stamped on a momsbefriad
+  // seller's invoice (deriveInvoiceVatHeader) takes its place while the
+  // company still applies the exemption; a draft stamped before the company
+  // registered or turned the exemption off never prints it.
+  const smallBusinessNotice = invoice.reverse_charge_text === SMALL_BUSINESS_EXEMPTION_NOTICE_SV
   const vatNotice =
     company.vat_registered === false && invoice.vat_amount === 0
-      ? L.notVatRegisteredNotice
-      : invoice.reverse_charge_text
+      ? smallBusinessNotice && company.vat_small_business_exemption === true
+        ? L.smallBusinessExemptionNotice
+        : L.notVatRegisteredNotice
+      : invoice.reverse_charge_text && !smallBusinessNotice
         ? localizeVatNotice(invoice.reverse_charge_text, lang)
         : invoice.vat_treatment === 'exempt'
           ? L.exemptNotice

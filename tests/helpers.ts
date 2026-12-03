@@ -3,7 +3,6 @@
  */
 import { vi } from 'vitest'
 import type {
-  Receipt,
   Transaction,
   FiscalPeriod,
   JournalEntry,
@@ -110,40 +109,6 @@ export function createMockSupabase() {
 
 let _counter = 0
 const nextId = () => `test-${++_counter}`
-
-export function makeReceipt(overrides: Partial<Receipt> = {}): Receipt {
-  return {
-    id: nextId(),
-    user_id: 'user-1',
-    company_id: 'company-1',
-    image_url: 'https://example.com/receipt.jpg',
-    image_thumbnail_url: null,
-    status: 'confirmed',
-    extraction_confidence: 0.95,
-    merchant_name: 'ICA Maxi',
-    merchant_org_number: null,
-    merchant_vat_number: null,
-    receipt_date: '2024-06-15',
-    receipt_time: '14:30',
-    total_amount: 299.0,
-    currency: 'SEK',
-    vat_amount: 59.8,
-    is_restaurant: false,
-    is_systembolaget: false,
-    is_foreign_merchant: false,
-    representation_persons: null,
-    representation_purpose: null,
-    representation_business_connection: null,
-    source: 'upload',
-    email_from: null,
-    matched_transaction_id: null,
-    match_confidence: null,
-    raw_extraction: null,
-    created_at: '2024-06-15T14:30:00Z',
-    updated_at: '2024-06-15T14:30:00Z',
-    ...overrides,
-  }
-}
 
 export function makeTransaction(overrides: Partial<Transaction> = {}): Transaction {
   return {
@@ -389,6 +354,7 @@ export function makeSupplier(overrides: Partial<Supplier> = {}): Supplier {
     bank_account: null,
     iban: null,
     bic: null,
+    bank_name: null,
     clearing_number: null,
     account_number: null,
     default_expense_account: '6200',
@@ -473,6 +439,7 @@ export function makeCompanySettings(
     // (ML 17 kap. 24 §). Tests exercising the missing-number state override
     // vat_number to null explicitly.
     vat_registered: true,
+    vat_small_business_exemption: false,
     vat_number: 'SE556012579001',
     moms_period: 'quarterly',
     periodisk_sammanstallning_period: 'quarterly',
@@ -986,11 +953,21 @@ export function createTableMockSupabase(
  * eq/neq/in/lt/lte/gt/gte/is/contains/order/limit to the table's rows, so a door gets what
  * a real query would return whichever way it asks. For a test of a rule across
  * doors, where a queue of answers would pin each door's reads instead of what
- * it concludes. Writes are recorded in `writes` and answer with the row.
+ * it concludes. Writes are recorded in `writes` and answer with the row, or
+ * with what `options.answerWrite` returns for them.
  */
 export function createRowsMockSupabase(
   tables: Record<string, Record<string, unknown>[]>,
   writes: { table: string; method: string; row: unknown }[] = [],
+  options: {
+    /**
+     * The answer to one write in place of the row (an error, or the rows an
+     * `.update().select()` returns); undefined keeps the row. Called once the
+     * write is recorded, when its chain is awaited: a row it adds to `tables`
+     * lands between the reads before that write and the reads after it.
+     */
+    answerWrite?: (write: { table: string; method: string; row: unknown }) => TableMockResult | undefined
+  } = {},
 ) {
   type Row = Record<string, unknown>
   const answer = (rows: Row[], chain: { method: string; args: unknown[] }[]) => {
@@ -1036,7 +1013,10 @@ export function createRowsMockSupabase(
       const write = chain.find(({ method }) => ['insert', 'upsert', 'update', 'delete'].includes(method))
       if (!write) return answer(rows, chain)
       const row = write.args[0]
-      writes.push({ table, method: write.method, row })
+      const recorded = { table, method: write.method, row }
+      writes.push(recorded)
+      const answered = options.answerWrite?.(recorded)
+      if (answered) return answered
       if (write.method === 'insert' || write.method === 'upsert') {
         const added = { id: `new-${writes.length}`, ...(row as Row) }
         rows.push(added)

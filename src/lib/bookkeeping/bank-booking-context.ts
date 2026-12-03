@@ -93,6 +93,10 @@ export function booksForeignAmountAsKronor(
  * exactly one line there, and that line not already carrying a foreign
  * label or figure (a builder that stamps its own, as the categorize builder
  * does, is left as it is). SEK rows and SEK-only companies are untouched.
+ *
+ * A row linked after posting is read the same way, through the link
+ * (account_line_amounts_from_bank_rows, 20261129104317): a posted line is
+ * never stamped afterwards (BFL 5 kap 5 §).
  */
 export function withBankLegCurrency(
   lines: CreateJournalEntryLineInput[],

@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   resolveVoucherEnter,
+  resolveVoucherSubmitChord,
   isBlankVoucherRow,
+  isVoucherSubmitChord,
+  type VoucherKeyPress,
   type VoucherEnterAction,
   type VoucherEnterField,
   type VoucherEnterRow,
@@ -205,5 +208,47 @@ describe('keying a voucher by hand (crm#229)', () => {
     expect(rows.filter((r) => !isBlankVoucherRow(r))).toHaveLength(4)
     expect(cursor).toEqual({ field: 'account', row: 4 })
     expect(rows).toHaveLength(5)
+  })
+})
+
+describe('the submit chord (⌘⏎ / Ctrl+⏎)', () => {
+  const press = (extra: Partial<VoucherKeyPress> = {}): VoucherKeyPress => ({
+    key: 'Enter',
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...extra,
+  })
+  const free = { handled: false, reviewOpen: false, fromOverlay: false, editing: false }
+
+  it('is Enter with ⌘ or Ctrl, and nothing else', () => {
+    expect(isVoucherSubmitChord(press({ metaKey: true }))).toBe(true)
+    expect(isVoucherSubmitChord(press({ ctrlKey: true }))).toBe(true)
+    expect(isVoucherSubmitChord(press())).toBe(false)
+    expect(isVoucherSubmitChord(press({ metaKey: true, shiftKey: true }))).toBe(false)
+    expect(isVoucherSubmitChord(press({ ctrlKey: true, altKey: true }))).toBe(false)
+    expect(isVoucherSubmitChord(press({ key: 's', metaKey: true }))).toBe(false)
+  })
+
+  it('opens the review, the step Granska & skapa opens, never the booking', () => {
+    expect(resolveVoucherSubmitChord(press({ metaKey: true }), free)).toEqual({ kind: 'review' })
+    expect(resolveVoucherSubmitChord(press({ ctrlKey: true }), free)).toEqual({ kind: 'review' })
+  })
+
+  it('saves the edit when a draft is edited', () => {
+    expect(resolveVoucherSubmitChord(press({ metaKey: true }), { ...free, editing: true })).toEqual({ kind: 'save_edit' })
+  })
+
+  it('does nothing while the review is open, from a dialog, or once handled', () => {
+    expect(resolveVoucherSubmitChord(press({ metaKey: true }), { ...free, reviewOpen: true })).toEqual({ kind: 'none' })
+    expect(resolveVoucherSubmitChord(press({ metaKey: true }), { ...free, fromOverlay: true })).toEqual({ kind: 'none' })
+    expect(resolveVoucherSubmitChord(press({ metaKey: true }), { ...free, handled: true })).toEqual({ kind: 'none' })
+    expect(resolveVoucherSubmitChord(press({ metaKey: true }), { ...free, editing: true, reviewOpen: true })).toEqual({ kind: 'none' })
+  })
+
+  it('leaves a plain Enter to resolveVoucherEnter', () => {
+    expect(resolveVoucherSubmitChord(press(), free)).toBeNull()
+    expect(resolveVoucherSubmitChord(press({ key: 'a', metaKey: true }), free)).toBeNull()
   })
 })

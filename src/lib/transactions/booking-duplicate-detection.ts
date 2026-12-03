@@ -53,6 +53,7 @@ import { chunk } from '@/lib/utils'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { createLogger } from '@/lib/logger'
+import { readSecondLegs } from '@/lib/reconciliation/second-leg'
 
 const log = createLogger('transactions/booking-duplicate-detection')
 
@@ -644,6 +645,10 @@ export function isBankRangeAccount(account: string): boolean {
  * failure never blocks a legitimate booking. The pick is deterministic
  * (closest date, then lowest journal_entry id, then account) so a force
  * re-detect is stable.
+ *
+ * A link on another of the voucher's bank accounts is not one on this
+ * account: a second leg (readSecondLegs, the bank matcher's own answer), such
+ * as a transfer booked from its other row, stays a twin of this account's row.
  */
 export async function detectLedgerDuplicateVoucher(
   supabase: SupabaseClient,
@@ -858,6 +863,16 @@ export async function detectLedgerDuplicateVoucher(
     provider_transaction_id?: string | null
     bank_file_import_id?: string | null
   }
+  // Which linked vouchers are a second leg on the row's own account, asked
+  // while the linked rows are read (see the survivors loop). Without a
+  // settlement account, and when the read fails, every link counts.
+  const heldIds = [...new Set([...txLinks, ...voucherLinks].map((r) => r.journal_entry_id).filter((id): id is string => !!id))]
+  const secondLegsRead: Promise<ReadonlySet<string>> = settlementAccount
+    ? readSecondLegs(supabase, companyId, settlementAccount, heldIds).catch((err) => {
+        log.warn('second legs unreadable: links on other accounts count as this one', err)
+        return new Set<string>()
+      })
+    : Promise.resolve(new Set<string>())
   // The bulk-linked rows themselves, for the twin test below (a samlingsverifikat
   // links up to 200 rows, so the id list is fetched in chunks).
   const bulkLinks = ((voucherLinks ?? []) as { transaction_id: string | null; journal_entry_id: string | null }[])
@@ -951,6 +966,7 @@ export async function detectLedgerDuplicateVoucher(
   for (const r of (payLinks ?? []) as { journal_entry_id: string | null; transaction_id: string | null }[]) {
     if (r.journal_entry_id && r.transaction_id) paymentLinked.add(r.journal_entry_id)
   }
+  const secondLegs = await secondLegsRead
 
   const survivors: { line: (typeof candidates)[number]; twinTransactionId: string | null }[] = []
   for (const l of candidates) {
@@ -966,8 +982,9 @@ export async function detectLedgerDuplicateVoucher(
       continue
     }
     // Linked to a non-matching transaction or to an invoice payment: genuinely
-    // reconciled to something else, not an orphan. Excluded as before.
-    if (links.length > 0 || paymentLinked.has(entryId)) continue
+    // reconciled to something else, not an orphan. Excluded as before, unless
+    // it is a second leg here.
+    if ((links.length > 0 && !secondLegs.has(entryId)) || paymentLinked.has(entryId)) continue
     survivors.push({ line: l, twinTransactionId: null })
   }
   if (survivors.length === 0) return null

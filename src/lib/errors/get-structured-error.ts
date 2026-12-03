@@ -51,6 +51,9 @@ import {
   EntryDateOutsideFiscalPeriodError,
   ImportVatWithoutBaseError,
   CorrectionBankAccountChangedError,
+  DepreciationCorrectionOwnFlowError,
+  OpeningBalanceCorrectionOwnFlowError,
+  SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
   ReversalHookMissingError,
   FiscalPeriodNotFoundError,
@@ -470,7 +473,7 @@ export function getStructuredError(
     remediation = {
       ...remediation,
       description: options.attemptedScope === 'pending_operations:approve'
-        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Rutin (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
+        ? 'This connection cannot approve or reject agent proposals: it was made without the "pending_operations:approve" scope (Godkänn). The user approves or rejects them in Accounted under Att göra > Att godkänna (/pending). To let the agent approve in chat, the user disconnects under Agenter > Koppla en agent (/settings/api) and connects again with Godkänn ticked.'
         : `The current API key does not have the "${options.attemptedScope}" scope. Mint a new key with that scope or add it to the existing key in API settings.`,
     }
   }
@@ -775,6 +778,16 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof CorrectionBankAccountChangedError) {
     return { code: err.code, details: { bank_account: err.bankAccount, moved_to: err.movedTo } }
+  }
+  // The register whose own flow corrects the verifikat (own-correction-flow.ts).
+  if (err instanceof OpeningBalanceCorrectionOwnFlowError) {
+    return { code: err.code, details: { fiscalPeriodId: err.fiscalPeriodId } }
+  }
+  if (err instanceof SalaryRunCorrectionOwnFlowError) {
+    return { code: err.code, details: { salaryRunId: err.salaryRunId } }
+  }
+  if (err instanceof DepreciationCorrectionOwnFlowError) {
+    return { code: err.code, details: { assetId: err.assetId } }
   }
   // Without this arm a required-dimension refusal (account_dimension_rules)
   // fell through to the INTERNAL_ERROR default: a 500 that never said which

@@ -113,6 +113,11 @@ vi.mock('@/lib/bookkeeping/account-validation', async () => {
 })
 // category mapping is real: provides the debit/credit account guarantees.
 
+// The filed-momsperiod question each booking asks first
+// (lib/transactions/filed-vat-categorize.ts, tested there): stubbed, so its
+// reads never consume the queued rows below; nothing to say.
+vi.mock('@/lib/transactions/filed-vat-categorize', () => ({ filedPeriodCategorizeWarning: vi.fn(async () => null) }))
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { POST as categorizePOST } from '../categorize/route'
 import { POST as uncategorizePOST } from '../uncategorize/route'

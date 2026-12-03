@@ -40,7 +40,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { SE_ENSKILD_FIRMA } from '@/lib/company/forms/se-enskild-firma'
 import { createLogger } from '@/lib/logger'
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
+import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { bookingVatRole, type BookingVatRole } from '@/lib/vat/moms-box-mapping'
 
 const log = createLogger('invoice-settlement-side')
 
@@ -145,6 +148,73 @@ export function voucherBooksSale(
     Number(line.credit_amount) > 0)
   return !(ownerWithdrawal && paidFromFunds)
 }
+
+/**
+ * The remainder under one krona that a verifikat read on the bank_debit side
+ * wrote off itself (20261130035000), else 0. `remaining` is what the invoice
+ * still owes and `paid` what the verifikat debited on its settlement side
+ * (19xx, 2013). The gap between them counts when it is inside the öre band
+ * (oreSettlementResidual: more than nothing, strictly under one krona) and
+ * the verifikat debits exactly that gap to an account that neither settles
+ * nor is a kundfordran (151x): 3740 Öres- och kronutjämning, or a write-off
+ * account. The link then settles the invoice in full and books nothing: the
+ * gap is already in the verifikat. The TypeScript twin of the check in
+ * link_invoice_to_voucher.
+ */
+export function writtenOffRemainder(
+  lines: readonly SaleCheckLine[],
+  remaining: number,
+  paid: number,
+): number {
+  const gap = oreSettlementResidual(remaining, paid)
+  if (gap <= 0) return 0
+  const writesOff = lines.some((line) =>
+    !!line.account_number &&
+    !settlesOnAccount(BANK_DEBIT_SIDE, line.account_number) &&
+    !line.account_number.startsWith(AR_CREDIT_SIDE.accountPrefix) &&
+    roundOre(Number(line.debit_amount) || 0) === gap)
+  return writesOff ? gap : 0
+}
+
+/**
+ * Whether a verifikat takes back a sale and does nothing else: the mirror of
+ * voucherBooksSale for the refund of a kreditfaktura under kontantmetoden,
+ * where the money going back books the credit too (Dr 30xx + 26xx / Cr 19xx;
+ * BFL 5 kap 2 § third paragraph lets the books wait until payment).
+ *
+ * Besides the liquid-funds lines (19xx, read by the caller), every debit is on
+ * revenue (3xxx), on utgående moms, or on an account the original's lines post
+ * to (`invoiceLineAccounts`), and at least one is on revenue other than the
+ * öresavrundning or on such a line account; the only other credit is the
+ * öresavrundning. So a verifikat of another affärshändelse that happens to
+ * debit 3740 (a supplier payment, an expense) is not taken for a refund, and
+ * neither is a debit on 151x, which clears a receivable: the refund of a
+ * credit booked elsewhere, not the credit itself.
+ */
+export function voucherReversesSale(
+  lines: readonly SaleCheckLine[],
+  invoiceLineAccounts: readonly string[],
+): boolean {
+  const onFunds = (account: string) => account.startsWith(BANK_DEBIT_SIDE.accountPrefix)
+  const saleAccount = (account: string) =>
+    account.startsWith(SALE_ACCOUNT_PREFIX) || invoiceLineAccounts.includes(account)
+  const outputVat = (account: string) => OUTPUT_VAT_ROLES.has(bookingVatRole(account))
+  let takesBackSale = false
+  for (const line of lines) {
+    const account = line.account_number
+    if (!account) return false
+    if (onFunds(account)) continue
+    if (Number(line.debit_amount) > 0) {
+      if (!saleAccount(account) && !outputVat(account)) return false
+      if (saleAccount(account) && account !== ORE_ROUNDING_ACCOUNT) takesBackSale = true
+    }
+    if (Number(line.credit_amount) > 0 && account !== ORE_ROUNDING_ACCOUNT) return false
+  }
+  return takesBackSale
+}
+
+/** The utgående moms roles a sale's VAT is booked on, per rate. */
+const OUTPUT_VAT_ROLES: ReadonlySet<BookingVatRole> = new Set(['standard_25', 'reduced_12', 'reduced_6'])
 
 /**
  * The accounts the invoice's own lines post to (invoice_items.revenue_account),

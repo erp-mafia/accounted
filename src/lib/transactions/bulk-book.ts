@@ -61,8 +61,9 @@ import type { z } from 'zod'
 import type { BulkBookSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import type { BookingTemplateLibraryLine, Transaction } from '@/types'
-import { applyTemplate, libraryLinesForCompanySkattekonto } from '@/lib/bookkeeping/template-library'
+import type { BookingTemplateAmountMode, BookingTemplateLibraryLine, Transaction } from '@/types'
+import { applyTemplate, isPerLineTemplate, libraryLinesForCompanySkattekonto, templateLineLabel } from '@/lib/bookkeeping/template-library'
+import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { bankNetAccountTest, isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { refuseImportVatWithoutBase } from '@/lib/bookkeeping/import-vat-base'
 import { isGeneratedVatAccount } from '@/lib/bookkeeping/vat-entries'
@@ -89,6 +90,7 @@ import { getActor } from '@/lib/bookkeeping/actor-context'
 import { isBankMovementEntry } from '@/lib/transactions/bank-link'
 import { readNamedBankRows } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
 import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import {
   detectBookingDuplicate,
@@ -314,13 +316,14 @@ export async function bulkBookTransactions(
   } else if (body.template_id && body.mode && body.entry_description) {
     const { data: template, error: templateError } = await supabase
       .from('booking_template_library')
-      .select('id, name, lines, is_active, is_system, company_id, team_id')
+      .select('id, name, lines, amount_mode, is_active, is_system, company_id, team_id')
       .eq('id', body.template_id)
       .single()
 
     if (templateError || !template) return { ok: false, code: 'BULK_BOOK_TEMPLATE_NOT_FOUND' }
     const tpl = template as {
       lines: BookingTemplateLibraryLine[] | null
+      amount_mode?: BookingTemplateAmountMode | null
       is_active: boolean
       is_system: boolean | null
       company_id: string | null
@@ -332,6 +335,9 @@ export async function bulkBookTransactions(
     if (!tpl.is_active) {
       return { ok: false, code: 'BULK_BOOK_TEMPLATE_NOT_FOUND', details: { reason: 'template_inactive' } }
     }
+    // A per-line template has no shares to split the rows' total by: its
+    // amounts are typed line by line, one verifikat at a time.
+    if (isPerLineTemplate(tpl)) return { ok: false, code: 'BULK_BOOK_TEMPLATE_PER_LINE' }
 
     // A system template's 1630 is the skattekonto: it books the company's
     // skattekonto account, 2012 for an enskild firma that runs it there
@@ -340,6 +346,16 @@ export async function bulkBookTransactions(
     const templateLines = tpl.is_system
       ? await libraryLinesForCompanySkattekonto(ctx.supabase, ctx.companyId, rawLines)
       : rawLines
+    // A line saved without text books its account's name from the chart
+    // (templateLineLabel). Read only when such a line exists; a failed read
+    // books those lines without text rather than refusing the booking.
+    const unlabeled = templateLines.filter((l) => !templateLineLabel(l)).map((l) => l.account)
+    let accountNames: ReadonlyMap<string, string> = new Map()
+    try {
+      accountNames = await chartAccountNamesLoader(supabase, companyId)(unlabeled)
+    } catch (err) {
+      opLog.warn('chart account names for template lines without text failed', { error: err })
+    }
     const totalAbs = roundOre(txTyped.reduce((s, t) => s + Math.abs(t.amount), 0))
     const lines: ComputedLine[] = []
     let sortOrder = 0
@@ -348,7 +364,7 @@ export async function bulkBookTransactions(
     // settlement (bank) and moms lines stay untagged (crm#1313). A tag the
     // template sets on a business line wins over the header default, per key.
     const applied = (amount: number) =>
-      applyTemplate(templateLines, amount).map((formLine, i) => ({
+      applyTemplate(templateLines, amount, (account) => accountNames.get(account)).map((formLine, i) => ({
         formLine,
         dimensions: mergeDimensionBags(
           templateLines[i]?.type === 'business' ? body.default_dimensions : undefined,
@@ -698,6 +714,27 @@ export async function bulkBookTransactions(
       { transactionId: body.tx_ids[0], journalEntryId: result.journal_entry_id },
       'explicit',
     )
+  }
+
+  // A new verifikat's line on another bank-fed account (a payout booked
+  // against the payment provider's balance) meets that account's open row; it
+  // is dated on its rows' one day. Linking rows to a verifikat posted earlier
+  // books nothing new. Best-effort: the rows' own ledgers are read only when
+  // unread, and a failed read skips the step.
+  if (newEntryPayload) {
+    try {
+      const ownLedgers = [...(await rowLedgers()).values()]
+      await linkOtherAccountRows(
+        supabase,
+        companyId,
+        userId,
+        { journalEntryId: result.journal_entry_id, entryDate: txTyped[0]!.date, lines: newEntryPayload.lines },
+        ownLedgers,
+        opLog,
+      )
+    } catch (err) {
+      opLog.warn('bulk booked, its rows\' ledgers unreadable: rows on the other accounts stay open', { err })
+    }
   }
 
   return {

@@ -248,7 +248,7 @@ Skatteverket: https://www4.skatteverket.se/rattsligvagledning/edition/2025.1/324
 **FoU-avdrag på arbetsgivaravgifter.** **Lag (2023:747)** om särskilt avdrag vid beräkning av arbetsgivaravgifter och allmän löneavgift för personer som arbetar med FoU, ikraft 2024-01-01 (prop. 2023/24:14). Ersatte tidigare regler i socialavgiftslagen 2 kap 29-31 §§.
 
 - Avdrag = 20% av avgiftsunderlaget för FoU-personal
-- **Sammanlagt tak per koncern och kalendermånad: 3 MSEK** (1,5 MSEK från arbetsgivaravgifterna plus resterande från allmän löneavgift), 8 § lag 2023:747
+- **Sammanlagt tak per koncern och kalendermånad: 3 MSEK** för arbetsgivaravgifterna och den allmänna löneavgiften tillsammans; avdraget görs i första hand från arbetsgivaravgifterna, 8 § lag 2023:747
 - Arbetstidskrav: minst 50% av faktisk arbetstid OCH minst 15 timmar/månad med FoU (7 § lag 2023:747; sänkt från 75% till 50% prop. 2020/21:110 ikraft 2021-07-01)
 - Får ej innebära att avgifterna understiger ålderspensionsavgiften 10,21%
 

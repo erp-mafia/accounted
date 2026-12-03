@@ -16,14 +16,17 @@
  *              the connection named and polls as for decoupled;
  *   poll       fresh BankID data while pending; a valid consent's accounts
  *              are read and finalize_open_payments_consent makes the row
- *              await account selection (superseding older Open Payments rows
- *              for the bank and adopting the Enable Banking dedup scope);
+ *              await account selection (adopting the Enable Banking dedup
+ *              scope; the bank's older Open Payments rows stay as they are);
  *              Svea's second consent (naming the chosen accounts) goes
  *              straight to active with the selection saved earlier;
  *   restart    a new BankID authorisation for the same consent (a new consent
  *              when the bank says the first is over);
  *   select     the same account selection every bank feed uses
  *              (resolvePsd2LedgerAccount, save_bank_account_selection), the
+ *              bank's older Open Payments rows superseded by the save that
+ *              activates the connection (never earlier, so leaving the
+ *              account step keeps a working connection), the
  *              Enable Banking rows it takes over handed over (the one a
  *              switch named, and any reading only accounts this connection
  *              now reads: ./handover.ts), then the
@@ -58,7 +61,6 @@
  */
 
 import type { AisAccount, AisBankDetails, AisConsentCreated, AisConsentSigningProgress, AisConsentSigningStarted, AisParty } from '@accounted/connect-contract'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasSignerOnFile } from '@/lib/auth/bankid-signer'
 import { rememberConnectionPsu, storedConnectionPsu, type ConnectionPsuSource } from '@/lib/auth/resource-psu'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
@@ -80,7 +82,7 @@ import { openBankFeedDoor, reachesUncoveredBanks } from './door'
 import { consentFailureText, OPEN_BANKING_FAILURE_TEXTS, refusalNamesReason } from './failure-text'
 import { runOpenPaymentsSync } from './feed'
 import { enableBankingRowsTakenOver, type HandoverCandidate } from './handover'
-import { accountContextOf, buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PsuType } from './party'
+import { buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PsuType } from './party'
 import { BANK_CONNECT_SIGNATORY_TARGET, bankConnectReturnUrl, type BankConnectReturnTarget } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -605,7 +607,7 @@ export interface StartInput {
   accountContext?: 'corporate' | 'private' | null
   method: ConsentMethod
   signer: BankFeedSignerInput
-  /** The connection this one replaces: an Enable Banking row (switch, handed over at account selection) or an Open Payments row (renewal, superseded when the new consent is valid). */
+  /** The connection this one replaces: an Enable Banking row (switch, handed over at account selection) or an Open Payments row (renewal, superseded once the new connection's accounts are saved). */
   replaceConnectionId?: string | null
   /** Redirect: the entry point to come back to, and the app origin the request came to (the route resolves it). */
   returnTo?: BankConnectReturnTarget | null
@@ -789,11 +791,11 @@ export async function startBankFeedConsent(ctx: OperationContext, input: StartIn
   const now = input.now ?? Date.now()
 
   // The connection this one replaces. An Open Payments row is a RENEWAL: its
-  // bank, sparbank, name and agreement context fix the new consent, and
-  // finalize_open_payments_consent supersedes it as it does any older row of
-  // the bank once the new consent is valid (the new recurring consent makes
-  // the old one expire at the bank when authorised). An Enable Banking row is
-  // a SWITCH, handed over at account selection.
+  // bank, sparbank, name and agreement context fix the new consent, and the
+  // account selection supersedes it as it does any older row of the bank
+  // once the new connection's accounts are saved (the new recurring consent
+  // makes the old one expire at the bank when authorised). An Enable Banking
+  // row is a SWITCH, handed over at account selection.
   let renewed: RenewedConnection | null = null
   if (input.replaceConnectionId) {
     const { data: replaced, error } = await ctx.supabase
@@ -918,7 +920,7 @@ export async function startBankFeedConsent(ctx: OperationContext, input: StartIn
     started_at: new Date(now).toISOString(),
     listing_only: listingOnly,
     // The Enable Banking row a switch hands over at selection; a renewed Open
-    // Payments row is superseded by finalize instead, never handed over.
+    // Payments row is superseded at selection instead, never handed over.
     replace_connection_id: renewed ? null : input.replaceConnectionId ?? null,
     extended_history_days: bank.extendedTransactionHistoryMaxDays ?? bank.transactionHistoryMaxDays ?? null,
     return_to: ret?.surface ?? null,
@@ -931,7 +933,7 @@ export async function startBankFeedConsent(ctx: OperationContext, input: StartIn
       user_id: ctx.userId,
       aggregator: OPEN_PAYMENTS_AGGREGATOR,
       provider: OPEN_PAYMENTS_PROVIDER_SLUG,
-      // The same name as the renewed row: finalize supersedes by bank_name.
+      // The same name as the renewed row: the selection supersedes by bank_name.
       bank_name: renewed?.bank_name ?? affiliate?.name ?? bank.name,
       bic: bank.bic,
       affiliated_aspsp_id: affiliatedAspspId,
@@ -1170,18 +1172,15 @@ export async function pollBankFeedConsent(
     p_accounts: toStoredAccounts(accounts, observedAt),
   })
   if (error) return databaseFailure(error)
-  const receipt = finalized as { already_finalized?: boolean; accounts?: BankFeedAccount[]; superseded?: Array<{ id: string; session_id: string | null }> } | null
+  // The bank's older rows stay as they are until the accounts are saved
+  // (supersedeOlderOpenPaymentsRows): a person who leaves the account step
+  // keeps the connection that works.
+  const receipt = finalized as { already_finalized?: boolean; accounts?: BankFeedAccount[] } | null
   if (receipt && receipt.already_finalized !== true) {
     await emitQuietly(ctx, {
       type: 'bank_connection.consent_granted',
       payload: { connectionId: row.id, bankName: row.bank_name, accountCount: receipt.accounts?.length ?? 0, consentExpiresAt: expires, userId: ctx.userId, companyId: ctx.companyId },
     })
-    for (const sibling of receipt.superseded ?? []) {
-      await emitQuietly(ctx, {
-        type: 'bank_connection.superseded',
-        payload: { connectionId: sibling.id, supersededById: row.id, bankName: row.bank_name, userId: ctx.userId, companyId: ctx.companyId },
-      })
-    }
   }
 
   // Svea's second consent: the person chose the accounts before signing it,
@@ -1193,7 +1192,14 @@ export async function pollBankFeedConsent(
   if (chosen && !listingOnly) {
     const fresh = await loadRow(ctx, row.id)
     if (fresh) {
-      const saved = await saveSelection(ctx, fresh, chosen.map((a) => ({ uid: a.uid, enabled: a.enabled, ledgerAccount: a.ledger_account })), { skipInitialSync: true })
+      const selection = secondConsentSelection(chosen, row.accounts_data ?? [], fresh.accounts_data ?? [])
+      // A chosen account the second consent does not cover: the person
+      // chooses again from the accounts it does. The listing consent stays,
+      // as for any selection that is not saved.
+      if (!selection) {
+        return base('valid', { accounts: await accountChoices(ctx, fresh.accounts_data ?? []), consent_expires: expires, needs_second_consent: false, status: 'pending_selection' })
+      }
+      const saved = await saveSelection(ctx, fresh, selection, { skipInitialSync: true })
       if (!saved.ok) return saved
     }
     const listingConsentId = row.consent_attempt?.listing_consent_id
@@ -1208,6 +1214,47 @@ export async function pollBankFeedConsent(
     needs_second_consent: listingOnly,
     status: 'pending_selection',
   })
+}
+
+/**
+ * Svea's earlier choice, as the accounts of the second consent. The choice
+ * covers every account the listing consent listed, chosen or not; the
+ * second consent names the chosen ones by IBAN, and the accounts it lists
+ * can leave the others out and carry ids of their own. So each account it
+ * lists takes the choice of the listed account with the same IBAN and
+ * currency (by id when it has no IBAN), and an account it left out is not
+ * part of the selection at all: saved as it was, the choice named accounts
+ * the connection no longer has, and the save was refused. Null when a
+ * chosen account is not among the accounts it lists, or one choice would
+ * go to two of them.
+ */
+function secondConsentSelection(
+  chosen: NonNullable<NonNullable<ConsentAttempt['selection']>['accounts']>,
+  listed: readonly BankFeedAccount[],
+  second: readonly BankFeedAccount[],
+): SelectionInput[] | null {
+  const byUid = new Map(chosen.map((choice) => [choice.uid, choice]))
+  const byAccount = new Map<string, (typeof chosen)[number]>()
+  for (const account of listed) {
+    const key = physicalAccountKey(account)
+    const choice = byUid.get(account.uid)
+    if (key && choice) byAccount.set(key, choice)
+  }
+  // An id names the same account only where the listed account had no IBAN:
+  // a listed account with one is known by it, whatever id now carries.
+  const keyed = new Set(listed.filter((account) => physicalAccountKey(account)).map((account) => account.uid))
+  const matched = new Set<(typeof chosen)[number]>()
+  let twice = false
+  const selection = second.map((account) => {
+    const key = physicalAccountKey(account)
+    const choice = (key ? byAccount.get(key) : undefined) ?? (keyed.has(account.uid) ? undefined : byUid.get(account.uid))
+    if (choice) {
+      if (matched.has(choice)) twice = true
+      matched.add(choice)
+    }
+    return { uid: account.uid, enabled: choice?.enabled === true, ledgerAccount: choice?.ledger_account ?? null }
+  })
+  return !twice && chosen.every((choice) => !choice.enabled || matched.has(choice)) ? selection : null
 }
 
 type CoreEventInput = Parameters<typeof eventBus.emit>[0]
@@ -1228,6 +1275,64 @@ export interface SelectionInput {
   uid: string
   enabled: boolean
   ledgerAccount?: string | null
+}
+
+/**
+ * The bank's older Open Payments rows a connection replaces (the same bank
+ * connected again, a renewal): the rows reading the same accounts
+ * (supersede_bank_connections) are revoked, their transactions and cash rows
+ * handed to this connection, their dedup scope and sync history carried over.
+ * Called by the saves of the selection, from the one that activates the
+ * connection, never when its consent turns valid: a person who leaves at the
+ * account step keeps the connection that works. The dedup scope finalize took from an Enable Banking
+ * feed of an account is kept (p_preserve_scope_uids). A configuration that
+ * moved between the read and the call is read once more; a failure leaves the
+ * selection standing and is reported, as the Enable Banking handover's is.
+ */
+async function supersedeOlderOpenPaymentsRows(ctx: OperationContext, connection: { id: string; bank_name: string | null }): Promise<void> {
+  const service = createServiceClient()
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const snapshot = await readBankConfiguration(service, ctx.companyId, connection.id)
+      const accounts = (Array.isArray(snapshot.connection.accounts_data) ? snapshot.connection.accounts_data : []) as BankFeedAccount[]
+      const { data, error } = await service.rpc('supersede_bank_connections', {
+        p_company_id: ctx.companyId,
+        p_user_id: ctx.userId,
+        p_connection_id: connection.id,
+        p_expected_token: snapshot.token,
+        p_expected_session_id: snapshot.connection.session_id,
+        p_preserve_scope_uids: accounts.filter((account) => account.dedup_scope).map((account) => account.uid),
+      })
+      if (error) throw error
+      for (const sibling of (data as { superseded?: Array<{ id: string }> } | null)?.superseded ?? []) {
+        await emitQuietly(ctx, {
+          type: 'bank_connection.superseded',
+          payload: { connectionId: sibling.id, supersededById: connection.id, bankName: connection.bank_name, userId: ctx.userId, companyId: ctx.companyId },
+        })
+      }
+      return
+    } catch (error) {
+      const message = (error as { message?: unknown } | null)?.message
+      if (message === 'BANK_CONFIGURATION_CHANGED' && attempt < 2) continue
+      ctx.log.warn('older open payments connections not superseded', { connectionId: connection.id, message: typeof message === 'string' ? message : String(error) })
+      return
+    }
+  }
+}
+
+/** Another Open Payments connection of the same bank awaits its account selection; a failed read counts as one. */
+async function anotherAttemptAtAccountStep(ctx: OperationContext, connection: { id: string; bank_name: string | null }): Promise<boolean> {
+  if (!connection.bank_name) return true
+  const { data, error } = await ctx.supabase
+    .from('bank_connections')
+    .select('id')
+    .eq('company_id', ctx.companyId)
+    .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
+    .eq('bank_name', connection.bank_name)
+    .eq('status', 'pending_selection')
+    .neq('id', connection.id)
+    .limit(1)
+  return Boolean(error) || (data ?? []).length > 0
 }
 
 async function saveSelection(
@@ -1316,6 +1421,15 @@ async function saveSelection(
       enabledCount: enabled.length, totalCount: existing.length, userId: ctx.userId, companyId: ctx.companyId,
     },
   })
+
+  // The connection takes over the bank's older Open Payments rows (a
+  // reconnect, a renewal) with the selection that activates it. Every later
+  // save asks again, so a takeover that failed is tried by the next one,
+  // except while another connection of the bank is at its account step: a
+  // save of this one must never supersede that newer attempt.
+  if (connection.status === 'pending_selection' || !(await anotherAttemptAtAccountStep(ctx, connection))) {
+    await supersedeOlderOpenPaymentsRows(ctx, connection)
+  }
 
   // The Enable Banking rows this connection takes over (./handover.ts): the
   // one a switch named, and any whose every account this connection now
@@ -1616,7 +1730,7 @@ export async function endUnendedConsent(ctx: OperationContext, connect: BankFeed
 async function releaseHeldConsents(ctx: OperationContext, connect: BankFeedConnect, renewed: RenewedConnection | null): Promise<boolean> {
   let freed = false
   // The renewal's own consent: the person asked for a new one in its place,
-  // and the new one supersedes the row once it is valid.
+  // and the new one supersedes the row once its accounts are saved.
   if (renewed?.session_id) {
     const party = await partyFor(ctx, renewed, UNATTENDED_SIGNER, false)
     if (party.ok) {
@@ -1674,6 +1788,3 @@ export async function getBankFeedConnection(ctx: OperationContext, connectionId:
   if (!row) return { ok: false, code: 'NOT_FOUND' }
   return { ok: true, data: connectionView(row) }
 }
-
-export type { SupabaseClient }
-export { accountContextOf }

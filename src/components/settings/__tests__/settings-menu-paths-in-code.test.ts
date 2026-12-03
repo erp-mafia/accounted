@@ -45,7 +45,6 @@ const GAP = '\u0000'
 /** Paths in other products' menus that our texts quote: not ours to check. */
 const OTHER_PRODUCTS_FIRST_LABEL = new Set([
   'Connectors', // claude.ai and Claude Desktop
-  'Tilläggstjänster', // Fortnox
   'Exportera data', // Bokio
   'Appar och tillägg', // Visma Spiris
   'Apps and extensions', // Visma Spiris

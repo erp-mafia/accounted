@@ -162,6 +162,16 @@ describe('POST /api/webshop-orders/[id]/create-invoice', () => {
     expect(body.error.code).toBe('WEBSHOP_ORDER_MANUALLY_BOOKED')
   })
 
+  it('returns 409 when a person hid the order (Dölj)', async () => {
+    enqueue({ data: makeOrderRow({ hidden_at: '2026-11-29T10:00:00Z' }) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await postCreate(),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_HIDDEN')
+    expect(findCall('invoices', 'insert')).toBeUndefined()
+  })
+
   it('returns 422 when the order carries no customer data and none is chosen', async () => {
     enqueue({
       data: makeOrderRow({

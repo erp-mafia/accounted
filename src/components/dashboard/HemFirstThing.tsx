@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -37,7 +37,18 @@ interface HemFirstThingProps {
   /** The company's inbox page (WorklistCounts.inboxHref). */
   inboxHref: string | null
   companyId: string
+  /** The prepared operations that wait for a yes (the worklist's pending_operations count). */
+  proposals: number
+  /**
+   * An answer to a question was given a moment ago and is being gone through:
+   * the block says so and reads the page again by itself, so what the answer
+   * leads to (a prepared booking, a follow-up question) shows without a reload.
+   */
+  readingAnswers: boolean
 }
+
+/** How often the page is read again while answers are being gone through. */
+const ANSWERS_RELOAD_MS = 20_000
 
 /**
  * Hem for a new company: what is already in, one named first thing, what
@@ -47,12 +58,31 @@ interface HemFirstThingProps {
  * none. Laid out as the app's state block (components/ui/empty-state):
  * centered where the first row would be, everything on one axis.
  */
-export function HemFirstThing({ kind, lead, after, clients, bankHref, bankFileHref, inboxHref, companyId }: HemFirstThingProps) {
+export function HemFirstThing({
+  kind,
+  lead,
+  after,
+  clients,
+  bankHref,
+  bankFileHref,
+  inboxHref,
+  companyId,
+  proposals,
+  readingAnswers,
+}: HemFirstThingProps) {
   const t = useTranslations('dashboard')
   const router = useRouter()
   const bookingScreen = useBookingScreenEnabled()
   const [closing, setClosing] = useState(false)
   const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (!readingAnswers) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') router.refresh()
+    }, ANSWERS_RELOAD_MS)
+    return () => window.clearInterval(timer)
+  }, [readingAnswers, router])
 
   const clientId = pickConnectedAiClient(clients)
   const client = AI_CLIENTS.find((c) => c.id === clientId) ?? null
@@ -92,7 +122,11 @@ export function HemFirstThing({ kind, lead, after, clients, bankHref, bankFileHr
   let primary: ReactNode
   let second: ReactNode = null
 
-  if (kind === 'connect_bank') {
+  if (kind === 'approve_proposals') {
+    title = t('first_thing_approve_title')
+    why = t('first_thing_approve_why', { count: proposals })
+    primary = link('/pending', t('first_thing_approve_action'), 'default')
+  } else if (kind === 'connect_bank') {
     title = t('first_thing_connect_title')
     why = t('first_thing_connect_why')
     primary = <ConnectBank href={bankHref} label={t('first_thing_connect_action')} />
@@ -148,6 +182,13 @@ export function HemFirstThing({ kind, lead, after, clients, bankHref, bankFileHr
             </li>
           ))}
         </ul>
+      )}
+
+      {/* Said only until what the answers lead to is on the page: the prepared bookings then say it themselves. */}
+      {readingAnswers && kind !== 'approve_proposals' && (
+        <p className="mb-5 text-[13px] text-muted-foreground text-balance" aria-live="polite">
+          {t('first_thing_reading_answers')}
+        </p>
       )}
 
       <h2 id="hem-first-thing-title" className="text-xl font-medium text-strong text-balance">

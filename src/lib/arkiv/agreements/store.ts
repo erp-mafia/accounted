@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Payload } from '@/lib/documents/extract/fields'
 import { recordActivity, softwareAgent } from '@/lib/documents/provenance'
-import { addDays, addMonths, daysBetween, todayIso } from './dates'
+import { addDays, daysBetween, todayIso } from './dates'
 import { resolveCounterparty } from './counterparty'
 import { agreementKindFor, deriveAgreement, HORIZON, type AgreementDraft, type DeadlineDraft, type Derivation, type ObligationDraft } from './derive'
 import { listLiveFacts, revertFact } from '@/lib/arkiv/facts/store'
@@ -462,5 +462,3 @@ function noteFor(fileName: string, agreement: AgreementDraft, draft: DeadlineDra
 export function needsRederivation(derivedAt: string, now: Date = new Date()): boolean {
   return now.getTime() - new Date(derivedAt).getTime() > 7 * 86_400_000
 }
-
-export { addMonths }

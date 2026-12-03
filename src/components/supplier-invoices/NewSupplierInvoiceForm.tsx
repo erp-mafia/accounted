@@ -49,7 +49,9 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import {
   DEFAULT_PREPAID_EXPENSE_ACCOUNT,
   suggestBalanceAccount,
+  type AccrualPanelValue,
 } from '@/lib/bookkeeping/accruals/account-suggestions'
+import { accrualCopyTargets, supplierLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
 import {
   findReverseChargeAccountWarningRows,
   findUnflaggedForeignZeroVatRows,
@@ -80,7 +82,7 @@ import { VatRateCell, RcRateSelect, AmountCell } from '@/components/supplier-inv
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
-import { useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
+import { accountAfterInvoiceWords, useInboxPrefill, type InboxItemData } from '@/components/supplier-invoices/use-inbox-prefill'
 import { accrualFrameworkOf, accrualThresholdSek } from '@/components/bookkeeping/accrual-k2-hint'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -541,6 +543,7 @@ export default function NewSupplierInvoiceForm({
 
   const {
     extractedData,
+    accountByWords,
     originalExtracted,
     hasMatchedSupplier,
     setHasMatchedSupplier,
@@ -674,6 +677,8 @@ export default function NewSupplierInvoiceForm({
   // Auto-fill defaults when supplier is selected: but never overwrite a value
   // the AI already filled in for us.
   const [templateAccountNote, setTemplateAccountNote] = useState<{ account: string; counterparty: string } | null>(null)
+  // The account the invoice's words gave in place of the one the supplier or the history gave.
+  const [wordsAccountNote, setWordsAccountNote] = useState<{ account: string; given: string } | null>(null)
   // Rows planted by a supplier default or the counterparty-history prefill, so
   // a supplier SWITCH can un-plant them: without this, supplier A's account
   // survives into supplier B's invoice and silently blocks B's own
@@ -704,8 +709,13 @@ export default function NewSupplierInvoiceForm({
 
   useEffect(() => {
     if (accounts.length === 0 || !pendingAccountFillRef.current) return
-    const { account, counterparty } = pendingAccountFillRef.current
+    const { account: given, counterparty } = pendingAccountFillRef.current
     pendingAccountFillRef.current = null
+    // The words on the invoice can say it is another kind of the same thing
+    // than the supplier's one account: trängselskatt against fordonsskatt
+    // (the item read's account_by_words, the Inkorg's reading of the lines).
+    // Only while the underlag that read them is on the form.
+    const account = accountAfterInvoiceWords(given, accountByWords, inboxItemId ?? uploadedInboxItemId)
     const items = getValues('items')
     const appliedRows: { index: number; appended: boolean }[] = []
     if (items.length === 0) {
@@ -735,7 +745,8 @@ export default function NewSupplierInvoiceForm({
           snapshot: snapshotPlantedRow(getValues(`items.${index}`)),
         })),
       }
-      if (counterparty) setTemplateAccountNote({ account, counterparty })
+      if (account !== given) setWordsAccountNote({ account, given })
+      else if (counterparty) setTemplateAccountNote({ account, counterparty })
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts, accountFillTick])
@@ -745,6 +756,7 @@ export default function NewSupplierInvoiceForm({
     const supplier = suppliers.find((s) => s.id === watchedSupplierId)
     if (!supplier) return
     setTemplateAccountNote(null)
+    setWordsAccountNote(null)
     pendingAccountFillRef.current = null
     if (plantedRef.current) {
       const { account, rows } = plantedRef.current
@@ -1121,6 +1133,21 @@ export default function NewSupplierInvoiceForm({
     }
   }
 
+  // "Använd på alla rader": the other rows with a positive amount take this
+  // row's period and account. A row with särskild löneskatt is skipped: the
+  // two cannot share a row, and only that row's own toggle trades one for
+  // the other.
+  const acceptsAccrual = (item: SupplierInvoiceLineItem | undefined) =>
+    item != null && !item.apply_slp && supplierLineAccrualRefusals(item).length === 0
+
+  function applyAccrualToAllRows(sourceIndex: number, value: AccrualPanelValue) {
+    for (const index of accrualCopyTargets(getValues('items') ?? [], sourceIndex, acceptsAccrual)) {
+      setValue(`items.${index}.accrual_period_start`, value.start, { shouldDirty: true })
+      setValue(`items.${index}.accrual_period_end`, value.end, { shouldDirty: true })
+      setValue(`items.${index}.accrual_balance_account`, value.balanceAccount, { shouldDirty: true })
+    }
+  }
+
   // --- Särskild löneskatt på pensionskostnader (SLP, 24,26 %) ---
   // A 741x pension-premium row gets an advisory hint (add the 7533/2514
   // pair) or, once opted in, a quiet confirmation line. The pair nets to
@@ -1348,6 +1375,11 @@ export default function NewSupplierInvoiceForm({
           setValue(`items.${index}.accrual_balance_account`, next.balanceAccount, { shouldDirty: true })
         }}
         onRemove={() => toggleAccrual(index)}
+        onApplyToAll={
+          accrualCopyTargets(watchedItems ?? [], index, acceptsAccrual).length > 0
+            ? (value) => applyAccrualToAllRows(index, value)
+            : undefined
+        }
       />
     )
   }
@@ -1590,7 +1622,7 @@ export default function NewSupplierInvoiceForm({
   function settleReading(
     itemId: string,
     documentId: string,
-    data: { extracted_data?: InvoiceExtractionResult | null; matched_supplier_id?: string | null; extraction_skipped?: boolean } | null,
+    data: Pick<InboxItemData, 'account_by_words'> & { extracted_data?: InvoiceExtractionResult | null; matched_supplier_id?: string | null; extraction_skipped?: boolean } | null,
   ) {
     if (hasExtractionContent(data?.extracted_data)) {
       applyExtractionIfPristine({
@@ -1598,6 +1630,7 @@ export default function NewSupplierInvoiceForm({
         extracted_data: data?.extracted_data ?? null,
         matched_supplier_id: data?.matched_supplier_id ?? null,
         document_id: documentId,
+        account_by_words: data?.account_by_words ?? null,
       })
       return
     }
@@ -2517,6 +2550,14 @@ export default function NewSupplierInvoiceForm({
                     account: templateAccountNote.account,
                     counterparty: formatCounterpartyName(templateAccountNote.counterparty),
                   })}
+                </p>
+              )}
+
+            {wordsAccountNote &&
+              (watchedItems ?? []).some((r) => r.account_number === wordsAccountNote.account) && (
+                <p className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+                  <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-success" />
+                  {t('account_from_invoice_words', { account: wordsAccountNote.account, given: wordsAccountNote.given })}
                 </p>
               )}
 

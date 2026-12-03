@@ -122,8 +122,10 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
   }, [])
 
   /* ── pick: the bank list ─────────────────────────────────────────── */
+  // The Enable Banking list is shown only where Open Payments is not
+  // available: it is asked for once that is the answer, never before.
   useEffect(() => {
-    if (phase !== 'pick' || banks || banksFailed || !flags.hasBanking) return
+    if (phase !== 'pick' || banks || banksFailed || !flags.hasBanking || openPayments.status !== 'unavailable') return
     let cancelled = false
     fetch(`${EB}/banks`)
       .then(async (res) => {
@@ -135,7 +137,7 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
       })
       .catch(() => { if (!cancelled) setBanksFailed(true) })
     return () => { cancelled = true }
-  }, [phase, banks, banksFailed, flags.hasBanking])
+  }, [phase, banks, banksFailed, flags.hasBanking, openPayments.status])
 
   const orderedBanks = useMemo(() => {
     if (!banks) return []
@@ -683,7 +685,8 @@ export function BankStep({ ctx }: { ctx: BooksCtx }) {
             {t('bank_fetch')}
           </Button>
         ) : null}
-        {(phase === 'pick' && !alreadyConnected && (!flags.hasBanking || banks === null)) || phase === 'authed' ? (
+        {/* Where Open Payments is available the list is never read and its branch has its own way on. */}
+        {(phase === 'pick' && !alreadyConnected && (!flags.hasBanking || (banks === null && openPayments.status !== 'available'))) || phase === 'authed' ? (
           <Button variant="ghost" className="text-muted-foreground" onClick={() => dispatch({ type: 'BANK_SKIP', flags })}>
             {t('bank_skip')}
           </Button>

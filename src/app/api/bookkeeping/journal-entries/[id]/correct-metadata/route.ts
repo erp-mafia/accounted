@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { CorrectEntryMetadataSchema } from '@/lib/api/schemas'
-import { correctJournalEntryMetadata } from '@/lib/core/bookkeeping/journal-entry-corrections'
+import { correctJournalEntryMetadata, rattelseMovedDate } from '@/lib/core/bookkeeping/journal-entry-corrections'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 
 /**
  * POST /api/bookkeeping/journal-entries/[id]/correct-metadata
@@ -33,6 +34,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+    // A date moved onto a bank row's: the verifikat meets the open row it
+    // now books (lib/reconciliation/voucher-bank-link.ts).
+    if (rattelseMovedDate(outcome.data)) {
+      await linkOpenBankRowsToCorrectedVoucher(supabase, companyId, user.id, id, log)
+    }
     return NextResponse.json({ data: outcome.data })
   },
   { requireWrite: true },

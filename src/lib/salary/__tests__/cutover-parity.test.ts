@@ -346,6 +346,7 @@ describe('cutover parity: payslip data with a known net', () => {
         "personnummerMasked": "19900101-****",
         "taxReference": "Tabell 33, kol 1",
         "taxWithheld": 8000,
+        "vacationBalance": null,
         "ytdGross": 210000,
         "ytdNet": 162000,
         "ytdTax": 48000,

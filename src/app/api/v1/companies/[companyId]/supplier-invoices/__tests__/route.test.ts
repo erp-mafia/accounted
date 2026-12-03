@@ -101,6 +101,17 @@ vi.mock('@/lib/bookkeeping/engine', async () => {
   }
 })
 
+// The advice a registration carries (crm#2253): the payment reference on
+// another invoice of the supplier (lib/supplier-invoices/reference-reuse-notice.ts)
+// and a momsdeklaration already filed (lib/vat/voucher-filed-period-warning.ts),
+// each tested there; nothing to say by default.
+const advice = vi.hoisted(() => ({ referenceReuseNotice: vi.fn(), filedPeriodVoucherWarning: vi.fn() }))
+vi.mock('@/lib/supplier-invoices/reference-reuse-notice', () => ({ referenceReuseNotice: advice.referenceReuseNotice }))
+vi.mock('@/lib/vat/voucher-filed-period-warning', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/vat/voucher-filed-period-warning')>()),
+  filedPeriodVoucherWarning: advice.filedPeriodVoucherWarning,
+}))
+
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { GET as listSIs, POST as createSI } from '../route'
 import { GET as getSI, PATCH as updateSI } from '../[id]/route'
@@ -231,6 +242,8 @@ const SAMPLE_SI = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  advice.referenceReuseNotice.mockResolvedValue(null)
+  advice.filedPeriodVoucherWarning.mockResolvedValue(null)
   mockedReg.mockResolvedValue({ id: 'je-reg-1' })
   mockedPayment.mockResolvedValue({ id: 'je-pay-1' })
   mockedCash.mockResolvedValue({ id: 'je-cash-1' })
@@ -363,6 +376,7 @@ describe('GET supplier invoices: open_payment, read as the app reads it (crm#128
             supplier_invoice_id: SI_ID,
             status: 'submitted',
             created_at: '2026-10-01T08:52:46Z',
+            requested_execution_date: '2026-10-03',
             supplier_invoice_payment_id: null,
             provider_status: 'RCVD',
             provider_error_code: null,
@@ -384,7 +398,14 @@ describe('GET supplier invoices: open_payment, read as the app reads it (crm#128
       remaining_amount: 1250,
       open_payment: {
         batch: null,
-        payment_order: { id: ORDER_ID, status: 'submitted', created_at: '2026-10-01T08:52:46Z', provider_status: 'RCVD', provider_error_code: null },
+        payment_order: {
+          id: ORDER_ID,
+          status: 'submitted',
+          created_at: '2026-10-01T08:52:46Z',
+          requested_execution_date: '2026-10-03',
+          provider_status: 'RCVD',
+          provider_error_code: null,
+        },
       },
     })
     expect(body.data[1]).toMatchObject({ id: JE_ID, open_payment: null })
@@ -693,6 +714,182 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('X-Dry-Run')).toBe('true')
     expect(mockedReg).not.toHaveBeenCalled()
+  })
+
+  describe('advice that never refuses: a reused payment reference and a filed momsdeklaration', () => {
+    const REUSED = {
+      invoice: {
+        id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        supplier_invoice_number: '2026-1100',
+        arrival_number: 40,
+        invoice_date: '2026-04-10',
+        total: 1250,
+        currency: 'SEK',
+        ore_rounding: null,
+        status: 'paid',
+        voucher: { journal_entry_id: JE_ID, label: 'A71' },
+        payment: { state: 'paid', paid_at: '2026-05-02' },
+      },
+      count: 1,
+      twin: false,
+    }
+    const NOTICE = {
+      reused: REUSED,
+      message_sv: 'Referensen används redan på faktura 2026-1100 (2026-04-10, 1 250,00 kr), verifikat A71. Den är betald 2026-05-02.',
+      message_en: 'The reference is already on invoice 2026-1100 (2026-04-10, 1 250,00 kr), verifikat A71. It was paid on 2026-05-02.',
+    }
+    const FILED = {
+      code: 'VAT_PERIOD_ALREADY_FILED',
+      message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Görs bokningen kan deklarationen behöva rättas.',
+      message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If it is made, the return may need correcting.',
+      details: {
+        entry_date: '2026-05-10',
+        filed_periods: [{ tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-12', rutor_change: { ruta48: 250 } }],
+      },
+    }
+    const withReference = { ...validBody, payment_reference: '7350 0123 4567' }
+    const REUSED_WARNING = {
+      code: 'SUPPLIER_INVOICE_REFERENCE_REUSED',
+      message_sv: NOTICE.message_sv,
+      message_en: NOTICE.message_en,
+      supplier_invoice_id: REUSED.invoice.id,
+      details: { payment_reference_reused: REUSED },
+    }
+
+    function client(overrides: Record<string, TableResp | TableResp[] | TableMockResolver> = {}) {
+      return supabaseFor({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        suppliers: { data: SAMPLE_SUPPLIER, error: null },
+        company_settings: { data: { accounting_method: 'accrual', bookkeeping_locked_through: null }, error: null },
+        fiscal_periods: OPEN_PERIOD,
+        chart_of_accounts: chart(['5410', '2641', '2440']),
+        supplier_invoices: { data: SAMPLE_SI, error: null },
+        supplier_invoice_items: { data: null, error: null },
+        journal_entries: {
+          data: [
+            {
+              entry_date: '2026-05-10',
+              lines: [
+                { account_number: '5410', debit_amount: 1000, credit_amount: 0 },
+                { account_number: '2641', debit_amount: 250, credit_amount: 0 },
+                { account_number: '2440', debit_amount: 0, credit_amount: 1250 },
+              ],
+            },
+          ],
+          error: null,
+        },
+        idempotency_keys: { data: null, error: null },
+        ...overrides,
+      })
+    }
+    const post = (body: Record<string, unknown>, query = '') =>
+      createSI(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/supplier-invoices${query}`, { method: 'POST', body: JSON.stringify(body) }),
+        companyParams(COMPANY_ID),
+      )
+
+    it('a dry run carries the reused reference, naming the other invoice, and is never a 409', async () => {
+      mockServiceClient.mockReturnValue(client().supabase)
+      advice.referenceReuseNotice.mockResolvedValue(NOTICE)
+
+      const res = await post(withReference, '?dry_run=true')
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.meta.warnings).toEqual([REUSED_WARNING])
+      expect(advice.referenceReuseNotice).toHaveBeenCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        {
+          supplierId: SUPPLIER_ID,
+          number: '2026-1234',
+          reference: '7350 0123 4567',
+          invoiceDate: '2026-05-10',
+          total: 1250,
+          currency: 'SEK',
+          ore_rounding: null,
+          paidPrivately: false,
+        },
+        expect.anything(),
+      )
+      expect(mockedReg).not.toHaveBeenCalled()
+    })
+
+    it('the registration carries it too, leaving the invoice it just registered out of the lookup', async () => {
+      mockServiceClient.mockReturnValue(client().supabase)
+      advice.referenceReuseNotice.mockResolvedValue(NOTICE)
+
+      const res = await post(withReference)
+
+      expect(res.status).toBe(201)
+      expect(mockedReg).toHaveBeenCalledTimes(1)
+      const body = await res.json()
+      expect(body.meta.warnings).toEqual([REUSED_WARNING])
+      expect(advice.referenceReuseNotice).toHaveBeenCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        expect.objectContaining({ supplierId: SUPPLIER_ID, reference: '7350 0123 4567', excludeInvoiceId: SI_ID }),
+        expect.anything(),
+      )
+    })
+
+    it('a verifikat in a filed momsperiod is registered and says so, on the dry run and on the registration', async () => {
+      advice.filedPeriodVoucherWarning.mockResolvedValue(FILED)
+      const filedWarning = {
+        code: 'VAT_PERIOD_ALREADY_FILED',
+        message_sv: FILED.message_sv,
+        message_en: FILED.message_en,
+        details: { filed_periods: FILED.details.filed_periods },
+      }
+
+      mockServiceClient.mockReturnValue(client().supabase)
+      const dry = await post(validBody, '?dry_run=true')
+      expect(dry.status).toBe(200)
+      expect((await dry.json()).meta.warnings).toEqual([filedWarning])
+      expect(advice.filedPeriodVoucherWarning).toHaveBeenLastCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        expect.objectContaining({ entry_date: '2026-05-10', lines: expect.arrayContaining([expect.objectContaining({ account_number: '2641', debit_amount: 250 })]) }),
+        'booking',
+      )
+
+      mockServiceClient.mockReturnValue(client().supabase)
+      const created = await post(validBody)
+      expect(created.status).toBe(201)
+      expect((await created.json()).meta.warnings).toEqual([filedWarning])
+    })
+
+    it("hands the notice the invoice's öresavrundning and whether a person paid it, as the editor reads them", async () => {
+      mockServiceClient.mockReturnValue(client().supabase)
+      const rounded = {
+        ...withReference,
+        ore_rounding: true,
+        items: [{ description: 'Office supplies', amount: 987.65, account_number: '5410', vat_rate: 0.25 }],
+      }
+
+      const res = await post(rounded, '?dry_run=true')
+
+      expect(res.status).toBe(200)
+      expect((await res.json()).data.preview.total).toBe(1234.56)
+      expect(advice.referenceReuseNotice).toHaveBeenCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        expect.objectContaining({ total: 1234.56, ore_rounding: true, paidPrivately: false }),
+        expect.anything(),
+      )
+
+      mockServiceClient.mockReturnValue(
+        client({ companies: { data: { entity_type: 'aktiebolag' }, error: null }, chart_of_accounts: chart(['5410', '2641', '2893']) }).supabase,
+      )
+      const paid = await post({ ...withReference, paid_with_private_funds: true }, '?dry_run=true')
+      expect(paid.status).toBe(200)
+      expect(advice.referenceReuseNotice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        COMPANY_ID,
+        expect.objectContaining({ paidPrivately: true }),
+        expect.anything(),
+      )
+    })
   })
 
   describe('dry run: the would-be verifikat and its accounts (crm#1536)', () => {
@@ -1974,11 +2171,12 @@ describe('PATCH /api/v1/companies/:companyId/supplier-invoices/:id', () => {
 
   // The rules moved into lib/supplier-invoices/update-header.ts (crm#1848);
   // the four below pin what this endpoint answered before the move.
-  function patchSI(rows: unknown, body: Record<string, unknown>, query = '') {
+  function patchSI(rows: unknown, body: Record<string, unknown>, query = '', others: Record<string, TableResp> = {}) {
     const mock = supabaseFor({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
       supplier_invoices: rows as TableResp | TableResp[],
       idempotency_keys: { data: null, error: null },
+      ...others,
     })
     mockServiceClient.mockReturnValue(mock.supabase)
     const response = updateSI(
@@ -1999,6 +2197,44 @@ describe('PATCH /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(body.data.dry_run).toBe(true)
     expect(body.data.preview).toEqual({ ...SAMPLE_SI, due_date: '2026-07-31' })
     expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
+  })
+
+  it('a new due date beside an open bank payment says its payment day in meta.warnings, dry run and write alike', async () => {
+    const ORDER_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    const others = {
+      supplier_payment_batch_items: { data: [], error: null },
+      payment_orders: {
+        data: [
+          {
+            id: ORDER_ID,
+            supplier_invoice_id: SI_ID,
+            status: 'accepted',
+            created_at: '2026-06-01T09:00:00Z',
+            requested_execution_date: '2026-07-20',
+            supplier_invoice_payment_id: null,
+            provider_status: 'ACSP',
+            provider_error_code: null,
+          },
+        ],
+        error: null,
+      },
+    }
+    for (const query of ['?dry_run=true', '']) {
+      const { mock, response } = patchSI({ data: SAMPLE_SI, error: null }, { due_date: '2026-06-30' }, query, others)
+      const res = await response
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.meta.warnings).toEqual([
+        expect.objectContaining({ code: 'SI_PAYMENT_DAY_NOT_MOVED', payment_order_id: ORDER_ID, requested_execution_date: '2026-07-20' }),
+      ])
+      if (query) {
+        // The preview stays the merged record alone.
+        expect(body.data.preview).toEqual({ ...SAMPLE_SI, due_date: '2026-06-30' })
+        expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
+      } else {
+        expect(mock.payloads('supplier_invoices', 'update')).toEqual([{ due_date: '2026-06-30' }])
+      }
+    }
   })
 
   it('leaves the status label alone when the due date moves into the past', async () => {

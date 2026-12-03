@@ -1,8 +1,9 @@
 /**
- * The month's lines for byrå clients (usage_statements status manual): what
- * support adds to each byrå's invoice by hand, mailed once by the monthly
- * usage cron. Grouped by byrå, one row per client and kind, amounts exkl.
- * moms.
+ * The month's lines billed by hand (usage_statements status manual): what
+ * support adds to each byrå's invoice for its clients, and to the invoice of
+ * a company covered by an agreement of its own (paying.ts), mailed once by
+ * the monthly usage cron. Grouped by byrå, those companies under one heading
+ * of their own, one row per company and kind, amounts exkl. moms.
  */
 
 import type { Logger } from '@/lib/logger'
@@ -16,11 +17,14 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+/** The heading for the companies billed on their own agreement. */
+const OWN_AGREEMENT_HEADING = 'Eget avtal, faktureras företaget'
+
 /** The mail's text, grouped by byrå: "Byrå X: 120,00 kr" and one line per client and kind under it. */
 export function byraStatementsText(result: Pick<CloseUsageResult, 'period' | 'manual'>): string {
-  const byTeam = new Map<string, { teamName: string; rows: string[]; ore: number }>()
+  const byTeam = new Map<string | null, { teamName: string; rows: string[]; ore: number }>()
   for (const entry of result.manual) {
-    const team = byTeam.get(entry.teamId) ?? { teamName: entry.teamName, rows: [], ore: 0 }
+    const team = byTeam.get(entry.teamId) ?? { teamName: entry.teamName ?? OWN_AGREEMENT_HEADING, rows: [], ore: 0 }
     for (const line of entry.lines) {
       team.rows.push(`  ${entry.companyId}: ${invoiceLineDescription(line, result.period)} = ${formatOre(line.amount_ore)}`)
       team.ore += line.amount_ore
@@ -41,10 +45,10 @@ export async function mailByraStatements(result: Pick<CloseUsageResult, 'period'
       log.warn('email service not configured: byrå usage lines not mailed', { period: result.period })
       return false
     }
-    const text = `Styckavgifter för byråkunder, ${result.period}, att lägga på byråns faktura:\n\n${byraStatementsText(result)}\n\nRaderna finns i usage_statements med status manual.`
+    const text = `Styckavgifter att fakturera för hand, ${result.period}: byråkunders på byråns faktura, eget avtal på företagets:\n\n${byraStatementsText(result)}\n\nRaderna finns i usage_statements med status manual.`
     const sent = await emailService.sendEmail({
       to: getSupportRecipientEmail(),
-      subject: `[${getBranding().appName.toLowerCase()} användning] Byråkunder att fakturera, ${result.period}`,
+      subject: `[${getBranding().appName.toLowerCase()} användning] Att fakturera för hand, ${result.period}`,
       text,
       html: `<pre>${escapeHtml(text)}</pre>`,
     })

@@ -131,7 +131,7 @@ Illustrativ effekt: vid 800 000 kr EF-överskott och 24 000 kr lön till barn (u
 
 Krav: barnet ≥ 16 år **vid avlöningstillfället**, faktiskt arbete utfört, marknadsmässig timlön (90 kr/tim + AG-avgift ofta godtagbart). Lön till barn under 16 är **inte avdragsgill** för EF.
 
-Planeringstips: höj barnets lön så att den hamnar precis över **deklarationsgränsen 0,423 × PBB** (=24 870 kr 2025 / 25 042 kr 2026) → utlöser pensionsrätt från första kronan. Varje krona över gränsen kostar 7 % allmän pensionsavgift för barnet, men ger flera hundra kronor mer i pension varje år livet ut.
+Planeringstips: höj barnets lön så att den hamnar precis över **deklarationsgränsen 0,423 × PBB** (=24 873 kr 2025 / 25 042 kr 2026) → utlöser pensionsrätt från första kronan. Varje krona över gränsen kostar 7 % allmän pensionsavgift för barnet, men ger flera hundra kronor mer i pension varje år livet ut.
 
 ### Tröskeleffekt: skattefri inkomst vs PGI
 

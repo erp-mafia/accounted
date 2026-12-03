@@ -207,7 +207,7 @@ export const PURCHASE_CATEGORY_KEYWORDS: Partial<Record<PurchaseCategoryCode, Ca
   },
   'expense.vehicle.insurance_tax': {
     strong: [
-      'fordonsskatt', 'vägtrafikskatt', 'bilförsäkring', 'trafikförsäkring', 'fordonsförsäkring',
+      'fordonsskatt', 'vägtrafikskatt', 'vägskatt', 'bilförsäkring', 'trafikförsäkring', 'fordonsförsäkring',
       'vehicle tax', 'car insurance', 'motor insurance',
     ],
   },

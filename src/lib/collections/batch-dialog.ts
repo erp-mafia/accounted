@@ -1,6 +1,5 @@
 import {
   BATCH_ITEM_KINDS,
-  COLLECTIONS_BATCH_TYPE,
   BATCH_SKIP_REASONS,
   batchConfirmationMatches,
   type BatchCommitResult,
@@ -258,11 +257,6 @@ export function batchRowKey(items: ReadonlyArray<Pick<BatchItem, 'kind' | 'start
   const steps = new Set(items.map(batchItemStep))
   if (steps.size === 1) return steps.has('reminder') ? 'batch_row_reminder' : 'batch_row_collection'
   return items.length === 0 ? 'batch_row_reminder' : 'batch_row_mixed'
-}
-
-/** A pending operation is the daily collections run: reviewed in its own dialog, never framed as an agent proposal. */
-export function isCollectionsRun(op: { operation_type: string; status: string }): boolean {
-  return op.operation_type === COLLECTIONS_BATCH_TYPE && op.status === 'pending'
 }
 
 /** The run's items from a pending operation's params, less the ones taken out; [] when they cannot be read. */

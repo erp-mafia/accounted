@@ -452,7 +452,6 @@ function followsPlan(plan: LinearPlan, history: readonly PostedDepreciationPerio
 // The component path (BFNAR 2012:1 17.4) lives in ./component-depreciation:
 // per component, prospective, from each component's posted history.
 export { computeComponentDepreciation }
-export type { ComponentDepreciationResult } from './component-depreciation'
 
 interface PriorScheduleRow {
   asset_id: string

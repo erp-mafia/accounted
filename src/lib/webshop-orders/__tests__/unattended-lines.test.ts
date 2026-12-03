@@ -87,6 +87,7 @@ describe('deriveUnattendedOrderLines', () => {
       'WEBSHOP_ORDER_VOIDED',
     ],
     ['an order marked as booked outside', order({ manually_booked_at: '2026-11-20T10:00:00Z' }), 'WEBSHOP_ORDER_MANUALLY_BOOKED'],
+    ['an order a person hid', order({ hidden_at: '2026-11-29T10:00:00Z' }), 'WEBSHOP_ORDER_HIDDEN'],
   ])('refuses %s', async (_label, o, code) => {
     expect(await derive(o, null, { persistFx: false })).toMatchObject({ ok: false, code })
   })

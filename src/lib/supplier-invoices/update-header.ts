@@ -17,22 +17,80 @@
  *     directions, instead of waiting for the daily check (#1206);
  *   - the write is a compare-and-swap on what the checks read, so a payment,
  *     an attest or a registration entry that lands in between loses nothing:
- *     the update matches no row and the caller is told why.
+ *     the update matches no row and the caller is told why;
+ *   - a new due date never moves an open bank payment of the invoice: the
+ *     order keeps the day it was made with, and moving it is a cancel and a
+ *     new payment. When the two days part, the answer warns with the order's
+ *     day (SI_PAYMENT_DAY_NOT_MOVED), in the dry run and beside the write.
  *
  * A dry run reads and checks; it writes nothing (it is also the MCP staging
  * preview).
  */
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { BANK_PAYMENT_CHECK_FAILED_WARNING } from '@/lib/payments/orders/bank-held-codes'
 import {
   findChangedVerifikatFields,
   findLockedVerifikatFields,
   isUnsettledSupplierInvoiceStatus,
   resolveUnsettledStatus,
 } from '@/lib/supplier-invoices/lifecycle'
+import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 import { selfBilledLockedFields } from '@/lib/supplier-invoices/self-billing/edit-guard'
+import { paymentDayApartFromDueDate } from '@/lib/supplier-invoices/stages'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
+
+/** An open bank payment of the invoice keeps its day while the due date moves. */
+export const PAYMENT_DAY_NOT_MOVED_WARNING = 'SI_PAYMENT_DAY_NOT_MOVED'
+
+/** The warning names the order, so a client can cancel it (POST /payment-orders/{id}/cancel). */
+export interface PaymentDayWarning extends OperationWarning {
+  payment_order_id: string
+  requested_execution_date: string
+}
+
+/**
+ * What the answer says when the due date moves to `dueDate`: the open bank
+ * payment whose day is no longer the due date, or that the orders could not
+ * be read. A failed read is said, never taken for "no payment", and it never
+ * stops the change: the due date is the invoice's own.
+ */
+async function paymentDayWarnings(
+  ctx: OperationContext,
+  supplierInvoiceId: string,
+  dueDate: string,
+): Promise<OperationWarning[]> {
+  let order
+  try {
+    const open = await loadOpenPaymentInstructions(ctx.supabase, ctx.companyId, [supplierInvoiceId])
+    order = open.get(supplierInvoiceId)?.payment_order ?? null
+  } catch (error) {
+    ctx.log.warn('open payment read for a due date change failed', {
+      supplierInvoiceId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return [
+      {
+        code: BANK_PAYMENT_CHECK_FAILED_WARNING,
+        message_sv:
+          'Det gick inte att kontrollera om fakturan har en betalning via banken. Titta under Betalningar att betalningsdagen stämmer med det nya förfallodatumet.',
+        message_en:
+          'Could not check whether the invoice has a bank payment. Look under Payments that the payment date matches the new due date.',
+      },
+    ]
+  }
+  const day = order ? paymentDayApartFromDueDate(order, dueDate) : null
+  if (!order || !day) return []
+  const warning: PaymentDayWarning = {
+    code: PAYMENT_DAY_NOT_MOVED_WARNING,
+    message_sv: `Fakturan har en betalning via banken med betalningsdag ${day}, och den flyttas inte med förfallodatumet. Ska den betalas på det nya datumet: avbryt den under Betalningar och gör en ny betalning.`,
+    message_en: `The invoice has a bank payment with payment date ${day}, and it does not move with the due date. To pay on the new date: cancel it under Payments and make a new payment.`,
+    payment_order_id: order.id,
+    requested_execution_date: day,
+  }
+  return [warning]
+}
 
 /** The header fields an update may carry; an absent key is left as it is. */
 export interface SupplierInvoiceHeaderPatch {
@@ -150,6 +208,9 @@ export async function updateSupplierInvoiceHeader(
   const rewritesStatus = restingStatus !== row.status
   const write = rewritesStatus ? { ...update, status: restingStatus } : update
 
+  const newDueDate = typeof update.due_date === 'string' && update.due_date !== row.due_date ? update.due_date : null
+  const warnings = newDueDate ? await paymentDayWarnings(ctx, supplierInvoiceId, newDueDate) : []
+
   if (options.dryRun) {
     const changed = Object.keys(update).filter((key) => (row[key] ?? null) !== (update[key] ?? null))
     return {
@@ -159,6 +220,7 @@ export async function updateSupplierInvoiceHeader(
         ...row,
         ...write,
         changes: Object.fromEntries(changed.map((key) => [key, { from: row[key] ?? null, to: update[key] }])),
+        ...(warnings.length > 0 ? { warnings } : {}),
       },
     }
   }
@@ -193,7 +255,9 @@ export async function updateSupplierInvoiceHeader(
     log.error('supplier invoice header update failed', error as unknown as Error, { supplierInvoiceId })
     return { ok: false, code: 'UNKNOWN_ERROR', error }
   }
-  if (data) return { ok: true, data: data as unknown as Record<string, unknown> }
+  if (data) {
+    return { ok: true, data: data as unknown as Record<string, unknown>, ...(warnings.length > 0 ? { warnings } : {}) }
+  }
 
   // No row matched: re-read, so the caller gets the reason that applies.
   const { data: current } = await supabase

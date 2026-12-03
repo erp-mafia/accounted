@@ -6,13 +6,14 @@ import { useTranslations } from 'next-intl'
 import { Card, CardContent } from '@/components/ui/card'
 import { AttnLine } from '@/components/ui/attn-line'
 import { AccountNumber } from '@/components/ui/account-number'
-import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
 import {
   ReportEmptyState,
   ReportErrorCard,
+  ReportFactAndExport,
   ReportLoadingCard,
   reportQuery,
+  useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
 import { formatAmount } from '@/lib/utils'
@@ -71,6 +72,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
     'Kunde inte hämta resultatrapport',
   )
   const latestVouchers = formatLatestVouchers(data?.latest_vouchers)
+  const filterSlot = useReportFilterSlot()
 
   if (loading) {
     return <ReportLoadingCard />
@@ -132,21 +134,16 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
 
   return (
     <div className="space-y-4">
-      {/* The export menu and the latest-voucher line share one row. */}
       {data.budget && !hasBudget && <AttnLine>{t('budget_partial_month')}</AttnLine>}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {latestVouchers && (
-          <p className="text-sm text-muted-foreground">
-            {t('latest_posted_vouchers')}: {latestVouchers}
-          </p>
-        )}
-        <ReportExportMenu
-          items={[
+      {/* The latest-voucher line joins the picker row; Exportera sits in the top bar. */}
+      <ReportFactAndExport
+        filterSlot={filterSlot}
+        fact={latestVouchers ? `${t('latest_posted_vouchers')}: ${latestVouchers}` : null}
+        exportItems={[
           { format: 'pdf', href: `/api/reports/resultatrapport/pdf?${reportQs}` },
           { format: 'xlsx', href: `/api/reports/resultatrapport/xlsx?${reportQs}` },
-          ]}
-        />
-      </div>
+        ]}
+      />
 
       <Card>
         <CardContent>

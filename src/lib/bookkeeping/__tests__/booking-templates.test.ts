@@ -896,10 +896,10 @@ describe('new and split templates', () => {
     expect(t!.common).toBe(true)
   })
 
-  it('has shareholder_loan_disbursed (AB, D:1680 K:1930)', () => {
+  it('has shareholder_loan_disbursed (AB, D:1685 K:1930)', () => {
     const t = getTemplateById('shareholder_loan_disbursed')
     expect(t).toBeDefined()
-    expect(t!.debit_account).toBe('1680')
+    expect(t!.debit_account).toBe('1685')
     expect(t!.credit_account).toBe('1930')
     expect(t!.entity_applicability).toBe('aktiebolag')
     expect(t!.common).toBe(false)

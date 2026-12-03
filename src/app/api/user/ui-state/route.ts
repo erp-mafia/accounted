@@ -5,6 +5,7 @@ import type { UserUiState } from '@/types'
 import { SKIPPABLE_SETUP_STEPS } from '@/lib/onboarding/checklist'
 import { NAV_FAVORITES_CAP } from '@/lib/navigation/favorites'
 import { START_PAGE_IDS } from '@/lib/company/start-page'
+import { DOCUMENT_SPLIT_MAX, DOCUMENT_SPLIT_MIN } from '@/lib/documents/viewer/split'
 
 // Partial update: the client sends only the keys it changed. Strict schemas
 // so typos fail loudly instead of accumulating junk in the jsonb bag.
@@ -84,6 +85,11 @@ const BodySchema = z
     // sidebar draws one only when it is a row of the menu, so nothing stored
     // here is ever followed as a link.
     nav_favorites: z.array(z.string().max(200).startsWith('/')).max(NAV_FAVORITES_CAP).optional(),
+    // The area sidebar hidden, so the page takes the panel's whole width
+    // (components/dashboard/use-nav-side-hidden.ts). Plain top-level value,
+    // replaced by the spread. A new key, not the retired nav_collapsed: a bag
+    // that still holds that one from the old sidebar must not hide the menu.
+    nav_side_hidden: z.boolean().optional(),
     // Verifikat list row density (components/bookkeeping/JournalEntryList).
     // Plain top-level value, replaced by the spread.
     journal_density: z.enum(['compact', 'comfortable']).optional(),
@@ -91,6 +97,10 @@ const BodySchema = z
     // page a sign-in or a company switch lands on. Merged per key like
     // first_thing_closed, so choosing for one company keeps the others.
     start_page: z.record(z.string().uuid(), z.enum(START_PAGE_IDS)).optional(),
+    // The underlag's share of the width beside a booking form
+    // (lib/documents/viewer/split.ts). Plain top-level value, replaced by
+    // the spread; null goes back to the automatic layout.
+    document_split: z.number().min(DOCUMENT_SPLIT_MIN).max(DOCUMENT_SPLIT_MAX).nullable().optional(),
   })
   .strict()
 

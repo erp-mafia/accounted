@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import {
   ArrowDownTrayIcon,
   ArrowLeftIcon,
@@ -456,6 +457,9 @@ function BankFileImportWizard({ onBack }: { onBack: () => void }) {
       const data = await res.json()
 
       if (!res.ok) {
+        // An import a company switch in another tab stopped part-way: the
+        // tab guard checks which company is active and raises its dialog.
+        noteActiveCompanyChanged(data?.error?.code)
         // Map the parsed body plus the status: on the thrown-error path
         // `data.error` is the canonical envelope OBJECT (withRouteContext),
         // which must never be stored into a rendered string state.
@@ -2344,7 +2348,9 @@ function ImportRow({
           {chip}
         </span>
         <span className="min-w-0 text-sm text-muted-foreground">{sub}</span>
-        {chips && <span className="flex flex-wrap items-center gap-2">{chips}</span>}
+        {/* The marks stand at the line's right end, against the button, so
+            one mark or six sit in the same place on every row. */}
+        {chips && <span className="ml-auto flex flex-wrap items-center justify-end gap-2">{chips}</span>}
       </div>
       <Button
         type="button"

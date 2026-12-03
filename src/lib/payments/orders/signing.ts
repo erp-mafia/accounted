@@ -63,7 +63,12 @@ import {
   type SigningStep,
 } from '@/lib/payments/initiation/provider'
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
+import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { openPaymentsDoor } from './switched-on'
+import { crossBorderPaymentsAdmitted } from './pilot'
+import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
+import type { ForeignPayee } from '@/lib/payments/supplier-payee'
+import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -181,17 +186,40 @@ const REBATCH_CODES: Record<string, string> = {
   ineligible: 'PAYMENT_ORDERS_INELIGIBLE',
 }
 
-function instructionFor(order: PaymentOrderRow, attempt: number): PaymentInstruction {
+/** A payment abroad as it is sent: the quote it is made under and the payee's bank and address from the card. */
+interface AbroadSend {
+  fxQuoteId: string
+  payee: ForeignPayee
+}
+
+function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadSend | null = null): PaymentInstruction {
   const payee = (() => {
     switch (order.payee_type) {
       case 'bankgiro':
         return { type: 'bankgiro' as const, bankgiro: order.payee_bankgiro ?? '', name: order.payee_name }
       case 'plusgiro':
         return { type: 'plusgiro' as const, plusgiro: order.payee_plusgiro ?? '', name: order.payee_name }
-      case 'bank_account':
-        return { type: 'bank_account' as const, clearing: order.payee_clearing ?? '', account: order.payee_account ?? '', name: order.payee_name }
+      case 'bank_account': {
+        // The account number every rail resolves (resolveDomesticBankAccount): an
+        // account typed with its clearing in front reaches the bank with the
+        // clearing once, as the payment files have always sent it. A pair that
+        // resolves to nothing goes as stored, for the provider to refuse.
+        const resolved = resolveDomesticBankAccount(order.payee_clearing, order.payee_account)
+        return {
+          type: 'bank_account' as const,
+          clearing: resolved.ok ? resolved.clearing : (order.payee_clearing ?? ''),
+          account: resolved.ok ? resolved.account : (order.payee_account ?? ''),
+          name: order.payee_name,
+        }
+      }
       case 'iban':
-        return { type: 'iban' as const, iban: order.payee_iban ?? '', bic: order.payee_bic, name: order.payee_name }
+        return {
+          type: 'iban' as const,
+          iban: order.payee_iban ?? '',
+          bic: order.payee_bic,
+          name: order.payee_name,
+          ...(abroad ? { bankName: abroad.payee.bankName, address: abroad.payee.address } : {}),
+        }
     }
   })()
   return {
@@ -203,6 +231,7 @@ function instructionFor(order: PaymentOrderRow, attempt: number): PaymentInstruc
     debtor: { iban: order.debtor_snapshot.iban ?? null, bban: order.debtor_snapshot.bban ?? null, currency: order.debtor_snapshot.currency },
     payee,
     reference: { type: order.reference_type, value: order.reference },
+    ...(abroad ? { fxQuoteId: abroad.fxQuoteId } : {}),
   }
 }
 
@@ -241,6 +270,18 @@ function errorCodeOf(error: unknown): string {
  */
 function createRefusalCode(code: string, order: PaymentOrderRow): string {
   return code === 'OCR_REF_INVALID' && order.reference_type !== 'ocr' ? 'OCR_REF_REQUIRED' : code
+}
+
+/** A Swedbank clearing with four digits, paid from a bank that needs all five (swedbankClearingMissesFifthDigit). */
+export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
+
+/**
+ * Why the paying bank would refuse this order's payee as stored, known
+ * before the bank is asked; null when nothing here stands in the way.
+ */
+function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
+  if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
+  return null
 }
 
 function httpStatusOf(error: unknown): number | null {
@@ -294,13 +335,19 @@ function finishedSigningStatus(statuses: readonly string[]): PaymentOrderBatchSt
   return statuses.length > 0 && statuses.every((s) => s === 'rejected') ? 'rejected' : 'signed'
 }
 
+/**
+ * The signing and its payments; null only when the company has no such
+ * signing. A failed read throws: answered as not found, the screen's poll
+ * would take a database hiccup for a signing that is gone.
+ */
 async function loadBatch(writer: SupabaseClient, companyId: string, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
-  const { data: batch } = await writer
+  const { data: batch, error: batchError } = await writer
     .from('payment_order_batches')
     .select('*')
     .eq('id', batchId)
     .eq('company_id', companyId)
     .maybeSingle()
+  if (batchError) throw batchError
   if (!batch) return null
   const { data: orders, error } = await writer
     .from('payment_orders')
@@ -310,6 +357,21 @@ async function loadBatch(writer: SupabaseClient, companyId: string, batchId: str
     .order('created_at', { ascending: true })
   if (error) throw error
   return { batch: batch as PaymentOrderBatchRow, orders: (orders ?? []) as PaymentOrderRow[] }
+}
+
+/**
+ * The signing read back after it was written, only to show it. The writes
+ * are done, so a failed read answers with what the caller already holds
+ * (null) instead of failing the call: a 5xx here would hide a started
+ * BankID, or the offer to sign again after one that failed.
+ */
+async function readBack(writer: SupabaseClient, ctx: OperationContext, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
+  try {
+    return await loadBatch(writer, ctx.companyId, batchId)
+  } catch (error) {
+    ctx.log.warn('signing could not be read back after its write', { batchId, error: error instanceof Error ? error.message : String(error) })
+    return null
+  }
 }
 
 function view(
@@ -389,6 +451,7 @@ async function planSigning(
   party: PaymentPartyContext,
   orderCount: number,
   requested: SigningMethod,
+  abroad = false,
 ): Promise<SigningPlan> {
   let capabilities
   try {
@@ -397,6 +460,8 @@ async function planSigning(
     return { ok: false, outcome: { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } } }
   }
   if (!capabilities.decoupled && !capabilities.redirect) return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED' } }
+  // A payment abroad goes only through a bank that lists the provider's cross-border product.
+  if (abroad && !capabilities.crossBorder) return { ok: false, outcome: { ok: false, code: 'PAYMENT_ABROAD_BANK_UNSUPPORTED' } }
   if (orderCount > 1 && !capabilities.basket.supported) {
     return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNING_BASKET_UNSUPPORTED', details: { max: 1 } } }
   }
@@ -489,7 +554,7 @@ async function failOrder(
   order: PaymentOrderRow,
   code: string,
   message: string | null,
-): Promise<void> {
+): Promise<boolean> {
   const { data } = await writer
     .from('payment_orders')
     .update({
@@ -509,9 +574,10 @@ async function failOrder(
     await logPaymentOrderEvents(writer, [
       { company_id: ctx.companyId, payment_order_id: order.id, batch_id: batchId, event_type: 'error', from_status: 'submitted', to_status: 'failed', actor_user_id: ctx.userId, detail: { code } },
     ], ctx.log)
-  } else {
-    ctx.log.error('bank refused a payment but its order could not be failed', undefined, { orderId: order.id, batchId, code })
+    return true
   }
+  ctx.log.error('bank refused a payment but its order could not be failed', undefined, { orderId: order.id, batchId, code })
+  return false
 }
 
 /** The create may have reached the bank and no id is held: the order stays in payment until resolved. */
@@ -709,7 +775,7 @@ async function beginSca(
   await logPaymentOrderEvents(writer, [
     { company_id: ctx.companyId, batch_id: batch.id, event_type: 'signing_started', actor_user_id: ctx.userId, detail: { method: started.method } },
   ], ctx.log)
-  const refreshed = await loadBatch(writer, ctx.companyId, batch.id)
+  const refreshed = await readBack(writer, ctx, batch.id)
   return { ok: true, data: view(updated as PaymentOrderBatchRow, refreshed?.orders ?? waiting, started.challenge, null, started.step) }
 }
 
@@ -829,7 +895,31 @@ async function sendAndSign(
   const writer = createServiceClient()
   let batch = claimed.batch
   const orders = claimed.orders
+  // A payee the paying bank would refuse as stored fails here, with its
+  // reason, before anything of the signing is created at the bank; the rest
+  // of the signing goes back to approved to be signed again.
+  const refusedHere = orders.flatMap((o) => {
+    const code = payeeRefusalCode(o, party.debtorBic)
+    return code ? [{ order: o, code }] : []
+  })
+  if (refusedHere.length > 0) {
+    // An order that could not be failed is left to stopSigning, which releases it like the rest.
+    const failed = new Set<string>()
+    for (const { order, code } of refusedHere) {
+      if (await failOrder(writer, ctx, batch.id, order, code, null)) failed.add(order.id)
+    }
+    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', failed)
+    const first = refusedHere[0]!
+    return { ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: first.code, payment_order_id: first.order.id } }
+  }
   const attempts = await createAttempts(writer, ctx.companyId, orders)
+  // Payments abroad: the payee's bank and address from the card, checked
+  // against the approved account, before anything reaches the bank.
+  const abroadPayees = orders.some(isAbroadOrder) ? await loadAbroadPayees(writer, ctx.companyId, orders) : null
+  if (abroadPayees && !abroadPayees.ok) {
+    await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED')
+    return abroadPayees.outcome
+  }
   let psuKept = false
   for (const order of orders) {
     if (!(await beginCreate(writer, ctx, batch.id, order))) {
@@ -839,9 +929,31 @@ async function sendAndSign(
       await stopSigning(ctx, provider, party, batch, 'ORDER_MOVED')
       return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE', details: { payment_order_id: order.id } }
     }
+    // A payment abroad is created under a quote asked for now, in the same
+    // request as its BankID: the provider voids it after an hour.
+    let abroad: AbroadSend | null = null
+    const abroadPayee = abroadPayees?.ok ? abroadPayees.payees.get(order.id) : undefined
+    if (abroadPayee) {
+      const quoted = await quoteAbroadOrder(writer, { companyId: ctx.companyId, batchId: batch.id, log: ctx.log }, provider, party, order, abroadPayee)
+      if (!quoted.ok) {
+        const providerCode = quoted.error ? errorCodeOf(quoted.error) : null
+        await releasePaymentOrder(writer, ctx, {
+          companyId: ctx.companyId,
+          orderId: order.id,
+          batchId: batch.id,
+          providerPaymentId: null,
+          providerStatus: null,
+          reason: 'CREATE_NOT_SENT',
+          errorCode: providerCode ?? quoted.code,
+        })
+        await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', new Set([order.id]))
+        return { ok: false, code: quoted.code, details: { provider_code: providerCode, payment_order_id: order.id } }
+      }
+      abroad = { fxQuoteId: quoted.quote.fxQuoteId, payee: abroadPayee }
+    }
     let created: CreatedPayment
     try {
-      created = await provider.createPayment(party, instructionFor(order, attempts.get(order.id) ?? 1))
+      created = await provider.createPayment(party, instructionFor(order, attempts.get(order.id) ?? 1, abroad))
     } catch (error) {
       const outcome = providerWriteOutcome(error)
       const code = outcome === 'refused' ? createRefusalCode(errorCodeOf(error), order) : errorCodeOf(error)
@@ -928,6 +1040,16 @@ export async function startPaymentSigning(
   if (previewOrders.some((o) => o.status !== 'approved')) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
   if (new Set(previewOrders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(previewOrders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
+  // A payment abroad: only for a company the cross-border pilot names, one
+  // per BankID (each is created under its own quote, and a bank's basket
+  // rules for the product are not known), and with the supplier card whole.
+  const abroad = previewOrders.some(isAbroadOrder)
+  if (abroad) {
+    if (!crossBorderPaymentsAdmitted(ctx.companyId)) return { ok: false, code: 'PAYMENT_ABROAD_UNAVAILABLE' }
+    if (previewOrders.length > 1) return { ok: false, code: 'PAYMENT_ABROAD_ONE_AT_A_TIME' }
+    const payees = await loadAbroadPayees(ctx.supabase, ctx.companyId, previewOrders)
+    if (!payees.ok) return payees.outcome
+  }
   // The month's cap on bank payments, before anything moves or reaches the
   // bank (lib/payments/allowance.ts). Read outside the claim: two signings
   // started at the same moment can pass it by a few payments, accepted.
@@ -946,7 +1068,7 @@ export async function startPaymentSigning(
   // enskild firma on the owner's agreement) needs one is the provider's open
   // question, and until it is answered such a
   // payment is tried, and the bank's own TPP_KYC_INVALID is shown if it comes.
-  const plan = await planSigning(provider, built.ctx, ids.length, input.method)
+  const plan = await planSigning(provider, built.ctx, ids.length, input.method, abroad)
   if (!plan.ok) return plan.outcome
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
@@ -1076,11 +1198,18 @@ export async function restartPaymentSigning(
   if (!built.ok) return built.outcome
   // The plan first: the bank's own page needs the origin to come back to
   // before anything is read or moved.
-  let plan = await planSigning(provider, built.ctx, waiting.length, input.method)
+  const abroad = waiting.some(isAbroadOrder)
+  let plan = await planSigning(provider, built.ctx, waiting.length, input.method, abroad)
   if (!plan.ok) return plan.outcome
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
   const party = { ...built, ctx: planParty(built.ctx, plan) }
+  // A payment abroad whose quote is past its hour cannot be signed as it is:
+  // it is cancelled at the bank and created again under a new quote, as after
+  // an expired signing (a cancel the bank does not confirm holds it for a person).
+  if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
+    return recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' })
+  }
 
   const unpayable = await unpayableOrders(writer, waiting)
   for (const order of waiting) {
@@ -1111,7 +1240,7 @@ export async function restartPaymentSigning(
   if (still.length === 0) return { ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' }
   if (still.length !== waiting.length) {
     // Fewer payments than planned for: the basket rules are checked again for what is left.
-    plan = await planSigning(provider, party.ctx, still.length, input.method)
+    plan = await planSigning(provider, party.ctx, still.length, input.method, abroad)
     if (!plan.ok) return plan.outcome
   }
   const { data: rebatch, error } = await writer.rpc('rebatch_payment_orders_for_signing', {
@@ -1391,8 +1520,8 @@ async function pollSigningAsItStands(
     const code = progress.failureCode ?? 'SCA_FAILED'
     const actor = { companyId: ctx.companyId, userId: ctx.userId, log: ctx.log }
     const signingIds = { batchId: batch.id, authorisationId: batch.provider_authorisation_id }
-    const stopped = await endFailedSigning(writer, actor, provider, party.ctx, signingIds, orders, { reason: code, detail: { code, stage: 'signing' } })
-    const after = await loadBatch(writer, ctx.companyId, batch.id)
+    const stopped = await endFailedSigning(writer, actor, provider, party.ctx, signingIds, orders, { reason: code, detail: { code, stage: 'signing' }, providerCode: progress.failureCode })
+    const after = await readBack(writer, ctx, batch.id)
     const signAnew = stopped && stopped.kept.length === 0 && !PERMANENT_SIGNING_FAILURES.has(code) ? stopped.released.map((r) => r.order.id) : []
     return { ok: true, data: { ...view(after?.batch ?? batch, after?.orders ?? orders, null, code), sign_anew: signAnew } }
   }
@@ -1417,7 +1546,7 @@ async function pollSigningAsItStands(
     .eq('company_id', ctx.companyId)
     .eq('status', 'awaiting_signature')
     .eq('provider_authorisation_id', batch.provider_authorisation_id)
-  const after = await loadBatch(writer, ctx.companyId, batch.id)
+  const after = await readBack(writer, ctx, batch.id)
   const finished = after?.batch ?? batch
   const current = after?.orders ?? orders
   // A payment the bank still answers RCVD for is signed all the same: the
@@ -1517,7 +1646,7 @@ async function endSecondSignature(
   const { error } = await end
   // The read back below shows where the batch really stands; the status sync reads the payments again.
   if (error) ctx.log.error('second signature could not end its signing', error, { batchId: loaded.batch.id })
-  const after = (await loadBatch(writer, ctx.companyId, loaded.batch.id)) ?? loaded
+  const after = (await readBack(writer, ctx, loaded.batch.id)) ?? loaded
   return view(after.batch, after.orders, null, null)
 }
 
@@ -1551,7 +1680,7 @@ async function followBankConfirmation(
       ctx.log.warn('payment status after signing could not be read again', { orderId: order.id, code: errorCodeOf(error) })
     }
   }
-  const after = await loadBatch(writer, ctx.companyId, batch.id)
+  const after = await readBack(writer, ctx, batch.id)
   const finished = after?.batch ?? batch
   const current = after?.orders ?? orders
   return { ok: true, data: view(finished, current, null, null, null, confirmingAtBank(finished, current).length > 0) }

@@ -32,6 +32,23 @@ describe('invoices.link-credit-note: contract', () => {
     expect(invoicesLinkCreditNote.input.safeParse({ invoice_id: id, credit_note_id: id }).success).toBe(true)
   })
 
+  it('takes an optional existing verifikat as a UUID, and answers it or null', () => {
+    const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const input = invoicesLinkCreditNote.input
+    expect(input.safeParse({ invoice_id: id, credit_note_id: id, journal_entry_id: id }).success).toBe(true)
+    expect(input.safeParse({ invoice_id: id, credit_note_id: id, journal_entry_id: 'C7' }).success).toBe(false)
+    const output = invoicesLinkCreditNote.output
+    const data = {
+      invoice: { id, invoice_number: '1042', status: 'credited' },
+      credit_note: { id, invoice_number: '1043', status: 'sent', credited_invoice_id: id },
+      credited_amount: 12500,
+      currency: 'SEK',
+    }
+    expect(output.safeParse({ ...data, journal_entry_id: id }).success).toBe(true)
+    expect(output.safeParse({ ...data, journal_entry_id: null }).success).toBe(true)
+    expect(invoicesLinkCreditNote.errorCodes).toContain('INVOICE_CREDIT_LINK_VOUCHER_UNSUITABLE')
+  })
+
   it('titles the approval after the two documents', () => {
     expect(linkCreditNoteTitle({ credit_note_number: '1043', invoice_number: '1042' })).toBe(
       'Koppla kreditfaktura 1043 till faktura 1042',

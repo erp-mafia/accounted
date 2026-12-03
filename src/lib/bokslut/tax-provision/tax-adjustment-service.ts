@@ -20,8 +20,6 @@ import {
  * the same rule. This block adds the underskottsregister and the save.
  */
 export {
-  DETECTED_TAX_ADJUSTMENT_ACCOUNTS,
-  detectedTaxAdjustmentAccounts,
   MEMBERSHIP_FEE_ACCOUNT,
 } from '@/lib/reports/tax-adjustments'
 

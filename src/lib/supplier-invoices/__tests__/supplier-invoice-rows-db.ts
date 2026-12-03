@@ -12,7 +12,7 @@ function likePattern(pattern: string): RegExp {
 
 /**
  * Tables answered from rows, with the filters the duplicate lookup uses
- * applied as the database applies them: eq, in, not(in), like, order,
+ * applied as the database applies them: eq, neq, in, not(in), like, order,
  * limit and maybeSingle (and the payment instructions it reads, by the same
  * filters). A queue of canned answers would only pin which filters are called;
  * this decides what comes back, so "credited is left out" and "another
@@ -27,6 +27,7 @@ export function createSupplierInvoiceRowsDb(tables: Record<string, Row[]>) {
     for (const { method, args } of chain) {
       const [column, a, b] = args as [string, unknown, unknown]
       if (method === 'eq') out = out.filter((row) => row[column] === a)
+      else if (method === 'neq') out = out.filter((row) => row[column] !== a)
       else if (method === 'in') out = out.filter((row) => (a as unknown[]).includes(row[column]))
       else if (method === 'not' && a === 'in') {
         const excluded = String(b).slice(1, -1).split(',')

@@ -58,6 +58,8 @@ function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration 
       '7654': 0,
       '7673': 0,
       '7763': 0,
+      '7671': 0,
+      '7672': 0,
       '7666': 0,
       '7765': 0,
       '7670': 302000,

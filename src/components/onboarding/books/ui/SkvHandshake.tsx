@@ -1,6 +1,10 @@
 'use client'
 
+import { useId } from 'react'
 import type { SkvPhase } from '@/lib/onboarding-books/reducer'
+
+/** Kivra's app icon (public/logos), the one the Inkorg's rows show. */
+const KIVRA_ICON = '/logos/kivra.png'
 
 /**
  * Stämpeln: a neutral authority mark on its white chip, alone, with air
@@ -11,36 +15,39 @@ import type { SkvPhase } from '@/lib/onboarding-books/reducer'
  * stroke travels around it, then a small check badge appears at its lower
  * right. Nothing else moves. Every phase is a class on the svg.
  *
- * With `idle` the chip and its mark already stand before anything is signed
- * (the open and leaving phases), so the step has its mark from the start and
- * the same chip carries the ring and the badge later. `mark="tax"` draws the
- * app's own mark for its tax pages (the percent badge) on the chip. `compact`
- * drops the room the hold line takes under the chip: the caller then says the
- * hold text itself.
+ * `mark="tax"` draws the app's own mark for its tax pages (the percent
+ * badge) on the chip. `mark="kivra"` draws Kivra's app icon, the same file
+ * the Inkorg's rows show (components/inkorg/door-icon.tsx), cut round: the
+ * Underlagen step's stamp while the person activates Accounted at Kivra.
  */
 export function SkvHandshake({
   phase,
   holdText,
   mark = 'authority',
-  idle = false,
-  compact = false,
 }: {
   phase: SkvPhase
   holdText: string
   leftLabel?: string
   rightLabel?: string
-  mark?: 'authority' | 'tax'
-  idle?: boolean
-  compact?: boolean
+  mark?: 'authority' | 'tax' | 'kivra'
 }) {
-  const cls = phase === 'away' ? 'is-away' : phase === 'back' ? 'is-back' : phase === 'done' ? 'is-back is-done' : idle ? 'is-idle' : ''
+  const cls = phase === 'away' ? 'is-away' : phase === 'back' ? 'is-back' : phase === 'done' ? 'is-back is-done' : ''
+  const clipId = `stamp-clip-${useId().replace(/:/g, '')}`
   return (
-    <div className={`skv-stage${compact ? ' is-compact' : ''}`}>
+    <div className="skv-stage">
       <svg className={`stamp ${cls}`} viewBox="0 0 240 200" width="240" height="200" aria-hidden="true">
         <circle className="wait" cx="120" cy="88" r="56" />
         <circle className="chip" cx="120" cy="88" r="44" />
         <g className="mark">
-          {/* Heroicons drawn inline: an icon component renders HTML, which cannot sit inside this svg. */}
+          {mark === 'kivra' ? (
+            <>
+              <clipPath id={clipId}>
+                <circle cx="120" cy="88" r="26" />
+              </clipPath>
+              <image href={KIVRA_ICON} x="94" y="62" width="52" height="52" clipPath={`url(#${clipId})`} preserveAspectRatio="xMidYMid slice" />
+            </>
+          ) : (
+          /* Heroicons drawn inline: an icon component renders HTML, which cannot sit inside this svg. */
           <svg x="100" y="68" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
             {mark === 'tax' ? (
               <>
@@ -53,6 +60,7 @@ export function SkvHandshake({
               <path d="M8.25 12.75v8.25M12 12.75v8.25M15.75 12.75v8.25M3 9l9-6 9 6m-1.5 12V10.332A48.36 48.36 0 0 0 12 9.75c-2.551 0-5.056.2-7.5.582V21M3 21h18M12 6.75h.008v.008H12V6.75Z" />
             )}
           </svg>
+          )}
         </g>
         <circle className="ring" cx="120" cy="88" r="44" pathLength="1" transform="rotate(-90 120 88)" />
         <g transform="translate(152 120)">

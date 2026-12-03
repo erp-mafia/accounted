@@ -183,9 +183,11 @@ export function orderQualifies(
 
 /**
  * Tolerance (in the order's currency) for reconstruction drift. Derived nets
- * (tax / rate) can be a few öre off per rate; anything inside the tolerance
- * is left for the booking's 3740 residual line instead of fabricating a
- * 0%-sale, and a larger gap means the data is telling us something real.
+ * (tax / rate) can be a few öre off per rate, because Shopify rounds the tax
+ * per line. Inside the tolerance the drift is never a fabricated 0%-sale:
+ * with one rate it is that rate's net, with several it is left for the
+ * booking's 3740 residual line. A larger gap means the data is telling us
+ * something real.
  */
 const VAT_REMAINDER_TOLERANCE = 0.5
 
@@ -195,7 +197,10 @@ const VAT_REMAINDER_TOLERANCE = 0.5
  * arithmetically: net = tax / rate. The derivation is exact to within öre
  * rounding (Shopify computes each tax from its taxable net) and, unlike
  * summing line items, immune to cart-level discount allocations, line-item
- * pagination truncation and the taxesIncluded mode. Whatever the buckets do
+ * pagination truncation and the taxesIncluded mode. An order with one rate
+ * whose remainder is inside the tolerance takes its net as the total less
+ * the tax charged, exactly, so the sale is not split between its sales
+ * account and 3740 (a refund prorates that net). Whatever the buckets do
  * not cover (zero-rated goods, tips) becomes a 0%-bucket via the remainder
  * against the charged total. Returns [] when the tax data is unusable (a
  * charged tax without a reported rate, or buckets exceeding the total): the
@@ -233,6 +238,8 @@ export function buildVatBreakdown(
   if (remainder < -VAT_REMAINDER_TOLERANCE) return []
   if (remainder > VAT_REMAINDER_TOLERANCE) {
     breakdown.push({ rate: 0, net: remainder, tax: 0 })
+  } else if (breakdown.length === 1) {
+    breakdown[0].net = round(total - breakdown[0].tax)
   }
   return breakdown
 }

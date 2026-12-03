@@ -304,7 +304,7 @@ describe('finalize_open_payments_consent', () => {
     expect((await row(id)).consent_attempt).toEqual({ selection: { replace_connection_id: replaced, extended_history_days: 760, listing_only: true } })
   })
 
-  it('supersedes an older Open Payments row for the same accounts and leaves Enable Banking alone', async () => {
+  it('leaves an older Open Payments row for the same accounts, and Enable Banking, as they are: the selection takes them over', async () => {
     const oldConsent = randomUUID()
     const old = await connection({ aggregator: 'open_payments', status: 'expired', session: oldConsent,
       accounts: [{ uid: 'ACC003', iban, currency: 'SEK', enabled: true, dedup_scope: iban }] })
@@ -312,10 +312,10 @@ describe('finalize_open_payments_consent', () => {
     const consent = randomUUID()
     const id = await pending(consent)
     const result = await finalize(id, consent)
-    expect(result.superseded).toEqual([{ id: old, session_id: oldConsent }])
-    expect(await row(old)).toMatchObject({ status: 'revoked', superseded_by: id })
+    expect(result.superseded).toEqual([])
+    expect(await row(old)).toMatchObject({ status: 'expired', session_id: oldConsent, superseded_by: null })
     expect((await row(eb)).status).toBe('active')
-    expect(result.accounts[0]).toMatchObject({ uid: 'ACC003', dedup_scope: iban })
+    expect(result.accounts[0].dedup_scope).toBeUndefined()
   })
 
   it('keeps the dedup scope an Enable Banking feed used for the same account', async () => {
