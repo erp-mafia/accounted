@@ -635,6 +635,36 @@ describe('ossAccountsOf', () => {
     { account_number: '2690', account_name: 'Avräkning OSS Frankrike', country: null, vat_rate: null },
   ]
 
+  it('lists every OSS sales account once one names a country, in a quarter none of them was used in', () => {
+    const accounts = ossAccountsOf({
+      salesAccounts: sales,
+      vatAccounts: [],
+      ossVatAccounts: new Set(),
+      accountsWithoutCountry: [],
+    })
+    expect(accounts.map((a) => [a.account_number, a.blocks_vouchers])).toEqual([
+      ['3106', false],
+      ['3149', false],
+      ['3150', false],
+      ['3152', false],
+    ])
+    expect(accounts.find((a) => a.account_number === '3152')).toMatchObject({ country: null, suggested_country: 'ES', suggested_vat_rate: 21 })
+  })
+
+  it('lists every OSS sales account when none names a country yet but a verifikat waits for one, and marks only that one as blocking', () => {
+    const accounts = ossAccountsOf({
+      salesAccounts: sales.filter((a) => a.country === null),
+      vatAccounts: [],
+      ossVatAccounts: new Set(),
+      accountsWithoutCountry: ['3150'],
+    })
+    expect(accounts.map((a) => [a.account_number, a.blocks_vouchers])).toEqual([
+      ['3106', false],
+      ['3150', true],
+      ['3152', false],
+    ])
+  })
+
   it('lists the accounts that name a country, the sales accounts a verifikat waits for, and the VAT accounts whose name states a country', () => {
     const accounts = ossAccountsOf({
       salesAccounts: sales,
@@ -645,8 +675,10 @@ describe('ossAccountsOf', () => {
     expect(accounts).toEqual([
       { account_number: '2671', account_name: 'Utgående moms OSS Tyskland', kind: 'vat', country: 'DE', vat_rate: null, suggested_country: null, suggested_vat_rate: null, blocks_vouchers: false },
       { account_number: '2672', account_name: 'Utgående moms OSS Frankrike', kind: 'vat', country: null, vat_rate: null, suggested_country: 'FR', suggested_vat_rate: null, blocks_vouchers: false },
+      { account_number: '3106', account_name: 'Försäljning varor till annat EU-land, momspliktig', kind: 'sales', country: null, vat_rate: null, suggested_country: null, suggested_vat_rate: null, blocks_vouchers: false },
       { account_number: '3149', account_name: 'Försäljning OSS Tyskland 19 %', kind: 'sales', country: 'DE', vat_rate: 19, suggested_country: null, suggested_vat_rate: null, blocks_vouchers: false },
       { account_number: '3150', account_name: 'Försäljning enl. OSS (Frankrike 20%)', kind: 'sales', country: null, vat_rate: null, suggested_country: 'FR', suggested_vat_rate: 20, blocks_vouchers: true },
+      { account_number: '3152', account_name: 'Försäljning OSS Spanien 21%', kind: 'sales', country: null, vat_rate: null, suggested_country: 'ES', suggested_vat_rate: 21, blocks_vouchers: false },
     ])
   })
 
