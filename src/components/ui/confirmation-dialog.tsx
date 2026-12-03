@@ -1,6 +1,7 @@
 'use client'
 
 import { ReactNode, useRef } from 'react'
+import { useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -48,13 +49,16 @@ export function ConfirmationDialog({
   // in here, which put it into dialogs whose authors never asked for one.
   // Callers that commit a voucher directly pass their own warningText.
   warningText,
-  confirmLabel = 'Bekräfta & skapa',
+  confirmLabel,
   submittingLabel,
   extraActions,
   children,
   autoFocusConfirm,
   confirmDisabled = false,
 }: ConfirmationDialogProps) {
+  // The dialog's own words, in the viewer's language: `common` reaches every
+  // page (src/i18n/root-client-namespaces.ts).
+  const t = useTranslations('common')
   const confirmRef = useRef<HTMLButtonElement>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -77,7 +81,7 @@ export function ConfirmationDialog({
                 <DialogTitle data-ph-mask="">{title}</DialogTitle>
                 {help ? <HelpPopover className="shrink-0">{help}</HelpPopover> : null}
               </div>
-              <DialogDescription>Granska uppgifterna innan du bekräftar</DialogDescription>
+              <DialogDescription>{t('confirm_review_details')}</DialogDescription>
             </div>
           </div>
         </DialogHeader>
@@ -99,7 +103,7 @@ export function ConfirmationDialog({
               onClick={() => onOpenChange(false)}
               disabled={isSubmitting}
             >
-              Tillbaka
+              {t('back')}
             </Button>
             {extraActions}
             <Button
@@ -108,7 +112,7 @@ export function ConfirmationDialog({
               disabled={confirmDisabled}
               loading={isSubmitting}
             >
-              {isSubmitting ? (submittingLabel ?? 'Skapar...') : confirmLabel}
+              {isSubmitting ? (submittingLabel ?? t('confirm_submitting')) : (confirmLabel ?? t('confirm_and_create'))}
             </Button>
           </div>
         </div>

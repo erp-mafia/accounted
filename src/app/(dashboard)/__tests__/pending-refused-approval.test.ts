@@ -83,6 +83,17 @@ describe('/pending, a refused approval', () => {
     }
   })
 
+  it("titles the salary confirmation in the viewer's language and lists the payments it confirms", () => {
+    const dialog = page.slice(page.indexOf('{/* Salary bank payments for a run'), page.indexOf('{/* Bulk commit confirmation dialog */}'))
+    // The dialog's own title: a staged proposal's title is Swedish in every locale.
+    expect(dialog).toContain("title={t('salary_unpaid_title')}")
+    expect(dialog).not.toContain('unpaidPayConfirm?.title')
+    // Each payment, from the proposal's own preview, above the box.
+    expect(page).toContain('const unpaidPayees = unpaidPayConfirm ? stagedSalaryPayees(unpaidPayConfirm.preview_data) : null')
+    expect(dialog.indexOf('<SalaryPayeeList payees={unpaidPayees.payees} total={unpaidPayees.total} />')).toBeGreaterThan(-1)
+    expect(dialog.indexOf('<SalaryPayeeList')).toBeLessThan(dialog.indexOf("t('salary_unpaid_label')"))
+  })
+
   it('has words for every code on the list of fixable refusals but the ones answered in a dialog', () => {
     for (const code of Object.keys(FIXABLE_REFUSALS)) {
       if (code === 'VOUCHER_NEEDS_CONFIRMATION' || code === 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED') continue

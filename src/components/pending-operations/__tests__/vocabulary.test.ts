@@ -359,6 +359,17 @@ describe('complianceWarningOf', () => {
     ).toEqual({ kind: 'missing_underlag' })
   })
 
+  it("reads a salary payment's Swedish note on a paid or booked run as the warning the UI words in the viewer's language", () => {
+    // The staged note is this Swedish text (pinned in lib/operations/__tests__/salary-run-bank-payment.test.ts).
+    const note = sv.pending.warning_salary_unpaid
+    expect(
+      complianceWarningOf({ operation_type: 'prepare_salary_payment_orders', preview_data: { compliance_warning: note } }),
+    ).toEqual({ kind: 'salary_unpaid' })
+    // An approved run stages no note, and the review says nothing.
+    expect(complianceWarningOf({ operation_type: 'prepare_salary_payment_orders', preview_data: { total: 100 } })).toBeNull()
+    expect(looksSwedish(en.pending.warning_salary_unpaid)).toBe(false)
+  })
+
   it('reads invoice VAT explanations from the Swedish vat_warnings, never the English compliance_warning', () => {
     const preview = {
       compliance_warning: 'EU_CUSTOMER_SWEDISH_VAT: Swedish VAT on an EU customer.',

@@ -11,6 +11,7 @@ import { BankIdSigningFlow, type SigningFlowStage } from '@/components/payments/
 import { BankPaymentsAllowanceLine } from '@/components/payments/BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from '@/components/payments/bank-payment-dialog'
 import { rememberPaymentAccount } from '@/components/payments/PaymentAccountPicker'
+import { SalaryPayeeList } from '@/components/salary/SalaryPayeeList'
 import {
   approvePaymentOrders,
   PaymentsClientError,
@@ -263,28 +264,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
       </dl>
 
       {preview ? (
-        <div className="text-[13px]">
-          <ul className="divide-y divide-border">
-            {preview.payees.map((payee) => (
-              <li key={payee.employee_id} className="flex items-baseline justify-between gap-4 py-2">
-                <span className="min-w-0 truncate">
-                  {payee.name}
-                  <span className="ml-2 tabular-nums text-muted-foreground">{payee.masked_account}</span>
-                  {!payee.known_account && (
-                    <span className="ml-2 text-xs text-muted-foreground" title={t('new_account_help')}>
-                      {t('new_account')}
-                    </span>
-                  )}
-                </span>
-                <span className="tabular-nums">{formatCurrency(payee.amount)}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="flex items-baseline justify-between gap-4 border-t-hairline pt-2 font-medium">
-            <span>{t('total')}</span>
-            <span className="tabular-nums">{formatCurrency(preview.total)}</span>
-          </div>
-        </div>
+        <SalaryPayeeList payees={preview.payees} total={preview.total} />
       ) : previewing ? (
         <LateReveal className="space-y-2">
           <Skeleton className="h-4 w-full" />

@@ -427,6 +427,11 @@ export function rejectionCategoryLabel(
  *   running a second, looser policy. The UI sentence stays conditional
  *   ("om ... avser en mottagen handling"): accruals and FX entries
  *   legitimately lack a kvitto.
+ * - salary_unpaid: prepare_salary_payment_orders notes, for a paid or booked
+ *   run or one with a payment file, that the person approving confirms the
+ *   pay has not left another way. The server writes it once, in Swedish, for
+ *   the agent's staging answer too; the UI says it in the viewer's language.
+ *   The type posts nothing, so no other advisory joins its note.
  * - vat: create_invoice and update_invoice stage the VAT-treatment
  *   explanation twice, English prose in compliance_warning for the agent and
  *   Swedish in vat_warnings; only the Swedish one is for the approver.
@@ -434,6 +439,7 @@ export function rejectionCategoryLabel(
  */
 export type ComplianceWarning =
   | { kind: 'missing_underlag' }
+  | { kind: 'salary_unpaid' }
   | { kind: 'vat'; text: string }
   | { kind: 'note'; text: string }
 
@@ -462,5 +468,6 @@ export function complianceWarningOf(op: {
   const note = typeof data.compliance_warning === 'string' ? data.compliance_warning.trim() : ''
   if (!note) return null
   if (op.operation_type === 'create_voucher') return { kind: 'missing_underlag' }
+  if (op.operation_type === 'prepare_salary_payment_orders') return { kind: 'salary_unpaid' }
   return { kind: 'note', text: note }
 }

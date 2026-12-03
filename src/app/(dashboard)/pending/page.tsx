@@ -73,6 +73,7 @@ import {
 import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
 import { ApprovalHoverPreview } from '@/components/pending-operations/ApprovalHoverPreview'
 import { SigningStep, signingUrlOf } from '@/components/pending-operations/SigningStep'
+import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import {
   complianceWarningOf,
   operationLabel,
@@ -1085,6 +1086,7 @@ export default function PendingOperationsPage() {
   const voucherConfirm = voucherConfirms[0] ?? null
   const closeVoucherConfirm = () => setVoucherConfirms((prev) => prev.slice(1))
   const unpaidPayConfirm = unpaidPayConfirms[0] ?? null
+  const unpaidPayees = unpaidPayConfirm ? stagedSalaryPayees(unpaidPayConfirm.preview_data) : null
   // The next prompt starts unticked.
   const closeUnpaidPayConfirm = () => {
     setUnpaidPayChecked(false)
@@ -2523,13 +2525,16 @@ export default function PendingOperationsPage() {
 
       {/* Salary bank payments for a run that may already be paid: the person
           confirms the pay has not left another way, and the same approval is
-          sent again with that answer. */}
+          sent again with that answer. Above the box, each payment the
+          approval prepares, as the run page's own dialog lists them. The
+          title is the dialog's own, not the proposal's: a staged title is
+          Swedish in every locale. */}
       <ConfirmationDialog
         open={unpaidPayConfirm !== null}
         onOpenChange={(open) => {
           if (!open) closeUnpaidPayConfirm()
         }}
-        title={unpaidPayConfirm?.title || t('salary_unpaid_title')}
+        title={t('salary_unpaid_title')}
         warningText={t('salary_unpaid_body')}
         confirmLabel={t('approve')}
         confirmDisabled={!unpaidPayChecked}
@@ -2540,14 +2545,17 @@ export default function PendingOperationsPage() {
           if (op) void queueApproval(op, undefined, ['SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED'])
         }}
       >
-        <label className="flex items-start gap-2 text-[13px]">
-          <Checkbox
-            checked={unpaidPayChecked}
-            onCheckedChange={(v) => setUnpaidPayChecked(v === true)}
-            className="mt-0.5"
-          />
-          <span>{t('salary_unpaid_label')}</span>
-        </label>
+        <div className="space-y-3">
+          {unpaidPayees && <SalaryPayeeList payees={unpaidPayees.payees} total={unpaidPayees.total} />}
+          <label className="flex items-start gap-2 text-[13px]">
+            <Checkbox
+              checked={unpaidPayChecked}
+              onCheckedChange={(v) => setUnpaidPayChecked(v === true)}
+              className="mt-0.5"
+            />
+            <span>{t('salary_unpaid_label')}</span>
+          </label>
+        </div>
       </ConfirmationDialog>
 
       {/* Bulk commit confirmation dialog */}
