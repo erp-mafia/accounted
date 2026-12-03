@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Invoices: a number keeps the width of its series (2026-12)
+
+- **Behaviour change: an issued invoice number is written as wide as the highest number of its series** (2026-12-04). Numbering an invoice (\`:send\`, \`:mark-sent\`, \`:send-peppol\`, and the MCP tools that issue) used to pad every number to at least three digits, so a series imported as \`1\` to \`24\` went on with \`025\`. It now goes on with \`25\`; \`024\` is still followed by \`025\`, \`F-0024\` by \`F-0025\`, and a series with no number yet still starts at \`001\`. The value rules are unchanged. The \`409 INVOICE_NUMBER_SERIES_BEHIND\` refusal and the \`400 SETTINGS_INVOICE_NUMBER_IN_SERIES\` refusal may carry \`details.width\`, the digits the series writes a number with. Additive; the API version date is unchanged.
+
 ### Customers: an own Peppol id for e-invoices (2026-12)
 
 - **New: \`peppol_id\` on customers** (2026-12-01). \`POST /customers\`, \`POST /customers/bulk-create\` and \`PATCH /customers/{id}\` take it and \`GET /customers/{id}\` returns it: the customer's own Peppol participant id as \`scheme:identifier\`, e.g. \`0088:7300010000001\` for a GLN. \`POST /invoices/{id}/send-peppol\` then addresses the e-invoice to it (the buyer's \`EndpointID\`, the recipient lookup and the delivery) instead of scheme \`0007\` and \`org_number\`, and \`GET /invoices/{id}/peppol\` answers it as \`recipient\`. It is stored normalised (a \`0007\` identifier as ten digits). An unknown scheme, a \`0007\` identifier that is not a valid organisation number of a legal person, or a \`0088\` identifier that is not 13 digits answers \`400\`. \`''\` or null clears it, and e-invoices go to the org number as before. Additive; the API version date is unchanged.

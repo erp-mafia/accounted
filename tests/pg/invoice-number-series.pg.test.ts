@@ -7,6 +7,10 @@ import { seedCompany } from '@/tests/pg/fixtures'
 // where a company's own series stands, a number is unique by value (1 and 001
 // are one löpnummer), and a number is never issued under a higher one in the
 // same series (ML 17 kap 24 § p. 2).
+//
+// 20261204001700_invoice_number_keeps_series_width.sql: the next number is
+// written as wide as the series' highest number (24 then 25, 024 then 025),
+// three digits while the series has none.
 
 interface PgError {
   code?: string
@@ -148,7 +152,7 @@ describe('generate_invoice_number: the invoices decide where the series stands',
     await importNumbers(userId, companyId, ['1'])
 
     const draft = await insertInvoice({ userId, companyId })
-    expect(await generate(companyId, draft)).toBe('002')
+    expect(await generate(companyId, draft)).toBe('2')
   })
 
   it('refuses to issue under a higher number, and uses up nothing', async () => {
@@ -240,6 +244,69 @@ describe('generate_invoice_number: the invoices decide where the series stands',
     expect(await generate(companyId, draft)).toBe('007')
     expect(await generate(companyId, draft)).toBe('007')
     expect((await readCounters(companyId)).invoice).toBe(8)
+  })
+})
+
+describe('generate_invoice_number: the next number keeps the width of the series', () => {
+  it('continues a series written without zeros: 1 to 24 is followed by 25, not 025', async () => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 1 })
+    await importNumbers(userId, companyId, Array.from({ length: 24 }, (_, i) => String(i + 1)))
+
+    const first = await insertInvoice({ userId, companyId })
+    expect(await generate(companyId, first)).toBe('25')
+    const second = await insertInvoice({ userId, companyId })
+    expect(await generate(companyId, second)).toBe('26')
+    expect((await readCounters(companyId)).invoice).toBe(27)
+  })
+
+  it('keeps the zeros of a padded series, at its own width', async () => {
+    const three = await seedCompany()
+    await ensureCompanySettings({ userId: three.userId, companyId: three.companyId, nextInvoiceNumber: 25 })
+    await importNumbers(three.userId, three.companyId, ['023', '024'])
+    expect(await generate(three.companyId, await insertInvoice(three))).toBe('025')
+
+    const four = await seedCompany()
+    await ensureCompanySettings({ userId: four.userId, companyId: four.companyId, invoicePrefix: 'F-', nextInvoiceNumber: 25 })
+    await importNumbers(four.userId, four.companyId, ['F-0024'])
+    expect(await generate(four.companyId, await insertInvoice(four))).toBe('F-0025')
+  })
+
+  it('grows past the width when the value needs more digits', async () => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 1 })
+    await importNumbers(userId, companyId, ['8', '9'])
+    await getPool().query('UPDATE public.company_settings SET next_invoice_number = 10 WHERE company_id = $1', [
+      companyId,
+    ])
+
+    expect(await generate(companyId, await insertInvoice({ userId, companyId }))).toBe('10')
+  })
+
+  it('lets the padded form decide when the highest value is written both ways', async () => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 25 })
+    const client = await getClient()
+    try {
+      // A pair from before trg_invoices_number_value_unique existed.
+      await client.query('ALTER TABLE public.invoices DISABLE TRIGGER trg_invoices_number_value_unique')
+      await importNumbers(userId, companyId, ['24', '024'])
+    } finally {
+      await client.query('ALTER TABLE public.invoices ENABLE TRIGGER trg_invoices_number_value_unique')
+      client.release()
+    }
+
+    expect(await generate(companyId, await insertInvoice({ userId, companyId }))).toBe('025')
+  })
+
+  it('says the width in the refusal, so the app prints the series the way it is written', async () => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 1 })
+    await importNumbers(userId, companyId, ['7', '9'])
+
+    const err = await generateError(companyId, await insertInvoice({ userId, companyId }))
+    expect(err.message).toBe('INVOICE_NUMBER_SERIES_BEHIND')
+    expect(JSON.parse(err.detail ?? '{}')).toMatchObject({ highest_number: 9, first_allowed: 10, width: 1 })
   })
 })
 
@@ -371,6 +438,15 @@ describe('invoice_number_series_status and peek_next_invoice_number', () => {
       [companyId, 'invoice'],
     )
     expect(rows[0]!.peek).toBeNull()
+  })
+
+  it('previews a series written without zeros the way it is issued, and says its width', async () => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 25 })
+    await importNumbers(userId, companyId, ['23', '24'])
+
+    expect(await status(companyId)).toMatchObject({ next_number: '25', highest_number: 24, width: 2, behind: false })
+    expect(await status(companyId, { prefix: 'F', nextNumber: 1 })).toMatchObject({ next_number: 'F001', width: 3 })
   })
 
   it('judges a proposed prefix and next number instead of the stored ones', async () => {

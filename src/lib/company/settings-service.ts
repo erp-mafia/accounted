@@ -332,7 +332,12 @@ async function checkInvoiceSeriesChange(
   }
   if (!series || series.highest_number === null || nextNumber > series.highest_number) return null
 
-  const behind = { prefix, highest_number: series.highest_number, first_allowed: series.first_allowed }
+  const behind = {
+    prefix,
+    highest_number: series.highest_number,
+    first_allowed: series.first_allowed,
+    ...(series.width !== undefined ? { width: series.width } : {}),
+  }
   return refuse('SETTINGS_INVOICE_NUMBER_IN_SERIES', invoiceSeriesBehindMessages(behind).sv, behind)
 }
 
