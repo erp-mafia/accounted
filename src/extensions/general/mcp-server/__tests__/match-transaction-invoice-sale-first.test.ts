@@ -25,7 +25,8 @@ vi.mock('@/lib/invoices/duplicate-payment-detection', () => ({
   detectDuplicatePaymentVoucher: mockDetectCandidate,
   detectExplainingVoucherSetForTransaction: vi.fn(async () => null),
 }))
-vi.mock('@/lib/invoices/invoice-matching', () => ({
+vi.mock('@/lib/invoices/invoice-matching', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-matching')>()),
   loadInvoiceMatchPool: vi.fn(async () => ({ invoices: [] })),
   matchInvoiceCandidates: mockMatchInvoiceCandidates,
 }))

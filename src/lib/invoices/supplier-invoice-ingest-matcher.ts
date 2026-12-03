@@ -10,6 +10,11 @@
  * nothing, left the invoice open, and then BLOCKED the match route
  * (MATCH_SI_TX_ALREADY_LINKED), stranding the transaction with no path to a
  * payment voucher.
+ *
+ * A row that fits two open invoices equally well gets no hint
+ * (findSupplierInvoiceMatch answers null): which one it paid is the person's
+ * call, and the hint is what Att bokföra's ready list confirms with one
+ * press.
  */
 import type { IngestMatcher } from '@/lib/transactions/ingest-matcher'
 import { findSupplierInvoiceMatch } from './supplier-invoice-matching'
@@ -26,7 +31,7 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
     if (!match || batch.claims.has('supplier_invoice', match.supplierInvoice.id)) return 'none'
 
     const invoiceId = match.supplierInvoice.id
-    const strong = match.confidence >= 0.85 && !match.ambiguous
+    const strong = match.confidence >= 0.85
     const existingHint = tx.potential_supplier_invoice_id ?? null
     if (reread && existingHint && (existingHint === invoiceId || !strong)) {
       // The hint stands. A strong match for the invoice it names still
@@ -48,17 +53,17 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
     })
 
     if (strong) {
-      // High-confidence unambiguous hit: drain the pool so the next
-      // transaction can't claim the same invoice, and skip the mapping
-      // engine: auto-categorization would create an orphaned journal entry
-      // that conflicts with the eventual payment booking.
+      // High-confidence hit: drain the pool so the next transaction can't
+      // claim the same invoice, and skip the mapping engine:
+      // auto-categorization would create an orphaned journal entry that
+      // conflicts with the eventual payment booking.
       batch.pools.supplierInvoices = batch.pools.supplierInvoices.filter((inv) => inv.id !== invoiceId)
       batch.claims.add('supplier_invoice', invoiceId)
       batch.result.auto_matched_invoices++
       return 'explained'
     }
-    // Lower confidence (0.70-0.85) or ambiguous: tentative, do NOT drain the
-    // pool; the next matchers and the mapping rule still run.
+    // Lower confidence (0.70-0.85): tentative, do NOT drain the pool; the
+    // next matchers and the mapping rule still run.
     return 'hinted'
   },
 }
