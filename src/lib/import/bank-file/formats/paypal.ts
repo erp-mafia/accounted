@@ -79,10 +79,12 @@ type Column = keyof typeof LABELS
 /** The columns that make a header PayPal's: together they name no bank's file. */
 const REQUIRED: Column[] = ['date', 'type', 'status', 'currency', 'gross', 'fee', 'net', 'transactionId']
 
+/** REQUIRED as the refusal names it: every column but the date and the amount is needed too. */
 export const PAYPAL_EXPECTED_COLUMNS: ExpectedColumns = {
   date: ['Date', 'Datum'],
   amount: ['Net', 'Netto'],
-  optional: ['Currency', 'Gross', 'Fee', 'Balance', 'Transaction ID', 'Name', 'Type', 'Status'],
+  required: [['Type', 'Typ'], ['Status'], ['Currency', 'Valuta'], ['Gross', 'Brutto'], ['Fee', 'Avgift'], ['Transaction ID', 'Transaktions-ID']],
+  optional: ['Balance', 'Name'],
 }
 
 /**

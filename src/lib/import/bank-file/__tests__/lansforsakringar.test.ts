@@ -194,6 +194,7 @@ describe('Länsförsäkringar: when the columns are not recognized', () => {
       expected: {
         date: ['Bokföringsdag', 'Bokföringsdatum', 'Transaktionsdatum', 'Datum'],
         amount: ['Belopp', 'Insättning + Uttag'],
+        required: [],
         optional: ['Text', 'Meddelande', 'Saldo'],
       },
     })

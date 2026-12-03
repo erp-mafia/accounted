@@ -69,10 +69,12 @@ const REQUIRED_HEADERS = [
   'card number',
 ]
 
+/** REQUIRED_HEADERS as the refusal names it: every column but the date and the amount is needed too. */
 export const MYNT_EXPECTED_COLUMNS: ExpectedColumns = {
   date: ['Transaction date', 'Date'],
   amount: ['Amount'],
-  optional: ['Currency', 'Original amount', 'Original currency', 'Description', 'Comment', 'Settlement date'],
+  required: [['Currency'], ['Original amount'], ['Original currency'], ['Description'], ['Settlement status'], ['Card number']],
+  optional: ['Comment', 'Settlement date'],
 }
 
 interface MyntColumns {

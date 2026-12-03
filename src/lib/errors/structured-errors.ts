@@ -9427,7 +9427,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en: "The bank file's columns were not recognized.",
     remediation: {
       description:
-        'details.found_columns lists the columns the file has, details.expected_columns what the format reads (a date column and an amount column). Export the statement again from the bank, or map the columns by hand with format=generic_csv in the app.',
+        'details.found_columns lists the columns the file has, details.expected_columns what the format reads (a date column, an amount column, any further columns it needs in required, and the ones it reads when present in optional). Export the statement again from the bank, or map the columns by hand with format=generic_csv in the app.',
     },
     // The message names the columns found and the ones expected.
     thrown_message_sv: true,
