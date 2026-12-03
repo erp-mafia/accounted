@@ -6,6 +6,10 @@
  * refusal comes first. Both doors answered it as an unexpected failure: the
  * panel's route a 500, an approval a non-recoverable SKATTEVERKET_INTERNAL_ERROR
  * that consumed the operation. Neither said what was in the way.
+ *
+ * The panel's "Spara utkast" read the books without the lease and saved
+ * their figures in Eget utrymme, where "Lås och signera" locks the saved draft
+ * for signing without reading the books again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,6 +35,10 @@ vi.mock('../lib/declaration-prep', async (importOriginal) => {
 
 vi.mock('../lib/audit', () => ({ writeSkatteverketAudit: vi.fn() }))
 
+// The completeness verdict runs for real; only its per-verifikat ledger scan
+// is stubbed.
+vi.mock('@/lib/reports/rc-basis-gaps', () => ({ findRcBasisGaps: vi.fn(async () => []) }))
+
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/entitlements/has-capability')>()
   return { ...actual, requireCapability: vi.fn().mockResolvedValue(null) }
@@ -50,6 +58,7 @@ vi.mock('@/lib/extensions/context-factory', () => ({
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { skatteverketExtension } from '../index'
+import { COMPLETE_VAT_DECLARATION } from './vat-declaration-fixture'
 
 const UNFINISHED = getErrorEntry('SIE_IMPORT_UNFINISHED')!
 
@@ -126,5 +135,34 @@ describe('a momsdeklaration sent while an SIE import is unfinished', () => {
     })
     expect(mockBuildMomsuppgift).not.toHaveBeenCalled()
     expect(mockSkvRequest).not.toHaveBeenCalled()
+  })
+
+  it('POST /declaration/draft saves no draft in Eget utrymme: 409 SIE_IMPORT_UNFINISHED, the books unread', async () => {
+    const route = skatteverketExtension.apiRoutes?.find((r) => r.method === 'POST' && r.path === '/declaration/draft')
+    expect(route).toBeDefined()
+    // What the books would give and Skatteverket would take, were they read.
+    mockBuildMomsuppgift.mockResolvedValue({
+      redovisare: '165560000000', redovisningsperiod: '202606', momsuppgift: { momsUtgHog: 150 },
+      declaration: COMPLETE_VAT_DECLARATION,
+    })
+    mockSkvRequest.mockResolvedValue({ ok: true, status: 200, json: async () => ({ kontrollResultat: { resultat: [] } }) })
+    const ctx = heldContext()
+
+    const response = await route!.handler(
+      new Request('https://test.local/api/extensions/ext/skatteverket/declaration/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodType: 'monthly', year: 2026, period: 6 }),
+      }),
+      ctx,
+    )
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: UNFINISHED.message_sv, code: 'SIE_IMPORT_UNFINISHED' })
+    expect(ctx.supabase.rpc).toHaveBeenCalledWith('acquire_sie_period_read', { p_company_id: 'company-1', p_purpose: 'vat_submission' })
+    expect(mockBuildMomsuppgift).not.toHaveBeenCalled()
+    expect(mockSkvRequest).not.toHaveBeenCalled()
+    expect(ctx.settings.set).not.toHaveBeenCalled()
+    expect(ctx.log.error).not.toHaveBeenCalled()
   })
 })
