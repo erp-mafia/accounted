@@ -460,10 +460,13 @@ export function mapPurchaseToWebshopRows(
     // refund's buckets on the reversed sides itself, so a negative bucket
     // would land on the payment side and double back as a gap.
     const vat = buildVatBreakdown(purchase)
-    const totalTax =
+    // The row's own VAT is signed like its total, whichever source it comes
+    // from: the buckets' sum is a magnitude.
+    const totalTax = -Math.abs(
       typeof purchase.vatAmount === 'number'
-        ? -Math.abs(fromMinor(purchase.vatAmount))
-        : round(vat.reduce((s, b) => s + b.tax, 0))
+        ? fromMinor(purchase.vatAmount)
+        : round(vat.reduce((s, b) => s + b.tax, 0)),
+    )
     return [
       {
         platform: 'zettle',

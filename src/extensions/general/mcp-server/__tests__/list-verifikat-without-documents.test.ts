@@ -35,6 +35,21 @@ async function run(args: Record<string, unknown>) {
   return { result, rpc: supabase.rpc }
 }
 
+describe('gnubok_list_verifikat_without_documents: imported verifikat', () => {
+  it('leaves imported verifikat out unless include_imported: their underlag is in the earlier system', async () => {
+    const plain = await run({})
+    // The RPC's default leaves them out; the parameter goes only with a true,
+    // so a database without it yet answers the default call.
+    expect(plain.rpc.mock.calls[0][1]).not.toHaveProperty('p_include_imported')
+    const asked = await run({ include_imported: true })
+    expect(asked.rpc.mock.calls[0][1]).toMatchObject({ p_include_imported: true })
+  })
+
+  it('refuses an include_imported that is not a boolean, never reading it as false', async () => {
+    await expect(run({ include_imported: 'true' })).rejects.toThrow('include_imported must be true or false.')
+  })
+})
+
 describe('gnubok_list_verifikat_without_documents: since and until', () => {
   it('sends until to the RPC as p_until, beside since', async () => {
     const { result, rpc } = await run({ since: '2026-01-01', until: '2026-03-31', limit: 10 })

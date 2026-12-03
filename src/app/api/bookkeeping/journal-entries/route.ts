@@ -110,6 +110,9 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // dialog's "Visa saknade underlag" toggle). Committed view only: the
   // predicate is posted-only, so it is meaningless for the drafts view.
   const missingUnderlag = searchParams.get('missing_underlag') === 'true' && status !== 'draft'
+  // With it, also the imported verifikat whose underlag is in the earlier
+  // system (underlagInEarlierSystem): left out unless asked for.
+  const includeImported = missingUnderlag && searchParams.get('include_imported') === 'true'
   // The list's "who booked" quick filter (lib/bookkeeping/voucher-actor.ts):
   // column filters on the direct query below. The two RPC views (the
   // saknade-underlag set and the Belopp sort) take no such filter, so the
@@ -232,7 +235,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       page = await listMissingUnderlagPage(
         supabase,
         companyId,
-        { periodId, series: seriesFilter, dateFrom, dateTo, search },
+        { periodId, series: seriesFilter, dateFrom, dateTo, search, includeImported },
         { order: missingUnderlagOrder(sortKeys, sortDate), limit, offset },
       )
     } catch (err) {
