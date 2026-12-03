@@ -257,15 +257,15 @@ export function KonteringLinesEditor({
               <span className="sm:hidden"> {line.line_description}</span>
             </span>
             {withDescription && <span className="hidden min-w-0 truncate sm:block">{line.line_description}</span>}
+            {/* translate="no": a translated page would keep a figure's old value once React updates it. */}
             <span className="text-right tabular-nums sm:hidden">
-              {line.debit_amount
-                ? `${labels.debit} ${formatAmount(parseFloat(line.debit_amount))}`
-                : `${labels.credit} ${formatAmount(parseFloat(line.credit_amount))}`}
+              {line.debit_amount ? labels.debit : labels.credit}{' '}
+              <span translate="no">{formatAmount(parseFloat(line.debit_amount || line.credit_amount))}</span>
             </span>
-            <span className="hidden text-right tabular-nums sm:block">
+            <span translate="no" className="hidden text-right tabular-nums sm:block">
               {line.debit_amount ? formatAmount(parseFloat(line.debit_amount)) : ''}
             </span>
-            <span className="hidden text-right tabular-nums sm:block">
+            <span translate="no" className="hidden text-right tabular-nums sm:block">
               {line.credit_amount ? formatAmount(parseFloat(line.credit_amount)) : ''}
             </span>
             {trailingCells}
@@ -365,11 +365,11 @@ export function KonteringLinesEditor({
           <span className={cn(withDescription && 'sm:col-span-2')}>{totals.label}</span>
           <span className={cn('text-right', totals.amountClassName)}>
             <span className="sm:hidden">{labels.debit} </span>
-            {totals.debit}
+            <span translate="no">{totals.debit}</span>
           </span>
           <span className={cn('text-right', totals.amountClassName)}>
             <span className="sm:hidden">{labels.credit} </span>
-            {totals.credit}
+            <span translate="no">{totals.credit}</span>
           </span>
           {trailingCells}
         </div>

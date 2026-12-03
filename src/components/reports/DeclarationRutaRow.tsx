@@ -89,7 +89,8 @@ export function DeclarationRutaRow({
             </span>
           )}
         </td>
-        <td className="py-2 text-right tabular-nums">{formatAmount(amount)}</td>
+        {/* translate="no": a translated page would keep a figure's old value once React updates it. */}
+        <td translate="no" className="py-2 text-right tabular-nums">{formatAmount(amount)}</td>
       </tr>
       {expanded && hasAccounts && (
         <tr id={panelId}>
@@ -106,7 +107,7 @@ export function DeclarationRutaRow({
                       />
                     </td>
                     <td className="py-1">{acc.accountName}</td>
-                    <td className="py-1 text-right tabular-nums">
+                    <td translate="no" className="py-1 text-right tabular-nums">
                       {formatAmount(acc.amount)}
                     </td>
                   </tr>
