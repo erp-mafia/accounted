@@ -165,7 +165,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     ])
 
     expect(body.data).toEqual({
-      payout: {
+      payouts: [{
         reference: 'PAY123',
         merchantId: 'M100',
         payoutDate: '2026-11-19',
@@ -179,7 +179,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
         release: 0,
         other: 0,
         settlement: 934.37,
-      },
+      }],
       sales: 1,
       refunds: 1,
       inserted: 2,
@@ -188,8 +188,8 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
       frozen_flagged: 0,
       sales_held: 0,
       returns_held: 0,
-      returns_left_out: { count: 0, total: 0 },
-      payout_recorded: true,
+      returns_left_out: [],
+      payouts_recorded: 1,
     })
 
     // The payout is stored once, its parts signed toward it and adding up to
@@ -231,7 +231,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     const corrected = REPORT.replace(';PAY123;SEK;2026-11-19T00:00:00.000Z;M100', ';PAY123;SEK;;M100')
     const { status, body } = await jsonOf(await POST(makeFileRequest(corrected), emptyParams))
     expect(status).toBe(200)
-    expect(body.data.payout_recorded).toBe(false)
+    expect(body.data.payouts_recorded).toBe(0)
     expect(payoutUpsert).not.toHaveBeenCalled()
     expect(payoutDelete).toHaveBeenCalledTimes(1)
     expect(deleteFilters).toEqual(
@@ -257,7 +257,64 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(status).toBe(200)
     const rows = upsertMock.mock.calls[0][3] as WebshopOrderUpsert[]
     expect(rows.map((r) => [r.order_number, r.is_paid, r.status])).toEqual([['REFA', false, 'needs_review']])
-    expect(body.data).toMatchObject({ sales_held: 1, returns_left_out: { count: 1, total: 300 } })
+    expect(body.data).toMatchObject({ sales_held: 1, returns_left_out: [{ currency: 'SEK', count: 1, total: 300 }] })
+  })
+
+  it("reads a month's report: every payout's rows in one write, each payout stored, in file order", async () => {
+    enqueue({ data: [{ order_number: 'REFC' }] }) // the shop feed has the first payout's returned order
+    const month = [
+      'summary_total_sale_amount;summary_total_fee_amount;summary_total_return_amount;summary_total_settlement_amount;summary_total_tax_amount;summary_settlement_currency;summary_payout_date_start;summary_payout_date_end',
+      '1250.00;12.50;300.00;934.37;3.13;SEK;2026-10-31T23:00:00.000Z;2026-11-30T22:59:59.999Z',
+      '100.00;1.10;40.00;58.62;0.28;EUR;2026-10-31T23:00:00.000Z;2026-11-30T22:59:59.999Z',
+      REPORT,
+      'total_sale_amount;total_fee_amount;total_return_amount;total_settlement_amount;total_tax_amount;payment_reference;settlement_currency;payout_date;merchant_id',
+      '100.00;1.10;40.00;58.62;0.28;PAY200;EUR;2026-11-20T00:00:00.000Z;M200',
+      'type;capture_date;sale_date;order_id;short_order_id;capture_id;merchant_reference1;amount;posting_currency;refund_id;purchase_country;tax_rate_1;tax_amount_1',
+      'SALE;2026-11-19T10:00:00.000Z;2026-11-19T09:00:00.000Z;order-d;DDDD-1;cap-9;REFD;100.00;EUR;;SE;2500;20.00',
+      'RETURN;2026-11-19T11:00:00.000Z;2026-11-01T10:00:00.000Z;order-e;EEEE;;REFE;40.00;EUR;ref-9;SE;2500;8.00',
+    ].join('\n')
+    const { status, body } = await jsonOf(await POST(makeFileRequest(month), emptyParams))
+    expect(status).toBe(200)
+
+    expect(findCalls('webshop_orders', 'in')).toEqual([
+      ['platform', ['woocommerce', 'shopify']],
+      ['order_number', ['REFA', 'REFC', 'REFD', 'REFE']],
+    ])
+    expect(upsertMock).toHaveBeenCalledTimes(1)
+    const rows = upsertMock.mock.calls[0][3] as WebshopOrderUpsert[]
+    expect(rows.map((r) => [r.order_number, r.currency, r.total])).toEqual([
+      ['REFA', 'SEK', 1250],
+      ['REFD', 'EUR', 100],
+      ['REFE', 'EUR', -40],
+    ])
+
+    expect(body.data.payouts.map((p: { reference: string; settlement: number }) => [p.reference, p.settlement])).toEqual([
+      ['PAY123', 934.37],
+      ['PAY200', 58.62],
+    ])
+    expect(body.data).toMatchObject({
+      sales: 2,
+      refunds: 1,
+      payouts_recorded: 2,
+      returns_left_out: [{ currency: 'SEK', count: 1, total: 300 }],
+    })
+    expect(payoutUpsert.mock.calls.map(([record]) => (record as { external_id: string }).external_id)).toEqual([
+      'kustom_M100_payout_PAY123',
+      'kustom_M200_payout_PAY200',
+    ])
+  })
+
+  it("refuses a month's report a payout is missing from, and writes nothing", async () => {
+    const month = [
+      'summary_total_sale_amount;summary_total_return_amount;summary_total_settlement_amount;summary_settlement_currency',
+      '2500.00;300.00;2184.37;SEK',
+      REPORT,
+    ].join('\n')
+    const { status, body } = await jsonOf(await POST(makeFileRequest(month), emptyParams))
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+    expect(upsertMock).not.toHaveBeenCalled()
+    expect(payoutUpsert).not.toHaveBeenCalled()
   })
 
   it('returns 500 and writes nothing when the shop feeds cannot be asked', async () => {

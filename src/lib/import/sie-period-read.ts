@@ -8,6 +8,10 @@ const EXTERNAL_LEDGER_REPORTS = new Set([
   'gnubok_query_journal','gnubok_get_reconciliation_status','gnubok_year_end_readiness',
   'gnubok_preview_arsredovisning','gnubok_validate_arsredovisning',
   'gnubok_vat_declaration_validate',
+  // Stages the momsdeklaration from the same books, and its preview shows
+  // their figures to the approver; the approval reads them again under the
+  // lease (skatteverket/lib/vat-submit.ts).
+  'gnubok_vat_declaration_submit',
   // Filing reports served by the operation registry (lib/operations/filing-reports.ts,
   // vat-settlement.ts): the v1 doors hold the lease by their reports.* id.
   'gnubok_get_ink2_declaration','gnubok_get_ink3_underlag','gnubok_get_ne_bilaga','gnubok_get_periodisk_sammanstallning',

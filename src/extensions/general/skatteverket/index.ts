@@ -44,10 +44,9 @@ import {
   resolveRedovisare,
   type VatDeclarationPrep,
 } from './lib/declaration-prep'
-import { submitVatDeclarationChain, vatDeclarationIncompleteFailure } from './lib/vat-submit'
+import { readVatDeclarationForFiling, submitVatDeclarationChain, vatDeclarationIncompleteFailure } from './lib/vat-submit'
 import { readVatRefusal, SKV_SERVICE_FAILING_SV, type VatRefusal, type VatRefusalStep } from './lib/vat-refusal'
 import { awaitingSignatureOf } from './lib/submission-state'
-import { vatFilingVerdict } from '@/lib/reports/vat-close-check'
 import {
   agiRunTarget,
   createAgiSigningLink,
@@ -1575,16 +1574,18 @@ export const skatteverketExtension: Extension = {
         if (roleBlocked) return roleBlocked
 
         try {
+          // Read as the submit chain reads it, inside the SIE import's read
+          // lease: no draft is saved from books an unfinished import holds
+          // (SIE_IMPORT_UNFINISHED, answered by handleSkvError). PUT
+          // /declaration/lock locks the saved draft for signing without
+          // reading the books again.
           const input = await parseDeclarationInput(request)
-          const { redovisare, redovisningsperiod, momsuppgift, declaration } =
-            await buildMomsuppgift(ctx.supabase, ctx.companyId, input)
+          const { redovisare, redovisningsperiod, momsuppgift, verdict } =
+            await readVatDeclarationForFiling(ctx.supabase, ctx.companyId, input)
 
           // The "Kontroll av underlaget" gate on the server, before anything
           // reaches Eget utrymme: the panel's own check is no gate for a
           // caller that posts here directly.
-          const verdict = await vatFilingVerdict(ctx.supabase, ctx.companyId, declaration, {
-            fiscalPeriodId: input.fiscalPeriodId,
-          })
           if (verdict.blocked) {
             const refused = vatDeclarationIncompleteFailure(verdict.checks)
             return NextResponse.json(

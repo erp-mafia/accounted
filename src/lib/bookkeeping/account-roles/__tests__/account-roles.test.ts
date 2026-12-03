@@ -46,6 +46,7 @@ const SE_EXPECTED: Record<AccountRole, { account: string; name: string }> = {
   foreign_per_diem_tax_free: { account: '7323', name: 'Skattefria traktamenten, utlandet' },
   foreign_per_diem_taxable: { account: '7324', name: 'Skattepliktiga traktamenten, utlandet' },
   late_payment_interest_income: { account: '8313', name: 'Ränteintäkter från kortfristiga fordringar' },
+  output_vat_reverse_charge_25: { account: '2614', name: 'Utgående moms omvänd betalskyldighet, 25 %' },
 }
 
 function caught(fn: () => unknown): AccountRoleError {
