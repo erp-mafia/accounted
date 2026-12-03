@@ -73,6 +73,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
 })
 
 import { handleMcpRequest } from '../server'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 function mcpToolCall(name: string, args: Record<string, unknown> = {}): Request {
   return new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
@@ -86,6 +87,7 @@ interface ToolCalledEvent {
   tool: string
   success: boolean
   isError: boolean
+  errorCode: string | null
   errorKind: string | null
   latencyMs: number
 }
@@ -118,11 +120,20 @@ describe('MCP test-key write guard', () => {
     const response = await handleMcpRequest(
       mcpToolCall('gnubok_approve_pending_operation', { operation_id: 'op-1' }),
     )
-    const { isError } = await parsedToolResult(response)
+    const { isError, payload } = await parsedToolResult(response)
 
     expect(isError).toBe(true)
+    // The code v1 answers for the same block, not UNKNOWN_ERROR: no retry
+    // runs it, only a live key.
+    expect(payload.error).toMatchObject({
+      code: 'TEST_KEY_WRITE_BLOCKED',
+      retryable: false,
+      message_sv: getErrorEntry('TEST_KEY_WRITE_BLOCKED')?.message_sv,
+    })
+    expect((payload.error as { message_en: string }).message_en).toMatch(/test key/)
     const event = await eventPromise
     expect(event.errorKind).toBe('test_key_write_blocked')
+    expect(event.errorCode).toBe('TEST_KEY_WRITE_BLOCKED')
     expect(event.success).toBe(false)
     // Exits before tool.execute(): no pending op is ever committed.
     expect(event.latencyMs).toBe(0)

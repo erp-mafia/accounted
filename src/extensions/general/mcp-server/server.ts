@@ -1273,6 +1273,11 @@ export interface McpToolAnnotations {
 const OwnSkillIdSchema = z.string().trim().transform((id) => id.replace(/^own\//, '')).pipe(z.string().uuid())
 // delete: true takes only the id; anything else would be ignored, so it is refused.
 const DeleteSkillArgsSchema = z.object({ company_skill_id: OwnSkillIdSchema, delete: z.literal(true) }).strict()
+// A saved flow's limits, enforced below and stated in gnubok_create_skill's
+// description, so the two cannot drift apart.
+const OWN_SKILL_MAX_STEPS = 12
+const OWN_SKILL_MAX_RULES = 10
+const OWN_SKILL_LINE_MAX = 200
 const CreateSkillArgsSchema = z.object({
   // Set: replace that own item's content (same id) instead of saving a new one.
   company_skill_id: OwnSkillIdSchema.optional(),
@@ -1281,9 +1286,9 @@ const CreateSkillArgsSchema = z.object({
   kind: z.enum(['workflow', 'rules', 'analysis']).default('workflow'),
   name: z.string().min(1).max(120),
   description: z.string().min(1).max(500),
-  steps: z.array(z.string().min(1).max(200)).max(12).default([]),
+  steps: z.array(z.string().min(1).max(OWN_SKILL_LINE_MAX)).max(OWN_SKILL_MAX_STEPS).default([]),
   text: z.string().max(20000).default(''),
-  rules: z.array(z.string().min(1).max(200)).max(10).default([]),
+  rules: z.array(z.string().min(1).max(OWN_SKILL_LINE_MAX)).max(OWN_SKILL_MAX_RULES).default([]),
   told: z.string().max(4000).default(''),
   language: z.enum(['sv', 'en']).default('sv'),
 }).strict().refine((input) => input.kind === 'workflow' ? input.steps.length > 0 : input.text.trim().length > 0, {
@@ -8274,7 +8279,10 @@ export const tools: McpTool[] = [
   withRetryKey({
     name: 'gnubok_create_skill',
     title: 'Save Own Item',
-    description: 'Save a confirmed item as a draft; company_skill_id replaces that item, delete: true removes it.',
+    // What a save needs and may hold (CreateSkillArgsSchema). Said here, not
+    // as `required`: a delete takes only the id. The limits as prose cost
+    // tools/list less than maxItems and maxLength on both arrays.
+    description: `Save a confirmed item as a draft: steps for a workflow (default kind), else text; max ${OWN_SKILL_MAX_STEPS} steps, ${OWN_SKILL_MAX_RULES} rules, ${OWN_SKILL_LINE_MAX} chars each. company_skill_id replaces it; delete: true removes it.`,
     // Agents look for an update or delete tool by name (crm#1506); never serialized.
     keywords: ['update', 'edit', 'replace', 'delete', 'remove', 'uppdatera', 'ändra', 'ta bort', 'radera'],
     inputSchema: {
@@ -21471,7 +21479,7 @@ export const tools: McpTool[] = [
       properties: {
         trip_date: { type: 'string', description: 'Trip date (YYYY-MM-DD)' },
         vehicle_type: { type: 'string', enum: ['own_car', 'company_car_fossil', 'company_car_electric'], description: 'Vehicle type; drives the tax-free rate (default own_car, 25 kr/mil)' },
-        vehicle_registration: { type: 'string', description: 'Registration number (regnr)' },
+        vehicle_registration: { type: 'string', description: 'Registration number (regnr). Required unless vehicle_type is own_car (the default)' },
         odometer_start: { type: 'number', description: 'Odometer at start (km)' },
         odometer_end: { type: 'number', description: 'Odometer at arrival (km)' },
         distance_km: { type: 'number', description: 'Distance in km' },
@@ -33279,9 +33287,12 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         if (props && 'dry_run' in props) {
           ;(toolArgs as Record<string, unknown>).dry_run = true
         } else {
+          // The code v1 answers for the same block; a bare Error answered
+          // UNKNOWN_ERROR, which names no cause, and no retry runs it.
           const blocked = toToolError(
-            new Error(
-              'Test-nyckel kan inte utföra riktiga skrivningar mot det här verktyget. Använd en live-nyckel för skarpa operationer.'
+            codedRefusal(
+              'TEST_KEY_WRITE_BLOCKED',
+              'This tool cannot be simulated (it takes no dry_run), so it is not available with a test key. Use a live key.'
             ),
             { toolName }
           )
