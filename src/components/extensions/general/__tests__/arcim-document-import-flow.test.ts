@@ -1369,6 +1369,14 @@ describe('the offer after a run the server finished on this connection', () => {
     expect(importBodies).toEqual([{ consentId: 'consent-1', dryRun: true }])
   })
 
+  it('leads with a finished run that placed no file too: what it left out says why fetching again would not help', () => {
+    expect(finishedDocumentImport(kept({ skipped: 0, unmatched: 640 }), 'consent-1')).toMatchObject({
+      present: 0,
+      total: 640,
+      unmatched: 640,
+    })
+  })
+
   it("takes a run recorded before runs named their connection as this connection's", () => {
     const { consentId: _named, ...unnamed } = finished
 
@@ -1379,6 +1387,10 @@ describe('the offer after a run the server finished on this connection', () => {
     // Stopped part-way: fetching continues it.
     expect(
       finishedDocumentImport(kept({ complete: false, scanned: 92, skipped: 92, nextCursor: 'file-092', stalled: true }), 'consent-1'),
+    ).toBeNull()
+    // Finished over an empty list: it says nothing about the files there now.
+    expect(
+      finishedDocumentImport(kept({ total: 0, scanned: 0, skipped: 0, unmatched: 0 }), 'consent-1'),
     ).toBeNull()
     // Another provider's, or another connection's.
     expect(finishedDocumentImport(kept({ provider: 'bokio' }), 'consent-1')).toBeNull()

@@ -588,10 +588,11 @@ export async function fetchResumableDocumentImport(
  * server kept: a customer whose every file had come in fetched them all again
  * and again, each run downloading every file to find it in place.
  *
- * The run counts when it reached the end of the provider's list, is this
- * provider's and this connection's (a run recorded before runs named their
- * connection is taken as this one's), and started after the connection was
- * made and after the latest ledger import, the rule a resume follows: a
+ * The run counts when it reached the end of a provider's list that held
+ * files (a run over an empty list says nothing about the files there now),
+ * is this provider's and this connection's (a run recorded before runs named
+ * their connection is taken as this one's), and started after the connection
+ * was made and after the latest ledger import, the rule a resume follows: a
  * ledger import since may have replaced the verifikat the files went on, so
  * the offer leads with the count again. Null otherwise, and when the server
  * cannot say.
@@ -605,7 +606,7 @@ export function finishedDocumentImport(
   if (run.consentId !== undefined && run.consentId !== consentId) return null
   if (!documentImportRunStartedAfter(run, kept.notBefore)) return null
   const note = documentImportRunNote(run)
-  return note?.kind === 'complete' ? note : null
+  return note?.kind === 'complete' && note.total > 0 ? note : null
 }
 
 /**
