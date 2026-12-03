@@ -26,12 +26,18 @@
  *   reference     Invoice Number / Fakturanummer, when the column is there
  *   counterparty  Name / Namn
  * A row whose money has not moved is left out on purpose (an info, not an
- * unread row): Balance Impact Memo, or a status that is not final yet
- * (Pending, Denied, Canceled and the like). A completed payment that was later
- * refunded or reversed did move money and is kept: the refund is a row of its
- * own. A currency conversion is two rows, minus in one currency and plus in
- * the other; each is a real movement of its own currency's balance, so both
- * are kept.
+ * unread row). PayPal's Balance Impact says which ("the impact of the
+ * transaction on the account balance"): Memo did not move it, Debit and Credit
+ * did, whatever the status. An Account Hold for Open Authorization is Pending
+ * yet Debit, and PayPal's Balance drops by its Net; the Reversal of General
+ * Account Hold puts it back. Both are read, so the rows follow PayPal's
+ * Balance and sum to its movement. Only a row without a Balance Impact the
+ * parser knows falls back to its status: one that is not final yet (Pending,
+ * Denied, Canceled and the like) is left out. A completed payment
+ * that was later refunded or reversed did move money and is kept: the refund
+ * is a row of its own. A currency conversion is two rows, minus in one
+ * currency and plus in the other; each is a real movement of its own
+ * currency's balance, so both are kept.
  *
  * Format: comma-delimited in English, sniffed from the header line; the
  * decimal mark is read from the amount cells themselves (an English export
@@ -82,7 +88,8 @@ export const PAYPAL_EXPECTED_COLUMNS: ExpectedColumns = {
 /**
  * A status whose money has not moved (yet): PayPal's own words in an English
  * and a Swedish export, as normalizeHeader writes them. Completed, Refunded,
- * Partially refunded and Reversed did move money.
+ * Partially refunded and Reversed are read as moved. Read only for a row whose
+ * Balance Impact does not say (movedBalance).
  */
 const NOT_MOVED_STATUSES = new Set([
   'pending', 'denied', 'canceled', 'cancelled', 'voided', 'expired', 'unverified', 'created', 'processing', 'error',
@@ -91,6 +98,22 @@ const NOT_MOVED_STATUSES = new Set([
 ])
 
 const MEMO_IMPACT = 'memo'
+
+/** A Balance Impact that moved the balance: Debit and Credit, in English and Swedish. */
+const MOVED_IMPACTS = new Set(['debit', 'credit', 'debet', 'kredit'])
+
+/**
+ * Whether a row moved PayPal's balance. Its Balance Impact says so when it is
+ * a word the parser knows, whatever the status: PayPal's Balance (the previous
+ * balance plus Net) moves on a Pending row marked Debit or Credit too. A blank
+ * or unknown word falls back to the status, so a row with a Net is never
+ * dropped on a guess: one that is not final yet did not move.
+ */
+function movedBalance(impact: string, status: string): boolean {
+  if (impact === MEMO_IMPACT) return false
+  if (MOVED_IMPACTS.has(impact)) return true
+  return !NOT_MOVED_STATUSES.has(status)
+}
 
 type PayPalColumns = Record<Column, number>
 
@@ -234,7 +257,7 @@ export const paypalFormat: BankFileFormat = {
       const rowNumber = header.lineIndex + index + 2
       const status = at(row, columns.status)
       const impact = normalizeHeader(at(row, columns.balanceImpact))
-      if (impact === MEMO_IMPACT || NOT_MOVED_STATUSES.has(normalizeHeader(status))) {
+      if (!movedBalance(impact, normalizeHeader(status))) {
         // Nothing moved on the balance (yet): left out on purpose, not unread.
         issues.push({ row: rowNumber, message: `${status || 'Memo'}: inte bokförd hos PayPal, hoppas över`, severity: 'info' })
         skippedRows++

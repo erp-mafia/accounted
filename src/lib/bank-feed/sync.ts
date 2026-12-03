@@ -33,7 +33,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AisParty, BankSyncEnrichment, NormalizedBankTransaction } from '@accounted/connect-contract'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { ingestTransactions as defaultIngest } from '@/lib/transactions/ingest'
-import { buildStableExternalIds, dropRepeatedBankRows, FALLBACK_DESCRIPTION } from '@/lib/transactions/external-id'
+import { bankFeedRowTitle, buildStableExternalIds, dropRepeatedBankRows, FALLBACK_DESCRIPTION, isBankText, normalizeImportedDescription } from '@/lib/transactions/external-id'
 import { OPEN_PAYMENTS_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { isNordeaCardHold } from '@/lib/bank-sync/card-hold'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
@@ -135,6 +135,26 @@ function looksLikeIban(value: string | null | undefined): boolean {
   return Boolean(value && /^[A-Z]{2}\d/.test(value.replace(/\s+/g, '').toUpperCase()))
 }
 
+/**
+ * A row's title (bankFeedRowTitle): the bank's message, else the
+ * counterparty's name, else the structured remittance, which Enable Banking
+ * delivered as the message; without the remittance step those rows were
+ * titled "Okänd transaktion".
+ *
+ * `wasPlaceholder`: the rule before the remittance step titled this row
+ * FALLBACK_DESCRIPTION, and this one gives it the bank's text. Copies stored
+ * under that rule keep the placeholder as their original description, which
+ * the dedup bridge compares. Dedup reads such a copy by its title under this
+ * rule where the copy holds the name or the remittance (storedDedupText), and
+ * the row carries the fact to ingest (RawTransaction.was_placeholder_titled)
+ * for a copy stored before the bank sent that text.
+ */
+function rowTitle(tx: NormalizedBankTransaction): { title: string; wasPlaceholder: boolean } {
+  const title = bankFeedRowTitle({ message: tx.description, counterpartyName: tx.counterparty_name, reference: tx.reference })
+  const formerTitle = normalizeImportedDescription(tx.description || tx.counterparty_name || FALLBACK_DESCRIPTION)
+  return { title, wasPlaceholder: !isBankText(formerTitle) && isBankText(title) }
+}
+
 export { accountDedupScope }
 
 /**
@@ -182,9 +202,11 @@ export function mapBankFeedRows(input: {
     // part. An empty array is never sent (the contract says null), but map
     // it to null all the same so a row without a split carries none.
     const parts = tx.parts && tx.parts.length > 0 ? tx.parts : null
+    const { title, wasPlaceholder } = rowTitle(tx)
     return {
       date: tx.booking_date,
-      description: tx.description || tx.counterparty_name || FALLBACK_DESCRIPTION,
+      description: title,
+      ...(wasPlaceholder ? { was_placeholder_titled: true } : {}),
       amount: tx.amount,
       currency: (tx.currency || input.account.currency).toUpperCase(),
       external_id: ids[i]!,

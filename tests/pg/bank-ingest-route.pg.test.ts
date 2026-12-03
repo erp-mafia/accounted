@@ -139,7 +139,8 @@ describe('bank ingest route boundary', () => {
   // row (first half in ingest.test.ts) comes back from the database whole.
   it('stores every source field of a full bank row', async () => {
     // `parts` is no column: the split goes to bank_transaction_parts.
-    const { parts: _split, ...sent } = fullRawTransaction({ bank_connection_id: connectionId, raw_document_id: await rawDocument(owner.companyId) })
+    // was_placeholder_titled is none either: only the dedup bridge reads it.
+    const { parts: _split, was_placeholder_titled: _dedupOnly, ...sent } = fullRawTransaction({ bank_connection_id: connectionId, raw_document_id: await rawDocument(owner.companyId) })
     const tx = await insert(await route(), sent)
     expect(tx).toMatchObject(sent)
   })

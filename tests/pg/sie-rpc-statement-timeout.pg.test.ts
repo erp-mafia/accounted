@@ -30,7 +30,7 @@ async function timeoutAfterHook(path:string,role:'authenticated'|'service_role'=
 }
 
 describe('pre-request statement timeout hook',()=>{
-  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry','/rpc/verifikat_without_documents'])('raises %s to 30s',async(path)=>{
+  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry','/rpc/verifikat_without_documents','/rpc/fill_ledger_entry_sums'])('raises %s to 30s',async(path)=>{
     expect(await timeoutAfterHook(path)).toBe('30s')
   })
   // The MCP server calls the missing-underlag RPC with the service role.
