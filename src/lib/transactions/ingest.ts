@@ -58,10 +58,11 @@ export type BucketEntry = {
   /**
    * The stored row's own text (its bank original), lowercased, where dedup
    * reads the row by another (storedDedupText: a row stored under
-   * FALLBACK_DESCRIPTION that holds a remittance). The id re-keying's
-   * former-title bridge compares this one (reconcileStableExternalIds); the
-   * content bridge keeps `desc`, so a row's former title never takes a copy
-   * that holds another row's remittance there. Absent for every other row.
+   * FALLBACK_DESCRIPTION that holds a remittance). Read where the old title
+   * matters: the bank-id pairing of a re-dated entry (bridgesFormerPlaceholder)
+   * and the own-feed text guard (IngestDedupState.placeholderCopyBuckets).
+   * Every text bridge keeps `desc`, so a row's former title never takes a
+   * copy that holds another row's remittance. Absent for every other row.
    */
   originalDesc?: string
   cashAccountId: string | null
@@ -597,14 +598,15 @@ export interface IngestDedupState {
   /** Guarded booked hand-entered candidates per bucket (import-feed batches only). */
   bookedHandEnteredByBucket: Map<string, number>
   /**
-   * Buckets where the books held a row with no text on the batch's account
-   * before any row was decided: stored under FALLBACK_DESCRIPTION, from any
-   * channel, with no name or remittance beside it (storedDedupText). Read only
-   * for a row titled from its remittance (RawTransaction.was_placeholder_titled),
-   * which may be that row's copy, stored before the bank sent the text by the
-   * feed or by a bank file without it (decideIngestRow).
+   * Buckets where the books held, on the batch's account and before any row
+   * was decided, a row stored under FALLBACK_DESCRIPTION (its own text,
+   * BucketEntry.originalDesc), from any channel, whatever remittance it holds
+   * beside it. Read only for a row titled from its remittance
+   * (RawTransaction.was_placeholder_titled): such a row may be that copy's
+   * entry, stored before the bank sent the text, under a remittance the bank
+   * has since changed, or by a bank file without it (decideIngestRow).
    */
-  textlessStoredBuckets: ReadonlySet<string>
+  placeholderCopyBuckets: ReadonlySet<string>
 }
 
 /**
@@ -672,14 +674,15 @@ export function buildIngestDedupState(input: {
   }
 
   // Read before Layer 1 takes any stored row out, so a copy an id claims
-  // still counts (IngestDedupState.textlessStoredBuckets).
-  const textlessStoredBuckets = new Set<string>()
+  // still counts (IngestDedupState.placeholderCopyBuckets).
+  const placeholderCopyBuckets = new Set<string>()
   if (rows.some((raw) => raw.was_placeholder_titled === true)) {
     for (const bucket of [existingMaps.booked, existingMaps.unbookedImported]) {
       for (const [k, entries] of bucket) {
-        const textless = entries.some((entry) =>
-          descriptionsBridge(FALLBACK_DESCRIPTION, entry.desc) && sameCashAccount(cashAccountId, entry.cashAccountId, physicalKeyById))
-        if (textless) textlessStoredBuckets.add(k)
+        const placeholderCopy = entries.some((entry) =>
+          descriptionsBridge(FALLBACK_DESCRIPTION, entry.originalDesc ?? entry.desc) &&
+          sameCashAccount(cashAccountId, entry.cashAccountId, physicalKeyById))
+        if (placeholderCopy) placeholderCopyBuckets.add(k)
       }
     }
   }
@@ -743,7 +746,7 @@ export function buildIngestDedupState(input: {
     crossSourceStoredByBucket,
     unmatchedIncomingByBucket,
     bookedHandEnteredByBucket,
-    textlessStoredBuckets,
+    placeholderCopyBuckets,
   }
 }
 
@@ -876,14 +879,15 @@ export type IngestRowDecision =
  *
  * Own-feed text guard: a row titled from its remittance
  * (RawTransaction.was_placeholder_titled) in a bucket where the books held a
- * row with no text (IngestDedupState.textlessStoredBuckets) takes by that new
- * text only a row of its own feed. The row with no text may be its copy,
- * stored without the text (by the feed before the bank sent it, or by a bank
- * file), and a row with no text in the batch may have taken it; a bank file's
- * copy of the fee taken as well would skip both rows, and one of them would
- * never be imported. Other channels' rows it reaches as its former title did:
- * the placeholder and the mirrors. Where the row with no text is another
- * movement, this leaves a visible duplicate, never a lost row.
+ * row stored under the placeholder (IngestDedupState.placeholderCopyBuckets)
+ * takes by that new text only a row of its own feed. That stored row may be
+ * its copy (stored before the bank sent the remittance, under one the bank
+ * has since changed, or by a bank file without it), and another row of the
+ * batch may have taken it; a bank file's copy of the fee taken as well would
+ * skip both rows, and one of them would never be imported. Other channels'
+ * rows it reaches as its former title did: the placeholder and the mirrors.
+ * Where the stored row is another movement, this leaves a visible duplicate,
+ * never a lost row.
  *
  * @param description the row's normalized description (normalizeImportedDescription)
  */
@@ -919,7 +923,7 @@ export function decideIngestRow(
     (bookedHandEnteredByBucket.get(bucketKey) ?? 0) > 0 &&
     unmatchedIncomingByBucket.get(bucketKey) === bookedHandEnteredByBucket.get(bucketKey)
   // Own-feed text guard (see above).
-  const textInOwnFeedOnly = raw.was_placeholder_titled === true && state.textlessStoredBuckets.has(bucketKey)
+  const textInOwnFeedOnly = raw.was_placeholder_titled === true && state.placeholderCopyBuckets.has(bucketKey)
   const consumeBridgingTwin = (bucket: DescBucket, ownTextOnly = false): BucketEntry | null => {
     const entries = bucket.get(bucketKey)
     if (!entries || entries.length === 0) return null

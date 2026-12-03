@@ -400,16 +400,12 @@ export function reconcileStableExternalIds(
   const bankPairedStored = new Set(bankPairs.values())
 
   const storedByFamily = new Map<string, Map<string, string>>()
-  // The stored row's own text, which the former-title bridge compares
-  // (BucketEntry.originalDesc), by its id.
-  const storedOriginal = new Map<string, string>()
   for (const row of stored) {
     const match = row.externalId ? STABLE_EXTERNAL_ID.exec(row.externalId) : null
     if (!match) continue
     const family = storedByFamily.get(match[1]) ?? new Map<string, string>()
     family.set(match[0], row.desc)
     storedByFamily.set(match[1], family)
-    storedOriginal.set(match[0], row.originalDesc ?? row.desc)
   }
   const incomingByFamily = new Map<string, number[]>()
   incoming.forEach((tx, i) => {
@@ -450,7 +446,7 @@ export function reconcileStableExternalIds(
       if (!incoming[i].wasPlaceholderTitled) return null
       const candidates = [ids[i], ...unpaired]
       return candidates.find((storedId) =>
-        unpaired.has(storedId) && bridgesFormerPlaceholder(true, storedOriginal.get(storedId))) ?? null
+        unpaired.has(storedId) && bridgesFormerPlaceholder(true, storedDesc.get(storedId))) ?? null
     }
     let pending = members.filter((i) => !(unpaired.has(ids[i]) && bridges(i, ids[i]) && tryPair(i, ids[i])))
     pending = pending.filter((i) => !tryPair(i, longestBridging(i)))
@@ -536,13 +532,16 @@ export function descriptionsBridge(
  * FALLBACK_DESCRIPTION before (RawTransaction.was_placeholder_titled), and a
  * copy stored then keeps that placeholder as its original description. Dedup
  * reads a copy that holds the remittance by it (storedDedupText in ingest.ts),
- * so this bridge is for a copy stored before the bank sent the remittance, or
- * under another one. Such a row also bridges what the placeholder bridged, so
- * its re-read still pairs with that copy: exactly the pairing it had under its
- * former title, never a wider one. `storedDesc` is therefore the stored row's
- * own text (BucketEntry.originalDesc), not the one dedup reads it by. Callers
- * try it only after descriptionsBridge found no twin, so a stored row that
- * carries the row's own text is always the better match.
+ * so this bridge is for a copy stored before the bank sent the remittance.
+ * Such a row also bridges what the placeholder bridged, so its re-read still
+ * pairs with that copy: exactly the pairing it had under its former title,
+ * never a wider one. `storedDesc` is the text dedup reads the stored row by,
+ * except in the bank-id pairing of a re-dated entry (pairByBankId): the bank
+ * id names the entry there, so it is the stored row's own text
+ * (BucketEntry.originalDesc), and a copy under a remittance the bank has since
+ * changed still pairs. Callers try it only after descriptionsBridge found no
+ * twin, so a stored row that carries the row's own text is always the better
+ * match.
  */
 export function bridgesFormerPlaceholder(
   wasPlaceholderTitled: boolean | null | undefined,

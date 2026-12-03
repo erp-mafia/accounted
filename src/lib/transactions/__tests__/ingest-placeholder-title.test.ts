@@ -217,13 +217,48 @@ describe('a re-read titled from the structured remittance, stored earlier as "Ok
     const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
     const result = await ingest(db, rows)
 
-    // The fee pairs with the copy the feed stored, as its former title did;
-    // the row with no text is new.
+    // Nothing tells whose copy the one under the old remittance is: one of
+    // the two pairs with it and the other is imported, never both skipped.
     expect(result.imported).toBe(1)
-    const added = db.stored().slice(storedBefore)
-    expect(added).toHaveLength(1)
-    expect(added[0]).toMatchObject({ description: FALLBACK_DESCRIPTION, reference: null })
-    expect(preview.map((row) => row.would_skip)).toEqual(rows.map((row) => row.was_placeholder_titled === true))
+    expect(db.stored().slice(storedBefore)).toHaveLength(1)
+    expect(preview.filter((row) => !row.would_skip)).toHaveLength(1)
+  })
+
+  it('imports a new fee when another entry\'s copy no longer carries that entry\'s text and a bank file holds the entry', async () => {
+    const db = createIngestFakeDb()
+    // The interest's copy, stored under the placeholder with its remittance;
+    // the bank has since added a message, which a bank file's copy carries.
+    expect((await ingest(db, readBeforeRemittanceTitle([bankFee({ reference: 'Utlåningsränta' })]))).imported).toBe(1)
+    db.seed({ date: '2026-11-15', description: 'Ränta november', amount: -50, import_source: 'csv_swedbank', external_id: 'csv-interest' })
+    const rows = read([bankRow({ description: 'Ränta november', reference: 'Utlåningsränta' }), bankFee()])
+    const storedBefore = db.stored().length
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+    const result = await ingest(db, rows)
+
+    expect(result.imported).toBe(1)
+    expect(db.stored().slice(storedBefore).map((row) => row.description)).toEqual([FEE_TEXT])
+    expect(preview.map((row) => row.would_skip)).toEqual([true, false])
+  })
+
+  it('imports a new row titled from its remittance beside a copy the feed stored of another entry under a remittance since changed', async () => {
+    const db = createIngestFakeDb()
+    // A card purchase and the fee's copy under its old remittance; a bank
+    // file stored the fee again with today's text.
+    await ingest(db, readBeforeRemittanceTitle([bankRow({ description: 'Kortköp ICA' }), bankFee({ reference: 'Avgift oktober' })]))
+    seedBankFileFee(db)
+    const rows = read([bankFee({ reference: 'Utlåningsränta' }), bankRow({ description: 'Kortköp ICA' }), bankFee()])
+    const storedBefore = db.stored().length
+
+    const preview = await previewIngestDedup(db.supabase as never, FAKE_COMPANY_ID, rows)
+    const result = await ingest(db, rows)
+
+    // The new interest is never lost; the fee may be stored again beside the
+    // copies it already has, a visible duplicate.
+    const added = db.stored().slice(storedBefore).map((row) => row.description)
+    expect(added).toContain('Utlåningsränta')
+    expect(added).not.toContain('Kortköp ICA')
+    expect(preview.filter((row) => !row.would_skip)).toHaveLength(result.imported)
   })
 
   it.each(orders)('imports a new row with no text beside a fee two bank files hold, one copy with its text and one without (%s)', async (_order, listed) => {
