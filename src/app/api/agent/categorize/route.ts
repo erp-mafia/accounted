@@ -47,7 +47,7 @@ const Schema = z.object({
 // company; the body may still name another company the caller belongs to.
 export const POST = withRouteContext(
   'agent.categorize',
-  async (request, { user, supabase, companyId: activeCompanyId }) => {
+  async (request, { user, supabase, companyId: activeCompanyId, log }) => {
     const rate = await checkAgentRateLimit(supabase, user.id)
     if (!rate.ok) return NextResponse.json(agentRateLimitResponseBody(rate), { status: 429 })
 
@@ -131,6 +131,9 @@ export const POST = withRouteContext(
       if (!attachedDocumentId) await storeRead(supabase, companyId, read).catch(() => undefined)
       return NextResponse.json({ data: read })
     } catch (err) {
+      // The underlag and candidate reads and the model call have no catch of
+      // their own: without this line the 500 leaves nothing to find it by.
+      log.error('categorize read failed', err as Error, { transactionId: tx.id })
       return NextResponse.json({ error: getUserErrorMessage(err) }, { status: 500 })
     }
   },

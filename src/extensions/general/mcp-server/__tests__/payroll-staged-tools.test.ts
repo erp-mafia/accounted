@@ -989,6 +989,22 @@ describe('gnubok_create_employee', () => {
     ).rejects.toThrow(/tax_municipality/)
   })
 
+  it('says in its schema when monthly_salary is required, as CreateEmployeeSchema applies it', async () => {
+    // salary_type defaults to monthly, and a monthly employee without a
+    // monthly_salary is refused; an hourly one needs hourly_rate instead.
+    const props = (createEmployee.inputSchema as { properties: Record<string, { description?: string }> }).properties
+    expect(props.monthly_salary.description).toMatch(/Required unless salary_type is hourly, which needs hourly_rate/)
+
+    const { CreateEmployeeSchema } = await import('@/lib/api/schemas')
+    const pathsOf = (result: { success: boolean; error?: { issues: { path: PropertyKey[] }[] } }) =>
+      result.error?.issues.map((issue) => issue.path.join('.'))
+    // Default salary type, no salary.
+    expect(pathsOf(CreateEmployeeSchema.safeParse({ ...validArgs, salary_type: undefined, monthly_salary: undefined }))).toEqual(['monthly_salary'])
+    // Hourly: hourly_rate, not monthly_salary.
+    expect(pathsOf(CreateEmployeeSchema.safeParse({ ...validArgs, salary_type: 'hourly', monthly_salary: undefined }))).toEqual(['hourly_rate'])
+    expect(CreateEmployeeSchema.safeParse({ ...validArgs, salary_type: 'hourly', monthly_salary: undefined, hourly_rate: 250 }).success).toBe(true)
+  })
+
   it('rejects a jämkning percentage without an end date (#2058)', async () => {
     const { supabase } = createQueuedMockSupabase()
     await expect(

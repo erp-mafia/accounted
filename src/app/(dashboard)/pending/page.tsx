@@ -906,11 +906,14 @@ export default function PendingOperationsPage() {
   // walked back to the counts from before the approvals and had to hard-reload
   // (crm#1003). router.refresh() drops those cached renders, the contract the
   // 30 s router cache was introduced under for every mutation flow. This list
-  // reconciles through fetchOperations; the sidebar badges through this
-  // page's realtime channel (refreshWorklistBadges).
+  // reconciles through fetchOperations. The sidebar count is asked for here
+  // too: this page's realtime channel also asks, but while the channel is
+  // down the menu kept the old number until its 60 s poll. With the channel
+  // up this is at most one more read per approval run.
   function afterResolve() {
     router.refresh()
     fetchOperations()
+    refreshWorklistBadges()
   }
   // The queue's last approval calls the current one: the tab or sort order
   // may have changed since the click that started it.
