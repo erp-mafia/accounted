@@ -264,7 +264,7 @@ describe('api key access-level RPCs: privileges', () => {
   it('keep the new signatures EXECUTE-denied to anon and authenticated', async () => {
     const { rows } = await getPool().query<{ role: string; validate: boolean; create: boolean; replace: boolean }>(
       `SELECT r.role,
-              has_function_privilege(r.role, 'public.validate_and_increment_api_key(text)', 'EXECUTE') AS validate,
+              has_function_privilege(r.role, 'public.validate_and_increment_api_key(text, boolean)', 'EXECUTE') AS validate,
               has_function_privilege(r.role, 'public.create_api_key_with_allowlist(uuid, uuid, text, text, text, text[], text, text, text, timestamptz, uuid, numeric, uuid[], uuid[])', 'EXECUTE') AS create,
               has_function_privilege(r.role, 'public.replace_api_key_allowlist(uuid, uuid[], uuid[])', 'EXECUTE') AS replace
        FROM (VALUES ('anon'), ('authenticated'), ('service_role')) AS r(role)

@@ -263,7 +263,7 @@ See also [[ackumulerad-inkomst]] for handling the upphörande year återföring 
 The most valuable patterns for EF:
 1. **Build kapitalunderlag steadily**: every kr of varaktig egen insättning grows räntefördelning room *and* expansionsfond tak in perpetuity
 2. **Use P-fond for sjukpenninggrundande inkomst leveling**: note P-fond does NOT affect SGI calculation (Försäkringskassan bortser från dispositioner) but DOES affect PGI; see [[egenavgifter-sgi-pgi-jsa]]
-3. **Aktiv classification is gold**: fight for it via timesheet, since it unlocks jobbskatteavdrag (worth up to ~30 000 kr/year), kvittning mot tjänst, lägre egenavgifter, pensionsrätt
+3. **Aktiv classification is gold**: fight for it via timesheet, since it unlocks jobbskatteavdrag (worth up to ~47 300 kr in 2025 and ~52 400 kr in 2026 at average kommunalskatt), kvittning mot tjänst, lägre egenavgifter, pensionsrätt
 4. **Consider EF→AB transition around brytpunkten**: under brytpunkten EF is usually cheaper than AB; over brytpunkten AB starts to win (see [[ef-vs-ab-breakeven]])
 
 ## Skatteflyktslagen and audit triggers for EF

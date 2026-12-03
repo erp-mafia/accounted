@@ -55,13 +55,20 @@ function Registry({ companyId, hrefBase, knowledgeOnly }: { companyId: string; h
 
   // ── connection: asked on load and whenever the user comes back to the tab ──
   const [connection, setConnection] = useState<AiConnection | null>(null)
+  const [connectionUnread, setConnectionUnread] = useState(false)
   const [pending, setPending] = useState<AiClient | null>(null)
   const [checkedOnce, setCheckedOnce] = useState(false)
   const pollerRef = useRef<AiStatusPoller | null>(null)
   useEffect(() => {
     const simulated = simulatedClient()
     const poller = createAiStatusPoller({
-      fetchStatus: simulated ? async () => simulatedConnection(simulated) : fetchConnections,
+      fetchStatus: async (signal) => {
+        if (simulated) return simulatedConnection(simulated)
+        const answer = await fetchConnections(signal)
+        // The poller passes a failed read over in silence; the catalogue must stop waiting for it.
+        if (!answer) setConnectionUnread(true)
+        return answer
+      },
       onStatus: setConnection,
       isHidden: () => document.visibilityState === 'hidden',
     })
@@ -189,6 +196,7 @@ function Registry({ companyId, hrefBase, knowledgeOnly }: { companyId: string; h
         onCreate={createAgent}
         gate={state === 'locked' ? <ConnectHero onConnect={connect} /> : waitingBanner}
         pending={waitingBanner}
+        slotKnown={connection !== null || connectionUnread}
         knowledgeOnly={knowledgeOnly}
       />
       {!canWrite && <p className={styles.note}>{t('viewer_note')}</p>}

@@ -33,8 +33,8 @@ import { CALENDAR_PRICED_ABSENCE_TYPES, FRANVARO_ABSENCE_TYPES } from './late-da
  *   - **Återinsjuknande**: if the next sick day is within 5 calendar days of
  *     the previous sjuklöneperiod's last day, both merge: no new karens. On
  *     a sparse schedule the window grows to the widest gap between two
- *     scheduled days (sjukloneperiodGapTolerance), since sick rows exist
- *     only on scheduled days.
+ *     scheduled days (sjukloneperiodGapTolerance), since an illness has a row
+ *     on every scheduled day but need not have one on the days off.
  *   - **Which days count toward the 14** (SjLL 7 §): the new sick period
  *     after an återinsjuknande covers only as many calendar days as, with
  *     the earlier sjuklöneperiod, make fourteen. The days the employee was
@@ -42,8 +42,8 @@ import { CALENDAR_PRICED_ABSENCE_TYPES, FRANVARO_ABSENCE_TYPES } from './late-da
  *     numbered per sick spell (sjukperiod): within a spell every calendar
  *     day counts (a weekend between two sick weekdays of one illness is
  *     sick days 6 and 7, as before), and a later spell starts where the
- *     earlier ones left off (sjukloneperiodDayIndex). Sick rows exist only
- *     on scheduled days, so a gap between two sick rows ends a spell when
+ *     earlier ones left off (sjukloneperiodDayIndex). Every scheduled sick
+ *     day has a row, so a gap between two sick rows ends a spell when
  *     it holds at least one scheduled working day without a sick row: the
  *     employee was back (backAtWorkBetween). Limits: the five-day week is
  *     read as Monday to Friday less Swedish public holidays, the schedule
@@ -52,9 +52,20 @@ import { CALENDAR_PRICED_ABSENCE_TYPES, FRANVARO_ABSENCE_TYPES } from './late-da
  *     two consecutive scheduled days can be apart (8 - workdays per week),
  *     which below four days a week never happens inside one sjuklöneperiod
  *     (those keep counting calendar days, as before). And a spell ends on
- *     its last sick row: non-scheduled days after it (the weekend before
- *     the employee came back) have no row saying they were sick and do
- *     not count.
+ *     its last sick row: the weekend before the employee came back counts
+ *     only when it has rows saying the employee was ill then too.
+ *   - **Days off** (SjLL 6 § första stycket, 7 §): on a monthly salary and a
+ *     five-day week, the Monday to Friday schedule this module reads, a
+ *     Saturday or Sunday is no working day. A sick row on it is a day of the
+ *     sjukperiod: it keeps the spell going for the återinsjuknande rule and
+ *     counts toward the fourteen calendar days. But sjuklön is 80 % of the
+ *     pay lost on a day of the sjuklöneperiod, and none was lost that day,
+ *     so the row yields no sjuklön and deducts nothing; the karensavdrag
+ *     comes off the sjuklön of the working days. VAB, and parental leave,
+ *     unpaid leave and sick day 15+ under long_leave = workdays, are priced
+ *     per working day the same way: a row on a day off deducts nothing.
+ *     Hourly pay (a row is a shift, which may fall on a weekend) and other
+ *     schedules (no weekdays on record) price every row, as before.
  *   - **Allmänt högriskskydd**: max 10 karensavdrag per rolling 12-month
  *     window (inclusive of the new one). The 11th is suppressed.
  *
@@ -219,9 +230,10 @@ function addDays(d: string, n: number): string {
  * Calendar days two sick rows may lie apart and still be one sjuklöneperiod.
  *
  * The law's floor is the återinsjuknande rule (SjLL 7 §: sick again within
- * 5 calendar days continues the period). Sick rows exist only on SCHEDULED
- * days, so for a sparse schedule the rows of one continuous illness are
- * further apart than that: an employee who works one day a week and is
+ * 5 calendar days continues the period). An illness has a row on every
+ * SCHEDULED day but need not have one on the days off, so for a sparse
+ * schedule the rows of one continuous illness can be further apart than
+ * that: an employee who works one day a week and is
  * sick for a month has rows 7 days apart. A gap can only mean "was well and
  * worked in between" if it holds a scheduled day with no sick row, and with
  * w working days spread over the week the widest gap between two consecutive
@@ -238,12 +250,19 @@ function workdaysOf(workdaysPerWeek: number | null | undefined): number {
   return Number(workdaysPerWeek) > 0 ? Math.min(7, Math.floor(Number(workdaysPerWeek))) : 5
 }
 
+/** Saturday or Sunday, read from the ISO date in UTC so no time zone moves it a day. */
+function isWeekendDate(date: string): boolean {
+  const weekday = dateOnly(date).getUTCDay()
+  return weekday === 0 || weekday === 6
+}
+
 /**
  * Whether the employee was back at work between two sick rows of one
  * sjuklöneperiod: the gap holds at least one scheduled working day without a
- * sick row (sick rows exist only on scheduled days). A five-day week is
- * Monday to Friday less Swedish public holidays, the schedule the rest of
- * the salary module assumes (absence.ts, calendar-leave.ts). Any other
+ * sick row (every scheduled sick day has a row; a day off may have none).
+ * A five-day week is Monday to Friday less Swedish public holidays, the
+ * schedule the rest of the salary module assumes (absence.ts,
+ * calendar-leave.ts). Any other
  * schedule has no weekdays on record, so the gap proves a working day only
  * when it is wider than two consecutive scheduled days can be apart (8 - w
  * calendar days, as in sjukloneperiodGapTolerance).
@@ -255,8 +274,7 @@ export function backAtWorkBetween(previousSickDate: string, nextSickDate: string
   if (w !== 5) return gap > 8 - w
   for (let i = 1; i < gap; i++) {
     const date = addDays(previousSickDate, i)
-    const weekday = dateOnly(date).getUTCDay()
-    if (weekday !== 0 && weekday !== 6 && !isSwedishHolidayISO(date)) return true
+    if (!isWeekendDate(date) && !isSwedishHolidayISO(date)) return true
   }
   return false
 }
@@ -470,8 +488,10 @@ export interface DeriveInput {
    *  sick_rate = annual_hourly and, for hourly pay, as the average week the
    *  karensavdrag is taken from; defaults to hoursPerDay × 5. */
   hoursPerWeek?: number
-  /** Working days per week. long_leave = calendar_after_five_workdays is a
-   *  five-day-week rule and refuses any other schedule. */
+  /** Working days per week; omitted = 5. A monthly salary on five days is
+   *  read as Monday to Friday (module comment, "Days off").
+   *  long_leave = calendar_after_five_workdays is a five-day-week rule and
+   *  refuses any other schedule. */
   workdaysPerWeek?: number
   /** Company calculation conventions (lib/salary/calculation-policy.ts).
    *  Omitted = every default = the historical derivation. */
@@ -506,6 +526,18 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   const sumDays = (rows: AbsenceDay[]) => rows.reduce((sum, d) => sum + dayShare(d), 0)
 
   const hourlyPay = input.salaryType === 'hourly'
+  // A monthly salary on a five-day week is worked Monday to Friday, the
+  // schedule the salary module reads it as (backAtWorkBetween, the 21-day
+  // rate, calendar-leave.ts). A Saturday or Sunday there costs the employee
+  // no pay, so a row on it deducts nothing wherever a day is priced as a
+  // working day (module comment, "Days off"). Hourly pay and other schedules
+  // (5,5 days a week works some Saturdays) have no weekdays on record: their
+  // rows are priced as before.
+  const mondayToFriday = !hourlyPay && (input.workdaysPerWeek ?? 5) === 5
+  /** Whether a row lies on a day the schedule has the employee working. */
+  const onWorkingDay = (d: AbsenceDay) => !mondayToFriday || !isWeekendDate(d.absence_date)
+  /** The rows a leave priced per working day deducts for. */
+  const workingDayRows = (rows: AbsenceDay[]) => rows.filter(onWorkingDay)
   // Hourly pay: the hours of semesterlönegrundande absence the base is topped
   // up with (SemL 16 b § tredje stycket). A row's hours are the hours the
   // employee would have worked that day; the table requires them, and the
@@ -595,10 +627,11 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
         'Timlön saknas: sjuklön för en timavlönad beräknas på timlönen. Ange timlön på den anställde och beräkna om.',
       )
     }
-    /** What a sick row is priced in: its share of a scheduled day, or for
+    /** What a sick row is priced in: its share of a scheduled day (none on a
+     *  day off, where no pay was lost: SjLL 6 § första stycket), or for
      *  hourly pay the hours the employee would have worked that day. */
     const sickUnits = (d: AbsenceDay) => {
-      if (!hourlyPay) return dayShare(d)
+      if (!hourlyPay) return onWorkingDay(d) ? dayShare(d) : 0
       const hours = Number(d.hours)
       if (!(Number.isFinite(hours) && hours > 0)) {
         throw new AbsenceInputError(
@@ -748,7 +781,9 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
           day2_14Dates += 1
           if (segDayIndex >= 8) flagLakarintyg = true
         } else {
-          day15PlusCountTotal += dayShare(row)
+          // A day off costs no pay at the daily rate; the calendar convention
+          // prices calendar days, weekends included.
+          if (calendarLongLeave || onWorkingDay(row)) day15PlusCountTotal += dayShare(row)
           flagFkReporting = true
         }
       }
@@ -833,12 +868,15 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   const vabCount = vabDays.length
   if (vabCount > 0) {
     for (const part of splitAtVacationBasisCap(vabDays, input.vabDaysYtd)) {
-      const vabEquivalentDays = sumDays(part.rows)
+      // Priced per working day: a day off in the part deducts nothing.
+      const priced = workingDayRows(part.rows)
+      if (priced.length === 0) continue
+      const vabEquivalentDays = sumDays(priced)
       const vab = calculateVabDeduction(monthlySalary, vabEquivalentDays, input.vabDaysYtd, input.dailyDivisor)
-      if (part.qualifies) addQualifyingHours(part.rows)
+      if (part.qualifies) addQualifyingHours(priced)
       lineItems.push({
         item_type: 'vab',
-        description: `VAB (${part.rows.length} dagar${vacationBasisSuffix(part.qualifies)})`,
+        description: `VAB (${priced.length} dagar${vacationBasisSuffix(part.qualifies)})`,
         quantity: r(vabEquivalentDays),
         amount: -shortLeaveDeduction(vabEquivalentDays, vab.deduction),
         ...payslipLineFlags('vab'),
@@ -860,17 +898,21 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
       ? allocateAcrossParts(calendarDeductionFor('parental'), parentalParts)
       : null
     for (const [idx, part] of parentalParts.entries()) {
-      const parentalEquivalentDays = sumDays(part.rows)
+      // Per calendar day under the calendar convention, otherwise per working
+      // day, where a day off deducts nothing.
+      const priced = calendarLongLeave ? part.rows : workingDayRows(part.rows)
+      if (priced.length === 0) continue
+      const parentalEquivalentDays = sumDays(priced)
       const parental = calculateParentalLeaveDeduction(
         monthlySalary,
         parentalEquivalentDays,
         input.parentalDaysPregnancyYtd,
         input.dailyDivisor,
       )
-      if (part.qualifies) addQualifyingHours(part.rows)
+      if (part.qualifies) addQualifyingHours(priced)
       lineItems.push({
         item_type: 'parental_leave',
-        description: `Föräldraledighet (${part.rows.length} dagar${vacationBasisSuffix(part.qualifies)})`,
+        description: `Föräldraledighet (${priced.length} dagar${vacationBasisSuffix(part.qualifies)})`,
         quantity: r(parentalEquivalentDays),
         amount: -(calendarParental ? calendarParental[idx] : shortLeaveDeduction(parentalEquivalentDays, parental.deduction)),
         ...payslipLineFlags('parental_leave'),
@@ -885,15 +927,18 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   // none of the absence 17-17 b §§ list), so the pay never earned lowers the
   // procentregeln base.
   const unpaidLeaveCount = unpaidLeaveDays.length
-  if (unpaidLeaveCount > 0) {
+  // Per calendar day under the calendar convention, otherwise per working
+  // day, where a day off deducts nothing.
+  const unpaidPriced = calendarLongLeave ? unpaidLeaveDays : workingDayRows(unpaidLeaveDays)
+  if (unpaidPriced.length > 0) {
     const dailyRate = r(monthlySalary / (input.dailyDivisor ?? 21))
-    const unpaidEquivalentDays = sumDays(unpaidLeaveDays)
+    const unpaidEquivalentDays = sumDays(unpaidPriced)
     const deduction = calendarLongLeave
       ? calendarDeductionFor('unpaid_leave')
       : shortLeaveDeduction(unpaidEquivalentDays, r(dailyRate * unpaidEquivalentDays))
     lineItems.push({
       item_type: 'unpaid_leave',
-      description: `Tjänstledighet utan lön (${unpaidLeaveCount} dagar)`,
+      description: `Tjänstledighet utan lön (${unpaidPriced.length} dagar)`,
       quantity: r(unpaidEquivalentDays),
       amount: -deduction,
       ...payslipLineFlags('unpaid_leave'),

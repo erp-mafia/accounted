@@ -83,7 +83,7 @@ interface Item {
  * `knowledgeOnly`: the page shows the knowledge kind alone. The kinds and
  * Egna | Upptäck are not offered, whatever the URL says.
  */
-export function Catalog({ hrefBase, catalog, options, overview, usage, own, companyIndustry, client, aiReady, canWrite, onCreate, gate, pending, knowledgeOnly = false }: {
+export function Catalog({ hrefBase, catalog, options, overview, usage, own, companyIndustry, client, aiReady, canWrite, onCreate, gate, pending, slotKnown, knowledgeOnly = false }: {
   hrefBase: string
   catalog: SkillSummary[]
   options: KnowledgeOption[]
@@ -106,6 +106,12 @@ export function Catalog({ hrefBase, catalog, options, overview, usage, own, comp
    * on top, so a connect started from Egna or a search keeps the address.
    */
   pending?: ReactNode
+  /**
+   * False until it is known whether an AI is connected. The connect panel and
+   * the featured item differ in height, so the overview is not shown until the
+   * slot has the one that stays.
+   */
+  slotKnown: boolean
   knowledgeOnly?: boolean
 }) {
   const t = useTranslations('skills_registry')
@@ -284,7 +290,7 @@ export function Catalog({ hrefBase, catalog, options, overview, usage, own, comp
       )}
 
       {view === 'discover' && !listing && (
-        <>
+        <div className={cn('contents', !slotKnown && 'invisible')}>
           {gate ?? (featured && <Featured item={featured} industry={featured.categories.includes(companyIndustry ?? '')} client={client} aiReady={aiReady} overview={overview} />)}
 
           {/* Nothing of the kind at all says so; when the banner already shows the only one, the section is simply left out. */}
@@ -324,7 +330,7 @@ export function Catalog({ hrefBase, catalog, options, overview, usage, own, comp
               </ul>
             </section>
           )}
-        </>
+        </div>
       )}
     </div>
   )

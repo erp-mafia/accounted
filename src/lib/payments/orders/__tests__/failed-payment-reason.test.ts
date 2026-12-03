@@ -20,6 +20,28 @@ describe('failedPaymentReasonText', () => {
     expect(failedPaymentReasonText(t, 'failed', null)).toBe('Banken tog inte emot betalningen.')
   })
 
+  // Codes Open Payments documents (error_messages.md) and Connect's own refusal of a reference
+  // (REFERENCE_INVALID): each reached people as a bare code, after a payment or a BankID.
+  it.each([
+    'AUTHENTICATION_SESSION_EXPIRED',
+    'AUTHENTICATION_SESSION_PSU_CANCELLED',
+    'AUTHENTICATION_SESSION_ONGOING',
+    'BANK_SERVICE_UNAVAILABLE',
+    'RESOURCE_UNKNOWN',
+    'REFERENCE_INVALID',
+  ])('says %s in words, in Swedish and in English', (code) => {
+    for (const [messages, locale] of [[sv, 'sv'], [en, 'en']] as const) {
+      const text = failedPaymentReasonText(bankPayments(messages, locale), 'rejected', code)
+      expect(text, locale).toBe((messages.bank_payments as Record<string, string>)[`provider_${code}`])
+      expect(text, locale).not.toContain(code)
+    }
+  })
+
+  it('names another account as a way out of missing rights, not only the online bank', () => {
+    expect(failedPaymentReasonText(t, 'rejected', 'PSU_RIGHTS_MISSING')).toContain('ett annat konto')
+    expect(failedPaymentReasonText(bankPayments(en, 'en'), 'rejected', 'PSU_RIGHTS_MISSING')).toContain('another account')
+  })
+
   it('speaks English to an English screen', () => {
     expect(failedPaymentReasonText(bankPayments(en, 'en'), 'rejected', 'RAW')).toBe("The bank rejected the payment. The bank's code: RAW.")
   })

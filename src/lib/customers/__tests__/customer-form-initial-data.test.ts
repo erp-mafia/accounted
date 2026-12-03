@@ -56,6 +56,7 @@ const card: Customer = makeCustomer({
   invoice_reference: 'PO-778',
   invoice_marking: '4500012345',
   invoice_send_way: 'peppol',
+  peppol_id: '0088:7300010000001',
   notes: 'Fakturera i slutet av månaden.',
 })
 

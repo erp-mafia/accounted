@@ -42,7 +42,10 @@ import {
   assertCorrectedSalaryRunVerifikatReversible,
   assertSalaryRunVerifikatReversible,
 } from '@/lib/salary/run-verifikat-reversal'
-import { assertExpenseClaimVerifikatReversible } from '@/lib/expenses/claim-verifikat-reversal'
+import {
+  assertExpenseClaimVerifikatReversible,
+  reopenSupplierInvoicesPaidByClaimVerifikat,
+} from '@/lib/expenses/claim-verifikat-reversal'
 
 export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHook[]>([
   // A reversed payment voucher puts the linked invoice or supplier invoice
@@ -205,9 +208,11 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
   // An expense claim's verifikat: refused while the claim stands, since Ta
   // bort on the claim reverses it and removes the claim together, and a paid
   // claim's is corrected instead (lib/expenses/claim-verifikat-reversal.ts).
-  // Ta bort's own storno carries expenseClaimRemoval and passes. A correction
-  // of it carries the claim's pointer (relinkBookedRecordsToEntry) and is
-  // checked by its own id.
+  // Ta bort's own storno carries expenseClaimRemoval and passes. Once
+  // reversed, a supplier invoice it paid (one paid with private funds) is
+  // unpaid again. A correction of it carries the claim's pointer
+  // (relinkBookedRecordsToEntry) and the invoice's payment row
+  // (relinkPaymentRowsToEntry), and is checked and released by its own id.
   {
     id: 'expense-claim-verifikat',
     module: 'expenses',
@@ -217,5 +222,7 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
       if (expenseClaimRemoval) return
       await assertExpenseClaimVerifikatReversible(supabase, companyId, entry.id)
     },
+    afterReversal: ({ supabase, companyId, entry }) =>
+      reopenSupplierInvoicesPaidByClaimVerifikat(supabase, companyId, entry.id),
   },
 ])

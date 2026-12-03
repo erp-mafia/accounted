@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { groupRows } from '@/lib/lists/group-rows'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
@@ -259,7 +259,7 @@ export default function SupplierInvoicesPage() {
   const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
   // The register against 2440, in the top bar: read once the list is on
   // screen, and nothing shows until it has arrived (lib/reports/reskontra-tie.ts).
-  const reskontraTie = useReskontraTie('supplier', {
+  const { tie: reskontraTie, expected: reskontraExpected } = useReskontraTie('supplier', {
     enabled: !isLoading,
     accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
   })
@@ -758,9 +758,13 @@ export default function SupplierInvoicesPage() {
           )}
         </PageHeaderActions>
       </div>
-      {reskontraLine && (
+      {/* Kept from the first paint, so the list does not move when it lands. */}
+      {(reskontraLine || reskontraExpected) && (
         <PageHeaderBelow>
-          <p>{reskontraLine}</p>
+          <p className="min-h-5">
+            {reskontraLine}
+            <span aria-hidden="true" />
+          </p>
         </PageHeaderBelow>
       )}
 
@@ -864,17 +868,16 @@ export default function SupplierInvoicesPage() {
       )}
 
       {isLoading || (historyPending && activeTab === 'paid') ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="ml-auto h-3.5 w-16" />
-              <Skeleton className="hidden h-3.5 w-20 sm:block" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-16', right: true },
+            { bar: 'w-20', cell: 'hidden sm:table-cell', right: true },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailed && invoices.length === 0 ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void fetchInvoices()} />
       ) : filteredInvoices.length === 0 && isSearching ? (

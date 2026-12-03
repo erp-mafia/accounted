@@ -140,6 +140,15 @@ export const enableBankingExtension: Extension = {
       path: '/banks',
       handler: async (_request: Request, ctx: ExtensionContext) => {
         const log = ctx.log
+        // The list is where a new Enable Banking connection starts. Once the
+        // switch campaign is on Enable Banking takes none (the refusals of
+        // /connect and /attach), and after the sunset the provider refuses
+        // every call: there is no bank to offer, so it is not asked. The
+        // empty list leaves the bank-name suggestions (BankNameCombobox) on
+        // their own full list.
+        if (enableBankingClosedToNew()) {
+          return NextResponse.json({ banks: [] })
+        }
         try {
           // Detect PSU type from company entity_type
           let psuType: 'personal' | 'business' = 'business'

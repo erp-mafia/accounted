@@ -27,6 +27,8 @@ import { useBankConnectResume } from '@/components/bank-feed/use-bank-connect-re
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { useOpenPaymentsConnections } from '@/components/bank-feed/use-open-payments-connections'
 import { useBankSwitchCampaign } from '@/components/bank-feed/use-bank-switch-campaign'
+import { replacedAccountContext } from '@/components/bank-feed/connection-kind'
+import { usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { BANK_FILE_IMPORT_PATH, SWITCH_DEEP_LINK_PARAM } from '@/lib/bank-feed/switch-link'
 import { bankCoveredByOpenPayments } from '@/lib/bank-feed/bank-coverage'
 import { useFormat } from '@/lib/hooks/use-format'
@@ -189,6 +191,8 @@ export function ConnectionsSettingsContent() {
   const tIntro = useTranslations('settings_intro')
   const { company, isSandbox, role, entitlementState } = useCompany()
   const companyId = company?.id ?? null
+  // A switch starts on the account type the Enable Banking row read under (a sole trader's private one).
+  const soleTrader = company ? usesPersonnummerAsOrgNumber(company.entity_type) : false
   const [status, setStatus] = useState<Status | null>(null)
   // Påminnelser och inkasso shows only where the installation offers it to
   // this company, or where a connection already exists.
@@ -248,13 +252,13 @@ export function ConnectionsSettingsContent() {
     const row = enableBankingRows.find((r) => r.id === switchId)
     const timer = setTimeout(() => {
       switchHandled.current = true
-      if (row) openBankFlow('switch', { bank: { bic: '', name: row.bank_name ?? '' }, replaceConnectionId: row.id, deadline: switchDeadline })
+      if (row) openBankFlow('switch', { bank: { bic: '', name: row.bank_name ?? '' }, replaceConnectionId: row.id, context: replacedAccountContext(row, soleTrader), deadline: switchDeadline })
       const url = new URL(window.location.href)
       url.searchParams.delete(SWITCH_DEEP_LINK_PARAM)
       window.history.replaceState(window.history.state, '', url.pathname + url.search)
     }, 0)
     return () => clearTimeout(timer)
-  }, [opAvailable, switchId, rowsLoaded, campaignLoaded, enableBankingRows, openBankFlow, switchDeadline])
+  }, [opAvailable, switchId, rowsLoaded, campaignLoaded, enableBankingRows, openBankFlow, switchDeadline, soleTrader])
   const hasSkatteverket = ENABLED_EXTENSION_IDS.has('skatteverket') && !isSandbox
   const hasWhatsApp = ENABLED_EXTENSION_IDS.has('whatsapp-inbox') && !isSandbox
   const hasMail = ENABLED_EXTENSION_IDS.has('mail') && !isSandbox
@@ -556,7 +560,7 @@ export function ConnectionsSettingsContent() {
             <Button
               disabled={!canWrite}
               title={lockedTitle}
-              onClick={() => bankFlow.open('switch', { bank: { bic: '', name: connection.bank_name ?? '' }, replaceConnectionId: connection.id, deadline: switchDeadline })}
+              onClick={() => bankFlow.open('switch', { bank: { bic: '', name: connection.bank_name ?? '' }, replaceConnectionId: connection.id, context: replacedAccountContext(connection, soleTrader), deadline: switchDeadline })}
             >
               {t('switch_connection')}
             </Button>

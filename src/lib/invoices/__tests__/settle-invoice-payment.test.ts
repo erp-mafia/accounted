@@ -40,6 +40,13 @@ vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
   recordInvoiceDuplicateGuardBypass: vi.fn(),
 }))
+// The bank matcher's own rule is pinned by
+// lib/reconciliation/__tests__/voucher-bank-link.test.ts and, on real Postgres,
+// by tests/pg/paid-invoice-meets-open-bank-row.pg.test.ts; here it takes no
+// slot in the queued Supabase mock.
+vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
+  linkOpenBankRowsToVoucher: vi.fn(async () => ({ linked: 0, suggested: 0 })),
+}))
 
 import {
   checkPriorCashRecognition,
@@ -51,6 +58,7 @@ import { createJournalEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import { recordInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { eventBus } from '@/lib/events'
 import { ORE_TOLERANCE } from '@/lib/money'
@@ -599,8 +607,9 @@ describe('settleInvoicePayment', () => {
       expectNothingBooked()
     })
 
-    it('fails closed when no open period takes the installment', async () => {
+    it('fails closed when no open period takes the installment, naming the cause', async () => {
       vi.mocked(createInvoiceCashPartialEntry).mockResolvedValue(null)
+      vi.mocked(findFiscalPeriod).mockResolvedValueOnce(null)
       const { supabase, findCalls } = createQueuedMockSupabase()
       const result = await settleInvoicePayment(
         supabase as unknown as SupabaseClient,
@@ -611,8 +620,8 @@ describe('settleInvoicePayment', () => {
 
       expect(result).toMatchObject({
         ok: false,
-        code: 'INVOICE_PAID_BOOK_FAILED',
-        details: { reason: 'no_journal_entry_created' },
+        code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+        details: { paymentDate: '2026-07-12' },
       })
       expect(findCalls('invoice_payments', 'insert')).toHaveLength(0)
       expect(findCalls('invoices', 'update')).toHaveLength(0)
@@ -884,6 +893,9 @@ describe('settleInvoicePayment', () => {
   })
 
   it('fails closed when no journal entry is produced', async () => {
+    // An open period covers the date: without one the refusal is
+    // INVOICE_PAID_NO_FISCAL_PERIOD (settle-invoice-payment-open-period.test.ts).
+    vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
     vi.mocked(createInvoicePaymentJournalEntry).mockResolvedValue(null)
     const { supabase } = createQueuedMockSupabase()
     const result = await settleInvoicePayment(
@@ -915,6 +927,109 @@ describe('settleInvoicePayment', () => {
       'je-1',
       expect.any(String),
     )
+  })
+
+  // No door that comes here names a bank row, so the payment verifikat asks
+  // the bank matcher for the row the feed brought in already. Without it the
+  // row stayed under Att bokföra beside the verifikat that books it.
+  describe('the payment verifikat meets its open bank row', () => {
+    it('asks for the account the generated entry debits, on the payment date', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+      enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+
+      const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice({ journal_entry_id: 'je-orig' } as Partial<Invoice>),
+        settlementAccountNumber: '1931',
+        paymentSource: 'manual',
+      })
+
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1' })
+      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        'user-1',
+        { journalEntryId: 'je-1', entryDate: '2026-07-12', lines: [{ account_number: '1931' }] },
+        expect.anything(),
+      )
+    })
+
+    it('asks for the person\'s own rows when they wrote the verifikat', async () => {
+      vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
+      vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-own' } as never)
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { ok: true, sek: 1250 } }) // 1510 carries the remainder
+      enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+      enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+      const customLines = [
+        { account_number: '1940', debit_amount: 1250, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 1250 },
+      ]
+
+      const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice({ journal_entry_id: 'je-orig' } as Partial<Invoice>),
+        customLines,
+      })
+
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-own' })
+      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        'user-1',
+        { journalEntryId: 'je-own', entryDate: '2026-07-12', lines: customLines },
+        expect.anything(),
+      )
+    })
+
+    it('asks after an overridden duplicate guard too: the override answers a warning, and the link books nothing', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+      enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+
+      const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice({ journal_entry_id: 'je-orig' } as Partial<Invoice>),
+        duplicateGuardBypass: { user_id: 'user-1', actor_type: 'user' },
+      })
+
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1' })
+      expect(vi.mocked(linkOpenBankRowsToVoucher)).toHaveBeenCalledTimes(1)
+      // The override's record reads the candidates the caller was shown: it
+      // is written before the link takes one of them out of the open rows.
+      expect(vi.mocked(recordInvoiceDuplicateGuardBypass).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(linkOpenBankRowsToVoucher).mock.invocationCallOrder[0],
+      )
+    })
+
+    it('asks nothing for a verifikat it cancelled: a lost race takes no row', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+      enqueue({ data: [] }) // CAS update matched nothing (concurrent settle)
+
+      const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice(),
+      })
+
+      expect(result).toMatchObject({ ok: false, code: 'INVOICE_PAID_RACE' })
+      expect(vi.mocked(linkOpenBankRowsToVoucher)).not.toHaveBeenCalled()
+    })
+
+    it('asks nothing when the payment is refused', async () => {
+      const { supabase } = createQueuedMockSupabase()
+
+      const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+        ...BASE_PARAMS,
+        invoice: payableInvoice(),
+        paymentAmountInInvoiceCurrency: 5000,
+      })
+
+      expect(result).toMatchObject({ ok: false, code: 'MATCH_AMOUNT_EXCEEDS_REMAINING' })
+      expect(vi.mocked(linkOpenBankRowsToVoucher)).not.toHaveBeenCalled()
+    })
   })
 
   // Issue #1259: a fully settled invoice must not keep sibling transactions

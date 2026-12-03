@@ -364,7 +364,9 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
 
   if (!view) {
     return (
-      <div>
+      // flow-root: the first block's margin stayed outside the page otherwise,
+      // and the whole section moved up 8px when the plan was there.
+      <div className="flow-root">
         {header}
         {/* Live region always mounted so the failure is announced when it
             appears, not merely inserted. */}

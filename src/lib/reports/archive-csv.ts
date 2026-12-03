@@ -15,6 +15,7 @@ import type {
   BalanceSheetReport,
 } from '@/types'
 import type { GeneralLedgerReport } from './general-ledger'
+import type { KontoplanExportRow } from './kontoplan-export'
 
 export interface TrialBalanceLike {
   rows: TrialBalanceRow[]
@@ -156,4 +157,47 @@ export function generalLedgerToCsv(report: GeneralLedgerReport): string {
     ])
   }
   return csv(rows)
+}
+
+/** "Standard moms" as the account dialog names it: "Ingen moms" for 0, else "25 %". */
+function standardVatLabel(rate: number | null): string {
+  if (rate === null) return ''
+  return rate === 0 ? 'Ingen moms' : `${Math.round(rate * 100)} %`
+}
+
+/**
+ * A text cell Excel would run as a formula (one starting with =, +, -, @, a
+ * tab or a carriage return), written with a leading apostrophe, which Excel
+ * shows as text.
+ */
+function textCell(value: string | null): string | null {
+  return value !== null && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+}
+
+/**
+ * The kontoplan with each account's moms setting (lib/reports/kontoplan-export.ts).
+ * Its cells are text that may come from another system's file (an account
+ * name, a SRU code, a stored momskod), so every one goes through textCell.
+ */
+export function kontoplanToCsv(
+  rows: readonly KontoplanExportRow[],
+  vatTreatmentName: (treatment: string) => string,
+): string {
+  const out: (string | number | null)[][] = [
+    ['Konto', 'Benämning', 'Status', 'Momskod', 'Standard moms', 'Momsruta', 'SRU-kod'],
+  ]
+  for (const row of rows) {
+    out.push(
+      [
+        row.account_number,
+        row.account_name,
+        row.is_active ? 'Aktiv' : 'Inaktiv',
+        row.vat_treatment ? vatTreatmentName(row.vat_treatment) : '',
+        standardVatLabel(row.vat_rate),
+        row.vat_ruta,
+        row.sru_code,
+      ].map(textCell),
+    )
+  }
+  return csv(out)
 }

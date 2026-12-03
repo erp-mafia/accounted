@@ -74,6 +74,8 @@ import {
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
 import { isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
+import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { failureDescription } from '@/lib/browser/action-failure'
 import {
   ArrowDownTrayIcon,
@@ -263,6 +265,14 @@ function InvoiceSentDocument({ url, label, openLabel }: { url: string; label: st
   )
 }
 
+/** The code of a route's refusal envelope ({ error: { code } }), if it has one. */
+function refusalCode(body: unknown): string | null {
+  const code = (body as { error?: { code?: unknown } } | null)?.error?.code
+  return typeof code === 'string' ? code : null
+}
+
+const PAYMENT_DETAILS_PANEL_ID = 'invoice-payment-details'
+
 export default function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { canWrite } = useCanWrite()
   const { company, isSandbox, role: companyRole } = useCompany()
@@ -284,6 +294,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const tReminders = useTranslations('reminders_setup')
   // The editor's sentence for a plan without email_send, so both say the same.
   const tShell = useTranslations('invoice_editor_shell')
+  const tPaymentDetails = useTranslations('invoice_payment_details')
   const locale = useLocale()
   const downloadLocale: ErrorLocale = locale.startsWith('sv') ? 'sv' : 'en'
   const downloadFailureCopy = {
@@ -311,6 +322,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // user originally asked for (open in the browser vs save the file), not
   // silently switch mechanism (#1190).
   const [pdfIntent, setPdfIntent] = useState<'download' | 'preview'>('download')
+  // A PDF the route refused for want of payment details: the panel opens
+  // with its fields, and once they are saved the download runs again (a
+  // preview is offered on the saved toast: a new tab needs a click).
+  const [payeeFixFor, setPayeeFixFor] = useState<'download' | 'preview' | null>(null)
   // Payment history backing the new Betalningsstatus card. Fetched alongside
   // the invoice itself so the card stays in sync with paid_amount /
   // remaining_amount on the invoice row.
@@ -1207,6 +1222,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           setPdfArchiveIssue('document')
           return
         }
+        if (
+          result.reason === 'server'
+          && refusalCode(result.body) === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING'
+          && fixesPaymentDetailsHere()
+        ) {
+          askPaymentDetails('download')
+          return
+        }
         toast({
           title: t('pdf_download_failed_title'),
           description: failureDescription(result, downloadFailureCopy),
@@ -1254,6 +1277,32 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       context: 'invoice',
       statusCode: response.status,
     })
+  }
+
+  // Whether the page's payment-details panel can take a refusal for want of
+  // payment details: a draft, opened by someone who may write. A viewer, or
+  // an issued invoice, gets the refusal's own sentence as before: the panel
+  // changes the company's default payee, which is no fix for a sent invoice.
+  function fixesPaymentDetailsHere(): boolean {
+    return canWrite && !!invoice && isEditableInvoiceDraft(invoice)
+  }
+
+  // The PDF route refused for want of payment details: the page's panel
+  // takes it from here, with its fields open, where the person can see it.
+  function askPaymentDetails(intent: 'download' | 'preview') {
+    setPayeeFixFor(intent)
+    window.setTimeout(() => {
+      document.getElementById(PAYMENT_DETAILS_PANEL_ID)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 0)
+  }
+
+  // The panel saved the details and the settings cache is refetched: a
+  // refused download runs again (the person already chose it, the draft
+  // prompt included). A preview waits for the saved toast's own button.
+  async function handlePaymentDetailsSaved() {
+    const intent = payeeFixFor
+    setPayeeFixFor(null)
+    if (intent === 'download') await downloadPDF({ asDraft: true })
   }
 
   async function downloadPDF(options?: { asDraft?: boolean }) {
@@ -1674,6 +1723,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       })
       if (!probe.ok) {
         tab.close()
+        const refusal = await probe.clone().json().catch(() => null)
+        if (refusalCode(refusal) === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING' && fixesPaymentDetailsHere()) {
+          askPaymentDetails('preview')
+          return
+        }
         toast({
           title: t('pdf_preview_failed_title'),
           description: await describePdfRouteFailure(probe),
@@ -1887,7 +1941,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   }
 
   if (isLoading) {
-    return <DetailPageSkeleton cards={3} />
+    return <DetailPageSkeleton layout="document" />
   }
 
   // A pager step that failed leaves the previous invoice in state: never show
@@ -2025,6 +2079,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // in place (header + lines) via /invoices/{id}/edit. Sent/paid invoices are
   // immutable (BFL); they are corrected with a credit note instead.
   const isEditableDraft = isEditableInvoiceDraft(invoice)
+  // A draft with nothing to pay to in its currency: the send, the PDF and the
+  // e-faktura all refuse it (hasRequiredInvoicePaymentAccount), so the page
+  // says so first and the panel fixes it in place.
+  const payeeGap =
+    isEditableDraft && !!companySettings && !hasRequiredInvoicePaymentAccount(companySettings, invoice)
+  const showPayeePanel = canWrite && (payeeGap || payeeFixFor !== null)
   const isCopyable = canCopyInvoice(invoice)
   // ROT/RUT (fakturamodellen): the customer owes total minus the deduction and
   // the rest is claimed from Skatteverket. Same helper as the PDF and the
@@ -2855,6 +2915,23 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           invoice is what it is. A non-momsregistrerad seller charges nothing
           and has nothing to explain. After a successful check the invoice is
           refetched so the sentence flips to what the lines still carry. */}
+      {showPayeePanel && (
+        <div id={PAYMENT_DETAILS_PANEL_ID} className="print:hidden">
+          <InvoicePaymentDetailsPanel
+            currency={invoice.currency}
+            canEditCompany={companyRole === 'owner' || companyRole === 'admin'}
+            collapsed
+            formOpen={payeeFixFor !== null}
+            onSaved={handlePaymentDetailsSaved}
+            savedAction={
+              payeeFixFor === 'preview'
+                ? { label: tPaymentDetails('preview'), onClick: () => previewPDF({ asDraft: true }) }
+                : undefined
+            }
+          />
+        </div>
+      )}
+
       {isEditableDraft && vatRegistered !== false && customer && (
         <VatTreatmentNotice
           customer={customer}
@@ -2863,8 +2940,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             .map((item) => item.vat_rate ?? 0)}
           onValidated={canWrite ? () => void fetchInvoice() : undefined}
           editHref={canWrite ? `/invoices/${invoice.id}/edit` : undefined}
-          // One ochre sentence per page: a failed refresh or Peppol delivery holds it.
-          tone={peppolAttention || loadFailed ? 'muted' : 'attn'}
+          // One ochre sentence per page: a failed refresh, a Peppol delivery
+          // or missing payment details holds it.
+          tone={peppolAttention || loadFailed || showPayeePanel ? 'muted' : 'attn'}
         />
       )}
 

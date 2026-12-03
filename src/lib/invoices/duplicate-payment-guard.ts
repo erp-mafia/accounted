@@ -86,6 +86,24 @@ export function counterpartySearchTerms(name: string | null | undefined): string
 }
 
 /**
+ * The words of a bank row's text, cut the way a counterparty name is cut
+ * into its needle and ranking terms: lower-cased, split on whitespace,
+ * everything but letters and digits stripped. For asking whether the text
+ * carries a whole word of a name, where the needle probe asks only for a
+ * substring ("jan" sits inside "januari").
+ */
+export function textWords(text: string | null | undefined): Set<string> {
+  if (!text) return new Set()
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/\s+/)
+      .map((token) => token.replace(NON_NAME_CHARS, ''))
+      .filter((token) => token.length > 0),
+  )
+}
+
+/**
  * ONE logic expression per currency sweep: the currency predicate AND the
  * counterparty probe, nested so the whole thing rides a single `or=` query
  * parameter.

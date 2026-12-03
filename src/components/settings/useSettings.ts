@@ -11,6 +11,7 @@ import useSWR from 'swr'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
 import { isFirstLoadPending } from '@/lib/reference-data/first-load'
+import { sessionRefused } from '@/lib/http/failed-request'
 import type { CompanySettings } from '@/types'
 
 export interface SettingsState {
@@ -26,6 +27,17 @@ export interface SettingsState {
   loadFailed: boolean
   updateSettings: (updates: Partial<CompanySettings>) => void
   refetch: () => Promise<void>
+}
+
+/**
+ * Whether SWR asks again after a failed settings read. Not when PostgREST
+ * refused the session (sessionRefused): a signed-out tab reads as the
+ * anonymous role, and a refused token is a 401 too. Anything else (the
+ * network, a server error) is retried as before, the predicate form the salary
+ * bank list uses (PaymentBankList).
+ */
+function retriesSettingsRead(failure: unknown): boolean {
+  return !sessionRefused(failure)
 }
 
 /**
@@ -56,14 +68,16 @@ export function useCompanySettings(): SettingsState {
       // throwing PGRST116: a company created outside the onboarding flow may
       // have no company_settings row yet, and that must not be treated as a
       // hard error mid-query (it's surfaced as `error` below once settled).
-      const { data, error: queryError } = await supabase
+      const { data, error: queryError, status } = await supabase
         .from('company_settings')
         .select('*')
         .eq('company_id', id)
         .maybeSingle()
-      if (queryError) throw queryError
+      // With its HTTP status, for retriesSettingsRead.
+      if (queryError) throw Object.assign(queryError, { status })
       return data as CompanySettings | null
     },
+    { shouldRetryOnError: retriesSettingsRead },
   )
 
   const updateSettings = useCallback(

@@ -60,7 +60,7 @@ import {
   rutorChangeOfLines,
   type VoucherImpactLine,
 } from './voucher-vat-impact'
-import type { VatFilingRecord } from './filing-record'
+import { vatSubmissionStateKey, type VatFilingRecord } from './filing-record'
 import { listVatFilings } from './filing-record-store'
 
 const log = createLogger('vat/filed-period-changes')
@@ -252,11 +252,6 @@ export function filingBaseline(
   return endOfDayIsoStockholm(filing.filed_on > filing.period_end ? filing.filed_on : filing.period_end)
 }
 
-/** The extension's key for a period's submission state: the period's last month, YYYYMM. */
-function submissionKey(filing: Pick<VatFilingRecord, 'period_end'>): string {
-  return `submission_${filing.period_end.slice(0, 4)}${filing.period_end.slice(5, 7)}`
-}
-
 /**
  * When each period was last signed through the Skatteverket connection, by
  * submission key: the kvittens cron's updatedAt on a `signed` submission
@@ -332,7 +327,8 @@ export async function withChangesAfterFiling(
 ): Promise<VatFilingRecordWithChange[]> {
   if (filings.length === 0) return []
   const signings = await connectionSignings(supabase, companyId)
-  const baselineOf = (filing: VatFilingRecord) => filingBaseline(filing, signings.get(submissionKey(filing)))
+  const baselineOf = (filing: VatFilingRecord) =>
+    filingBaseline(filing, signings.get(vatSubmissionStateKey(filing.period_end)))
   const earliest = filings.map(baselineOf).reduce((min, at) => (instant(at) < instant(min) ? at : min))
   // The verifikat posted into each filed period after its baseline, read for
   // every filing at once (a few at a time): the VAT page waits on this, and a

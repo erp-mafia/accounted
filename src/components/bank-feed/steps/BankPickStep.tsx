@@ -8,7 +8,7 @@ import { SettingsSeg } from '@/components/settings/SettingsRows'
 import { BankList, OpenPaymentsBankMark } from '../BankList'
 import { bankReached } from '@/lib/bank-feed/bank-coverage'
 import { bankGuideUrl, bankPrerequisiteKey, bankRequiresOffice } from '../bank-help'
-import { bankDetailsSettled, officeChoiceMissing, type FlowAction, type FlowState } from '../connect-flow-reducer'
+import { bankDetailsSettled, flowAccountContext, officeChoiceMissing, type FlowAction, type FlowState } from '../connect-flow-reducer'
 import type { AccountContext, OpenPaymentsBank } from '../open-payments-client'
 import { AffiliatePicker } from './AffiliatePicker'
 import { actionsForAffiliateResult, flowBankFromList, type SparbankGroup } from '../bank-search-results'
@@ -102,7 +102,7 @@ export function BankPickStep({ state, dispatch, banks, banksFailed, sparbanker =
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[13px]">
           <span className="text-muted-foreground">{t('context_label')}</span>
           <SettingsSeg<AccountContext>
-            value={state.context ?? 'corporate'}
+            value={flowAccountContext(state)}
             onChange={(context) => dispatch({ type: 'context_set', context })}
             aria-label={t('context_label')}
             options={[

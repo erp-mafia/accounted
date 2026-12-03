@@ -15,9 +15,13 @@
  *
  * Every upload is verified against the `content_hash` Dropbox reports. A
  * silently corrupted backup is worse than a failed one.
+ *
+ * Every request carries the caller's execution deadline when there is one
+ * (lib/http/execution-budget.ts), as the Drive client's do.
  */
 
 import { createHash } from 'node:crypto'
+import { fetchInExecutionBudget } from '@/lib/http/execution-budget'
 import type { FileBytes } from './cloud-provider'
 import { uploadChunks } from './upload-chunks'
 
@@ -248,7 +252,7 @@ async function contentFetch(
   let lastErr: unknown = null
   for (let attempt = 0; attempt < CHUNK_MAX_ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(`${CONTENT_API}${endpoint}`, {
+      const res = await fetchInExecutionBudget(`${CONTENT_API}${endpoint}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${accessToken}`,

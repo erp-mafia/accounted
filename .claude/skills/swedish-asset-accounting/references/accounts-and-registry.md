@@ -202,7 +202,7 @@ Immediate expensing permitted for:
 | 2024 | 57,300 kr | **28,650 kr** |
 | 2025 | 58,800 kr | **29,400 kr** |
 | 2026 | 59,200 kr | **29,600 kr** |
-| 2027 | 59,600 kr | **29,800 kr** (calculated by SCB, not yet formally set) |
+| 2027 | 59,600 kr | **29,800 kr** (PBB set in SFS 2026:1779) |
 
 Measured excluding deductible VAT.
 

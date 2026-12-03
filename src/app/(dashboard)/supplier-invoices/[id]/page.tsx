@@ -52,6 +52,7 @@ import { AccountChip } from '@/components/ui/account-chip'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import TemplatePicker from '@/components/transactions/TemplatePicker'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
+import JournalEntryAttachments from '@/components/bookkeeping/JournalEntryAttachments'
 import { AccrualLineInfo, useInvoiceAccrualSchedules } from '@/components/bookkeeping/AccrualLineInfo'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import useSWR from 'swr'
@@ -191,6 +192,32 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
         <DocumentViewButton documentId={documentId} label={openLabel} />
       </div>
     </div>
+  )
+}
+
+/**
+ * Every underlag on the invoice's registration verifikat, the invoice's own
+ * file among them, in the verifikat page's list: a paper invoice photographed
+ * page by page arrives as several documents, and the pages after the first
+ * are linked to the verifikat. "Välj från inkorgen" and "Lägg till underlag"
+ * link through the same doors as on the verifikat page, and a link only adds:
+ * a document on a verifikat stays (arkivering, BFL 7 kap). The parent keys
+ * it by the verifikat, so the pager's next invoice starts from its own count.
+ */
+function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
+  const t = useTranslations('supplier_invoice_detail')
+  const [count, setCount] = useState(0)
+  return (
+    <DetailSection
+      kicker={t('underlag_title')}
+      aside={
+        count > 0 ? (
+          <span className="text-xs tabular-nums text-muted-foreground">{t('underlag_count', { count })}</span>
+        ) : undefined
+      }
+    >
+      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={setCount} variant="section" />
+    </DetailSection>
   )
 }
 
@@ -648,7 +675,7 @@ export default function SupplierInvoiceDetailPage() {
   }, [creditOnArrival, invoice, params.id, canWrite, router, handleCredit])
 
   if (isLoading) {
-    return <DetailPageSkeleton cards={3} />
+    return <DetailPageSkeleton layout="document" />
   }
 
   // A pager step that failed leaves the previous invoice in state: never show
@@ -1157,6 +1184,16 @@ export default function SupplierInvoiceDetailPage() {
           {/* The supplier's own document, shown as the file itself. */}
           {invoice.document_id && (
             <SupplierInvoiceDocument documentId={invoice.document_id} openLabel={t('view_document')} />
+          )}
+
+          {/* All of the invoice's underlag, the pages after the first among
+              them. Before the invoice is booked there is no verifikat to hold
+              them, and the invoice's own file above is what the page shows. */}
+          {invoice.registration_journal_entry_id && (
+            <RegistrationUnderlag
+              key={invoice.registration_journal_entry_id}
+              journalEntryId={invoice.registration_journal_entry_id}
+            />
           )}
 
           {/* Invoice lines: the list-page table idiom straight on the panel, with

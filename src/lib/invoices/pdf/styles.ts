@@ -4,7 +4,7 @@
  * (lib/invoices/pdf/geometry.ts).
  */
 import { StyleSheet } from '@react-pdf/renderer'
-import type { CompanySettings } from '@/types'
+import { INVOICE_LAYOUTS, type CompanySettings, type InvoiceLayout } from '@/types'
 import {
   BUNDLED_INVOICE_FONT_FAMILIES,
   DEFAULT_INVOICE_ACCENT_COLOR,
@@ -92,13 +92,44 @@ export interface InvoiceBranding {
   headerText?: string | null
   /** Optional footer text: one line in the footer, above the statutory line. */
   footerText?: string | null
+  /** The layout (INVOICE_LAYOUT_SPECS). Default 'standard'. */
+  layout?: InvoiceLayout | null
 }
 
 export interface ResolvedBranding {
   primaryColor: string
   accentColor: string
   fontFamily: string
+  layout: InvoiceLayout
 }
+
+/**
+ * What each layout (company_settings.invoice_layout) arranges differently.
+ * Every layout prints the same fields in the same zones (ML 17 kap 24 §:
+ * the dates, the number, both parties, the rows, the totals) and the same
+ * payment area; only the identity band and the line table's rules differ.
+ * No layout changes a row's height or the table's column widths, so the
+ * row fitting in text-fit.ts and the page breaks hold for all three.
+ *
+ *   band   logo_and_title      logo left, title and number right, then the
+ *                              dates, the seller and the customer in three
+ *                              columns (standard)
+ *          customer_top_right  logo left, the customer top right as in a
+ *                              letter; the title under them, then the
+ *                              dates and the seller
+ *          centred_logo        logo centred, the title and number on one
+ *                              centred line, then the three columns
+ *   table  hairlines           the header over an ink rule, rows on hairlines
+ *          ruled               the header between two ink rules, every row
+ *                              on a visible rule
+ *          striped             the header over an ink rule, every other row
+ *                              on a tint, no rules between rows
+ */
+export const INVOICE_LAYOUT_SPECS = {
+  standard: { band: 'logo_and_title', table: 'hairlines' },
+  letter: { band: 'customer_top_right', table: 'ruled' },
+  centered: { band: 'centred_logo', table: 'striped' },
+} as const satisfies Record<InvoiceLayout, { band: string; table: string }>
 
 const ALLOWED_FONTS = new Set<string>([
   ...STANDARD_PDF_FONT_FAMILIES,
@@ -123,6 +154,7 @@ export function brandingFromCompanySettings(
     fontFamily: (company as CompanySettings).invoice_font_family ?? undefined,
     headerText: (company as CompanySettings).invoice_header_text ?? null,
     footerText: (company as CompanySettings).invoice_footer_text ?? null,
+    layout: (company as CompanySettings).invoice_layout ?? undefined,
   }
 }
 
@@ -130,6 +162,12 @@ const DEFAULT_BRANDING: ResolvedBranding = {
   primaryColor: DEFAULT_INVOICE_PRIMARY_COLOR,
   accentColor: DEFAULT_INVOICE_ACCENT_COLOR,
   fontFamily: 'Helvetica',
+  layout: 'standard',
+}
+
+/** A stored layout the renderer knows, else the standard one. */
+function resolveLayout(layout: unknown): InvoiceLayout {
+  return (INVOICE_LAYOUTS as readonly unknown[]).includes(layout) ? (layout as InvoiceLayout) : 'standard'
 }
 
 export function resolveBranding(branding: InvoiceBranding | undefined): ResolvedBranding {
@@ -144,6 +182,7 @@ export function resolveBranding(branding: InvoiceBranding | undefined): Resolved
     primaryColor: branding.primaryColor || DEFAULT_BRANDING.primaryColor,
     accentColor: branding.accentColor || DEFAULT_BRANDING.accentColor,
     fontFamily,
+    layout: resolveLayout(branding.layout),
   }
 }
 
@@ -156,9 +195,31 @@ const INK = '#1a1a1a'
 const HAIRLINE = '#e2e2df'
 const OUTLINE = '#d6d6d2'
 const SURFACE = '#f5f5f2'
+const PAPER = '#ffffff'
+
+/**
+ * The gap above the title row in the bands that do not put the title beside
+ * the logo (INVOICE_LAYOUT_SPECS). Where the stamp sits, per band: the
+ * standard band holds it in its free space under the title; the letter band
+ * at the right end of its title row, clear of the customer block above it;
+ * the centred band in the logo row's right-hand strip (below), clear of the
+ * centred title whatever the length of its number.
+ */
+const TITLE_ROW_GAP_PT = { customer_top_right: 14, centred_logo: 10 } as const
+/**
+ * The centred band's logo slot leaves this strip free on each side, wider
+ * than the widest stamp with its tilt (about 150pt), so the stamp in the
+ * right-hand strip never meets the logo.
+ */
+const CENTRED_STAMP_STRIP_PT = 160
+export const CENTRED_LOGO_SLOT_WIDTH_PT = Math.floor(CONTENT_WIDTH_PT - 2 * CENTRED_STAMP_STRIP_PT)
+/** Band-relative top of the stamp in the centred band: the middle of the logo row. */
+const CENTRED_STAMP_TOP_PT = 18
 
 export function createStyles(branding?: InvoiceBranding) {
   const b = resolveBranding(branding)
+  const spec = INVOICE_LAYOUT_SPECS[b.layout]
+  const centred = spec.band === 'centred_logo'
   return StyleSheet.create({
     page: {
       paddingTop: PAGE_PADDING_TOP_PT,
@@ -182,7 +243,8 @@ export function createStyles(branding?: InvoiceBranding) {
     },
     logoSlot: {
       height: LOGO_SLOT_HEIGHT_PT,
-      width: LOGO_SLOT_WIDTH_PT,
+      width: centred ? CENTRED_LOGO_SLOT_WIDTH_PT : LOGO_SLOT_WIDTH_PT,
+      ...(centred ? { alignSelf: 'center' as const } : {}),
     },
     logo: {
       // The image box IS the slot: the logo is scaled to fit inside it
@@ -190,20 +252,30 @@ export function createStyles(branding?: InvoiceBranding) {
       // near-square logo would be indented by half the leftover width, while
       // a wide banner logo fills the slot; anchoring makes every aspect ratio
       // start at the margin.
-      width: LOGO_SLOT_WIDTH_PT,
+      width: centred ? CENTRED_LOGO_SLOT_WIDTH_PT : LOGO_SLOT_WIDTH_PT,
       height: LOGO_SLOT_HEIGHT_PT,
       objectFit: 'contain',
-      objectPosition: 'left top',
+      // Centred in the centred band, so a narrow logo sits on the axis.
+      objectPosition: centred ? 'center top' : 'left top',
     },
     slotName: {
       fontSize: 15,
       fontWeight: 'bold',
       maxLines: 2,
       textOverflow: 'ellipsis',
+      ...(centred ? { textAlign: 'center' as const } : {}),
     },
-    titleBlock: {
-      alignItems: 'flex-end',
-      maxWidth: 270,
+    titleBlock:
+      spec.band === 'logo_and_title'
+        ? { alignItems: 'flex-end', maxWidth: 270 }
+        : centred
+          // Title and number on one centred line.
+          ? { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end' }
+          : { alignItems: 'flex-start', maxWidth: 270 },
+    // The title's own row in the bands that do not put it beside the logo;
+    // the stamp sits at its right end, out of the flow.
+    titleRow: {
+      marginTop: spec.band === 'logo_and_title' ? 0 : TITLE_ROW_GAP_PT[spec.band],
     },
     title: {
       fontSize: 22,
@@ -211,11 +283,9 @@ export function createStyles(branding?: InvoiceBranding) {
       color: b.primaryColor,
       letterSpacing: 0.3,
     },
-    titleNumber: {
-      marginTop: 4,
-      fontSize: 9.5,
-      color: b.accentColor,
-    },
+    titleNumber: centred
+      ? { marginLeft: 8, marginBottom: 3, fontSize: 9.5, color: b.accentColor }
+      : { marginTop: 4, fontSize: 9.5, color: b.accentColor },
     headerText: {
       marginTop: 4,
       maxWidth: HEADER_TEXT_MAX_WIDTH_PT,
@@ -223,6 +293,13 @@ export function createStyles(branding?: InvoiceBranding) {
       color: b.accentColor,
       maxLines: 1,
       textOverflow: 'ellipsis',
+      ...(centred ? { alignSelf: 'center' as const, textAlign: 'center' as const } : {}),
+    },
+    // The customer block at the top right of the letter band: the same
+    // lines as the customer column, as wide as a column can be beside the
+    // logo slot.
+    bandCustomer: {
+      width: CONTENT_WIDTH_PT - LOGO_SLOT_WIDTH_PT - 40,
     },
     meta: {
       flexDirection: 'row',
@@ -271,25 +348,46 @@ export function createStyles(branding?: InvoiceBranding) {
       fontSize: 8,
     },
 
-    // Zone C: the rows.
-    tableHeader: {
-      flexDirection: 'row',
-      borderBottomWidth: 0.75,
-      borderBottomColor: INK,
-      paddingBottom: 5,
-      marginBottom: 1,
-    },
+    // Zone C: the rows. The ruled header puts its second rule on top and
+    // splits the padding, so it is exactly as tall as the others: 6.75pt
+    // around the label in every layout.
+    tableHeader:
+      spec.table === 'ruled'
+        ? {
+            flexDirection: 'row',
+            borderTopWidth: 0.75,
+            borderTopColor: INK,
+            borderBottomWidth: 0.75,
+            borderBottomColor: INK,
+            paddingTop: 2.5,
+            paddingBottom: 2.5,
+            marginBottom: 0.25,
+          }
+        : {
+            flexDirection: 'row',
+            borderBottomWidth: 0.75,
+            borderBottomColor: INK,
+            paddingBottom: 5,
+            marginBottom: 1,
+          },
     tableHeaderText: {
       fontSize: 7,
       color: b.accentColor,
       textTransform: 'uppercase',
       letterSpacing: 0.6,
     },
+    // Every row keeps its rule's width (TABLE_ROW_CHROME_PT); striped rows
+    // paint it in their own colour, so it does not show.
     tableRow: {
       flexDirection: 'row',
       paddingVertical: TABLE_ROW_PADDING_PT,
       borderBottomWidth: TABLE_ROW_RULE_PT,
-      borderBottomColor: HAIRLINE,
+      borderBottomColor: spec.table === 'ruled' ? OUTLINE : spec.table === 'striped' ? PAPER : HAIRLINE,
+    },
+    // Every other row of the striped table (the second, fourth, ...).
+    tableRowStripe: {
+      backgroundColor: SURFACE,
+      borderBottomColor: SURFACE,
     },
     // Printed first when invoice_show_article_number is on and a row has one.
     colArticleNumber: {
@@ -647,7 +745,7 @@ export function createStyles(branding?: InvoiceBranding) {
     // buyer column, clear of any logo.
     stampFrame: {
       position: 'absolute',
-      top: STAMP_TOP_PT,
+      top: spec.band === 'logo_and_title' ? STAMP_TOP_PT : centred ? CENTRED_STAMP_TOP_PT : 2,
       right: 2,
     },
     stampPaid: {

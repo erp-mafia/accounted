@@ -7,13 +7,19 @@ vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: () => ({})
 vi.mock('@/lib/digital-mailboxes/sweep', () => ({ sweepDigitalMailboxes: sweep }))
 vi.mock('@/lib/digital-mailboxes/connect', () => ({ checkPendingSenderRequests: checkSenders }))
 
-import { GET } from '../route'
+import { RECEIVE_SYNC_LEASE_MS } from '@/lib/digital-mailboxes/connections'
+import { GET, maxDuration } from '../route'
 
 describe('GET /api/digital-mailboxes/cron', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubEnv('CRON_SECRET', 'cron-secret')
     checkSenders.mockResolvedValue({ checked: 0, activated: 0, rejected: 0, deferred: 0, errors: [] })
+  })
+
+  it('ends every mailbox run of the sweep before its lease runs out', () => {
+    // A run lives at most as long as this function; the lease that keeps a second run out must outlast it.
+    expect(RECEIVE_SYNC_LEASE_MS).toBeGreaterThan(maxDuration * 1000)
   })
 
   it('returns 401 without the cron secret', async () => {

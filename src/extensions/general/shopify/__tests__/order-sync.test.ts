@@ -16,6 +16,7 @@ vi.mock('@/lib/webshop-orders/ingest', () => ({
 }))
 
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
+import { buildOrderBookingLines } from '@/lib/webshop-orders/booking-lines'
 import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
 import { encryptCredential } from '../lib/credentials'
 import {
@@ -270,12 +271,57 @@ describe('buildVatBreakdown', () => {
     expect(buildVatBreakdown(order)).toEqual([{ rate: 0, net: 900, tax: 0 }])
   })
 
-  it('leaves öre-level drift to the booking residual instead of a fake 0%-sale', () => {
+  it('gives one rate the whole net: the total less its tax, not tax / rate', () => {
+    // Shopify rounds tax per line (and per presentment currency), so the
+    // charged tax / 25% is 402.40 while the sale without VAT is 402.61.
+    const order = makeOrder({
+      totalPriceSet: money('503.21'),
+      taxLines: [taxLine(25, '100.60')],
+    })
+    expect(buildVatBreakdown(order)).toEqual([{ rate: 25, net: 402.61, tax: 100.6 }])
+  })
+
+  it('folds öre-level drift into the one rate instead of a fake 0%-sale', () => {
     const order = makeOrder({
       totalPriceSet: money('1250.30'),
       taxLines: [taxLine(25, '250.00')],
     })
-    expect(buildVatBreakdown(order)).toEqual([{ rate: 25, net: 1000, tax: 250 }])
+    expect(buildVatBreakdown(order)).toEqual([{ rate: 25, net: 1000.3, tax: 250 }])
+  })
+
+  it('leaves drift across several rates to the booking residual', () => {
+    // Which rate the 0.20 belongs to is not known, so no rate gets it.
+    const order = makeOrder({
+      totalPriceSet: money('1362.20'),
+      taxLines: [taxLine(12, '12.00'), taxLine(25, '250.00')],
+    })
+    expect(buildVatBreakdown(order)).toEqual([
+      { rate: 25, net: 1000, tax: 250 },
+      { rate: 12, net: 100, tax: 12 },
+    ])
+  })
+
+  it('books a one-rate order with no öresavrundning line', () => {
+    const breakdown = buildVatBreakdown(
+      makeOrder({ totalPriceSet: money('503.21'), taxLines: [taxLine(25, '100.60')] }),
+    )
+    const lines = buildOrderBookingLines({
+      order: {
+        row_type: 'order',
+        order_number: '#1001',
+        payment_method: 'shopify_payments',
+        payment_method_title: 'shopify_payments',
+        currency: 'SEK',
+        total: 503.21,
+        total_tax: 100.6,
+        total_sek: 503.21,
+        exchange_rate: 1,
+        vat_breakdown: breakdown,
+      },
+    })
+    expect(lines.find((l) => l.account_number === '3740')).toBeUndefined()
+    expect(lines.find((l) => l.account_number === '3001')?.credit_amount).toBe(402.61)
+    expect(lines.find((l) => l.account_number === '2611')?.credit_amount).toBe(100.6)
   })
 
   it('refuses a breakdown when a charged tax has no reported rate', () => {
@@ -303,6 +349,13 @@ describe('buildRefundVatBreakdown', () => {
     // 250 / 1250 = 20% of {net 1000, tax 250}.
     expect(breakdown).toEqual([{ rate: 25, net: 200, tax: 50 }])
     expect(totalTax).toBe(50)
+  })
+
+  it('refunds a one-rate order at its true net, leaving nothing for öresavrundning', () => {
+    const order = makeOrder({ totalPriceSet: money('503.21'), taxLines: [taxLine(25, '100.60')] })
+    const { breakdown } = buildRefundVatBreakdown(order, makeRefund({ totalRefundedSet: money('333.33') }))
+    // tax / rate would give net 266.55 and leave 0.14 of the refund uncovered.
+    expect(breakdown).toEqual([{ rate: 25, net: 266.69, tax: 66.64 }])
   })
 
   it('still prorates the parent TOTAL tax when per-rate bucketing is refused', () => {

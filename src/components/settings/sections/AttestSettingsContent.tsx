@@ -6,7 +6,6 @@ import { CheckIcon, ChevronDownIcon, XMarkIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
 import {
@@ -18,6 +17,7 @@ import {
   SettingsSelect,
   SETTINGS_SELECT_TRIGGER_CLASS,
 } from '@/components/settings/SettingsRows'
+import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { byteOrder, sameIdSet } from '@/lib/supplier-invoices/attest-policy'
@@ -267,10 +267,9 @@ export function AttestSettingsContent() {
   }
   if (!data || !draft) {
     return (
-      <div className="space-y-4">
+      <div>
         <SettingsSectionHeader title={tNav('attest')} intro={tIntro('attest')} />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
+        <SettingsLoadingSkeleton groups={[3]} />
       </div>
     )
   }

@@ -148,6 +148,15 @@ describe('the payment signing token routes refuse what is not a live link', () =
     expect((await poll(post(`/api/betala/${token}/signing/${BATCH}/poll`, { personal_number: PN }), idParams(token, BATCH))).status).toBe(404)
   })
 
+  it('answers a failed read of the link as a server error, never as a link that is gone', async () => {
+    const token = freshToken()
+    db.setTable('payment_signing_links', { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const polled = await poll(post(`/api/betala/${token}/signing/${BATCH}/poll`, { personal_number: PN }), idParams(token, BATCH))
+    expect(polled.status).toBeGreaterThanOrEqual(500)
+    expect((await basket(createMockRequest(`/api/betala/${token}`), tokenParams(token))).status).toBeGreaterThanOrEqual(500)
+    expect(signing.pollPaymentSigning).not.toHaveBeenCalled()
+  })
+
   it('answers 429 RATE_LIMITED past 60 requests per token in ten minutes; the poll has its own budget', async () => {
     const token = freshToken()
     db.setTable('payment_signing_links', { data: link({ batch_id: BATCH }) })

@@ -69,6 +69,16 @@ const EXTENSION_TYPES: Record<string, string> = {
 }
 
 /**
+ * The extension a type is known by (.xlsx for Excel's type), for telling a
+ * person which kind of file was refused. Null for a type the map does not
+ * name: the caller then speaks of the file without one.
+ */
+export function extensionForType(type: string): string | null {
+  const ext = Object.entries(EXTENSION_TYPES).find(([, t]) => t === type)?.[0]
+  return ext ? `.${ext}` : null
+}
+
+/**
  * What browsers declare for a .csv besides text/csv: Windows maps the
  * extension to Excel's type when Excel is installed, and some systems call it
  * plain text. The bytes are still CSV text, and the server's content check
@@ -76,6 +86,14 @@ const EXTENSION_TYPES: Record<string, string> = {
  * corrected to text/csv instead of letting the check refuse a real CSV.
  */
 const CSV_ALIASES = new Set(['application/vnd.ms-excel', 'text/plain', 'application/csv', 'text/x-csv', 'text/comma-separated-values'])
+
+/**
+ * Spellings of a JPEG's type that are not image/jpeg: image/jpg, which mail
+ * clients send for a photo (a .JPG receipt mailed to the inbox, prod
+ * 2026-11-24), and Internet Explorer's image/pjpeg. The bytes are a JPEG, and
+ * the server's content check reads them as one under image/jpeg.
+ */
+const JPEG_ALIASES = new Set(['image/jpg', 'image/pjpeg'])
 
 /**
  * What the invoice inbox takes, and with it every flow that hands a receipt or
@@ -129,12 +147,13 @@ function extensionOf(name: string | null | undefined): string {
   return dot >= 0 ? lower.slice(dot + 1) : ''
 }
 
-/** The declared type, or the one the file extension implies when the browser declared none, only the generic one, or a known alias of CSV. */
+/** The declared type, or the one the file extension implies when the browser declared none, only the generic one, or a known alias of CSV; a known alias of JPEG reads as image/jpeg. */
 export function declaredDocumentType(file: { name?: string | null; type?: string | null }): string {
   const ext = extensionOf(file.name)
   if (ext === 'csv' && (!file.type || file.type === 'application/octet-stream' || CSV_ALIASES.has(file.type))) {
     return 'text/csv'
   }
+  if (file.type && JPEG_ALIASES.has(file.type.toLowerCase())) return 'image/jpeg'
   if (file.type && file.type !== 'application/octet-stream') return file.type
   return EXTENSION_TYPES[ext] ?? file.type ?? ''
 }

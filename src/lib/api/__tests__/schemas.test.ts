@@ -885,6 +885,48 @@ describe('CreateCustomerSchema', () => {
   })
 })
 
+// The customer's own Peppol id: one parser (parseCustomerPeppolId) behind
+// every door that writes a customer.
+describe('customer peppol_id', () => {
+  it('stores the normalised scheme:identifier on create and update', () => {
+    const created = CreateCustomerSchema.safeParse(validCustomer({ peppol_id: ' 0088: 7300010000001 ' }))
+    expect(created.success && created.data.peppol_id).toBe('0088:7300010000001')
+    const updated = UpdateCustomerSchema.safeParse({ peppol_id: '0007:556677-8899' })
+    expect(updated.success && updated.data.peppol_id).toBe('0007:5566778899')
+  })
+
+  it("reads '' and null as none, and leaves an omitted id out of an update", () => {
+    for (const none of ['', '  ', null]) {
+      const created = CreateCustomerSchema.safeParse(validCustomer({ peppol_id: none }))
+      expect(created.success && created.data.peppol_id).toBeNull()
+      const updated = UpdateCustomerSchema.safeParse({ peppol_id: none })
+      expect(updated.success && updated.data.peppol_id).toBeNull()
+    }
+    const untouched = UpdateCustomerSchema.safeParse({ name: 'Acme AB' })
+    expect(untouched.success && 'peppol_id' in untouched.data).toBe(false)
+  })
+
+  it('refuses an id it cannot read, naming the field and the rule', () => {
+    for (const [written, rule] of [
+      ['7300010000001', /scheme:id/],
+      ['9999:123', /scheme is not recognised/],
+      ['0088:12345', /13 digits/],
+      ['0007:5566778898', /valid Swedish organisation number/],
+      ['0007:800101-1231', /personal identity number/],
+    ] as const) {
+      for (const result of [
+        CreateCustomerSchema.safeParse(validCustomer({ peppol_id: written })),
+        UpdateCustomerSchema.safeParse({ peppol_id: written }),
+      ]) {
+        expect(result.success, written).toBe(false)
+        if (result.success) continue
+        expect(result.error.issues[0].path).toEqual(['peppol_id'])
+        expect(result.error.issues[0].message).toMatch(rule)
+      }
+    }
+  })
+})
+
 // Where an individual's personnummer lands (#1707 follow-up). Synthetic
 // personnummer throughout, never a real one.
 describe('CreateCustomerSchema: personnummer placement', () => {

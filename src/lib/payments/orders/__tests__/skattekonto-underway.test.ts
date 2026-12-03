@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNANSWERED_SIGNING_MINUTES } from '../status'
-import { isSkattekontoPaymentUnderway, skattekontoPaymentsCovering } from '../skattekonto-underway'
+import { isSkattekontoPaymentUnderway, skattekontoPaymentsCovering, skattekontoDuplicateRank } from '../skattekonto-underway'
 
 const FETCHED = Date.parse('2026-10-16T05:00:00Z')
 const NOW = Date.parse('2026-10-16T10:00:00Z')
@@ -80,5 +80,17 @@ describe('skattekontoPaymentsCovering', () => {
       const runs = [0, 5, 9, 10, 15, 60, 24 * 60].map((minutesLater) => isSkattekontoPaymentUnderway(order, NOW + minutesLater * 60_000))
       expect(runs).toEqual([true, true, true, false, false, false, false])
     })
+  })
+})
+
+describe('skattekontoDuplicateRank', () => {
+  it('puts a payment the bank pays first, one signed and not yet out before one executed, then one waiting for a person', () => {
+    const ranked = [
+      { id: 'waiting', pays: false, status: 'approved' },
+      { id: 'paid', pays: true, status: 'executed' },
+      { id: 'at-bank-unsigned', pays: false, status: 'submitted' },
+      { id: 'signed', pays: true, status: 'accepted' },
+    ].sort((a, b) => skattekontoDuplicateRank(a) - skattekontoDuplicateRank(b))
+    expect(ranked.map((p) => p.id)).toEqual(['signed', 'paid', 'waiting', 'at-bank-unsigned'])
   })
 })

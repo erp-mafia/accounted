@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 496 endpoints.
+  pagination, scopes), and all 498 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 496 operations. Paths are shown without
+API version `2026-05-12`, 498 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -517,7 +517,7 @@ POST /companies/{companyId}/signing-requests/{id}/cancel : Cancel an open signin
 POST /companies/{companyId}/signing-requests/{id}/signers/{signerId}/remind : Mail a pending signer again, once a day at most; the mail carries a new link and the old one stops working [scope:documents:write risk:low idempotent dry-run]
 ```
 
-### Company registers (Bolaget) (17)
+### Company registers (Bolaget) (19)
 
 Full detail: [references/company-registers.md](references/company-registers.md)
 
@@ -526,6 +526,8 @@ GET /companies/{companyId}/beneficial-owners : Read the verkliga huvudmän: the 
 POST /companies/{companyId}/beneficial-owners/assessments : Record an assessment of the verkliga huvudmän (LRVH 2:1): who they are and why, or that there is none [scope:companies:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/company-roles : List the company's roles over time (board, VD, firmatecknare, revisor, verkliga huvudmän) and the firmateckning [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/company-roles : Add a role from a date: board member, chair, suppleant, VD, vice VD, firmatecknare, revisor or contact person [scope:companies:write risk:low idempotent dry-run]
+DELETE /companies/{companyId}/company-roles/{id} : Remove a role entered by mistake, one that never held [scope:companies:write risk:low idempotent dry-run]
+POST /companies/{companyId}/company-roles/{id}/correct : Correct a role entered wrong: the person, the role, the first or last day, or when Bolagsverket registered it [scope:companies:write risk:low idempotent dry-run]
 POST /companies/{companyId}/company-roles/{id}/end : End a role on a date (the last day in it). The row is kept [scope:companies:write risk:low idempotent dry-run]
 GET /companies/{companyId}/corporate-meetings : List the company's bolagsstämmor, styrelsemöten and per capsulam decisions, newest first [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/corporate-meetings : Plan a meeting: an årsstämma (prefilled from the årsredovisning and the roles), an extra stämma, a styrelsemöte or a per capsulam decision [scope:companies:write risk:low idempotent dry-run]

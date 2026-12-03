@@ -230,3 +230,83 @@ describe('Tillbaka never acts as a skip', () => {
     expect(booksReducer(skipped, { type: 'RESTORE', state: atBank })).toMatchObject({ step: 'bank', bankSkipped: false })
   })
 })
+
+describe('a move that waits (pendingMove, Kom igång\'s Fortsätt)', () => {
+  it('the act opened with no landing reopens a waiting move where it stopped, not at the source list', () => {
+    expect(initialState(entry({ pendingMove: { step: 'provider', provider: 'fortnox' } }))).toMatchObject({ step: 'provider', path: 'migration', provider: 'fortnox' })
+    expect(initialState(entry({ pendingMove: { step: 'sie', provider: null } }))).toMatchObject({ step: 'sie', path: 'migration' })
+    expect(initialState(entry({ hasBooks: true, pendingMove: { step: 'sie', provider: null } })).step).toBe('insight')
+    expect(initialState(entry({ provider: 'visma', pendingMove: { step: 'provider', provider: 'fortnox' } }))).toMatchObject({ step: 'sie', provider: 'visma' })
+  })
+
+  it('Fortsätt for a SIE file from any program opens the SIE step', () => {
+    expect(initialState(entry({ station: 'sie' }))).toMatchObject({ step: 'sie', path: 'migration', provider: null })
+    expect(initialState(entry({ station: 'sie', resumeImportId: 'job-1' })).step).toBe('resume')
+  })
+
+  it('books in win over the SIE link: a reload after the import never opens the upload again', () => {
+    const s = initialState(entry({ station: 'sie', hasBooks: true }))
+    expect(s.step).not.toBe('sie')
+    expect(s).toMatchObject({ step: 'insight', imported: true })
+  })
+})
+
+describe('the bank first while the move waits (BANK_FIRST)', () => {
+  const SRC = { ...ALL, sourcesFlow: true }
+  const atSie = booksReducer(initialState(entry()), { type: 'PICK_SIE' })
+  const atLogin = booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'fortnox' })
+
+  it('opens the bank from the SIE file and from the login, remembering which', () => {
+    expect(booksReducer(atSie, { type: 'BANK_FIRST', flags: ALL })).toMatchObject({ step: 'bank', backToMove: 'sie', path: 'migration', imported: false })
+    expect(booksReducer(atLogin, { type: 'BANK_FIRST', flags: ALL })).toMatchObject({ step: 'bank', backToMove: 'provider', provider: 'fortnox' })
+  })
+
+  it('comes back to the move whichever way the bank is left', () => {
+    for (const flags of [ALL, SRC]) {
+      const atBank = booksReducer(atSie, { type: 'BANK_FIRST', flags })
+      expect(booksReducer(atBank, { type: 'AFTER_BANK', flags })).toMatchObject({ step: 'sie', backToMove: null })
+      expect(booksReducer(atBank, { type: 'BANK_SKIP', flags })).toMatchObject({ step: 'sie', backToMove: null, bankSkipped: true })
+      expect(booksReducer(atBank, { type: 'GO_BACK', flags })).toMatchObject({ step: 'sie', backToMove: null })
+    }
+    const atBank = booksReducer(atLogin, { type: 'BANK_FIRST', flags: ALL })
+    expect(booksReducer(atBank, { type: 'AFTER_BANK', flags: ALL })).toMatchObject({ step: 'provider', provider: 'fortnox' })
+  })
+
+  it('once back at the move, the bank goes on to the steps after it again', () => {
+    const back = booksReducer(booksReducer(atSie, { type: 'BANK_FIRST', flags: ALL }), { type: 'AFTER_BANK', flags: ALL })
+    const imported = booksReducer(booksReducer(back, { type: 'IMPORTED' }), { type: 'TO_INSIGHT' })
+    const atBank = booksReducer(imported, { type: 'AFTER_BOOKS', flags: ALL })
+    expect(atBank.step).toBe('bank')
+    expect(booksReducer(atBank, { type: 'AFTER_BANK', flags: ALL }).step).toBe('skv')
+  })
+
+  it('only from the move steps, never while an import runs, never without a bank step', () => {
+    const source = initialState(entry())
+    expect(booksReducer(source, { type: 'BANK_FIRST', flags: ALL })).toBe(source)
+    const running = booksReducer(atSie, { type: 'SET_WORKING', working: true })
+    expect(booksReducer(running, { type: 'BANK_FIRST', flags: ALL })).toBe(running)
+    expect(booksReducer(atSie, { type: 'BANK_FIRST', flags: NONE })).toBe(atSie)
+  })
+
+  it('a bank round trip reloads the act and still comes back to the stop the bank was taken from', () => {
+    const pendingMove = { step: 'sie' as const, provider: null, bank_first: true as const }
+    const landed = initialState(entry({ station: 'bank', selectAccounts: 'conn-1', pendingMove }))
+    expect(landed).toMatchObject({ step: 'bank', bankPhase: 'authed', path: 'migration', backToMove: 'sie' })
+    expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('sie')
+    expect(initialState(entry({ station: 'bank', pendingMove: { step: 'provider', provider: 'fortnox', bank_first: true } }))).toMatchObject({ step: 'bank', backToMove: 'provider', provider: 'fortnox' })
+  })
+
+  it('a stored stop without the bank-first marker sends the bank on, as before', () => {
+    // A provider run that brought only registers went on to the bank with its stop still stored.
+    const landed = initialState(entry({ station: 'bank', selectAccounts: 'conn-1', pendingMove: { step: 'provider', provider: 'fortnox' } }))
+    expect(landed.backToMove ?? null).toBeNull()
+    expect(landed.path).toBeNull()
+    expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('skv')
+  })
+
+  it('a stored stop means nothing once the books are in', () => {
+    const landed = initialState(entry({ station: 'bank', hasBooks: true, pendingMove: { step: 'sie', provider: null, bank_first: true } }))
+    expect(landed.backToMove ?? null).toBeNull()
+    expect(booksReducer(landed, { type: 'AFTER_BANK', flags: ALL }).step).toBe('skv')
+  })
+})

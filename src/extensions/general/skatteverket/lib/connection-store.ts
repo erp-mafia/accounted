@@ -134,6 +134,13 @@ export interface ProbeResultInput {
    * awaited anew from now on, so its 'withdrawn' mark goes (see storedDetail).
    */
   reopened?: boolean
+  /**
+   * A member's own appoint or check (the deep link and verify routes): the
+   * company opts in, so a row its own Koppla från revoked is live again.
+   * Every other write (the hourly sync, a refused background read) leaves a
+   * revoked row as it is.
+   */
+  optIn?: boolean
 }
 
 type StoredDetail = { status?: GrantStatus; detail?: unknown; reason?: string } | null
@@ -168,7 +175,10 @@ function storedDetail(
 
 /**
  * Persist a probe outcome. Transient errors never downgrade a previously
- * granted behorighet: only an explicit 'denied' classification does.
+ * granted behorighet: only an explicit 'denied' classification does. A row
+ * the company disconnected ('revoked') takes only a member's opt-in
+ * (`optIn`): any other write records nothing on it and answers null, also
+ * when the disconnect lands while its probe runs.
  */
 export async function recordProbeResult(
   input: ProbeResultInput
@@ -243,11 +253,24 @@ export async function recordProbeResult(
     if (status !== 'verified') row.verified_at = null
   }
 
-  const { data, error } = await supabase
-    .from('skatteverket_company_connections')
-    .upsert(row, { onConflict: 'company_id,environment' })
-    .select(CONNECTION_COLUMNS)
-    .single()
+  // A disconnect holds until a member opts in again. A write that is not an
+  // opt-in updates the row only while it is not revoked, a condition the
+  // database checks in the write itself: a background probe that was already
+  // running when the company pressed Koppla från cannot bring the row back.
+  const table = supabase.from('skatteverket_company_connections')
+  const { data, error } =
+    stored !== null && input.optIn !== true
+      ? await table
+          .update(row)
+          .eq('company_id', input.companyId)
+          .eq('environment', input.environment)
+          .neq('status', 'revoked')
+          .select(CONNECTION_COLUMNS)
+          .maybeSingle()
+      : await table
+          .upsert(row, { onConflict: 'company_id,environment' })
+          .select(CONNECTION_COLUMNS)
+          .single()
 
   if (error) {
     log.error('recordProbeResult failed', error, {
@@ -256,14 +279,25 @@ export async function recordProbeResult(
     })
     return null
   }
+  if (!data) {
+    log.info('recordProbeResult: the company disconnected the ombud; nothing recorded', {
+      companyId: input.companyId,
+      environment: input.environment,
+    })
+    return null
+  }
   return data as unknown as SkvCompanyConnection
 }
 
-/** Set the whole connection revoked (explicit user disconnect). */
+/**
+ * Set the whole connection revoked (explicit user disconnect). False when the
+ * write failed: the row then still counts as live, for the crons and for the
+ * migration reset's blocker, so the caller must not report success.
+ */
 export async function markConnectionRevoked(
   companyId: string,
   environment: SkvEnvironment
-): Promise<void> {
+): Promise<boolean> {
   const { error } = await getServiceClient()
     .from('skatteverket_company_connections')
     .update({
@@ -275,7 +309,9 @@ export async function markConnectionRevoked(
     .eq('environment', environment)
   if (error) {
     log.warn('markConnectionRevoked failed', { companyId, error: error.message })
+    return false
   }
+  return true
 }
 
 /**

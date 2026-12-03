@@ -194,7 +194,7 @@ export async function readSIEImportStatus(supabase: SupabaseClient, companyId: s
       fiscal_period: fiscalPeriodId ? { fiscal_period_id: fiscalPeriodId, ...period } : null,
       period_entries: assessment.entries, company_lock: assessment.companyLock,
       archive_reference_present: assessment.hasArchiveReference, assessed_at: assessment.assessedAt,
-      review_url: '/import?mode=sie', assessment_api_url: `/api/import/sie/${assessment.importId}/recovery`,
+      review_url: '/import?history=sie', assessment_api_url: `/api/import/sie/${assessment.importId}/recovery`,
     },
   }
 }

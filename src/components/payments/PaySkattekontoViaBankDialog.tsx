@@ -15,6 +15,7 @@ import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
 import { rememberPaymentAccount } from './PaymentAccountPicker'
+import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   approvePaymentOrders,
   PaymentsClientError,
@@ -45,9 +46,12 @@ type DeclarationRef = { source?: 'vat_declaration' | 'agi'; period?: string }
  *   sign:    one button creates the draft, approves it and starts the BankID
  *            signing at once, like a supplier payment. Unsigned, the payment
  *            stays under Betalningar for another signer.
- * A skattekonto draft nobody approved is replaced by the server, so a second
- * attempt never fails on the first one's leftovers. Nothing books the debit
- * when it arrives: the bank row is booked the normal way.
+ * A payment of the same amount made earlier for the declaration is named
+ * before another is signed (possible_duplicate), also one that has not gone
+ * out: a first attempt whose BankID never started or finished stays approved
+ * under Betalningar, and a second one would add to it on its own day or pay
+ * again on another. Nothing books the debit when it arrives: the bank row is
+ * booked the normal way.
  *
  * Opened from a filed declaration (the momsdeklaration's step 4, the salary
  * run's tax payment), the dialog pays what that declaration asks for by its
@@ -190,7 +194,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const inSync = preview !== null && (typedAmount === null || typedAmount === preview.amount)
   const late = preview?.warnings.find((w) => w.code === 'late')
   const notFiled = preview?.warnings.filter((w) => w.code === 'not_filed') ?? []
-  const duplicate = preview?.warnings.find((w) => w.code === 'possible_duplicate')
+  // Every payment of the same amount, those the bank pays first (the server's order).
+  const duplicates = preview?.warnings.filter((w) => w.code === 'possible_duplicate') ?? []
   const sameDay = payAllDue ? undefined : preview?.warnings.find((w) => w.code === 'same_due_date_parts')
   const combined = preview?.combined ?? null
   // With every declaration due on a day, the parts list says what is paid.
@@ -198,6 +203,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const declaredPeriod = sourceLabel ?? declared?.tax_period ?? ''
   const partName = (part: DeclarationRef) =>
     t(part.source === 'agi' ? 'part_agi' : 'part_vat', { period: part.period ?? '' })
+  // The not_filed lines step back for a late day or a payment that went out, as they always did.
+  const duplicateExecuted = duplicates.some((w) => !w.status || w.status === 'executed')
+  const lateLine = late ? t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') }) : null
 
   async function signNow() {
     if (!preview) return
@@ -379,19 +387,11 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {late && <AttnLine>{t('late', { date: formatDate(late.due ?? preview?.due?.date ?? '') })}</AttnLine>}
-      {!late && duplicate && (
-        <AttnLine>
-          {duplicate.period
-            ? t('possible_duplicate_part', {
-                name: partName(duplicate),
-                date: duplicate.executed_at ? formatDate(duplicate.executed_at) : '',
-              })
-            : t('possible_duplicate', { date: duplicate.executed_at ? formatDate(duplicate.executed_at) : '' })}
-        </AttnLine>
-      )}
+      {/* One attention line: a payment that may already pay the declaration outweighs a late day, which then follows as a quiet line. */}
+      {duplicates.length > 0 ? <SkattekontoDuplicateLines warnings={duplicates} /> : lateLine && <AttnLine>{lateLine}</AttnLine>}
+      {duplicates.length > 0 && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
       {!late &&
-        !duplicate &&
+        !duplicateExecuted &&
         notFiled.map((w) => (
           <p key={`${w.source ?? 'source'}-${w.period ?? ''}`} className="text-xs text-muted-foreground">
             {w.period ? t('not_filed_part', { name: partName(w) }) : t('not_filed')}

@@ -10,7 +10,8 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 import { completeShareRegisterSetup, registerShareEvent } from '../share-register'
-import { addCompanyRole, seedRolesFromSnapshot } from '../roles'
+import { addCompanyRole, correctCompanyRole, removeCompanyRole, seedRolesFromSnapshot } from '../roles'
+import { isCorrectableRole, periodsOverlap } from '../role-rules'
 import { confirmBeneficialOwners } from '../beneficial-owners'
 import type { OperationContext } from '@/lib/operations/types'
 
@@ -503,6 +504,19 @@ describe('roles', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'COMPANY_ROLE_DUPLICATE' })
   })
 
+  it('refuses a named person who already holds the role, as when picked', async () => {
+    enqueue({ data: [{ id: ANNA, display_name: 'Anna Ek' }] }) // register persons by name
+    enqueue({ data: [{ id: 'r1', valid_from: '2020-01-01', valid_to: null }] })
+    const outcome = await addCompanyRole(ctx, { party: { name: 'Anna Ek' }, role: 'styrelseledamot', valid_from: '2013-10-27' }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'COMPANY_ROLE_DUPLICATE' })
+  })
+
+  it('takes the role again from the day after it ended', async () => {
+    enqueue({ data: [{ id: 'r1', valid_from: '2013-01-01', valid_to: '2020-05-01' }] })
+    const outcome = await addCompanyRole(ctx, { party: { party_id: ANNA }, role: 'styrelseledamot', valid_from: '2020-05-02' }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, dryRun: true })
+  })
+
   it('seeds the roles once from the registry snapshot, without a registry call', async () => {
     enqueue({ data: null, count: 0 }) // company_roles count
     enqueue({
@@ -632,5 +646,84 @@ describe('confirmBeneficialOwners', () => {
       { dryRun: true },
     )
     expect(outcome).toMatchObject({ ok: false, code: 'BENEFICIAL_OWNER_INVALID' })
+  })
+})
+
+describe('correcting and removing a role', () => {
+  const ROLE = '44444444-4444-4444-8444-444444444444'
+  // The row as Gustav-shaped entries look: typed in with today's date, then ended the same day.
+  const typedIn = { id: ROLE, party_id: BO, role: 'styrelsesuppleant', valid_from: '2026-12-02', valid_to: '2026-12-02', source: 'person', decision_id: null, registered_at: null, details: {}, created_at: '2026-12-02T12:46:42Z' }
+
+  it('says which rows are the register\'s own entries', () => {
+    expect(isCorrectableRole(typedIn as never)).toBe(true)
+    expect(isCorrectableRole({ ...typedIn, source: 'registry_tic' } as never)).toBe(true)
+    expect(isCorrectableRole({ ...typedIn, source: 'decision', decision_id: 'd1' } as never)).toBe(false)
+    expect(isCorrectableRole({ ...typedIn, details: { ended_by_decision_id: 'd1' } } as never)).toBe(false)
+    expect(isCorrectableRole({ ...typedIn, role: 'verklig_huvudman' } as never)).toBe(false)
+  })
+
+  it('reads two periods as sharing a day only when they do', () => {
+    expect(periodsOverlap({ valid_from: '2013-01-01', valid_to: '2020-05-01' }, { valid_from: '2020-05-02', valid_to: null })).toBe(false)
+    expect(periodsOverlap({ valid_from: '2013-01-01', valid_to: '2020-05-01' }, { valid_from: '2020-05-01', valid_to: null })).toBe(true)
+    expect(periodsOverlap({ valid_from: '2026-12-02', valid_to: null }, { valid_from: '2010-01-01', valid_to: '2012-12-31' })).toBe(false)
+    expect(periodsOverlap({ valid_from: null, valid_to: null }, { valid_from: '2010-01-01', valid_to: '2010-01-01' })).toBe(true)
+  })
+
+  it('answers 404 for a role of no one', async () => {
+    enqueue({ data: null })
+    expect(await correctCompanyRole(ctx, { company_role_id: ROLE, valid_from: '2013-10-27' }, { dryRun: false })).toMatchObject({ ok: false, code: 'COMPANY_ROLE_NOT_FOUND' })
+  })
+
+  it('refuses a role a protocol made', async () => {
+    enqueue({ data: { ...typedIn, source: 'decision', decision_id: 'd1' } })
+    expect(await correctCompanyRole(ctx, { company_role_id: ROLE, valid_from: '2013-10-27' }, { dryRun: false })).toMatchObject({ ok: false, code: 'COMPANY_ROLE_NOT_CORRECTABLE' })
+    expect(findCalls('company_roles', 'update')).toEqual([])
+  })
+
+  it('refuses an end before the start', async () => {
+    enqueue({ data: typedIn })
+    expect(await correctCompanyRole(ctx, { company_role_id: ROLE, valid_from: '2026-12-03' }, { dryRun: false })).toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
+  })
+
+  it('refuses a period another row of the same person and role already holds', async () => {
+    enqueue({ data: typedIn })
+    enqueue({ data: [typedIn, { id: 'r2', valid_from: '2015-01-01', valid_to: null }] })
+    expect(await correctCompanyRole(ctx, { company_role_id: ROLE, valid_from: '2013-10-27', valid_to: null }, { dryRun: false })).toMatchObject({
+      ok: false,
+      code: 'COMPANY_ROLE_DUPLICATE',
+    })
+  })
+
+  it('moves the start back and takes the end back, in place, as the person\'s entry', async () => {
+    enqueue({ data: typedIn })
+    enqueue({ data: [typedIn] }) // the row itself is no clash
+    enqueue({ data: [{ id: ROLE }] }) // update
+    const outcome = await correctCompanyRole(ctx, { company_role_id: ROLE, valid_from: '2013-10-27', valid_to: null }, { dryRun: false })
+    expect(outcome).toEqual({ ok: true, data: { company_role_id: ROLE, party_id: BO, role: 'styrelsesuppleant', valid_from: '2013-10-27', valid_to: null } })
+    expect(findCall('company_roles', 'update')?.[0]).toEqual({
+      party_id: BO,
+      role: 'styrelsesuppleant',
+      valid_from: '2013-10-27',
+      valid_to: null,
+      registered_at: null,
+      source: 'person',
+    })
+  })
+
+  it('previews before and after without writing', async () => {
+    enqueue({ data: typedIn })
+    enqueue({ data: [typedIn] })
+    const outcome = await correctCompanyRole(ctx, { company_role_id: ROLE, valid_from: '2013-10-27', valid_to: null }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { before: { valid_from: '2026-12-02' }, after: { valid_from: '2013-10-27', valid_to: null } } })
+    expect(findCalls('company_roles', 'update')).toEqual([])
+  })
+
+  it('removes a role entered by mistake and refuses a verklig huvudman', async () => {
+    enqueue({ data: typedIn })
+    enqueue({ data: [{ id: ROLE }] }) // delete
+    expect(await removeCompanyRole(ctx, { company_role_id: ROLE }, { dryRun: false })).toEqual({ ok: true, data: { company_role_id: ROLE, removed: true } })
+    expect(findCalls('company_roles', 'delete')).toHaveLength(1)
+    enqueue({ data: { ...typedIn, role: 'verklig_huvudman' } })
+    expect(await removeCompanyRole(ctx, { company_role_id: ROLE }, { dryRun: false })).toMatchObject({ ok: false, code: 'COMPANY_ROLE_NOT_CORRECTABLE' })
   })
 })

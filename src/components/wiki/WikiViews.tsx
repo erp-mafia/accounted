@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation'
 import { AgentMemoryPanel } from '@/components/settings/AgentMemoryPanel'
+import { AgentMemoryApprovalRow } from '@/components/settings/AgentMemoryApprovalRow'
 import { AgentSkillsPanel } from '@/components/settings/AgentSkillsPanel'
 import { AgentKnowledgePanel } from '@/components/agent-knowledge/AgentKnowledgePanel'
 import { AgentFactsPanel } from '@/components/agent-knowledge/AgentFactsPanel'
@@ -42,7 +43,14 @@ export function WikiViews({ facts, picture = false }: { facts: boolean; picture?
       )}
       {view === 'map' && <AgentKnowledgePanel heading={false} />}
       {view === 'facts' && <AgentFactsPanel />}
-      {view === 'memory' && <AgentMemoryPanel />}
+      {view === 'memory' && (
+        // Whether what agents learn waits for a person: the view's one
+        // setting, above the list it governs.
+        <div className="space-y-4">
+          <AgentMemoryApprovalRow />
+          <AgentMemoryPanel />
+        </div>
+      )}
       {view === 'skills' && <AgentSkillsPanel />}
     </div>
   )

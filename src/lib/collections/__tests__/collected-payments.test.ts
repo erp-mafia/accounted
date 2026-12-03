@@ -232,10 +232,11 @@ describe('bookCollectedPayment', () => {
         // What the door saw, for the posting port (read only while POSTING_EVENTS is on).
         expect.any(Function),
       )
-      // The stub books nothing, so the settlement fails closed and the row waits.
+      // The stub books nothing and this world has no open fiscal period, so
+      // the settlement fails closed, names that cause, and the row waits.
       expect(mem.rows('collection_collected_payments').find((r) => r.id === id)).toMatchObject({
         status: 'needs_review',
-        review_reason: 'INVOICE_PAID_BOOK_FAILED',
+        review_reason: 'INVOICE_PAID_NO_FISCAL_PERIOD',
       })
     })
   })

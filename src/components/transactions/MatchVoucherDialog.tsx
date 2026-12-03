@@ -19,6 +19,7 @@ import {
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { buildSplitSelection, proposeSplitSelection } from '@/lib/reconciliation/split-selection'
+import { isStrongMatch } from '@/lib/reconciliation/match-strength'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useToast } from '@/components/ui/use-toast'
@@ -150,7 +151,7 @@ export function MatchVoucherDialog({
         const top = lines[0]
         const strong = preferred
           ? preferred.journal_entry_id
-          : top && (top.confidence ?? 0) >= 0.85 && !(top.linked_transaction_count ?? 0)
+          : top && isStrongMatch(top.confidence) && !(top.linked_transaction_count ?? 0)
             ? top.journal_entry_id
             : null
         // The lines are kronor: a row in another currency is matched to one
