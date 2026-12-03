@@ -120,6 +120,24 @@ describe('gnubok_bulk_send_invoices', () => {
     })
   })
 
+  it("prices a foreign draft in SEK, and leaves the batch's SEK total unknown when a draft has no rate", async () => {
+    const eur = { total: 1000, currency: 'EUR', customer: { ...CUSTOMER, name: 'Utland GmbH' } }
+    const priced = setup([draft(ID_A), draft(ID_B, { ...eur, total_sek: 11450, exchange_rate: 11.45 })])
+    const withRate = (await call({ invoice_ids: [ID_A, ID_B] }, priced.supabase)) as { preview: Record<string, unknown> }
+    expect(withRate.preview.total_sek).toBe(23950)
+
+    // A rate lookup that failed when the draft was written: total_sek NULL
+    // (or the column's default 0) and no exchange_rate. Never priced at its
+    // foreign total: unknown, so only a person approves the batch.
+    for (const unrated of [{ total_sek: null }, { total_sek: 0 }]) {
+      const { supabase, findCall } = setup([draft(ID_A), draft(ID_B, { ...eur, ...unrated, exchange_rate: null })])
+      const result = (await call({ invoice_ids: [ID_A, ID_B] }, supabase)) as { staged: boolean; preview: Record<string, unknown> }
+      expect(result.staged).toBe(true)
+      expect(result.preview.total_sek).toBeNull()
+      expect(findCall('pending_operations', 'insert')).toBeDefined()
+    }
+  })
+
   it('says "Skicka" when the company does not book at issue', async () => {
     const { supabase, findCall } = setup([draft(ID_A)], { ...SETTINGS, defer_invoice_booking: true })
 

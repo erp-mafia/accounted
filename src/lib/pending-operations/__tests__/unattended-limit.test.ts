@@ -318,6 +318,34 @@ describe('priceOperation: operation-registry writes that move money', () => {
   })
 })
 
+describe('priceOperation: a batch of invoice drafts sent by email (bulk_send_invoices)', () => {
+  const key = { actorType: 'api_key', limit: 1_000_000, operationType: 'bulk_send_invoices' }
+
+  it('prices the batch on its total in SEK', () => {
+    expect(priceOperation('bulk_send_invoices', { total_sek: 13400 })).toBe(13400)
+    expect(exceedsUnattendedLimit({ ...key, limit: 10000, previewData: { total_sek: 13400 } })).toEqual({
+      exceeded: true,
+      attempted: 13400,
+      limit: 10000,
+    })
+  })
+
+  it('fails closed: a total in SEK that is unknown or missing is over any ceiling, with no number to show', () => {
+    expect(priceOperation('bulk_send_invoices', { total_sek: null })).toBe(Number.POSITIVE_INFINITY)
+    expect(priceOperation('bulk_send_invoices', {})).toBe(Number.POSITIVE_INFINITY)
+    expect(exceedsUnattendedLimit({ ...key, previewData: { total_sek: null } })).toEqual({
+      exceeded: true,
+      attempted: null,
+      limit: 1_000_000,
+    })
+  })
+
+  it('an unknown total binds only a key with a ceiling', () => {
+    expect(exceedsUnattendedLimit({ ...key, actorType: 'user', previewData: { total_sek: null } }).exceeded).toBe(false)
+    expect(exceedsUnattendedLimit({ ...key, limit: null, previewData: { total_sek: null } }).exceeded).toBe(false)
+  })
+})
+
 describe('priceOperation: attest of a supplier invoice (#124)', () => {
   it('prices the attest by the invoice total in SEK, which releases it for payment', () => {
     // A EUR invoice: total_sek, not the EUR total, is what the ceiling compares.

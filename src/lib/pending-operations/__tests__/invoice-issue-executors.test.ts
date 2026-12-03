@@ -1054,3 +1054,184 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
     })
   })
 })
+
+describe("commitPendingOperation: bulk_send_invoices under a key's unattended ceiling", () => {
+  // A key with a ceiling (unattended-limit.ts). Each test's first read is
+  // the dispatch price (bulkSendPriceAtDispatch), before the claim.
+  const keyActor = (limit: number) => ({ type: 'api_key' as const, label: 'Agent', unattendedCommitLimit: limit })
+
+  function draft(id: string, overrides: Record<string, unknown> = {}) {
+    return { ...draftInvoice(), id, ...overrides }
+  }
+
+  function bulkOp(invoiceIds: string[], stagedTotalSek: number | null): PendingOperation {
+    return { ...op('bulk_send_invoices'), params: { invoice_ids: invoiceIds }, preview_data: { total_sek: stagedTotalSek } }
+  }
+
+  function priced(id: string, total: number, overrides: Record<string, unknown> = {}) {
+    return { id, total, total_sek: total, currency: 'SEK', exchange_rate: null, ...overrides }
+  }
+
+  it('a batch whose SEK total was unknown at staging (a foreign draft without a rate) waits for a person', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [priced('invoice-a', 1000, { currency: 'EUR', total_sek: null })], error: null }) // dispatch price
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a'], null), {
+      commitMethod: 'api_key',
+      actor: keyActor(1_000_000),
+    })
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED',
+      operation_status: 'pending',
+      unattended_limit: { attempted: null, limit: 1_000_000 },
+    })
+    expect(findCalls('pending_operations', 'update')).toEqual([])
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('a foreign draft whose SEK amount is unknown now (total_sek at its default 0, no rate) waits for a person', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [priced('invoice-a', 100), priced('invoice-b', 1000, { currency: 'EUR', total_sek: 0 })],
+      error: null,
+    }) // dispatch price
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      bulkOp(['invoice-a', 'invoice-b'], 200),
+      { commitMethod: 'api_key', actor: keyActor(1_000_000) },
+    )
+
+    expect(result).toMatchObject({ code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED', operation_status: 'pending' })
+    expect(result.unattended_limit?.attempted).toBeNull()
+    expect(findCalls('pending_operations', 'update')).toEqual([])
+  })
+
+  it('a draft raised after staging: the batch is priced on what it would send now', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [priced('invoice-a', 500), priced('invoice-b', 10_000)], error: null }) // dispatch price
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      bulkOp(['invoice-a', 'invoice-b'], 1000),
+      { commitMethod: 'api_key', actor: keyActor(2000) },
+    )
+
+    expect(result).toMatchObject({
+      code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED',
+      operation_status: 'pending',
+      unattended_limit: { attempted: 10_500, limit: 2000 },
+    })
+    expect(findCalls('pending_operations', 'update')).toEqual([])
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('a draft lowered after staging: never less strict than the staged price', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [priced('invoice-a', 1000)], error: null }) // dispatch price
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a'], 5000), {
+      commitMethod: 'api_key',
+      actor: keyActor(2000),
+    })
+
+    expect(result).toMatchObject({
+      code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED',
+      operation_status: 'pending',
+      unattended_limit: { attempted: 5000, limit: 2000 },
+    })
+  })
+
+  it('a read of the drafts that fails prices the batch unknown: it waits for a person', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'timeout' } }) // dispatch price
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a'], 100), {
+      commitMethod: 'api_key',
+      actor: keyActor(2000),
+    })
+
+    expect(result).toMatchObject({ code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED', operation_status: 'pending' })
+  })
+
+  it('under the ceiling each draft goes out at no more than its dispatch price: one raised since is not sent', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [priced('invoice-a', 12_500), priced('invoice-b', 12_500)], error: null }) // dispatch price
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a'), error: null }) // 12 500 kr, as priced
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    enqueue({ data: draft('invoice-b', { total: 90_000, total_sek: 90_000 }), error: null }) // raised after the price
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      bulkOp(['invoice-a', 'invoice-b'], 25_000),
+      { commitMethod: 'api_key', actor: keyActor(30_000) },
+    )
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({
+      results: [
+        { invoice_id: 'invoice-a', status: 'sent' },
+        { invoice_id: 'invoice-b', status: 'failed', error_code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' },
+      ],
+      summary: { total: 2, sent: 1, failed: 1 },
+    })
+    expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledTimes(1)
+    expect(mocks.sendTrackedInvoiceEmail.mock.calls[0][0].invoiceId).toBe('invoice-a')
+    expect(ensureInvoiceNumber).toHaveBeenCalledTimes(1)
+  })
+
+  it('a batch whose every draft was raised after its dispatch price sends nothing and stays pending', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [priced('invoice-a', 12_500)], error: null }) // dispatch price
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a', { total: 90_000, total_sek: 90_000 }), error: null }) // raised after the price
+    enqueue({ data: null, error: null }) // back to pending
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a'], 12_500), {
+      commitMethod: 'api_key',
+      actor: keyActor(30_000),
+    })
+
+    expect(result).toMatchObject({ status: 'failed', code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED', operation_status: 'pending' })
+    expect(ensureInvoiceNumber).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(findCalls('pending_operations', 'update').map(([row]) => (row as { status?: string }).status)).toEqual([
+      'committing',
+      'pending',
+    ])
+  })
+
+  it('a person approving the same batch is not priced: no read before the claim, no bound on the sends', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draft('invoice-a', { total: 90_000, total_sek: 90_000 }), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-a' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    enqueue({ data: [], error: null }) // the sent invoice read again after delivery
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', bulkOp(['invoice-a'], null), {
+      commitMethod: 'user_accept',
+      actor: { type: 'user' },
+    })
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({ results: [{ invoice_id: 'invoice-a', status: 'sent' }] })
+    expect(findCalls('invoices', 'select').map(([columns]) => columns)).not.toContain('id, total, total_sek, currency, exchange_rate')
+    expect(mocks.sendTrackedInvoiceEmail).toHaveBeenCalledTimes(1)
+  })
+})

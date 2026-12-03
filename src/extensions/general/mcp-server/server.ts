@@ -806,6 +806,7 @@ import { isLedgerCurrency, resolveSekAmount } from '@/lib/bookkeeping/currency-u
 import { storedLineValues } from '@/lib/bookkeeping/line-balance'
 import { getEmailService } from '@/lib/email/service'
 import { BULK_SEND_MAX_INVOICES, bulkSendIds } from '@/lib/invoices/bulk-send'
+import { bulkSendAmountSek } from '@/lib/invoices/bulk-send-price'
 import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { hasCapability, capabilityBlockedError, capabilityBlockedRefusal } from '@/lib/entitlements/has-capability'
 import { CAPABILITY, MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
@@ -13151,12 +13152,9 @@ export const tools: McpTool[] = [
           will_post_journal_entry: willPost,
           // What the batch issues in SEK: the unattended-commit ceiling of an
           // API key prices the staged operation by it (unattended-limit.ts).
-          total_sek: sumOre(
-            invoiceIds.map((invoiceId) => {
-              const invoice = byId.get(invoiceId) as Invoice
-              return Number(invoice.total_sek ?? invoice.total ?? 0)
-            }),
-          ),
+          // Null when a draft's amount in kronor is unknown (a foreign draft
+          // without a rate): then only a person approves the batch.
+          total_sek: bulkSendAmountSek(invoiceIds.map((invoiceId) => byId.get(invoiceId) as Invoice)),
           invoices: invoiceIds.map((invoiceId) => {
             const invoice = byId.get(invoiceId) as Invoice
             const customer = invoice.customer as Customer
