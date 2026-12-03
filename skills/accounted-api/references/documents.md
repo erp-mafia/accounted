@@ -498,7 +498,7 @@ For an underlag linked to the wrong verifikat. The document stays on that verifi
 | `companyId` | path | `string` | yes |  |
 | `id` | path | `string` | yes |  |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
-| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+| `stage` | query | `string` | no | true stages the write for a person to approve in Accounted: 202 with the pending operation. Absent or false answers 400 STAGE_REQUIRED and does nothing (a dry run still previews); other values are 400. No key approves it: POST /pending-operations/{id}/approve refuses it. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
 
 Request body:
 ```ts

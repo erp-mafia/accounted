@@ -169,12 +169,15 @@ async function checkStrike(supabase: SupabaseClient, companyId: string, input: S
   } | null
   if (!doc) return { ok: false, code: 'NOT_FOUND', resource: 'document' }
   if (!doc.journal_entry_id) return { ok: false, code: 'DOC_STRIKE_NOT_LINKED' }
-  if (input.holder_journal_entry_id && doc.journal_entry_id !== input.holder_journal_entry_id) {
+  // A uuid is the same in either case, and the database answers lower case:
+  // compared as written, an upper-case id would read as another verifikat.
+  const holderId = doc.journal_entry_id.toLowerCase()
+  if (input.holder_journal_entry_id && holderId !== input.holder_journal_entry_id.toLowerCase()) {
     return { ok: false, code: 'DOC_STRIKE_HOLDER_CHANGED' }
   }
   if (doc.link_struck_at) return { ok: false, code: 'DOC_STRIKE_ALREADY_STRUCK' }
   if (!doc.is_current_version) return { ok: false, code: 'DOC_STRIKE_NOT_CURRENT' }
-  if (doc.journal_entry_id === input.journal_entry_id) return { ok: false, code: 'DOC_STRIKE_SAME_VERIFIKAT' }
+  if (holderId === input.journal_entry_id.toLowerCase()) return { ok: false, code: 'DOC_STRIKE_SAME_VERIFIKAT' }
 
   const [holderRes, targetRes, txPinRes, siPinRes] = await Promise.all([
     supabase

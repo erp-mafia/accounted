@@ -337,4 +337,23 @@ describe('strikeDocumentLink with the verifikat the caller saw', () => {
 
     expect(result.ok).toBe(true)
   })
+
+  it('reads a verifikat id the same in either case, as the database does', async () => {
+    // The database answers ids in lower case; a caller may send them upper case.
+    const holder = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'
+    const sameHolder = setup({ doc: { id: DOC, journal_entry_id: holder, is_current_version: true, link_struck_at: null } })
+    const struck = await strikeDocumentLink(sameHolder.supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      holder_journal_entry_id: holder.toUpperCase(),
+    })
+    expect(struck.ok).toBe(true)
+
+    const onItself = setup({ doc: { id: DOC, journal_entry_id: holder, is_current_version: true, link_struck_at: null } })
+    const refused = await strikeDocumentLink(onItself.supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...input,
+      journal_entry_id: holder.toUpperCase(),
+    })
+    expect(refused).toEqual({ ok: false, code: 'DOC_STRIKE_SAME_VERIFIKAT' })
+    expect(onItself.findCalls('document_attachments', 'update')).toEqual([])
+  })
 })

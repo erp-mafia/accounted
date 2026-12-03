@@ -12,8 +12,9 @@ vi.mock('@/lib/documents/strike-link', () => ({
 
 import { documentsStrikeLink } from '../documents'
 import { planStagedOperation } from '../stage'
-import { needsPersonApproval } from '../v1'
+import { needsPersonApproval, v1OperationHandler } from '../v1'
 import { requiresWebApproval } from '@/lib/pending-operations/risk-tiers'
+import { getEndpointForOperation, queryParameters } from '@/lib/api/v1/registry'
 
 /**
  * The agent's and the API's door to striking a wrongly linked underlag: the
@@ -126,6 +127,14 @@ describe('documents.strike-link', () => {
     // approval that is not a person's own in the app.
     expect(requiresWebApproval('strike_document_link', { ...input, holder_journal_entry_id: WRONG })).toBe(true)
     expect(needsPersonApproval(documentsStrikeLink, input)).toBe(true)
+
+    // The documented stage parameter says so too, not the commit-or-stage text of other writes.
+    v1OperationHandler(documentsStrikeLink)
+    const endpoint = getEndpointForOperation('documents.strike-link', 'POST')
+    expect(endpoint?.stageRequired).toBe(true)
+    const stage = queryParameters(endpoint!).find((p) => p.name === 'stage')
+    expect(stage?.description).toContain('400 STAGE_REQUIRED')
+    expect(stage?.description).not.toContain('Absent or false commits')
   })
 
   it('names a verifikat without a number by its id', () => {

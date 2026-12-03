@@ -163,8 +163,8 @@ write; the approver sees it, the pending operation answers it as
 is cut at a word boundary, never refused.
 `stage=true` on any other endpoint is `400 STAGE_NOT_SUPPORTED`; values other
 than `true`/`false` are `400`. A write only a person may approve in the app
-(handing an invoice to collection, an escalating collection case action) is
-never committed from a key: without `?stage=true` it answers
+(handing an invoice to collection, an escalating collection case action,
+striking a wrongly linked underlag) is never committed from a key: without `?stage=true` it answers
 `400 STAGE_REQUIRED` and does nothing. With `dry_run=true` (or a test key) the staging
 is previewed and nothing is stored. Approving twice never commits twice: the
 second approval answers `409 PENDING_OPERATION_NOT_PENDING` with the
