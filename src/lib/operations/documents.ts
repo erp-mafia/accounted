@@ -878,7 +878,7 @@ export const documentsStrikeLink = defineOperation({
     name: 'gnubok_strike_document_link',
     title: 'Strike Wrong Document Link',
     description:
-      'Stage striking the link of an underlag attached to the wrong posted verifikat: it stays there struck with who, when and why, and the right verifikat gets a byte-identical copy. Nothing is deleted. Permanent; open periods only. Only a person approves it, in Accounted: tell the user it waits for them there.',
+      'Stage striking the link of an underlag on the wrong posted verifikat: it stays there struck with who, when and why, and the right verifikat gets a byte-identical copy. Nothing is deleted. Permanent; open periods only. Only a person approves it, in Accounted.',
     keywords: ['fel underlag', 'felkopplat underlag', 'fel verifikation', 'stryk underlag', 'koppla bort underlag', 'fel kvitto på verifikation'],
     stage: {
       pendingType: 'strike_document_link',
