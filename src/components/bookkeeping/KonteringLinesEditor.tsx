@@ -257,9 +257,11 @@ export function KonteringLinesEditor({
               <span className="sm:hidden"> {line.line_description}</span>
             </span>
             {withDescription && <span className="hidden min-w-0 truncate sm:block">{line.line_description}</span>}
-            {/* translate="no": a translated page would keep a figure's old value once React updates it. */}
+            {/* translate="no": a translated page would keep a figure's old value once React updates it.
+                The side label is keyed by its side, so a line that changes side gets a new label node,
+                which the translation reads afresh. */}
             <span className="text-right tabular-nums sm:hidden">
-              {line.debit_amount ? labels.debit : labels.credit}{' '}
+              <span key={line.debit_amount ? 'debit' : 'credit'}>{line.debit_amount ? labels.debit : labels.credit}</span>{' '}
               <span translate="no">{formatAmount(parseFloat(line.debit_amount || line.credit_amount))}</span>
             </span>
             <span translate="no" className="hidden text-right tabular-nums sm:block">
