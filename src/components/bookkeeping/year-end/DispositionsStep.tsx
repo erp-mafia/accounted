@@ -376,6 +376,9 @@ export function DispositionsStep({
             <div className="flex items-start justify-between gap-4">
               <div>
                 <CardTitle className="text-base">{completed.label}</CardTitle>
+                {completed.description && (
+                  <p className="text-sm text-muted-foreground mt-1">{completed.description}</p>
+                )}
                 {completed.status === 'booked' ? (
                   <span className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground">
                     <CheckCircleIcon className="h-3.5 w-3.5" />

@@ -219,6 +219,15 @@ export function counterpartyGiroDigits(row: GiroRow): string[] {
   return [...new Set(candidates(row).filter((c) => !c.bare).map((c) => c.digits))]
 }
 
+/**
+ * Bankgirot's settlement through the company's own giro (a deposit, or a
+ * leverantörsbetalning such as "LBE 123-4567"): the number the bank prints is
+ * the company's own, never the counterparty's, wherever else it is looked for.
+ */
+export function isOwnGiroSettlement(row: GiroRow): boolean {
+  return ownPhrase(row) !== null
+}
+
 /** Whether the row can carry a giro reading at all: lets a caller skip loading the register. */
 export function mayReadGiro(row: GiroRow): boolean {
   return ownPhrase(row) !== null || (namesNobody(row) && candidates(row).length > 0)

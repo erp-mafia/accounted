@@ -3,6 +3,8 @@ import type { EventPayload } from '@/lib/events/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { findSupplierInvoiceMatch } from '@/lib/invoices/supplier-invoice-matching'
 import { logMatchEvent } from '@/lib/invoices/match-log'
+import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createLogger } from '@/lib/logger'
 import type { SupplierInvoice, Transaction } from '@/types'
 
@@ -16,8 +18,9 @@ const log = createLogger('supplier-invoice-handler')
  * in lib/transactions/ingest.ts. This is the mirror: needed because a Bankgiro
  * payment is often imported BEFORE the invoice is registered, and nothing
  * re-matched it afterwards (a reported case). Reuses the same
- * `findSupplierInvoiceMatch` scorer (one invoice, many txs) so the two
- * directions can never score differently.
+ * `findSupplierInvoiceMatch` scorer, and suggests a row only when its answer
+ * for the row against every open invoice is this invoice, so the two
+ * directions can never answer differently.
  *
  * Writes a SUGGESTION (potential_supplier_invoice_id), never an auto-link
  * (supplier_invoice_id): the match card / confirm dialog only surfaces for the
@@ -87,12 +90,33 @@ export async function handleSupplierInvoiceRetroMatch(
     if (candidatesError) throw new Error(`candidate transactions read failed: ${candidatesError.message}`)
     if (!candidates || candidates.length === 0) return
 
+    // A row is this invoice's payment only when the forward match answers
+    // this invoice for it against every open invoice, as the bank feed would:
+    // a row that fits another open invoice just as well names neither (a
+    // tie is the person's call), and one that fits another better was never
+    // this invoice's. The open invoices are read as ingest reads its pool
+    // (lib/transactions/ingest.ts), once, when a row fits this invoice.
+    let openInvoices: SupplierInvoice[] | null = null
+    const readOpenInvoices = () =>
+      fetchAllRows<SupplierInvoice>(({ from, to }) =>
+        supabase
+          .from('supplier_invoices')
+          .select('*, supplier:suppliers(*)')
+          .eq('company_id', companyId)
+          .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
+          .gt('remaining_amount', 0)
+          .order('id', { ascending: true })
+          .range(from, to),
+      )
+
     // Pick the best candidate: highest confidence, tie-break on the payment
     // closest to the invoice date.
     let best: { tx: Transaction; confidence: number; matchMethod: string } | null = null
     for (const tx of candidates) {
-      const match = findSupplierInvoiceMatch(tx as Transaction, [invoice as SupplierInvoice])
-      if (!match) continue
+      if (!findSupplierInvoiceMatch(tx as Transaction, [invoice as SupplierInvoice])) continue
+      openInvoices ??= await readOpenInvoices()
+      const match = findSupplierInvoiceMatch(tx as Transaction, openInvoices)
+      if (!match || match.supplierInvoice.id !== invoice.id) continue
       const closer =
         best !== null &&
         match.confidence === best.confidence &&
