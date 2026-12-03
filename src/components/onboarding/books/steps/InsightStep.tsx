@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import Question from '@/components/onboarding/journey/Question'
 import { yearsOfBooks } from '@/lib/onboarding/books-years'
 import { InsightPanel } from '../ui/InsightPanel'
+import { VerdictList } from '../ui/Verdicts'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 
@@ -29,6 +30,15 @@ export function InsightStep({ ctx }: { ctx: BooksCtx }) {
       </Button>
     </div>
   )
+  // The books are still being read: no headline yet. It said "nothing
+  // imported" until they were, then became the real one and moved the button.
+  if (!findings && !failed) {
+    return (
+      <div className="jny-qstep">
+        <VerdictList verdicts={[]} loading />
+      </div>
+    )
+  }
   return (
     <Question
       title={

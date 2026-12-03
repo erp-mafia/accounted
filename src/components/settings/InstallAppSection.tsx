@@ -40,9 +40,9 @@ function getIsStandalone() {
 export function InstallAppSection() {
   const t = useTranslations('settings')
   const { appName } = useBranding()
-  // Server snapshot says standalone so the row is absent from server HTML
-  // and only appears client-side when actually running in a browser tab.
-  const isStandalone = useSyncExternalStore(subscribeDisplayMode, getIsStandalone, () => true)
+  // Unknown (null) on the server: the row keeps its place there without its
+  // text, which depends on the browser, and an installed app drops it by CSS.
+  const isStandalone = useSyncExternalStore<boolean | null>(subscribeDisplayMode, getIsStandalone, () => null)
   const [installed, setInstalled] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
 
@@ -70,6 +70,15 @@ export function InstallAppSection() {
     if (choice.outcome === 'accepted') setInstallPrompt(null)
   }
 
+  if (isStandalone === null) {
+    return (
+      <div className="[@media(display-mode:standalone)]:hidden">
+        <SettingsRow label={t('install_app_title')} help={t('install_app_description', { appName })}>
+          <SettingsRowNote className="invisible">{t('install_app_hint_generic', { appName })}</SettingsRowNote>
+        </SettingsRow>
+      </div>
+    )
+  }
   if (isStandalone || installed) return null
 
   const ua = navigator.userAgent

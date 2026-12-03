@@ -1362,8 +1362,32 @@ input[type="number"] {
      hydrates) a bar with a primary shows only that, so nothing is squeezed
      for a moment; the slot then folds or restores the rest. */
   [data-topbar-actions]:not([data-topbar-ready]):has([class*="bg-primary"])
-    :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]) {
+    :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]):not([data-topbar-keep]) {
     display: none;
+  }
+  /* The "more" button those actions fold into comes with the measure: its
+     place (32px, 40px on touch, and the gap) is kept from the first paint,
+     so the primary does not move left as someone reaches for it. A page
+     with a "more" menu of its own already shows it. */
+  [data-topbar-actions]:not([data-topbar-ready]):has([class*="bg-primary"]):has(
+      :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]):not([data-topbar-keep])
+    ):not(:has([data-topbar-overflow-host])) {
+    padding-inline-end: 2.5rem;
+  }
+  @media (pointer: coarse) {
+    [data-topbar-actions]:not([data-topbar-ready]):has([class*="bg-primary"]):has(
+        :is(button, a):not([class*="bg-primary"]):not([aria-haspopup]):not([role="combobox"]):not([data-topbar-keep])
+      ):not(:has([data-topbar-overflow-host])) {
+      padding-inline-end: 3rem;
+    }
+  }
+  /* Two or more actions and no primary: all of them may fold, so they are
+     shown once the slot has measured itself. Shown before it they stood there
+     for a moment and then jumped into "more". */
+  [data-topbar-actions]:not([data-topbar-ready]):not(:has([class*="bg-primary"])):has(
+      :is(button, a) ~ :is(button, a)
+    ) {
+    visibility: hidden;
   }
   /* Last resort, when the title would have no room at all: the primary shows
      its symbol only. The label stays in the markup, so it is still the

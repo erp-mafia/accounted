@@ -3647,7 +3647,6 @@
     "fp_load_error_periods": "Kunde inte hämta räkenskapsår",
     "fp_load_error_entry_count": "Kunde inte hämta verifikationsantal",
     "fp_load_error_unknown": "Okänt fel",
-    "fp_loading": "Hämtar räkenskapsår...",
     "fp_none": "Inget räkenskapsår hittades.",
     "fp_warning_title": "Ändra med omsorg.",
     "fp_warning_body": "Ändringen påverkar öppningsbalanser och rapporter.",
@@ -12859,6 +12858,8 @@
     "account_shows": "{account} visar {amount}"
   },
   "reports": {
+    "chart_top_accounts": "Topp 10 konton (nettosaldo)",
+    "chart_income_expenses": "Intäkter vs Kostnader per månad",
     "not_applicable_title": "Den här deklarationen gäller inte för ert företag",
     "not_applicable_description": "Den lämnas av en annan företagsform. Rapportlistan visar det som gäller för er.",
     "not_applicable_back": "Till rapporterna",
@@ -13413,7 +13414,6 @@
     "empty_runs_title": "Inga lönekörningar ännu",
     "empty_runs_description": "Skapa en lönekörning för att räkna ut löner, skatt och arbetsgivaravgifter.",
     "start_run": "Starta lönekörning",
-    "start_run_for_period": "Starta lönekörning {period}",
     "start_run_choice_payout": "Utbetalning {date} · AGI för {agi_period}",
     "start_run_choice_exists": "Lönekörningen finns redan",
     "start_extra_run_for_period": "Extra lönekörning {period}",
@@ -19116,7 +19116,6 @@
     "discard": "Ångra ändringar"
   },
   "settlements": {
-    "title": "Avräkningar från {provider}",
     "nav_title": "Avräkningar",
     "help": "Här bokför du det kunderna har betalat till {provider} och avräkningarna därifrån. En inbetalning bokförs den dag kunden betalade, mot kontot för pengar som {provider} tagit emot åt dig. En avräkning bokförs som en verifikation med {providerOwner} specifikation som underlag.",
     "payments_heading": "Inbetalningar via {provider}",

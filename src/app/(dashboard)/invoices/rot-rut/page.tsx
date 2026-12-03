@@ -15,7 +15,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
@@ -549,18 +549,17 @@ export default function RotRutOverviewPage() {
       {ENABLED_EXTENSION_IDS.has('arcim-migration') && <MigratedDeductionPointer />}
 
       {isLoading ? (
-        <LateReveal role="status" aria-label={t('loading')}>
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={4}
+          columns={[
+            { bar: 'w-40', cell: 'w-full' },
+            { bar: 'w-20' },
+            { bar: 'w-20' },
+            { bar: 'w-20', right: true },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadError?.kind === 'initial' ? (
         <LoadError title={t('load_failed_title')} description={loadError.description} onRetry={() => void load()} />
       ) : requests.length === 0 ? (

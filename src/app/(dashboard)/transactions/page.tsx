@@ -15,7 +15,8 @@ import { ToastAction } from '@/components/ui/toast'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { CreateDrawer } from '@/components/ui/create-drawer'
@@ -4680,17 +4681,14 @@ export default function TransactionsPage() {
       {isLoading ? (
         // Same shape as loading.tsx and the list it resolves into: borderless
         // one-line 44px rows, not a boxed card with two-line rows.
-        <LateReveal>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="flex h-11 items-center justify-between gap-4 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <div className="flex items-center gap-6">
-                <Skeleton className="h-3.5 w-20" />
-                <Skeleton className="h-3.5 w-16" />
-              </div>
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailure && transactions.length === 0 ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void fetchTransactions(true, true)} />
       ) : mode === 'review' ? (

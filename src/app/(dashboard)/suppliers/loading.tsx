@@ -1,5 +1,5 @@
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
 
 export default function SuppliersLoading() {
-  return <ListPageSkeleton />
+  return <ListPageSkeleton route="/suppliers" />
 }

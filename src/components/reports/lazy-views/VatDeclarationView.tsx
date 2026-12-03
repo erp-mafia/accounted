@@ -21,7 +21,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
-import { StepBar } from '@/components/ui/step-bar'
+import { StepBar, StepBarSkeleton } from '@/components/ui/step-bar'
 import { Table, TableBody } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
 import {
@@ -1281,6 +1281,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
       <div className="space-y-8">
         {bareHeader}
         <ReportBodyLoading />
+        <StepBarSkeleton />
       </div>
     )
   }
@@ -1519,7 +1520,12 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         />
       )}
 
-      {!error && (awaitingFiscalPeriod || (loading && !data)) && <ReportBodyLoading />}
+      {!error && (awaitingFiscalPeriod || (loading && !data)) && (
+        <>
+          <ReportBodyLoading />
+          <StepBarSkeleton />
+        </>
+      )}
 
       {data && !awaitingFiscalPeriod && (
         <div
