@@ -803,6 +803,61 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     }
   })
 
+  it('lists a company beside an open posting, while a filling call waits for it', async () => {
+    const w = await world()
+    await forgetSums(getPool(), w.companyId)
+    const writer = await getPool().connect()
+    const filler = await getPool().connect()
+    // A verifikat posted in the writer's open transaction: from the posting on
+    // it holds the company's summary lock shared until it commits.
+    const postInOpenTransaction = async (date: string, amount: number): Promise<string> => {
+      voucher += 1
+      const id = randomUUID()
+      await writer.query('BEGIN')
+      await writer.query(
+        `INSERT INTO public.journal_entries
+           (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status)
+         VALUES ($1, $2, $3, $4, $5, 'A', $6, 'Test entry', 'manual', 'draft')`,
+        [id, w.userId, w.companyId, w.periods[date.slice(0, 4)], voucher, date],
+      )
+      await writer.query(
+        `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount, sort_order, dimensions)
+         VALUES ($1, '1930', $2, 0, 0, '{}'::jsonb), ($1, '2440', 0, $2, 1, '{}'::jsonb)`,
+        [id, amount],
+      )
+      await writer.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [id])
+      return id
+    }
+    try {
+      // One call fills the whole small journal; the next finds it passed.
+      expect((await fillOnce(filler, w.companyId, 5000)).state).toBe('more')
+
+      // The check of the whole locator takes the lock shared: it does not
+      // wait for the posting, and the posting's rows carry their sums.
+      const open = await postInOpenTransaction('2026-02-02', 25)
+      expect(await fillOnce(filler, w.companyId, 5000)).toEqual({ state: 'listed', rows: 0 })
+      await writer.query('COMMIT')
+      const { rows: committed } = await getPool().query<{ debit: string }>(
+        `SELECT debit::text FROM public.ledger_account_entries WHERE company_id = $1 AND journal_entry_id = $2 AND account_number = '1930'`,
+        [w.companyId, open],
+      )
+      expect(committed).toEqual([{ debit: '25' }])
+      expect(await unsummedRows(w.companyId)).toBe(0)
+
+      // A call that fills takes it exclusively: it waits for a posting in
+      // flight and gives up after its 2 s lock_timeout.
+      await forgetSums(getPool(), w.companyId)
+      await postInOpenTransaction('2026-02-03', 30)
+      await expect(fillOnce(filler, w.companyId, 5000)).rejects.toMatchObject({ code: '55P03' })
+      await writer.query('ROLLBACK')
+      expect((await fillOnce(filler, w.companyId, 5000)).state).toBe('more')
+    } finally {
+      await writer.query('ROLLBACK').catch(() => {})
+      writer.release()
+      filler.release()
+    }
+  })
+
   it('grants no API role the new tables or helpers, and the service role only the cron\'s two functions', async () => {
     for (const table of ['ledger_entry_sums_companies', 'ledger_entry_sums_fill']) {
       const { rows: flags } = await getPool().query<{ rls: boolean; policies: number }>(

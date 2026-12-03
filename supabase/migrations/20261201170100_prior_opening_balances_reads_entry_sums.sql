@@ -46,10 +46,12 @@
 -- only, and keeps its place in ledger_entry_sums_fill, so the next call (or
 -- the next night) goes on from there and a repeated call writes nothing new.
 -- Once the whole journal is passed the company is listed, but only when every
--- verifikat's lines found their locator rows and no NULL sum is left: a row
--- the fill could not reach is one the journal does not explain
--- (ledger_account_days_drift shows it), and such a company stays on the
--- lines until build_ledger_account_days rebuilds it.
+-- verifikat's lines found their locator rows and no NULL sum is left (that
+-- last check reads the company's whole locator range, under the lock held
+-- shared, so postings go on beside it): a row the fill could not reach is
+-- one the journal does not explain (ledger_account_days_drift shows it), and
+-- such a company stays on the lines until build_ledger_account_days
+-- rebuilds it.
 --
 -- Same rows out: tests/pg/prior-opening-balances-summaries.pg.test.ts holds
 -- the summary path equal to the line path (prior_opening_balance_lines) and
@@ -634,12 +636,15 @@ GRANT EXECUTE ON FUNCTION public.ledger_account_days_drift(uuid) TO service_role
 -- ledger_account_days_drift shows either and build_ledger_account_days
 -- repairs it; until then the company stays on the lines.
 --
--- Takes the company's summary lock exclusively, as the builders do, for this
--- call only: a writer in flight finishes first, a new one waits for one
--- bounded call (at most 5 000 verifikat, a few thousand locator rows looked
--- up by key), and a busy company gives up after lock_timeout (the cron tries
--- again on its next run). A repeated call changes nothing: a filled row is
--- written again only if its sum differs from its lines'.
+-- A call that fills takes the company's summary lock exclusively, as the
+-- builders do, for that call only: a writer in flight finishes first, a new
+-- one waits for one bounded call (at most 5 000 verifikat, their locator rows
+-- looked up by key), and a busy company gives up after lock_timeout (the cron
+-- tries again on its next run). The call that finds the journal passed reads
+-- the company's whole locator range for a NULL, so it takes the lock shared,
+-- as a writer does: postings go on beside it (they write their sums), while a
+-- build or another fill waits. A repeated call changes nothing: a filled row
+-- is written again only if its sum differs from its lines'.
 CREATE OR REPLACE FUNCTION public.fill_ledger_entry_sums(p_company_id uuid, p_limit integer)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -661,8 +666,6 @@ BEGIN
     RAISE EXCEPTION 'fill_ledger_entry_sums: p_company_id is required' USING ERRCODE = '22004';
   END IF;
 
-  PERFORM pg_advisory_xact_lock(public.ledger_account_days_lock_key(p_company_id));
-
   IF public.ledger_entry_sums_ready(p_company_id) THEN
     DELETE FROM public.ledger_entry_sums_fill WHERE company_id = p_company_id;
     RETURN jsonb_build_object('state', 'listed', 'rows', 0);
@@ -671,6 +674,43 @@ BEGIN
     RETURN jsonb_build_object('state', 'unbuilt', 'rows', 0);
   END IF;
 
+  SELECT f.after_date, f.after_id
+    INTO v_after_date, v_after_id
+  FROM public.ledger_entry_sums_fill f
+  WHERE f.company_id = p_company_id;
+  v_after_date := coalesce(v_after_date, '-infinity'::date);
+  v_after_id := coalesce(v_after_id, '00000000-0000-0000-0000-000000000000'::uuid);
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.journal_entries e
+    WHERE e.company_id = p_company_id
+      AND e.status IN ('posted', 'reversed')
+      AND (e.entry_date, e.id) > (v_after_date, v_after_id)
+  ) THEN
+    -- The whole journal is passed. A verifikat posted or moved since the
+    -- fill passed its place got its rows from the triggers, sums included,
+    -- and no writer leaves a NULL, so a NULL left here is a row the journal
+    -- does not explain: list the company only without one, since the sums
+    -- path's sum() would skip it.
+    PERFORM pg_advisory_xact_lock_shared(public.ledger_account_days_lock_key(p_company_id));
+    IF EXISTS (
+      SELECT 1 FROM public.ledger_account_entries a
+      WHERE a.company_id = p_company_id
+        AND (a.debit IS NULL OR a.credit IS NULL)
+    ) THEN
+      RETURN jsonb_build_object('state', 'unexplained', 'rows', 0);
+    END IF;
+
+    INSERT INTO public.ledger_entry_sums_companies (company_id, built_at)
+    VALUES (p_company_id, now())
+    ON CONFLICT (company_id) DO UPDATE SET built_at = EXCLUDED.built_at;
+    DELETE FROM public.ledger_entry_sums_fill WHERE company_id = p_company_id;
+    RETURN jsonb_build_object('state', 'listed', 'rows', 0);
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(public.ledger_account_days_lock_key(p_company_id));
+  -- The place again, now that no other fill can move it.
   SELECT f.after_date, f.after_id
     INTO v_after_date, v_after_id
   FROM public.ledger_entry_sums_fill f
@@ -752,28 +792,9 @@ BEGIN
           updated_at = EXCLUDED.updated_at;
   END IF;
 
-  IF v_entries = v_limit THEN
-    RETURN jsonb_build_object('state', 'more', 'rows', v_rows);
-  END IF;
-
-  -- The whole journal is passed. A row written since the fill started has
-  -- its sums (the triggers write them), and the company's lock keeps every
-  -- writer out while this call runs, so a NULL left here is a row the
-  -- journal does not explain: list the company only without one, since the
-  -- sums path's sum() would skip it.
-  IF EXISTS (
-    SELECT 1 FROM public.ledger_account_entries a
-    WHERE a.company_id = p_company_id
-      AND (a.debit IS NULL OR a.credit IS NULL)
-  ) THEN
-    RETURN jsonb_build_object('state', 'unexplained', 'rows', v_rows);
-  END IF;
-
-  INSERT INTO public.ledger_entry_sums_companies (company_id, built_at)
-  VALUES (p_company_id, now())
-  ON CONFLICT (company_id) DO UPDATE SET built_at = EXCLUDED.built_at;
-  DELETE FROM public.ledger_entry_sums_fill WHERE company_id = p_company_id;
-  RETURN jsonb_build_object('state', 'listed', 'rows', v_rows);
+  -- The next call fills on, or finds the journal passed and lists the
+  -- company under the shared lock.
+  RETURN jsonb_build_object('state', 'more', 'rows', v_rows);
 END;
 $$;
 
@@ -781,11 +802,12 @@ REVOKE ALL ON FUNCTION public.fill_ledger_entry_sums(uuid, integer) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.fill_ledger_entry_sums(uuid, integer) TO service_role;
 
 COMMENT ON FUNCTION public.fill_ledger_entry_sums(uuid, integer) IS
-  'Fills the ledger_account_entries debit and credit sums of a company''s next p_limit verifikat (at most 5 000) from their lines under the company''s summary lock, keeps its place in ledger_entry_sums_fill, and lists the company in ledger_entry_sums_companies once its journal is passed with no NULL sum left. Service role only (the build cron, at night).';
+  'Fills the ledger_account_entries debit and credit sums of a company''s next p_limit verifikat (at most 5 000) from their lines under the company''s summary lock held exclusively for the call, keeps its place in ledger_entry_sums_fill, and once its journal is passed lists the company in ledger_entry_sums_companies if no NULL sum is left (that check under the lock held shared). Service role only (the build cron, at night).';
 
--- A fill call is bounded, but its last one reads the company's whole locator
--- range for a NULL sum: it gets the 30 s a build gets instead of PostgREST's
--- 8 s. Restated from 20261130183000 with fill_ledger_entry_sums added.
+-- A fill call is bounded, but the one that finds the journal passed reads the
+-- company's whole locator range for a NULL sum: it gets the 30 s a build gets
+-- instead of PostgREST's 8 s. Restated from 20261130183000 with
+-- fill_ledger_entry_sums added.
 CREATE OR REPLACE FUNCTION public.pre_request_statement_timeout()
 RETURNS void
 LANGUAGE plpgsql
