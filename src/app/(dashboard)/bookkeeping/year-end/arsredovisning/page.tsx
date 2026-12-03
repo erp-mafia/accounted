@@ -1126,7 +1126,9 @@ export default function ArsredovisningPage() {
             }))}
             onSelect={goToStep}
           />
-          <p className="px-1 text-[13px] leading-5">
+          {/* The next step is up to three lines on a phone: the room is kept,
+              here and in the placeholder below. */}
+          <p className="min-h-15 px-1 text-[13px] leading-5 sm:min-h-5">
             {workflow.next ? (
               <>
                 <span className="text-muted-foreground">{tSteps('next_label')}</span>{' '}
@@ -1151,9 +1153,11 @@ export default function ArsredovisningPage() {
           </p>
         </div>
       ) : (
-        <LateReveal className="space-y-3 px-1" aria-hidden="true">
-          <Skeleton className="h-7 w-full" />
-          <Skeleton className="h-4 w-2/3" />
+        <LateReveal className="space-y-3" aria-hidden="true">
+          <Skeleton className="h-8 w-full" />
+          <div className="min-h-15 px-1 sm:min-h-5">
+            <Skeleton className="h-4 w-2/3" />
+          </div>
         </LateReveal>
       )}
 

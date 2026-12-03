@@ -151,6 +151,9 @@ const Ku31StatusOut = z.object({
     z.object({ dividend_id: z.string(), decided_on: z.string(), payment_date: z.string(), status: z.string(), total_amount: z.number(), origin: z.string() }),
   ),
   unbooked_dividends: z.number().int(),
+  ledger_payouts: z
+    .array(z.object({ journal_entry_id: z.string(), voucher: z.string(), entry_date: z.string(), description: z.string(), amount: z.number() }))
+    .describe('Payouts in the ledger in the year (posted verifikat debiting 2898) without recipients in the register: they block the file (KU31_LEDGER_PAYOUT) until who received them is recorded in Accounted (Bolaget, Kapital).'),
   recipients: z.array(
     z.object({
       party_id: z.string(),
@@ -218,6 +221,7 @@ export const ku31StatusGet = defineOperation({
       'KU31_PERSONNUMMER_MISSING: the person\'s personnummer is added in Accounted (Aktiebok), never through the API.',
       'A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.',
       'KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.',
+      'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; who received it is recorded in Accounted (Bolaget, Kapital), where the aktiebok\'s split is offered as the start.',
     ],
     example: { response: { data: { income_year: 2026, deadline: '2027-01-31', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
   },

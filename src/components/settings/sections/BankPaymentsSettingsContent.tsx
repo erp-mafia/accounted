@@ -9,6 +9,7 @@ import { SupportLink } from '@/components/ui/support-link'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { BankMark } from '@/components/banks/BankMark'
 import { useToast } from '@/components/ui/use-toast'
+import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import {
   SettingsBackLink,
   SettingsGroup,
@@ -189,10 +190,7 @@ export function BankPaymentsSettingsContent() {
           <LoadError title={t('availability_load_failed')} onRetry={retryAvailability} />
         )
       ) : availability === null ? (
-        <div className="space-y-3 pt-8">
-          <Skeleton className="h-4 w-1/2" />
-          <Skeleton className="h-4 w-2/3" />
-        </div>
+        <SettingsLoadingSkeleton groups={[2, 2]} />
       ) : !availability.available ? (
         availability.reason === 'subscription' ? (
           <UpgradeNote className="mt-8">{t('requires_subscription')}</UpgradeNote>

@@ -1856,6 +1856,8 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_update_share_class: { rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' } } },
   gnubok_add_company_role: { args: { name: 'Bo Ek', valid_from: '2026-01-15' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' } } },
   gnubok_end_company_role: { args: { valid_to: '2026-06-30' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_roles: { valid_from: '2026-01-15', valid_to: null } } },
+  gnubok_correct_company_role: { args: { valid_from: '2013-10-27' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_roles: { role: 'styrelsesuppleant', valid_from: '2026-01-15', valid_to: null, source: 'person', decision_id: null, details: {} } } },
+  gnubok_remove_company_role: { rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_roles: { role: 'styrelsesuppleant', valid_from: '2026-01-15', valid_to: null, source: 'person', decision_id: null, details: {} } } },
   gnubok_set_signatory_rule: { args: { valid_from: '2026-01-15' }, rows: { companies: { entity_type: 'aktiebolag' }, company_members: { role: 'owner' }, company_signatory_rules: { valid_from: '2025-01-01', valid_to: null } } },
   gnubok_confirm_beneficial_owners: {
     args: { assessed_on: '2026-01-15' },

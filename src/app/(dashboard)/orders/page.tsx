@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { ContextPicker } from '@/components/common/ContextPicker'
@@ -419,18 +419,17 @@ export default function OrdersPage() {
       </div>
 
       {loading ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="hidden h-3.5 w-16 md:block" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-20' },
+            { bar: 'w-16' },
+            { bar: 'w-40', cell: 'w-full' },
+            { bar: 'w-16', cell: 'hidden md:table-cell' },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailed ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void load()} />
       ) : visibleRows.length === 0 && (tab !== 'all' || storeScope) ? (

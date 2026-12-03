@@ -27,6 +27,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { useBranding } from '@/lib/branding/brand-context'
+import { cn } from '@/lib/utils'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportProfile,
@@ -398,6 +399,27 @@ export function AnnualReportStudio({
     </LateReveal>
   )
 
+  // Step 2 as it will stand: the intro line and its fields, two to a row (a
+  // 16px label over the control). The K2 and K3 questions are known up front.
+  const scopeFields = 6 + (framework === 'k3' ? 2 : 0) + (framework === 'k2' && showNewK2Questions ? 6 : 0)
+  const scopeSkeleton = (
+    <LateReveal className="px-1" aria-label={t('loading')}>
+      <Skeleton className="h-5 w-2/3" />
+      <div className="grid max-w-[760px] gap-4 pt-4 md:grid-cols-2">
+        {Array.from({ length: scopeFields }, (_, i) => (
+          <div key={i} className="space-y-2">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-8 w-full rounded-md pointer-coarse:h-10" />
+          </div>
+        ))}
+      </div>
+    </LateReveal>
+  )
+  // Steps 3 and 4 stand under step 2, whose height is the check's answer
+  // (the questions, then one row per open point): they come with it, so the
+  // fields never move while someone types in them.
+  const settled = ready || Boolean(loadError)
+
   return (
     <div className="space-y-8">
       {/* A failed reload keeps the sections on screen and takes the page's
@@ -420,7 +442,7 @@ export function AnnualReportStudio({
           loadError ? (
             <LoadError title={t('load_error')} description={loadError} onRetry={() => void load()} />
           ) : (
-            skeleton
+            scopeSkeleton
           )
         ) : (
           <>
@@ -650,9 +672,9 @@ export function AnnualReportStudio({
         )}
       </section>
 
-      <section id={annualReportStepAnchor('content')} className="scroll-mt-24">
+      <section id={annualReportStepAnchor('content')} className={cn('scroll-mt-24', !settled && 'invisible')}>
         <StepSectionHeader step="content" title={tSteps('section_content')} help={contentHelp} />
-        {contentSection}
+        {settled ? contentSection : skeleton}
         {ready && (
           <div className="space-y-4 px-1 pt-6">
             <IssueList issues={issuesFor('content')} />
@@ -675,9 +697,9 @@ export function AnnualReportStudio({
         )}
       </section>
 
-      <section id={annualReportStepAnchor('board')} className="scroll-mt-24">
+      <section id={annualReportStepAnchor('board')} className={cn('scroll-mt-24', !settled && 'invisible')}>
         <StepSectionHeader step="board" title={tSteps('section_board')} help={boardHelp} />
-        {boardSection}
+        {settled ? boardSection : skeleton}
         {ready && (
           <div className="space-y-4 px-1 pt-6">
             <IssueList issues={issuesFor('board')} />
@@ -698,7 +720,7 @@ export function AnnualReportStudio({
         )}
       </section>
 
-      <section id={annualReportStepAnchor('lock')} className="scroll-mt-24">
+      <section id={annualReportStepAnchor('lock')} className={cn('scroll-mt-24', !settled && 'invisible')}>
         <StepSectionHeader step="lock" title={tSteps('section_lock')} />
         {!ready ? (
           loadError ? null : skeleton

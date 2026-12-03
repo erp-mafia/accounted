@@ -8,7 +8,12 @@ export interface SegmentedControlOption<T extends string> {
   value: T
   /** Segment label. Pass a fragment for custom trailing content (e.g. a muted count). */
   label: React.ReactNode
-  /** Renders the standard count chip after the label when > 0. */
+  /**
+   * The standard count chip after the label when > 0. A segment that can carry
+   * a count names the key from the first render, undefined while the number is
+   * not known: its room is then kept, so the segments stand still when the
+   * count lands, reaches 0 or gains a second digit.
+   */
   count?: number
   /**
    * Why the segment cannot be chosen right now. The segment stays in the
@@ -80,7 +85,11 @@ export function SegmentedControl<T extends string>({
               )}
             >
               {opt.label}
-              {typeof opt.count === 'number' && opt.count > 0 && <CountTile value={opt.count} />}
+              {'count' in opt && (
+                <span className="inline-flex h-4 min-w-5.5 items-center">
+                  {typeof opt.count === 'number' && opt.count > 0 && <CountTile value={opt.count} />}
+                </span>
+              )}
             </button>
           )
         })}

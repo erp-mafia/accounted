@@ -72,9 +72,9 @@ function writeTo(rows: Row[]): TableMockResolver {
  * A migrated company: the imported books end on CUTOFF. `open` is what
  * public.open_bank_rows holds; a booked or ignored row is simply not in it.
  */
-function seed(open: Row[], { imported = true }: { imported?: boolean } = {}) {
+function seed(open: Row[], { imported = true, importRow = {} }: { imported?: boolean; importRow?: Row } = {}) {
   db = createRowsMockSupabase({
-    sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed' }] : [],
+    sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
     journal_entries: [
       { id: 'e-1', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
     ],
@@ -163,6 +163,27 @@ describe('POST /api/transactions/previous-system', () => {
     expect(body.error.code).toBe('CONFLICT')
     expect(body.error.details).toEqual({ reason: 'cutoff_changed', cutoff: CUTOFF })
     expect(db.findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('returns 409 and writes nothing while the bank sweep after the import still runs', async () => {
+    const rows = [tx('a1', '2026-05-04')]
+    seed(rows, {
+      importRow: {
+        job_state: 'completed',
+        job_kind: 'import',
+        imported_at: new Date().toISOString(),
+        bank_sweep: { state: 'running', attempt: 1 },
+      },
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+      await post({ cutoff: CUTOFF }),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CONFLICT')
+    expect(body.error.details).toEqual({ reason: 'relink_pending', cutoff: CUTOFF })
+    expect(db.findCalls('transactions', 'update')).toEqual([])
+    expect(rows[0].is_ignored).toBe(false)
   })
 
   it('returns 409 when the SIE import is gone', async () => {

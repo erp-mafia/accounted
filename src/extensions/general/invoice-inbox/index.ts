@@ -32,6 +32,7 @@ import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairi
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { readInboxBankMatch, readInboxBankMatches, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -1785,7 +1786,7 @@ export const invoiceInboxExtension: Extension = {
               error_message:
                 signatureImages.length > 0
                   ? 'Mejlet innehöll bara signaturbilder och ingen mejltext att spara som underlag'
-                  : 'Email had no attachments',
+                  : NO_ATTACHMENTS_ERROR,
               raw_email_payload: { messageId: message_id },
             })
             return { processed: 0, reason: 'no_attachments', attachments: ignoredOutcomes }
@@ -2071,7 +2072,7 @@ export const invoiceInboxExtension: Extension = {
                     continue
                   }
                   if (!EMAIL_ALLOWED_MIME_TYPES.has(innerType)) {
-                    const rejectedId = await logRejection(innerId, innerName, innerType, `Avvisad bilaga från vidarebefordrat mejl: filtypen ${innerType} stöds inte`)
+                    const rejectedId = await logRejection(innerId, innerName, innerType, rejectedTypeError(innerType, { forwarded: true }))
                     results.push({ attachment_id: innerId, error: `Unsupported type ${innerType}` })
                     attachmentOutcomes.push({ id: innerId, outcome: 'rejected', reason: 'unsupported_type', mime: innerType, inbox_item_id: rejectedId })
                     continue
@@ -2109,7 +2110,7 @@ export const invoiceInboxExtension: Extension = {
               }
 
               if (!EMAIL_ALLOWED_MIME_TYPES.has(download.contentType)) {
-                const rejectedId = await logRejection(att.id, download.filename, download.contentType, `Avvisad: filtypen ${download.contentType} stöds inte`)
+                const rejectedId = await logRejection(att.id, download.filename, download.contentType, rejectedTypeError(download.contentType, { forwarded: false }))
                 results.push({ attachment_id: att.id, error: `Unsupported type ${download.contentType}` })
                 attachmentOutcomes.push({ id: att.id, outcome: 'rejected', reason: 'unsupported_type', mime: sanitiseMime(download.contentType), inbox_item_id: rejectedId })
                 continue

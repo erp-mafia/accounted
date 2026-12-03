@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatCurrency } from '@/lib/utils'
@@ -16,12 +17,13 @@ interface IncomeExpenseChartProps {
 }
 
 export function IncomeExpenseChart({ months }: IncomeExpenseChartProps) {
+  const t = useTranslations('reports')
   if (months.length === 0) return null
 
   return (
     <Card className="mb-4">
       <CardHeader>
-        <CardTitle className="text-base">Intäkter vs Kostnader per månad</CardTitle>
+        <CardTitle className="text-base">{t('chart_income_expenses')}</CardTitle>
       </CardHeader>
       <CardContent>
         <ResponsiveContainer width="100%" height={300}>

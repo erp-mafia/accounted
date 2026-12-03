@@ -791,7 +791,7 @@ export function ReviewWalkLoading() {
             <Skeleton key={i} className="h-[22px] w-full rounded-sm" />
           ))}
         </div>
-        <div className="space-y-5">
+        <div className="flex min-w-0 flex-col gap-5 max-md:pb-52 md:min-h-[calc(100dvh-7.25rem)]">
           <div>
             <div className="flex items-start gap-6 md:min-h-[4.75rem]">
               <div className="flex-1 space-y-2">
@@ -812,6 +812,14 @@ export function ReviewWalkLoading() {
                 ))}
               </div>
             </div>
+          </div>
+          {/* The step's bar, so the assistant button does not move when it mounts. */}
+          <div
+            {...PAGE_BOTTOM_BAR_PROPS}
+            className="z-10 mt-auto flex items-center gap-2 border-t-hairline bg-background py-3 max-md:fixed max-md:inset-x-0 max-md:bottom-[var(--bottom-nav-h)] max-md:px-4 md:sticky md:bottom-0 md:-mb-8"
+          >
+            <Skeleton className="h-7 w-40 rounded-md" />
+            <Skeleton className="ml-auto h-7 w-40 rounded-md" />
           </div>
         </div>
       </div>

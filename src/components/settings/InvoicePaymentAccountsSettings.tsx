@@ -59,6 +59,8 @@ import type {
 interface InvoicePaymentAccountsSettingsProps {
   settings: CompanySettings
   onUpdate: (updates: Partial<CompanySettings>) => void
+  /** The accounts are read (or could not be): how long the list is, is now known. */
+  onRead?: () => void
 }
 
 type PayeeForm = Record<keyof CashAccountPayeeFields, string> & { name: string }
@@ -144,6 +146,7 @@ function payeeBody(form: PayeeForm): Record<string, string | null> {
 export function InvoicePaymentAccountsSettings({
   settings,
   onUpdate,
+  onRead,
 }: InvoicePaymentAccountsSettingsProps) {
   const t = useTranslations('settings_invoice_payment_accounts')
   const { toast } = useToast()
@@ -197,12 +200,14 @@ export function InvoicePaymentAccountsSettings({
         if (!cancelled) setLoadError(getUserErrorMessage(err))
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false)
+        if (cancelled) return
+        setIsLoading(false)
+        onRead?.()
       })
     return () => {
       cancelled = true
     }
-  }, [load, loadAttempt])
+  }, [load, loadAttempt, onRead])
 
   // Bolagsverket knows most companies' bankgiro (companies.tic_snapshot).
   // Offer it as a one-click prefill on a SEK account with no bankgiro; the

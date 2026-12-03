@@ -150,7 +150,7 @@ export function SkatteverketConnectPanel({
       {system === null ? (
         <SettingsGroup>
           <SettingsRow label={t('title')} borderless>
-            <SettingsRowNote>{t('loading_status')}</SettingsRowNote>
+            <SettingsRowNote className="flex min-h-7 items-center pointer-coarse:min-h-10">{t('loading_status')}</SettingsRowNote>
           </SettingsRow>
         </SettingsGroup>
       ) : (
@@ -660,7 +660,7 @@ function SkatteverketPersonalConnectionCard({
     return (
       <SettingsGroup label={groupLabel}>
         <SettingsRow label={rowLabel} help={rowHelp} borderless>
-          <SettingsRowNote>{t('loading_status')}</SettingsRowNote>
+          <SettingsRowNote className="flex min-h-7 items-center pointer-coarse:min-h-10">{t('loading_status')}</SettingsRowNote>
         </SettingsRow>
       </SettingsGroup>
     )

@@ -831,6 +831,8 @@ export interface CompanySettings {
   // Dimensions (kostnadsställe/projekt): UI-visibility toggle only, never
   // load-bearing for correctness. Free tier (product decision 2026-07-02).
   dimensions_enabled: boolean
+  /** What agents learn waits for a person's approval (gnubok_remember_fact stages it). Owner or admin, in the app only. */
+  agent_memory_requires_approval?: boolean
 
   // Körjournal (mileage log): UI-visibility toggle only, never load-bearing
   // for correctness. The nav row also shows when mileage_trips rows exist.

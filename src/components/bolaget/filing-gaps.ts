@@ -25,6 +25,7 @@ export interface FilingGap {
 export const KU31_GAP_KEYS: Readonly<Record<string, string>> = {
   KU31_SCHEMA_YEAR: 'blocker_schema_year',
   KU31_UNBOOKED_DIVIDEND: 'blocker_unbooked_dividend',
+  KU31_LEDGER_PAYOUT: 'blocker_ledger_payout',
   KU31_NO_RECIPIENTS: 'blocker_no_recipients',
   KU31_PERSONNUMMER_MISSING: 'blocker_personnummer_missing',
   KU31_FAMANS_UNANSWERED: 'blocker_famans_unanswered',
@@ -49,7 +50,8 @@ export const KU20_ANSWERED_UNDER_KAPITAL: ReadonlySet<string> = new Set(['KU20_F
 
 /**
  * The issues as list items. `counts` replaces a code's row count where the
- * server counts in one row (KU31_UNBOOKED_DIVIDEND names how many dividends).
+ * server counts in one row (KU31_UNBOOKED_DIVIDEND names how many dividends,
+ * KU31_LEDGER_PAYOUT how many payouts).
  */
 export function filingGaps(
   issues: readonly FilingIssue[],

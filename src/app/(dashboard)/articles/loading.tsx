@@ -1,5 +1,5 @@
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
 
 export default function ArticlesLoading() {
-  return <ListPageSkeleton />
+  return <ListPageSkeleton route="/articles" />
 }

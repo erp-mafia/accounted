@@ -380,7 +380,11 @@ export async function confirmReadyMatches(
       continue
     }
     const data = (answer.body as {
-      data?: { confirmed?: string[]; skipped?: Array<{ transaction_id: string; reason?: string; message?: string }> }
+      data?: {
+        confirmed?: string[]
+        skipped?: Array<{ transaction_id: string; reason?: string; message?: string }>
+        stopped?: string
+      }
     } | null)?.data
     for (const id of data?.confirmed ?? []) outcomes.set(id, { transactionId: id, status: 'matched' })
     for (const skip of data?.skipped ?? []) {
@@ -390,6 +394,13 @@ export async function confirmReadyMatches(
         reason: skip.reason ?? null,
         message: skip.message ?? null,
       })
+    }
+    // The server stopped part-way at a company switch: the rows it named
+    // neither way were not sent on, and the run stops.
+    if (data?.stopped === ACTIVE_COMPANY_CHANGED) {
+      noteActiveCompanyChanged(data.stopped)
+      stopped = true
+      break
     }
     // An id the answer names neither way was not linked.
     for (const id of ids) if (!outcomes.has(id)) outcomes.set(id, refused(id, null))

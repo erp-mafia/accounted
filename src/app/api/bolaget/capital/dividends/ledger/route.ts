@@ -4,7 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { bolagetGateResponse, operationContext } from '@/lib/bolaget/session'
-import { listLedgerDividendPayouts, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
+import { listPayoutsAwaitingRecipients, recordLedgerDividend } from '@/lib/bolaget/capital/dividends'
 import { LedgerDividendBody } from '@/lib/bolaget/capital/schemas'
 
 function readYear(request: Request): number | null {
@@ -15,16 +15,17 @@ function readYear(request: Request): number | null {
 
 /**
  * GET /api/bolaget/capital/dividends/ledger?year=: the dividend payouts of a
- * year already in the ledger (posted verifikat debiting 2898) that no
- * dividend in the register points at: where the one-time "who received"
- * step starts for a dividend paid before the aktiebok existed.
+ * year already in the ledger (posted verifikat debiting 2898) that KU31
+ * still lacks the recipients of, each with the aktiebok's split as the
+ * start: where the one-time "who received" step starts for a dividend paid
+ * before the aktiebok existed.
  */
 export const GET = withRouteContext('bolaget.dividend_ledger_list', async (request, ctx) => {
   const gate = await bolagetGateResponse(ctx)
   if (gate) return gate
   const year = readYear(request)
   if (year === null) return errorResponseFromCode('VALIDATION_ERROR', ctx.log, { requestId: ctx.requestId })
-  return NextResponse.json({ data: { payouts: await listLedgerDividendPayouts(ctx.supabase, ctx.companyId, year) } })
+  return NextResponse.json({ data: { payouts: await listPayoutsAwaitingRecipients(operationContext(ctx), year) } })
 })
 
 /**
