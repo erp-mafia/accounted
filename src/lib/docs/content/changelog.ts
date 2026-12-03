@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Settings: where the offert series continues (2026-12)
+
+- **New: \`next_quote_number\` on the settings** (2026-12-04). \`GET /settings\` returns it and \`PATCH /settings\` takes it: the number the next offert gets, printed as \`OF-\` and at least three digits (\`13\` gives \`OF-013\`), so a quote series from another system can continue. A number the series already has, or one under its highest number, is refused with \`400 SETTINGS_QUOTE_NUMBER_IN_SERIES\`; \`details.first_allowed\` is the lowest number that continues it. Additive; the API version date is unchanged.
+
 ### Invoices: a number keeps the width of its series (2026-12)
 
 - **Behaviour change: an issued invoice number is written as wide as the highest number of its series** (2026-12-04). Numbering an invoice (\`:send\`, \`:mark-sent\`, \`:send-peppol\`, and the MCP tools that issue) used to pad every number to at least three digits, so a series imported as \`1\` to \`24\` went on with \`025\`. It now goes on with \`25\`; \`024\` is still followed by \`025\`, \`F-0024\` by \`F-0025\`, and a series with no number yet still starts at \`001\`. The value rules are unchanged. The \`409 INVOICE_NUMBER_SERIES_BEHIND\` refusal and the \`400 SETTINGS_INVOICE_NUMBER_IN_SERIES\` refusal may carry \`details.width\`, the digits the series writes a number with. Additive; the API version date is unchanged.

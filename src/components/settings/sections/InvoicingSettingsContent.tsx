@@ -41,9 +41,17 @@ export function InvoicingSettingsContent() {
   if (!settings) return <SettingsLoadError onRetry={refetch} />
 
   function handleSave(formData: FormData) {
+    // Sent only when changed: generate_quote_number moves the stored number
+    // with every new quote, and a page opened before that must not set it back.
+    const nextQuoteNumber = formData.has('next_quote_number')
+      ? parseInt(formData.get('next_quote_number') as string) || 1
+      : null
     const updates: Record<string, unknown> = {
       invoice_prefix: (formData.get('invoice_prefix') as string) || null,
       next_invoice_number: parseInt(formData.get('next_invoice_number') as string) || 1,
+      ...(nextQuoteNumber !== null && nextQuoteNumber !== settings?.next_quote_number
+        ? { next_quote_number: nextQuoteNumber }
+        : {}),
       next_arrival_number: parseInt(formData.get('next_arrival_number') as string) || 1,
       invoice_default_days: parseInt(formData.get('invoice_default_days') as string) || 30,
       invoice_default_notes: (formData.get('invoice_default_notes') as string) || null,

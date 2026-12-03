@@ -82,6 +82,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_payment_accounts',
   'invoice_prefix',
   'next_invoice_number',
+  'next_quote_number',
   'next_arrival_number',
   'invoice_default_days',
   'invoice_default_notes',
@@ -269,7 +270,7 @@ const SettingsResource = z.object({
   ),
   ...Object.fromEntries(
     [
-      'next_invoice_number', 'next_arrival_number', 'invoice_default_days', 'reminder_days_level_1',
+      'next_invoice_number', 'next_quote_number', 'next_arrival_number', 'invoice_default_days', 'reminder_days_level_1',
       'reminder_days_level_2', 'reminder_days_level_3', 'reminder_fee_amount', 'reminder_interest_rate_override',
       'fiscal_year_start_month', 'preliminary_tax_monthly', 'aktiekapital', 'antal_aktier', 'auto_lock_period_days',
       'next_self_billing_number',
