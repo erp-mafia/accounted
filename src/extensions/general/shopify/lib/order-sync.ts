@@ -760,12 +760,13 @@ export async function syncShopifyOrders(
     // The store's Shopify Payments payouts, for their bank rows' proposals.
     // Best effort and apart from the order feed: a missing payout scope, or a
     // payout that could not be read or stored, never fails or revokes it.
+    // They keep the run's deadline too, checked before each of their requests.
     if (!summary.deadlineReached) {
       try {
         summary.payouts = await syncShopifyPayouts(
           supabase,
           session,
-          { companyId: connection.company_id, userId: connection.user_id, shopScope, connectionId: connection.id },
+          { companyId: connection.company_id, userId: connection.user_id, shopScope, connectionId: connection.id, deadlineMs },
           log,
         )
       } catch (payoutError) {

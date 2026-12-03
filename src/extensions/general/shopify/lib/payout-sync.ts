@@ -126,18 +126,28 @@ export function shopifyPayoutRecord(shopScope: string, payout: ShopifyPayout): P
  * Read the store's recent payouts and store each as a payout record. Never
  * throws for a missing scope; a failure to read or store is logged and the
  * order sync's summary goes on (the caller wraps it).
+ *
+ * `deadlineMs` is the run's time budget, which the order pages keep too: past
+ * it no page is read and nothing is stored, and the answer is undefined. The
+ * next run reads the same payouts again.
  */
 export async function syncShopifyPayouts(
   service: SupabaseClient,
   session: ShopifySession,
-  args: { companyId: string; userId: string | null; shopScope: string; connectionId: string; today?: string },
+  args: { companyId: string; userId: string | null; shopScope: string; connectionId: string; today?: string; deadlineMs?: number },
   log: Logger,
-): Promise<ShopifyPayoutSyncSummary> {
+): Promise<ShopifyPayoutSyncSummary | undefined> {
   const summary: ShopifyPayoutSyncSummary = { stored: 0, skipped: 0, scopeMissing: false }
+  const outOfTime = () => {
+    if (args.deadlineMs === undefined || Date.now() < args.deadlineMs) return false
+    log.info('time budget exhausted; payouts are read again next run', { connectionId: args.connectionId })
+    return true
+  }
   const issuedOnOrAfter = addDaysIso(args.today ?? todayIsoStockholm(), -PAYOUT_LOOKBACK_DAYS)
   let after: string | null = null
   const records: WebshopPayoutRecord[] = []
   for (let pageNo = 0; pageNo < MAX_PAYOUT_PAGES; pageNo++) {
+    if (outOfTime()) return undefined
     const page = await listPayoutsPage(session, { issuedOnOrAfter, after })
     if (page.kind === 'scope_missing') {
       summary.scopeMissing = true
@@ -164,6 +174,7 @@ export async function syncShopifyPayouts(
     if (reachedOlder || !page.hasNextPage) break
     after = page.endCursor
   }
+  if (outOfTime()) return undefined
   await storeWebshopPayouts(service, args.companyId, args.userId, records)
   summary.stored = records.length
   return summary

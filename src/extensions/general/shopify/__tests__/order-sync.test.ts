@@ -1050,6 +1050,13 @@ describe('syncShopifyOrders', () => {
     )
   })
 
+  it('hands the payouts the run\'s deadline', async () => {
+    const { client } = makeSupabaseMock()
+    const deadlineMs = Date.now() + 60_000
+    await syncShopifyOrders(client, makeConnection(), undefined, deadlineMs)
+    expect(syncShopifyPayouts).toHaveBeenCalledWith(client, expect.anything(), expect.objectContaining({ deadlineMs }), expect.anything())
+  })
+
   it('keeps the order feed when payouts cannot be read, and never revokes for them', async () => {
     const { client, updates } = makeSupabaseMock()
     listOrdersPage.mockResolvedValueOnce(page([makeOrder()]))

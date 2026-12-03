@@ -139,4 +139,20 @@ describe('syncShopifyPayouts', () => {
     expect(await syncShopifyPayouts({} as never, {} as never, args, log)).toEqual({ stored: 0, skipped: 0, scopeMissing: false })
     expect(storeWebshopPayouts).not.toHaveBeenCalled()
   })
+
+  it('reads no page once the run\'s deadline has passed', async () => {
+    expect(await syncShopifyPayouts({} as never, {} as never, { ...args, deadlineMs: Date.now() - 1 }, log)).toBeUndefined()
+    expect(listPayoutsPage).not.toHaveBeenCalled()
+    expect(storeWebshopPayouts).not.toHaveBeenCalled()
+  })
+
+  it('stores nothing when the deadline passes while it reads: the next run reads the payouts again', async () => {
+    listPayoutsPage.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      return { kind: 'page', payouts: [payout()], hasNextPage: true, endCursor: 'c1' }
+    })
+    expect(await syncShopifyPayouts({} as never, {} as never, { ...args, deadlineMs: Date.now() + 20 }, log)).toBeUndefined()
+    expect(listPayoutsPage).toHaveBeenCalledTimes(1)
+    expect(storeWebshopPayouts).not.toHaveBeenCalled()
+  })
 })
