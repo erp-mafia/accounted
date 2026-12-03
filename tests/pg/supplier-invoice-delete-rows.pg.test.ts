@@ -17,9 +17,11 @@ import { getPool, withUserContext } from '@/tests/pg/setup'
  * makes. The app refuses such an invoice before it writes anything
  * (SI_DELETE_HAS_MATCH_HISTORY); this suite pins that a refused delete keeps
  * every row, and that an allowed one takes them along. The last test pins
- * every key into supplier_invoices, so a new one that would refuse the delete
- * is met in the app first. tests/tool-pg/supplier-invoice-delete.tool.test.ts
- * runs the app's delete itself.
+ * every key into supplier_invoices and its delete action, so a new or changed
+ * key is looked at before it ships. It does not see a trigger on a child
+ * table that refuses the cascade (payment_match_log and counterparty_setoffs
+ * do; both are asked first): tests/tool-pg/supplier-invoice-delete.tool.test.ts
+ * runs the app's delete itself against those.
  */
 
 async function supplierInvoiceWithRows(companyId: string, userId: string): Promise<string> {
@@ -147,7 +149,8 @@ describe('deleting a supplier invoice', () => {
     // ACTION, or a cascade a trigger on the other table refuses) must be asked
     // before that first write. A key added or changed here fails this test:
     // decide what the delete does with it in lib/supplier-invoices/manage.ts,
-    // then add it below.
+    // then add it below. A refusing trigger added to a table already listed is
+    // not seen here.
     const { rows } = await getPool().query<{ key: string; on_delete: string }>(
       `SELECT r.relname || '.' || (
                 SELECT string_agg(a.attname, ',' ORDER BY k.ord)

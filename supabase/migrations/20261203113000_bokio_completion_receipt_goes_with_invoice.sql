@@ -26,11 +26,12 @@
 --
 -- One ALTER TABLE, so there is no moment without the key. DROP CONSTRAINT has
 -- no IF EXISTS: under another name the old key would stay live beside the new
--- one. The re-add validates the existing rows, a few thousand on prod, which
--- the outgoing key already guarantees.
+-- one. The re-add validates the existing rows of this small table, which the
+-- outgoing key already guarantees.
 
--- supplier_invoices is written all day: fail the migration job instead of
--- queueing its writes behind a long transaction.
+-- Dropping and adding the key locks supplier_invoices too (reads and writes),
+-- and it is used all day: fail the migration job instead of queueing behind a
+-- long transaction.
 SELECT set_config('lock_timeout', '5s', true);
 
 ALTER TABLE public.bokio_supplier_completion_entries
