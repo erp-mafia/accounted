@@ -46,15 +46,28 @@ BEGIN
 END
 $$;
 
-ALTER TABLE public.company_settings
-  DROP CONSTRAINT IF EXISTS company_settings_invoice_payment_account_currencies;
-
-ALTER TABLE public.company_settings
-  ADD CONSTRAINT company_settings_invoice_payment_account_currencies
-  CHECK (
-    invoice_payment_accounts - ARRAY['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD']::text[]
-    = '{}'::jsonb
-  )
-  NOT VALID;
+-- Replaced only while it still has the six-code list, so a replay of this
+-- file after 20261203103200 leaves the validated constraint as it is.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'company_settings_invoice_payment_account_currencies'
+      AND conrelid = 'public.company_settings'::regclass
+      AND pg_get_constraintdef(oid) LIKE '%''CAD''%'
+  ) THEN
+    ALTER TABLE public.company_settings
+      DROP CONSTRAINT IF EXISTS company_settings_invoice_payment_account_currencies;
+    ALTER TABLE public.company_settings
+      ADD CONSTRAINT company_settings_invoice_payment_account_currencies
+      CHECK (
+        invoice_payment_accounts - ARRAY['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD']::text[]
+        = '{}'::jsonb
+      )
+      NOT VALID;
+  END IF;
+END
+$$;
 
 NOTIFY pgrst, 'reload schema';
