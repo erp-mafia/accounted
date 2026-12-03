@@ -119,6 +119,9 @@ describe('agentReadingWipes: a key left out never wipes what the stored reading 
       'invoice.paymentReference',
       'totals.subtotal',
       'totals.vatAmount',
+      // As many lines as stored: line 0 stands for line 0 (its accountSuggestion was null).
+      'lineItems.0.unitPrice',
+      'lineItems.0.vatRate',
     ])
   })
 
@@ -127,9 +130,33 @@ describe('agentReadingWipes: a key left out never wipes what the stored reading 
       ...sparseReading(),
       supplier: { name: 'Exempel Kafé AB', bankgiro: null },
       invoice: { invoiceNumber: 'F-1', invoiceDate: '2026-11-30', dueDate: '2026-12-30', paymentReference: '4711', currency: 'SEK' },
+      lineItems: [{ description: 'Lunch', quantity: 1, unitPrice: 100, lineTotal: 125, vatRate: null }],
       totals: { subtotal: 100, vatAmount: 25, total: 125 },
     }
     expect(agentReadingWipes(complete, stored)).toEqual([])
     expect(agentReadingWipes(sparseReading(), null)).toEqual([])
+  })
+
+  it("guards an account an earlier reading chose for a line, but not a new set of lines", () => {
+    const chosen = { ...stored, lineItems: [{ ...stored.lineItems[0], accountSuggestion: '5831' }] }
+    const sameLines = { ...sparseReading(), lineItems: [{ description: 'Lunch', quantity: 1, unitPrice: 100, lineTotal: 125, vatRate: 12 }] }
+    expect(agentReadingWipes(sameLines, chosen)).toContain('lineItems.0.accountSuggestion')
+
+    const twoLines = {
+      ...sparseReading(),
+      lineItems: [
+        { description: 'Lunch', quantity: 1, lineTotal: 100 },
+        { description: 'Kaffe', quantity: 1, lineTotal: 25 },
+      ],
+    }
+    expect(agentReadingWipes(twoLines, chosen).filter((path) => path.startsWith('lineItems'))).toEqual([])
+  })
+
+  it('skips a field a person corrected: the person\'s value is kept whatever the agent sends', () => {
+    const corrected = { ...stored, personFields: ['supplier.bankgiro', 'invoice.dueDate'] }
+    const wipes = agentReadingWipes(sparseReading(), corrected)
+    expect(wipes).not.toContain('supplier.bankgiro')
+    expect(wipes).not.toContain('invoice.dueDate')
+    expect(wipes).toContain('invoice.paymentReference')
   })
 })
