@@ -7,6 +7,7 @@ import {
   uploadDropboxFile,
 } from '../dropbox-client'
 import type { FileBytes } from '../cloud-provider'
+import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 
 const CHUNK = 8 * 1024 * 1024
 
@@ -275,6 +276,23 @@ describe('uploadDropboxFile', () => {
     await expect(uploadDropboxFile('token', '/x.zip', fileOf(makeBuffer(256)))).rejects.toThrow(
       /malformed_path/
     )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a Dropbox upload that never answers, under an execution deadline', () => {
+  it('is given up when the deadline passes', async () => {
+    fetchMock.mockImplementation(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
+        })
+    )
+    await expect(
+      withExecutionDeadline(Date.now() + 20, 'test', () =>
+        uploadDropboxFile('at', '/Bolag/Arkiv 2024.zip', fileOf(new ArrayBuffer(8)))
+      )
+    ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

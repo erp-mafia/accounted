@@ -25,6 +25,13 @@ describe('declaredDocumentType', () => {
     expect(declaredDocumentType({ name: 'anteckning.txt', type: 'text/plain' })).toBe('text/plain')
   })
 
+  it('reads the other spellings of a JPEG as image/jpeg, whatever the extension says', () => {
+    expect(declaredDocumentType({ name: 'IMG_4711.JPG', type: 'image/jpg' })).toBe('image/jpeg')
+    expect(declaredDocumentType({ name: 'kvitto.jpeg', type: 'IMAGE/JPG' })).toBe('image/jpeg')
+    expect(declaredDocumentType({ name: 'scan', type: 'image/pjpeg' })).toBe('image/jpeg')
+    expect(isAllowedInboxFile({ type: declaredDocumentType({ name: 'IMG_4711.JPG', type: 'image/jpg' }) })).toBe(true)
+  })
+
   it('takes office types from the extension when the browser declared none', () => {
     expect(declaredDocumentType({ name: 'avtal.docx', type: '' })).toBe(
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

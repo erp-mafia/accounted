@@ -202,7 +202,7 @@ export const sebFormat: BankFileFormat = {
         date: normalizedDate,
         description: description.trim(),
         amount,
-        currency: 'SEK',
+        currency: null,
         balance: isNaN(balance as number) ? null : balance,
         reference: null,
         counterparty: null,

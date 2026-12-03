@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Customers: an own Peppol id for e-invoices (2026-12)
+
+- **New: \`peppol_id\` on customers** (2026-12-01). \`POST /customers\`, \`POST /customers/bulk-create\` and \`PATCH /customers/{id}\` take it and \`GET /customers/{id}\` returns it: the customer's own Peppol participant id as \`scheme:identifier\`, e.g. \`0088:7300010000001\` for a GLN. \`POST /invoices/{id}/send-peppol\` then addresses the e-invoice to it (the buyer's \`EndpointID\`, the recipient lookup and the delivery) instead of scheme \`0007\` and \`org_number\`, and \`GET /invoices/{id}/peppol\` answers it as \`recipient\`. It is stored normalised (a \`0007\` identifier as ten digits). An unknown scheme, a \`0007\` identifier that is not a valid organisation number of a legal person, or a \`0088\` identifier that is not 13 digits answers \`400\`. \`''\` or null clears it, and e-invoices go to the org number as before. Additive; the API version date is unchanged.
+
 ### Invoices: ROT/RUT with the personnummer on the customer card (2026-11)
 
 - **New: \`deduction_personnummer\` may be left out when the customer card has one** (2026-11-30). \`POST /invoices\`, each invoice of \`POST /invoices/bulk-create\` and \`PATCH /invoices/{id}\` with ROT, RUT or grön teknik lines take the personnummer on the customer card when the request has none and the customer is an individual whose card holds a valid one, as the app and the MCP tools already did. A personnummer you send still wins, and on \`PATCH\` the one stored on the draft is kept. The response shows its last four digits in \`deduction_personnummer_last4\`, as for one you send, and the invoice PDF prints it as on every ROT/RUT invoice (birth date shown, last four digits hidden). Without a valid one on an individual's card, the answer is \`400 INVOICE_CREATE_ROT_RUT_VALIDATION\` as before. Additive; the API version date is unchanged.

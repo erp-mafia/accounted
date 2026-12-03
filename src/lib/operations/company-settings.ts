@@ -41,7 +41,7 @@ import {
 import { defineOperation, type OperationContext, type OperationOutcome, type OperationWarning } from './types'
 import { filedVatPeriodsReopenedBy } from '@/lib/vat/filed-periods-reopened'
 import { parseEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
-import { INVOICE_QR_MODES } from '@/types'
+import { INVOICE_LAYOUTS, INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
@@ -112,6 +112,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_font_family',
   'invoice_header_text',
   'invoice_footer_text',
+  'invoice_layout',
   'send_invoice_reminders',
   'reminder_days_level_1',
   'reminder_days_level_2',
@@ -234,6 +235,10 @@ const SettingsResource = z.object({
     .enum(INVOICE_QR_MODES)
     .nullable()
     .describe('The one payment QR code invoice PDFs print (auto, bank_app, swish, payment_link, none). invoice_show_payment_qr is superseded by it.'),
+  invoice_layout: z
+    .enum(INVOICE_LAYOUTS)
+    .nullable()
+    .describe('The invoice PDF layout: standard, letter or centered. Null on a database without the column yet, which renders as standard.'),
   ...Object.fromEntries(
     [
       'company_name', 'address_line1', 'address_line2', 'postal_code', 'city', 'registered_office', 'country', 'phone', 'email',

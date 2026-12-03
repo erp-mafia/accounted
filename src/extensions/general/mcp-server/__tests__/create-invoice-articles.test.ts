@@ -298,6 +298,30 @@ describe('gnubok_create_invoice: article_id on items', () => {
       ),
     ).rejects.toThrow(/description is required/)
   })
+
+  it('says in its item schema when unit is required, and refuses a line without it', async () => {
+    // The line schema requires only quantity; a unit left out was refused at
+    // staging, so the field says when it is required (an article line takes
+    // the article's unit, a text row has none).
+    const items = (createInvoice.inputSchema.properties as Record<string, unknown>).items as {
+      items: { properties: Record<string, { description?: string }> }
+    }
+    expect(items.items.properties.unit.description).toMatch(/Required unless article_id is set or line_type is text/)
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: CUSTOMER, error: null })
+    await expect(
+      createInvoice.execute(
+        {
+          customer_id: 'cust-1',
+          items: [{ description: 'Konsulttimme', quantity: 1, unit_price: 1200 }],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toThrow(/unit is required/)
+  })
 })
 
 describe('gnubok_create_invoice: free-text rows (issue #1642 follow-up)', () => {

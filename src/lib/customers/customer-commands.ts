@@ -155,6 +155,8 @@ export async function createCustomer(
     invoice_marking: input.invoice_marking || null,
     // Null follows the company's send order (lib/invoices/send-order.ts).
     invoice_send_way: input.invoice_send_way ?? null,
+    // Normalised by the schema (parseCustomerPeppolId); null = the org number.
+    peppol_id: input.peppol_id ?? null,
     notes: input.notes ?? null,
   }
 
@@ -209,7 +211,8 @@ export async function createCustomer(
 const UPDATE_FIELDS = [
   'name', 'customer_type', 'contact_person', 'email', 'phone', 'invoice_email_cc_addresses',
   'invoice_email_bcc_addresses', 'address_line1', 'address_line2', 'postal_code', 'city', 'country',
-  'org_number', 'vat_number', 'language', 'default_payment_terms', 'invoice_send_way', 'notes', 'archived_at',
+  'org_number', 'vat_number', 'language', 'default_payment_terms', 'invoice_send_way', 'peppol_id', 'notes',
+  'archived_at',
 ] as const
 
 /**

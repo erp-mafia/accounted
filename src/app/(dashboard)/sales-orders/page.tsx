@@ -7,7 +7,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { ClipboardDocumentListIcon, LockClosedIcon, PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
@@ -155,17 +155,16 @@ function SalesOrdersPageInner() {
       )}
 
       {isLoading ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-12" />
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="hidden h-3.5 w-20 md:block" />
-              <Skeleton className="h-3.5 w-16" />
-              <Skeleton className="ml-auto h-3.5 w-20" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-12' },
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-20', cell: 'hidden md:table-cell' },
+            { bar: 'w-16' },
+            { bar: 'w-20', right: true },
+          ]}
+        />
       ) : loadError && orders.length === 0 ? (
         <LoadError title={t('load_failed_title')} description={loadError} onRetry={reload} />
       ) : filtered.length === 0 ? (

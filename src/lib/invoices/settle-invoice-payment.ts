@@ -30,6 +30,7 @@ import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
+import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import type {
   CreateJournalEntryInput,
   CreateJournalEntryLineInput,
@@ -541,6 +542,17 @@ export async function settleInvoicePayment(
     // refuse to mark the invoice paid: flipping status with no journal entry
     // orphans the receivable and diverges the GL from the sub-ledger.
     if (!journalEntryId) {
+      // The generated entries answer null when no open period covers the
+      // payment date (a kontantfaktura dated before the company's first
+      // fiscal year). Say so, as the edited rows' check above does, instead
+      // of a BOOK_FAILED (500) that names no cause.
+      if (!customLines && !(await findFiscalPeriod(supabase, companyId, paymentDate))) {
+        return {
+          ok: false,
+          code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+          details: withSale({ paymentDate }),
+        }
+      }
       return {
         ok: false,
         code: 'INVOICE_PAID_BOOK_FAILED',
@@ -712,6 +724,24 @@ export async function settleInvoicePayment(
     entryDate: paymentDate,
     trigger: 'payment',
   })
+
+  // The payment verifikat meets the open bank row it books
+  // (lib/reconciliation/voucher-bank-link.ts). No door that comes here names
+  // a bank row, so a row the bank feed brought in already would stay under
+  // Att bokföra beside the verifikat that books it, and invite booking the
+  // same money twice. Only an account with an enabled cash account is asked.
+  // After an overridden duplicate guard too: the override answers a warning
+  // about booking the money twice, and this books nothing. Last, and never
+  // throws: the payment stands.
+  if (journalEntryId) {
+    await linkOpenBankRowsToVoucher(
+      supabase,
+      companyId,
+      userId,
+      { journalEntryId, entryDate: paymentDate, lines: customLines ?? [{ account_number: settlementAccountNumber }] },
+      log,
+    )
+  }
 
   return {
     ok: true,

@@ -95,6 +95,7 @@ import CustomerForm from '@/components/customers/CustomerForm'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { BankDetailsSetupForm } from '@/components/invoices/BankDetailsSetupForm'
+import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
 import { useCompany, useCapability } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -744,7 +745,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const { periods: fiscalPeriods } = useFiscalPeriods()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSavingDraft, setIsSavingDraft] = useState(false)
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
+  // A draft is read with its customer, so the customer's lines stand there from
+  // the first paint and the form under them does not move when the list comes.
+  const initialCustomer = initial?.customer ?? null
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(initialCustomer)
   // Omvänd betalningsskyldighet for construction services (crm#1007): a
   // statement about this invoice, ticked by hand, never derived from the
   // customer. A draft that states it, or a copy of one, starts ticked.
@@ -811,7 +815,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const [oreRounding, setOreRounding] = useState<boolean>(
     typeof initialOreRounding === 'boolean' ? initialOreRounding : true,
   )
-  const [vatRegistered, setVatRegistered] = useState<boolean>(true)
+  const [vatRegistered, setVatRegistered] = useState<boolean>(companySettings?.vat_registered ?? true)
   const [numberPreview, setNumberPreview] = useState<string | null>(null)
   // Set when the series already has a higher number (an import): the confirm
   // continues the series on this number instead.
@@ -851,7 +855,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // the toggle is off. defaultDims is the invoice-level default; per-item
   // overrides live on the form items and open via the row ⋮ menu (same
   // open/close bookkeeping as accountOverrideRows).
-  const [dimensionsEnabled, setDimensionsEnabled] = useState(false)
+  // Read at first paint when the session already holds the settings: the
+  // "Dimensioner" chip takes a row of its own in a narrow form.
+  const [dimensionsEnabled, setDimensionsEnabled] = useState(companySettings?.dimensions_enabled === true)
   const [defaultDims, setDefaultDims] = useState<Record<string, string>>(
     initial?.default_dimensions ?? copyInitial?.default_dimensions ?? {},
   )
@@ -1789,7 +1795,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     cardBeforeEditRef.current = null
     if (watchCustomerId) {
       const customer = customers.find((c) => c.id === watchCustomerId)
-      setSelectedCustomer(customer || null)
+      setSelectedCustomer(customer || (customersLoading && initialCustomer?.id === watchCustomerId ? initialCustomer : null))
 
       // Skip the derived side-effects (due_date, VAT rate snap) the first time
       // we resolve a pre-filled customer in edit mode: those values came from
@@ -1908,7 +1914,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       prefilledMarkingRef.current = markingPlan.prefilled
       if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
     }
-  }, [watchCustomerId, customers, setValue, getValues, mode, storedOutsideScope])
+  }, [watchCustomerId, customers, customersLoading, initialCustomer, setValue, getValues, mode, storedOutsideScope])
 
   // One-click VIES check from the draft (#2749). /api/vat/validate has
   // already stamped the customer row; mirror it on the local copy so the
@@ -5738,12 +5744,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 canEditCompany={isCompanyAdmin && canWrite}
                 addForm={
                   addingPayee ? (
-                    <BankDetailsSetupForm
-                      onComplete={() => void handleBankSetupComplete()}
-                      onCancel={() => {
-                        setAddingPayee(false)
-                        setQueuedIntent(null)
+                    // The one click the company's bank accounts allow (the
+                    // IBAN a bank connection knows) in front of the
+                    // first-invoice form, which keeps its numbering fold.
+                    <InvoicePaymentDetailsPanel
+                      currency={watchCurrency as Currency}
+                      canEditCompany={isCompanyAdmin && canWrite}
+                      quiet
+                      initialState={payeeState}
+                      onSaved={async (fresh) => {
+                        if (fresh) setPayeeState(fresh)
+                        await handleBankSetupComplete()
                       }}
+                      typedForm={
+                        <BankDetailsSetupForm
+                          onComplete={() => void handleBankSetupComplete()}
+                          onCancel={() => {
+                            setAddingPayee(false)
+                            setQueuedIntent(null)
+                          }}
+                        />
+                      }
                     />
                   ) : null
                 }

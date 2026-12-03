@@ -64,8 +64,11 @@ describe('commitPendingOperation: credit_invoice through creditInvoice', () => {
 
     expect(result.status).toBe('committed')
     expect(result.data).toMatchObject({ credit_note_id: 'cn-1', journal_entry_id: 'je-1' })
-    // The door says what the one-call credit did not do: nothing reached the customer.
-    expect((result.data as { warning?: string }).warning).toContain('inte skickats till kunden')
+    // The door says what the one-call credit did not do: nothing reached the
+    // customer. The agent's send emails an issued credit note, so it is named.
+    const warning = (result.data as { warning?: string }).warning
+    expect(warning).toContain('inte skickats till kunden')
+    expect(warning).toContain('gnubok_send_invoice')
     expect(mockCreditInvoice).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
       'inv-1',

@@ -64,8 +64,11 @@ export interface AgentToolError {
  * refusal carries no details: its fields are in message_en already.
  * SI_UNCREDIT_CREDIT_NOTE names the original to undo the credit on instead
  * (details.credited_invoice_id, crm#2171).
+ * AGI_INCOMPLETE_DATA names what the AGI lacks (details.missing_fields, and
+ * details.reason company_data_missing for the company's own data).
  */
 const CODES_WITH_DETAILS = new Set([
+  'AGI_INCOMPLETE_DATA',
   'DOC_ATTACH_OTHER_VERIFIKAT',
   'FORBIDDEN',
   'PREVIEW_STALE',

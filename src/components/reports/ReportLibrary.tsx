@@ -1,11 +1,13 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { MagnifyingGlassIcon, XMarkIcon } from '@/components/icons'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
+import { useAccounts } from '@/lib/reference-data/hooks'
 import { cn, formatDate } from '@/lib/utils'
 import {
   getLibrarySections,
@@ -32,7 +34,8 @@ export function ReportLibrary({
   dimensionsEnabled?: boolean
   /** slug -> epoch ms for the "Senast öppnad" column. */
   openedAt: Record<string, number>
-  onOpen: (slug: string) => void
+  /** Open a report; a picksAccount report passes the account picked in its row. */
+  onOpen: (slug: string, accountNumber?: string) => void
 }) {
   const t = useTranslations('reports')
   const [query, setQuery] = useState('')
@@ -147,9 +150,11 @@ function SectionRows({
   label: string
   items: ReportDescriptor[]
   lastOpenedLabel: (slug: string) => string
-  onOpen: (slug: string) => void
+  onOpen: (slug: string, accountNumber?: string) => void
 }) {
   const t = useTranslations('reports')
+  // The picksAccount row whose description has turned into the account search.
+  const [pickingSlug, setPickingSlug] = useState<string | null>(null)
   return (
     <>
       <tr className="bg-muted/30">
@@ -164,7 +169,7 @@ function SectionRows({
         <tr
           key={item.slug}
           className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
-          onClick={() => onOpen(item.slug)}
+          onClick={() => (item.picksAccount ? setPickingSlug(item.slug) : onOpen(item.slug))}
         >
           <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
             <span className="flex items-center gap-2">
@@ -177,13 +182,66 @@ function SectionRows({
               )}
             </span>
           </td>
-          <td className={cn(TD_CLASS, 'text-muted-foreground')}>{t(item.descKey)}</td>
+          <td className={cn(TD_CLASS, 'text-muted-foreground')}>
+            {pickingSlug === item.slug ? (
+              <ReportAccountPick
+                onPick={(accountNumber) => onOpen(item.slug, accountNumber)}
+                onLeave={() => setPickingSlug(null)}
+              />
+            ) : (
+              t(item.descKey)
+            )}
+          </td>
           <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-muted-foreground')}>
             {lastOpenedLabel(item.slug)}
           </td>
         </tr>
       ))}
     </>
+  )
+}
+
+/**
+ * The account search a picksAccount row (Kontoanalys) shows in place of its
+ * description: the account picker the forms use, focused, over the company's
+ * whole chart (an inactive account keeps its ledger). Picking an account (or
+ * typing its four digits) opens the report for it; four digits the chart
+ * does not hold open nothing and leave the picker's no-match list showing.
+ * Leaving the field gives the row its description back.
+ */
+function ReportAccountPick({
+  onPick,
+  onLeave,
+}: {
+  onPick: (accountNumber: string) => void
+  onLeave: () => void
+}) {
+  const t = useTranslations('reports')
+  const { accounts } = useAccounts(false)
+  const [value, setValue] = useState('')
+  const focus = useCallback((input: HTMLInputElement | null) => input?.focus(), [])
+  // The picker also commits a typed number outside the chart (a form
+  // activates it at booking); a report has nothing to show for one.
+  const pickInChart = (accountNumber: string) => {
+    if (accounts.some((account) => account.account_number === accountNumber)) onPick(accountNumber)
+  }
+  return (
+    <div
+      className="w-72 max-w-full"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onLeave()
+      }}
+    >
+      <AccountCombobox
+        value={value}
+        accounts={accounts}
+        onChange={setValue}
+        onCommit={pickInChart}
+        inputRef={focus}
+        placeholder={t('kontoanalys_placeholder')}
+        className="h-8"
+      />
+    </div>
   )
 }
 

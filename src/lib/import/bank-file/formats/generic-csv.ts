@@ -193,7 +193,7 @@ export function parseGenericCSV(
       date,
       description: description.trim(),
       amount,
-      currency: 'SEK',
+      currency: null,
       balance,
       reference: referenceStr?.trim() || null,
       counterparty: counterpartyStr?.trim() || null,

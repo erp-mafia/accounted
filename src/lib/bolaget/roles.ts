@@ -1,8 +1,11 @@
 /**
  * Roles over time (ABL 8 kap.): who sits on the board, who is VD, who signs
- * for the company, who audits it, who the verkliga huvudmän are. A role is
- * end-dated, never deleted (company_roles_guard); the firmateckning text is
- * kept the same way (company_signatory_rules).
+ * for the company, who audits it, who the verkliga huvudmän are. A role that
+ * ends is end-dated and kept; a role entered wrong (typed in, or seeded from
+ * the registry) is corrected or removed, the change kept in audit_log. A role
+ * a signed protocol made or ended, and a verklig huvudman, only end
+ * (company_roles_guard). The firmateckning text is end-dated the same way
+ * (company_signatory_rules).
  *
  * The first read for a company with no roles seeds them from the registry
  * snapshot it already has (companies.tic_snapshot): no registry call, and
@@ -11,7 +14,7 @@
 import { createServiceClient } from '@/lib/supabase/server'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { ensureRegisterParty, loadRegisterParties, PartyRefError, checkPartyRef, type PartyRef } from './people'
+import { ensureRegisterParty, findRegisterPersonByName, loadRegisterParties, PartyRefError, checkPartyRef, type PartyRef } from './people'
 import { listsRepresentatives, rolesFromTicSnapshot, signatoryRulesFromTicSnapshot } from './tic-seed'
 import {
   BOARD_MEMBER_ROLES,
@@ -23,6 +26,7 @@ import {
   type SignatoryRule,
 } from './types'
 import { bolagetFailure } from './errors'
+import { isCorrectableRole, periodsOverlap, type Period } from './role-rules'
 
 /** Whether a dated row holds on `asOf` (an unknown start counts as held). */
 export function activeOn(row: { valid_from: string | null; valid_to: string | null }, asOf: string): boolean {
@@ -32,6 +36,33 @@ export function activeOn(row: { valid_from: string | null; valid_to: string | nu
 /** The day before an ISO date. */
 export function dayBefore(iso: string): string {
   return addDaysIso(iso, -1)
+}
+
+/** The register party a reference already names, without creating one (a company by org number is left to ensure_party). */
+async function existingPartyId(ctx: OperationContext, ref: PartyRef): Promise<string | null> {
+  if (ref.party_id) return ref.party_id
+  if (ref.kind === 'company' || ref.org_number || !ref.name) return null
+  return (await findRegisterPersonByName(ctx.supabase, ctx.companyId, ref.name))?.party_id ?? null
+}
+
+/** Whether the party holds the role in a period that shares a day with `period` (the row `exceptId` aside). */
+async function holdsRoleDuring(ctx: OperationContext, partyId: string, role: CompanyRoleKind, period: Period, exceptId: string | null): Promise<boolean> {
+  const { data, error } = await ctx.supabase
+    .from('company_roles')
+    .select('id, valid_from, valid_to')
+    .eq('company_id', ctx.companyId)
+    .eq('party_id', partyId)
+    .eq('role', role)
+  if (error) throw new Error(`company_roles read failed: ${error.message}`)
+  return ((data ?? []) as Array<{ id: string } & Period>).some((r) => r.id !== exceptId && periodsOverlap(r, period))
+}
+
+const ROLE_COLUMNS = 'id, party_id, role, valid_from, valid_to, source, decision_id, registered_at, details, created_at'
+
+async function readRole(ctx: OperationContext, id: string): Promise<CompanyRole | null> {
+  const { data, error } = await ctx.supabase.from('company_roles').select(ROLE_COLUMNS).eq('company_id', ctx.companyId).eq('id', id).maybeSingle()
+  if (error) throw new Error(`company_roles read failed: ${error.message}`)
+  return (data as CompanyRole | null) ?? null
 }
 
 /**
@@ -178,7 +209,11 @@ export interface AddRoleInput {
   details?: Record<string, unknown>
 }
 
-/** Add a role (dry-runnable). The same person can hold several roles; the same role twice at once is refused. */
+/**
+ * Add a role (dry-runnable). The same person can hold several roles; the
+ * same role twice in periods that share a day is refused, whether the
+ * person is picked or named (a name finds the register person it matches).
+ */
 export async function addCompanyRole(
   ctx: OperationContext,
   input: AddRoleInput,
@@ -187,19 +222,9 @@ export async function addCompanyRole(
   try {
     checkPartyRef(input.party, 'personen')
     if (input.valid_to && input.valid_from && input.valid_to < input.valid_from) return { ok: false, code: 'BOLAGET_DATES_INVALID' }
-    if (input.party.party_id) {
-      const { data: same, error } = await ctx.supabase
-        .from('company_roles')
-        .select('id, valid_from, valid_to')
-        .eq('company_id', ctx.companyId)
-        .eq('party_id', input.party.party_id)
-        .eq('role', input.role)
-      if (error) throw new Error(`company_roles read failed: ${error.message}`)
-      const from = input.valid_from ?? '0000-01-01'
-      const clash = ((same ?? []) as Array<{ valid_from: string | null; valid_to: string | null }>).some(
-        (r) => r.valid_to === null || r.valid_to >= from,
-      )
-      if (clash) return { ok: false, code: 'COMPANY_ROLE_DUPLICATE' }
+    const knownParty = await existingPartyId(ctx, input.party)
+    if (knownParty && (await holdsRoleDuring(ctx, knownParty, input.role, { valid_from: input.valid_from, valid_to: input.valid_to ?? null }, null))) {
+      return { ok: false, code: 'COMPANY_ROLE_DUPLICATE' }
     }
     if (dryRun) {
       return {
@@ -276,6 +301,98 @@ export async function endCompanyRole(
       .is('valid_to', null)
     if (updateError) throw new Error(`company_roles update failed: ${updateError.message}`)
     return { ok: true, data: { company_role_id: role.id, valid_to: input.valid_to } }
+  } catch (error) {
+    return bolagetFailure(error)
+  }
+}
+
+export interface CorrectRoleInput {
+  company_role_id: string
+  /** Another person; left out, the person stays. */
+  party?: PartyRef | null
+  role?: CompanyRoleKind
+  valid_from?: string
+  /** null: the role has not ended. Left out, the end stays. */
+  valid_to?: string | null
+  registered_at?: string | null
+}
+
+/**
+ * Correct a role entered wrong (dry-runnable): who, which role, from and to
+ * what day, when Bolagsverket registered it. The row is changed in place and
+ * audit_log keeps what it said; a role seeded from the registry becomes the
+ * person's entry. Only a correctable role (isCorrectableRole).
+ */
+export async function correctCompanyRole(
+  ctx: OperationContext,
+  input: CorrectRoleInput,
+  { dryRun }: { dryRun: boolean },
+): Promise<OperationOutcome<{ company_role_id: string; party_id: string; role: CompanyRoleKind; valid_from: string | null; valid_to: string | null }>> {
+  try {
+    const row = await readRole(ctx, input.company_role_id)
+    if (!row) return { ok: false, code: 'COMPANY_ROLE_NOT_FOUND' }
+    if (!isCorrectableRole(row)) return { ok: false, code: 'COMPANY_ROLE_NOT_CORRECTABLE' }
+    if (input.party) checkPartyRef(input.party, 'personen')
+    const next = {
+      role: input.role ?? row.role,
+      valid_from: input.valid_from ?? row.valid_from,
+      valid_to: input.valid_to === undefined ? row.valid_to : input.valid_to,
+      registered_at: input.registered_at === undefined ? row.registered_at : input.registered_at,
+    }
+    if (next.valid_from && next.valid_to && next.valid_to < next.valid_from) return { ok: false, code: 'BOLAGET_DATES_INVALID' }
+    const knownParty = input.party ? await existingPartyId(ctx, input.party) : row.party_id
+    if (knownParty && (await holdsRoleDuring(ctx, knownParty, next.role, next, row.id))) return { ok: false, code: 'COMPANY_ROLE_DUPLICATE' }
+    if (dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        preview: {
+          company_role_id: row.id,
+          before: { party_id: row.party_id, role: row.role, valid_from: row.valid_from, valid_to: row.valid_to, registered_at: row.registered_at },
+          after: { party: input.party ?? { party_id: row.party_id }, ...next, role_label: ROLE_LABELS_SV[next.role] },
+        },
+      }
+    }
+    const partyId = input.party ? await ensureRegisterParty(ctx, input.party) : row.party_id
+    const { data: updated, error } = await ctx.supabase
+      .from('company_roles')
+      .update({ party_id: partyId, ...next, source: 'person' })
+      .eq('company_id', ctx.companyId)
+      .eq('id', row.id)
+      .select('id')
+    if (error) throw new Error(`company_roles update failed: ${error.message}`)
+    if (!updated || updated.length === 0) return { ok: false, code: 'COMPANY_ROLE_NOT_FOUND' }
+    return { ok: true, data: { company_role_id: row.id, party_id: partyId, role: next.role, valid_from: next.valid_from, valid_to: next.valid_to } }
+  } catch (error) {
+    return bolagetFailure(error)
+  }
+}
+
+/**
+ * Remove a role entered by mistake (dry-runnable): one that never held. A
+ * role that held and ended is ended instead (endCompanyRole) and stays in
+ * the history. audit_log keeps the removed row. Only a correctable role.
+ */
+export async function removeCompanyRole(
+  ctx: OperationContext,
+  input: { company_role_id: string },
+  { dryRun }: { dryRun: boolean },
+): Promise<OperationOutcome<{ company_role_id: string; removed: true }>> {
+  try {
+    const row = await readRole(ctx, input.company_role_id)
+    if (!row) return { ok: false, code: 'COMPANY_ROLE_NOT_FOUND' }
+    if (!isCorrectableRole(row)) return { ok: false, code: 'COMPANY_ROLE_NOT_CORRECTABLE' }
+    if (dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        preview: { company_role_id: row.id, party_id: row.party_id, role: row.role, role_label: ROLE_LABELS_SV[row.role], valid_from: row.valid_from, valid_to: row.valid_to },
+      }
+    }
+    const { data: removed, error } = await ctx.supabase.from('company_roles').delete().eq('company_id', ctx.companyId).eq('id', row.id).select('id')
+    if (error) throw new Error(`company_roles delete failed: ${error.message}`)
+    if (!removed || removed.length === 0) return { ok: false, code: 'COMPANY_ROLE_NOT_FOUND' }
+    return { ok: true, data: { company_role_id: row.id, removed: true } }
   } catch (error) {
     return bolagetFailure(error)
   }

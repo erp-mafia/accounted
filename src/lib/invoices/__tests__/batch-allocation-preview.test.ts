@@ -566,3 +566,95 @@ describe('buildBatchAllocationPreview: kontantmetoden cash lines (crm#1539, migr
     expect(preview.description).toBe('Samlingsinbetalning 2026-10-28')
   })
 })
+
+// Migration 20261201233000: Skatteverket's ROT/RUT payout in the same deposit
+// as the customers' payments, each begäran's payout lines after the rows from
+// before, before the bank leg.
+describe("buildBatchAllocationPreview: ROT/RUT payout rows (Skatteverket's payout in the deposit)", () => {
+  const REQ = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const invoices = { [INV_A]: { currency: 'SEK', remaining_amount: 3000, total: 3000 } }
+
+  it('Cr 1510 for the invoice, the payout on 1513, Dr the bank for the whole deposit; the samlings header', () => {
+    const preview = buildBatchAllocationPreview({
+      transaction: { amount: 4250, date: '2026-11-24' },
+      bankAccount: '1930',
+      allocations: [{ kind: 'customer_invoice', invoice_id: INV_A, amount: 3000 }],
+      invoices,
+      rotRutPayouts: [
+        {
+          request_id: REQ,
+          amount: 1250,
+          lines: [
+            { account_number: '1513', debit_amount: 0, credit_amount: 1000, line_description: ' Utbetalning RUT-avdrag från Skatteverket (RUT 1) ' },
+            { account_number: '1513', debit_amount: 0, credit_amount: 250 },
+          ],
+        },
+      ],
+    })
+    // The text the RPC posts: the line's own, trimmed, else the payout's.
+    expect(preview.lines).toEqual([
+      { account_number: '1510', description: 'Kundfaktura 1 av 1', debit: 0, credit: 3000 },
+      { account_number: '1513', description: 'Utbetalning RUT-avdrag från Skatteverket (RUT 1)', debit: 0, credit: 1000 },
+      { account_number: '1513', description: 'Utbetalning skattereduktion från Skatteverket', debit: 0, credit: 250 },
+      { account_number: '1930', description: 'Inbetalning 2026-11-24', debit: 4250, credit: 0 },
+    ])
+    expect(preview.description).toBe('Samlingsinbetalning 2026-11-24')
+    expect(preview.balanced).toBe(true)
+  })
+
+  it('after a fee and a receivable row; the öre and the second step lines as given, to the öre', () => {
+    const preview = buildBatchAllocationPreview({
+      transaction: { amount: 5600.4, date: '2026-11-24' },
+      bankAccount: '1930',
+      allocations: [{ kind: 'customer_invoice', invoice_id: INV_A, amount: 3000 }],
+      invoices,
+      fees: [{ account: '6570', amount: 25 }],
+      customerReceivables: [{ account: '1510', amount: 1000 }],
+      rotRutPayouts: [
+        {
+          request_id: REQ,
+          amount: 1625.4,
+          lines: [
+            { account_number: '3740', debit_amount: 0.4, credit_amount: 0 },
+            { account_number: '1513', debit_amount: 0, credit_amount: 1000.8 },
+            { account_number: '3001', debit_amount: 0, credit_amount: 500 },
+            { account_number: '2611', debit_amount: 0, credit_amount: 125 },
+          ],
+        },
+      ],
+    })
+    expect(preview.lines.map((l) => [l.account_number, l.debit, l.credit])).toEqual([
+      ['1510', 0, 3000],
+      ['6570', 25, 0],
+      ['1510', 0, 1000],
+      ['3740', 0.4, 0],
+      ['1513', 0, 1000.8],
+      ['3001', 0, 500],
+      ['2611', 0, 125],
+      ['1930', 5600.4, 0],
+    ])
+    expect(preview.balanced).toBe(true)
+  })
+
+  it('refuses a deposit the payouts do not meet, and a payout row on a supplier batch', () => {
+    const payout = { request_id: REQ, amount: 1250, lines: [{ account_number: '1513', debit_amount: 0, credit_amount: 1250 }] }
+    expect(() =>
+      buildBatchAllocationPreview({
+        transaction: { amount: 4251, date: '2026-11-24' },
+        bankAccount: '1930',
+        allocations: [{ kind: 'customer_invoice', invoice_id: INV_A, amount: 3000 }],
+        invoices,
+        rotRutPayouts: [payout],
+      }),
+    ).toThrow(/must equal the transaction amount/)
+    expect(() =>
+      buildBatchAllocationPreview({
+        transaction: { amount: -4250, date: '2026-11-24' },
+        bankAccount: '1930',
+        allocations: [{ kind: 'supplier_invoice', supplier_invoice_id: INV_A, amount: 3000 }],
+        invoices,
+        rotRutPayouts: [payout],
+      }),
+    ).toThrow(/customer invoices only/)
+  })
+})

@@ -15,7 +15,8 @@ import { ToastAction } from '@/components/ui/toast'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { CreateDrawer } from '@/components/ui/create-drawer'
@@ -118,6 +119,7 @@ import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { getCountryName } from '@/lib/vat/country-codes'
 import { resolveDetachErrorMessage } from '@/components/transactions/detach-underlag'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -143,6 +145,7 @@ function revalidateUnderlag(transactionId: string): Promise<unknown> {
 const ASSISTANT_WARM_LIMIT = 8
 const ASSISTANT_WARM_WINDOW = 30
 import { isImportedTransaction } from '@/lib/transactions/origin'
+import { HISTORY_FILTER_PARAM, historyFilterFromParam } from '@/lib/transactions/history-filter'
 import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactions/underlag-status'
 import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
 import { withLivePointer } from '@/lib/transactions/is-booked'
@@ -346,6 +349,12 @@ export default function TransactionsPage() {
     [companyId],
   )
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all')
+  // A link to Alla on one chip (?view=history&filter=ignored: Att bokföra's
+  // "Visa ignorerade" after rows were marked) opens on that chip.
+  const urlHistoryFilter = searchParams.get('view') === 'history' ? historyFilterFromParam(searchParams.get(HISTORY_FILTER_PARAM)) : null
+  useEffect(() => {
+    if (urlHistoryFilter) setHistoryFilter(urlHistoryFilter)
+  }, [urlHistoryFilter])
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [templateSuggestions, setTemplateSuggestions] = useState<Record<string, SuggestedTemplate[]>>({})
@@ -2939,6 +2948,19 @@ export default function TransactionsPage() {
           }
           confirmed += (payload.data?.confirmed ?? []).length
           skipped += (payload.data?.skipped ?? []).length
+          // The server stopped part-way at a company switch in another tab:
+          // the rows it did not reach were not linked and the next chunk is
+          // not sent. The tab guard checks which company is active and
+          // raises its dialog.
+          if (payload.data?.stopped === ACTIVE_COMPANY_CHANGED) {
+            noteActiveCompanyChanged(payload.data.stopped)
+            toast({
+              title: t('review_confirm_failed'),
+              description: getErrorMessage({ error: { code: ACTIVE_COMPANY_CHANGED } }, { context: 'transaction' }),
+              variant: 'destructive',
+            })
+            return
+          }
         }
         toast({
           title: t('review_confirm_done_title', { count: confirmed }),
@@ -4659,17 +4681,14 @@ export default function TransactionsPage() {
       {isLoading ? (
         // Same shape as loading.tsx and the list it resolves into: borderless
         // one-line 44px rows, not a boxed card with two-line rows.
-        <LateReveal>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="flex h-11 items-center justify-between gap-4 border-b-hairline">
-              <Skeleton className="h-3.5 w-48" />
-              <div className="flex items-center gap-6">
-                <Skeleton className="h-3.5 w-20" />
-                <Skeleton className="h-3.5 w-16" />
-              </div>
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailure && transactions.length === 0 ? (
         <LoadError title={t('load_failed_title')} onRetry={() => void fetchTransactions(true, true)} />
       ) : mode === 'review' ? (

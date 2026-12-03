@@ -163,6 +163,7 @@ describe('GET /api/transactions', () => {
       'potential_supplier_invoice_id',
       'potential_rot_rut_payout_request_id',
       'potential_journal_entry_id',
+      'potential_match_confidence',
     ]) {
       expect(openSelect).toContain(column)
     }

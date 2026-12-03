@@ -9,12 +9,29 @@
  * than GET /api/bank/open-payments/connections, which lists Open Payments only.
  */
 
+import type { AccountContext } from './open-payments-client'
+
 export type ConnectionKind = 'open_payments' | 'enable_banking'
 
 const OPEN_PAYMENTS_PROVIDER = /^open[-_ ]?payments$/i
 
 export function connectionKind(row: { provider: string | null }): ConnectionKind {
   return row.provider && OPEN_PAYMENTS_PROVIDER.test(row.provider) ? 'open_payments' : 'enable_banking'
+}
+
+/**
+ * The account type a connection that replaces this row starts on. An
+ * enskild firma's connection that read the owner's private agreement
+ * (psu_type 'personal', as Enable Banking connected a sole trader unless told
+ * otherwise) starts the new consent on it too: started on Företagskonto, the
+ * switch was refused at the bank (no accounts for the company, no Open
+ * Banking rights) while the old connection kept reading. Null keeps the
+ * flow's default: the row does not say, or the company has no private
+ * agreement to offer (the account type is a sole trader's choice only). The
+ * person can still change it in the bank step.
+ */
+export function replacedAccountContext(row: { psu_type?: string | null }, soleTrader: boolean): AccountContext | null {
+  return soleTrader && row.psu_type === 'personal' ? 'private' : null
 }
 
 /** How long before the consent expires the row starts asking for a renewal. */

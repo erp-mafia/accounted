@@ -3281,6 +3281,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       "The credit note is already issued, and Accounted does not email it afterwards. Download its PDF from the credit note's page and send it to the customer yourself.",
   },
+  // An agent's send of an issued credit note whose issue did not finish
+  // (lib/invoices/credit-note-email.ts): the send books nothing, so the
+  // person completes it first.
+  INVOICE_SEND_CREDIT_NOTE_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv:
+      'Kreditfakturans bokföring är inte klar, så den skickas inte. Välj Slutför bokföring på kreditfakturans sida i Accounted och skicka den sedan.',
+    message_en:
+      "The credit note's bookkeeping is not complete, so it is not sent. Choose Complete bookkeeping on the credit note's page in Accounted, then send it.",
+  },
   INVOICE_SEND_CANCELLED: {
     httpStatus: 400,
     message_sv: 'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
@@ -4635,7 +4645,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_en: 'The fiscal year cannot be removed: only an empty first fiscal year can be removed.',
     remediation: {
       description:
-        'details.blockers lists each reason (code, message_sv): not_first_year, only_year, period_closed, period_locked, company_lock_date, sie_import_hold, opening_balance_review, has_entries (any verifikat or draft), voucher_numbers_issued, sie_import, linked_records (tables), annual_filing.',
+        'details.blockers lists each reason (code, message_sv): not_first_year, only_year, period_closed, period_locked, company_lock_date, sie_import_hold, opening_balance_review, has_entries (any verifikat or draft), voucher_numbers_issued, sie_import, linked_records (tables), annual_filing. ' +
+        'A year with verifikat is first reset (Nollställ) by the company owner or an admin in the app under Inställningar > Bokföring > Räkenskapsår; no tool does that.',
     },
   },
   FISCAL_PERIOD_CREATE_FAILED: {
@@ -5255,6 +5266,18 @@ const VAT_FILING: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Perioden är inte markerad som inlämnad.',
     message_en: 'The period is not recorded as filed.',
+  },
+  VAT_FILING_NOTHING_TO_MARK: {
+    httpStatus: 404,
+    message_sv: 'Det finns inga tidigare perioder att markera som inlämnade.',
+    message_en: 'There are no earlier periods to mark as filed.',
+  },
+  VAT_FILING_CADENCE_MISMATCH: {
+    httpStatus: 400,
+    message_sv:
+      'Tidigare perioder kan bara markeras i företagets sparade redovisningsperiod för moms. Byt tillbaka till den, eller markera perioderna en i taget.',
+    message_en:
+      "Earlier periods can only be marked in the company's saved VAT reporting period. Switch back to it, or mark the periods one at a time.",
   },
   VAT_FILING_CONFIRMED_BY_SKATTEVERKET: {
     httpStatus: 409,
@@ -10523,6 +10546,65 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
     message_sv: 'En tidigare kundfordran kan bara bokas på en inbetalning från kunder, inte på en utbetalning.',
     message_en: 'An earlier customer receivable can only be booked on a payment from customers, not on an outgoing payment.',
   },
+  BATCH_ROT_RUT_CUSTOMER_ONLY: {
+    httpStatus: 400,
+    message_sv: 'En utbetalning från Skatteverket kan bara bokas på en inbetalning från kunder, inte på en utbetalning.',
+    message_en: 'A payout from Skatteverket can only be booked on a payment from customers, not on an outgoing payment.',
+  },
+  BATCH_ROT_RUT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'En rad för utbetalning från Skatteverket är ogiltig. Högst 10 begäran, var och en en gång, med ett belopp över noll i hela ören.',
+    message_en:
+      'A row for a payout from Skatteverket is invalid. At most 10 requests, each once, with an amount above zero in whole öre.',
+  },
+  BATCH_ROT_RUT_REQUEST_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Begäran om utbetalning hittades inte. Ladda om sidan och välj den igen.',
+    message_en: 'The payout request was not found. Reload the page and choose it again.',
+  },
+  BATCH_ROT_RUT_REQUEST_NOT_OPEN: {
+    httpStatus: 409,
+    message_sv:
+      'Begäran är redan bokförd som utbetald, makulerad eller avslagen. Välj en annan begäran eller ta bort raden för utbetalningen.',
+    message_en:
+      'The request is already booked as paid out, cancelled or rejected. Choose another request or remove the payout row.',
+  },
+  BATCH_ROT_RUT_AMOUNT: {
+    httpStatus: 400,
+    message_sv:
+      'Beloppet för utbetalningen stämmer inte med begäran. Skatteverket betalar det beslutade beloppet: registrera beslutet på begäran om det är lägre än det begärda, och ange det beloppet.',
+    message_en:
+      'The payout amount does not match the request. Skatteverket pays the decided amount: record the decision on the request if it is lower than requested, and enter that amount.',
+  },
+  BATCH_ROT_RUT_INVOICE_IN_BATCH: {
+    httpStatus: 400,
+    message_sv:
+      'En faktura i begäran finns också bland fakturorna i fördelningen. Kundens betalning och Skatteverkets utbetalning för samma faktura bokförs var för sig.',
+    message_en:
+      'An invoice in the request is also among the invoices in the allocation. The customer payment and the Skatteverket payout for the same invoice are booked separately.',
+  },
+  BATCH_ROT_RUT_ACCOUNT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen bokförs på 1513 och på konton för försäljning och utgående moms, och de måste vara aktiva i kontoplanen. Aktivera kontot och försök igen.',
+    message_en:
+      'The payout is booked on 1513 and on sales and output VAT accounts, which must be active in the chart of accounts. Activate the account and try again.',
+  },
+  BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen bokförs mot 1513 och kan inte ligga i samma verifikat som kontantbetalningen av en faktura med rot- eller rutavdrag: den fakturans andel skulle då läsas som bokförd på 1513. Bokför bankraden i tre steg i stället: bokför utbetalningen som ett eget verifikat (bankkontot mot 1513) och koppla det till begäran med Koppla befintligt verifikat på sidan Skattereduktion hos Skatteverket, markera fakturorna som betalda och koppla sedan bankraden till de verifikaten.',
+    message_en:
+      'The payout is booked against 1513 and cannot share a voucher with the cash payment of an invoice with a ROT or RUT deduction: that invoice\'s share would then read as booked on 1513. Book the bank row in three steps instead: book the payout as a voucher of its own (the bank account against 1513) and link it to the request with Link existing voucher on the Tax reductions at Skatteverket page, mark the invoices as paid, then link the bank row to those vouchers.',
+  },
+  BATCH_ROT_RUT_TOO_MANY_LINES: {
+    httpStatus: 400,
+    message_sv:
+      'Utbetalningen för en begäran blir fler än 200 rader i verifikatet och ryms inte i samlingsmatchningen. Bokför utbetalningen som ett eget verifikat och koppla det till begäran med Koppla befintligt verifikat på sidan Skattereduktion hos Skatteverket, markera fakturorna som betalda och koppla sedan bankraden till de verifikaten.',
+    message_en:
+      'The payout for one request takes more than 200 lines on the voucher and does not fit the batch match. Book the payout as a voucher of its own and link it to the request with Link existing voucher on the Tax reductions at Skatteverket page, mark the invoices as paid, then link the bank row to those vouchers.',
+  },
   BATCH_MIXED_KINDS_UNSUPPORTED: {
     httpStatus: 400,
     message_sv:
@@ -14455,8 +14537,13 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   COMPANY_ROLE_DUPLICATE: {
     httpStatus: 409,
-    message_sv: 'Personen har redan den rollen.',
-    message_en: 'The person already holds that role.',
+    message_sv: 'Personen har redan den rollen under en del av den tiden.',
+    message_en: 'The person already holds that role for part of that time.',
+  },
+  COMPANY_ROLE_NOT_CORRECTABLE: {
+    httpStatus: 409,
+    message_sv: 'Rollen kommer från ett protokoll eller från bedömningen av verkliga huvudmän och kan bara avslutas.',
+    message_en: 'The role comes from a protocol or from the beneficial owner assessment and can only be ended.',
   },
   COMPANY_ROLE_ALREADY_ENDED: {
     httpStatus: 409,
@@ -14465,8 +14552,8 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   COMPANY_ROLE_APPEND_ONLY: {
     httpStatus: 409,
-    message_sv: 'En roll avslutas, den ändras eller tas inte bort.',
-    message_en: 'A role is ended, never changed or deleted.',
+    message_sv: 'Rollen kan bara avslutas.',
+    message_en: 'The role can only be ended.',
   },
   BENEFICIAL_OWNER_INVALID: {
     httpStatus: 400,
