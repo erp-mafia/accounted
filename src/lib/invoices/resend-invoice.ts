@@ -22,8 +22,15 @@ import {
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
 } from '@/lib/invoices/invoice-deliveries'
-import { isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { renderStoredInvoicePdf } from '@/lib/invoices/stored-invoice-pdf'
 import type { CompanySettings, Customer, Invoice } from '@/types'
+
+/**
+ * Which PDF a copy carried: the archived file of the earlier email, or a
+ * fresh render (the download's PDF) for an invoice never emailed from here.
+ */
+export type ResendPdfSource = 'archived' | 'rendered'
 
 export type ResendInvoiceResult =
   | {
@@ -31,6 +38,7 @@ export type ResendInvoiceResult =
       deliveryId: string
       messageId?: string
       recipientCounts: { to: number; cc: number }
+      pdfSource: ResendPdfSource
       trackingWarning?: string
     }
   | { ok: false; code: string; details?: Record<string, unknown> }
@@ -42,19 +50,27 @@ function fail(code: string, details?: Record<string, unknown>): ResendInvoiceRes
 /**
  * Email an issued invoice to the customer again (crm#1339): "Skicka igen".
  *
- * The attachment is the exact file the customer was first emailed, read from
- * the archive and checked against its stored SHA-256, never a re-render: a
- * re-render reads today's invoice, customer and company rows and can be a
- * different document under the same number (lib/invoices/invoice-pdf-source.ts).
- * An invoice that Accounted never emailed has no such file and is refused;
- * its PDF download is the way to hand it over.
+ * When Accounted emailed it, the attachment is the exact file the customer
+ * was first emailed, read from the archive and checked against its stored
+ * SHA-256, never a re-render: a re-render reads today's invoice, customer and
+ * company rows and can be a different document under the same number
+ * (lib/invoices/invoice-pdf-source.ts). An archive that cannot be read is
+ * refused, never replaced by a re-render.
+ *
+ * When it was never emailed from here (marked sent by hand, or issued without
+ * an email), there is no such file: an unpaid faktura is then emailed with a
+ * fresh render, the PDF the download gives (renderStoredInvoicePdf), and the
+ * person is told so before the send. A kreditfaktura without one is refused
+ * (isFreshCopyEligible).
  *
  * Same recipients as the invoice send (the customer, the company's and the
  * customer's fixed CC and BCC) and the files the invoice carries. The subject
- * is marked "Kopia:" and the message says when the original went out. The
- * send is recorded as a new email delivery pointing at the archived document.
- * Nothing else changes: no status, no sent_at, no verifikat, no event, and no
- * reminder (a påminnelse is its own flow with its own fee and wording).
+ * is marked "Kopia:" and the message says it is a copy, and when the original
+ * went out when Accounted sent it. The send is recorded as a new email
+ * delivery pointing at the archived document, or at the fresh render, which
+ * the delivery archives as it does on every send. Nothing else changes: no
+ * status, no sent_at, no verifikat, no event, and no reminder (a påminnelse
+ * is its own flow with its own fee and wording).
  */
 export async function resendInvoiceEmail(args: {
   supabase: SupabaseClient
@@ -87,8 +103,35 @@ export async function resendInvoiceEmail(args: {
   }
 
   const archive = await loadArchivedInvoicePdf(supabase, companyId, invoiceId, log)
-  if (!archive.ok) return fail(archive.code)
-  const archived = archive.value
+  let pdf: {
+    source: ResendPdfSource
+    filename: string
+    bytes: Buffer
+    archived: { deliveryId: string; sentAt: string | null; document: { id: string; sha256Hash: string } } | null
+  }
+  if (archive.ok) {
+    pdf = {
+      source: 'archived',
+      filename: archive.value.filename,
+      bytes: Buffer.from(archive.value.bytes),
+      archived: {
+        deliveryId: archive.value.delivery.id,
+        sentAt: archive.value.delivery.sent_at,
+        document: archive.value.document,
+      },
+    }
+  } else if (archive.code === 'INVOICE_RESEND_NO_ARCHIVED_COPY' && isFreshCopyEligible(invoice as Invoice)) {
+    // Never emailed from here: the PDF the download gives, rendered now.
+    const rendered = await renderStoredInvoicePdf(supabase, companyId, invoiceId, log)
+    if (!rendered.ok) {
+      return rendered.code === 'DB_ERROR'
+        ? fail('INVOICE_PDF_RENDER_FAILED')
+        : fail(rendered.code === 'NOT_FOUND' ? 'INVOICE_NOT_FOUND' : rendered.code, rendered.details)
+    }
+    pdf = { source: 'rendered', filename: rendered.filename, bytes: rendered.buffer, archived: null }
+  } else {
+    return fail(archive.code)
+  }
 
   const { data: company, error: companyError } = await supabase
     .from('company_settings')
@@ -133,7 +176,8 @@ export async function resendInvoiceEmail(args: {
     customer,
     company: company as CompanySettings,
     replyTo,
-    copyOf: { sentAt: archived.delivery.sent_at },
+    // A fresh render names no send date: Accounted never saw the original go out.
+    copyOf: { sentAt: pdf.archived?.sentAt ?? null },
   }
 
   let result
@@ -154,10 +198,11 @@ export async function resendInvoiceEmail(args: {
       replyTo,
       fromName: company.company_name,
       from: await resolveInvoiceSender(supabase, companyId, company.company_name),
-      filename: archived.filename,
-      pdfBuffer: Buffer.from(archived.bytes),
+      filename: pdf.filename,
+      pdfBuffer: pdf.bytes,
       extraAttachments: extraAttachments.value,
-      archivedDocument: archived.document,
+      // A fresh render is archived by this delivery, as every send archives its file.
+      ...(pdf.archived ? { archivedDocument: pdf.archived.document } : {}),
     })
   } catch (err) {
     log.error('resend: failed to persist the delivery snapshot', err as Error)
@@ -184,7 +229,8 @@ export async function resendInvoiceEmail(args: {
   log.info('invoice resent', {
     deliveryId: result.deliveryId,
     messageId: result.messageId,
-    originalDeliveryId: archived.delivery.id,
+    pdfSource: pdf.source,
+    originalDeliveryId: pdf.archived?.deliveryId ?? null,
     recipientCounts: { to: recipients.to.length, cc: recipients.cc.length },
   })
 
@@ -193,6 +239,7 @@ export async function resendInvoiceEmail(args: {
     deliveryId: result.deliveryId,
     messageId: result.messageId,
     recipientCounts: { to: recipients.to.length, cc: recipients.cc.length },
+    pdfSource: pdf.source,
     ...(result.trackingWarning ? { trackingWarning: result.trackingWarning } : {}),
   }
 }

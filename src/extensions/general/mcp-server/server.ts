@@ -1398,7 +1398,7 @@ function emailSendRefusalError(refusal: IssueRefusal, invoiceId: string): Error 
     `gnubok_send_invoice only emails and issues a draft, and this invoice is ${String(refusal.details?.currentStatus)}: nothing was staged.`,
     {
       description:
-        'gnubok_get_invoice_deliveries lists its email attempts only, not Kivra, Billo or Peppol sends, so an empty list does not prove it never reached the customer: ask the user before sending it again. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid faktura (sent or overdue, not a quote or proforma) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and one Accounted emailed can be emailed again as a copy from its page in the app (Skicka igen).',
+        'gnubok_get_invoice_deliveries lists its email attempts only, not Kivra, Billo or Peppol sends, so an empty list does not prove it never reached the customer: ask the user before sending it again. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid faktura (sent or overdue, not a quote or proforma) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and an unpaid faktura can be emailed again as a copy from its page in the app (Skicka igen: the file Accounted emailed, or the PDF gnubok_get_invoice_pdf gives when it was marked sent by hand).',
       tool: 'gnubok_get_invoice_deliveries',
       args: { invoice_id: invoiceId },
     },

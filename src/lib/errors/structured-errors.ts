@@ -3412,7 +3412,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     },
   },
   // POST /api/invoices/[id]/resend (crm#1339): emails the archived invoice
-  // again as a copy, so only an unpaid, issued faktura or kreditfaktura.
+  // again as a copy (or, for a faktura never emailed from here, a fresh
+  // render), so only an unpaid, issued faktura or kreditfaktura.
   INVOICE_RESEND_NOT_ELIGIBLE: {
     httpStatus: 409,
     message_sv:

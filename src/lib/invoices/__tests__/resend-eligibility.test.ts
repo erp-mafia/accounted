@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
 import { makeInvoice } from '@/tests/helpers'
 
 describe('isInvoiceResendEligible', () => {
@@ -28,5 +28,24 @@ describe('isInvoiceResendEligible', () => {
 
   it('treats a missing document_type as a regular invoice', () => {
     expect(isInvoiceResendEligible({ status: 'sent', document_type: null })).toBe(true)
+  })
+})
+
+describe('isFreshCopyEligible', () => {
+  it.each(['sent', 'overdue'] as const)('accepts an unpaid faktura in status %s', (status) => {
+    expect(isFreshCopyEligible(makeInvoice({ status }))).toBe(true)
+  })
+
+  it.each(['draft', 'paid', 'partially_paid', 'credited', 'cancelled'] as const)('refuses status %s', (status) => {
+    expect(isFreshCopyEligible(makeInvoice({ status }))).toBe(false)
+  })
+
+  it('refuses a kreditfaktura, linked or only below zero', () => {
+    expect(isFreshCopyEligible(makeInvoice({ status: 'sent', credited_invoice_id: 'orig' }))).toBe(false)
+    expect(isFreshCopyEligible(makeInvoice({ status: 'sent', total: -500 }))).toBe(false)
+  })
+
+  it.each(['quote', 'proforma', 'delivery_note'] as const)('refuses document type %s', (document_type) => {
+    expect(isFreshCopyEligible(makeInvoice({ status: 'sent', document_type }))).toBe(false)
   })
 })

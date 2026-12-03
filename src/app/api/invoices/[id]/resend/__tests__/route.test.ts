@@ -60,6 +60,11 @@ vi.mock('@/lib/invoices/invoice-attachments', () => ({
   loadInvoiceEmailAttachments: vi.fn().mockResolvedValue({ ok: true, value: [] }),
 }))
 
+const mockRenderStoredInvoicePdf = vi.fn()
+vi.mock('@/lib/invoices/stored-invoice-pdf', () => ({
+  renderStoredInvoicePdf: (...args: unknown[]) => mockRenderStoredInvoicePdf(...args),
+}))
+
 const mockSendTrackedInvoiceEmail = vi.fn()
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
@@ -70,7 +75,7 @@ vi.mock('@/lib/invoices/invoice-deliveries', () => ({
 import { POST } from '../route'
 
 interface ResendResponseBody {
-  data?: { delivery_id: string; recipient_counts: { to: number; cc: number } }
+  data?: { delivery_id: string; recipient_counts: { to: number; cc: number }; pdf_source: string }
   error: { code: string; message: string }
 }
 
@@ -171,8 +176,8 @@ describe('POST /api/invoices/[id]/resend', () => {
     expect(body.error.code).toBe('INVOICE_SEND_NO_CUSTOMER_EMAIL')
   })
 
-  it('returns 409 when nothing was emailed from here', async () => {
-    enqueue({ data: sentInvoice })
+  it('returns 409 for a credit note that was not emailed from here', async () => {
+    enqueue({ data: { ...sentInvoice, credited_invoice_id: 'inv-0', total: -1250 } })
     enqueue({ data: [] })
 
     const { status, body } = await parseJsonResponse<ResendResponseBody>(await post())
@@ -180,6 +185,29 @@ describe('POST /api/invoices/[id]/resend', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('INVOICE_RESEND_NO_ARCHIVED_COPY')
     expect(body.error.message).toContain('Ladda ner PDF:en')
+    expect(mockRenderStoredInvoicePdf).not.toHaveBeenCalled()
+  })
+
+  it('emails an invoice marked sent by hand with the PDF the download gives', async () => {
+    mockRenderStoredInvoicePdf.mockResolvedValue({
+      ok: true,
+      buffer: Buffer.from('the-download-pdf'),
+      filename: 'Faktura-2026-0042.pdf',
+      invoice: sentInvoice,
+    })
+    enqueue({ data: sentInvoice })
+    enqueue({ data: [{ id: 'manual', channel: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-10-01T08:00:00.000Z' }] })
+    enqueue({ data: company })
+
+    const { status, body } = await parseJsonResponse<ResendResponseBody>(await post())
+
+    expect(status).toBe(200)
+    expect(body).toEqual({
+      data: { delivery_id: 'delivery-2', recipient_counts: { to: 1, cc: 0 }, pdf_source: 'rendered' },
+    })
+    const sent = mockSendTrackedInvoiceEmail.mock.calls[0][0]
+    expect(sent.subject).toBe('Kopia: Faktura 2026-0042 från Acme AB')
+    expect(sent).not.toHaveProperty('archivedDocument')
   })
 
   it('emails the copy and returns the new delivery', async () => {
@@ -192,7 +220,7 @@ describe('POST /api/invoices/[id]/resend', () => {
 
     expect(status).toBe(200)
     expect(body).toEqual({
-      data: { delivery_id: 'delivery-2', recipient_counts: { to: 1, cc: 0 } },
+      data: { delivery_id: 'delivery-2', recipient_counts: { to: 1, cc: 0 }, pdf_source: 'archived' },
     })
     expect(mockSendTrackedInvoiceEmail).toHaveBeenCalledWith(expect.objectContaining({
       subject: 'Kopia: Faktura 2026-0042 från Acme AB',
