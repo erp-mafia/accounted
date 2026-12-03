@@ -23,7 +23,8 @@ const ACCEPTED_EXTENSIONS = ['.csv', '.txt']
 
 /** POST /api/webshop-orders/kustom-settlement, `data`. */
 interface KustomImportResult {
-  payout: KustomPayout
+  /** In file order: one for a payout's report, each payout of a month's. */
+  payouts: KustomPayout[]
   sales: number
   refunds: number
   inserted: number
@@ -32,13 +33,15 @@ interface KustomImportResult {
   frozen_flagged: number
   sales_held: number
   returns_held: number
-  returns_left_out: { count: number; total: number }
+  /** Per currency. */
+  returns_left_out: Array<{ currency: string; count: number; total: number }>
 }
 
 /**
  * Kustom settlement report onto the Orders page (the Import page's Kustom
- * row). One file is one payout: its sales and returns land on the Orders
- * page, and the payout's own numbers are shown for booking its bank row.
+ * row). A file is one payout's report or a month's with one block per payout:
+ * the sales and returns land on the Orders page, and the payouts are shown
+ * for booking their bank rows (one payout with its own terms).
  */
 export default function KustomSettlementImport() {
   const t = useTranslations('import')
@@ -56,7 +59,7 @@ export default function KustomSettlementImport() {
         return
       }
       // The host refuses a larger body before the route runs, with a plain
-      // 413 that says nothing; one payout's report is far below it.
+      // 413 that says nothing; a month's report of a busy shop is below it.
       if (isHostedDeployment() && file.size > HOSTED_MAX_UPLOAD_BYTES) {
         setError(t('kustom_file_too_large', { max: HOSTED_MAX_UPLOAD_BYTES / 1024 / 1024 }))
         return
@@ -85,21 +88,22 @@ export default function KustomSettlementImport() {
   )
 
   if (result) {
-    const { payout } = result
-    const money = (amount: number) => formatCurrency(amount, payout.currency)
+    const payout = result.payouts.length === 1 ? result.payouts[0] : null
     // The payout's own terms, each with the sign it has on the payout;
     // a term the report leaves at zero is not shown.
     const lines = (
-      [
-        [t('kustom_payout_sales'), payout.sales],
-        [t('kustom_payout_returns'), -payout.returns],
-        [t('kustom_payout_reversals'), -payout.reversals],
-        [t('kustom_payout_fees'), -payout.fees],
-        [t('kustom_payout_fee_vat'), -payout.feeVat],
-        [t('kustom_payout_holdback'), -payout.holdback],
-        [t('kustom_payout_release'), payout.release],
-        [t('kustom_payout_other'), payout.other],
-      ] as Array<[string, number]>
+      payout === null
+        ? []
+        : ([
+            [t('kustom_payout_sales'), payout.sales],
+            [t('kustom_payout_returns'), -payout.returns],
+            [t('kustom_payout_reversals'), -payout.reversals],
+            [t('kustom_payout_fees'), -payout.fees],
+            [t('kustom_payout_fee_vat'), -payout.feeVat],
+            [t('kustom_payout_holdback'), -payout.holdback],
+            [t('kustom_payout_release'), payout.release],
+            [t('kustom_payout_other'), payout.other],
+          ] as Array<[string, number]>)
     ).filter(([, amount], i) => i < 2 || amount !== 0)
     return (
       <div className="space-y-6">
@@ -122,14 +126,14 @@ export default function KustomSettlementImport() {
                     {t('kustom_result_returns_held', { count: result.returns_held })}
                   </p>
                 )}
-                {result.returns_left_out.count > 0 && (
-                  <p className="mt-1 text-sm text-muted-foreground">
+                {result.returns_left_out.map((left) => (
+                  <p key={left.currency} className="mt-1 text-sm text-muted-foreground">
                     {t('kustom_result_returns_left_out', {
-                      count: result.returns_left_out.count,
-                      amount: money(result.returns_left_out.total),
+                      count: left.count,
+                      amount: formatCurrency(left.total, left.currency),
                     })}
                   </p>
-                )}
+                ))}
                 {result.frozen_flagged > 0 && (
                   <p className="mt-1 text-sm text-muted-foreground">
                     {t('kustom_result_frozen', { count: result.frozen_flagged })}
@@ -140,33 +144,57 @@ export default function KustomSettlementImport() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {payout.payoutDate
-                ? t('kustom_payout_title_dated', { date: formatDate(payout.payoutDate) })
-                : t('kustom_payout_title')}
-            </CardTitle>
-            <CardDescription>{t('kustom_payout_description')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <dl className="space-y-1 text-sm">
-              {lines.map(([label, amount]) => (
-                <div key={label} className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="tabular-nums">{money(amount)}</dd>
+        {payout ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                {payout.payoutDate
+                  ? t('kustom_payout_title_dated', { date: formatDate(payout.payoutDate) })
+                  : t('kustom_payout_title')}
+              </CardTitle>
+              <CardDescription>{t('kustom_payout_description')}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <dl className="space-y-1 text-sm">
+                {lines.map(([label, amount]) => (
+                  <div key={label} className="flex justify-between gap-4">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="tabular-nums">{formatCurrency(amount, payout.currency)}</dd>
+                  </div>
+                ))}
+                <div className="flex justify-between gap-4 border-t pt-1 font-medium">
+                  <dt>{t('kustom_payout_settlement')}</dt>
+                  <dd className="tabular-nums">{formatCurrency(payout.settlement, payout.currency)}</dd>
                 </div>
-              ))}
-              <div className="flex justify-between gap-4 border-t pt-1 font-medium">
-                <dt>{t('kustom_payout_settlement')}</dt>
-                <dd className="tabular-nums">{money(payout.settlement)}</dd>
-              </div>
-            </dl>
-            {payout.reversals > 0 && (
-              <p className="mt-3 text-sm text-muted-foreground">{t('kustom_payout_reversal_note')}</p>
-            )}
-          </CardContent>
-        </Card>
+              </dl>
+              {payout.reversals > 0 && (
+                <p className="mt-3 text-sm text-muted-foreground">{t('kustom_payout_reversal_note')}</p>
+              )}
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('kustom_payouts_title', { count: result.payouts.length })}</CardTitle>
+              <CardDescription>{t('kustom_payouts_description')}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <dl className="space-y-1 text-sm">
+                {result.payouts.map((p, i) => (
+                  <div key={p.reference ?? i} className="flex justify-between gap-4">
+                    <dt className="text-muted-foreground">
+                      {p.payoutDate ? formatDate(p.payoutDate) : t('kustom_payout_title')}
+                    </dt>
+                    <dd className="tabular-nums">{formatCurrency(p.settlement, p.currency)}</dd>
+                  </div>
+                ))}
+              </dl>
+              {result.payouts.some((p) => p.reversals > 0) && (
+                <p className="mt-3 text-sm text-muted-foreground">{t('kustom_payout_reversal_note')}</p>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
           <Button asChild>
