@@ -4,8 +4,10 @@
  * interest). The copy stored then keeps the placeholder as its original
  * description, which the dedup bridge compares, while every re-read now
  * carries the bank's text. The re-read must still pair with that copy on
- * every path that pairs by text, or it is stored a second time. These run the
- * real mapper (mapBankFeedRows) and the real pipeline (ingestTransactions:
+ * every path that pairs by text, or it is stored a second time, and a new row
+ * with no text on the same day and amount must not take that copy in its
+ * place, or the new row is never imported. These run the real mapper
+ * (mapBankFeedRows) and the real pipeline (ingestTransactions:
  * rekeyIncomingExternalIds, decideIngestRow) against in-memory tables.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -25,7 +27,7 @@ vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
 }))
 vi.mock('@/lib/invoices/invoice-matching', () => ({
   loadInvoiceMatchPool: vi.fn().mockResolvedValue({ invoices: [] }),
-  bestInvoiceMatch: vi.fn().mockReturnValue(null),
+  offeredInvoiceMatch: vi.fn().mockReturnValue(null),
 }))
 vi.mock('@/lib/currency/riksbanken', () => ({
   fetchExchangeRate: vi.fn().mockResolvedValue(null),
@@ -60,8 +62,8 @@ const readBeforeRemittanceTitle = (rows: NormalizedBankTransaction[]): RawTransa
 
 /**
  * The two copies the feed may hold of a fee it stored under the placeholder:
- * with the remittance stored beside it (every such copy in production), and
- * one stored before the bank sent the remittance at all.
+ * with the remittance stored beside it, as the feed stores whatever
+ * remittance the bank sends, and one stored before the bank sent it at all.
  */
 const storedCopies: Array<[string, (rows: NormalizedBankTransaction[]) => RawTransaction[]]> = [
   ['beside its remittance', readBeforeRemittanceTitle],
