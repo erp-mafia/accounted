@@ -39,8 +39,8 @@ import { SplitButton, type SplitButtonOption } from '@/components/ui/split-butto
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage, getResponseErrorMessage } from '@/lib/errors/get-error-message'
-import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { formatDate, formatRowAmount } from '@/lib/utils'
 import { cn } from '@/lib/utils'
@@ -1061,6 +1061,11 @@ export default function InvoicesPage() {
   // A send that answers `partial` reached the customer but a follow-up step
   // failed (periodisering, PDF link, payment link): it counts as sent, so it
   // is never sent again, and the toast names it, as the single send warns.
+  // A switch of the active company in another tab is not about the draft:
+  // the route's door, or the tab guard before the request leaves the tab,
+  // refuses it (ACTIVE_COMPANY_CHANGED) and would refuse every draft left the
+  // same way. The batch stops there, the tab guard is asked to check which
+  // company is active, and the toast says how many went out before.
   async function handleBulkSend() {
     const ids = invoices
       .filter((inv) => selectedIds.has(inv.id) && inv.status === 'draft')
@@ -1071,6 +1076,7 @@ export default function InvoicesPage() {
     const sent: string[] = []
     const followUpFailed: string[] = []
     const failed: Array<{ id: string; error: string }> = []
+    let companyChanged = false
     for (const id of ids) {
       try {
         const res = await fetch(`/api/invoices/${id}/send`, {
@@ -1083,7 +1089,17 @@ export default function InvoicesPage() {
           const data = (await res.json().catch(() => null)) as { partial?: boolean } | null
           if (data?.partial) followUpFailed.push(id)
         } else {
-          failed.push({ id, error: await getResponseErrorMessage(res, 'invoice', locale === 'en' ? 'en' : 'sv') })
+          const body: unknown = await res.json().catch(() => null)
+          const code = (body as { error?: { code?: unknown } } | null)?.error?.code
+          if (code === ACTIVE_COMPANY_CHANGED) {
+            noteActiveCompanyChanged(code)
+            companyChanged = true
+            break
+          }
+          failed.push({
+            id,
+            error: getErrorMessage(body, { context: 'invoice', statusCode: res.status, locale: locale === 'en' ? 'en' : 'sv' }),
+          })
         }
       } catch (err) {
         failed.push({ id, error: getErrorMessage(err, { context: 'invoice', locale: locale === 'en' ? 'en' : 'sv' }) })
@@ -1107,7 +1123,7 @@ export default function InvoicesPage() {
           ]
         : []
 
-    if (failed.length > 0) {
+    if (failed.length > 0 || companyChanged) {
       const named = failed.slice(0, 3).map((f) => {
         const inv = byId.get(f.id)
         const customer = customerOf(f.id)
@@ -1117,7 +1133,8 @@ export default function InvoicesPage() {
       toast({
         title: t('bulk_send_partial_title'),
         description: [
-          t('bulk_send_partial_description', { sent: sent.length, failed: failed.length }),
+          companyChanged ? t('bulk_send_company_changed', { sent: sent.length, total: ids.length }) : '',
+          failed.length > 0 ? t('bulk_send_partial_description', { sent: sent.length, failed: failed.length }) : '',
           ...named,
           failed.length > 3 ? t('bulk_book_failed_more', { count: failed.length - 3 }) : '',
           ...followUpLines,

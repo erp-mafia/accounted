@@ -959,6 +959,10 @@ export default function PendingOperationsPage() {
       })
       const json = await res.json().catch(() => ({}))
       const code = json?.error?.code
+      // A batch a company switch in another tab stopped (bulk_send_invoices),
+      // part-way or before anything went out: the tab guard checks which
+      // company is active and raises its dialog, as for the bulk approval.
+      noteActiveCompanyChanged(json?.data?.stopped ?? code)
       // Already approved (another tab, or a second click), rejected, or being
       // approved right now: nothing ran and nothing failed. Say that, not
       // "Misslyckades", and let the row go.

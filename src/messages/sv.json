@@ -12263,6 +12263,7 @@
     "bulk_send_partial_description": "{sent} skickade, {failed} kunde inte skickas.",
     "bulk_send_followup_failed": "{count, plural, one {# faktura skickades men ett efterföljande steg misslyckades.} other {# fakturor skickades men ett efterföljande steg misslyckades.}} Kontrollera fakturan och bokföringen.",
     "bulk_send_followup_failed_customers": "{count, plural, one {Gäller fakturan till {customers}.} other {Gäller fakturorna till {customers}.}}",
+    "bulk_send_company_changed": "Det aktiva företaget byttes i en annan flik, så utskicket stoppades. {sent} av {total, plural, one {# faktura} other {# fakturor}} skickades innan dess. Skicka resten i rätt företag.",
     "status_overdue_days": "Förfallen {days} dgr",
     "status_paid_date": "Betald {date}",
     "status_peppol_failed": "Peppol misslyckades",

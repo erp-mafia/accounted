@@ -12263,6 +12263,7 @@
     "bulk_send_partial_description": "{sent} sent, {failed} could not be sent.",
     "bulk_send_followup_failed": "{count, plural, one {# invoice was sent but a follow-up step failed.} other {# invoices were sent but a follow-up step failed.}} Check the invoice and the bookkeeping.",
     "bulk_send_followup_failed_customers": "{count, plural, one {The invoice to {customers}.} other {The invoices to {customers}.}}",
+    "bulk_send_company_changed": "The active company was switched in another tab, so sending stopped. Sent before that: {sent} of {total, plural, one {# invoice} other {# invoices}}. Send the rest in the right company.",
     "status_overdue_days": "Overdue {days} d",
     "status_paid_date": "Paid {date}",
     "status_peppol_failed": "Peppol failed",

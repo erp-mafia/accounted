@@ -226,6 +226,7 @@ import {
   summarizeBulkSend,
   type BulkSendItemResult,
 } from '@/lib/invoices/bulk-send'
+import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { createLogger } from '@/lib/logger'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
 import { createArticle, updateArticle } from '@/lib/articles/article-commands'
@@ -437,6 +438,16 @@ export interface CommitOptions {
    * with allow_duplicate.
    */
   duplicateReview?: { expectedJournalEntryId?: string }
+  /**
+   * The approval runs on the person's own session client (the app's single
+   * and bulk approval doors), so the session's active company decides where
+   * it may write, and a switch in another tab moves it mid-run. A batch
+   * executor (bulk_send_invoices) stops at an item that failed because the
+   * session no longer writes in this company (failedForCompanyContext),
+   * instead of failing every item left with the wrong reason. Unset for a
+   * key, an agent or a grant, which have no active company to switch.
+   */
+  stopAtCompanySwitch?: boolean
 }
 
 // ensureFiscalPeriod moved to lib/transactions/categorize-core.ts (imported
@@ -3578,6 +3589,17 @@ async function commitSendInvoice(
  * No booking's review is shown for a batch, so a booking a booking review
  * rule matches is refused here, never stamped as reviewed (accounted#130),
  * as the Inkorg's bulk booking does.
+ *
+ * In the app the batch runs on the person's own session (stopAtCompanySwitch,
+ * set by the app's approval doors), whose writes the active company admits,
+ * and a switch in another tab moves it mid-batch. A draft that fails because
+ * the session no longer writes in this company (failedForCompanyContext)
+ * stops the batch, as the bulk Bokför does: that draft and the ones after it
+ * are answered not sent with ACTIVE_COMPANY_CHANGED instead of the wrong
+ * reason the other company's rules give each of them ("already sent", "not
+ * found"), and the answer says `stopped`. A draft issued before the switch
+ * (numbered and marked sent, its verifikat posted or not, the email not
+ * delivered) keeps its own row, so the issue is never hidden.
  */
 async function commitBulkSendInvoices(
   supabase: SupabaseClient,
@@ -3585,6 +3607,7 @@ async function commitBulkSendInvoices(
   companyId: string,
   params: Record<string, unknown>,
   userEmail?: string,
+  options: { stopAtCompanySwitch?: boolean } = {},
 ): Promise<ExecutorResult> {
   const ids = bulkSendIds(params.invoice_ids)
   if (ids.length === 0 || ids.length > BULK_SEND_MAX_INVOICES) {
@@ -3598,12 +3621,22 @@ async function commitBulkSendInvoices(
   const results: BulkSendItemResult[] = []
   // Each failure's cause, to answer with when the whole batch failed alike.
   const failures: Array<{ key: string; thrown?: unknown; result?: ExecutorResult }> = []
+  // Whether a failed draft failed because the session no longer writes in
+  // this company (options.stopAtCompanySwitch).
+  const companySwitched = async (failure: unknown): Promise<boolean> =>
+    options.stopAtCompanySwitch === true && (await failedForCompanyContext(supabase, userId, companyId, failure))
+  // The index of the first draft the batch did not send because of a switch.
+  let stoppedAt: number | null = null
   const sendEach = async () => {
-    for (const invoiceId of ids) {
+    for (const [index, invoiceId] of ids.entries()) {
       let sent: ExecutorResult
       try {
         sent = await commitSendInvoice(supabase, userId, companyId, { invoice_id: invoiceId }, userEmail)
       } catch (err) {
+        if (await companySwitched(err)) {
+          stoppedAt = index
+          return
+        }
         // The single send throws the engine's own refusal (a locked period, a
         // required dimension, a booking review rule) with the invoice back in
         // draft; anything else is logged and said in general terms.
@@ -3620,6 +3653,15 @@ async function commitBulkSendInvoices(
       }
       if (sent.error) {
         const journalEntryId = sent.partialPostedIds?.journal_entry_id
+        // Issued already: its verifikat posted, or numbered and marked sent
+        // with no verifikat at issue (kontantmetoden) and the draft not
+        // restorable. Its row says so even when a switch came after.
+        const issued = !!journalEntryId || sent.errorCode === 'INVOICE_SEND_ISSUED_NOT_DELIVERED'
+        const switched = await companySwitched(sent)
+        if (switched && !issued) {
+          stoppedAt = index
+          return
+        }
         failures.push({ key: `refused:${sent.errorCode ?? sent.error}`, result: sent })
         results.push({
           invoice_id: invoiceId,
@@ -3628,6 +3670,10 @@ async function commitBulkSendInvoices(
           ...(sent.errorCode ? { error_code: sent.errorCode } : {}),
           ...(journalEntryId ? { journal_entry_id: journalEntryId } : {}),
         })
+        if (switched) {
+          stoppedAt = index + 1
+          return
+        }
         continue
       }
       const message = sent.data?.message
@@ -3643,6 +3689,25 @@ async function commitBulkSendInvoices(
   const actor = getActor()
   await (actor ? runWithActor({ ...actor, withoutReview: true }, sendEach) : sendEach())
 
+  // Set inside sendEach: read it as assigned there, not as initialised.
+  const stopped = stoppedAt as number | null
+  if (stopped !== null) {
+    log.warn('bulk send stopped: the session may no longer write in this company', {
+      companyId,
+      sent: results.filter((r) => r.status === 'sent').length,
+      left: ids.length - stopped,
+    })
+    const notSent: ExecutorResult = {
+      error: getErrorEntry('ACTIVE_COMPANY_CHANGED')?.message_sv ?? 'Aktivt företag har bytts i en annan flik.',
+      errorCode: 'ACTIVE_COMPANY_CHANGED',
+      status: 409,
+    }
+    for (const invoiceId of ids.slice(stopped)) {
+      failures.push({ key: 'refused:ACTIVE_COMPANY_CHANGED', result: notSent })
+      results.push({ invoice_id: invoiceId, status: 'failed', error: notSent.error, error_code: 'ACTIVE_COMPANY_CHANGED' })
+    }
+  }
+
   const nothingHappened =
     failures.length === results.length && results.every((r) => !r.journal_entry_id)
   if (nothingHappened && failures.every((f) => f.key === failures[0].key)) {
@@ -3650,7 +3715,13 @@ async function commitBulkSendInvoices(
     if (first.thrown !== undefined) throw first.thrown
     if (first.result) return first.result
   }
-  return { data: { results, summary: summarizeBulkSend(results) } }
+  return {
+    data: {
+      results,
+      summary: summarizeBulkSend(results),
+      ...(stopped !== null ? { stopped: 'ACTIVE_COMPANY_CHANGED' } : {}),
+    },
+  }
 }
 
 async function commitMarkInvoiceSent(
@@ -7297,7 +7368,9 @@ async function commitPendingOperationInner(
         result = await commitSendInvoice(supabase, userId, companyId, pendingOp.params, opts.userEmail)
         break
       case 'bulk_send_invoices':
-        result = await commitBulkSendInvoices(supabase, userId, companyId, pendingOp.params, opts.userEmail)
+        result = await commitBulkSendInvoices(supabase, userId, companyId, pendingOp.params, opts.userEmail, {
+          stopAtCompanySwitch: opts.stopAtCompanySwitch === true,
+        })
         break
       case 'mark_invoice_sent':
         result = await commitMarkInvoiceSent(supabase, userId, companyId, pendingOp.params)
