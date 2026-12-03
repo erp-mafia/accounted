@@ -35,8 +35,9 @@ vi.mock('../lib/declaration-prep', async (importOriginal) => {
 
 vi.mock('../lib/audit', () => ({ writeSkatteverketAudit: vi.fn() }))
 
-// The completeness verdict runs for real; only its per-verifikat ledger scan
-// is stubbed.
+// Reached only by a door that reads the books despite the hold, as the draft
+// route did: the completeness verdict then runs for real, with its
+// per-verifikat ledger scan stubbed, so such a door answers 200, not a crash.
 vi.mock('@/lib/reports/rc-basis-gaps', () => ({ findRcBasisGaps: vi.fn(async () => []) }))
 
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
@@ -89,12 +90,17 @@ type SkvSubmitFn = (
 ) => Promise<{ ok: boolean; code?: string; http_status?: number; recoverable?: boolean; error?: string }>
 
 let prevEnv: string | undefined
+// handleSkvError logs through the extension's own logger, not ctx.log; its
+// error lines reach console.error.
+let errorLines: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.clearAllMocks()
+  errorLines = vi.spyOn(console, 'error').mockImplementation(() => {})
   prevEnv = process.env.SKATTEVERKET_ENABLED
   process.env.SKATTEVERKET_ENABLED = 'true'
 })
 afterEach(() => {
+  errorLines.mockRestore()
   if (prevEnv === undefined) delete process.env.SKATTEVERKET_ENABLED
   else process.env.SKATTEVERKET_ENABLED = prevEnv
 })
@@ -119,6 +125,7 @@ describe('a momsdeklaration sent while an SIE import is unfinished', () => {
     expect(mockBuildMomsuppgift).not.toHaveBeenCalled()
     expect(mockSkvRequest).not.toHaveBeenCalled()
     expect(ctx.log.error).not.toHaveBeenCalled()
+    expect(errorLines).not.toHaveBeenCalled()
   })
 
   it('an approval is refused SIE_IMPORT_UNFINISHED and kept, to approve again once the import is done', async () => {
@@ -164,5 +171,6 @@ describe('a momsdeklaration sent while an SIE import is unfinished', () => {
     expect(mockSkvRequest).not.toHaveBeenCalled()
     expect(ctx.settings.set).not.toHaveBeenCalled()
     expect(ctx.log.error).not.toHaveBeenCalled()
+    expect(errorLines).not.toHaveBeenCalled()
   })
 })
