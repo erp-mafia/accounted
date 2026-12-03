@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { isOwnPersonalNumber, ownPersonalNumberHash } from '@/lib/company-lookup/own-firm'
+import { bankIdSignatoryOrgNumbers } from '@/lib/company-lookup/signatory'
 
 /**
  * Ids per existence probe. They travel in the PostgREST query string as
@@ -42,21 +44,50 @@ async function hasAnyJournalEntry(
 }
 
 /**
+ * The org numbers among `orgNumbers` that the signed-in person has proven
+ * with their own BankID: a sole trader's number that is their own
+ * personnummer (lib/company-lookup/own-firm.ts), or a company's number they
+ * sign for by the register roles their BankID login read
+ * (lib/company-lookup/signatory.ts). An org number in Accounted is typed, not
+ * proven, so only these may be looked up in other accounts.
+ *
+ * Three reads whatever the number of companies: the person's BankID link,
+ * and their identity and register roles once for all the numbers. A failed
+ * read throws: not knowing is not a proof.
+ */
+async function provenOrgNumbers(
+  supabase: SupabaseClient,
+  service: SupabaseClient,
+  userId: string,
+  orgNumbers: string[],
+): Promise<string[]> {
+  const ownHash = await ownPersonalNumberHash(supabase, userId)
+  const ownFirms = orgNumbers.filter((orgNumber) => isOwnPersonalNumber(orgNumber, ownHash))
+  const others = orgNumbers.filter((orgNumber) => !ownFirms.includes(orgNumber))
+  return [...ownFirms, ...(await bankIdSignatoryOrgNumbers(service, [userId], others))]
+}
+
+/**
  * Should the Hem page hint that the user may be signed in to the wrong
  * account? (#1231, a support case: BankID resolved to a stale
  * signup account while all real bookkeeping lived in a second
  * email+password account with the same org number.)
  *
- * True only when BOTH hold:
+ * True only when ALL hold:
  * 1. Every company the caller can see has zero journal entries (their
- *    account is bookkeeping-empty), and
- * 2. a company with one of the same org numbers, in an account they are
- *    NOT a member of, has at least one journal entry.
+ *    account is bookkeeping-empty),
+ * 2. the caller has proven one of those companies' org numbers with their
+ *    own BankID (provenOrgNumbers), and
+ * 3. a company with that org number, in an account they are NOT a member
+ *    of, has at least one journal entry.
  *
  * The common case (an account with any bookkeeping at all) exits after one
- * company-scoped existence probe. The cross-account probe runs on the service
- * client but the result reduces to one boolean: nothing about the other
- * account is revealed beyond "your bookkeeping may live elsewhere".
+ * company-scoped existence probe. The proof is asked before any other account
+ * is read, so a typed org number tells nobody whether another account keeps
+ * books under it. The cross-account probe runs on the service client but the
+ * result reduces to one boolean: nothing about the other account is revealed
+ * beyond "your bookkeeping may live elsewhere", and only to a person who may
+ * act for the company.
  * Fails soft to false: this is an advisory line, never worth an error.
  */
 export async function shouldShowOtherAccountHint(
@@ -117,11 +148,14 @@ export async function shouldShowOtherAccountHint(
     if (orgNumbers.length === 0) return false
 
     const service = createServiceClient()
+    const proven = await provenOrgNumbers(supabase, service, userId, orgNumbers)
+    if (proven.length === 0) return false
+
     const sameOrgCompanies = await fetchAllRows<{ id: string }>(({ from, to }) =>
       service
         .from('companies')
         .select('id')
-        .in('org_number', orgNumbers)
+        .in('org_number', proven)
         .is('archived_at', null)
         .order('id')
         .range(from, to),
